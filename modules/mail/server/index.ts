@@ -82,7 +82,7 @@ export const mail = {
   async start(context, services, checkProviderLogin?: Parameters<typeof importWorker>[4]) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("mail", new URL("../skills/", import.meta.url));
-    const settings = mailSettingsOf(services.get(CONFIGURATION));
+    const settings = mailSettingsOf(services.get(CONFIGURATION), { testing: context.config.testing });
     const provider = stalwartProvider((workspace) => settings.connection(workspace));
     const memberships = services.find(MEMBERSHIPS);
     const repository = services.get(MAIL_REPOSITORY);

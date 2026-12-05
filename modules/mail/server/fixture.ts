@@ -12,7 +12,7 @@ import { testEndpoints } from "./settings.ts";
  */
 
 const MODULE = "mailfixture";
-const keys = ["mail.google.authorizeEndpoint", "mail.google.tokenEndpoint", "mail.google.apiEndpoint", "mail.microsoft.loginEndpoint", "mail.microsoft.graphEndpoint"];
+const keys = ["mail.google.authorizeEndpoint", "mail.google.tokenEndpoint", "mail.google.revokeEndpoint", "mail.google.apiEndpoint", "mail.microsoft.loginEndpoint", "mail.microsoft.graphEndpoint"];
 
 const definition: CapabilityDefinition = {
   id: `${MODULE}.provider.point`, version: 1, module: MODULE, kind: "command", effect: "write", idempotent: true, execution: "inline",

@@ -497,6 +497,10 @@ async function seeded() {
     preview: "Company Memo", status: "published", version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
   });
   const todos = sqliteTodos(database);
+  await sqliteMail(database).putExternalSync({
+    workspace: "default", user: "u-ada", address: "ada@gmail.test", provider: "gmail", status: "synced",
+    lastSyncedAt: now + 100, inboxTotal: 4, inboxUnread: 1, folderCount: 5, cursor: "g-4", updatedAt: now + 100,
+  });
   await todos.putList({ id: "primary:u-ada", workspace: "default", owner: "u-ada", title: "My tasks", primary: true, version: 1, createdAt: now, updatedAt: now });
   await todos.putTodo({
     id: "todo-starred", workspace: "default", list: "primary:u-ada", owner: "u-ada", title: "Prepare launch deck", state: "open",
@@ -595,7 +599,7 @@ function expectedTables() {
     { table: "todo_lists", rows: 1 }, { table: "todos", rows: 2 }, { table: "todo_people", rows: 0 },
     { table: "personal_contacts", rows: 0 }, { table: "translation_messages", rows: 0 }, { table: "operations_restores", rows: 0 },
     { table: "language_packs", rows: 1 },
-    { table: "mail_star_operations", rows: 0 }, { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 }, { table: "mail_aliases", rows: 0 }, { table: "mail_org_rules", rows: 0 }, { table: "mail_blocked_senders", rows: 0 }, { table: "mail_import_jobs", rows: 1 }, { table: "mail_import_items", rows: 1 },
+    { table: "mail_star_operations", rows: 0 }, { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 }, { table: "mail_aliases", rows: 0 }, { table: "mail_org_rules", rows: 0 }, { table: "mail_blocked_senders", rows: 0 }, { table: "mail_import_jobs", rows: 1 }, { table: "mail_import_items", rows: 1 }, { table: "mail_external_sync", rows: 1 },
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
     { table: "recording_recordings", rows: 1 }, { table: "transcription_transcripts", rows: 1 }, { table: "transcription_corrections", rows: 1 }, { table: "minutes_summaries", rows: 1 },
     { table: "chat_platform_installations", rows: 3 }, { table: "chat_platform_message_pairs", rows: 1 }, { table: "chat_platform_deliveries", rows: 2 },
@@ -702,6 +706,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresSecurityAlerts(target).get("default", "alert-move-1"), await sqliteSecurityAlerts(source).get("default", "alert-move-1"));
   assert.deepEqual(await postgresRetention(target).getRule("default", "rule-move-1"), await sqliteRetention(source).getRule("default", "rule-move-1"));
   assert.deepEqual(await postgresRetention(target).getHold("default", "hold-move-1"), await sqliteRetention(source).getHold("default", "hold-move-1"));
+  assert.deepEqual(await postgresMail(target).externalSync("default", "u-ada", "ada@gmail.test"), await sqliteMail(source).externalSync("default", "u-ada", "ada@gmail.test"));
   const [todosBefore, todosMoved] = [sqliteTodos(source), postgresTodos(target)];
   assert.deepEqual(await todosMoved.todo("default", "todo-starred"), await todosBefore.todo("default", "todo-starred"));
   assert.equal((await todosMoved.todo("default", "todo-starred"))?.starred, true);

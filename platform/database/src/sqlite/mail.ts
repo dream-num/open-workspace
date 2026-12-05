@@ -1,7 +1,7 @@
 import type { MailRepository } from "@open-workspace/mail-server/repository";
 import {
-  aliasRow, aliasValues, bindingRow, bindingValues, blockedSenderRow, blockedSenderValues, deliveryRow, deliverySearchSql, deliveryValues, importItemRow, importItemValues, importJobRow, importJobValues, memberRow, memberValues, orgRuleRow, orgRuleValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
-  type MailAliasRow, type MailBindingRow, type MailBlockedSenderRow, type MailDeliveryRow, type MailImportItemRow, type MailImportJobRow, type MailOrgRuleRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
+  aliasRow, aliasValues, bindingRow, bindingValues, blockedSenderRow, blockedSenderValues, deliveryRow, deliverySearchSql, deliveryValues, externalSyncRow, externalSyncValues, importItemRow, importItemValues, importJobRow, importJobValues, memberRow, memberValues, orgRuleRow, orgRuleValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
+  type MailAliasRow, type MailBindingRow, type MailBlockedSenderRow, type MailDeliveryRow, type MailExternalSyncRow, type MailImportItemRow, type MailImportJobRow, type MailOrgRuleRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
 } from "../schema/mail.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -73,6 +73,14 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
   const putImportItem = sql(`INSERT INTO mail_import_items (workspace_id, job_id, id, source_address, source_user, target_address, target_user, secret_ref, state, folders, imported_keys, messages_copied, messages_skipped, messages_failed, errors, last_error, attempts, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, job_id, id) DO UPDATE SET source_user = excluded.source_user, secret_ref = excluded.secret_ref, state = excluded.state, folders = excluded.folders, imported_keys = excluded.imported_keys, messages_copied = excluded.messages_copied, messages_skipped = excluded.messages_skipped, messages_failed = excluded.messages_failed, errors = excluded.errors, last_error = excluded.last_error, attempts = excluded.attempts, updated_at = excluded.updated_at`);
+  const allExternalSyncs = sql("SELECT * FROM mail_external_sync WHERE workspace_id = ? ORDER BY address, user_id");
+  const userExternalSyncs = sql("SELECT * FROM mail_external_sync WHERE workspace_id = ? AND user_id = ? ORDER BY address");
+  const oneExternalSync = sql("SELECT * FROM mail_external_sync WHERE workspace_id = ? AND user_id = ? AND address = ?");
+  const putExternalSync = sql(`INSERT INTO mail_external_sync (workspace_id, user_id, address, provider, status, last_synced_at, inbox_total, inbox_unread, folder_count, cursor, last_error, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, user_id, address) DO UPDATE SET provider = excluded.provider, status = excluded.status, last_synced_at = excluded.last_synced_at,
+      inbox_total = excluded.inbox_total, inbox_unread = excluded.inbox_unread, folder_count = excluded.folder_count, cursor = excluded.cursor, last_error = excluded.last_error, updated_at = excluded.updated_at`);
+  const removeExternalSync = sql("DELETE FROM mail_external_sync WHERE workspace_id = ? AND user_id = ? AND address = ?");
   return repositoryOf<MailRepository>(database, {
     starOperation(workspace, key) {
       const row = star.get(workspace, key) as { record: string } | undefined;
@@ -134,5 +142,9 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
     importItems: (workspace, jobId) => (allImportItems.all(workspace, jobId) as MailImportItemRow[]).map(importItemRow),
     importItem: (workspace, jobId, id) => { const row = oneImportItem.get(workspace, jobId, id) as MailImportItemRow | undefined; return row && importItemRow(row); },
     putImportItem: (item) => void putImportItem.run(...importItemValues(item)),
+    externalSyncs: (workspace, user) => ((user === undefined ? allExternalSyncs.all(workspace) : userExternalSyncs.all(workspace, user)) as MailExternalSyncRow[]).map(externalSyncRow),
+    externalSync: (workspace, user, address) => { const row = oneExternalSync.get(workspace, user, address) as MailExternalSyncRow | undefined; return row && externalSyncRow(row); },
+    putExternalSync: (record) => void putExternalSync.run(...externalSyncValues(record)),
+    removeExternalSync: (workspace, user, address) => removeExternalSync.run(workspace, user, address).changes > 0,
   });
 }

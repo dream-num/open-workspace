@@ -234,6 +234,37 @@ export function mailRepositoryContract(name: string, make: () => MailRepository 
     assert.equal(await store.removeBlockedSender("default", "ada", "@noise.test"), false);
     assert.equal((await store.blockedSenders("default", "grace")).length, 1);
     assert.equal((await store.blockedSenders("other", "ada")).length, 1);
+
+    // BP40: external mailbox sync metadata
+    await store.putExternalSync({
+      workspace: "default", user: "ada", address: "ada@gmail.test", provider: "gmail", status: "synced",
+      lastSyncedAt: 500, inboxTotal: 12, inboxUnread: 3, folderCount: 5, cursor: "g-12", updatedAt: 500,
+    });
+    await store.putExternalSync({
+      workspace: "default", user: "grace", address: "grace@contoso.test", provider: "microsoft", status: "idle",
+      inboxTotal: 0, inboxUnread: 0, folderCount: 0, updatedAt: 400,
+    });
+    await store.putExternalSync({
+      workspace: "other", user: "ada", address: "ada@gmail.test", provider: "gmail", status: "error",
+      inboxTotal: 1, inboxUnread: 1, folderCount: 2, lastError: "Provider unavailable", updatedAt: 450,
+    });
+    assert.deepEqual(await store.externalSync("default", "ada", "ada@gmail.test"), {
+      workspace: "default", user: "ada", address: "ada@gmail.test", provider: "gmail", status: "synced",
+      lastSyncedAt: 500, inboxTotal: 12, inboxUnread: 3, folderCount: 5, cursor: "g-12", updatedAt: 500,
+    });
+    assert.deepEqual((await store.externalSyncs("default")).map((entry) => [entry.user, entry.address]), [["ada", "ada@gmail.test"], ["grace", "grace@contoso.test"]]);
+    assert.deepEqual((await store.externalSyncs("default", "ada")).map((entry) => entry.address), ["ada@gmail.test"]);
+    await store.putExternalSync({
+      workspace: "default", user: "ada", address: "ada@gmail.test", provider: "gmail", status: "reconnect",
+      lastSyncedAt: 500, inboxTotal: 12, inboxUnread: 3, folderCount: 5, lastError: "Grant revoked", updatedAt: 600,
+    });
+    assert.equal((await store.externalSync("default", "ada", "ada@gmail.test"))?.status, "reconnect");
+    assert.equal((await store.externalSync("default", "ada", "ada@gmail.test"))?.cursor, undefined);
+    assert.equal((await store.externalSync("default", "ada", "ada@gmail.test"))?.lastError, "Grant revoked");
+    assert.equal(await store.removeExternalSync("default", "ada", "ada@gmail.test"), true);
+    assert.equal(await store.removeExternalSync("default", "ada", "ada@gmail.test"), false);
+    assert.equal(await store.externalSync("default", "ada", "ada@gmail.test"), undefined);
+    assert.equal((await store.externalSyncs("other", "ada")).length, 1);
   });
 
   test(`${name}: BP23 mail import jobs and per-mailbox items persist with scope filtering and workspace isolation`, async () => {

@@ -1,4 +1,4 @@
-import type { MailAliasRecord, MailBindingRecord, MailBlockedSenderRecord, MailDeliveryRecord, MailImportItemRecord, MailImportJobRecord, MailImportRecord, MailOrgRuleRecord, MailRepository, MailSendRecord, MailSignInRecord, MailStarOperation, SharedMailboxRecord, SharedMemberRecord } from "./repository.ts";
+import type { MailAliasRecord, MailBindingRecord, MailBlockedSenderRecord, MailDeliveryRecord, MailExternalSyncRecord, MailImportItemRecord, MailImportJobRecord, MailImportRecord, MailOrgRuleRecord, MailRepository, MailSendRecord, MailSignInRecord, MailStarOperation, SharedMailboxRecord, SharedMemberRecord } from "./repository.ts";
 
 /** Mail's store in memory, for tests and a server without a database. The databases keep the same contract (testing.ts). */
 export function memoryMail(): MailRepository {
@@ -6,7 +6,7 @@ export function memoryMail(): MailRepository {
     stars: new Map<string, MailStarOperation>(), imports: new Map<string, MailImportRecord>(), bindings: [] as MailBindingRecord[], shared: [] as SharedMailboxRecord[],
     members: [] as SharedMemberRecord[], sends: new Map<string, MailSendRecord>(), signIns: new Map<string, MailSignInRecord>(), deliveries: [] as MailDeliveryRecord[],
     aliases: [] as MailAliasRecord[], orgRules: [] as MailOrgRuleRecord[], blockedSenders: [] as MailBlockedSenderRecord[],
-    importJobs: new Map<string, MailImportJobRecord>(), importItems: new Map<string, MailImportItemRecord>(),
+    importJobs: new Map<string, MailImportJobRecord>(), importItems: new Map<string, MailImportItemRecord>(), externalSyncs: [] as MailExternalSyncRecord[],
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const sendKey = (workspace: string, id: string) => `${workspace}\u0000${id}`;
@@ -183,12 +183,33 @@ export function memoryMail(): MailRepository {
     },
     async importItem(workspace, jobId, id) { return copy(state.importItems.get(`${workspace}\u0000${jobId}\u0000${id}`)); },
     async putImportItem(item) { state.importItems.set(`${item.workspace}\u0000${item.jobId}\u0000${item.id}`, copy(item)); },
+    async externalSyncs(workspace, user) {
+      return copy(state.externalSyncs.filter((entry) => entry.workspace === workspace && (user === undefined || entry.user === user))
+        .sort((left, right) => left.address.localeCompare(right.address) || left.user.localeCompare(right.user)));
+    },
+    async externalSync(workspace, user, address) {
+      return copy(state.externalSyncs.find((entry) => entry.workspace === workspace && entry.user === user && entry.address === address));
+    },
+    async putExternalSync(record) {
+      const there = state.externalSyncs.find((entry) => entry.workspace === record.workspace && entry.user === record.user && entry.address === record.address);
+      if (there) {
+        delete there.lastSyncedAt; delete there.cursor; delete there.lastError;
+        Object.assign(there, copy(record));
+      } else {
+        state.externalSyncs.push(copy(record));
+      }
+    },
+    async removeExternalSync(workspace, user, address) {
+      const before = state.externalSyncs.length;
+      state.externalSyncs = state.externalSyncs.filter((entry) => !(entry.workspace === workspace && entry.user === user && entry.address === address));
+      return state.externalSyncs.length < before;
+    },
     async atomically(change) {
       const before = {
         stars: new Map(state.stars), imports: new Map(state.imports), bindings: copy(state.bindings), shared: copy(state.shared),
         members: copy(state.members), sends: new Map(state.sends), signIns: new Map(state.signIns), deliveries: copy(state.deliveries),
         aliases: copy(state.aliases), orgRules: copy(state.orgRules), blockedSenders: copy(state.blockedSenders),
-        importJobs: new Map(state.importJobs), importItems: new Map(state.importItems),
+        importJobs: new Map(state.importJobs), importItems: new Map(state.importItems), externalSyncs: copy(state.externalSyncs),
       };
       try { return await change(store); } catch (problem) { state = before; throw problem; }
     },

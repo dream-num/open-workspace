@@ -72,11 +72,26 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
 
   async function graph(workspace: string, access: MailboxAccess, path: string, init: RequestInit & { raw?: boolean } = {}): Promise<Response> {
     const base = `${(await credentials.endpoints(workspace)).graph}/v1.0`;
+    let target = `${base}${path}`;
+    if (/^https?:\/\//i.test(path)) {
+      let parsedTarget: URL;
+      let parsedBase: URL;
+      try {
+        parsedTarget = new URL(path);
+        parsedBase = new URL(base);
+      } catch {
+        throw new WorkspaceError("forbidden", "Microsoft Graph pagination URL is invalid.", { detail: { reason: "PROVIDER_ENDPOINT_FORBIDDEN", endpoint: "graph" } });
+      }
+      if (parsedTarget.origin !== parsedBase.origin || parsedTarget.username || parsedTarget.password) {
+        throw new WorkspaceError("forbidden", "Microsoft Graph pagination URL does not match the pinned Graph origin.", { detail: { reason: "PROVIDER_ENDPOINT_FORBIDDEN", endpoint: "graph" } });
+      }
+      target = parsedTarget.href;
+    }
     const credential = await credentials.oauth(workspace, access);
     const ask = async (token: string) => {
       try {
-        return await fetcher(path.startsWith("http") ? path : `${base}${path}`, {
-          ...init, headers: { accept: "application/json", ...init.headers as Record<string, string>, authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000),
+        return await fetcher(target, {
+          ...init, redirect: "error", headers: { accept: "application/json", ...init.headers as Record<string, string>, authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000),
         });
       } catch (error) {
         throw new WorkspaceError("unavailable", `Microsoft 365 does not answer: ${(error as Error).message}`, { retryable: true });

@@ -11,10 +11,10 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import {
-  appendLegalSignatureHtml, appendLegalSignatureText, cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
+  appendLegalSignatureHtml, appendLegalSignatureText, cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions, mailConnectKinds,
   renderMailMergeTemplate,
   type DeliverabilityRecordsAnswer, type DeliverabilityReport, type DeliverabilityTestSendOutcome,
-  type DeliveryRecord, type MailAbility, type MailAbilityState, type MailAccessPolicy, type MailAlias, type MailAttachment, type MailBlockedAction, type MailBlockedSender, type MailBulkRecipient, type MailBulkResultItem, type MailBulkSendOutcome, type MailboxAccess, type MailCard, type MailCardCheck, type MailCheck, type MailConnectionTest, type MailDelivery, type MailDraft, type MailFolderList, type MailGatewayConfig, type MailLabel, type MailMessage, type MailMove, type MailOrgRule, type MailOrgRuleAction, type MailOrgRuleConditions, type MailOverview, type MailPreview, type MailProvider, type MailProviderKind, type MailRuleDirection, type MailSearch, type MailSecurityPolicy, type MailSpamAction, type MailStatus, type MailWritingInput, type Mailbox, type OutgoingMessage, type ReportedDelivery, type SendOutcome, type SharedMailbox,
+  type DeliveryRecord, type MailAbility, type MailAbilityState, type MailAccessPolicy, type MailAlias, type MailAttachment, type MailBlockedAction, type MailBlockedSender, type MailBulkRecipient, type MailBulkResultItem, type MailBulkSendOutcome, type MailboxAccess, type MailCard, type MailCardCheck, type MailCheck, type MailConnectKind, type MailConnectionTest, type MailDelivery, type MailDraft, type MailExternalPolicy, type MailExternalSync, type MailExternalSyncResult, type MailFolderList, type MailGatewayConfig, type MailLabel, type MailMessage, type MailMove, type MailOrgRule, type MailOrgRuleAction, type MailOrgRuleConditions, type MailOverview, type MailPreview, type MailProvider, type MailProviderKind, type MailRuleDirection, type MailSearch, type MailSecurityPolicy, type MailSpamAction, type MailStatus, type MailWritingInput, type Mailbox, type OutgoingMessage, type ReportedDelivery, type SendOutcome, type SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import { signatureChanged, type SignatureUpdate } from "@open-workspace/mail-contracts/signature";
 import { vacationChanged, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
@@ -294,7 +294,10 @@ export function createMail(deps: {
       limits: { outboundAttachmentBytes: security.maxOutboundAttachmentBytes, inboundAttachmentBytes: security.maxInboundAttachmentBytes },
       ...(security.legalSignature.trim() ? { legalSignature: security.legalSignature.trim() } : {}),
     };
-    const connect = deps.accounts ? { connect: await deps.accounts.options(context.workspace) } : {};
+    const connect = deps.accounts ? {
+      connect: await deps.accounts.options(context.workspace),
+      externalAccountsAllowed: await settings.externalAccountsAllowed(context.workspace),
+    } : {};
     if (mode === "off") {
       return {
         selfHosted, mode, configured: false, ready: false, abilities: abilities(false), ...connect, ...extra,
@@ -358,17 +361,24 @@ export function createMail(deps: {
           rights: { read: true, sendAs: false, manage: false }, conditions: conditions(), abilities: available, ...own });
       }
     }
-    // E3: the mailboxes the person connected at Gmail, Microsoft 365 or by IMAP, after the organization's own; one that
+    // E3 / BP40: the mailboxes the person connected at Gmail, Microsoft 365 or by IMAP, after the organization's own; one that
     // waits to be reconnected is listed with its state, so that the menu can say so (MAT-06).
+    const syncs = await repository.externalSyncs(context.workspace, context.actor.id);
+    const syncByAddress = new Map(syncs.map((entry) => [entry.address, {
+      status: entry.status, ...(entry.lastSyncedAt !== undefined ? { lastSyncedAt: entry.lastSyncedAt } : {}),
+      inboxTotal: entry.inboxTotal, inboxUnread: entry.inboxUnread, folderCount: entry.folderCount,
+      ...(entry.cursor ? { cursor: entry.cursor } : {}), ...(entry.lastError ? { lastError: entry.lastError } : {}), updatedAt: entry.updatedAt,
+    } satisfies MailExternalSync]));
     for (const binding of bindings) {
       if (binding.provider === "stalwart" || binding.kind === "organization-sender" || found.some((mailbox) => mailbox.address === binding.address)) continue;
       const kind = binding.kind ?? "personal";
+      const sync = syncByAddress.get(binding.address);
       found.push({
         address: binding.address, name: binding.name || binding.address, provider: binding.provider, kind,
         // A mailbox Microsoft 365 shares is read and sent as with what Microsoft allows, which it decides at each call; one
         // delegated in Gmail is read and sent from as Gmail lets delegates, which Google is asked about each hour (MAIL-025).
         rights: { read: true, sendAs: true, manage: false }, conditions: conditions(binding.provider), abilities: abilitiesOf(binding.provider, binding.server?.features), ...await regionalFor(context, binding.provider),
-        state: binding.state,
+        state: binding.state, ...(sync ? { sync } : {}),
       });
     }
     return found;
@@ -412,6 +422,15 @@ export function createMail(deps: {
     const wanted = address.trim().toLowerCase();
     const own = await personal(context);
     const mine = own.find((mailbox) => mailbox.address === wanted);
+    if (mine && mine.provider !== "stalwart") {
+      if (!await settings.externalAccountsAllowed(context.workspace)) {
+        throw new WorkspaceError("forbidden", "External mail accounts are disabled by your organization administrator.", { detail: { reason: "EXTERNAL_ACCOUNTS_DISABLED", provider: mine.provider } });
+      }
+      const allowedProviders = await settings.providers(context.workspace);
+      if (!allowedProviders.includes(mine.provider)) {
+        throw new WorkspaceError("forbidden", "This external mail provider is disabled by your organization administrator.", { detail: { reason: "EXTERNAL_PROVIDER_DISABLED", provider: mine.provider } });
+      }
+    }
     if (mine?.state === "reconnect") {
       const binding = (await repository.bindings(context.workspace, context.actor.id)).find((entry) => entry.address === wanted);
       throw reconnectError(wanted, binding?.reason);
@@ -1070,16 +1089,35 @@ export function createMail(deps: {
       const address = current.mode === "off" ? undefined : await settings.address(context.workspace);
       const overview: MailOverview = { ...current, ...(address ? { address } : {}), domains: [], accounts: 0, testMailboxes: [], testCommand: MAIL_TEST_COMMAND };
       if (deps.accounts) {
-        // E3: what people connect themselves, and what the organization set for it; never a credential.
-        const connected = await deps.accounts.everyone(context.workspace);
+        // E3 / BP40: what people connect themselves, and what the organization set for it; never a credential.
+        const [connected, allSyncs, externalAllowed, allowedProviders] = await Promise.all([
+          deps.accounts.everyone(context.workspace),
+          repository.externalSyncs(context.workspace),
+          settings.externalAccountsAllowed(context.workspace),
+          settings.providers(context.workspace),
+        ]);
         const named = await namesOf(context.workspace, connected.map((binding) => binding.user));
+        const syncMap = new Map(allSyncs.map((entry) => [`${entry.user}\u0000${entry.address}`, {
+          status: entry.status, ...(entry.lastSyncedAt !== undefined ? { lastSyncedAt: entry.lastSyncedAt } : {}),
+          inboxTotal: entry.inboxTotal, inboxUnread: entry.inboxUnread, folderCount: entry.folderCount,
+          ...(entry.cursor ? { cursor: entry.cursor } : {}), ...(entry.lastError ? { lastError: entry.lastError } : {}), updatedAt: entry.updatedAt,
+        } satisfies MailExternalSync]));
         overview.connected = {
+          allowed: externalAllowed,
+          allowedProviders,
           redirectUri: deps.accounts.redirectUri(),
           providers: await Promise.all((current.connect ?? []).map(async (option) => ({
             ...option, ...(option.provider === "imap" ? {} : { application: Boolean(await settings.application(context.workspace, option.provider)) }),
           }))),
           imapServers: await settings.imapServers(context.workspace),
-          accounts: connected.map((binding) => ({ user: binding.user, name: named.get(binding.user) ?? binding.user, address: binding.address, provider: binding.provider as "gmail" | "microsoft" | "imap", state: binding.state })),
+          accounts: connected.map((binding) => {
+            const sync = syncMap.get(`${binding.user}\u0000${binding.address}`);
+            return {
+              user: binding.user, name: named.get(binding.user) ?? binding.user, address: binding.address,
+              provider: binding.provider as "gmail" | "microsoft" | "imap", state: binding.state,
+              ...(sync ? { sync } : {}),
+            };
+          }),
         };
       }
       if (!current.ready) return overview;
@@ -1889,6 +1927,84 @@ export function createMail(deps: {
       const next = await this.accessPolicyGet(context);
       await deps.events?.publish(context, "mail.access.policy.changed", { imapEnabled: next.imapEnabled, popEnabled: next.popEnabled });
       return next;
+    },
+
+    /** BP40: reads the organization policy governing external mail accounts and provider availability. */
+    async externalPolicyGet(context: ExecutionContext): Promise<MailExternalPolicy> {
+      const [allowed, providers, options] = await Promise.all([
+        settings.externalAccountsAllowed(context.workspace),
+        settings.providers(context.workspace),
+        deps.accounts ? deps.accounts.options(context.workspace) : Promise.resolve([]),
+      ]);
+      return {
+        allowed,
+        providers,
+        options,
+        redirectUri: deps.accounts?.redirectUri() ?? "",
+      };
+    },
+
+    /** BP40: updates organization-level external mail accounts policy and provider allowlist. For administrators. */
+    async externalPolicySet(context: ExecutionContext, input: { allowed?: boolean; providers?: MailConnectKind[] }): Promise<MailExternalPolicy> {
+      administrator(context, "manage external mail accounts policy");
+      if (input.allowed !== undefined) await setOrgSetting(context, "mail.externalAccounts.allowed", input.allowed);
+      if (input.providers !== undefined) {
+        const clean = [...new Set(input.providers.filter((entry): entry is MailConnectKind => (mailConnectKinds as readonly string[]).includes(entry)))];
+        await setOrgSetting(context, "mail.connect.providers", clean);
+      }
+      const next = await this.externalPolicyGet(context);
+      await deps.events?.publish(context, "mail.external.policy.changed", { allowed: next.allowed, providers: next.providers });
+      return next;
+    },
+
+    /**
+     * BP40: explicitly syncs a connected external mailbox with its provider, persisting non-secret folder/inbox counts
+     * and timestamps in `mail_external_sync` and publishing `mail.external.synced`.
+     */
+    async externalSync(context: ExecutionContext, input: { mailbox: string }): Promise<MailExternalSyncResult> {
+      const { mailbox, access } = await use(context, input.mailbox, "read");
+      if (mailbox.provider === "stalwart") {
+        throw new WorkspaceError("invalid_input", `${mailbox.address} is an organization Stalwart mailbox; external sync applies only to connected Gmail, Microsoft 365, and IMAP accounts.`);
+      }
+      await deps.regions?.check(context, mailbox.provider);
+      const targetProvider = providerFor(mailbox.provider);
+      const syncedAt = now();
+      try {
+        // Run sequentially so an expired access token triggers a single refresh-token rotation instead of two concurrent ones.
+        const folderList = targetProvider.folders ? await targetProvider.folders(context.workspace, access) : { folders: [], labels: [] };
+        const page = await targetProvider.search(context.workspace, access, { folder: "inbox", limit: 20 });
+        const inbox = folderList.folders.find((entry) => entry.folder === "inbox");
+        const inboxTotal = inbox?.total ?? page.total;
+        const inboxUnread = inbox?.unread ?? page.messages.filter((message) => message.unread).length;
+        const folderCount = folderList.folders.length + folderList.labels.length;
+        const cursor = page.messages[0]?.id;
+        await repository.putExternalSync({
+          workspace: context.workspace, user: context.actor.id, address: mailbox.address, provider: mailbox.provider,
+          status: "synced", lastSyncedAt: syncedAt, inboxTotal, inboxUnread, folderCount,
+          ...(cursor ? { cursor } : {}), updatedAt: syncedAt,
+        });
+        await deps.events?.publish(context, "mail.external.synced", {
+          user: context.actor.id, address: mailbox.address, provider: mailbox.provider, status: "synced",
+          inboxTotal, inboxUnread, folderCount, syncedAt,
+        }, { subject: mailbox.address });
+        return {
+          mailbox: mailbox.address, provider: mailbox.provider, status: "synced", syncedAt,
+          inboxTotal, inboxUnread, folderCount, messages: page.messages,
+        };
+      } catch (failure) {
+        const detail = failure instanceof WorkspaceError ? failure.toBody().detail : undefined;
+        const isReconnect = failure instanceof WorkspaceError && failure.code === "precondition_failed" && typeof detail === "object" && detail !== null && Boolean((detail as { reconnect?: boolean }).reconnect);
+        const prior = await repository.externalSync(context.workspace, context.actor.id, mailbox.address);
+        const safeError = failure instanceof Error ? failure.message.slice(0, 300) : "External sync failed.";
+        await repository.putExternalSync({
+          workspace: context.workspace, user: context.actor.id, address: mailbox.address, provider: mailbox.provider,
+          status: isReconnect ? "reconnect" : "error",
+          ...(prior?.lastSyncedAt !== undefined ? { lastSyncedAt: prior.lastSyncedAt } : {}),
+          inboxTotal: prior?.inboxTotal ?? 0, inboxUnread: prior?.inboxUnread ?? 0, folderCount: prior?.folderCount ?? 0,
+          ...(prior?.cursor ? { cursor: prior.cursor } : {}), lastError: safeError, updatedAt: now(),
+        });
+        throw failure;
+      }
     },
 
     /** Reads organization spam, malware, attachment size, and mandatory legal signature policy. */

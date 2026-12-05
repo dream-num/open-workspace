@@ -1,7 +1,7 @@
 import { signatureCapabilities, type SignatureUpdate } from "@open-workspace/mail-contracts/signature";
 import {
   deliverabilityCheckIds, deliverabilityRecordTypes, deliverabilityStatuses,
-  deliveryStatuses, MAIL_AI_BODY_LIMIT, MAIL_AI_INSTRUCTIONS_LIMIT, MAIL_AI_QUESTION_LIMIT, MAIL_ASSISTANT_USE, MAIL_IMPORT_MAX_MAILBOXES, mailAbilities, mailAiDraftActions, mailAiReplyModes, mailAiTones, mailBlockedActions, mailConditions, mailConnectKinds, mailFolders, mailImportItemStates, mailImportJobStates, mailImportProviderPresets, mailImportScopes, mailImportSourceKinds, mailModes, mailMoves, mailProtections, mailProviderKinds, mailRuleActionTypes, mailRuleDirections, mailSecurities, mailSpamActions,
+  deliveryStatuses, MAIL_AI_BODY_LIMIT, MAIL_AI_INSTRUCTIONS_LIMIT, MAIL_AI_QUESTION_LIMIT, MAIL_ASSISTANT_USE, MAIL_IMPORT_MAX_MAILBOXES, mailAbilities, mailAiDraftActions, mailAiReplyModes, mailAiTones, mailBlockedActions, mailConditions, mailConnectKinds, mailExternalSyncStatuses, mailFolders, mailImportItemStates, mailImportJobStates, mailImportProviderPresets, mailImportScopes, mailImportSourceKinds, mailModes, mailMoves, mailProtections, mailProviderKinds, mailRuleActionTypes, mailRuleDirections, mailSecurities, mailSpamActions,
 } from "@open-workspace/mail-contracts";
 import { vacationCapabilities, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
@@ -47,12 +47,22 @@ const statusProperties: Record<string, JsonSchema> = {
     items: { type: "object", required: ["provider", "available"], properties: { provider: { type: "string", enum: [...mailConnectKinds] }, available: { type: "boolean" }, reason: { type: "string" }, region: { type: "string", description: "The region the organization declared this provider keeps its mail in. Not available, with why, where its residency policy does not allow it." },
       oauth: { type: "boolean", description: "For imap: true where the organization set an OAuth application for its IMAP servers, so that mail.account.imap.connect signs in there instead of a password." } } },
   },
+  externalAccountsAllowed: { type: "boolean", description: "Whether the organization allows members to connect and sync external mail accounts." },
   adFree: { type: "boolean", description: "Whether the organization's mailbox is strictly advertising-free." },
   limits: {
     type: "object", description: "Effective outbound and inbound attachment size limits in bytes.",
     properties: { outboundAttachmentBytes: { type: "integer" }, inboundAttachmentBytes: { type: "integer" } },
   },
   legalSignature: { type: "string", description: "Active mandatory organization legal signature appended to outgoing mail." },
+};
+const externalSyncSchema: JsonSchema = {
+  type: "object", required: ["status", "inboxTotal", "inboxUnread", "folderCount", "updatedAt"],
+  description: "Persisted non-secret sync metadata for a connected external mailbox.",
+  properties: {
+    status: { type: "string", enum: [...mailExternalSyncStatuses] },
+    lastSyncedAt: { type: "integer" }, inboxTotal: { type: "integer" }, inboxUnread: { type: "integer" },
+    folderCount: { type: "integer" }, cursor: { type: "string" }, lastError: { type: "string" }, updatedAt: { type: "integer" },
+  },
 };
 const mailbox: JsonSchema = {
   type: "object", required: ["address", "name", "provider", "kind", "rights"],
@@ -81,6 +91,7 @@ const mailbox: JsonSchema = {
         },
       },
     },
+    sync: externalSyncSchema,
   },
 };
 
@@ -103,6 +114,7 @@ const accountSchema: JsonSchema = {
     imap: { type: "object", description: "The IMAP server, without the password.", properties: { host: { type: "string" }, port: { type: "integer" }, security: { type: "string" } } },
     smtp: { type: "object", description: "The SMTP server, without the password.", properties: { host: { type: "string" }, port: { type: "integer" }, security: { type: "string" } } },
     createdAt: { type: "integer", description: "When it was first connected, in milliseconds since 1970." },
+    sync: externalSyncSchema,
   },
 };
 const accountAnswer: JsonSchema = { type: "object", required: ["account"], properties: { account: accountSchema } };
@@ -1631,6 +1643,67 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
           },
         },
       }, (input, context) => mail.deliverabilityTestSend(context, input as never)),
+      // --- BP40: External mail accounts policy and explicit sync ---
+      {
+        definition: {
+          ...base, id: "mail.external.policy.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+          acts: [{ act: "read", resource: "mail.server" }],
+          description: "Reads the organization's external mail accounts policy (mail.externalAccounts.allowed), allowed providers (gmail, microsoft, imap), per-provider availability with reasons, and the OAuth callback redirect URI.",
+          input: empty,
+          output: {
+            type: "object", required: ["allowed", "providers", "options", "redirectUri"],
+            properties: {
+              allowed: { type: "boolean" },
+              providers: { type: "array", items: { type: "string", enum: [...mailConnectKinds] } },
+              options: statusProperties.connect,
+              redirectUri: { type: "string" },
+            },
+          },
+        },
+        run: (_input: Input, context: ExecutionContext) => mail.externalPolicyGet(context),
+      },
+      administrative({
+        id: "mail.external.policy.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+        acts: [{ act: "set_policy", resource: "mail.server" }],
+        description: "For organization administrators: enables or disables external mail accounts organization-wide (mail.externalAccounts.allowed) and updates the allowed external provider list (mail.connect.providers), publishing mail.external.policy.changed.",
+        input: {
+          type: "object", additionalProperties: false,
+          properties: {
+            allowed: { type: "boolean", description: "Whether members may connect and sync external mail accounts." },
+            providers: { type: "array", items: { type: "string", enum: [...mailConnectKinds] }, description: "Allowed external mail providers." },
+          },
+        },
+        output: {
+          type: "object", required: ["allowed", "providers", "options", "redirectUri"],
+          properties: {
+            allowed: { type: "boolean" },
+            providers: { type: "array", items: { type: "string", enum: [...mailConnectKinds] } },
+            options: statusProperties.connect,
+            redirectUri: { type: "string" },
+          },
+        },
+      }, (input, context) => mail.externalPolicySet(context, input as never)),
+      {
+        definition: {
+          ...base, id: "mail.external.sync", kind: "command", effect: "write", idempotent: true, openWorld: true, requires: { scopes: ["write"] },
+          acts: [{ act: "read", resource: "mail.mailbox", target: "mailbox", reaches: ["outside"] }],
+          description: "Syncs a connected external mailbox (Gmail, Microsoft 365, or IMAP) with its provider, automatically refreshing an expired access token if needed, persisting non-secret folder and inbox counts in mail_external_sync, and publishing mail.external.synced. Refused when external mail accounts are disabled by organization policy.",
+          input: {
+            type: "object", additionalProperties: false, required: ["mailbox"],
+            properties: { mailbox: { ...mailboxField, description: "The connected external mailbox address to sync." } },
+          },
+          output: {
+            type: "object", required: ["mailbox", "provider", "status", "syncedAt", "inboxTotal", "inboxUnread", "folderCount", "messages"],
+            properties: {
+              mailbox: { type: "string" }, provider: { type: "string", enum: [...mailConnectKinds] },
+              status: { type: "string", enum: [...mailExternalSyncStatuses] },
+              syncedAt: { type: "integer" }, inboxTotal: { type: "integer" }, inboxUnread: { type: "integer" }, folderCount: { type: "integer" },
+              messages: { type: "array", items: { type: "object" } },
+            },
+          },
+        },
+        run: (input: Input, context: ExecutionContext) => mail.externalSync(context, input as never),
+      },
     ];
   }
 

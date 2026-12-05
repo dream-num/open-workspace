@@ -4,13 +4,13 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { importImapProviders, type ImportImapProvider, type PrivateImportGrant } from "@open-workspace/core/mail-import";
 import { administers } from "@open-workspace/core/organization";
 import {
-  mailConnectKinds, type MailAccount, type MailboxAccess, type MailConnectKind, type MailConnectOption, type MailServerAddress, type MailSharedCandidate,
+  mailConnectKinds, type MailAccount, type MailboxAccess, type MailConnectKind, type MailConnectOption, type MailExternalSync, type MailServerAddress, type MailSharedCandidate,
 } from "@open-workspace/mail-contracts";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ImapSecret } from "./providers/imap-client.ts";
-import type { ImapFeatures, MailBindingRecord, MailRepository } from "./repository.ts";
+import type { ImapFeatures, MailBindingRecord, MailExternalSyncRecord, MailRepository } from "./repository.ts";
 import type { MailRegions } from "./residency.ts";
 import { hostAllowed, isLoopback, type MailApplication, type MailSettings, type ServiceAccountKey } from "./settings.ts";
 
@@ -40,7 +40,7 @@ const EARLY_MS = 60_000;
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
 const graphScopes = (graph: string) => ["offline_access", ...["Mail.ReadWrite", "Mail.Send", "Mail.ReadWrite.Shared", "Mail.Send.Shared", "User.Read"].map((name) => `${graphResource(graph)}/${name}`)].join(" ");
 /** Microsoft Graph's scopes are named after its resource: graph.microsoft.com, or a national cloud's. */
-const graphResource = (graph: string) => /^https:\/\/graph\.microsoft\./.test(graph) ? new URL(graph).origin : "https://graph.microsoft.com";
+const graphResource = (graph: string) => /^https:\/\/(?:(?:dod-)?graph\.microsoft\.|microsoftgraph\.chinacloudapi\.cn)/.test(graph) ? new URL(graph).origin : "https://graph.microsoft.com";
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
@@ -120,9 +120,19 @@ export function createAccounts(deps: AccountsDeps) {
   const forget = async (reference: string | undefined) => { if (reference) await deps.secrets?.write("", reference).catch(() => undefined); };
 
   async function changed(context: ExecutionContext, binding: MailBindingRecord, state: "connected" | "reconnect" | "removed") {
+    const kind = binding.kind ?? "personal";
     await deps.events?.publish(context, "mail.account.changed", {
-      user: binding.user, address: binding.address, provider: binding.provider, kind: binding.kind ?? "personal", state,
+      user: binding.user, address: binding.address, provider: binding.provider, kind, state,
     }, { subject: binding.address });
+    if (state === "connected") {
+      await deps.events?.publish(context, "mail.external.connected", {
+        user: binding.user, address: binding.address, provider: binding.provider, kind,
+      }, { subject: binding.address });
+    } else if (state === "removed") {
+      await deps.events?.publish(context, "mail.external.disconnected", {
+        user: binding.user, address: binding.address, provider: binding.provider, kind,
+      }, { subject: binding.address });
+    }
   }
   async function audited(context: ExecutionContext, capability: string, address: string) {
     await deps.audit?.add({
@@ -131,20 +141,22 @@ export function createAccounts(deps: AccountsDeps) {
     }).catch(() => undefined);
   }
 
-  /** Where a person may connect a mailbox now, each with why not (MAIL-007). */
+  /** Where a person may connect a mailbox now, each with why not (MAIL-007, MAIL-EXT-003). */
   async function options(workspace: string): Promise<MailConnectOption[]> {
-    const allowed = await settings.providers(workspace);
+    const orgAllowed = await settings.externalAccountsAllowed(workspace);
+    const allowedProviders = await settings.providers(workspace);
     const servers = await settings.imapServers(workspace);
     return Promise.all(mailConnectKinds.map(async (provider): Promise<MailConnectOption> => {
-      const option = await offered(workspace, provider, allowed, servers);
-      if (!deps.regions || !allowed.includes(provider)) return option;
+      const option = await offered(workspace, provider, orgAllowed, allowedProviders, servers);
+      if (!deps.regions || !orgAllowed || !allowedProviders.includes(provider)) return option;
       // G7: where the provider would keep the mail, and whether the organization's policy allows it (GLB-054).
       const { region, residency } = await deps.regions.of(systemContext(workspace), provider);
       return { ...option, ...(region ? { region } : {}), ...(option.available && residency && !residency.allowed ? { available: false, reason: residency.reason } : {}) };
     }));
   }
-  async function offered(workspace: string, provider: MailConnectKind, allowed: MailConnectKind[], servers: string[]): Promise<MailConnectOption> {
-    if (!allowed.includes(provider)) return { provider, available: false, reason: "The organization does not let people connect mailboxes here." };
+  async function offered(workspace: string, provider: MailConnectKind, orgAllowed: boolean, allowedProviders: MailConnectKind[], servers: string[]): Promise<MailConnectOption> {
+    if (!orgAllowed) return { provider, available: false, reason: "External mail accounts are disabled by your organization administrator." };
+    if (!allowedProviders.includes(provider)) return { provider, available: false, reason: "The organization does not let people connect mailboxes here." };
     if (!deps.secrets) return { provider, available: false, reason: "This server keeps no sealed secrets." };
     if (provider === "imap") {
       if (!servers.length) return { provider, available: false, reason: "The organization allows no IMAP server yet. An administrator names them in Admin › Apps › Mail." };
@@ -155,8 +167,13 @@ export function createAccounts(deps: AccountsDeps) {
   }
   async function allowed(context: ExecutionContext, provider: MailConnectKind) {
     const { workspace } = context;
-    const option = await offered(workspace, provider, await settings.providers(workspace), await settings.imapServers(workspace));
-    if (!option.available) throw new WorkspaceError(provider === "imap" || !(await settings.providers(workspace)).includes(provider) ? "forbidden" : "not_configured", option.reason ?? "Not available.");
+    const orgAllowed = await settings.externalAccountsAllowed(workspace);
+    if (!orgAllowed) {
+      throw new WorkspaceError("forbidden", "External mail accounts are disabled by your organization administrator.", { detail: { reason: "EXTERNAL_ACCOUNTS_DISABLED", provider } });
+    }
+    const allowedProviders = await settings.providers(workspace);
+    const option = await offered(workspace, provider, orgAllowed, allowedProviders, await settings.imapServers(workspace));
+    if (!option.available) throw new WorkspaceError(provider === "imap" || !allowedProviders.includes(provider) ? "forbidden" : "not_configured", option.reason ?? "Not available.");
     // Checked as the caller, so that a refusal by the residency policy is recorded with who asked (G9).
     await deps.regions?.check(context, provider);
   }
@@ -215,7 +232,7 @@ export function createAccounts(deps: AccountsDeps) {
     let response: Response;
     try {
       response = await fetcher(audience, {
-        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+        method: "POST", redirect: "error", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
         body: new URLSearchParams({ grant_type: JWT_BEARER, assertion: `${unsigned}.${signature}` }), signal: AbortSignal.timeout(15_000),
       });
     } catch (error) {
@@ -233,7 +250,7 @@ export function createAccounts(deps: AccountsDeps) {
     let response: Response;
     try {
       response = await fetcher(`${gmail}/gmail/v1/users/${encodeURIComponent(address)}/settings/delegates/${encodeURIComponent(via)}`, {
-        headers: { authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(15_000),
+        redirect: "error", headers: { authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(15_000),
       });
     } catch (error) {
       throw new WorkspaceError("unavailable", `Gmail does not answer: ${(error as Error).message}`, { retryable: true });
@@ -290,6 +307,15 @@ export function createAccounts(deps: AccountsDeps) {
         const current = (await store.bindings(workspace, binding.user)).find(entry => entry.address === binding.address);
         if (!current || current.provider !== binding.provider || current.secret !== binding.secret || current.state === "reconnect") return;
         await store.putBinding({ ...current, state: "reconnect", reason });
+        if (current.provider !== "stalwart") {
+          const prior = await store.externalSync(workspace, current.user, current.address);
+          await store.putExternalSync({
+            workspace, user: current.user, address: current.address, provider: current.provider,
+            status: "reconnect", ...(prior?.lastSyncedAt !== undefined ? { lastSyncedAt: prior.lastSyncedAt } : {}),
+            inboxTotal: prior?.inboxTotal ?? 0, inboxUnread: prior?.inboxUnread ?? 0, folderCount: prior?.folderCount ?? 0,
+            ...(prior?.cursor ? { cursor: prior.cursor } : {}), lastError: reason.slice(0, 300), updatedAt: now(),
+          });
+        }
         return current;
       });
       if (lapsed) await changed(systemContext(workspace), lapsed, "reconnect");
@@ -330,12 +356,19 @@ export function createAccounts(deps: AccountsDeps) {
     },
   };
 
-  function view(binding: MailBindingRecord): MailAccount {
+  const syncView = (record: MailExternalSyncRecord | undefined): MailExternalSync | undefined => record && {
+    status: record.status, ...(record.lastSyncedAt !== undefined ? { lastSyncedAt: record.lastSyncedAt } : {}),
+    inboxTotal: record.inboxTotal, inboxUnread: record.inboxUnread, folderCount: record.folderCount,
+    ...(record.cursor ? { cursor: record.cursor } : {}), ...(record.lastError ? { lastError: record.lastError } : {}), updatedAt: record.updatedAt,
+  };
+  function view(binding: MailBindingRecord, sync?: MailExternalSyncRecord): MailAccount {
     if (binding.kind === "organization-sender") throw new WorkspaceError("forbidden", "A sending grant is not a personal mailbox connection.");
+    const mappedSync = syncView(sync);
     return {
       address: binding.address, name: binding.name ?? binding.address, provider: binding.provider as MailConnectKind, kind: binding.kind ?? "personal", state: binding.state,
       ...(binding.reason ? { reason: binding.reason } : {}), ...(binding.via ? { via: binding.via } : {}),
       ...(binding.server ? { imap: binding.server.imap, smtp: binding.server.smtp, auth: binding.server.auth ?? "password" } : {}), createdAt: binding.createdAt,
+      ...(mappedSync ? { sync: mappedSync } : {}),
     };
   }
   const connectedOf = async (workspace: string, user: string) => (await repository.bindings(workspace, user)).filter((binding) => binding.provider !== "stalwart");
@@ -343,6 +376,7 @@ export function createAccounts(deps: AccountsDeps) {
   /** Keeps a mailbox a person connected, in place of one at the same address, and forgets the credential it replaced. */
   async function keep(context: ExecutionContext, binding: MailBindingRecord) {
     let before: MailBindingRecord | undefined;
+    let syncRecord: MailExternalSyncRecord | undefined;
     try {
       await repository.atomically(async store => {
         const rows = await store.bindings(context.workspace);
@@ -351,6 +385,17 @@ export function createAccounts(deps: AccountsDeps) {
         before = rows.find(row => row.user === binding.user && row.address === binding.address);
         if (before && before.provider !== binding.provider) throw new WorkspaceError("conflict", `You have ${binding.address} already, at another provider. Remove it first.`);
         await store.putBinding({ ...binding, createdAt: before?.createdAt ?? binding.createdAt });
+        if (binding.provider !== "stalwart") {
+          const prior = await store.externalSync(context.workspace, binding.user, binding.address);
+          syncRecord = {
+            workspace: context.workspace, user: binding.user, address: binding.address, provider: binding.provider,
+            status: prior?.lastSyncedAt !== undefined ? "synced" : "idle",
+            ...(prior?.lastSyncedAt !== undefined ? { lastSyncedAt: prior.lastSyncedAt } : {}),
+            inboxTotal: prior?.inboxTotal ?? 0, inboxUnread: prior?.inboxUnread ?? 0, folderCount: prior?.folderCount ?? 0,
+            ...(prior?.cursor ? { cursor: prior.cursor } : {}), updatedAt: now(),
+          };
+          await store.putExternalSync(syncRecord);
+        }
       });
     } catch (error) {
       await forget(binding.secret);
@@ -358,16 +403,37 @@ export function createAccounts(deps: AccountsDeps) {
     }
     if (before?.secret && before.secret !== binding.secret) await forget(before.secret);
     await changed(context, binding, "connected");
-    return view({ ...binding, createdAt: before?.createdAt ?? binding.createdAt });
+    return view({ ...binding, createdAt: before?.createdAt ?? binding.createdAt }, syncRecord);
   }
 
-  /** Takes a mailbox away with what reaches through it, forgetting its credential. */
+  /** Best-effort provider-side OAuth token revocation before local token wipe on disconnect (MAIL-EXT-002). */
+  async function revokeAtProvider(workspace: string, binding: MailBindingRecord) {
+    if (binding.provider !== "gmail" || !binding.secret) return;
+    const kept = await opened(binding);
+    const tokenValue = kept && "access" in kept ? (kept.refresh ?? kept.access) : undefined;
+    if (!tokenValue) return;
+    try {
+      const { googleRevoke } = await settings.endpoints(workspace);
+      await fetcher(googleRevoke, {
+        method: "POST", redirect: "error",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ token: tokenValue }),
+        signal: AbortSignal.timeout(5_000),
+      });
+    } catch {
+      // Best-effort revocation must never block local disconnect and secret wipe.
+    }
+  }
+
+  /** Takes a mailbox away with what reaches through it, revoking/forgetting its credential and purging sync state. */
   async function drop(context: ExecutionContext, user: string, address: string) {
     const all = await repository.bindings(context.workspace, user);
     const target = all.find((entry) => entry.address === address && entry.provider !== "stalwart");
     if (!target) return false;
     for (const binding of [target, ...all.filter((entry) => entry.via === address && entry.provider !== "stalwart")]) {
+      await revokeAtProvider(context.workspace, binding);
       await repository.removeBinding(context.workspace, user, binding.address);
+      await repository.removeExternalSync(context.workspace, user, binding.address);
       await forget(binding.secret);
       if (binding.kind === "delegated") delegatedTokens.delete(delegatedKey(context.workspace, binding.address, binding.via ?? ""));
       await changed(context, binding, "removed");
@@ -516,7 +582,12 @@ export function createAccounts(deps: AccountsDeps) {
 
     /** The mailboxes the caller connected, never their credentials. */
     async list(context: ExecutionContext): Promise<MailAccount[]> {
-      return (await connectedOf(context.workspace, context.actor.id)).map(view);
+      const [bindings, syncs] = await Promise.all([
+        connectedOf(context.workspace, context.actor.id),
+        repository.externalSyncs(context.workspace, context.actor.id),
+      ]);
+      const byAddress = new Map(syncs.map((entry) => [entry.address, entry]));
+      return bindings.map((binding) => view(binding, byAddress.get(binding.address)));
     },
 
     /** For administrators: everyone's connected mailboxes, with whose they are. */
@@ -570,6 +641,7 @@ export function createAccounts(deps: AccountsDeps) {
     async finish(context: ExecutionContext, input: { state: string; code?: string; error?: string }) {
       if (input.state.startsWith(importStatePrefix)) throw new WorkspaceError("not_found", "Finish the import sign-in in your browser.");
       const { signIn, sealed } = await takeSignIn(context, input.state);
+      await allowed(context, signIn.provider);
       let pending: PendingImap | undefined;
       if (signIn.provider === "imap") {
         try { pending = JSON.parse(sealed) as PendingImap; } catch { /* refused below */ }
@@ -595,9 +667,14 @@ export function createAccounts(deps: AccountsDeps) {
       }
       const endpoints = await settings.endpoints(context.workspace);
       // The mailbox is the one the provider names for the grant, never one the page or the person says.
-      const profile = signIn.provider === "gmail"
-        ? await fetcher(`${endpoints.gmail}/gmail/v1/users/me/profile`, { headers: { authorization: `Bearer ${token}` } })
-        : await fetcher(`${endpoints.graph}/v1.0/me?$select=mail,userPrincipalName,displayName`, { headers: { authorization: `Bearer ${token}` } });
+      let profile: Response;
+      try {
+        profile = signIn.provider === "gmail"
+          ? await fetcher(`${endpoints.gmail}/gmail/v1/users/me/profile`, { redirect: "error", headers: { authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(15_000) })
+          : await fetcher(`${endpoints.graph}/v1.0/me?$select=mail,userPrincipalName,displayName`, { redirect: "error", headers: { authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
+      } catch (error) {
+        throw new WorkspaceError("unavailable", `${name} does not answer: ${(error as Error).message}`, { retryable: true });
+      }
       if (!profile.ok) throw new WorkspaceError("precondition_failed", `${name} did not say which mailbox the sign-in is for (${profile.status}).`);
       const said = await profile.json() as { emailAddress?: string; mail?: string | null; userPrincipalName?: string; displayName?: string };
       const address = (said.emailAddress ?? said.mail ?? said.userPrincipalName ?? "").trim().toLowerCase();
@@ -643,6 +720,7 @@ export function createAccounts(deps: AccountsDeps) {
       const address = input.address.trim().toLowerCase();
       if (!ADDRESS.test(address)) throw new WorkspaceError("invalid_input", `${input.address} is not an address.`);
       const own = await ownMailbox(context, via);
+      await allowed(context, own.provider as MailConnectKind);
       if (address === via) throw new WorkspaceError("invalid_input", "That is your own mailbox.");
       if (own.provider === "gmail") return { account: await addDelegated(context, own, address, input.name) };
       if (!deps.probeShared) throw new WorkspaceError("not_configured", "This server cannot reach Microsoft 365.");
@@ -663,6 +741,7 @@ export function createAccounts(deps: AccountsDeps) {
     async findShared(context: ExecutionContext, input: { mailbox: string }) {
       const via = input.mailbox.trim().toLowerCase();
       const own = await ownMailbox(context, via);
+      await allowed(context, own.provider as MailConnectKind);
       if (own.provider !== "microsoft") {
         throw new WorkspaceError("unsupported", "Gmail tells only the mailbox that delegates who its delegates are: a mailbox delegated to you is opened by its address (mail.account.shared.add).", { hintCapabilities: ["mail.account.shared.add"] });
       }

@@ -1,5 +1,5 @@
 import type {
-  MailAliasRecord, MailBindingRecord, MailBlockedSenderRecord, MailDeliveryRecord, MailDeliverySearch, MailImportItemRecord, MailImportJobRecord, MailOrgRuleRecord, MailSendRecord, MailSignInRecord, SharedMailboxRecord, SharedMemberRecord,
+  MailAliasRecord, MailBindingRecord, MailBlockedSenderRecord, MailDeliveryRecord, MailDeliverySearch, MailExternalSyncRecord, MailImportItemRecord, MailImportJobRecord, MailOrgRuleRecord, MailSendRecord, MailSignInRecord, SharedMailboxRecord, SharedMemberRecord,
 } from "@open-workspace/mail-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -242,7 +242,34 @@ export const mailImportJobsMigration: Migration = {
   sqlite: importJobsTables("INTEGER"), postgres: importJobsTables("BIGINT"),
 };
 
-export const mailTables = ["mail_star_operations", "mail_imports", "mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery", "mail_aliases", "mail_org_rules", "mail_blocked_senders", "mail_import_jobs", "mail_import_items"] as const;
+/*
+ * BP40: persisted non-secret sync metadata for external mail accounts (Gmail, Microsoft 365, IMAP).
+ * Stores only counts, status, timestamps, and sanitized error messages — never credentials or message content.
+ */
+const externalSync = (big: string) => `
+  CREATE TABLE mail_external_sync (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    address TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    status TEXT NOT NULL,
+    last_synced_at ${big},
+    inbox_total INTEGER NOT NULL DEFAULT 0,
+    inbox_unread INTEGER NOT NULL DEFAULT 0,
+    folder_count INTEGER NOT NULL DEFAULT 0,
+    cursor TEXT,
+    last_error TEXT,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, user_id, address)
+  );
+  CREATE INDEX mail_external_sync_user ON mail_external_sync (workspace_id, user_id);
+`;
+export const mailExternalSyncMigration: Migration = {
+  id: 545, name: "external mail account sync metadata without credentials or message content",
+  sqlite: externalSync("INTEGER"), postgres: externalSync("BIGINT"),
+};
+
+export const mailTables = ["mail_star_operations", "mail_imports", "mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery", "mail_aliases", "mail_org_rules", "mail_blocked_senders", "mail_import_jobs", "mail_import_items", "mail_external_sync"] as const;
 
 type Big = number | string;
 export interface MailBindingRow {
@@ -405,4 +432,25 @@ export const importItemRow = (row: MailImportItemRow): MailImportItemRecord => (
   errors: JSON.parse(row.errors),
   ...(row.last_error !== null ? { lastError: row.last_error } : {}),
   attempts: Number(row.attempts), createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});
+
+export interface MailExternalSyncRow {
+  workspace_id: string; user_id: string; address: string; provider: string; status: string;
+  last_synced_at: Big | null; inbox_total: Big; inbox_unread: Big; folder_count: Big;
+  cursor: string | null; last_error: string | null; updated_at: Big;
+}
+export const externalSyncValues = (record: MailExternalSyncRecord) => [
+  record.workspace, record.user, record.address, record.provider, record.status,
+  record.lastSyncedAt ?? null, record.inboxTotal, record.inboxUnread, record.folderCount,
+  record.cursor ?? null, record.lastError ?? null, record.updatedAt,
+];
+export const externalSyncRow = (row: MailExternalSyncRow): MailExternalSyncRecord => ({
+  workspace: row.workspace_id, user: row.user_id, address: row.address,
+  provider: row.provider as MailExternalSyncRecord["provider"],
+  status: row.status as MailExternalSyncRecord["status"],
+  ...(row.last_synced_at !== null && row.last_synced_at !== undefined ? { lastSyncedAt: Number(row.last_synced_at) } : {}),
+  inboxTotal: Number(row.inbox_total), inboxUnread: Number(row.inbox_unread), folderCount: Number(row.folder_count),
+  ...(row.cursor !== null ? { cursor: row.cursor } : {}),
+  ...(row.last_error !== null ? { lastError: row.last_error } : {}),
+  updatedAt: Number(row.updated_at),
 });

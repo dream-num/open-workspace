@@ -49,7 +49,7 @@ test("spacePlaceMemoryPolicy enforces membership, non-member guest hiding, DM/en
   const policy = spacePlaceMemoryPolicy({
     chat: { rolesOf: async () => roles },
     repository,
-    settings: { retention: async () => ({ directDays: 0, spaceDays: 30 }) },
+    settings: { retention: async () => ({ directDays: 0, spaceDays: 30, messageExpiryDays: 0 }) },
     delegations: () => delegations,
     now: () => now,
   });

@@ -17,10 +17,12 @@ export interface TrustedDomains {
   /** Checks every address in `addresses`, refusing at the first address outside the organization's allowed domains. */
   checkAddresses(workspace: string, addresses: readonly string[], action: TrustedDomainAction): Promise<void>;
   /**
-   * Refuses if the organization limits external collaboration to trusted partner domains and `userId` is a guest whose
-   * email domain is not allowed (or who has no email address). Active non-guest members and service accounts pass.
+   * Refuses if the organization limits external collaboration to trusted partner domains (or `options.requireTrusted`
+   * is true, as when Chat sets `chat.externalMessaging` or `chat.externalSpaces` to `trusted_domains`) and `userId` is
+   * a guest whose email domain is not allowed (or who has no email address). Active non-guest members and service
+   * accounts pass.
    */
-  checkUser(workspace: string, userId: string, action: TrustedDomainAction): Promise<void>;
+  checkUser(workspace: string, userId: string, action: TrustedDomainAction, options?: { requireTrusted?: boolean }): Promise<void>;
 }
 
 /** The organization module provides it. */

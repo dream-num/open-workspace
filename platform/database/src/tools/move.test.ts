@@ -256,8 +256,12 @@ async function seeded() {
   });
   const chat = sqliteChat(database);
   await chat.putConversation({
-    workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false,
+    workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
     settings: { membersMayAdd: false, everyone: "managers" }, createdBy: "u-ada", createdAt: now, changedAt: now, lastPosition: 1, lastActivityAt: now, version: 1,
+  });
+  await chat.putInvitation({
+    workspace: "default", id: "inv-move-1", conversation: "studio", user: "u-grace", invitedBy: "u-ada", role: "member",
+    history: { mode: "all" }, state: "pending", createdAt: now,
   });
   await chat.putMember({ workspace: "default", conversation: "studio", user: "u-ada", role: "manager", state: "active", firstPosition: 1,
     history: { mode: "all" }, addedAt: now, notify: "default", muted: false, starred: false, changedAt: now });
@@ -502,6 +506,7 @@ function expectedTables() {
     { table: "chat_polls", rows: 1 }, { table: "chat_poll_votes", rows: 1 }, { table: "chat_poll_receipts", rows: 1 }, { table: "chat_poll_anon_votes", rows: 1 },
     { table: "chat_surveys", rows: 1 }, { table: "chat_survey_receipts", rows: 1 }, { table: "chat_survey_responses", rows: 1 },
     { table: "chat_standups", rows: 1 }, { table: "chat_standup_rounds", rows: 1 }, { table: "chat_standup_prompts", rows: 1 },
+    { table: "chat_invitations", rows: 1 },
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
     { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },
@@ -631,6 +636,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await moved.marks("default", "u-grace"), { folder: { starred: true } });
   const [chatBefore, chatMoved] = [sqliteChat(source), postgresChat(target)];
   assert.deepEqual(await chatMoved.conversation("default", "studio"), await chatBefore.conversation("default", "studio"));
+  assert.equal((await chatMoved.conversation("default", "studio"))?.historyEnabled, false);
+  assert.deepEqual(await chatMoved.invitationsForUser("default", "u-grace", "pending"), await chatBefore.invitationsForUser("default", "u-grace", "pending"));
   assert.deepEqual(await chatMoved.member("default", "studio", "u-ada"), await chatBefore.member("default", "studio", "u-ada"));
   assert.deepEqual(await chatMoved.message("default", "report"), await chatBefore.message("default", "report"));
   const movedChatRules = postgresChat(target);

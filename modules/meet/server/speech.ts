@@ -157,25 +157,7 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
     }
 
     const callRef: ResourceRef = { workspace: context.workspace, type: CALL_RESOURCE, id: input.call };
-    const authorize = async () => {
-      if (delegation.role === "attendee") {
-        const stillInForce = (await options.delegations?.()?.inForce(context.workspace, { type: CALL_RESOURCE, id: input.call }) ?? [])
-          .some((d) => d.id === delegation.id);
-        if (!stillInForce) throw new WorkspaceError("forbidden", "The attending agent's appointment has ended.");
-        const activeFloor = await agents.floor?.(context.workspace, input.call);
-        if (!activeFloor || activeFloor.delegation !== delegation.id) {
-          throw new WorkspaceError("forbidden", "This attending agent no longer holds the speaking floor (AGH-025).");
-        }
-      } else {
-        const still = await options.inForce(context.workspace, input.call);
-        if (!still || still.delegation.id !== delegation.id) {
-          throw new WorkspaceError("forbidden", "The agent's appointment has ended.");
-        }
-      }
-      const livePlace = await agents.get(context.workspace, input.call, delegation.id);
-      if (!livePlace) throw new WorkspaceError("not_found", "This agent is no longer in the call.");
-      if (livePlace.held) throw new WorkspaceError("conflict", "A host took over from the agent, so it is held and cannot speak.");
-
+    const checkAudience = async () => {
       const audiences = options.audiences();
       if (allSources.length) {
         if (!audiences) throw new WorkspaceError("forbidden", "The audience service is unavailable, so sources cannot be checked for everyone in the call.");
@@ -186,9 +168,39 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
         if (!currentAudience) throw new WorkspaceError("forbidden", "The call has no active audience.");
       }
     };
+    const authorize = async () => {
+      if (delegation.role === "attendee") {
+        const [inForceAll, activeFloor, livePlace] = await Promise.all([
+          options.delegations?.()?.inForce(context.workspace, { type: CALL_RESOURCE, id: input.call }) ?? Promise.resolve([]),
+          agents.floor?.(context.workspace, input.call),
+          agents.get(context.workspace, input.call, delegation.id),
+          checkAudience(),
+        ]);
+        if (!inForceAll.some((d) => d.id === delegation.id)) {
+          throw new WorkspaceError("forbidden", "The attending agent's appointment has ended.");
+        }
+        if (!activeFloor || activeFloor.delegation !== delegation.id) {
+          throw new WorkspaceError("forbidden", "This attending agent no longer holds the speaking floor (AGH-025).");
+        }
+        if (!livePlace) throw new WorkspaceError("not_found", "This agent is no longer in the call.");
+        if (livePlace.held) throw new WorkspaceError("conflict", "A host took over from the agent, so it is held and cannot speak.");
+      } else {
+        const [still, livePlace] = await Promise.all([
+          options.inForce(context.workspace, input.call),
+          agents.get(context.workspace, input.call, delegation.id),
+          checkAudience(),
+        ]);
+        if (!still || still.delegation.id !== delegation.id) {
+          throw new WorkspaceError("forbidden", "The agent's appointment has ended.");
+        }
+        if (!livePlace) throw new WorkspaceError("not_found", "This agent is no longer in the call.");
+        if (livePlace.held) throw new WorkspaceError("conflict", "A host took over from the agent, so it is held and cannot speak.");
+      }
+    };
 
-    // Check audience and standing before spending model quota or sending bytes outside (AGH-011).
-    await authorize();
+    // Check audience before spending model quota or sending bytes outside (AGH-011); standing & hold were just verified above
+    // and `authorize` re-checks all three in parallel right before `models.speakStream` dispatches to the provider.
+    await checkAudience();
 
     if (!models.speakStream) {
       throw new WorkspaceError("unsupported", "This workspace's speech model service does not support streaming speech synthesis.");
@@ -196,6 +208,7 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
     const voice = row?.settings.voice;
     const language = input.language ?? row?.settings.language ?? meeting?.languages?.caption ?? meeting?.languages?.transcription;
     const utteranceId = randomUUID();
+    const synthStart = performance.now();
     const synth = await models.speakStream({
       use: MEET_AGENT_SPEECH_USE,
       text: input.text,
@@ -206,6 +219,7 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
       ...(signal ? { signal } : {}),
       authorize,
     }, context);
+    const synthMs = Math.max(0, performance.now() - synthStart);
 
     const format = synth.format === "opus" ? "opus" : "pcm16";
     const spoken = await agents.say(context.workspace, input.call, delegation.id, {
@@ -216,6 +230,7 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
       interrupt: input.interrupt,
       text: input.text,
       ...(language ? { language } : {}),
+      synthMs,
     });
 
     if (delegation.role === "attendee" && attendeeSpeechKind === "update" && options.onAttendeeSpoke) {

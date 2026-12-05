@@ -1,7 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ImportSourceServer, MailImportView } from "@open-workspace/core/mail-import";
 import type {
-  DeliveryStatus, MailBlockedAction, MailOrgRuleAction, MailOrgRuleConditions, MailProviderKind, MailRuleDirection, MailServerAddress, RetainedMailAccess, SendOutcome,
+  DeliveryStatus, MailBlockedAction, MailConnectKind, MailExternalSyncStatus, MailImportFolderProgress, MailImportItemError, MailImportItemState, MailImportJobState, MailImportProviderPreset, MailImportScope, MailImportSourceKind, MailOrgRuleAction, MailOrgRuleConditions, MailProviderKind, MailRuleDirection, MailSecurity, MailServerAddress, RetainedMailAccess, SendOutcome,
 } from "@open-workspace/mail-contracts";
 import { token } from "@open-workspace/server-core/module";
 
@@ -186,6 +186,74 @@ export interface MailBlockedSenderRecord {
   createdAt: number;
 }
 
+/** BP23: an organization bulk migration or member personal mail import job. Never holds plaintext credentials. */
+export interface MailImportJobRecord {
+  workspace: string;
+  id: string;
+  scope: MailImportScope;
+  sourceKind: MailImportSourceKind;
+  provider?: MailImportProviderPreset;
+  name: string;
+  ownerId: string;
+  createdBy: string;
+  sourceHost?: string;
+  sourcePort?: number;
+  sourceSecurity?: MailSecurity;
+  folderMap: Record<string, string>;
+  state: MailImportJobState;
+  totalItems: number;
+  completedItems: number;
+  failedItems: number;
+  messagesCopied: number;
+  messagesSkipped: number;
+  messagesFailed: number;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+  completedAt?: number;
+}
+
+/** BP23: one mailbox item inside a mail import job, with sealed credential ref and idempotent dedup keys. */
+export interface MailImportItemRecord {
+  workspace: string;
+  jobId: string;
+  id: string;
+  sourceAddress: string;
+  sourceUser: string;
+  targetAddress: string;
+  targetUser: string;
+  /** Sealed secret ref in SECRETS; erased on completion/cancellation and never exposed in views. */
+  secretRef?: string;
+  state: MailImportItemState;
+  folders: MailImportFolderProgress[];
+  /** Deterministic hashes of already-imported (folder, messageId/uid) pairs for idempotent resumption. */
+  importedKeys: string[];
+  messagesCopied: number;
+  messagesSkipped: number;
+  messagesFailed: number;
+  errors: MailImportItemError[];
+  lastError?: string;
+  attempts: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** BP40: persisted non-secret sync metadata for a connected external mailbox. */
+export interface MailExternalSyncRecord {
+  workspace: string;
+  user: string;
+  address: string;
+  provider: MailConnectKind;
+  status: MailExternalSyncStatus;
+  lastSyncedAt?: number;
+  inboxTotal: number;
+  inboxUnread: number;
+  folderCount: number;
+  cursor?: string;
+  lastError?: string;
+  updatedAt: number;
+}
+
 export interface MailRepository {
   starOperation(workspace: string, key: string): Promise<MailStarOperation | undefined>;
   /** Insert, replace or remove only the expected revision. */
@@ -249,6 +317,18 @@ export interface MailRepository {
   blockedSenders(workspace: string, user: string): Promise<MailBlockedSenderRecord[]>;
   putBlockedSender(record: MailBlockedSenderRecord): Promise<void>;
   removeBlockedSender(workspace: string, user: string, sender: string): Promise<boolean>;
+  /** BP23: organization bulk migration and personal mail import jobs & per-mailbox items. */
+  importJobs(workspace: string, filter?: { scope?: MailImportScope; ownerId?: string }): Promise<MailImportJobRecord[]>;
+  importJob(workspace: string, id: string): Promise<MailImportJobRecord | undefined>;
+  putImportJob(job: MailImportJobRecord): Promise<void>;
+  importItems(workspace: string, jobId: string): Promise<MailImportItemRecord[]>;
+  importItem(workspace: string, jobId: string, id: string): Promise<MailImportItemRecord | undefined>;
+  putImportItem(item: MailImportItemRecord): Promise<void>;
+  /** BP40: persisted non-secret sync state for connected external mailboxes. */
+  externalSyncs(workspace: string, user?: string): Promise<MailExternalSyncRecord[]>;
+  externalSync(workspace: string, user: string, address: string): Promise<MailExternalSyncRecord | undefined>;
+  putExternalSync(record: MailExternalSyncRecord): Promise<void>;
+  removeExternalSync(workspace: string, user: string, address: string): Promise<boolean>;
   atomically<T>(change: (store: MailRepository) => Promise<T>): Promise<T>;
 }
 

@@ -68,6 +68,8 @@ export interface UploadOptions {
   release(keys: string[]): Promise<void>;
   /** Enforces organization/group file creation controls before starting a new upload. */
   checkCreation?: (caller: Caller, kind: string) => Promise<void>;
+  /** Enforces pooled/user/shared-drive storage quotas before starting or finishing an upload. */
+  checkQuota?: (caller: Caller, target: { parentId?: string | null; fileId?: string }, deltaBytes: number, operation?: "upload") => Promise<void>;
   now?: () => number;
 }
 
@@ -128,6 +130,9 @@ export function uploadsOf(options: UploadOptions) {
       const file = (await repository.catalog(workspace, [input.file])).find((candidate) => candidate.id === input.file);
       if (!file) throw new WorkspaceError("not_found", "There is no such file.");
       if (file.kind === "folder" || file.kind === "project") throw invalid("A folder holds no bytes of its own.");
+      const prevContent = await repository.content(workspace, file.id);
+      const existingBytes = Math.max(file.size ?? 0, prevContent?.size ?? 0);
+      await options.checkQuota?.(caller, { fileId: file.id }, Math.max(0, size - existingBytes), "upload");
       fileId = file.id;
     } else {
       const name = typeof input.name === "string" ? input.name.trim() : "";
@@ -137,6 +142,7 @@ export function uploadsOf(options: UploadOptions) {
       await options.checkCreation?.(caller, kind);
       const parentId = input.folder ?? null;
       if (parentId) await access.check(caller, parentId, "create_child");
+      await options.checkQuota?.(caller, { parentId }, size, "upload");
       fileId = randomUUID();
       entry = {
         kind, name, parentId, ...(kind === "upload" && directUpload(caller) ? { personalUpload: true } : {}), ...(input.mediaType ? { mediaType: input.mediaType } : {}),
@@ -202,6 +208,17 @@ export function uploadsOf(options: UploadOptions) {
       if (entry) await options.checkCreation?.(caller, entry.kind);
       if (entry?.parentId) await access.check(caller, entry.parentId, "create_child");
       if (!entry) await access.check(caller, fileId, "edit");
+      if (entry) {
+        await options.checkQuota?.(caller, { parentId: entry.parentId }, facts.size, "upload");
+      } else {
+        const file = (await repository.catalog(workspace, [fileId])).find((candidate) => candidate.id === fileId);
+        const prevContent = await repository.content(workspace, fileId);
+        const existingBytes = Math.max(
+          file?.size ?? 0,
+          prevContent ? (prevContent.kind === "snapshot" ? Buffer.byteLength(prevContent.body ?? "", "utf8") : (prevContent.size ?? 0)) : 0,
+        );
+        await options.checkQuota?.(caller, { fileId }, Math.max(0, facts.size - existingBytes), "upload");
+      }
       await repository.atomically(async (store) => {
         if (!await store.finishUpload(workspace, id, writer, now())) throw new WorkspaceError("conflict", "The upload was given up while it was finishing.");
         const catalog = await store.catalog(workspace);

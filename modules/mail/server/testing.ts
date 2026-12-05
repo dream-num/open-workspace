@@ -234,5 +234,83 @@ export function mailRepositoryContract(name: string, make: () => MailRepository 
     assert.equal(await store.removeBlockedSender("default", "ada", "@noise.test"), false);
     assert.equal((await store.blockedSenders("default", "grace")).length, 1);
     assert.equal((await store.blockedSenders("other", "ada")).length, 1);
+
+    // BP40: external mailbox sync metadata
+    await store.putExternalSync({
+      workspace: "default", user: "ada", address: "ada@gmail.test", provider: "gmail", status: "synced",
+      lastSyncedAt: 500, inboxTotal: 12, inboxUnread: 3, folderCount: 5, cursor: "g-12", updatedAt: 500,
+    });
+    await store.putExternalSync({
+      workspace: "default", user: "grace", address: "grace@contoso.test", provider: "microsoft", status: "idle",
+      inboxTotal: 0, inboxUnread: 0, folderCount: 0, updatedAt: 400,
+    });
+    await store.putExternalSync({
+      workspace: "other", user: "ada", address: "ada@gmail.test", provider: "gmail", status: "error",
+      inboxTotal: 1, inboxUnread: 1, folderCount: 2, lastError: "Provider unavailable", updatedAt: 450,
+    });
+    assert.deepEqual(await store.externalSync("default", "ada", "ada@gmail.test"), {
+      workspace: "default", user: "ada", address: "ada@gmail.test", provider: "gmail", status: "synced",
+      lastSyncedAt: 500, inboxTotal: 12, inboxUnread: 3, folderCount: 5, cursor: "g-12", updatedAt: 500,
+    });
+    assert.deepEqual((await store.externalSyncs("default")).map((entry) => [entry.user, entry.address]), [["ada", "ada@gmail.test"], ["grace", "grace@contoso.test"]]);
+    assert.deepEqual((await store.externalSyncs("default", "ada")).map((entry) => entry.address), ["ada@gmail.test"]);
+    await store.putExternalSync({
+      workspace: "default", user: "ada", address: "ada@gmail.test", provider: "gmail", status: "reconnect",
+      lastSyncedAt: 500, inboxTotal: 12, inboxUnread: 3, folderCount: 5, lastError: "Grant revoked", updatedAt: 600,
+    });
+    assert.equal((await store.externalSync("default", "ada", "ada@gmail.test"))?.status, "reconnect");
+    assert.equal((await store.externalSync("default", "ada", "ada@gmail.test"))?.cursor, undefined);
+    assert.equal((await store.externalSync("default", "ada", "ada@gmail.test"))?.lastError, "Grant revoked");
+    assert.equal(await store.removeExternalSync("default", "ada", "ada@gmail.test"), true);
+    assert.equal(await store.removeExternalSync("default", "ada", "ada@gmail.test"), false);
+    assert.equal(await store.externalSync("default", "ada", "ada@gmail.test"), undefined);
+    assert.equal((await store.externalSyncs("other", "ada")).length, 1);
+  });
+
+  test(`${name}: BP23 mail import jobs and per-mailbox items persist with scope filtering and workspace isolation`, async () => {
+    const store = await make();
+    const job1 = {
+      workspace: "default", id: "job-1", scope: "organization" as const, sourceKind: "imap" as const, provider: "imap" as const,
+      name: "Team IMAP migration", ownerId: "u-ada", createdBy: "u-ada", sourceHost: "imap.legacy.example", sourcePort: 993,
+      sourceSecurity: "tls" as const, folderMap: { Projects: "Work/Projects" }, state: "running" as const,
+      totalItems: 1, completedItems: 0, failedItems: 0, messagesCopied: 0, messagesSkipped: 0, messagesFailed: 0,
+      createdAt: 100, updatedAt: 100,
+    };
+    const job2 = {
+      workspace: "default", id: "job-2", scope: "personal" as const, sourceKind: "mbox" as const,
+      name: "Grace archive", ownerId: "u-grace", createdBy: "u-grace", folderMap: {}, state: "completed" as const,
+      totalItems: 1, completedItems: 1, failedItems: 0, messagesCopied: 3, messagesSkipped: 1, messagesFailed: 0,
+      createdAt: 200, updatedAt: 210, completedAt: 210,
+    };
+    const otherJob = { ...job1, workspace: "other", id: "job-1" };
+    await store.putImportJob(job1);
+    await store.putImportJob(job2);
+    await store.putImportJob(otherJob);
+    assert.deepEqual((await store.importJobs("default")).map((entry) => entry.id), ["job-2", "job-1"]);
+    assert.deepEqual((await store.importJobs("default", { scope: "organization" })).map((entry) => entry.id), ["job-1"]);
+    assert.deepEqual((await store.importJobs("default", { scope: "personal", ownerId: "u-grace" })).map((entry) => entry.id), ["job-2"]);
+    assert.deepEqual(await store.importJob("default", "job-1"), job1);
+    assert.equal(await store.importJob("other", "job-2"), undefined);
+
+    const item1 = {
+      workspace: "default", jobId: "job-1", id: "item-1", sourceAddress: "alice@legacy.example", sourceUser: "alice@legacy.example",
+      targetAddress: "alice@openworkspace.test", targetUser: "u-ada", secretRef: "secret:00000000-0000-4000-8000-000000000099",
+      state: "completed_with_errors" as const,
+      folders: [{ sourceFolder: "INBOX", targetFolder: "INBOX", total: 2, copied: 1, skipped: 0, failed: 1 }],
+      importedKeys: ["k1"], messagesCopied: 1, messagesSkipped: 0, messagesFailed: 1,
+      errors: [{ folder: "INBOX", uid: 2, code: "malformed", message: "Malformed MIME" }],
+      lastError: "Malformed MIME", attempts: 1, createdAt: 100, updatedAt: 150,
+    };
+    await store.putImportItem(item1);
+    assert.deepEqual(await store.importItem("default", "job-1", "item-1"), item1);
+    assert.deepEqual(await store.importItems("default", "job-1"), [item1]);
+    assert.deepEqual(await store.importItems("other", "job-1"), []);
+
+    const updatedItem = { ...item1, secretRef: undefined, state: "completed" as const, messagesCopied: 2, messagesFailed: 0, errors: [], lastError: undefined, attempts: 2, updatedAt: 200 };
+    await store.putImportItem(updatedItem);
+    const reloaded = await store.importItem("default", "job-1", "item-1");
+    assert.equal(reloaded?.state, "completed");
+    assert.equal(reloaded?.secretRef, undefined);
+    assert.equal(reloaded?.attempts, 2);
   });
 }

@@ -1,12 +1,14 @@
 import { signatureCapabilities, type SignatureUpdate } from "@open-workspace/mail-contracts/signature";
 import {
-  deliveryStatuses, mailAbilities, mailBlockedActions, mailConditions, mailConnectKinds, mailFolders, mailModes, mailMoves, mailProtections, mailProviderKinds, mailRuleActionTypes, mailRuleDirections, mailSecurities, mailSpamActions,
+  deliverabilityCheckIds, deliverabilityRecordTypes, deliverabilityStatuses,
+  deliveryStatuses, MAIL_AI_BODY_LIMIT, MAIL_AI_INSTRUCTIONS_LIMIT, MAIL_AI_QUESTION_LIMIT, MAIL_ASSISTANT_USE, MAIL_IMPORT_MAX_MAILBOXES, mailAbilities, mailAiDraftActions, mailAiReplyModes, mailAiTones, mailBlockedActions, mailConditions, mailConnectKinds, mailExternalSyncStatuses, mailFolders, mailImportItemStates, mailImportJobStates, mailImportProviderPresets, mailImportScopes, mailImportSourceKinds, mailModes, mailMoves, mailProtections, mailProviderKinds, mailRuleActionTypes, mailRuleDirections, mailSecurities, mailSpamActions,
 } from "@open-workspace/mail-contracts";
 import { vacationCapabilities, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { mailImportChangeInput, mailImportCreateInput, mailImportIdInput, mailImportViewSchema, personalImportChangeInput, personalImportCreateInput, personalImportListInput, type PersonalMailImport } from "@open-workspace/core/mail-import";
 import { MAILBOX_RESOURCE, MAIL_PROOFREAD_BODY_LIMIT, MAIL_WRITING_PROMPT_LIMIT, MAIL_WRITING_USE } from "@open-workspace/mail-contracts";
 import type { MailImports } from "./imports.ts";
+import type { MailImportJobsService } from "./import-jobs.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ConfirmedAct } from "@open-workspace/core/request";
@@ -14,6 +16,7 @@ import { administers } from "@open-workspace/core/organization";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { MailAccounts } from "./accounts.ts";
+import type { MailAi } from "./ai.ts";
 import { confirmedSend, type Mail } from "./service.ts";
 
 /*
@@ -33,6 +36,7 @@ const abilities: JsonSchema = {
 };
 const statusProperties: Record<string, JsonSchema> = {
   writing: { type: "object", required: ["state"], properties: { state: { type: "string" }, reason: { type: "string" } } },
+  assistant: { type: "object", required: ["state"], properties: { state: { type: "string" }, reason: { type: "string" } } },
   selfHosted: { type: "boolean", description: "Whether this deployment offers self-hosted mail at all." },
   mode: { type: "string", enum: [...mailModes], description: "off; test, the local test on the workspace's machine; or connected, an instance of the organization's own." },
   configured: { type: "boolean" }, ready: { type: "boolean", description: "Whether the instance answers now." },
@@ -43,12 +47,22 @@ const statusProperties: Record<string, JsonSchema> = {
     items: { type: "object", required: ["provider", "available"], properties: { provider: { type: "string", enum: [...mailConnectKinds] }, available: { type: "boolean" }, reason: { type: "string" }, region: { type: "string", description: "The region the organization declared this provider keeps its mail in. Not available, with why, where its residency policy does not allow it." },
       oauth: { type: "boolean", description: "For imap: true where the organization set an OAuth application for its IMAP servers, so that mail.account.imap.connect signs in there instead of a password." } } },
   },
+  externalAccountsAllowed: { type: "boolean", description: "Whether the organization allows members to connect and sync external mail accounts." },
   adFree: { type: "boolean", description: "Whether the organization's mailbox is strictly advertising-free." },
   limits: {
     type: "object", description: "Effective outbound and inbound attachment size limits in bytes.",
     properties: { outboundAttachmentBytes: { type: "integer" }, inboundAttachmentBytes: { type: "integer" } },
   },
   legalSignature: { type: "string", description: "Active mandatory organization legal signature appended to outgoing mail." },
+};
+const externalSyncSchema: JsonSchema = {
+  type: "object", required: ["status", "inboxTotal", "inboxUnread", "folderCount", "updatedAt"],
+  description: "Persisted non-secret sync metadata for a connected external mailbox.",
+  properties: {
+    status: { type: "string", enum: [...mailExternalSyncStatuses] },
+    lastSyncedAt: { type: "integer" }, inboxTotal: { type: "integer" }, inboxUnread: { type: "integer" },
+    folderCount: { type: "integer" }, cursor: { type: "string" }, lastError: { type: "string" }, updatedAt: { type: "integer" },
+  },
 };
 const mailbox: JsonSchema = {
   type: "object", required: ["address", "name", "provider", "kind", "rights"],
@@ -77,6 +91,7 @@ const mailbox: JsonSchema = {
         },
       },
     },
+    sync: externalSyncSchema,
   },
 };
 
@@ -99,6 +114,7 @@ const accountSchema: JsonSchema = {
     imap: { type: "object", description: "The IMAP server, without the password.", properties: { host: { type: "string" }, port: { type: "integer" }, security: { type: "string" } } },
     smtp: { type: "object", description: "The SMTP server, without the password.", properties: { host: { type: "string" }, port: { type: "integer" }, security: { type: "string" } } },
     createdAt: { type: "integer", description: "When it was first connected, in milliseconds since 1970." },
+    sync: externalSyncSchema,
   },
 };
 const accountAnswer: JsonSchema = { type: "object", required: ["account"], properties: { account: accountSchema } };
@@ -251,7 +267,7 @@ const sending = (mail: Mail, capability: Parameters<Mail["outgoing"]>[1]) => asy
   return confirmedSend(from, message, senderGrant);
 };
 
-export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: MailImports): Capability[] {
+export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: MailImports, importJobs?: MailImportJobsService, ai?: MailAi): Capability[] {
   const administrative = (definition: Omit<CapabilityDefinition, Exclude<keyof typeof base, "openWorld"> | "requires" | "channels" | "leftOut" | "administrative"> & { requires?: CapabilityDefinition["requires"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, requires: { scopes: ["read"] }, ...definition },
     run: (input, context) => {
@@ -443,7 +459,11 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         description: "Says whether Mail works in the caller's organization: whether the deployment offers self-hosted mail, its mode (off, the local test, or a connected instance), whether the instance answers now, what the provider can do, and what to do when it does not.",
         input: empty, output: { type: "object", required: ["selfHosted", "mode", "configured", "ready", "abilities"], properties: statusProperties },
       },
-      run: async (_input: Input, context: ExecutionContext) => ({ ...await mail.status(context), writing: await mail.writingAvailable(context) }),
+      run: async (_input: Input, context: ExecutionContext) => ({
+        ...await mail.status(context),
+        writing: await mail.writingAvailable(context),
+        ...(ai ? { assistant: await ai.assistantAvailable(context) } : {}),
+      }),
     },
     {
       definition: {
@@ -1252,14 +1272,667 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
           },
         },
       },
-      output: {
-        type: "object", required: ["accepted", "mailbox", "spamScore", "matchedRules"],
+        output: {
+          type: "object", required: ["accepted", "mailbox", "spamScore", "matchedRules"],
+          properties: {
+            accepted: { type: "boolean" }, mailbox: { type: "string" }, resolvedFromAlias: { type: "string" },
+            folder: { type: "string", enum: ["inbox", "spam", "trash"] }, id: { type: "string" }, messageId: { type: "string" },
+            spamScore: { type: "number" }, matchedRules: { type: "array", items: { type: "string" } }, reason: { type: "string" },
+          },
+        },
+      }, (input, context) => mail.inboundReceive(context, input as never)),
+      ...bp23ImportCapabilities(importJobs, administrative),
+      // BP24: Mail AI capabilities (MAI-001 to MAI-005).
+      ...((ai ? [
+        {
+          definition: {
+            ...base, kind: "query" as const, effect: "none" as const, idempotent: true, openWorld: true, requires: { scopes: ["write" as const] },
+            id: "mail.ai.draft",
+            acts: [{ act: "read" as const, resource: "mail.mailbox" as const, target: "mailbox" }, { act: "spend" as const, resource: "models.use" as const, reaches: ["outside" as const] }],
+            description: "Drafts a new plain-text email or refines an existing draft body (formalize, elaborate, shorten, or polish) with optional tone and CRM recipient context for a mailbox the caller may send as. Never sends mail; returns proposed text for explicit human review.",
+            input: {
+              type: "object", additionalProperties: false, required: ["mailbox"],
+              properties: {
+                mailbox: mailboxField,
+                action: { type: "string", enum: [...mailAiDraftActions], description: "Drafting or refinement action: draft (default), formalize, elaborate, shorten, or polish." },
+                prompt: { type: "string", maxLength: MAIL_AI_INSTRUCTIONS_LIMIT, description: "Instructions describing what to write or how to refine the draft." },
+                body: { type: "string", maxLength: MAIL_AI_BODY_LIMIT, description: "Existing plain-text draft body to refine when formalizing, elaborating, shortening, or polishing." },
+                subject: { type: "string", maxLength: 998, description: "Optional current subject line for context." },
+                tone: { type: "string", enum: [...mailAiTones], description: "Optional target tone: professional, friendly, concise, or direct." },
+                recipients: addresses("Optional recipient addresses used for CRM lookup when includeCrmContext is true."),
+                includeCrmContext: { type: "boolean", description: "When true, looks up CRM context for recipients through the workspace CRM connector." },
+              },
+            },
+            output: {
+              type: "object", required: ["text", "action", "crmUsed", "notices"],
+              properties: {
+                text: { type: "string" }, subject: { type: "string" }, action: { type: "string", enum: [...mailAiDraftActions] },
+                tone: { type: "string", enum: [...mailAiTones] }, crmUsed: { type: "boolean" }, notices: { type: "array", items: { type: "string" } },
+              },
+            },
+          },
+          availability: ai.writingAvailable,
+          resources: (input: Input, context: ExecutionContext) => ({
+            targets: [
+              { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
+              { workspace: context.workspace, type: "models.use", id: input.includeCrmContext ? MAIL_ASSISTANT_USE : MAIL_WRITING_USE },
+            ],
+            uses: [],
+          }),
+          run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => ai.draft(context, input as never, signal),
+        },
+        {
+          definition: {
+            ...base, kind: "command" as const, effect: "write" as const, idempotent: false, openWorld: true, requires: { scopes: ["write" as const] },
+            id: "mail.ai.reply",
+            acts: [
+              { act: "read" as const, resource: "mail.mailbox" as const, target: "mailbox" },
+              { act: "write_draft" as const, resource: "mail.draft" as const, when: "saveDraft", reaches: ["outside" as const] },
+              { act: "spend" as const, resource: "models.use" as const, reaches: ["outside" as const] },
+            ],
+            description: "Generates context-sensitive reply suggestions and an editable reply draft for a readable email thread in a mailbox the caller may send as, optionally enriched with workspace CRM context and optionally saved into Drafts. Never sends mail without explicit user action.",
+            input: {
+              type: "object", additionalProperties: false, required: ["mailbox", "message"],
+              properties: {
+                mailbox: mailboxField,
+                message: messageField,
+                mode: { type: "string", enum: [...mailAiReplyModes], description: "Reply mode: suggest (default, 3 quick proposals), draft, formalize, elaborate, shorten, or polish." },
+                instructions: { type: "string", maxLength: MAIL_AI_INSTRUCTIONS_LIMIT, description: "Optional instructions guiding the reply." },
+                currentDraft: { type: "string", maxLength: MAIL_AI_BODY_LIMIT, description: "Optional existing reply draft to refine." },
+                tone: { type: "string", enum: [...mailAiTones], description: "Optional target tone for the drafted reply." },
+                includeCrmContext: { type: "boolean", description: "Include live workspace CRM context for thread participants when a CRM connector is configured (default true)." },
+                saveDraft: { type: "boolean", description: "When true, saves the drafted reply into the mailbox Drafts folder without sending." },
+              },
+            },
+            output: {
+              type: "object", required: ["mailbox", "message", "subject", "to", "text", "suggestions", "crmUsed", "notices"],
+              properties: {
+                mailbox: { type: "string" }, message: { type: "string" }, subject: { type: "string" }, to: { type: "array", items: { type: "string" } },
+                text: { type: "string" }, draftId: { type: "string" }, crmUsed: { type: "boolean" }, notices: { type: "array", items: { type: "string" } },
+                suggestions: {
+                  type: "array",
+                  items: {
+                    type: "object", required: ["label", "tone", "text"],
+                    properties: { label: { type: "string" }, tone: { type: "string", enum: [...mailAiTones] }, text: { type: "string" } },
+                  },
+                },
+              },
+            },
+          },
+          availability: ai.assistantAvailable,
+          resources: (input: Input, context: ExecutionContext) => ({
+            targets: [
+              { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
+              { workspace: context.workspace, type: "models.use", id: MAIL_ASSISTANT_USE },
+            ],
+            uses: [],
+          }),
+          run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => ai.reply(context, input as never, signal),
+        },
+        {
+          definition: {
+            ...base, kind: "query" as const, effect: "none" as const, idempotent: true, openWorld: true, requires: { scopes: ["read" as const] },
+            id: "mail.ai.summarize",
+            acts: [{ act: "read" as const, resource: "mail.mailbox" as const, target: "mailbox" }, { act: "spend" as const, resource: "models.use" as const, reaches: ["outside" as const] }],
+            description: "Summarizes a readable email conversation on demand into a concise overview, bullet points, extracted action items, and key participants. Strictly scoped to threads the caller may read, rechecking access before and after calling the model.",
+            input: {
+              type: "object", additionalProperties: false, required: ["mailbox", "message"],
+              properties: {
+                mailbox: mailboxField,
+                message: messageField,
+                maxBullets: { type: "integer", minimum: 1, maximum: 8, description: "Maximum number of summary bullet points to return (default 5)." },
+              },
+            },
+            output: {
+              type: "object", required: ["mailbox", "threadId", "subject", "messageCount", "summary", "bullets", "actionItems", "keyParticipants", "notices"],
+              properties: {
+                mailbox: { type: "string" }, threadId: { type: "string" }, subject: { type: "string" }, messageCount: { type: "integer" },
+                summary: { type: "string" }, bullets: { type: "array", items: { type: "string" } },
+                actionItems: {
+                  type: "array",
+                  items: { type: "object", required: ["text"], properties: { text: { type: "string" }, owner: { type: "string" }, due: { type: "string" } } },
+                },
+                keyParticipants: { type: "array", items: { type: "string" } },
+                notices: { type: "array", items: { type: "string" } },
+              },
+            },
+          },
+          availability: ai.assistantAvailable,
+          resources: (input: Input, context: ExecutionContext) => ({
+            targets: [
+              { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
+              { workspace: context.workspace, type: "models.use", id: MAIL_ASSISTANT_USE },
+            ],
+            uses: [],
+          }),
+          run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => ai.summarize(context, input as never, signal),
+        },
+        {
+          definition: {
+            ...base, kind: "query" as const, effect: "none" as const, idempotent: true, openWorld: true, requires: { scopes: ["read" as const] },
+            id: "mail.ai.ask",
+            acts: [{ act: "read" as const, resource: "mail.mailbox" as const, target: "mailbox" }, { act: "spend" as const, resource: "models.use" as const, reaches: ["outside" as const] }],
+            description: "Answers a question about an open email thread (when message is given) or across the caller's readable mailbox (when message is omitted), returning grounded message citations and optional workspace CRM context while strictly respecting mailbox ACLs and organization isolation.",
+            input: {
+              type: "object", additionalProperties: false, required: ["mailbox", "question"],
+              properties: {
+                mailbox: mailboxField,
+                question: { type: "string", minLength: 1, maxLength: MAIL_AI_QUESTION_LIMIT, description: "Question to answer from the open thread or readable mailbox." },
+                message: { ...messageField, description: "Optional open message ID to scope Q&A to that single thread; omit to search the readable mailbox." },
+                includeCrmContext: { type: "boolean", description: "Include live workspace CRM context when a CRM connector is configured." },
+              },
+            },
+            output: {
+              type: "object", required: ["mailbox", "scope", "answer", "citations", "notices"],
+              properties: {
+                mailbox: { type: "string" }, scope: { type: "string", enum: ["thread", "mailbox"] }, answer: { type: "string" },
+                citations: {
+                  type: "array",
+                  items: {
+                    type: "object", required: ["mailbox", "message", "subject", "from", "receivedAt", "excerpt"],
+                    properties: {
+                      mailbox: { type: "string" }, message: { type: "string" }, subject: { type: "string" },
+                      from: { type: "string" }, receivedAt: { type: "integer" }, excerpt: { type: "string" },
+                    },
+                  },
+                },
+                crmContext: { type: "object", additionalProperties: true, description: "Optional live CRM context matched for the question or thread." },
+                notices: { type: "array", items: { type: "string" } },
+              },
+            },
+          },
+          availability: ai.assistantAvailable,
+          resources: (input: Input, context: ExecutionContext) => ({
+            targets: [
+              { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
+              { workspace: context.workspace, type: "models.use", id: MAIL_ASSISTANT_USE },
+            ],
+            uses: [],
+          }),
+          run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => ai.ask(context, input as never, signal),
+        },
+        {
+          definition: {
+            ...base, kind: "query" as const, effect: "none" as const, idempotent: true, openWorld: true, requires: { scopes: ["read" as const] },
+            id: "mail.ai.times.suggest",
+            acts: [
+              { act: "read" as const, resource: "mail.mailbox" as const, target: "mailbox" },
+              { act: "read_freebusy" as const, resource: "calendar.calendar" as const },
+              { act: "spend" as const, resource: "models.use" as const, reaches: ["outside" as const] },
+            ],
+            description: "Inspects a readable email thread for meeting scheduling intent and checks the caller's and internal participants' real Calendar free/busy availability to propose concrete conflict-free meeting time slots and a ready-to-insert reply snippet.",
+            input: {
+              type: "object", additionalProperties: false, required: ["mailbox", "message"],
+              properties: {
+                mailbox: mailboxField,
+                message: messageField,
+                durationMinutes: { type: "integer", minimum: 15, maximum: 240, description: "Meeting duration in minutes (default 30 or inferred from thread)." },
+                daysAhead: { type: "integer", minimum: 1, maximum: 14, description: "How many days ahead to search for open working-hour slots (default 5)." },
+                maxSlots: { type: "integer", minimum: 1, maximum: 8, description: "Maximum number of proposed slots to return (default 3)." },
+                timeZone: { type: "string", minLength: 1, maxLength: 120, description: "IANA time zone for slot display and working hours (defaults to caller's preference or UTC)." },
+                title: { type: "string", maxLength: 200, description: "Optional explicit meeting title overriding the inferred thread topic." },
+              },
+            },
+            output: {
+              type: "object", required: ["mailbox", "message", "meetingTitle", "durationMinutes", "timeZone", "calendarChecked", "slots", "replySnippet", "notices"],
+              properties: {
+                mailbox: { type: "string" }, message: { type: "string" }, meetingTitle: { type: "string" },
+                durationMinutes: { type: "integer" }, timeZone: { type: "string" }, calendarChecked: { type: "boolean" },
+                reason: { type: "string" }, replySnippet: { type: "string" }, notices: { type: "array", items: { type: "string" } },
+                slots: {
+                  type: "array",
+                  items: {
+                    type: "object", required: ["start", "end", "localStart", "localEnd", "timeZone", "label", "attendeesAvailable"],
+                    properties: {
+                      start: { type: "string" }, end: { type: "string" }, localStart: { type: "string" }, localEnd: { type: "string" },
+                      timeZone: { type: "string" }, label: { type: "string" }, attendeesAvailable: { type: "array", items: { type: "string" } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          availability: ai.assistantAvailable,
+          resources: (input: Input, context: ExecutionContext) => ({
+            targets: [
+              { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
+              { workspace: context.workspace, type: "models.use", id: MAIL_ASSISTANT_USE },
+            ],
+            uses: [],
+          }),
+          run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => ai.suggestTimes(context, input as never, signal),
+        },
+        {
+          definition: {
+            ...base, kind: "query" as const, effect: "none" as const, idempotent: true, openWorld: true, requires: { scopes: ["read" as const] },
+            id: "mail.ai.crm.context",
+            acts: [
+              { act: "read" as const, resource: "mail.mailbox" as const, target: "mailbox", when: "mailbox" },
+              { act: "read" as const, resource: "workspace.module" as const, reaches: ["outside" as const] },
+            ],
+            description: "Looks up live CRM contacts, accounts, opportunities, and recent activities for an email thread, sender address, domain, or query through the workspace CRM connector port, returning a clear unconfigured state when no CRM connector is set up.",
+            input: {
+              type: "object", additionalProperties: false,
+              properties: {
+                mailbox: { ...mailboxField, description: "Optional readable mailbox address (required when message is given)." },
+                message: { ...messageField, description: "Optional message ID in mailbox whose thread participants are looked up in the CRM." },
+                email: { type: "string", maxLength: 320, description: "Optional contact email address to look up." },
+                domain: { type: "string", maxLength: 255, description: "Optional company domain to look up." },
+                query: { type: "string", maxLength: 300, description: "Optional free-text CRM search query." },
+                connectorId: { type: "string", maxLength: 128, description: "Optional specific CRM connector ID." },
+                limit: { type: "integer", minimum: 1, maximum: 20, description: "Maximum number of CRM records per category (default 5)." },
+              },
+            },
+            output: {
+              type: "object", required: ["configured", "connectorCount", "queried", "results"],
+              properties: {
+                configured: { type: "boolean" }, connectorCount: { type: "integer" }, reason: { type: "string" },
+                queried: {
+                  type: "object", required: ["emails", "domains"],
+                  properties: { emails: { type: "array", items: { type: "string" } }, domains: { type: "array", items: { type: "string" } } },
+                },
+                results: { type: "array", items: { type: "object", additionalProperties: true } },
+              },
+            },
+          },
+          run: (input: Input, context: ExecutionContext) => ai.crmContext(context, input as never),
+        },
+      ] : []) as Capability[]),
+
+      // --- BP42: Mail deliverability (live DNS verification, copy-paste DNS records, outside test send) ---
+      administrative({
+        id: "mail.deliverability.records", kind: "query", effect: "none", idempotent: true, audited: true,
+        acts: [{ act: "read", resource: "mail.server" }],
+        description: "For organization administrators: generates copy-paste DNS records (MX, SPF, DKIM with Stalwart's active signing key, DMARC, PTR, MTA-STS, and TLS-RPT) tailored to an organization's mail domain and mail host without making live DNS queries.",
+        input: {
+          type: "object", additionalProperties: false,
+          properties: {
+            domain: { type: "string", minLength: 3, maxLength: 253, description: "Mail domain to generate DNS records for; defaults to the mail server's primary domain." },
+            mailHost: { type: "string", minLength: 3, maxLength: 253, description: "Optional mail server hostname override (e.g. mail.example.com)." },
+            outboundIp: { type: "string", minLength: 3, maxLength: 64, description: "Optional public outbound IPv4 or IPv6 address for SPF and PTR templates." },
+            dkimSelector: { type: "string", minLength: 1, maxLength: 63, description: "Optional DKIM selector name (e.g. default)." },
+          },
+        },
+        output: {
+          type: "object", required: ["domain", "domainVerified", "onMailServer", "records"],
+          properties: {
+            domain: { type: "string" }, mailHost: { type: "string" }, domainVerified: { type: "boolean" }, onMailServer: { type: "boolean" },
+            records: {
+              type: "array",
+              items: {
+                type: "object", required: ["purpose", "required", "host", "type", "value"],
+                properties: {
+                  purpose: { type: "string", enum: [...deliverabilityCheckIds] }, required: { type: "boolean" },
+                  host: { type: "string" }, type: { type: "string", enum: [...deliverabilityRecordTypes] },
+                  priority: { type: "integer" }, value: { type: "string" }, note: { type: "string" },
+                },
+              },
+            },
+          },
+        },
+      }, (input, context) => mail.deliverabilityRecords(context, input as never)),
+      administrative({
+        id: "mail.deliverability.check", kind: "query", effect: "none", idempotent: true, openWorld: true, audited: true,
+        acts: [{ act: "read", resource: "mail.server", reaches: ["outside"] }],
+        description: "For organization administrators: runs live DNS deliverability checks for a company mail domain covering MX, SPF (RFC 7208 single-record & 10-lookup limit), DKIM public-key match, DMARC policy and alignment, PTR/FCrDNS, MTA-STS, TLS-RPT, and optional BIMI, returning pass/warn/fail results, a 0–100 score, spam/refusal warnings, and copy-paste DNS records. Publishes mail.deliverability.checked.",
+        input: {
+          type: "object", additionalProperties: false,
+          properties: {
+            domain: { type: "string", minLength: 3, maxLength: 253, description: "Mail domain to verify; defaults to the mail server's primary domain." },
+            mailHost: { type: "string", minLength: 3, maxLength: 253, description: "Optional expected mail server hostname (e.g. mail.example.com)." },
+            outboundIp: { type: "string", minLength: 3, maxLength: 64, description: "Optional outbound IPv4 or IPv6 address to check reverse DNS (PTR) and FCrDNS." },
+            dkimSelector: { type: "string", minLength: 1, maxLength: 63, description: "Optional DKIM selector to verify; defaults to Stalwart's active selector or 'default'." },
+            checkMtaStsPolicy: { type: "boolean", description: "When true and supported by the resolver, also validates the HTTPS MTA-STS policy file." },
+          },
+        },
+        output: {
+          type: "object", required: ["domain", "checkedAt", "domainVerified", "onMailServer", "status", "score", "warnings", "checks", "records"],
+          properties: {
+            domain: { type: "string" }, checkedAt: { type: "integer" }, mailHost: { type: "string" },
+            domainVerified: { type: "boolean" }, onMailServer: { type: "boolean" },
+            status: { type: "string", enum: [...deliverabilityStatuses] }, score: { type: "integer", minimum: 0, maximum: 100 },
+            warnings: { type: "array", items: { type: "string" } },
+            checks: {
+              type: "array",
+              items: {
+                type: "object", required: ["id", "label", "status", "required", "summary"],
+                properties: {
+                  id: { type: "string", enum: [...deliverabilityCheckIds] }, label: { type: "string" },
+                  status: { type: "string", enum: [...deliverabilityStatuses] }, required: { type: "boolean" },
+                  summary: { type: "string" }, detail: { type: "string" }, remediation: { type: "string" },
+                  observed: { type: "array", items: { type: "string" } },
+                  expected: { type: "object", properties: { purpose: { type: "string" }, required: { type: "boolean" }, host: { type: "string" }, type: { type: "string" }, priority: { type: "integer" }, value: { type: "string" }, note: { type: "string" } } },
+                },
+              },
+            },
+            records: {
+              type: "array",
+              items: {
+                type: "object", required: ["purpose", "required", "host", "type", "value"],
+                properties: {
+                  purpose: { type: "string", enum: [...deliverabilityCheckIds] }, required: { type: "boolean" },
+                  host: { type: "string" }, type: { type: "string", enum: [...deliverabilityRecordTypes] },
+                  priority: { type: "integer" }, value: { type: "string" }, note: { type: "string" },
+                },
+              },
+            },
+          },
+        },
+      }, (input, context) => mail.deliverabilityCheck(context, input as never)),
+      administrative({
+        id: "mail.deliverability.test", kind: "command", effect: "external", idempotent: false, openWorld: true, audited: true, requires: { scopes: ["write"] },
+        acts: [{ act: "test_connection", resource: "mail.server", reaches: ["people", "outside"] }],
+        description: "For organization administrators: sends a diagnostic test email to a chosen external or internal recipient via the organization's Stalwart server or enabled outgoing SMTP gateway, returning submission diagnostics and DNS preflight warnings. Publishes mail.deliverability.tested.",
+        input: {
+          type: "object", additionalProperties: false, required: ["to"],
+          properties: {
+            to: { ...address, description: "Recipient email address to deliver the diagnostic test message to." },
+            from: { ...address, description: "Optional sender email address; defaults to no-reply@<domain>." },
+            domain: { type: "string", minLength: 3, maxLength: 253, description: "Optional sending domain when 'from' is omitted." },
+            subject: { type: "string", maxLength: 200, description: "Optional custom subject for the diagnostic test message." },
+          },
+        },
+        output: {
+          type: "object", required: ["ok", "from", "to", "domain", "route", "messageId", "detail", "preflightWarnings"],
+          properties: {
+            ok: { type: "boolean" }, from: { type: "string" }, to: { type: "string" }, domain: { type: "string" },
+            route: { type: "string", enum: ["stalwart", "gateway"] }, messageId: { type: "string" },
+            submission: { type: "string" }, envId: { type: "string" }, detail: { type: "string" },
+            preflightStatus: { type: "string", enum: [...deliverabilityStatuses] },
+            preflightWarnings: { type: "array", items: { type: "string" } },
+          },
+        },
+      }, (input, context) => mail.deliverabilityTestSend(context, input as never)),
+      // --- BP40: External mail accounts policy and explicit sync ---
+      {
+        definition: {
+          ...base, id: "mail.external.policy.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+          acts: [{ act: "read", resource: "mail.server" }],
+          description: "Reads the organization's external mail accounts policy (mail.externalAccounts.allowed), allowed providers (gmail, microsoft, imap), per-provider availability with reasons, and the OAuth callback redirect URI.",
+          input: empty,
+          output: {
+            type: "object", required: ["allowed", "providers", "options", "redirectUri"],
+            properties: {
+              allowed: { type: "boolean" },
+              providers: { type: "array", items: { type: "string", enum: [...mailConnectKinds] } },
+              options: statusProperties.connect,
+              redirectUri: { type: "string" },
+            },
+          },
+        },
+        run: (_input: Input, context: ExecutionContext) => mail.externalPolicyGet(context),
+      },
+      administrative({
+        id: "mail.external.policy.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+        acts: [{ act: "set_policy", resource: "mail.server" }],
+        description: "For organization administrators: enables or disables external mail accounts organization-wide (mail.externalAccounts.allowed) and updates the allowed external provider list (mail.connect.providers), publishing mail.external.policy.changed.",
+        input: {
+          type: "object", additionalProperties: false,
+          properties: {
+            allowed: { type: "boolean", description: "Whether members may connect and sync external mail accounts." },
+            providers: { type: "array", items: { type: "string", enum: [...mailConnectKinds] }, description: "Allowed external mail providers." },
+          },
+        },
+        output: {
+          type: "object", required: ["allowed", "providers", "options", "redirectUri"],
+          properties: {
+            allowed: { type: "boolean" },
+            providers: { type: "array", items: { type: "string", enum: [...mailConnectKinds] } },
+            options: statusProperties.connect,
+            redirectUri: { type: "string" },
+          },
+        },
+      }, (input, context) => mail.externalPolicySet(context, input as never)),
+      {
+        definition: {
+          ...base, id: "mail.external.sync", kind: "command", effect: "write", idempotent: true, openWorld: true, requires: { scopes: ["write"] },
+          acts: [{ act: "read", resource: "mail.mailbox", target: "mailbox", reaches: ["outside"] }],
+          description: "Syncs a connected external mailbox (Gmail, Microsoft 365, or IMAP) with its provider, automatically refreshing an expired access token if needed, persisting non-secret folder and inbox counts in mail_external_sync, and publishing mail.external.synced. Refused when external mail accounts are disabled by organization policy.",
+          input: {
+            type: "object", additionalProperties: false, required: ["mailbox"],
+            properties: { mailbox: { ...mailboxField, description: "The connected external mailbox address to sync." } },
+          },
+          output: {
+            type: "object", required: ["mailbox", "provider", "status", "syncedAt", "inboxTotal", "inboxUnread", "folderCount", "messages"],
+            properties: {
+              mailbox: { type: "string" }, provider: { type: "string", enum: [...mailConnectKinds] },
+              status: { type: "string", enum: [...mailExternalSyncStatuses] },
+              syncedAt: { type: "integer" }, inboxTotal: { type: "integer" }, inboxUnread: { type: "integer" }, folderCount: { type: "integer" },
+              messages: { type: "array", items: { type: "object" } },
+            },
+          },
+        },
+        run: (input: Input, context: ExecutionContext) => mail.externalSync(context, input as never),
+      },
+    ];
+  }
+
+function bp23ImportCapabilities(
+  importJobs: MailImportJobsService | undefined,
+  administrative: (definition: Omit<CapabilityDefinition, Exclude<keyof typeof base, "openWorld"> | "requires" | "channels" | "leftOut" | "administrative"> & { requires?: CapabilityDefinition["requires"] }, run: (input: Input, context: ExecutionContext) => unknown) => Capability<Input>,
+): Capability[] {
+  if (!importJobs) return [];
+
+  const folderProgressSchema: JsonSchema = {
+    type: "object", additionalProperties: false,
+    required: ["sourceFolder", "targetFolder", "total", "copied", "skipped", "failed"],
+    properties: {
+      sourceFolder: { type: "string" }, targetFolder: { type: "string" },
+      total: { type: "integer" }, copied: { type: "integer" }, skipped: { type: "integer" }, failed: { type: "integer" },
+    },
+  };
+  const itemErrorSchema: JsonSchema = {
+    type: "object", additionalProperties: false,
+    required: ["code", "message"],
+    properties: {
+      folder: { type: "string" }, uid: { type: "integer" }, messageId: { type: "string" },
+      code: { type: "string" }, message: { type: "string" },
+    },
+  };
+  const itemViewSchema: JsonSchema = {
+    type: "object", additionalProperties: false,
+    required: ["id", "jobId", "sourceAddress", "sourceUser", "targetAddress", "targetUser", "state", "hasCredentials", "folders", "messagesCopied", "messagesSkipped", "messagesFailed", "errors", "attempts", "createdAt", "updatedAt"],
+    properties: {
+      id: { type: "string" }, jobId: { type: "string" }, sourceAddress: { type: "string" }, sourceUser: { type: "string" },
+      targetAddress: { type: "string" }, targetUser: { type: "string" }, state: { type: "string", enum: [...mailImportItemStates] },
+      hasCredentials: { type: "boolean" }, folders: { type: "array", items: folderProgressSchema },
+      messagesCopied: { type: "integer" }, messagesSkipped: { type: "integer" }, messagesFailed: { type: "integer" },
+      errors: { type: "array", items: itemErrorSchema }, lastError: { type: "string" },
+      attempts: { type: "integer" }, createdAt: { type: "integer" }, updatedAt: { type: "integer" },
+    },
+  };
+  const jobViewSchema: JsonSchema = {
+    type: "object", additionalProperties: false,
+    required: ["id", "scope", "sourceKind", "name", "ownerId", "createdBy", "folderMap", "state", "totalItems", "completedItems", "failedItems", "messagesCopied", "messagesSkipped", "messagesFailed", "createdAt", "updatedAt"],
+    properties: {
+      id: { type: "string" }, scope: { type: "string", enum: [...mailImportScopes] },
+      sourceKind: { type: "string", enum: [...mailImportSourceKinds] },
+      provider: { type: "string", enum: [...mailImportProviderPresets] },
+      name: { type: "string" }, ownerId: { type: "string" }, createdBy: { type: "string" },
+      sourceHost: { type: "string" }, sourcePort: { type: "integer" }, sourceSecurity: { type: "string", enum: [...mailSecurities] },
+      folderMap: { type: "object", additionalProperties: { type: "string" } },
+      state: { type: "string", enum: [...mailImportJobStates] },
+      totalItems: { type: "integer" }, completedItems: { type: "integer" }, failedItems: { type: "integer" },
+      messagesCopied: { type: "integer" }, messagesSkipped: { type: "integer" }, messagesFailed: { type: "integer" },
+      error: { type: "string" }, createdAt: { type: "integer" }, updatedAt: { type: "integer" }, completedAt: { type: "integer" },
+      items: { type: "array", items: itemViewSchema },
+    },
+  };
+
+  return [
+    // Admin organization bulk migration capabilities (<100-person wizard, MIG-001)
+    administrative({
+      id: "mail.import.job.create", kind: "command", effect: "external", openWorld: true, idempotent: false,
+      requires: { scopes: ["write"] },
+      acts: [{ act: "create", resource: "mail.import", reaches: ["outside"] }],
+      description: "For organization administrators: creates and optionally runs a bulk IMAP mail migration job for up to 100 mailboxes (via structured mappings or CSV), preserving folders/labels, flags, and attachments with SSRF protection, sealed credentials, and idempotent resumption.",
+      input: {
+        type: "object", additionalProperties: false,
         properties: {
-          accepted: { type: "boolean" }, mailbox: { type: "string" }, resolvedFromAlias: { type: "string" },
-          folder: { type: "string", enum: ["inbox", "spam", "trash"] }, id: { type: "string" }, messageId: { type: "string" },
-          spamScore: { type: "number" }, matchedRules: { type: "array", items: { type: "string" } }, reason: { type: "string" },
+          name: { type: "string", maxLength: 120, description: "Optional display name for this bulk migration job." },
+          provider: { type: "string", enum: [...mailImportProviderPresets], description: "Source preset: gmail, microsoft, or custom imap." },
+          host: { type: "string", minLength: 1, maxLength: 253, description: "Source IMAP host name (optional when using gmail or microsoft preset)." },
+          port: { type: "integer", minimum: 1, maximum: 65535, description: "Source IMAP port (defaults to 993 for TLS, 143 for STARTTLS)." },
+          security: { type: "string", enum: [...mailSecurities], description: "IMAP transport security: tls, starttls, or none (test mode loopback only)." },
+          folderMap: { type: "object", additionalProperties: { type: "string" }, description: "Optional mapping from source folder names to target folder/label names." },
+          csv: { type: "string", maxLength: 200_000, description: "Optional CSV mapping rows of sourceAddress,targetAddress[,sourceUser[,password]]." },
+          items: {
+            type: "array", maxItems: MAIL_IMPORT_MAX_MAILBOXES, description: "Structured mailbox mapping items (up to 100 mailboxes).",
+            items: {
+              type: "object", additionalProperties: false, required: ["sourceAddress", "targetAddress"],
+              properties: {
+                sourceAddress: { type: "string", minLength: 3, maxLength: 320, description: "Source mailbox email address." },
+                targetAddress: { type: "string", minLength: 3, maxLength: 320, description: "Destination Stalwart mailbox address." },
+                sourceUser: { type: "string", maxLength: 320, description: "Optional IMAP login user name; defaults to sourceAddress." },
+                password: { type: "string", maxLength: 2048, description: "Optional IMAP password; immediately sealed and never returned or logged." },
+                token: { type: "string", maxLength: 8192, description: "Optional IMAP OAuth access token; immediately sealed and never returned or logged." },
+              },
+            },
+          },
+          runNow: { type: "boolean", description: "When true (default), executes the migration sync immediately; when false, creates the job queued." },
         },
       },
-    }, (input, context) => mail.inboundReceive(context, input as never)),
+      output: jobViewSchema,
+    }, (input, context) => importJobs.createOrgJob(context, input as never)),
+    administrative({
+      id: "mail.import.job.list", kind: "query", effect: "none", idempotent: true,
+      acts: [{ act: "read", resource: "mail.import" }],
+      description: "For organization administrators: lists all bulk mail migration jobs for this organization with per-mailbox progress, folder counts, and safe error summaries (never credentials or message content).",
+      input: empty,
+      output: { type: "object", required: ["jobs"], properties: { jobs: { type: "array", items: jobViewSchema } } },
+    }, async (_input, context) => ({ jobs: await importJobs.listOrgJobs(context) })),
+    administrative({
+      id: "mail.import.job.get", kind: "query", effect: "none", idempotent: true,
+      acts: [{ act: "read", resource: "mail.import", target: "jobId" }],
+      description: "For organization administrators: returns detailed progress, folder counts, and per-message error reports for one bulk mail migration job without exposing credentials or message bodies.",
+      input: {
+        type: "object", additionalProperties: false, required: ["jobId"],
+        properties: { jobId: { type: "string", minLength: 1, maxLength: 128, description: "The bulk migration job ID." } },
+      },
+      output: jobViewSchema,
+    }, (input, context) => importJobs.getOrgJob(context, String(input.jobId))),
+    administrative({
+      id: "mail.import.job.cancel", kind: "command", effect: "destructive", openWorld: false, idempotent: true,
+      requires: { scopes: ["write"] },
+      acts: [{ act: "disconnect", resource: "mail.import", target: "jobId" }],
+      description: "For organization administrators: cancels a bulk mail migration job and immediately erases all sealed source credentials while keeping messages already imported into target mailboxes.",
+      input: {
+        type: "object", additionalProperties: false, required: ["jobId"],
+        properties: { jobId: { type: "string", minLength: 1, maxLength: 128, description: "The bulk migration job ID to cancel." } },
+      },
+      output: jobViewSchema,
+    }, (input, context) => importJobs.cancelOrgJob(context, String(input.jobId))),
+    administrative({
+      id: "mail.import.job.retry", kind: "command", effect: "external", openWorld: true, idempotent: true,
+      requires: { scopes: ["write"] },
+      acts: [{ act: "edit", resource: "mail.import", target: "jobId", reaches: ["outside"] }],
+      description: "For organization administrators: resumes a queued/paused migration job or retries failed items idempotently without duplicating messages already copied into target mailboxes.",
+      input: {
+        type: "object", additionalProperties: false, required: ["jobId"],
+        properties: {
+          jobId: { type: "string", minLength: 1, maxLength: 128, description: "The bulk migration job ID to resume or retry." },
+          credentials: {
+            type: "object", description: "Optional replacement credentials keyed by item ID or sourceAddress.",
+            additionalProperties: {
+              type: "object", additionalProperties: false,
+              properties: {
+                password: { type: "string", maxLength: 2048, description: "Replacement IMAP password; sealed immediately." },
+                token: { type: "string", maxLength: 8192, description: "Replacement OAuth token; sealed immediately." },
+              },
+            },
+          },
+        },
+      },
+      output: jobViewSchema,
+    }, (input, context) => importJobs.retryOrgJob(context, input as never)),
+
+    // Member self-service personal mail import capabilities (MIG-002, governed by mail.import.personal)
+    {
+      definition: {
+        ...base, id: "mail.import.personal.job.list", kind: "query", effect: "none", idempotent: true,
+        requires: { scopes: ["read"] },
+        acts: [{ act: "read", resource: "mail.mailbox" }],
+        description: "Shows whether personal mail import is enabled by organization policy (with the reason when disabled) and lists the signed-in member's own personal IMAP, MBOX, and EML import jobs.",
+        input: empty,
+        output: {
+          type: "object", required: ["enabled", "jobs"],
+          properties: {
+            enabled: { type: "boolean", description: "Whether the organization allows member self-service mail import." },
+            disabledReason: { type: "string", description: "Why personal mail import is unavailable when enabled is false." },
+            jobs: { type: "array", items: jobViewSchema },
+          },
+        },
+      },
+      run: (_input, context) => importJobs.listPersonalJobs(context),
+    },
+    {
+      definition: {
+        ...base, id: "mail.import.personal.job.get", kind: "query", effect: "none", idempotent: true,
+        requires: { scopes: ["read"] },
+        acts: [{ act: "read", resource: "mail.mailbox" }],
+        description: "Reads detailed folder progress and safe error summaries for one personal mail import job owned by the signed-in member. Never exposes another member's jobs or credentials.",
+        input: {
+          type: "object", additionalProperties: false, required: ["jobId"],
+          properties: { jobId: { type: "string", minLength: 1, maxLength: 128, description: "The personal import job ID." } },
+        },
+        output: jobViewSchema,
+      },
+      run: (input, context) => importJobs.getPersonalJob(context, String(input.jobId)),
+    },
+    {
+      definition: {
+        ...base, id: "mail.import.personal.job.start", kind: "command", effect: "external", openWorld: true, idempotent: false,
+        requires: { scopes: ["write"] },
+        acts: [{ act: "create", resource: "mail.mailbox", target: "targetAddress", reaches: ["outside"] }],
+        description: "Starts a personal mail import (from an IMAP mailbox, an MBOX archive, or EML messages) into the signed-in member's own assigned workspace mailbox when organization policy mail.import.personal allows it.",
+        input: {
+          type: "object", additionalProperties: false, required: ["sourceKind", "targetAddress"],
+          properties: {
+            sourceKind: { type: "string", enum: [...mailImportSourceKinds], description: "Source type: imap, mbox, or eml." },
+            targetAddress: { type: "string", minLength: 3, maxLength: 320, description: "The member's own assigned Stalwart mailbox address." },
+            name: { type: "string", maxLength: 120, description: "Optional display label for this personal import." },
+            provider: { type: "string", enum: [...mailImportProviderPresets], description: "Optional IMAP preset: gmail, microsoft, or imap." },
+            host: { type: "string", minLength: 1, maxLength: 253, description: "Source IMAP host (for sourceKind imap)." },
+            port: { type: "integer", minimum: 1, maximum: 65535, description: "Source IMAP port." },
+            security: { type: "string", enum: [...mailSecurities], description: "IMAP transport security: tls, starttls, or none (test mode loopback only)." },
+            sourceAddress: { type: "string", minLength: 3, maxLength: 320, description: "Source email address (for sourceKind imap)." },
+            sourceUser: { type: "string", maxLength: 320, description: "Optional IMAP login name; defaults to sourceAddress." },
+            password: { type: "string", maxLength: 2048, description: "IMAP password; sealed immediately and never returned or logged." },
+            token: { type: "string", maxLength: 8192, description: "IMAP OAuth token; sealed immediately and never returned or logged." },
+            folderMap: { type: "object", additionalProperties: { type: "string" }, description: "Optional folder name overrides." },
+            targetFolder: { type: "string", maxLength: 120, description: "Target folder/label for MBOX or EML uploads (defaults to INBOX)." },
+            content: { type: "string", maxLength: 26_214_400, description: "Raw MBOX archive or single EML message text (up to 25 MB)." },
+            messages: {
+              type: "array", maxItems: 500, description: "Optional list of individual EML messages for batch EML import.",
+              items: {
+                type: "object", additionalProperties: false, required: ["content"],
+                properties: {
+                  filename: { type: "string", maxLength: 255, description: "Optional original filename." },
+                  folder: { type: "string", maxLength: 120, description: "Optional target folder/label for this message." },
+                  content: { type: "string", maxLength: 26_214_400, description: "Raw RFC 5322 EML content." },
+                },
+              },
+            },
+            runNow: { type: "boolean", description: "When true (default), executes immediately." },
+          },
+        },
+        output: jobViewSchema,
+      },
+      run: (input, context) => importJobs.startPersonalJob(context, input as never),
+    },
+    {
+      definition: {
+        ...base, id: "mail.import.personal.job.cancel", kind: "command", effect: "destructive", openWorld: false, idempotent: true,
+        requires: { scopes: ["write"] },
+        acts: [{ act: "disconnect", resource: "mail.mailbox" }],
+        description: "Cancels one of the signed-in member's own personal mail import jobs and erases its sealed credentials while keeping already-imported messages.",
+        input: {
+          type: "object", additionalProperties: false, required: ["jobId"],
+          properties: { jobId: { type: "string", minLength: 1, maxLength: 128, description: "The personal import job ID to cancel." } },
+        },
+        output: jobViewSchema,
+      },
+      run: (input, context) => importJobs.cancelPersonalJob(context, String(input.jobId)),
+    },
   ];
 }

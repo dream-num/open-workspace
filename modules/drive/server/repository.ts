@@ -165,6 +165,10 @@ export interface FilesRepository {
   allFileLabels(workspace: string): Promise<StoredFileLabel[]>;
   putFileLabel(workspace: string, record: StoredFileLabel): Promise<void>;
   removeFileLabel(workspace: string, fileId: string, labelId: string): Promise<boolean>;
+  /** Exact byte size per file_id in file_contents (bytes size or UTF-8 snapshot length), for pooled storage accounting. */
+  contentSizes(workspace: string): Promise<Record<string, number>>;
+  /** Total count, total UTF-8 bytes and per-owner bytes of saved conflict/recovery drafts in the workspace. */
+  draftSizes(workspace: string): Promise<{ count: number; totalBytes: number; byUser: Record<string, number> }>;
   /**
    * Set by a store that only reads, such as an outside drive shared without write permission. What would
    * change it is then not offered: the capabilities that write say they are unsupported (AT-32).

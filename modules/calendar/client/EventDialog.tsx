@@ -6,12 +6,13 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { Modal } from "@open-workspace/client-core/shell";
-import { AlignLeft, Bell, Building, CalendarDays, Clock3, Globe, Lock, Repeat, Users, Video, X } from "@open-workspace/client-core/ui/icons";
+import { AlignLeft, Bell, Building, CalendarDays, Clock3, Globe, Lock, Monitor, Repeat, Users, Video, X } from "@open-workspace/client-core/ui/icons";
 import type { DstPolicy, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { MEETING_CODE } from "@open-workspace/core/meeting-code";
 import { addDays, createTimeService, dateOf, epochMilliseconds, icalendarDstPolicy, timeOf } from "@open-workspace/intl/time";
-import { CalendarRefusal, calendarApi, members, type CalendarView, type EventView, type Member, type Occurrence, type Scope, type TimeInput, type Visibility } from "./api";
+import { CalendarRefusal, calendarApi, members, type AiScheduleSuggestion, type CalendarView, type EventKind, type EventView, type Member, type Occurrence, type ResourceView, type Scope, type TimeInput, type Visibility } from "./api";
 import type { SchedulingAnswer } from "@open-workspace/calendar-contracts/scheduling";
+import { AiScheduleAssistant } from "./AiScheduleAssistant";
 import { SchedulingSuggestion } from "./SchedulingSuggestion";
 import { formatRecurrence } from "@open-workspace/intl/recurrence";
 import { editableRepeat, repeatChoices } from "./layout";
@@ -114,6 +115,12 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [calendar, setCalendar] = useState(event?.calendar ?? writable.find((entry) => entry.primary)?.id ?? writable[0]?.id ?? "");
   const [busy, setBusy] = useState<boolean | undefined>(event?.busy);
   const [visibility, setVisibility] = useState<Visibility>(event?.visibility ?? "default");
+  const [eventKind, setEventKind] = useState<EventKind>(event?.eventKind ?? "default");
+  const [autoDecline, setAutoDecline] = useState<boolean>(event?.autoDecline ?? true);
+  const [selectedResources, setSelectedResources] = useState<string[]>(() => (event?.resources ?? []).map((r) => r.id));
+  const [availableResources, setAvailableResources] = useState<ResourceView[]>([]);
+  const [resourceChoice, setResourceChoice] = useState("");
+  const [showAi, setShowAi] = useState(false);
   const [directory, setDirectory] = useState<Member[]>([]);
   const [problem, setProblem] = useState<string>();
   const [choices, setChoices] = useState<{ kind: "skipped" | "repeated"; options: string[] }>();
@@ -125,6 +132,19 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [meetingCode, setMeetingCode] = useState<string | null>();
   const createdMeeting = useRef<string | undefined>(undefined);
   useEffect(() => { void members().then(setDirectory); }, []);
+  useEffect(() => {
+    let active = true;
+    const rangeParams: { from?: string; to?: string; excludeEventId?: string } = { ...(event ? { excludeEventId: event.id } : {}) };
+    if (!allDay && startDate && endDate && startTime && endTime && timeZone) {
+      try {
+        const s = wallClock.toInstant(`${startDate}T${startTime}`, timeZone, icalendarDstPolicy).instant;
+        const e = wallClock.toInstant(`${endDate}T${endTime}`, timeZone, icalendarDstPolicy).instant;
+        if (s && e && e > s) { rangeParams.from = s; rangeParams.to = e; }
+      } catch { /* ignore intermediate typing state */ }
+    }
+    void calendarApi.resources(rangeParams).then((found) => { if (active) setAvailableResources(found); }, () => { if (active) setAvailableResources([]); });
+    return () => { active = false; };
+  }, [allDay, startDate, endDate, startTime, endTime, timeZone, event]);
   // Apply the organization's default conferencing policy once guests are added to a new event, unless the person removed it.
   useEffect(() => {
     if (defaultConferencing && guests.length > 0 && meetingState === "none" && !meetingDismissed.current) {
@@ -155,11 +175,20 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
     setApplied({ exact, start, end, zone: timeZone });
     setChoices(undefined); setChoice(undefined);
   }
+  function applyAiSlot(suggestion: AiScheduleSuggestion, draftTitle?: string) {
+    applyTime({ state: "suggested", start: suggestion.start, end: suggestion.end });
+    if (draftTitle && !title.trim()) setTitle(draftTitle);
+    if (suggestion.room && !selectedResources.includes(suggestion.room.id)) {
+      setSelectedResources([...selectedResources, suggestion.room.id]);
+    }
+  }
   const snapshot = () => JSON.stringify([allDay, startDate, endDate, startTime, endTime, timeZone]);
   const initial = useRef(snapshot());
-  const content = JSON.stringify([title, rule, description, location, calendar, guests, visibility, busy, meetingState]);
+  const content = JSON.stringify([title, rule, description, location, calendar, guests, visibility, busy, meetingState, eventKind, autoDecline, selectedResources]);
   const initialContent = useRef(content);
   const meetingChanged = initialMeeting ? meetingState !== "attached" : meetingState !== "none";
+  const kindChanged = eventKind !== (event?.eventKind ?? "default") || (eventKind !== "default" && autoDecline !== (event?.autoDecline ?? true));
+  const resourcesChanged = (event?.resources ?? []).map((r) => r.id).sort().join(",") !== [...selectedResources].sort().join(",");
   const onlyReminder = event && reminder !== (event.reminderMinutes ?? null) && initialContent.current === content && initial.current === snapshot() && !choice;
   const timeInput = (): TimeInput => {
     if (allDay) return { kind: "allDay", start: startDate, end: addDays(endDate < startDate ? startDate : endDate, 1) };
@@ -174,7 +203,10 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   };
   // Those invited to this occurrence alone stay so when every occurrence is changed: only someone added now joins them all.
   const details = () => ({
-    title: title.trim(), description, location, attendees: guests.map((entry) => entry.id).filter((id) => !alone.some((entry) => entry.id === id)), visibility, ...(busy !== undefined ? { busy } : {}),
+    title: title.trim(), description, location, attendees: guests.map((entry) => entry.id).filter((id) => !alone.some((entry) => entry.id === id)), visibility,
+    ...(busy !== undefined ? { busy } : {}),
+    ...(eventKind !== "default" ? { eventKind, autoDecline } : event?.eventKind ? { eventKind: "default" as const } : {}),
+    ...(selectedResources.length > 0 || event?.resources?.length ? { resources: selectedResources } : {}),
   });
   /** For every occurrence: new clock times keep the series' first day; new dates or all day move the series there. */
   const seriesTime = (): TimeInput => {
@@ -281,6 +313,23 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
         <button type="button" className="cal-round" aria-label={t("calendar.close")} title={t("calendar.close")} onClick={onClose}><X size={20}/></button>
       </div>
       <input ref={titleField} className="cal-title-field" aria-label={t("calendar.addTitle")} placeholder={t("calendar.addTitle")} value={title} onChange={(change) => setTitle(change.target.value)}/>
+      <div className="cal-kind-tabs" role="radiogroup" aria-label={t("calendar.eventKind.label")}>
+        {(["default", "focusTime", "outOfOffice"] as const).map((kind) => (
+          <button key={kind} type="button" role="radio" aria-checked={eventKind === kind}
+            className={`cal-kind-tab ${eventKind === kind ? "chosen" : ""}`}
+            onClick={() => { setEventKind(kind); if (kind === "outOfOffice") setAutoDecline(true); }}>
+            {t(`calendar.eventKind.${kind}`)}
+          </button>
+        ))}
+      </div>
+      {eventKind !== "default" && (
+        <div className="cal-kind-option">
+          <label className="cal-check">
+            <input type="checkbox" checked={autoDecline} onChange={(e) => setAutoDecline(e.target.checked)}/>
+            <span>{t("calendar.eventKind.autoDecline")}</span>
+          </label>
+        </div>
+      )}
       <div className="cal-row"><Clock3 size={20} aria-hidden/>
         <div className="cal-fields">
           <input type="date" aria-label={t("calendar.startDate")} value={startDate} required
@@ -334,8 +383,51 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
           </ul>}
           {suggest && <SchedulingSuggestion key={JSON.stringify([me, calendar, guests[0].id, startDate, startTime, endTime, timeZone])}
             input={{ guest: guests[0].id, date: startDate, timeZone, preferredStart: startTime, durationMinutes: duration }} apply={applyTime}/>}
+          {!allDay && (
+            <div className="cal-ai-toggle-row">
+              <button type="button" className="cal-text-button" onClick={() => setShowAi(!showAi)}>
+                {showAi ? t("calendar.ai.hideAssistant") : t("calendar.ai.openAssistant")}
+              </button>
+            </div>
+          )}
+          {showAi && !allDay && (
+            <AiScheduleAssistant attendees={guests.map((g) => g.id)} date={startDate as PlainDate} timeZone={timeZone}
+              durationMinutes={duration > 0 ? duration : 30} preferredStart={startTime} excludeEventId={event?.id}
+              onApply={applyAiSlot}/>
+          )}
         </div>
       </div>
+      {availableResources.length > 0 && <div className="cal-row"><Monitor size={20} aria-hidden/>
+        <div className="cal-fields cal-guests">
+          <div className="cal-resource-picker">
+            <select aria-label={t("calendar.resource.picker")} value={resourceChoice}
+              onChange={(e) => {
+                const chosen = e.target.value;
+                if (chosen && !selectedResources.includes(chosen)) setSelectedResources([...selectedResources, chosen]);
+                setResourceChoice("");
+              }}>
+              <option value="">{t("calendar.resource.addPrompt")}</option>
+              {availableResources.filter((r) => !selectedResources.includes(r.id)).map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}{r.capacity ? ` (${r.capacity})` : ""}{r.buildingName ? ` · ${r.buildingName}` : ""}{r.available === false ? ` · ${t("calendar.resource.busyTag")}` : ` · ${t("calendar.resource.freeTag")}`}
+                </option>
+              ))}
+            </select>
+          </div>
+          {selectedResources.length > 0 && <ul aria-label={t("calendar.resource.selectedList")}>
+            {selectedResources.map((rid) => {
+              const info = availableResources.find((r) => r.id === rid);
+              const existing = event?.resources?.find((r) => r.id === rid);
+              const label = info?.name ?? existing?.name ?? rid;
+              return <li key={rid}>
+                <span>{label}{info?.available === false ? ` (${t("calendar.resource.busyTag")})` : ""}</span>
+                <button type="button" className="cal-round small" aria-label={t("calendar.resource.removeNamed", { name: label })}
+                  onClick={() => setSelectedResources(selectedResources.filter((id) => id !== rid))}><X size={14}/></button>
+              </li>;
+            })}
+          </ul>}
+        </div>
+      </div>}
       {(meetingState !== "none" || canAddMeet) && <div className="cal-row"><Video size={20} aria-hidden/>
         <div className="cal-fields cal-meet-row">
           {meetingState === "none" && <button type="button" className="cal-meet-add" onClick={() => { meetingDismissed.current = false; setMeetingState("pending"); }}>{t("calendar.meet.add")}</button>}
@@ -380,6 +472,6 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
         <button type="submit" className="cal-filled" disabled={saving || !calendar}>{t("calendar.save")}</button>
       </div>
     </form>
-    {asking && <ScopeDialog title={t("calendar.editRecurring")} choices={rule !== event?.recurrence || meetingChanged ? ["following", "all"] : undefined} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void save(scope); }}/>}
+    {asking && <ScopeDialog title={t("calendar.editRecurring")} choices={rule !== event?.recurrence || meetingChanged || kindChanged || resourcesChanged ? ["following", "all"] : undefined} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void save(scope); }}/>}
   </Modal>;
 }

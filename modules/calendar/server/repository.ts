@@ -46,6 +46,82 @@ export interface BusinessCalendarVersion {
 /** What every member of the organization sees of a calendar without its being shared with them. */
 export type OrganizationAccess = "none" | "freeBusy" | "read";
 
+export type CalendarKind = "personal" | "team";
+export type EventKind = "default" | "outOfOffice" | "focusTime";
+export type ResourceKind = "room" | "equipment";
+export type ResourceBookingStatus = "accepted" | "declined";
+export type WorkLocationKind = "office" | "home" | "building" | "custom";
+export type MailEventCategory = "invite" | "flight" | "hotel" | "reservation" | "event";
+
+export interface BuildingRecord {
+  id: string;
+  workspace: string;
+  name: string;
+  description?: string;
+  floors: string[];
+  address?: string;
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ResourceRecord {
+  id: string;
+  workspace: string;
+  kind: ResourceKind;
+  name: string;
+  buildingId?: string;
+  floor?: string;
+  capacity?: number;
+  features: string[];
+  description?: string;
+  active: boolean;
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface EventResourceBooking {
+  resourceId: string;
+  status: ResourceBookingStatus;
+}
+
+export interface WorkLocationRecord {
+  workspace: string;
+  person: string;
+  /** Either a calendar date `YYYY-MM-DD` or a repeating weekday key `weekly:1`..`weekly:7` (ISO Monday=1). */
+  date: string;
+  kind: WorkLocationKind;
+  buildingId?: string;
+  label?: string;
+  updatedAt: number;
+}
+
+export interface CalendarSubscriptionRecord {
+  workspace: string;
+  person: string;
+  calendar: string;
+  subscribedAt: number;
+}
+
+export interface MailImportRecord {
+  workspace: string;
+  person: string;
+  sourceKey: string;
+  mailbox: string;
+  messageId: string;
+  eventId?: string;
+  category: MailEventCategory;
+  importedAt: number;
+}
+
+export interface EventMailSource {
+  mailbox: string;
+  messageId: string;
+  subject: string;
+  category: MailEventCategory;
+}
+
 export interface CalendarRecord {
   id: string;
   workspace: string;
@@ -59,6 +135,8 @@ export interface CalendarRecord {
   timeZone?: TimeZoneId;
   /** A person's own calendar, made with them: it cannot be deleted. */
   primary: boolean;
+  /** Personal calendar vs shared team calendar (BP34). */
+  kind?: CalendarKind;
   organization: OrganizationAccess;
   version: number;
   createdAt: number;
@@ -74,6 +152,16 @@ export interface EventRecord {
   title: string;
   description?: string;
   location?: string;
+  /** Special calendar entry kind: regular event, out-of-office block, or focus time (BP34). */
+  eventKind?: EventKind;
+  /** When true on outOfOffice or focusTime events, automatically declines overlapping invitations (BP34). */
+  autoDecline?: boolean;
+  /** Optional message explaining automatic decline on out-of-office or focus-time events (BP34). */
+  declineMessage?: string;
+  /** Booked conference rooms and equipment resources with their auto-accept/auto-decline status (BP34). */
+  resources?: EventResourceBooking[];
+  /** Provenance when the event was automatically extracted from Mail (BP34). */
+  mailSource?: EventMailSource;
   /** The people invited, by id. Being invited lets a person see the event, and nothing it links (COM-07). */
   attendees: string[];
   /**
@@ -178,6 +266,36 @@ export interface CalendarRepository {
   /** Holds the current event and the sources of its access together while recording a personal notification. */
   deliverAtomically?<T>(change: (store: CalendarRepository) => Promise<T>): Promise<T>;
   atomically<T>(change: (store: CalendarRepository) => Promise<T>): Promise<T>;
+
+  /** Organization buildings for conference rooms and working locations (BP34). */
+  buildings(workspace: string): Promise<BuildingRecord[]>;
+  building(workspace: string, id: string): Promise<BuildingRecord | undefined>;
+  putBuilding(building: BuildingRecord): Promise<void>;
+  removeBuilding(workspace: string, id: string): Promise<void>;
+
+  /** Organization bookable conference rooms and equipment resources (BP34). */
+  resources(workspace: string): Promise<ResourceRecord[]>;
+  resource(workspace: string, id: string): Promise<ResourceRecord | undefined>;
+  putResource(resource: ResourceRecord): Promise<void>;
+  removeResource(workspace: string, id: string): Promise<void>;
+  /** Events with accepted bookings for any of the given resources overlapping `[from, to]`. */
+  resourceEvents(workspace: string, resourceIds: string[], from: number, to: number): Promise<EventRecord[]>;
+
+  /** Per-day and repeating weekly (`weekly:1`..`weekly:7`) working locations (BP34). */
+  workLocations(workspace: string, people: string[], dates?: string[]): Promise<WorkLocationRecord[]>;
+  putWorkLocation(record: WorkLocationRecord): Promise<void>;
+  removeWorkLocation(workspace: string, person: string, date: string): Promise<void>;
+
+  /** Discoverable calendars and member subscriptions for shared team calendars (BP34). */
+  workspaceCalendars(workspace: string): Promise<CalendarRecord[]>;
+  subscriptions(workspace: string, person: string): Promise<CalendarSubscriptionRecord[]>;
+  putSubscription(record: CalendarSubscriptionRecord): Promise<void>;
+  removeSubscription(workspace: string, person: string, calendar: string): Promise<void>;
+
+  /** Idempotency & provenance records for events automatically extracted from Mail (BP34). */
+  mailImport(workspace: string, person: string, sourceKey: string): Promise<MailImportRecord | undefined>;
+  mailImports(workspace: string, person: string): Promise<MailImportRecord[]>;
+  putMailImport(record: MailImportRecord): Promise<void>;
 }
 
 export const CALENDAR_REPOSITORY = token<CalendarRepository>("calendar.repository", "where calendars, their events, and business calendars with their versions are kept");

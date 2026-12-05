@@ -8,10 +8,11 @@ import {
 } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Caller } from "@open-workspace/server-core/documents";
-import type { FilesAccess } from "./access.ts";
+import { driveIdOf, type FilesAccess } from "./access.ts";
 import type { Announce } from "./documents.ts";
 import type { PutNewFile } from "./projects.ts";
 import type { FilesRepository, OwnedFile, StoredDraft } from "./repository.ts";
+import type { DriveQuotaCheck } from "./storage-quota.ts";
 
 /*
  * Drafts kept on a conflict (EN1; ENT-001, ENT-002). When an editor's save is refused because the file moved on, in
@@ -54,6 +55,8 @@ export interface DraftsOptions {
   taken(caller: Caller, file: string): Promise<void>;
   /** Enforces organization/group document creation policy outside any write transaction (DOCM-001). */
   checkCreation?(caller: Caller, kind: string): Promise<void>;
+  /** Enforces pooled storage quotas for draft saves and draft copies into shared drives (BP26). */
+  checkQuota?: DriveQuotaCheck;
 }
 
 export function draftsOf(options: DraftsOptions) {
@@ -79,8 +82,13 @@ export function draftsOf(options: DraftsOptions) {
     const file = await readable(caller, input.id);
     await unprotected(caller, file.id);
     if (input.content === undefined || input.content === null) throw new WorkspaceError("invalid_input", "A draft holds the editor's content.");
+    const body = JSON.stringify(input.content);
+    const existing = await repository.draft(caller.workspace, file.id, caller.user);
+    const prevBytes = existing ? Buffer.byteLength(existing.body, "utf8") : 0;
+    const nextBytes = Buffer.byteLength(body, "utf8");
+    await options.checkQuota?.(caller, { owner: caller.user }, Math.max(0, nextBytes - prevBytes), "write");
     const draft: StoredDraft = {
-      fileId: file.id, owner: caller.user, body: JSON.stringify(input.content), preview: (input.preview ?? "").slice(0, PREVIEW),
+      fileId: file.id, owner: caller.user, body, preview: (input.preview ?? "").slice(0, PREVIEW),
       reason: input.reason ?? "conflict", ...(input.base !== undefined ? { base: input.base } : {}), keptAt: Date.now(),
     };
     await repository.atomically(async (inside) => {
@@ -140,6 +148,14 @@ export function draftsOf(options: DraftsOptions) {
     const now = Date.now();
     const entry: WorkspaceFile = { id: newId, kind: original.kind, name: title, parentId, createdAt: now, modifiedAt: now, savedAt: now, preview: draft.preview };
     if (entry.kind !== "project") await options.checkCreation?.(caller, entry.kind);
+    if (parentId && options.checkQuota) {
+      const catalog = await repository.catalog(caller.workspace, [parentId]);
+      const targetEntry = catalog.find((item) => item.id === parentId);
+      const targetDriveId = targetEntry ? (targetEntry.kind === "project" ? targetEntry.id : driveIdOf(catalog, targetEntry.id)) : undefined;
+      if (targetDriveId) {
+        await options.checkQuota(caller, { driveId: targetDriveId }, Buffer.byteLength(draft.body, "utf8"), "move");
+      }
+    }
     await repository.atomically(async (inside) => {
       await access.checkMove(inside, caller, id, parentId, ["duplicate"]);
       const current = await inside.draft(caller.workspace, id, caller.user);

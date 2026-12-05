@@ -1,5 +1,5 @@
 import type {
-  MailAliasRecord, MailBindingRecord, MailBlockedSenderRecord, MailDeliveryRecord, MailDeliverySearch, MailOrgRuleRecord, MailSendRecord, MailSignInRecord, SharedMailboxRecord, SharedMemberRecord,
+  MailAliasRecord, MailBindingRecord, MailBlockedSenderRecord, MailDeliveryRecord, MailDeliverySearch, MailExternalSyncRecord, MailImportItemRecord, MailImportJobRecord, MailOrgRuleRecord, MailSendRecord, MailSignInRecord, SharedMailboxRecord, SharedMemberRecord,
 } from "@open-workspace/mail-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -180,7 +180,96 @@ export const mailCorePoliciesMigration: Migration = {
   sqlite: corePolicies("INTEGER"), postgres: corePolicies("BIGINT"),
 };
 
-export const mailTables = ["mail_star_operations", "mail_imports", "mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery", "mail_aliases", "mail_org_rules", "mail_blocked_senders"] as const;
+/*
+ * BP23: bulk organization mail import jobs and member personal mail import jobs with per-mailbox progress and
+ * idempotent resumption checkpoints. Both tables cascade on workspace deletion.
+ */
+const importJobsTables = (big: string) => `
+  CREATE TABLE mail_import_jobs (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    provider TEXT,
+    name TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    source_host TEXT,
+    source_port INTEGER,
+    source_security TEXT,
+    folder_map TEXT NOT NULL,
+    state TEXT NOT NULL,
+    total_items INTEGER NOT NULL,
+    completed_items INTEGER NOT NULL,
+    failed_items INTEGER NOT NULL,
+    messages_copied INTEGER NOT NULL,
+    messages_skipped INTEGER NOT NULL,
+    messages_failed INTEGER NOT NULL,
+    error TEXT,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    completed_at ${big},
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX mail_import_jobs_owner ON mail_import_jobs (workspace_id, scope, owner_id, created_at);
+  CREATE TABLE mail_import_items (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    job_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    source_address TEXT NOT NULL,
+    source_user TEXT NOT NULL,
+    target_address TEXT NOT NULL,
+    target_user TEXT NOT NULL,
+    secret_ref TEXT,
+    state TEXT NOT NULL,
+    folders TEXT NOT NULL,
+    imported_keys TEXT NOT NULL,
+    messages_copied INTEGER NOT NULL,
+    messages_skipped INTEGER NOT NULL,
+    messages_failed INTEGER NOT NULL,
+    errors TEXT NOT NULL,
+    last_error TEXT,
+    attempts INTEGER NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, job_id, id),
+    FOREIGN KEY (workspace_id, job_id) REFERENCES mail_import_jobs (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX mail_import_items_job ON mail_import_items (workspace_id, job_id, id);
+`;
+export const mailImportJobsMigration: Migration = {
+  id: 530, name: "organization bulk mail migration and personal mail import jobs",
+  sqlite: importJobsTables("INTEGER"), postgres: importJobsTables("BIGINT"),
+};
+
+/*
+ * BP40: persisted non-secret sync metadata for external mail accounts (Gmail, Microsoft 365, IMAP).
+ * Stores only counts, status, timestamps, and sanitized error messages — never credentials or message content.
+ */
+const externalSync = (big: string) => `
+  CREATE TABLE mail_external_sync (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    address TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    status TEXT NOT NULL,
+    last_synced_at ${big},
+    inbox_total INTEGER NOT NULL DEFAULT 0,
+    inbox_unread INTEGER NOT NULL DEFAULT 0,
+    folder_count INTEGER NOT NULL DEFAULT 0,
+    cursor TEXT,
+    last_error TEXT,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, user_id, address)
+  );
+  CREATE INDEX mail_external_sync_user ON mail_external_sync (workspace_id, user_id);
+`;
+export const mailExternalSyncMigration: Migration = {
+  id: 545, name: "external mail account sync metadata without credentials or message content",
+  sqlite: externalSync("INTEGER"), postgres: externalSync("BIGINT"),
+};
+
+export const mailTables = ["mail_star_operations", "mail_imports", "mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery", "mail_aliases", "mail_org_rules", "mail_blocked_senders", "mail_import_jobs", "mail_import_items", "mail_external_sync"] as const;
 
 type Big = number | string;
 export interface MailBindingRow {
@@ -288,4 +377,80 @@ export interface MailBlockedSenderRow { workspace_id: string; user_id: string; s
 export const blockedSenderValues = (record: MailBlockedSenderRecord) => [record.workspace, record.user, record.sender, record.action, record.createdAt];
 export const blockedSenderRow = (row: MailBlockedSenderRow): MailBlockedSenderRecord => ({
   workspace: row.workspace_id, user: row.user_id, sender: row.sender, action: row.action as MailBlockedSenderRecord["action"], createdAt: Number(row.created_at),
+});
+
+export interface MailImportJobRow {
+  workspace_id: string; id: string; scope: string; source_kind: string; provider: string | null; name: string;
+  owner_id: string; created_by: string; source_host: string | null; source_port: Big | null; source_security: string | null;
+  folder_map: string; state: string; total_items: Big; completed_items: Big; failed_items: Big;
+  messages_copied: Big; messages_skipped: Big; messages_failed: Big; error: string | null;
+  created_at: Big; updated_at: Big; completed_at: Big | null;
+}
+export const importJobValues = (job: MailImportJobRecord) => [
+  job.workspace, job.id, job.scope, job.sourceKind, job.provider ?? null, job.name,
+  job.ownerId, job.createdBy, job.sourceHost ?? null, job.sourcePort ?? null, job.sourceSecurity ?? null,
+  JSON.stringify(job.folderMap), job.state, job.totalItems, job.completedItems, job.failedItems,
+  job.messagesCopied, job.messagesSkipped, job.messagesFailed, job.error ?? null,
+  job.createdAt, job.updatedAt, job.completedAt ?? null,
+];
+export const importJobRow = (row: MailImportJobRow): MailImportJobRecord => ({
+  workspace: row.workspace_id, id: row.id, scope: row.scope as MailImportJobRecord["scope"],
+  sourceKind: row.source_kind as MailImportJobRecord["sourceKind"],
+  ...(row.provider !== null ? { provider: row.provider as NonNullable<MailImportJobRecord["provider"]> } : {}),
+  name: row.name, ownerId: row.owner_id, createdBy: row.created_by,
+  ...(row.source_host !== null ? { sourceHost: row.source_host } : {}),
+  ...(row.source_port !== null ? { sourcePort: Number(row.source_port) } : {}),
+  ...(row.source_security !== null ? { sourceSecurity: row.source_security as NonNullable<MailImportJobRecord["sourceSecurity"]> } : {}),
+  folderMap: JSON.parse(row.folder_map), state: row.state as MailImportJobRecord["state"],
+  totalItems: Number(row.total_items), completedItems: Number(row.completed_items), failedItems: Number(row.failed_items),
+  messagesCopied: Number(row.messages_copied), messagesSkipped: Number(row.messages_skipped), messagesFailed: Number(row.messages_failed),
+  ...(row.error !== null ? { error: row.error } : {}),
+  createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+  ...(row.completed_at !== null ? { completedAt: Number(row.completed_at) } : {}),
+});
+
+export interface MailImportItemRow {
+  workspace_id: string; job_id: string; id: string; source_address: string; source_user: string;
+  target_address: string; target_user: string; secret_ref: string | null; state: string;
+  folders: string; imported_keys: string; messages_copied: Big; messages_skipped: Big; messages_failed: Big;
+  errors: string; last_error: string | null; attempts: Big; created_at: Big; updated_at: Big;
+}
+export const importItemValues = (item: MailImportItemRecord) => [
+  item.workspace, item.jobId, item.id, item.sourceAddress, item.sourceUser,
+  item.targetAddress, item.targetUser, item.secretRef ?? null, item.state,
+  JSON.stringify(item.folders), JSON.stringify(item.importedKeys),
+  item.messagesCopied, item.messagesSkipped, item.messagesFailed,
+  JSON.stringify(item.errors), item.lastError ?? null, item.attempts, item.createdAt, item.updatedAt,
+];
+export const importItemRow = (row: MailImportItemRow): MailImportItemRecord => ({
+  workspace: row.workspace_id, jobId: row.job_id, id: row.id, sourceAddress: row.source_address, sourceUser: row.source_user,
+  targetAddress: row.target_address, targetUser: row.target_user,
+  ...(row.secret_ref !== null ? { secretRef: row.secret_ref } : {}),
+  state: row.state as MailImportItemRecord["state"],
+  folders: JSON.parse(row.folders), importedKeys: JSON.parse(row.imported_keys),
+  messagesCopied: Number(row.messages_copied), messagesSkipped: Number(row.messages_skipped), messagesFailed: Number(row.messages_failed),
+  errors: JSON.parse(row.errors),
+  ...(row.last_error !== null ? { lastError: row.last_error } : {}),
+  attempts: Number(row.attempts), createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});
+
+export interface MailExternalSyncRow {
+  workspace_id: string; user_id: string; address: string; provider: string; status: string;
+  last_synced_at: Big | null; inbox_total: Big; inbox_unread: Big; folder_count: Big;
+  cursor: string | null; last_error: string | null; updated_at: Big;
+}
+export const externalSyncValues = (record: MailExternalSyncRecord) => [
+  record.workspace, record.user, record.address, record.provider, record.status,
+  record.lastSyncedAt ?? null, record.inboxTotal, record.inboxUnread, record.folderCount,
+  record.cursor ?? null, record.lastError ?? null, record.updatedAt,
+];
+export const externalSyncRow = (row: MailExternalSyncRow): MailExternalSyncRecord => ({
+  workspace: row.workspace_id, user: row.user_id, address: row.address,
+  provider: row.provider as MailExternalSyncRecord["provider"],
+  status: row.status as MailExternalSyncRecord["status"],
+  ...(row.last_synced_at !== null && row.last_synced_at !== undefined ? { lastSyncedAt: Number(row.last_synced_at) } : {}),
+  inboxTotal: Number(row.inbox_total), inboxUnread: Number(row.inbox_unread), folderCount: Number(row.folder_count),
+  ...(row.cursor !== null ? { cursor: row.cursor } : {}),
+  ...(row.last_error !== null ? { lastError: row.last_error } : {}),
+  updatedAt: Number(row.updated_at),
 });

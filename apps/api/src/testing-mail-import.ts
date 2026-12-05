@@ -77,7 +77,7 @@ export async function qualifyMigration(t: TestContext, options: {
   assert.ok(socket && typeof socket === "object");
   let commitGate: { arrived: ReturnType<typeof latch>; release: ReturnType<typeof latch> } | undefined;
   const { capability, mcp, database, person, organization, server, call, app, confirm } = await accountsServer(t, {
-    WORKSPACE_MODULES: "organization,authorization,admin,mail,notifications",
+    WORKSPACE_MODULES: "organization,authorization,admin,mail,notifications", WORKSPACE_TESTING: "1",
     ...(options.webRoot && { WORKSPACE_WEB_ROOT: options.webRoot, WORKSPACE_URL: "http://127.0.0.1:" + options.webPort }), WORKSPACE_WORKER: "embedded", WORKSPACE_SECRET_KEY: key.toString("base64"),
     WORKSPACE_MAIL_STALWART_MODE: "test", WORKSPACE_MAIL_STALWART_URL: options.base, WORKSPACE_MAIL_STALWART_SECRET: options.serverSecret,
     WORKSPACE_MAIL_GOOGLE_AUTHORIZE_ENDPOINT: provider.http + "/google/authorize", WORKSPACE_MAIL_GOOGLE_TOKEN_ENDPOINT: provider.http + "/google/token",

@@ -28,6 +28,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { removeTestDirectory } from "../platform/database/src/testing/directory.ts";
 import { checkSkills, EXEMPTIONS, serviceVariables } from "./skills.mjs";
+import { checkCatalogContracts, extractHttpRoutes } from "./contract-compat.mjs";
 
 /** The ways in a capability is served on, or names why not. */
 export const CHANNELS = ["http", "mcp", "cli", "automation"];
@@ -174,9 +175,11 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
     }), [...installed.filter(module => !module.manifest.testing), ...modules, reader]);
     try {
       // The skills are read once every module has started, since each adds its own as it starts.
+      await server.app.ready();
+      const httpRoutes = extractHttpRoutes(server.app.swagger());
       return {
         capabilities: registry.definitions(), fixtureCapabilities, events: events.definitions(),
-        skills: skills.all(), settings, variables: [...toolVariables, ...serviceVariables(root)], version,
+        httpRoutes, skills: skills.all(), settings, variables: [...toolVariables, ...serviceVariables(root)], version,
       };
     } finally {
       await server.close();
@@ -186,7 +189,7 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
   }
 }
 
-export async function checkCapabilities(extra = [], removeDirectory = removeTestDirectory, parity = false) {
+export async function checkCapabilities(extra = [], removeDirectory = removeTestDirectory, parity = false, contracts = false) {
   let exitCode = 0;
   let catalog;
   try {
@@ -227,11 +230,20 @@ export async function checkCapabilities(extra = [], removeDirectory = removeTest
     }
     console.log("Business Plus parity evidence resolves.");
   }
+  if (contracts) {
+    const compat = checkCatalogContracts(catalog);
+    if (!compat.ok) {
+      console.error(`${compat.problems.length} breaking contract change${compat.problems.length === 1 ? "" : "s"} detected (BP45, STB-003):\n  ${compat.problems.join("\n  ")}`);
+      return 1;
+    }
+    const tag = compat.mode === "frozen" ? `frozen release ${compat.release}` : "pre-release mode";
+    console.log(`Contracts verified (${tag}): ${Object.keys(compat.snapshot.capabilities).length} capabilities, ${Object.keys(compat.snapshot.events).length} events, ${Object.keys(compat.snapshot.httpRoutes).length} HTTP routes, fingerprint ${compat.fingerprint.slice(0, 12)}.`);
+  }
   return exitCode;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const extra = [];
-  for (const file of process.argv.slice(2).filter(arg => arg !== "--parity")) extra.push(...Object.values(await import(pathToFileURL(resolve(file)).href)).filter(isModule));
-  process.exitCode = await checkCapabilities(extra, removeTestDirectory, process.argv.includes("--parity"));
+  for (const file of process.argv.slice(2).filter(arg => arg !== "--parity" && arg !== "--contracts")) extra.push(...Object.values(await import(pathToFileURL(resolve(file)).href)).filter(isModule));
+  process.exitCode = await checkCapabilities(extra, removeTestDirectory, process.argv.includes("--parity"), process.argv.includes("--contracts"));
 }

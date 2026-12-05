@@ -5,7 +5,8 @@ import type { EventDefinition } from "@open-workspace/core/event";
 import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import { dstPolicySchema, instantSchema, plainDateSchema, timeZoneSchema, type Instant, type TimeZoneId } from "@open-workspace/core/localization";
 import type { EventTime, SeriesOverride } from "@open-workspace/intl/recurrence";
-import type { OrganizationAccess } from "./repository.ts";
+import type { CalendarKind, EventKind, EventMailSource, OrganizationAccess } from "./repository.ts";
+import { eventResourceSchema, type EventResourceView } from "./resources.ts";
 
 /*
  * The calendar's calendars, events, free and busy and sharing, as programs and the page see them (L1; COM-07,
@@ -27,6 +28,8 @@ export interface CalendarView {
   color: string;
   timeZone?: TimeZoneId;
   primary: boolean;
+  kind?: CalendarKind;
+  subscribed?: boolean;
   owner: PersonView;
   /** What the caller may do with it. */
   access: AccessLevel;
@@ -49,6 +52,11 @@ export interface EventView {
   title: string;
   description?: string;
   location?: string;
+  eventKind?: EventKind;
+  autoDecline?: boolean;
+  declineMessage?: string;
+  resources?: EventResourceView[];
+  mailSource?: EventMailSource;
   attendees: PersonView[];
   attachments: { type: string; id: string }[];
   agenda?: CalendarEventAgenda;
@@ -85,6 +93,8 @@ export interface OccurrenceView {
   end: Instant;
   title: string;
   location?: string;
+  eventKind?: EventKind;
+  resources?: EventResourceView[];
   busy: boolean;
   visibility: EventView["visibility"];
   recurring: boolean;
@@ -134,8 +144,18 @@ export const calendarSchema: JsonSchema = {
   type: "object", additionalProperties: false, required: ["id", "name", "color", "primary", "owner", "access", "organization", "version"],
   properties: {
     id: calendarId, name: { type: "string" }, description: { type: "string" }, color, timeZone: timeZoneSchema, primary: { type: "boolean", description: "The person's own calendar, which cannot be deleted." },
+    kind: { type: "string", enum: ["personal", "team"], description: "Whether this is a personal calendar or a shared team calendar." },
+    subscribed: { type: "boolean", description: "True when the caller subscribed to this shared or organization calendar." },
     owner: person, access: level, organization, version, remindersAvailable: { type: "boolean", description: "Can the caller choose private reminders?" },
     defaultConferencing: { type: "boolean", description: "Whether the organization automatically adds video conferencing to new events with guests." },
+  },
+};
+const eventKindSchema: JsonSchema = { type: "string", enum: ["default", "outOfOffice", "focusTime"], description: "Regular event, out-of-office block, or focus time." };
+const mailSourceSchema: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["mailbox", "messageId", "subject", "category"],
+  properties: {
+    mailbox: { type: "string" }, messageId: { type: "string" }, subject: { type: "string" },
+    category: { type: "string", enum: ["invite", "flight", "hotel", "reservation", "event"] },
   },
 };
 const responseValue = { type: "string", enum: ["accepted", "declined", "tentative", "agent"], description: "Going (accepted), not going (declined), maybe (tentative), or sending your Workspace Agent to attend for you (agent)." };
@@ -158,7 +178,10 @@ export const eventSchema: JsonSchema = {
     recurrence: { type: "string", description: "An RFC 5545 RRULE, run on the event's own wall clock." },
     exdates: { type: "array", items: { type: "string" }, description: "Occurrences taken out, by recurrenceId." }, rdates: { type: "array", items: { type: "string" } },
     overrides: { type: "array", items: overrideSchema, description: "Occurrences changed or cancelled apart from their series." },
-    title: { type: "string" }, description: { type: "string" }, location: { type: "string" }, attendees: { type: "array", items: person }, attachments: { type: "array", items: resource }, agenda: calendarEventAgendaSchema,
+    title: { type: "string" }, description: { type: "string" }, location: { type: "string" },
+    eventKind: eventKindSchema, autoDecline: { type: "boolean" }, declineMessage: { type: "string" },
+    resources: { type: "array", items: eventResourceSchema }, mailSource: mailSourceSchema,
+    attendees: { type: "array", items: person }, attachments: { type: "array", items: resource }, agenda: calendarEventAgendaSchema,
     busy: { type: "boolean", description: "Whether it counts as busy in free and busy." }, visibility: { type: "string", enum: ["default", "public", "private"] },
     defaults: { type: "array", items: { type: "string" }, description: "Settings left to their defaults when it was made." },
     version, reminderMinutes, createdBy: { type: "string" }, createdAt: instantSchema, updatedAt: instantSchema, canEdit: { type: "boolean" },
@@ -176,7 +199,9 @@ const occurrenceSchema: JsonSchema = {
   properties: {
     id: { type: "string", description: "The event's id and the occurrence's recurrenceId." }, event: eventId, calendar: calendarId,
     recurrenceId: { type: "string", description: "The start its rule gave it: a date, a local time or an instant, by the series' kind of time." },
-    time: eventTimeSchema, start: instantSchema, end: instantSchema, title: { type: "string" }, location: { type: "string" }, busy: { type: "boolean" },
+    time: eventTimeSchema, start: instantSchema, end: instantSchema, title: { type: "string" }, location: { type: "string" },
+    eventKind: eventKindSchema, resources: { type: "array", items: eventResourceSchema },
+    busy: { type: "boolean" },
     visibility: { type: "string", enum: ["default", "public", "private"] }, recurring: { type: "boolean" }, color, canEdit: { type: "boolean" },
     changed: { type: "boolean", description: "Changed apart from its series." }, applied: { type: "string", description: "What the event's policy made of a start the clocks skipped or repeated." },
     invited: { type: "boolean" }, hidden: { type: "boolean" },
@@ -221,12 +246,47 @@ export const eventOperations = {
   createCalendar: {
     ...command, id: "calendar.calendar.create",
     acts: [{ act: "create", resource: "calendar.calendar", undo: "calendar.calendar.delete" }],
-    description: "Makes a new calendar of the caller's own, beside their own calendar: a name, and optionally a description, a color and the time zone new events in it start in. Answers with the calendar.",
+    description: "Makes a new personal or shared team calendar: a name, optional description, color, time zone, kind (personal or team), organization visibility, and optional initial shared members or groups. Answers with the calendar.",
     input: {
       type: "object", additionalProperties: false, required: ["name"],
-      properties: { name: { type: "string", minLength: 1, maxLength: 200 }, description: { type: "string", maxLength: 2000 }, color, timeZone: timeZoneSchema },
+      properties: {
+        name: { type: "string", minLength: 1, maxLength: 200 }, description: { type: "string", maxLength: 2000 }, color, timeZone: timeZoneSchema,
+        kind: { type: "string", enum: ["personal", "team"], description: "Personal calendar (default) or shared team calendar." },
+        organization,
+        members: {
+          type: "array", maxItems: 100, description: "Optional initial people or groups to share this calendar with.",
+          items: { type: "object", additionalProperties: false, required: ["subject", "level"], properties: { subject: subjectSchema, level } },
+        },
+      },
     },
     output: calendarSchema,
+  },
+  discoverCalendars: {
+    ...query, id: "calendar.calendar.discover",
+    acts: [{ act: "read", resource: "calendar.calendar" }],
+    description: "Lists discoverable shared team and organization calendars in the caller's workspace that the caller may view or subscribe to, with live access level and current subscription state.",
+    input: {
+      type: "object", additionalProperties: false,
+      properties: {
+        query: { type: "string", maxLength: 200, description: "Optional name or description substring filter." },
+        kind: { type: "string", enum: ["personal", "team"], description: "Optional filter by calendar kind." },
+      },
+    },
+    output: { type: "object", additionalProperties: false, required: ["calendars"], properties: { calendars: { type: "array", items: calendarSchema } } },
+  },
+  subscribeCalendar: {
+    ...command, id: "calendar.calendar.subscribe", idempotent: true,
+    acts: [{ act: "read", resource: "calendar.calendar", target: "calendar" }],
+    description: "Subscribes the caller to a discoverable shared team or organization calendar in their workspace so it appears in their calendar list and grid.",
+    input: { type: "object", additionalProperties: false, required: ["calendar"], properties: { calendar: calendarId } },
+    output: { type: "object", additionalProperties: false, required: ["calendar", "subscribed"], properties: { calendar: calendarSchema, subscribed: { type: "boolean" } } },
+  },
+  unsubscribeCalendar: {
+    ...command, id: "calendar.calendar.unsubscribe", idempotent: true,
+    acts: [{ act: "read", resource: "calendar.calendar", target: "calendar" }],
+    description: "Removes a subscribed shared team or organization calendar from the caller's calendar list without changing the calendar or its sharing permissions.",
+    input: { type: "object", additionalProperties: false, required: ["calendar"], properties: { calendar: calendarId } },
+    output: { type: "object", additionalProperties: false, required: ["calendar", "subscribed"], properties: { calendar: calendarId, subscribed: { type: "boolean" } } },
   },
   updateCalendar: {
     ...command, id: "calendar.calendar.update",
@@ -292,6 +352,10 @@ export const eventOperations = {
         reminderMinutes, calendar: { ...calendarId, description: "The calendar to put it in. Left out: the caller's own." }, title: { type: "string", maxLength: 1024 }, time: eventTimeSchema,
         recurrence: { type: "string", maxLength: 1024, description: "An RFC 5545 RRULE, such as FREQ=WEEKLY;BYDAY=MO, run on the event's own wall clock." },
         description: { type: "string", maxLength: 8000 }, location: { type: "string", maxLength: 1024 }, attendees: { type: "array", maxItems: 200, items: personId },
+        resources: { type: "array", maxItems: 25, items: { type: "string", minLength: 1, maxLength: 200 }, description: "Optional conference room or equipment resource IDs to book (auto-accepted when free, auto-declined on conflict)." },
+        eventKind: eventKindSchema,
+        autoDecline: { type: "boolean", description: "For outOfOffice (default true) or focusTime: automatically decline overlapping meeting invitations." },
+        declineMessage: { type: "string", maxLength: 500, description: "Optional decline note for out-of-office or focus-time auto-declines." },
         attachments: { type: "array", maxItems: 50, items: resource }, agenda: calendarEventAgendaSchema, busy: { type: "boolean", description: "Left out: busy, and free for an all-day event, as Google Calendar has it." },
         visibility: { type: "string", enum: ["default", "public", "private"] },
       },
@@ -315,6 +379,10 @@ export const eventOperations = {
         reminderMinutes, calendar: { ...calendarId, description: "Moves the event to another calendar the caller may write to." },
         title: { type: "string", maxLength: 1024 }, time: eventTimeSchema, recurrence: { type: ["string", "null"], maxLength: 1024, description: "A new RRULE, or null for no repetition." },
         description: { type: "string", maxLength: 8000 }, location: { type: "string", maxLength: 1024 }, attendees: { type: "array", maxItems: 200, items: personId },
+        resources: { type: "array", maxItems: 25, items: { type: "string", minLength: 1, maxLength: 200 }, description: "Updated conference room or equipment resource IDs (re-evaluated for booking conflicts)." },
+        eventKind: eventKindSchema,
+        autoDecline: { type: "boolean" },
+        declineMessage: { type: "string", maxLength: 500 },
         attachments: { type: "array", maxItems: 50, items: resource }, agenda: calendarEventAgendaSchema, busy: { type: "boolean" }, visibility: { type: "string", enum: ["default", "public", "private"] },
       },
     },
@@ -401,6 +469,17 @@ export const eventOperations = {
                 type: "object", additionalProperties: false, required: ["calendar", "version", "timeZone", "workingDays", "hours"], description: "The person's own working hours, with the version they are read at.",
                 properties: { calendar: { type: "string" }, version: { type: "integer" }, timeZone: timeZoneSchema, workingDays: { type: "array", items: { type: "integer" } }, hours: { type: "array", items: { type: "object" } } },
               },
+              workingLocations: {
+                type: "array", description: "The person's resolved per-day working locations in the queried window, when enabled.",
+                items: {
+                  type: "object", additionalProperties: false, required: ["date", "kind", "source"],
+                  properties: {
+                    date: plainDateSchema, kind: { type: "string", enum: ["office", "home", "building", "custom"] },
+                    buildingId: { type: "string" }, buildingName: { type: "string" }, label: { type: "string" },
+                    source: { type: "string", enum: ["override", "weekly"] },
+                  },
+                },
+              },
               error: { type: "string", enum: ["unavailable"], description: "The calendar does not exist or is not shared with the caller." },
             },
           },
@@ -476,6 +555,13 @@ export const calendarEvents = {
     data: {
       type: "object", additionalProperties: false, required: ["calendar", "subject"],
       properties: { calendar: calendarId, subject: { type: "object", description: "Whom: kind user or group, with its id." }, level: { ...level, description: "The level now; absent when it is no longer shared with them." } },
+    },
+  },
+  subscriptionChanged: {
+    type: "calendar.subscription.changed", version: 1, resource: calendarResource, description: "A workspace member subscribed to or unsubscribed from a shared team or organization calendar.",
+    data: {
+      type: "object", additionalProperties: false, required: ["calendar", "person", "subscribed"],
+      properties: { calendar: calendarId, person: { type: "string" }, subscribed: { type: "boolean" } },
     },
   },
 } satisfies Record<string, EventDefinition>;

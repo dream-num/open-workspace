@@ -69,6 +69,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_draft_keep", "drive_draft_list", "drive_draft_get", "drive_draft_discard", "drive_draft_copy",
     // Files sent in parts (K4): the bytes themselves go over HTTP.
     "drive_upload_start", "drive_upload_get", "drive_upload_cancel",
+    // Personal pooled storage summary and effective quota (BP26).
+    "drive_storage_summary",
     // Effective document creation policy and organization classification labels (BP30).
     "drive_policy_creation_get", "drive_label_definition_list", "drive_file_label_list", "drive_file_label_set", "drive_file_label_remove",
     // Files kept at an outside source are browsed and mounted through Drive; connecting an account there is a person's (W11).
@@ -109,8 +111,14 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // The calendar's tools: time for programs and business calendars (G4), saving the organization's calendars being administration;
     // then calendars, events, free and busy and sharing on the workspace's own store (L1).
     "calendar_timezone_list", "calendar_time_resolve", "calendar_businesscalendar_list", "calendar_businesscalendar_get", "calendar_businesscalendar_compare",
-    "calendar_workingday_add", "calendar_workinghours_save", "calendar_scheduling_personal", "calendar_scheduling_reserve",
-    "calendar_calendar_list", "calendar_calendar_create", "calendar_calendar_update", "calendar_calendar_delete",
+    "calendar_workingday_add", "calendar_workinghours_save",
+    // BP34: bookable rooms & buildings, working locations, Time Insights, and automatic events from Mail.
+    "calendar_building_list", "calendar_resource_list", "calendar_resource_availability",
+    "calendar_worklocation_list", "calendar_worklocation_set", "calendar_worklocation_clear",
+    "calendar_insights_get",
+    "calendar_mail_preference_get", "calendar_mail_preference_set", "calendar_mail_sync",
+    "calendar_scheduling_personal", "calendar_scheduling_reserve",
+    "calendar_calendar_list", "calendar_calendar_create", "calendar_calendar_discover", "calendar_calendar_subscribe", "calendar_calendar_unsubscribe", "calendar_calendar_update", "calendar_calendar_delete",
     // Organizers manage their own appointment schedules. Guests use the published booking page.
     "calendar_appointment_available", "calendar_appointment_create", "calendar_appointment_get", "calendar_appointment_list", "calendar_appointment_publish", "calendar_appointment_reserve", "calendar_appointment_update", "calendar_appointment_withdraw", "calendar_booking_cancel", "calendar_booking_get",
     "calendar_event_list", "calendar_event_get", "calendar_event_create", "calendar_event_update", "calendar_event_delete", "calendar_event_import", "calendar_event_export",
@@ -152,8 +160,11 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "mail_vacation_get", "mail_vacation_update",
     // A member can manage their own imports through a program. Only their browser accepts the old mailbox login.
     "mail_import_personal_create", "mail_import_personal_list", "mail_import_personal_run", "mail_import_personal_retry", "mail_import_personal_stop", "mail_import_personal_end",
-    // Mail core policies, aliases, sender blocking, and personalized bulk email (BP22).
+    // BP23 member self-service personal mail import jobs (IMAP, MBOX, EML).
+    "mail_import_personal_job_list", "mail_import_personal_job_get", "mail_import_personal_job_start", "mail_import_personal_job_cancel",
+    // Mail core policies, aliases, sender blocking, personalized bulk email (BP22), and Mail CRM context lookup (BP24; model-gated Mail AI tools appear once enabled).
     "mail_alias_list", "mail_access_policy_get", "mail_security_policy_get", "mail_sender_list", "mail_sender_block", "mail_sender_unblock", "mail_bulk_send",
+    "mail_ai_crm_context", "mail_external_policy_get", "mail_external_sync",
     // The graph beside the index (KG2). Answers are offered only where the organization chose a model for them.
     "knowledge_search", "knowledge_source_list", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_ontology_apply", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
     "knowledge_expertise_search", "knowledge_expertise_mine", "knowledge_expertise_correct", "knowledge_searchbackend_status", "knowledge_searchbackend_test",

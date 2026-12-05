@@ -110,6 +110,8 @@ export interface RecordingRepository {
   endedBefore(workspace: string, before: number, limit: number): Promise<RecordingRecord[]>;
   /** The organizations with recordings that are not deleted, for the retention sweep. */
   workspaces(): Promise<string[]>;
+  /** All non-deleted recordings in one organization, for pooled storage accounting. */
+  inWorkspace(workspace: string): Promise<RecordingRecord[]>;
   /** Revalidate the source and delegation under the same write transaction that binds private windows. */
   withSpeechChecks?<T>(change: (store: RecordingRepository) => Promise<T>): Promise<T>;
   /** Runs a change in one transaction, which the outbox and the task queue join: the change and its event commit together. */
@@ -163,6 +165,9 @@ export function memoryRecordings(): RecordingRepository {
         .sort((a, b) => a.endedAt! - b.endedAt!).slice(0, limit).map((row) => structuredClone(row));
     },
     async workspaces() { return [...new Set(all().filter((row) => row.deletedAt === undefined).map((row) => row.workspace))]; },
+    async inWorkspace(workspace) {
+      return all().filter((row) => row.workspace === workspace && row.deletedAt === undefined).map((row) => structuredClone(row));
+    },
   };
   return repository;
 }

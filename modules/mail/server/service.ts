@@ -5,20 +5,26 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP, type LookupFunction } from "node:net";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import {
-  appendLegalSignatureHtml, appendLegalSignatureText, cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
+  appendLegalSignatureHtml, appendLegalSignatureText, cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions, mailConnectKinds,
   renderMailMergeTemplate,
-  type DeliveryRecord, type MailAbility, type MailAbilityState, type MailAccessPolicy, type MailAlias, type MailAttachment, type MailBlockedAction, type MailBlockedSender, type MailBulkRecipient, type MailBulkResultItem, type MailBulkSendOutcome, type MailboxAccess, type MailCard, type MailCardCheck, type MailCheck, type MailConnectionTest, type MailDelivery, type MailDraft, type MailFolderList, type MailGatewayConfig, type MailLabel, type MailMessage, type MailMove, type MailOrgRule, type MailOrgRuleAction, type MailOrgRuleConditions, type MailOverview, type MailPreview, type MailProvider, type MailProviderKind, type MailRuleDirection, type MailSearch, type MailSecurityPolicy, type MailSpamAction, type MailStatus, type MailWritingInput, type Mailbox, type OutgoingMessage, type ReportedDelivery, type SendOutcome, type SharedMailbox,
+  type DeliverabilityRecordsAnswer, type DeliverabilityReport, type DeliverabilityTestSendOutcome,
+  type DeliveryRecord, type MailAbility, type MailAbilityState, type MailAccessPolicy, type MailAlias, type MailAttachment, type MailBlockedAction, type MailBlockedSender, type MailBulkRecipient, type MailBulkResultItem, type MailBulkSendOutcome, type MailboxAccess, type MailCard, type MailCardCheck, type MailCheck, type MailConnectKind, type MailConnectionTest, type MailDelivery, type MailDraft, type MailExternalPolicy, type MailExternalSync, type MailExternalSyncResult, type MailFolderList, type MailGatewayConfig, type MailLabel, type MailMessage, type MailMove, type MailOrgRule, type MailOrgRuleAction, type MailOrgRuleConditions, type MailOverview, type MailPreview, type MailProvider, type MailProviderKind, type MailRuleDirection, type MailSearch, type MailSecurityPolicy, type MailSpamAction, type MailStatus, type MailWritingInput, type Mailbox, type OutgoingMessage, type ReportedDelivery, type SendOutcome, type SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import { signatureChanged, type SignatureUpdate } from "@open-workspace/mail-contracts/signature";
 import { vacationChanged, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { parseCalendarInvite } from "./calendar-invite.ts";
+import {
+  buildExpectedDnsRecords, getTestDeliverabilityResolver, isInternalHostname, nodeDnsResolver, normalizeDomain, normalizeHostname,
+  normalizeIp, normalizeSelector, verifyDeliverability, type DnsResolver, type ExpectedDkimKey,
+} from "./deliverability.ts";
 import { cleanHtml, fillPictures } from "./html.ts";
 import { addressesOf, parseMessage, writeMessage } from "./mime.ts";
 import { readMsg } from "./msg.ts";
@@ -219,6 +225,7 @@ export function createMail(deps: {
   trustedDomains?: TrustedDomains;
   reviewers?: () => FlowTaskReviewers | undefined;
   repository: MailRepository;
+  storageQuota?: StorageQuotaPort;
   events?: Events;
   audit?: AuditRepository;
   /** Who people of the organization are, by id; someone not a member is left out. */
@@ -236,6 +243,8 @@ export function createMail(deps: {
   watchEveryMs?: number;
   /** G7: where each provider keeps the organization's mail, against its residency policy (G9). */
   regions?: MailRegions;
+  /** BP42: injectable DNS resolver for deliverability verification; defaults to test fixture or Node DNS. */
+  dnsResolver?: DnsResolver;
 }) {
   const { settings, provider, repository } = deps;
   const now = deps.now ?? Date.now;
@@ -285,7 +294,10 @@ export function createMail(deps: {
       limits: { outboundAttachmentBytes: security.maxOutboundAttachmentBytes, inboundAttachmentBytes: security.maxInboundAttachmentBytes },
       ...(security.legalSignature.trim() ? { legalSignature: security.legalSignature.trim() } : {}),
     };
-    const connect = deps.accounts ? { connect: await deps.accounts.options(context.workspace) } : {};
+    const connect = deps.accounts ? {
+      connect: await deps.accounts.options(context.workspace),
+      externalAccountsAllowed: await settings.externalAccountsAllowed(context.workspace),
+    } : {};
     if (mode === "off") {
       return {
         selfHosted, mode, configured: false, ready: false, abilities: abilities(false), ...connect, ...extra,
@@ -349,17 +361,24 @@ export function createMail(deps: {
           rights: { read: true, sendAs: false, manage: false }, conditions: conditions(), abilities: available, ...own });
       }
     }
-    // E3: the mailboxes the person connected at Gmail, Microsoft 365 or by IMAP, after the organization's own; one that
+    // E3 / BP40: the mailboxes the person connected at Gmail, Microsoft 365 or by IMAP, after the organization's own; one that
     // waits to be reconnected is listed with its state, so that the menu can say so (MAT-06).
+    const syncs = await repository.externalSyncs(context.workspace, context.actor.id);
+    const syncByAddress = new Map(syncs.map((entry) => [entry.address, {
+      status: entry.status, ...(entry.lastSyncedAt !== undefined ? { lastSyncedAt: entry.lastSyncedAt } : {}),
+      inboxTotal: entry.inboxTotal, inboxUnread: entry.inboxUnread, folderCount: entry.folderCount,
+      ...(entry.cursor ? { cursor: entry.cursor } : {}), ...(entry.lastError ? { lastError: entry.lastError } : {}), updatedAt: entry.updatedAt,
+    } satisfies MailExternalSync]));
     for (const binding of bindings) {
       if (binding.provider === "stalwart" || binding.kind === "organization-sender" || found.some((mailbox) => mailbox.address === binding.address)) continue;
       const kind = binding.kind ?? "personal";
+      const sync = syncByAddress.get(binding.address);
       found.push({
         address: binding.address, name: binding.name || binding.address, provider: binding.provider, kind,
         // A mailbox Microsoft 365 shares is read and sent as with what Microsoft allows, which it decides at each call; one
         // delegated in Gmail is read and sent from as Gmail lets delegates, which Google is asked about each hour (MAIL-025).
         rights: { read: true, sendAs: true, manage: false }, conditions: conditions(binding.provider), abilities: abilitiesOf(binding.provider, binding.server?.features), ...await regionalFor(context, binding.provider),
-        state: binding.state,
+        state: binding.state, ...(sync ? { sync } : {}),
       });
     }
     return found;
@@ -403,6 +422,15 @@ export function createMail(deps: {
     const wanted = address.trim().toLowerCase();
     const own = await personal(context);
     const mine = own.find((mailbox) => mailbox.address === wanted);
+    if (mine && mine.provider !== "stalwart") {
+      if (!await settings.externalAccountsAllowed(context.workspace)) {
+        throw new WorkspaceError("forbidden", "External mail accounts are disabled by your organization administrator.", { detail: { reason: "EXTERNAL_ACCOUNTS_DISABLED", provider: mine.provider } });
+      }
+      const allowedProviders = await settings.providers(context.workspace);
+      if (!allowedProviders.includes(mine.provider)) {
+        throw new WorkspaceError("forbidden", "This external mail provider is disabled by your organization administrator.", { detail: { reason: "EXTERNAL_PROVIDER_DISABLED", provider: mine.provider } });
+      }
+    }
     if (mine?.state === "reconnect") {
       const binding = (await repository.bindings(context.workspace, context.actor.id)).find((entry) => entry.address === wanted);
       throw reconnectError(wanted, binding?.reason);
@@ -721,6 +749,24 @@ export function createMail(deps: {
       throw error;
     }
     await repository.updateSend({ ...record, state: outcome.state, outcome, updatedAt: now() });
+    if (outcome.state !== "refused" && deps.storageQuota) {
+      const sentBytes = Buffer.byteLength(effectiveMessage.subject ?? "", "utf8")
+        + Buffer.byteLength(effectiveMessage.text ?? "", "utf8")
+        + Buffer.byteLength(effectiveMessage.html ?? "", "utf8")
+        + (effectiveMessage.attachments ?? []).reduce((sum, file) => sum + ("bytes" in file ? file.bytes.byteLength : file.size), 0);
+      if (sentBytes > 0) {
+        const isPersonal = target.mailbox.kind === "personal";
+        let subjectId = target.mailbox.address;
+        if (isPersonal) {
+          const personalOwner = target.access.owner
+            ?? (await repository.bindings(context.workspace))
+              .find((binding) => binding.address === from && binding.state === "active" && (!binding.kind || binding.kind === "personal"))?.user
+            ?? context.actor.id;
+          subjectId = personalOwner;
+        }
+        await deps.storageQuota.addUsageDelta(context.workspace, "mail", isPersonal ? "user" : "organization", subjectId, sentBytes, 1).catch(() => undefined);
+      }
+    }
     // E2: the draft it was written in goes once it went (MAIL-023); one gone already is not an error.
     const draft = input.draft && outcome.state !== "refused" ? input.draft : undefined;
     if (draft) await providerFor(target.mailbox.provider).discardDraft?.(context.workspace, target.access, draft).catch(() => undefined);
@@ -1122,16 +1168,35 @@ export function createMail(deps: {
       const address = current.mode === "off" ? undefined : await settings.address(context.workspace);
       const overview: MailOverview = { ...current, ...(address ? { address } : {}), domains: [], accounts: 0, testMailboxes: [], testCommand: MAIL_TEST_COMMAND };
       if (deps.accounts) {
-        // E3: what people connect themselves, and what the organization set for it; never a credential.
-        const connected = await deps.accounts.everyone(context.workspace);
+        // E3 / BP40: what people connect themselves, and what the organization set for it; never a credential.
+        const [connected, allSyncs, externalAllowed, allowedProviders] = await Promise.all([
+          deps.accounts.everyone(context.workspace),
+          repository.externalSyncs(context.workspace),
+          settings.externalAccountsAllowed(context.workspace),
+          settings.providers(context.workspace),
+        ]);
         const named = await namesOf(context.workspace, connected.map((binding) => binding.user));
+        const syncMap = new Map(allSyncs.map((entry) => [`${entry.user}\u0000${entry.address}`, {
+          status: entry.status, ...(entry.lastSyncedAt !== undefined ? { lastSyncedAt: entry.lastSyncedAt } : {}),
+          inboxTotal: entry.inboxTotal, inboxUnread: entry.inboxUnread, folderCount: entry.folderCount,
+          ...(entry.cursor ? { cursor: entry.cursor } : {}), ...(entry.lastError ? { lastError: entry.lastError } : {}), updatedAt: entry.updatedAt,
+        } satisfies MailExternalSync]));
         overview.connected = {
+          allowed: externalAllowed,
+          allowedProviders,
           redirectUri: deps.accounts.redirectUri(),
           providers: await Promise.all((current.connect ?? []).map(async (option) => ({
             ...option, ...(option.provider === "imap" ? {} : { application: Boolean(await settings.application(context.workspace, option.provider)) }),
           }))),
           imapServers: await settings.imapServers(context.workspace),
-          accounts: connected.map((binding) => ({ user: binding.user, name: named.get(binding.user) ?? binding.user, address: binding.address, provider: binding.provider as "gmail" | "microsoft" | "imap", state: binding.state })),
+          accounts: connected.map((binding) => {
+            const sync = syncMap.get(`${binding.user}\u0000${binding.address}`);
+            return {
+              user: binding.user, name: named.get(binding.user) ?? binding.user, address: binding.address,
+              provider: binding.provider as "gmail" | "microsoft" | "imap", state: binding.state,
+              ...(sync ? { sync } : {}),
+            };
+          }),
         };
       }
       if (!current.ready) return overview;
@@ -1943,6 +2008,84 @@ export function createMail(deps: {
       return next;
     },
 
+    /** BP40: reads the organization policy governing external mail accounts and provider availability. */
+    async externalPolicyGet(context: ExecutionContext): Promise<MailExternalPolicy> {
+      const [allowed, providers, options] = await Promise.all([
+        settings.externalAccountsAllowed(context.workspace),
+        settings.providers(context.workspace),
+        deps.accounts ? deps.accounts.options(context.workspace) : Promise.resolve([]),
+      ]);
+      return {
+        allowed,
+        providers,
+        options,
+        redirectUri: deps.accounts?.redirectUri() ?? "",
+      };
+    },
+
+    /** BP40: updates organization-level external mail accounts policy and provider allowlist. For administrators. */
+    async externalPolicySet(context: ExecutionContext, input: { allowed?: boolean; providers?: MailConnectKind[] }): Promise<MailExternalPolicy> {
+      administrator(context, "manage external mail accounts policy");
+      if (input.allowed !== undefined) await setOrgSetting(context, "mail.externalAccounts.allowed", input.allowed);
+      if (input.providers !== undefined) {
+        const clean = [...new Set(input.providers.filter((entry): entry is MailConnectKind => (mailConnectKinds as readonly string[]).includes(entry)))];
+        await setOrgSetting(context, "mail.connect.providers", clean);
+      }
+      const next = await this.externalPolicyGet(context);
+      await deps.events?.publish(context, "mail.external.policy.changed", { allowed: next.allowed, providers: next.providers });
+      return next;
+    },
+
+    /**
+     * BP40: explicitly syncs a connected external mailbox with its provider, persisting non-secret folder/inbox counts
+     * and timestamps in `mail_external_sync` and publishing `mail.external.synced`.
+     */
+    async externalSync(context: ExecutionContext, input: { mailbox: string }): Promise<MailExternalSyncResult> {
+      const { mailbox, access } = await use(context, input.mailbox, "read");
+      if (mailbox.provider === "stalwart") {
+        throw new WorkspaceError("invalid_input", `${mailbox.address} is an organization Stalwart mailbox; external sync applies only to connected Gmail, Microsoft 365, and IMAP accounts.`);
+      }
+      await deps.regions?.check(context, mailbox.provider);
+      const targetProvider = providerFor(mailbox.provider);
+      const syncedAt = now();
+      try {
+        // Run sequentially so an expired access token triggers a single refresh-token rotation instead of two concurrent ones.
+        const folderList = targetProvider.folders ? await targetProvider.folders(context.workspace, access) : { folders: [], labels: [] };
+        const page = await targetProvider.search(context.workspace, access, { folder: "inbox", limit: 20 });
+        const inbox = folderList.folders.find((entry) => entry.folder === "inbox");
+        const inboxTotal = inbox?.total ?? page.total;
+        const inboxUnread = inbox?.unread ?? page.messages.filter((message) => message.unread).length;
+        const folderCount = folderList.folders.length + folderList.labels.length;
+        const cursor = page.messages[0]?.id;
+        await repository.putExternalSync({
+          workspace: context.workspace, user: context.actor.id, address: mailbox.address, provider: mailbox.provider,
+          status: "synced", lastSyncedAt: syncedAt, inboxTotal, inboxUnread, folderCount,
+          ...(cursor ? { cursor } : {}), updatedAt: syncedAt,
+        });
+        await deps.events?.publish(context, "mail.external.synced", {
+          user: context.actor.id, address: mailbox.address, provider: mailbox.provider, status: "synced",
+          inboxTotal, inboxUnread, folderCount, syncedAt,
+        }, { subject: mailbox.address });
+        return {
+          mailbox: mailbox.address, provider: mailbox.provider, status: "synced", syncedAt,
+          inboxTotal, inboxUnread, folderCount, messages: page.messages,
+        };
+      } catch (failure) {
+        const detail = failure instanceof WorkspaceError ? failure.toBody().detail : undefined;
+        const isReconnect = failure instanceof WorkspaceError && failure.code === "precondition_failed" && typeof detail === "object" && detail !== null && Boolean((detail as { reconnect?: boolean }).reconnect);
+        const prior = await repository.externalSync(context.workspace, context.actor.id, mailbox.address);
+        const safeError = failure instanceof Error ? failure.message.slice(0, 300) : "External sync failed.";
+        await repository.putExternalSync({
+          workspace: context.workspace, user: context.actor.id, address: mailbox.address, provider: mailbox.provider,
+          status: isReconnect ? "reconnect" : "error",
+          ...(prior?.lastSyncedAt !== undefined ? { lastSyncedAt: prior.lastSyncedAt } : {}),
+          inboxTotal: prior?.inboxTotal ?? 0, inboxUnread: prior?.inboxUnread ?? 0, folderCount: prior?.folderCount ?? 0,
+          ...(prior?.cursor ? { cursor: prior.cursor } : {}), lastError: safeError, updatedAt: now(),
+        });
+        throw failure;
+      }
+    },
+
     /** Reads organization spam, malware, attachment size, and mandatory legal signature policy. */
     async securityPolicyGet(context: ExecutionContext): Promise<MailSecurityPolicy> {
       return settings.securityPolicy(context.workspace);
@@ -2356,6 +2499,21 @@ export function createMail(deps: {
         attachments: decoded.filter((f) => f.bytes.byteLength > 0).map(({ name, type, bytes }) => ({ name, type, bytes })),
         headers: input.headers,
       });
+      if (deps.storageQuota) {
+        const inboundBytes = Buffer.byteLength(subject ?? "", "utf8")
+          + Buffer.byteLength(input.text ?? "", "utf8")
+          + Buffer.byteLength(input.html ?? "", "utf8")
+          + totalBytes;
+        if (inboundBytes > 0) {
+          if (ownerUsers.size > 0) {
+            for (const ownerUser of ownerUsers) {
+              await deps.storageQuota.addUsageDelta(context.workspace, "mail", "user", ownerUser, inboundBytes, 1).catch(() => undefined);
+            }
+          } else {
+            await deps.storageQuota.addUsageDelta(context.workspace, "mail", "organization", deliveryMailbox, inboundBytes, 1).catch(() => undefined);
+          }
+        }
+      }
       return {
         accepted: true,
         mailbox: deliveryMailbox,
@@ -2367,6 +2525,299 @@ export function createMail(deps: {
         matchedRules,
       };
     },
+
+    // --- BP42: Mail deliverability (live DNS verification, copy-paste DNS records, outside test send) ---
+
+    /** Builds copy-paste DNS records tailored to an organization's domain, mail host, and Stalwart DKIM keys. */
+    async deliverabilityRecords(context: ExecutionContext, input: {
+      domain?: string; mailHost?: string; outboundIp?: string; dkimSelector?: string;
+    } = {}): Promise<DeliverabilityRecordsAnswer> {
+      administrator(context, "inspect mail deliverability DNS records");
+      const info = await resolveDeliverabilityContext(context, input);
+      const records = buildExpectedDnsRecords({
+        domain: info.domain,
+        mailHost: info.mailHost,
+        outboundIp: info.outboundIp,
+        dkimSelector: info.dkimSelector,
+        dkimKeys: info.dkimKeys,
+      });
+      return {
+        domain: info.domain,
+        ...(info.mailHost ? { mailHost: info.mailHost } : {}),
+        domainVerified: info.domainVerified,
+        onMailServer: info.onMailServer,
+        records,
+      };
+    },
+
+    /** Runs live DNS deliverability checks (MX, SPF, DKIM, DMARC, PTR/FCrDNS, MTA-STS, TLS-RPT, optional BIMI). */
+    async deliverabilityCheck(context: ExecutionContext, input: {
+      domain?: string; mailHost?: string; outboundIp?: string; dkimSelector?: string; checkMtaStsPolicy?: boolean;
+    } = {}): Promise<DeliverabilityReport> {
+      administrator(context, "run mail deliverability DNS checks");
+      const info = await resolveDeliverabilityContext(context, input);
+      const resolver = deps.dnsResolver ?? getTestDeliverabilityResolver() ?? nodeDnsResolver();
+      const report = await verifyDeliverability({
+        domain: info.domain,
+        mailHost: info.mailHost,
+        outboundIp: info.outboundIp,
+        dkimSelector: info.dkimSelector,
+        dkimKeys: info.dkimKeys,
+        domainVerified: info.domainVerified,
+        onMailServer: info.onMailServer,
+        allowPrivateIps: info.allowPrivateIps,
+        checkMtaStsPolicy: input.checkMtaStsPolicy,
+        now: now(),
+      }, resolver);
+      const failedCount = report.checks.filter((check) => check.status === "fail").length;
+      const warningCount = report.checks.filter((check) => check.status === "warn").length;
+      await deps.events?.publish(context, "mail.deliverability.checked", {
+        domain: report.domain,
+        status: report.status,
+        score: report.score,
+        failedCount,
+        warningCount,
+      });
+      return report;
+    },
+
+    /** Sends an outbound diagnostic test email via Stalwart or the organization's outgoing SMTP gateway. */
+    async deliverabilityTestSend(context: ExecutionContext, input: {
+      to: string; from?: string; domain?: string; subject?: string;
+    }): Promise<DeliverabilityTestSendOutcome> {
+      administrator(context, "send a diagnostic deliverability test email");
+      const to = input.to.trim().toLowerCase();
+      if (!ADDRESS.test(to) || /[\x00-\x1f\x7f]/.test(to)) {
+        throw new WorkspaceError("invalid_input", "Enter a valid recipient email address for the test send.");
+      }
+
+      let from: string;
+      let targetDomain: string | undefined;
+      if (input.from?.trim()) {
+        from = input.from.trim().toLowerCase();
+        if (!ADDRESS.test(from) || /[\x00-\x1f\x7f]/.test(from)) {
+          throw new WorkspaceError("invalid_input", "Enter a valid sender email address.");
+        }
+        targetDomain = normalizeDomain(from.slice(from.lastIndexOf("@") + 1));
+      } else {
+        targetDomain = input.domain;
+      }
+
+      // Enforces positive organization/Stalwart domain ownership and fails closed on ownership lookup errors.
+      const info = await resolveDeliverabilityContext(context, { domain: targetDomain });
+      const domain = info.domain;
+      from ??= `no-reply@${domain}`;
+
+      // Run a non-blocking deliverability preflight so the diagnostic outcome carries current DNS risk warnings.
+      let preflightStatus: DeliverabilityTestSendOutcome["preflightStatus"];
+      let preflightWarnings: string[] = [];
+      try {
+        const resolver = deps.dnsResolver ?? getTestDeliverabilityResolver() ?? nodeDnsResolver();
+        const preflight = await verifyDeliverability({
+          domain: info.domain,
+          mailHost: info.mailHost,
+          dkimKeys: info.dkimKeys,
+          domainVerified: info.domainVerified,
+          onMailServer: info.onMailServer,
+          allowPrivateIps: info.allowPrivateIps,
+          now: now(),
+        }, resolver);
+        preflightStatus = preflight.status;
+        preflightWarnings = preflight.warnings;
+      } catch {
+        // Preflight errors must not block the diagnostic send itself.
+      }
+
+      const messageId = `<deliverability-${randomUUID()}@${domain}>`;
+      const subject = (input.subject?.trim() || `Open Workspace mail deliverability test (${domain})`).replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 200);
+      const text = [
+        `Open Workspace mail deliverability diagnostic test for ${domain}.`,
+        `From: ${from}`,
+        `To: ${to}`,
+        `Sent at: ${new Date(now()).toISOString()}`,
+        ...(preflightStatus ? [`DNS preflight: ${preflightStatus}`] : []),
+      ].join("\n");
+
+      const gw = await settings.gateway(context.workspace);
+      if (gw.enabled && gw.host) {
+        const allowLoopback = await settings.mode(context.workspace) === "test";
+        if (gw.security === "none" && (!allowLoopback || !isLoopback(gw.host))) {
+          throw new WorkspaceError("invalid_input", "Unencrypted SMTP gateway is permitted only on loopback hosts in test mode.");
+        }
+        const pinned = await resolveGatewayHost(gw.host, { allowLoopback });
+        const creds = gw.user && gw.secret ? { user: gw.user, secret: gw.secret } : undefined;
+        const mime = writeMessage({ messageId, from, to: [to], subject, text }, []);
+        try {
+          const outcomes = await smtpGatewaySend({ host: pinned.host, port: gw.port, security: gw.security, lookup: pinned.lookup }, creds, from, [to], mime);
+          const first = outcomes[0];
+          const ok = first?.state === "accepted";
+          const detail = ok
+            ? `Accepted by outgoing SMTP gateway ${gw.host}:${gw.port}${first?.reply ? ` (${first.reply})` : ""}.`
+            : `Refused by outgoing SMTP gateway ${gw.host}:${gw.port}: ${first?.reply ?? "recipient refused"}.`;
+          await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: "gateway", ok });
+          return { ok, from, to, domain, route: "gateway", messageId, detail, ...(preflightStatus ? { preflightStatus } : {}), preflightWarnings };
+        } catch (error) {
+          const detail = error instanceof SignInRefused
+            ? `Outgoing SMTP gateway ${gw.host}:${gw.port} refused the configured credentials.`
+            : `Outgoing SMTP gateway ${gw.host}:${gw.port} could not complete the diagnostic test send.`;
+          await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: "gateway", ok: false });
+          return { ok: false, from, to, domain, route: "gateway", messageId, detail, ...(preflightStatus ? { preflightStatus } : {}), preflightWarnings };
+        }
+      }
+
+      const mode = await settings.mode(context.workspace);
+      if (mode === "off") {
+        throw new WorkspaceError("not_configured", "Configure Stalwart or an outgoing SMTP gateway in Admin › Apps › Mail before sending a diagnostic test email.");
+      }
+      const client = await provider.client(context.workspace);
+      try {
+        const submitted = await client.submitOwn({
+          from: { address: from, name: "Open Workspace Deliverability Test" },
+          to,
+          subject,
+          text,
+        });
+        const detail = `Submitted to Stalwart for ${to} (submission ${submitted.submission}).`;
+        await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: "stalwart", ok: true });
+        return {
+          ok: true,
+          from,
+          to,
+          domain,
+          route: "stalwart",
+          messageId,
+          submission: submitted.submission,
+          envId: submitted.envId,
+          detail,
+          ...(preflightStatus ? { preflightStatus } : {}),
+          preflightWarnings,
+        };
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "not_configured") throw error;
+        const detail = error instanceof Error ? error.message : "The mail server refused the diagnostic test send.";
+        await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: "stalwart", ok: false });
+        return {
+          ok: false,
+          from,
+          to,
+          domain,
+          route: "stalwart",
+          messageId,
+          detail,
+          ...(preflightStatus ? { preflightStatus } : {}),
+          preflightWarnings,
+        };
+      }
+    },
   };
+
+  /** Resolves domain ownership, Stalwart hostname, and active DKIM keys scoped strictly to the caller's organization. */
+  async function resolveDeliverabilityContext(
+    context: ExecutionContext,
+    input: { domain?: string; mailHost?: string; outboundIp?: string; dkimSelector?: string },
+  ): Promise<{
+    domain: string;
+    mailHost?: string;
+    outboundIp?: string;
+    dkimSelector?: string;
+    dkimKeys: ExpectedDkimKey[];
+    domainVerified: boolean;
+    onMailServer: boolean;
+    allowPrivateIps: boolean;
+  }> {
+    const mode = await settings.mode(context.workspace);
+    let stalwartDomains: string[] = [];
+    let client: StalwartClient | undefined;
+    if (mode !== "off") {
+      try {
+        client = await provider.client(context.workspace);
+        stalwartDomains = (await client.domains()).map((entry) => entry.name.toLowerCase());
+      } catch {
+        client = undefined;
+      }
+    }
+
+    const rawDomain = input.domain?.trim() || stalwartDomains[0];
+    if (!rawDomain) {
+      throw new WorkspaceError("invalid_input", "Specify a domain name to check mail deliverability.");
+    }
+    const domain = normalizeDomain(rawDomain);
+    const onMailServer = stalwartDomains.includes(domain);
+
+    // Fail closed on domain ownership lookups and require positive organization or mail-server ownership.
+    let domainVerified = false;
+    let ownedByOrg = false;
+    if (deps.memberships?.domainOwner) {
+      const owner = await deps.memberships.domainOwner(domain);
+      if (owner && owner.workspace !== context.workspace) {
+        throw new WorkspaceError("forbidden", "This domain belongs to another organization.");
+      }
+      ownedByOrg = owner?.workspace === context.workspace;
+      domainVerified = Boolean(ownedByOrg && owner?.verified);
+    }
+    if (!ownedByOrg && !onMailServer) {
+      throw new WorkspaceError("forbidden", "Add this domain to your organization or mail server before checking deliverability or sending diagnostic mail.");
+    }
+
+    const allowPrivateIps = mode === "test";
+    let configuredHost: string | undefined;
+    const rawUrl = mode !== "off" ? await settings.address(context.workspace) : undefined;
+    if (rawUrl) {
+      try {
+        const parsedHost = new URL(rawUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+        if (parsedHost && isIP(parsedHost) === 0 && !isLoopback(parsedHost) && parsedHost.includes(".")) {
+          configuredHost = normalizeHostname(parsedHost);
+        }
+      } catch {
+        // Ignore unparseable URL when deriving default hostname.
+      }
+    }
+    if (!configuredHost) {
+      const gw = await settings.gateway(context.workspace);
+      if (gw.enabled && gw.host && isIP(gw.host) === 0 && !isLoopback(gw.host) && gw.host.includes(".")) {
+        try { configuredHost = normalizeHostname(gw.host); } catch { /* ignore */ }
+      }
+    }
+
+    const mailHost = normalizeHostname(input.mailHost) ?? configuredHost;
+    if (!allowPrivateIps) {
+      if (isInternalHostname(domain)) {
+        throw new WorkspaceError("invalid_input", `Domain "${domain}" uses a reserved or internal suffix and cannot be checked.`);
+      }
+      if (mailHost && isInternalHostname(mailHost)) {
+        throw new WorkspaceError("invalid_input", `Mail host "${mailHost}" uses a reserved or internal suffix and cannot be checked.`);
+      }
+    }
+    const outboundIp = normalizeIp(input.outboundIp);
+    const dkimSelector = normalizeSelector(input.dkimSelector);
+
+    const dkimKeys: ExpectedDkimKey[] = [];
+    if (client && onMailServer) {
+      const rawRecords = await client.dkimRecords(domain).catch(() => []);
+      for (const entry of rawRecords) {
+        if (dkimSelector && entry.selector.toLowerCase() !== dkimSelector) continue;
+        const kMatch = /\bk=([a-z0-9]+)/i.exec(entry.value);
+        const pMatch = /\bp=([^;\s]+)/i.exec(entry.value);
+        const keyType = kMatch?.[1]?.toLowerCase() === "ed25519" ? "ed25519" : "rsa";
+        dkimKeys.push({
+          selector: entry.selector.toLowerCase(),
+          keyType,
+          ...(pMatch?.[1] ? { publicKey: pMatch[1] } : {}),
+          recordValue: entry.value,
+        });
+      }
+    }
+
+    return {
+      domain,
+      ...(mailHost ? { mailHost } : {}),
+      ...(outboundIp ? { outboundIp } : {}),
+      ...(dkimSelector ? { dkimSelector } : {}),
+      dkimKeys,
+      domainVerified,
+      onMailServer,
+      allowPrivateIps,
+    };
+  }
 }
 export type Mail = ReturnType<typeof createMail>;

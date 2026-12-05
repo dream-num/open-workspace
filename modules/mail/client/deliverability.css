@@ -1,0 +1,17 @@
+/*
+ * BP42 Admin › Apps › Mail › Deliverability & DNS panel styles.
+ * Uses GM3 --ow-* tokens and CSS logical properties exclusively for LTR/RTL and responsive safety.
+ */
+.ml-dlv { display: flex; flex-direction: column; gap: 16px; min-width: 0; max-width: 100%; }
+.ml-dlv-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-block: 12px; padding-inline: 16px; background: var(--ow-color-surface-container-low); border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); }
+.ml-dlv-score { font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ml-dlv-warnings { margin: 0; padding-block: 12px; padding-inline: 16px; border: 1px solid var(--ow-color-outline-variant); border-inline-start: 3px solid var(--ow-color-warning); border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
+.ml-dlv-warnings h4 { margin-block: 0 6px; margin-inline: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-display); }
+.ml-dlv-warnings ul { margin: 0; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 4px; }
+.ml-dlv-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.ml-dlv-table-wrap > .ad-table { margin-block-start: 0; border: 0; border-radius: 0; max-width: none; }
+.ml-dlv-code { display: block; max-width: 360px; overflow-wrap: anywhere; word-break: break-word; font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-mono); color: var(--ow-color-on-surface); }
+.ml-dlv-detail { margin-block: 4px 0; margin-inline: 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); overflow-wrap: anywhere; }
+.ml-dlv-remediation { margin-block: 4px 0; margin-inline: 0; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); overflow-wrap: anywhere; }
+.ml-dlv-heading { margin-block: 4px 0; margin-inline: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ml-dlv-test-box { display: flex; flex-direction: column; gap: 10px; padding-block: 14px; padding-inline: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface-container-low); }

@@ -31,7 +31,7 @@ export const microsoftReasons: Partial<Record<keyof MailAbilities, string>> = {
 export const SEND_PROPERTY = "String {00020329-0000-0000-C000-000000000046} Name OpenWorkspaceSend";
 /** Graph takes a file of at most 3 MB in one request; a larger one needs an upload session (learn.microsoft.com, "attach large files"). */
 const ATTACHMENT_LIMIT = 3 * 1024 * 1024;
-const FOLDER: Record<Exclude<MailFolder, "all">, string> = { inbox: "inbox", sent: "sentitems", drafts: "drafts", trash: "deleteditems" };
+const FOLDER: Record<Exclude<MailFolder, "all">, string> = { inbox: "inbox", sent: "sentitems", drafts: "drafts", spam: "junkemail", trash: "deleteditems" };
 const SELECT = "id,conversationId,internetMessageId,from,toRecipients,subject,receivedDateTime,sentDateTime,bodyPreview,isRead,flag,hasAttachments";
 
 type Fetch = typeof fetch;
@@ -269,7 +269,7 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
     },
     /** E2: Archive, Delete and Move to Inbox as Outlook's: a move to the well-known archive, deleteditems or inbox folder. */
     async move(workspace, access, messages, to) {
-      const destinationId = to === "archive" ? "archive" : to === "trash" ? "deleteditems" : "inbox";
+      const destinationId = to === "archive" ? "archive" : to === "spam" ? "junkemail" : to === "trash" ? "deleteditems" : "inbox";
       for (const id of messages) {
         await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(id)}/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ destinationId }) }, "change mail in");
       }

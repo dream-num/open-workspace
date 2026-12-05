@@ -613,6 +613,9 @@ export function createAccounts(deps: AccountsDeps) {
      * both servers are signed in to before anything is kept. The password is sealed and never answered.
      */
     async addImap(context: ExecutionContext, input: { address: string; name?: string; user?: string; password: string; imap: MailServerAddress; smtp: MailServerAddress }) {
+      if (!await settings.imapEnabled(context.workspace)) {
+        throw new WorkspaceError("forbidden", "External IMAP access is disabled by your organization administrator.", { detail: { reason: "IMAP_DISABLED" } });
+      }
       await allowed(context, "imap");
       if (!input.password) throw new WorkspaceError("invalid_input", "Give the password made for applications.");
       const { address, server } = await imapServers(context, input, "a password");

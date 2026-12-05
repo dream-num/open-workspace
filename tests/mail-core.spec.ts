@@ -1,0 +1,407 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { createServer, type AddressInfo } from "node:net";
+import { createInterface } from "node:readline";
+import { expect, test, type Page } from "@playwright/test";
+import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+
+/*
+ * BP22 Mail core on Stalwart (docs/parity/business-plus.md, 14 D1 rows):
+ * Exercises Admin › Apps › Mail and Web Mail visually in Chrome against the local JMAP stand-in
+ * and a loopback SMTP gateway stand-in (zero external accounts required).
+ */
+
+const SECRET = "bp22-e2e-secret";
+const ALICE = "alice@openworkspace.test";
+const BOB = "bob@openworkspace.test";
+const EICAR = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+const GTUBE = "XJS*C4JDBQADN1.NSBN3*2IDNEN*GTUBE-STANDARD-ANTI-UBE-TEST-EMAIL*C.34X";
+
+let standIn: { address: string; child: ChildProcess } | undefined;
+test.afterAll(() => { standIn?.child.kill(); });
+
+async function startStandIn() {
+  if (standIn) return standIn.address;
+  const child = spawn(process.execPath, ["tests/support/jmap-server.mjs"], {
+    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const line = await new Promise<string>((resolve) => createInterface({ input: child.stdout! }).once("line", resolve));
+  standIn = { address: /(http:\/\/\S+)/.exec(line)![1], child };
+  return standIn.address;
+}
+
+async function startLoopbackSmtp() {
+  const received: { from: string; to: string[]; data: string }[] = [];
+  const server = createServer((socket) => {
+    let buffer = "";
+    let inData = false;
+    let current = { from: "", to: [] as string[], data: "" };
+    socket.write("220 relay.local ESMTP ready\r\n");
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      while (true) {
+        if (inData) {
+          const end = buffer.indexOf("\r\n.\r\n");
+          if (end === -1) break;
+          current.data = buffer.slice(0, end);
+          buffer = buffer.slice(end + 5);
+          received.push(current);
+          current = { from: "", to: [], data: "" };
+          inData = false;
+          socket.write("250 2.0.0 queued\r\n");
+          continue;
+        }
+        const nl = buffer.indexOf("\r\n");
+        if (nl === -1) break;
+        const line = buffer.slice(0, nl);
+        buffer = buffer.slice(nl + 2);
+        const upper = line.toUpperCase();
+        if (upper.startsWith("EHLO") || upper.startsWith("HELO")) socket.write("250-relay.local\r\n250 OK\r\n");
+        else if (upper.startsWith("MAIL FROM:")) { current.from = line.slice(10).trim().replace(/^<|>$/g, ""); socket.write("250 2.1.0 OK\r\n"); }
+        else if (upper.startsWith("RCPT TO:")) { current.to.push(line.slice(8).trim().replace(/^<|>$/g, "")); socket.write("250 2.1.5 OK\r\n"); }
+        else if (upper === "DATA") { inData = true; socket.write("354 End data with <CR><LF>.<CR><LF>\r\n"); }
+        else if (upper === "QUIT") { socket.write("221 Bye\r\n"); socket.end(); }
+        else socket.write("250 OK\r\n");
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const { port } = server.address() as AddressInfo;
+  return {
+    host: "127.0.0.1", port, received,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+type Setting = { key: string; own?: { version: number } };
+async function setSetting(page: Page, key: string, value: unknown) {
+  const list = await call<Setting[]>(page, "admin.setting.list", { scope: "organization" });
+  const own = list.find((s) => s.key === key)?.own;
+  if (value === undefined && !own) return;
+  await call(page, "admin.setting.change", { key, ...(value === undefined ? {} : { value }), expectedVersion: own?.version ?? 0 });
+}
+
+async function connectStalwart(admin: Page) {
+  const url = await startStandIn();
+  await setSetting(admin, "mail.stalwart.mode", "test");
+  await setSetting(admin, "mail.stalwart.url", url);
+  await setSetting(admin, "mail.stalwart.secret", SECRET);
+}
+
+async function resetMailSettings(admin: Page) {
+  for (const key of [
+    "mail.stalwart.mode", "mail.stalwart.url", "mail.stalwart.secret",
+    "mail.imapEnabled", "mail.popEnabled", "mail.legalSignature",
+    "mail.attachments.maxOutboundBytes", "mail.attachments.maxInboundBytes",
+    "mail.gateway.enabled", "mail.gateway.host", "mail.gateway.port", "mail.gateway.security", "mail.gateway.user", "mail.gateway.secret",
+  ]) {
+    await setSetting(admin, key, undefined).catch(() => undefined);
+  }
+}
+
+test("BP22: Admin provisions a domain mailbox, adds an alias, toggles POP/IMAP access, and configures the outgoing SMTP gateway", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const accounts = await prepareAccounts(browser, "Grace Hopper");
+  const smtp = await startLoopbackSmtp();
+  const [hedy, grace] = accounts;
+  try {
+    await connectStalwart(hedy);
+    const stamp = Date.now();
+    const graceAddress = `grace-${stamp}@openworkspace.test`;
+    const aliasAddress = `sales-${stamp}@openworkspace.test`;
+
+    await visit(hedy, "#/admin/p/mail.settings");
+    await expect(hedy.getByRole("heading", { name: "Mail", level: 1 })).toBeVisible();
+
+    // Verified domains row links to company domains.
+    const domainsRow = hedy.getByRole("region", { name: "Domains" });
+    await expect(domainsRow).toContainText("openworkspace.test");
+    await expect(domainsRow.getByRole("link", { name: "Manage company domains" })).toHaveAttribute("href", "#/admin/p/organization.domains");
+
+    // Provision a new domain-bound Stalwart mailbox for Grace from Admin › Apps › Mail.
+    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list", {});
+    const graceId = members.find((m) => /Grace Hopper/i.test(m.name))!.userId;
+    const peopleRow = hedy.getByRole("region", { name: "People's mailboxes" });
+    await peopleRow.getByRole("combobox", { name: "Person" }).selectOption(graceId);
+    await peopleRow.getByLabel("Mailbox", { exact: true }).fill(graceAddress);
+    await peopleRow.getByRole("checkbox", { name: "Create new Stalwart mailbox" }).check();
+    await peopleRow.getByRole("button", { name: "Create & give mailbox" }).click();
+    await expect(peopleRow.getByRole("status")).toContainText(graceAddress);
+
+    // Add an alias address pointing to Bob's primary mailbox.
+    const aliasRow = hedy.getByRole("region", { name: "Mailbox aliases" });
+    await aliasRow.getByRole("textbox", { name: "Alias address" }).fill(aliasAddress);
+    await aliasRow.getByLabel("Target mailbox", { exact: true }).fill(BOB);
+    await aliasRow.getByRole("button", { name: "Add alias" }).click();
+    await expect(aliasRow.getByRole("table", { name: "Mailbox aliases" })).toContainText(aliasAddress);
+
+    // Send a message to the alias and verify delivery in Bob's primary inbox + My aliases dialog.
+    await call(hedy, "mail.message.send", { mailbox: ALICE, to: [aliasAddress], subject: `Alias arrival ${stamp}`, text: "Delivered via alias." });
+    await visit(hedy, `#/mail/${encodeURIComponent(BOB)}/inbox`);
+    await expect(hedy.getByRole("list", { name: "Messages" })).toContainText(`Alias arrival ${stamp}`, { timeout: 15_000 });
+    await hedy.getByRole("button", { name: "Mail settings" }).click();
+    await hedy.getByRole("button", { name: "My aliases" }).click();
+    await expect(hedy.getByRole("dialog", { name: "My aliases" })).toContainText(aliasAddress);
+    await hedy.getByRole("dialog", { name: "My aliases" }).getByRole("button", { name: "Close" }).click();
+
+    // Admin toggles POP and IMAP access controls (disable IMAP, enable POP).
+    await visit(hedy, "#/admin/p/mail.settings");
+    const accessRow = hedy.getByRole("region", { name: "POP and IMAP access" });
+    const imapBox = accessRow.getByRole("checkbox", { name: "Allow external IMAP clients" });
+    const popBox = accessRow.getByRole("checkbox", { name: "Allow external POP3 clients" });
+    await expect(imapBox).toBeChecked();
+    await imapBox.uncheck();
+    await expect(accessRow.getByRole("status")).toContainText("Changes saved.");
+    await popBox.check();
+    await expect(popBox).toBeChecked();
+
+    // Grace opens POP & IMAP client setup in Web Mail and sees Admin's policy reflected cleanly.
+    await visit(grace, `#/mail/${encodeURIComponent(graceAddress)}/inbox`);
+    await grace.getByRole("button", { name: "Mail settings" }).click();
+    await grace.getByRole("button", { name: "POP & IMAP client setup" }).click();
+    const accessDialog = grace.getByRole("dialog", { name: "POP & IMAP client setup" });
+    await expect(accessDialog.getByRole("region", { name: "IMAP (incoming mail)" })).toContainText("Disabled by administrator");
+    await expect(accessDialog.getByRole("region", { name: "POP3 (incoming mail)" })).toContainText("Allowed");
+    await expect(accessDialog.getByRole("region", { name: "POP3 (incoming mail)" })).toContainText("995");
+    await accessDialog.getByRole("button", { name: "Close" }).click();
+
+    // Admin re-enables IMAP and verifies IMAP enforcement + client setup.
+    await imapBox.check();
+    await expect(imapBox).toBeChecked();
+
+    // Admin configures and tests the organization-wide outgoing SMTP mail gateway.
+    const gwRow = hedy.getByRole("region", { name: "Outgoing mail gateway", exact: true });
+    await gwRow.getByRole("checkbox", { name: "Route outgoing external mail through this SMTP gateway" }).check();
+    await gwRow.getByRole("textbox", { name: "Gateway host" }).fill(smtp.host);
+    await gwRow.getByRole("spinbutton", { name: "Port" }).fill(String(smtp.port));
+    await gwRow.getByRole("combobox", { name: "Security" }).selectOption("none");
+    await gwRow.getByRole("button", { name: "Save gateway" }).click();
+    await expect(gwRow).toContainText("Gateway ready");
+    await gwRow.getByRole("button", { name: "Test gateway" }).click();
+    await expect(gwRow).toContainText("Passed");
+
+    // Sending to an external address relays through the configured SMTP gateway.
+    await call(hedy, "mail.message.send", {
+      mailbox: ALICE, to: ["partner@external.example"], subject: `Gateway relay ${stamp}`, text: "Relayed out.",
+    });
+    expect(smtp.received.some((m) => m.to.includes("partner@external.example"))).toBe(true);
+
+    // Clean up alias in Admin UI.
+    const removeBtn = hedy.getByRole("region", { name: "Mailbox aliases" }).getByRole("row", { name: new RegExp(aliasAddress) }).getByRole("button", { name: "Remove" });
+    await removeBtn.click();
+    await expect(hedy.getByRole("region", { name: "Mailbox aliases" })).not.toContainText(aliasAddress);
+  } finally {
+    await smtp.close();
+    await resetMailSettings(hedy);
+    await closeAccounts(accounts);
+  }
+});
+
+test("BP22: Admin configures spam/malware protection, 25 MB/50 MB attachment limits, mandatory legal signature, and organization filtering rules", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const accounts = await prepareAccounts(browser);
+  const [hedy] = accounts;
+  try {
+    await connectStalwart(hedy);
+    const stamp = Date.now();
+    const legalNotice = `ACME CONFIDENTIALITY NOTICE ${stamp}`;
+
+    await visit(hedy, "#/admin/p/mail.settings");
+    const secRow = hedy.getByRole("region", { name: "Spam, malware, attachments & legal signature" });
+    await expect(secRow.getByRole("spinbutton", { name: "Max outbound attachments (MB)" })).toHaveValue("25");
+    await expect(secRow.getByRole("spinbutton", { name: "Max inbound attachments (MB)" })).toHaveValue("50");
+    await secRow.getByRole("textbox", { name: "Mandatory legal signature" }).fill(legalNotice);
+    await secRow.getByRole("button", { name: "Save security policy" }).click();
+    await expect(secRow.getByRole("status")).toContainText("Changes saved.");
+
+    // Create an outbound reject rule and an inbound tag rule in Admin › Apps › Mail.
+    const rulesRow = hedy.getByRole("region", { name: "Organization mail filtering rules" });
+    await rulesRow.getByRole("textbox", { name: "Rule name" }).fill(`Reject leaks ${stamp}`);
+    await rulesRow.getByRole("combobox", { name: "Direction" }).selectOption("outbound");
+    await rulesRow.getByRole("textbox", { name: "Subject contains" }).fill(`FORBIDDEN-${stamp}`);
+    await rulesRow.getByRole("combobox", { name: "Action" }).selectOption("reject");
+    await rulesRow.getByRole("textbox", { name: "Rejection reason" }).fill("Blocked by org DLP rule.");
+    await rulesRow.getByRole("button", { name: "Create rule" }).click();
+    await expect(rulesRow.getByRole("table", { name: "Organization mail filtering rules" })).toContainText(`Reject leaks ${stamp}`);
+
+    await rulesRow.getByRole("textbox", { name: "Rule name" }).fill(`Tag vendor ${stamp}`);
+    await rulesRow.getByRole("combobox", { name: "Direction" }).selectOption("inbound");
+    await rulesRow.getByRole("textbox", { name: "Sender domain" }).fill("vendor.example");
+    await rulesRow.getByRole("combobox", { name: "Action" }).selectOption("tag");
+    await rulesRow.getByRole("textbox", { name: "Subject tag" }).fill("[VENDOR]");
+    await rulesRow.getByRole("button", { name: "Create rule" }).click();
+    await expect(rulesRow.getByRole("table", { name: "Organization mail filtering rules" })).toContainText(`Tag vendor ${stamp}`);
+
+    // EICAR infected mail blocked on inbound and >50 MB inbound rejected with ATTACHMENT_TOO_LARGE.
+    const eicarRes = await hedy.request.post(api("capabilities/mail.inbound.receive"), {
+      data: {
+        from: "bad@outside.example", to: BOB, subject: "Infected", text: "Test",
+        attachments: [{ name: "eicar.txt", type: "text/plain", content: Buffer.from(EICAR, "utf8").toString("base64") }],
+      },
+    });
+    expect(eicarRes.status()).toBe(400);
+    expect((await eicarRes.json()).detail?.reason).toBe("INFECTED_ATTACHMENT");
+
+    const over50Res = await hedy.request.post(api("capabilities/mail.inbound.receive"), {
+      data: {
+        from: "sender@outside.example", to: BOB, subject: "Too large", text: "51 MB attachment",
+        attachments: [{ name: "big.zip", type: "application/zip", size: 51 * 1024 * 1024 }],
+      },
+    });
+    expect(over50Res.status()).toBe(400);
+    expect((await over50Res.json()).detail?.reason).toBe("ATTACHMENT_TOO_LARGE");
+
+    // GTUBE spam routes to Spam folder; vendor inbound gets tagged [VENDOR].
+    await call(hedy, "mail.inbound.receive", { from: "promo@spam.example", to: BOB, subject: `Spam test ${stamp}`, text: `Offer ${GTUBE}` });
+    await call(hedy, "mail.inbound.receive", { from: "billing@vendor.example", to: BOB, subject: `Invoice ${stamp}`, text: "Attached." });
+
+    // Open Web Mail as Alice: verify mandatory legal footer preview in Composer, outbound rule rejection, and clean send with footer.
+    await visit(hedy, `#/mail/${encodeURIComponent(ALICE)}/inbox`);
+    await hedy.getByRole("button", { name: "Compose" }).click();
+    const composer = hedy.locator(".ml-composer");
+    await expect(composer.locator(".ml-legal-preview")).toContainText(legalNotice);
+
+    // Outbound org rule blocks sending matching subject cleanly with UI alert.
+    await composer.getByRole("textbox", { name: "To" }).fill(BOB);
+    await composer.getByPlaceholder("Subject").fill(`Re: FORBIDDEN-${stamp}`);
+    await composer.getByRole("textbox", { name: "Message" }).fill("Should be blocked.");
+    await composer.getByRole("button", { name: "Send" }).click();
+    await expect(composer.getByRole("alert")).toContainText("Blocked by org DLP rule.");
+
+    // Send a valid message and verify Bob receives it with the mandatory legal signature, plus tagged vendor mail & Spam folder.
+    await composer.getByPlaceholder("Subject").fill(`Policy verified ${stamp}`);
+    await composer.getByRole("textbox", { name: "Message" }).fill("Clean quarterly report.");
+    await composer.getByRole("button", { name: "Send" }).click();
+    await expect(hedy.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible({ timeout: 15_000 });
+
+    await visit(hedy, `#/mail/${encodeURIComponent(BOB)}/inbox`);
+    await expect(hedy.getByRole("list", { name: "Messages" })).toContainText(`[VENDOR] Invoice ${stamp}`, { timeout: 15_000 });
+    await hedy.getByRole("link", { name: new RegExp(`Policy verified ${stamp}`) }).click();
+    await expect(hedy.locator(".ml-thread")).toContainText(legalNotice, { timeout: 15_000 });
+
+    // Spam folder shows the quarantined GTUBE message.
+    await hedy.getByRole("navigation", { name: "Mail folders" }).getByRole("link", { name: /Spam/ }).click();
+    await expect(hedy.getByRole("list", { name: "Messages" })).toContainText(`Spam test ${stamp}`, { timeout: 15_000 });
+
+    // Clean up rules in Admin UI.
+    await visit(hedy, "#/admin/p/mail.settings");
+    const rulesTable = hedy.getByRole("region", { name: "Organization mail filtering rules" });
+    for (const ruleName of [`Reject leaks ${stamp}`, `Tag vendor ${stamp}`]) {
+      await rulesTable.getByRole("row", { name: new RegExp(ruleName) }).getByRole("button", { name: "Delete" }).click();
+    }
+  } finally {
+    await resetMailSettings(hedy);
+    await closeAccounts(accounts);
+  }
+});
+
+test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, personal sender blocking, and personalized mail merge", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const accounts = await prepareAccounts(browser, "Grace Hopper");
+  const [hedy] = accounts;
+  try {
+    await connectStalwart(hedy);
+    const stamp = Date.now();
+
+    // Track third-party ad network requests while using Web Mail.
+    const adRequests: string[] = [];
+    hedy.on("request", (req) => {
+      const url = req.url();
+      if (/doubleclick|googlesyndication|adservice|adserver|ads\./i.test(url)) adRequests.push(url);
+    });
+
+    // Deliver a calendar invite email and a cold-outreach email into Alice's inbox.
+    const ics = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "METHOD:REQUEST",
+      "BEGIN:VEVENT",
+      `UID:bp22-e2e-${stamp}@openworkspace.test`,
+      `SUMMARY:Roadmap Review ${stamp}`,
+      "DTSTART:20261215T090000Z",
+      "DTEND:20261215T100000Z",
+      "LOCATION:Boardroom A",
+      `ORGANIZER:mailto:${BOB}`,
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    await call(hedy, "mail.inbound.receive", {
+      from: BOB, to: ALICE, subject: `Invitation: Roadmap Review ${stamp}`, text: "Please RSVP.",
+      attachments: [{ name: "invite.ics", type: "text/calendar", content: Buffer.from(ics, "utf8").toString("base64") }],
+    });
+    const noisySender = `cold-${stamp}@noise.example`;
+    await call(hedy, "mail.inbound.receive", {
+      from: noisySender, to: ALICE, subject: `Cold outreach ${stamp}`, text: "Buy widgets.",
+    });
+
+    // 1. Ad-free mailbox verification.
+    await visit(hedy, `#/mail/${encodeURIComponent(ALICE)}/inbox`);
+    await expect(hedy.getByRole("list", { name: "Messages" })).toContainText(`Invitation: Roadmap Review ${stamp}`, { timeout: 15_000 });
+    const status = await call<{ adFree: boolean }>(hedy, "mail.status.get", {});
+    expect(status.adFree).toBe(true);
+    expect(adRequests).toEqual([]);
+    await expect(hedy.locator("[data-ad], .ad-banner, .sponsored-row")).toHaveCount(0);
+
+    // 2. Inline Calendar invitation card with RSVP & Calendar link.
+    await hedy.getByRole("link", { name: new RegExp(`Invitation: Roadmap Review ${stamp}`) }).click();
+    const inviteCard = hedy.getByRole("region", { name: "Calendar invitation" });
+    await expect(inviteCard).toBeVisible({ timeout: 15_000 });
+    await expect(inviteCard).toContainText(`Roadmap Review ${stamp}`);
+    await expect(inviteCard).toContainText("Boardroom A");
+    await expect(inviteCard.getByRole("link", { name: "Open Calendar" })).toHaveAttribute("href", "#/calendar");
+    await inviteCard.getByRole("button", { name: "Yes" }).click();
+    await expect(inviteCard.getByRole("status")).toContainText("Responded: Yes");
+
+    // 3. Personal sender blocking from message header + Blocked senders settings dialog.
+    await visit(hedy, `#/mail/${encodeURIComponent(ALICE)}/inbox`);
+    await hedy.getByRole("link", { name: new RegExp(`Cold outreach ${stamp}`) }).click();
+    await hedy.getByRole("button", { name: `Block ${noisySender}` }).click();
+    await expect(hedy.getByRole("status").filter({ hasText: `Blocked ${noisySender}.` })).toBeVisible({ timeout: 15_000 });
+
+    // Subsequent message from blocked sender routes automatically to Spam.
+    const blockedArrival = await call<{ folder: string }>(hedy, "mail.inbound.receive", {
+      from: noisySender, to: ALICE, subject: `Second pitch ${stamp}`, text: "Still selling.",
+    });
+    expect(blockedArrival.folder).toBe("spam");
+
+    // Verify Blocked senders dialog lists and unblocks the sender.
+    await hedy.getByRole("button", { name: "Mail settings" }).click();
+    await hedy.getByRole("button", { name: "Blocked senders" }).click();
+    const blockedDialog = hedy.getByRole("dialog", { name: "Blocked senders" });
+    await expect(blockedDialog.getByRole("list", { name: "Blocked senders list" })).toContainText(noisySender);
+    await blockedDialog.getByRole("listitem").filter({ hasText: noisySender }).getByRole("button", { name: "Unblock" }).click();
+    await expect(blockedDialog).toContainText(`Unblocked ${noisySender}.`);
+    await blockedDialog.getByRole("button", { name: "Close" }).click();
+
+    // 4. Personalized bulk email (mail merge) from Web Mail Composer with live preview.
+    await hedy.getByRole("button", { name: "Compose" }).click();
+    const composer = hedy.locator(".ml-composer");
+    await composer.getByRole("button", { name: "Mail merge" }).click();
+    const mergeBox = composer.getByRole("region", { name: "Mail merge recipients" });
+    await mergeBox.getByRole("textbox", { name: "Recipient email" }).first().fill(BOB);
+    await mergeBox.getByRole("textbox", { name: "Recipient name" }).first().fill("Bob");
+    await mergeBox.getByRole("textbox", { name: "Recipient company" }).first().fill("Northwind");
+    await mergeBox.getByRole("button", { name: "Add recipient" }).click();
+    await mergeBox.getByRole("textbox", { name: "Recipient email" }).nth(1).fill(ALICE);
+    await mergeBox.getByRole("textbox", { name: "Recipient name" }).nth(1).fill("Alice");
+    await mergeBox.getByRole("textbox", { name: "Recipient company" }).nth(1).fill("Contoso");
+
+    await composer.getByPlaceholder("Subject").fill(`Hello {{name}} ${stamp}`);
+    await composer.getByRole("textbox", { name: "Message" }).fill("Welcome {{name}} from {{company}}!");
+    await expect(mergeBox.locator(".ml-merge-preview")).toContainText(`Hello Bob ${stamp}`);
+    await expect(mergeBox.locator(".ml-merge-preview")).toContainText("Welcome Bob from Northwind!");
+
+    await composer.getByRole("button", { name: "Send individually" }).click();
+    await expect(hedy.getByRole("status").filter({ hasText: "Mail merge complete: 2 of 2 sent (0 failed)." })).toBeVisible({ timeout: 15_000 });
+
+    // Bob receives ONLY his own personalized email without Alice exposed.
+    await visit(hedy, `#/mail/${encodeURIComponent(BOB)}/inbox`);
+    await expect(hedy.getByRole("list", { name: "Messages" })).toContainText(`Hello Bob ${stamp}`, { timeout: 15_000 });
+    await hedy.getByRole("link", { name: new RegExp(`Hello Bob ${stamp}`) }).click();
+    await expect(hedy.locator(".ml-thread")).toContainText("Welcome Bob from Northwind!");
+    await expect(hedy.locator(".ml-thread")).not.toContainText("Contoso");
+  } finally {
+    await resetMailSettings(hedy);
+    await closeAccounts(accounts);
+  }
+});

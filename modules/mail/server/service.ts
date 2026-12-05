@@ -8,23 +8,26 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import {
-  cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_ATTACHMENTS_LIMIT, MAIL_WRITING_USE, type MailWritingInput, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
-  type MailAbility, type MailAbilityState, type MailAttachment, type MailboxAccess, type MailCheck, type MailConnectionTest, type Mailbox, type MailMessage,
-  type MailDraft, type MailFolderList, type MailLabel, type MailMove,
-  type MailOverview, type MailProvider, type MailProviderKind, type MailSearch, type MailStatus, type OutgoingMessage, type SendOutcome, type SharedMailbox,
-  type DeliveryRecord, type MailCard, type ReportedDelivery, type MailCardCheck, type MailDelivery, type MailPreview,
+  appendLegalSignatureHtml, appendLegalSignatureText, cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
+  renderMailMergeTemplate,
+  type DeliveryRecord, type MailAbility, type MailAbilityState, type MailAccessPolicy, type MailAlias, type MailAttachment, type MailBlockedAction, type MailBlockedSender, type MailBulkRecipient, type MailBulkResultItem, type MailBulkSendOutcome, type MailboxAccess, type MailCard, type MailCardCheck, type MailCheck, type MailConnectionTest, type MailDelivery, type MailDraft, type MailFolderList, type MailGatewayConfig, type MailLabel, type MailMessage, type MailMove, type MailOrgRule, type MailOrgRuleAction, type MailOrgRuleConditions, type MailOverview, type MailPreview, type MailProvider, type MailProviderKind, type MailRuleDirection, type MailSearch, type MailSecurityPolicy, type MailSpamAction, type MailStatus, type MailWritingInput, type Mailbox, type OutgoingMessage, type ReportedDelivery, type SendOutcome, type SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import { signatureChanged, type SignatureUpdate } from "@open-workspace/mail-contracts/signature";
 import { vacationChanged, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
+import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import { parseCalendarInvite } from "./calendar-invite.ts";
 import { cleanHtml, fillPictures } from "./html.ts";
-import { addressesOf, parseMessage } from "./mime.ts";
+import { addressesOf, parseMessage, writeMessage } from "./mime.ts";
 import { readMsg } from "./msg.ts";
 import { remoteFetcher, type RemoteFetch } from "./remote.ts";
 import { reconnectError, type MailAccounts } from "./accounts.ts";
 import { gmailReasons } from "./providers/gmail.ts";
 import { imapReasons } from "./providers/imap.ts";
 import { microsoftReasons } from "./providers/microsoft.ts";
+import { smtpGatewayCheck, smtpGatewaySend } from "./providers/smtp-client.ts";
+import { evaluateOrgRules, evaluateSpam, matchesBlockedSender, scanForMalware } from "./security.ts";
+import { isLoopback, type MailSettings } from "./settings.ts";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
@@ -34,7 +37,6 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { StalwartClient, stalwartProvider } from "./providers/stalwart.ts";
 import type { ImapFeatures, MailBindingRecord, MailDeliverySearch, MailRepository, MailSendRecord } from "./repository.ts";
 import type { MailRegions } from "./residency.ts";
-import type { MailSettings } from "./settings.ts";
 
 /*
  * What Mail does in E1 (MAIL-001 to MAIL-004, MAIL-010, MAIL-011): says how the organization's mail stands, shows its
@@ -143,6 +145,7 @@ export const activeOrganizationSender = (binding: MailBindingRecord) =>
 
 export function createMail(deps: {
   settings: MailSettings;
+  configuration?: ConfigurationService;
   models?: Pick<ModelService, "generate" | "available">;
   registry?: Pick<CapabilityRegistry, "check">;
   provider: ReturnType<typeof stalwartProvider>;
@@ -150,7 +153,7 @@ export function createMail(deps: {
   providers?: Partial<Record<Exclude<MailProviderKind, "stalwart">, MailProvider>>;
   accounts?: MailAccounts;
   serviceAccounts?: ServiceAccounts;
-  memberships?: Pick<Memberships, "of" | "withTransactionReads">;
+  memberships?: Pick<Memberships, "of" | "withTransactionReads" | "domainOwner">;
   trustedDomains?: TrustedDomains;
   reviewers?: () => FlowTaskReviewers | undefined;
   repository: MailRepository;
@@ -214,15 +217,21 @@ export function createMail(deps: {
   async function status(context: ExecutionContext): Promise<MailStatus> {
     const selfHosted = await settings.selfHosted(context.workspace);
     const mode = await settings.mode(context.workspace);
+    const security = await settings.securityPolicy(context.workspace);
+    const extra = {
+      adFree: true,
+      limits: { outboundAttachmentBytes: security.maxOutboundAttachmentBytes, inboundAttachmentBytes: security.maxInboundAttachmentBytes },
+      ...(security.legalSignature.trim() ? { legalSignature: security.legalSignature.trim() } : {}),
+    };
     const connect = deps.accounts ? { connect: await deps.accounts.options(context.workspace) } : {};
     if (mode === "off") {
       return {
-        selfHosted, mode, configured: false, ready: false, abilities: abilities(false), ...connect,
+        selfHosted, mode, configured: false, ready: false, abilities: abilities(false), ...connect, ...extra,
         reason: selfHosted ? "The organization has no mail server. An administrator sets one in Admin › Apps › Mail." : "This deployment does not offer self-hosted mail.",
       };
     }
     const state = await provider.state(context.workspace);
-    return { selfHosted, mode, configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}), provider: "stalwart", abilities: abilities(state.ready), ...connect };
+    return { selfHosted, mode, configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}), provider: "stalwart", abilities: abilities(state.ready), ...connect, ...extra };
   }
 
   /** The demonstration mailboxes, Alice first, as the instance holds them. */
@@ -377,9 +386,33 @@ export function createMail(deps: {
     const decoded = (given ?? []).map((file) => ({ name: file.name.trim() || "attachment", type: file.type?.trim() || "application/octet-stream", bytes: new Uint8Array(Buffer.from(file.content, "base64")) }));
     return decoded;
   }
-  function checkSize(attachments: OutgoingMessage["attachments"]) {
+  async function checkSize(workspace: string, attachments: OutgoingMessage["attachments"], direction: "outbound" | "inbound" = "outbound") {
+    const policy = await settings.securityPolicy(workspace);
+    const limit = direction === "outbound" ? policy.maxOutboundAttachmentBytes : policy.maxInboundAttachmentBytes;
     const total = (attachments ?? []).reduce((sum, file) => sum + ("bytes" in file ? file.bytes.byteLength : file.size), 0);
-    if (total > MAIL_ATTACHMENTS_LIMIT) throw new WorkspaceError("invalid_input", `The files weigh ${Math.ceil(total / 1024 / 1024)} MB together; a message carries at most ${MAIL_ATTACHMENTS_LIMIT / 1024 / 1024} MB. Share a bigger file from Drive instead.`);
+    if (total > limit) {
+      throw new WorkspaceError(
+        "invalid_input",
+        `The attachments weigh ${(total / 1024 / 1024).toFixed(1)} MB together; ${direction} mail carries at most ${Math.round(limit / 1024 / 1024)} MB. Share a bigger file from Drive instead.`,
+        { detail: { reason: "ATTACHMENT_TOO_LARGE", direction, size: total, limit } },
+      );
+    }
+  }
+  async function setOrgSetting(context: ExecutionContext, key: string, value: unknown) {
+    if (!deps.configuration) throw new WorkspaceError("not_configured", "Configuration service is not available.");
+    const current = await deps.configuration.stored(key, "organization", { organization: context.workspace });
+    await deps.configuration.change(key, "organization", { organization: context.workspace }, {
+      value: value === "" ? undefined : value,
+      expectedVersion: current.version,
+      actor: context.actor.id,
+    }, context);
+  }
+  async function auditSecurityEvent(context: ExecutionContext, capability: string, resourceId: string, outcome: "done" | "forbidden" | "invalid_input" = "forbidden") {
+    await deps.audit?.add({
+      id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability, outcome, requestId: context.requestId,
+      ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
+      operation: { service: "mail", resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: resourceId } },
+    }).catch(() => undefined);
   }
 
   /** One message of a mailbox, read with the caller's right to read it. */
@@ -414,8 +447,48 @@ export function createMail(deps: {
     if (!/^[A-Za-z0-9._:-]{1,128}$/.test(id)) throw new WorkspaceError("invalid_input", "A send's id is 1 to 128 letters, digits, dots, colons, hyphens or underscores.");
     if (!message.to.length && !message.cc?.length && !message.bcc?.length) throw new WorkspaceError("invalid_input", "Name at least one recipient.");
     await deps.trustedDomains?.checkAddresses(context.workspace, [...message.to, ...message.cc ?? [], ...message.bcc ?? []], "message");
-    checkSize(message.attachments);
+    await checkSize(context.workspace, message.attachments, "outbound");
+    const policy = await settings.securityPolicy(context.workspace);
     const from = target.mailbox.address;
+    // BP22: scan outbound body and attachments for malware (including EICAR) and blocked executables.
+    const scan = scanForMalware({
+      text: message.text, html: message.html,
+      attachments: (message.attachments ?? []).map((file) => ({ name: file.name, ...("bytes" in file ? { bytes: file.bytes } : {}) })),
+    }, policy);
+    if (!scan.clean) {
+      await deps.events?.publish(context, "mail.security.blocked", { mailbox: from, direction: "outbound", reason: scan.code ?? "MALWARE_DETECTED" }, { subject: from });
+      await auditSecurityEvent(context, capability, from, "forbidden");
+      throw new WorkspaceError("invalid_input", scan.reason ?? "Blocked infected mail content.", {
+        detail: { reason: scan.code ?? "MALWARE_DETECTED", direction: "outbound", ...(scan.attachment ? { attachment: scan.attachment } : {}) },
+      });
+    }
+    // BP22: evaluate organization outbound filtering rules.
+    const orgRules = await repository.orgRules(context.workspace);
+    const ruleEval = evaluateOrgRules(orgRules, "outbound", {
+      from, to: [...message.to, ...message.cc ?? [], ...message.bcc ?? []], subject: message.subject,
+      attachments: (message.attachments ?? []).map((file) => ({ name: file.name })),
+    });
+    if (ruleEval.terminal?.action.type === "reject") {
+      await deps.events?.publish(context, "mail.security.blocked", { mailbox: from, direction: "outbound", reason: "ORG_RULE_REJECTED", ruleId: ruleEval.terminal.id }, { subject: from });
+      await auditSecurityEvent(context, capability, from, "forbidden");
+      throw new WorkspaceError("forbidden", ruleEval.terminal.action.reason || `Blocked by organization mail rule "${ruleEval.terminal.name}".`, {
+        detail: { reason: "ORG_RULE_REJECTED", ruleId: ruleEval.terminal.id, ruleName: ruleEval.terminal.name },
+      });
+    }
+    let effectiveSubject = message.subject;
+    for (const tag of ruleEval.tags) {
+      const prefix = tag.startsWith("[") && tag.endsWith("]") ? tag : `[${tag}]`;
+      if (!effectiveSubject.toLowerCase().includes(prefix.toLowerCase())) effectiveSubject = `${prefix} ${effectiveSubject}`.trim();
+    }
+    const effectiveBcc = ruleEval.routeTo ? [...new Set([...(message.bcc ?? []), ruleEval.routeTo])] : message.bcc;
+    // BP22: append mandatory organization legal signature (idempotent, cannot be removed by sender).
+    const effectiveText = policy.legalSignature.trim() ? appendLegalSignatureText(message.text, policy.legalSignature) : message.text;
+    const effectiveHtml = message.html && policy.legalSignature.trim() ? appendLegalSignatureHtml(message.html, policy.legalSignature) : message.html;
+    const effectiveMessage: Omit<OutgoingMessage, "send" | "messageId" | "from"> = {
+      ...message, subject: effectiveSubject, text: effectiveText,
+      ...(effectiveHtml ? { html: effectiveHtml } : {}),
+      ...(effectiveBcc ? { bcc: effectiveBcc } : {}),
+    };
     const fingerprint = createHash("sha256").update(JSON.stringify([kind, from, message.to, message.cc ?? [], message.bcc ?? [], message.subject, message.text, message.inReplyTo ?? "",
       (message.attachments ?? []).map((file) => "bytes" in file ? createHash("sha256").update(file.bytes).digest("hex") : file.blobId)])).digest("hex");
     const at = now();
@@ -438,7 +511,44 @@ export function createMail(deps: {
         const current = await newSender(context, input);
         holdToConfirmed(context, confirmedSend(from, message, current.senderGrant));
       } : undefined;
-      outcome = await providerFor(target.mailbox.provider).send(context.workspace, target.access, { ...message, send: id, messageId: record.messageId, from }, { retry: Boolean(kept), authorize });
+      // BP22: organization-wide outgoing SMTP gateway for external recipients when enabled on Stalwart.
+      const gateway = target.mailbox.provider === "stalwart" ? await settings.gateway(context.workspace) : undefined;
+      const allRecipients = [...new Set([...effectiveMessage.to, ...effectiveMessage.cc ?? [], ...effectiveMessage.bcc ?? []])];
+      let routedExternal: string[] = [];
+      let localRecipients: string[] = allRecipients;
+      if (gateway?.enabled && gateway.host) {
+        const heldDomains = new Set((await (await provider.client(context.workspace)).domains()).map((d) => d.name));
+        routedExternal = allRecipients.filter((addr) => !heldDomains.has(domainOf(addr)));
+        localRecipients = allRecipients.filter((addr) => heldDomains.has(domainOf(addr)));
+      }
+      if (gateway?.enabled && gateway.host && routedExternal.length > 0 && localRecipients.length === 0) {
+        const raw = writeMessage(
+          { ...effectiveMessage, messageId: record.messageId, from },
+          (effectiveMessage.attachments ?? []).filter((f): f is { name: string; type: string; bytes: Uint8Array } => "bytes" in f),
+        );
+        const creds = gateway.user && gateway.secret ? { user: gateway.user, secret: gateway.secret } : undefined;
+        const gwOutcomes = await smtpGatewaySend({ host: gateway.host, port: gateway.port, security: gateway.security }, creds, from, routedExternal, raw);
+        const accepted = gwOutcomes.filter((r) => r.state === "accepted").length;
+        outcome = {
+          send: id, messageId: record.messageId,
+          state: accepted === gwOutcomes.length ? "submitted" : accepted ? "partial" : "refused",
+          recipients: gwOutcomes,
+        };
+      } else {
+        outcome = await providerFor(target.mailbox.provider).send(context.workspace, target.access, { ...effectiveMessage, send: id, messageId: record.messageId, from }, { retry: Boolean(kept), authorize });
+        if (gateway?.enabled && gateway.host && routedExternal.length > 0) {
+          const raw = writeMessage(
+            { ...effectiveMessage, messageId: record.messageId, from },
+            (effectiveMessage.attachments ?? []).filter((f): f is { name: string; type: string; bytes: Uint8Array } => "bytes" in f),
+          );
+          const creds = gateway.user && gateway.secret ? { user: gateway.user, secret: gateway.secret } : undefined;
+          const gwOutcomes = await smtpGatewaySend({ host: gateway.host, port: gateway.port, security: gateway.security }, creds, from, routedExternal, raw);
+          const gwByAddr = new Map(gwOutcomes.map((r) => [r.address.toLowerCase(), r]));
+          const merged = outcome.recipients.map((r) => gwByAddr.get(r.address.toLowerCase()) ?? r);
+          const accepted = merged.filter((r) => r.state === "accepted").length;
+          outcome = { ...outcome, recipients: merged, state: accepted === merged.length ? "submitted" : accepted ? "partial" : "refused" };
+        }
+      }
     } catch (error) {
       // Not answered in time, the message may have gone: the send stays, and trying it again looks for it first.
       if (error instanceof WorkspaceError && error.code === "unavailable") {
@@ -705,11 +815,25 @@ export function createMail(deps: {
     return cards;
   }
   /** A message as it leaves the server: its HTML cleaned, its remote pictures counted, its cards for the reader, what protects it. */
-  async function shownMessage(context: ExecutionContext, message: MailMessage): Promise<MailMessage> {
+  async function shownMessage(context: ExecutionContext, message: MailMessage, mailbox?: Mailbox, access?: MailboxAccess): Promise<MailMessage> {
     const { html: raw, ...rest } = message;
     const cleaned = raw && raw.length <= HTML_LIMIT ? cleanHtml(raw) : undefined;
     const cards = await cardsOf(context, `${message.text}\n${raw ?? ""}`);
-    return { ...rest, ...(cleaned?.html ? { html: cleaned.html, remote: cleaned.remote.length } : {}), ...(cards.length ? { cards } : {}), protection: "ordinary" };
+    let calendarInvite = parseCalendarInvite(message.text);
+    if (!calendarInvite && mailbox && access) {
+      const ics = message.attachments.find((file) => (file.type.toLowerCase().startsWith("text/calendar") || /\.ics$/i.test(file.name)) && file.size <= 512 * 1024);
+      if (ics) {
+        const bytes = await providerFor(mailbox.provider).download(context.workspace, access, ics).catch(() => undefined);
+        if (bytes) calendarInvite = parseCalendarInvite(Buffer.from(bytes).toString("utf8"));
+      }
+    }
+    return {
+      ...rest,
+      ...(cleaned?.html ? { html: cleaned.html, remote: cleaned.remote.length } : {}),
+      ...(cards.length ? { cards } : {}),
+      ...(calendarInvite ? { calendarInvite } : {}),
+      protection: "ordinary",
+    };
   }
   /** A message as an .eml file, read with the caller's right to read its mailbox. */
   async function emlOf(context: ExecutionContext, mailbox: Mailbox, access: MailboxAccess, id: string) {
@@ -852,6 +976,14 @@ export function createMail(deps: {
       const [domains, accounts] = await Promise.all([client.domains(), client.accounts()]);
       overview.domains = domains.map((domain) => domain.name).sort();
       overview.accounts = accounts.length;
+      if (deps.memberships?.domainOwner) {
+        const verifiedDomains: NonNullable<MailOverview["verifiedDomains"]> = [];
+        for (const domain of overview.domains) {
+          const owner = await deps.memberships.domainOwner(domain).catch(() => undefined);
+          verifiedDomains.push({ domain, verified: Boolean(owner?.verified && owner.workspace === context.workspace), onMailServer: true });
+        }
+        overview.verifiedDomains = verifiedDomains;
+      }
       if (current.mode === "test") overview.testMailboxes = await testMailboxes(client);
       const bindings = (await repository.bindings(context.workspace)).filter((binding) => binding.provider === "stalwart");
       const senders = bindings.filter(row => row.kind === "organization-sender");
@@ -875,7 +1007,30 @@ export function createMail(deps: {
       if (input.label && !providerFor(mailbox.provider).abilities.labels) throw new WorkspaceError("unsupported", `${mailbox.address}: ${reasonOf(mailbox.provider, "labels")}`);
       const { mailbox: _mailbox, ...query } = input;
       // The inbox unless another folder is named, for every provider alike.
-      return { mailbox: mailbox.address, ...await providerFor(mailbox.provider).search(context.workspace, access, { ...query, folder: query.folder ?? "inbox", limit: Math.min(Math.max(input.limit ?? 50, 1), 100) }) };
+      const effectiveFolder = query.folder ?? "inbox";
+      const page = await providerFor(mailbox.provider).search(context.workspace, access, { ...query, folder: effectiveFolder, limit: Math.min(Math.max(input.limit ?? 50, 1), 100) });
+      // BP22: enforce personal blocked senders on Inbox view by auto-routing matching incoming mail to Spam or Trash.
+      if (effectiveFolder === "inbox" && !query.label && page.messages.length && mailbox.provider === "stalwart") {
+        const blocked = await repository.blockedSenders(context.workspace, context.actor.id);
+        if (blocked.length) {
+          const toSpam: string[] = [];
+          const toTrash: string[] = [];
+          const kept = [];
+          for (const msg of page.messages) {
+            const hit = matchesBlockedSender(msg.from, blocked);
+            if (hit) {
+              if (hit.action === "trash") toTrash.push(msg.id);
+              else toSpam.push(msg.id);
+            } else kept.push(msg);
+          }
+          if (toSpam.length) await providerFor(mailbox.provider).move?.(context.workspace, access, toSpam, "spam").catch(() => undefined);
+          if (toTrash.length) await providerFor(mailbox.provider).move?.(context.workspace, access, toTrash, "trash").catch(() => undefined);
+          if (toSpam.length || toTrash.length) {
+            return { mailbox: mailbox.address, ...page, messages: kept, total: Math.max(0, page.total - toSpam.length - toTrash.length) };
+          }
+        }
+      }
+      return { mailbox: mailbox.address, ...page };
     },
 
     /** A conversation of a mailbox, oldest first. */
@@ -884,7 +1039,7 @@ export function createMail(deps: {
       const thread = await providerFor(mailbox.provider).thread(context.workspace, access, input.message);
       if (!thread) throw new WorkspaceError("not_found", `The mailbox ${mailbox.address} has no message ${input.message}.`);
       const messages = [];
-      for (const message of thread.messages) messages.push(await shownMessage(context, message));
+      for (const message of thread.messages) messages.push(await shownMessage(context, message, mailbox, access));
       return { mailbox: mailbox.address, ...thread, messages };
     },
 
@@ -1102,7 +1257,7 @@ export function createMail(deps: {
       }
       const kept = (before?.attachments ?? []).filter((file) => !input.keep || input.keep.includes(file.blobId));
       const added = files(input.attachments);
-      checkSize([...kept, ...added]);
+      await checkSize(context.workspace, [...kept, ...added], "outbound");
       const from = mailbox.address;
       const fields = { from, to, cc: valid(input.cc), bcc: valid(input.bcc), subject, text: input.text ?? "" };
       const messageId = `${randomUUID()}@${domainOf(from)}`;
@@ -1220,7 +1375,7 @@ export function createMail(deps: {
     async move(context: ExecutionContext, input: { mailbox: string; messages: string[]; to: MailMove }) {
       const { mailbox, access } = await use(context, input.mailbox, "modify");
       const messages = [...new Set(input.messages)];
-      const ability = input.to === "inbox" ? (mailbox.abilities?.find(entry => entry.ability === "archive")?.available ? "archive" : "trash") : input.to;
+      const ability = input.to === "inbox" ? (mailbox.abilities?.find(entry => entry.ability === "archive")?.available ? "archive" : "trash") : input.to === "spam" ? "trash" : input.to;
       await able(mailbox, ability, "move")(context.workspace, access, messages, input.to);
       await deps.events?.publish(context, "mail.message.moved", { mailbox: mailbox.address, messages, to: input.to }, { subject: mailbox.address });
       return { mailbox: mailbox.address, messages, to: input.to };
@@ -1489,6 +1644,535 @@ export function createMail(deps: {
       const address = await settings.address(context.workspace);
       await deps.events?.publish(context, "mail.connection.tested", { mode, ok, failed: checks.filter((check) => !check.ok).map((check) => check.step), ...(address ? { address } : {}) });
       return { ok, mode, checks };
+    },
+
+    // --- BP22: Mail core on Stalwart (D1 14 parity rows) ----------------------------------------------------------
+
+    /** Lists mailbox aliases: for a specific mailbox the caller may read, or all org aliases for administrators. */
+    async aliasList(context: ExecutionContext, input: { mailbox?: string } = {}): Promise<{ aliases: MailAlias[] }> {
+      if (input.mailbox) {
+        const target = input.mailbox.trim().toLowerCase();
+        if (!isAdministrator(context)) await use(context, target, "read");
+        const rows = await repository.aliases(context.workspace, target);
+        return { aliases: rows.map(({ alias, mailbox, createdBy, createdAt }) => ({ alias, mailbox, createdBy, createdAt })) };
+      }
+      if (isAdministrator(context)) {
+        const rows = await repository.aliases(context.workspace);
+        return { aliases: rows.map(({ alias, mailbox, createdBy, createdAt }) => ({ alias, mailbox, createdBy, createdAt })) };
+      }
+      const mine = await mailboxes(context);
+      const owned = new Set(mine.map((m) => m.address));
+      const rows = (await repository.aliases(context.workspace)).filter((row) => owned.has(row.mailbox));
+      return { aliases: rows.map(({ alias, mailbox, createdBy, createdAt }) => ({ alias, mailbox, createdBy, createdAt })) };
+    },
+
+    /** Adds an alias address pointing to a primary Stalwart mailbox and updates Stalwart's account emails. */
+    async aliasAdd(context: ExecutionContext, input: { alias: string; mailbox: string }): Promise<{ alias: MailAlias }> {
+      administrator(context, "manage mailbox aliases");
+      await configured(context);
+      const alias = input.alias.trim().toLowerCase();
+      const mailbox = input.mailbox.trim().toLowerCase();
+      if (!ADDRESS.test(alias)) throw new WorkspaceError("invalid_input", `${input.alias} is not a valid email address.`);
+      if (!ADDRESS.test(mailbox)) throw new WorkspaceError("invalid_input", `${input.mailbox} is not a valid email address.`);
+      if (alias === mailbox) throw new WorkspaceError("invalid_input", "An alias address must differ from the primary mailbox address.");
+      const client = await provider.client(context.workspace);
+      const heldDomains = (await client.domains()).map((d) => d.name);
+      if (!heldDomains.includes(domainOf(alias))) {
+        throw new WorkspaceError("invalid_input", `The mail server does not hold domain ${domainOf(alias)}.`);
+      }
+      if (!await client.hasMailbox(mailbox)) {
+        throw new WorkspaceError("not_found", `The mail server has no primary mailbox ${mailbox}.`);
+      }
+      if (await client.hasMailbox(alias) || await repository.sharedMailbox(context.workspace, alias)) {
+        throw new WorkspaceError("conflict", `${alias} is already an existing mailbox.`);
+      }
+      const existing = await repository.alias(context.workspace, alias);
+      if (existing) throw new WorkspaceError("conflict", `Alias ${alias} is already assigned to ${existing.mailbox}.`);
+      await client.setAlias(mailbox, alias, true);
+      const record = { workspace: context.workspace, alias, mailbox, createdBy: context.actor.id, createdAt: now() };
+      if (!await repository.addAlias(record)) throw new WorkspaceError("conflict", `Alias ${alias} already exists.`);
+      await deps.events?.publish(context, "mail.alias.added", { alias, mailbox }, { subject: mailbox });
+      return { alias: { alias, mailbox, createdBy: record.createdBy, createdAt: record.createdAt } };
+    },
+
+    /** Removes an alias address from a primary Stalwart mailbox. */
+    async aliasRemove(context: ExecutionContext, input: { alias: string }): Promise<{ alias: string; mailbox: string; removed: boolean }> {
+      administrator(context, "manage mailbox aliases");
+      const alias = input.alias.trim().toLowerCase();
+      const existing = await repository.alias(context.workspace, alias);
+      if (!existing) throw new WorkspaceError("not_found", `There is no alias ${alias}.`);
+      if (await settings.mode(context.workspace) !== "off") {
+        await (await provider.client(context.workspace)).setAlias(existing.mailbox, alias, false).catch(() => undefined);
+      }
+      await repository.removeAlias(context.workspace, alias);
+      await deps.events?.publish(context, "mail.alias.removed", { alias, mailbox: existing.mailbox }, { subject: existing.mailbox });
+      return { alias, mailbox: existing.mailbox, removed: true };
+    },
+
+    /** Reads POP/IMAP access policy and client connection details; optionally enforces protocol access for issuance. */
+    async accessPolicyGet(context: ExecutionContext, input: { mailbox?: string; protocol?: "imap" | "pop"; enforce?: boolean } = {}): Promise<MailAccessPolicy> {
+      const imapEnabled = await settings.imapEnabled(context.workspace);
+      const popEnabled = await settings.popEnabled(context.workspace);
+      if (input.enforce && input.protocol === "imap" && !imapEnabled) {
+        throw new WorkspaceError("forbidden", "External IMAP access is disabled by your organization administrator.", { detail: { reason: "IMAP_DISABLED" } });
+      }
+      if (input.enforce && input.protocol === "pop" && !popEnabled) {
+        throw new WorkspaceError("forbidden", "External POP access is disabled by your organization administrator.", { detail: { reason: "POP_DISABLED" } });
+      }
+      let username: string | undefined;
+      if (input.mailbox) {
+        const { mailbox } = await use(context, input.mailbox, "read");
+        username = mailbox.address;
+      } else {
+        const mine = await mailboxes(context);
+        username = mine.find((m) => m.provider === "stalwart" && m.kind === "personal")?.address;
+      }
+      const rawUrl = await settings.address(context.workspace);
+      let host: string | undefined;
+      if (rawUrl) {
+        try { host = new URL(rawUrl).hostname; } catch { /* ignore invalid url */ }
+      }
+      return {
+        imapEnabled,
+        popEnabled,
+        imap: {
+          enabled: imapEnabled,
+          ...(host ? { host } : {}),
+          port: 993,
+          security: "tls",
+          ...(username ? { username } : {}),
+          guidance: imapEnabled
+            ? "Use IMAP over TLS (port 993) with your full mailbox address and an application password."
+            : "IMAP access is turned off by your organization administrator.",
+          ...(!imapEnabled ? { reason: "IMAP_DISABLED" } : {}),
+        },
+        pop: {
+          enabled: popEnabled,
+          ...(host ? { host } : {}),
+          port: 995,
+          security: "tls",
+          ...(username ? { username } : {}),
+          guidance: popEnabled
+            ? "Use POP3 over TLS (port 995) with your full mailbox address and an application password."
+            : "POP access is turned off by your organization administrator.",
+          ...(!popEnabled ? { reason: "POP_DISABLED" } : {}),
+        },
+        smtp: { ...(host ? { host } : {}), port: 587, security: "starttls" },
+      };
+    },
+
+    /** Updates organization-level POP and IMAP access policy. For administrators. */
+    async accessPolicySet(context: ExecutionContext, input: { imapEnabled?: boolean; popEnabled?: boolean }): Promise<MailAccessPolicy> {
+      administrator(context, "manage POP and IMAP access policy");
+      if (input.imapEnabled !== undefined) await setOrgSetting(context, "mail.imapEnabled", input.imapEnabled);
+      if (input.popEnabled !== undefined) await setOrgSetting(context, "mail.popEnabled", input.popEnabled);
+      const next = await this.accessPolicyGet(context);
+      await deps.events?.publish(context, "mail.access.policy.changed", { imapEnabled: next.imapEnabled, popEnabled: next.popEnabled });
+      return next;
+    },
+
+    /** Reads organization spam, malware, attachment size, and mandatory legal signature policy. */
+    async securityPolicyGet(context: ExecutionContext): Promise<MailSecurityPolicy> {
+      return settings.securityPolicy(context.workspace);
+    },
+
+    /** Updates organization spam, malware, attachment size, and mandatory legal signature policy. For administrators. */
+    async securityPolicySet(context: ExecutionContext, input: Partial<MailSecurityPolicy>): Promise<MailSecurityPolicy> {
+      administrator(context, "manage mail security policy");
+      if (input.spamFilterEnabled !== undefined) await setOrgSetting(context, "mail.security.spamFilterEnabled", input.spamFilterEnabled);
+      if (input.spamThreshold !== undefined) await setOrgSetting(context, "mail.security.spamThreshold", input.spamThreshold);
+      if (input.spamAction !== undefined) await setOrgSetting(context, "mail.security.spamAction", input.spamAction);
+      if (input.virusScanEnabled !== undefined) await setOrgSetting(context, "mail.security.virusScanEnabled", input.virusScanEnabled);
+      if (input.blockExecutableAttachments !== undefined) await setOrgSetting(context, "mail.security.blockExecutableAttachments", input.blockExecutableAttachments);
+      if (input.maxOutboundAttachmentBytes !== undefined) await setOrgSetting(context, "mail.attachments.maxOutboundBytes", input.maxOutboundAttachmentBytes);
+      if (input.maxInboundAttachmentBytes !== undefined) await setOrgSetting(context, "mail.attachments.maxInboundBytes", input.maxInboundAttachmentBytes);
+      if (input.legalSignature !== undefined) await setOrgSetting(context, "mail.legalSignature", input.legalSignature.trim());
+      const next = await settings.securityPolicy(context.workspace);
+      await deps.events?.publish(context, "mail.security.policy.changed", {
+        spamFilterEnabled: next.spamFilterEnabled,
+        virusScanEnabled: next.virusScanEnabled,
+        maxOutboundAttachmentBytes: next.maxOutboundAttachmentBytes,
+        maxInboundAttachmentBytes: next.maxInboundAttachmentBytes,
+        hasLegalSignature: Boolean(next.legalSignature.trim()),
+      });
+      return next;
+    },
+
+    /** Lists organization mail filtering rules in priority order. For administrators. */
+    async orgRuleList(context: ExecutionContext): Promise<{ rules: MailOrgRule[] }> {
+      administrator(context, "list organization mail filtering rules");
+      const rows = await repository.orgRules(context.workspace);
+      return { rules: rows.map(({ workspace: _w, ...rule }) => rule) };
+    },
+
+    /** Creates an organization mail filtering rule. For administrators. */
+    async orgRuleCreate(context: ExecutionContext, input: {
+      name: string; direction: MailRuleDirection; enabled?: boolean; priority?: number;
+      conditions: MailOrgRuleConditions; action: MailOrgRuleAction;
+    }): Promise<{ rule: MailOrgRule }> {
+      administrator(context, "create organization mail filtering rules");
+      const name = input.name.trim();
+      if (!name || name.length > 200) throw new WorkspaceError("invalid_input", "Rule name must be 1 to 200 characters.");
+      if (input.action.type === "route" && (!input.action.routeTo || !ADDRESS.test(input.action.routeTo.trim().toLowerCase()))) {
+        throw new WorkspaceError("invalid_input", "A route rule requires a valid routeTo email address.");
+      }
+      if (input.action.type === "tag" && !input.action.tag?.trim()) {
+        throw new WorkspaceError("invalid_input", "A tag rule requires a non-empty tag.");
+      }
+      const timestamp = now();
+      const rule = {
+        workspace: context.workspace,
+        id: randomUUID(),
+        name,
+        direction: input.direction,
+        enabled: input.enabled ?? true,
+        priority: input.priority ?? 100,
+        conditions: input.conditions,
+        action: {
+          ...input.action,
+          ...(input.action.routeTo ? { routeTo: input.action.routeTo.trim().toLowerCase() } : {}),
+          ...(input.action.tag ? { tag: input.action.tag.trim() } : {}),
+        },
+        createdBy: context.actor.id,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      };
+      await repository.putOrgRule(rule);
+      await deps.events?.publish(context, "mail.org.rule.changed", { id: rule.id, name: rule.name, state: "created", enabled: rule.enabled });
+      const { workspace: _w, ...view } = rule;
+      return { rule: view };
+    },
+
+    /** Updates an organization mail filtering rule. For administrators. */
+    async orgRuleUpdate(context: ExecutionContext, input: {
+      id: string; name?: string; direction?: MailRuleDirection; enabled?: boolean; priority?: number;
+      conditions?: MailOrgRuleConditions; action?: MailOrgRuleAction;
+    }): Promise<{ rule: MailOrgRule }> {
+      administrator(context, "update organization mail filtering rules");
+      const existing = await repository.orgRule(context.workspace, input.id);
+      if (!existing) throw new WorkspaceError("not_found", `There is no mail filtering rule ${input.id}.`);
+      const nextAction = input.action ?? existing.action;
+      if (nextAction.type === "route" && (!nextAction.routeTo || !ADDRESS.test(nextAction.routeTo.trim().toLowerCase()))) {
+        throw new WorkspaceError("invalid_input", "A route rule requires a valid routeTo email address.");
+      }
+      if (nextAction.type === "tag" && !nextAction.tag?.trim()) {
+        throw new WorkspaceError("invalid_input", "A tag rule requires a non-empty tag.");
+      }
+      const next = {
+        ...existing,
+        name: input.name !== undefined ? input.name.trim() : existing.name,
+        direction: input.direction ?? existing.direction,
+        enabled: input.enabled ?? existing.enabled,
+        priority: input.priority ?? existing.priority,
+        conditions: input.conditions ?? existing.conditions,
+        action: nextAction,
+        updatedAt: now(),
+      };
+      if (!next.name || next.name.length > 200) throw new WorkspaceError("invalid_input", "Rule name must be 1 to 200 characters.");
+      await repository.putOrgRule(next);
+      await deps.events?.publish(context, "mail.org.rule.changed", { id: next.id, name: next.name, state: "updated", enabled: next.enabled });
+      const { workspace: _w, ...view } = next;
+      return { rule: view };
+    },
+
+    /** Deletes an organization mail filtering rule. For administrators. */
+    async orgRuleDelete(context: ExecutionContext, input: { id: string }): Promise<{ id: string; deleted: boolean }> {
+      administrator(context, "delete organization mail filtering rules");
+      const existing = await repository.orgRule(context.workspace, input.id);
+      if (!existing) throw new WorkspaceError("not_found", `There is no mail filtering rule ${input.id}.`);
+      await repository.removeOrgRule(context.workspace, input.id);
+      await deps.events?.publish(context, "mail.org.rule.changed", { id: existing.id, name: existing.name, state: "deleted", enabled: false });
+      return { id: existing.id, deleted: true };
+    },
+
+    /** Reads the organization-wide outgoing SMTP mail gateway configuration. Never returns the password. */
+    async gatewayGet(context: ExecutionContext): Promise<MailGatewayConfig> {
+      administrator(context, "view outgoing mail gateway settings");
+      const gw = await settings.gateway(context.workspace);
+      const ready = gw.enabled && Boolean(gw.host) && (gw.security !== "none" || isLoopback(gw.host!));
+      const reason = !gw.enabled
+        ? "Outgoing mail gateway is turned off."
+        : !gw.host
+          ? "Set the outgoing gateway host name."
+          : gw.security === "none" && !isLoopback(gw.host)
+            ? "Unencrypted SMTP is allowed only for loopback addresses."
+            : undefined;
+      return {
+        enabled: gw.enabled,
+        ...(gw.host ? { host: gw.host } : {}),
+        port: gw.port,
+        security: gw.security,
+        ...(gw.user ? { user: gw.user } : {}),
+        hasSecret: Boolean(gw.secret),
+        ready,
+        ...(reason ? { reason } : {}),
+      };
+    },
+
+    /** Updates the organization-wide outgoing SMTP mail gateway configuration. For administrators. */
+    async gatewaySet(context: ExecutionContext, input: {
+      enabled?: boolean; host?: string; port?: number; security?: "starttls" | "tls" | "none"; user?: string; secret?: string;
+    }): Promise<MailGatewayConfig> {
+      administrator(context, "configure the outgoing mail gateway");
+      const current = await settings.gateway(context.workspace);
+      const nextHost = input.host !== undefined ? input.host.trim() : current.host;
+      const nextSecurity = input.security ?? current.security;
+      if (nextSecurity === "none" && nextHost && !isLoopback(nextHost)) {
+        throw new WorkspaceError("invalid_input", "Unencrypted SMTP gateway (security: none) is permitted only on loopback hosts.");
+      }
+      if (input.enabled !== undefined) await setOrgSetting(context, "mail.gateway.enabled", input.enabled);
+      if (input.host !== undefined) await setOrgSetting(context, "mail.gateway.host", input.host.trim());
+      if (input.port !== undefined) await setOrgSetting(context, "mail.gateway.port", input.port);
+      if (input.security !== undefined) await setOrgSetting(context, "mail.gateway.security", input.security);
+      if (input.user !== undefined) await setOrgSetting(context, "mail.gateway.user", input.user.trim());
+      if (input.secret !== undefined) await setOrgSetting(context, "mail.gateway.secret", input.secret);
+      const next = await this.gatewayGet(context);
+      await deps.events?.publish(context, "mail.gateway.changed", { enabled: next.enabled, ...(next.host ? { host: next.host } : {}), port: next.port });
+      return next;
+    },
+
+    /** Tests connectivity to the configured organization outgoing SMTP mail gateway. For administrators. */
+    async gatewayTest(context: ExecutionContext): Promise<{ ok: boolean; host?: string; port: number; security: string; detail: string }> {
+      administrator(context, "test the outgoing mail gateway");
+      const gw = await settings.gateway(context.workspace);
+      if (!gw.enabled || !gw.host) throw new WorkspaceError("not_configured", "Configure and enable the outgoing mail gateway before testing.");
+      if (gw.security === "none" && !isLoopback(gw.host)) throw new WorkspaceError("invalid_input", "Unencrypted SMTP gateway is permitted only on loopback hosts.");
+      try {
+        const creds = gw.user && gw.secret ? { user: gw.user, secret: gw.secret } : undefined;
+        await smtpGatewayCheck({ host: gw.host, port: gw.port, security: gw.security }, creds);
+        return { ok: true, host: gw.host, port: gw.port, security: gw.security, detail: `Connected to ${gw.host}:${gw.port} (${gw.security}).` };
+      } catch (error) {
+        return { ok: false, host: gw.host, port: gw.port, security: gw.security, detail: (error as Error).message };
+      }
+    },
+
+    /** Lists the caller's personally blocked senders. */
+    async senderList(context: ExecutionContext): Promise<{ senders: MailBlockedSender[] }> {
+      const rows = await repository.blockedSenders(context.workspace, context.actor.id);
+      return { senders: rows.map(({ sender, action, createdAt }) => ({ sender, action, createdAt })) };
+    },
+
+    /** Adds a sender address or @domain to the caller's personal blocked senders list and moves matching inbox messages. */
+    async senderBlock(context: ExecutionContext, input: { sender: string; action?: MailBlockedAction; mailbox?: string }): Promise<{ blocked: MailBlockedSender; moved: number }> {
+      const raw = input.sender.trim().toLowerCase();
+      const validDomain = /^@[a-z0-9.-]+\.[a-z]{2,}$/.test(raw);
+      if (!ADDRESS.test(raw) && !validDomain) throw new WorkspaceError("invalid_input", "Enter a valid sender email address or @domain to block.");
+      const action: MailBlockedAction = input.action === "trash" ? "trash" : "spam";
+      const record = { workspace: context.workspace, user: context.actor.id, sender: raw, action, createdAt: now() };
+      await repository.putBlockedSender(record);
+      let moved = 0;
+      if (input.mailbox) {
+        const { mailbox, access } = await use(context, input.mailbox, "modify");
+        const page = await providerFor(mailbox.provider).search(context.workspace, access, { folder: "inbox", from: raw.replace(/^@/, ""), limit: 50 });
+        const matching = page.messages.filter((msg) => matchesBlockedSender(msg.from, [record])).map((msg) => msg.id);
+        if (matching.length && providerFor(mailbox.provider).move) {
+          await providerFor(mailbox.provider).move!(context.workspace, access, matching, action);
+          moved = matching.length;
+        }
+      }
+      await deps.events?.publish(context, "mail.sender.blocked", { user: context.actor.id, sender: raw, action });
+      return { blocked: { sender: raw, action, createdAt: record.createdAt }, moved };
+    },
+
+    /** Removes a sender address or @domain from the caller's personal blocked senders list. */
+    async senderUnblock(context: ExecutionContext, input: { sender: string }): Promise<{ sender: string; unblocked: boolean }> {
+      const raw = input.sender.trim().toLowerCase();
+      const removed = await repository.removeBlockedSender(context.workspace, context.actor.id, raw);
+      if (!removed) throw new WorkspaceError("not_found", `${raw} is not on your blocked senders list.`);
+      await deps.events?.publish(context, "mail.sender.unblocked", { user: context.actor.id, sender: raw });
+      return { sender: raw, unblocked: true };
+    },
+
+    /** Sends personalized bulk email (mail merge): each recipient receives an individual message without seeing others. */
+    async bulkSend(context: ExecutionContext, input: {
+      mailbox: string; send?: string; subject: string; text: string;
+      recipients: MailBulkRecipient[];
+      attachments?: SendInput["attachments"];
+    }): Promise<MailBulkSendOutcome> {
+      const target = await use(context, input.mailbox, "sendAs");
+      if (!input.recipients.length) throw new WorkspaceError("invalid_input", "Provide at least one recipient for mail merge.");
+      if (input.recipients.length > 100) throw new WorkspaceError("invalid_input", "A mail merge batch accepts at most 100 recipients.");
+      const seen = new Set<string>();
+      const unique: MailBulkRecipient[] = [];
+      for (const entry of input.recipients) {
+        const addr = entry.address.trim().toLowerCase();
+        if (!ADDRESS.test(addr)) throw new WorkspaceError("invalid_input", `${entry.address} is not a valid email address.`);
+        if (seen.has(addr)) continue;
+        seen.add(addr);
+        unique.push({ address: addr, fields: entry.fields });
+      }
+      const batchId = input.send?.trim() || randomUUID();
+      const decodedFiles = files(input.attachments);
+      await checkSize(context.workspace, decodedFiles, "outbound");
+      const results: MailBulkResultItem[] = [];
+      for (let index = 0; index < unique.length; index++) {
+        const entry = unique[index];
+        const renderedSubject = renderMailMergeTemplate(input.subject, entry.fields).trim();
+        const renderedText = renderMailMergeTemplate(input.text, entry.fields);
+        const perRecipientSendId = `${batchId}-${index + 1}`.slice(0, 128);
+        try {
+          const outcome = await deliver(
+            context,
+            "mail.bulk.send",
+            "new",
+            target,
+            { mailbox: input.mailbox, send: perRecipientSendId, to: [entry.address], subject: renderedSubject, text: renderedText, attachments: input.attachments },
+            { to: [entry.address], cc: [], bcc: [], subject: renderedSubject, text: renderedText, attachments: decodedFiles },
+          );
+          const recipientStatus = outcome.recipients[0];
+          if (outcome.state === "refused" || recipientStatus?.state === "refused") {
+            results.push({ address: entry.address, subject: renderedSubject, status: "failed", sendId: outcome.send, messageId: outcome.messageId, error: recipientStatus?.reply ?? "Refused by mail server." });
+          } else {
+            results.push({ address: entry.address, subject: renderedSubject, status: "sent", sendId: outcome.send, messageId: outcome.messageId });
+          }
+        } catch (error) {
+          results.push({ address: entry.address, subject: renderedSubject, status: "failed", error: (error as Error).message });
+        }
+      }
+      const sent = results.filter((r) => r.status === "sent").length;
+      const failed = results.length - sent;
+      await deps.events?.publish(context, "mail.bulk.sent", { mailbox: target.mailbox.address, batchId, total: results.length, sent, failed }, { subject: target.mailbox.address });
+      await deps.audit?.add({
+        id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: "mail.bulk.send", outcome: failed === results.length ? "forbidden" : "done", requestId: context.requestId,
+        ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+        operation: { service: "mail", resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: target.mailbox.address } },
+      }).catch(() => undefined);
+      return { batchId, mailbox: target.mailbox.address, total: results.length, sent, failed, results };
+    },
+
+    /** Provisions a domain-bound Stalwart user mailbox and binds it to an organization member. For administrators. */
+    async mailboxCreate(context: ExecutionContext, input: { user: string; address: string; name?: string; requireVerifiedDomain?: boolean }): Promise<{ user: string; address: string; domain: string; verifiedDomain: boolean; bound: boolean }> {
+      administrator(context, "provision organization mailboxes");
+      await configured(context);
+      const address = input.address.trim().toLowerCase();
+      if (!ADDRESS.test(address)) throw new WorkspaceError("invalid_input", `${input.address} is not a valid email address.`);
+      if (!await isMember(context.workspace, input.user)) throw new WorkspaceError("invalid_input", `${input.user} is not a member of the organization.`);
+      const domain = domainOf(address);
+      const owner = await deps.memberships?.domainOwner?.(domain).catch(() => undefined);
+      const verifiedDomain = Boolean(owner?.verified && owner.workspace === context.workspace);
+      if (input.requireVerifiedDomain && !verifiedDomain) {
+        throw new WorkspaceError("precondition_failed", `Domain ${domain} is not verified for this organization. Verify it in Admin › Account › Domains first.`);
+      }
+      const client = await provider.client(context.workspace);
+      await client.createUserMailbox(address, input.name);
+      await this.bind(context, { user: input.user, address, bound: true });
+      return { user: input.user, address, domain, verifiedDomain, bound: true };
+    },
+
+    /**
+     * Evaluates and delivers an inbound message through the Stalwart security & filtering pipeline:
+     * enforces 50 MB inbound attachment limit, malware/EICAR blocking, spam scoring & quarantine/spam routing,
+     * organization inbound filtering rules, alias resolution, and personal sender blocking.
+     */
+    async inboundReceive(context: ExecutionContext, input: {
+      from: string; to: string; subject: string; text: string; html?: string;
+      headers?: Record<string, string>;
+      attachments?: { name: string; type?: string; content?: string; size?: number }[];
+    }): Promise<{
+      accepted: boolean; mailbox: string; resolvedFromAlias?: string; folder?: "inbox" | "spam" | "trash";
+      id?: string; messageId?: string; spamScore: number; matchedRules: string[]; reason?: string;
+    }> {
+      administrator(context, "deliver inbound mail through the security pipeline");
+      await configured(context);
+      const from = input.from.trim().toLowerCase();
+      const rawTo = input.to.trim().toLowerCase();
+      if (!ADDRESS.test(from)) throw new WorkspaceError("invalid_input", `${input.from} is not a valid sender address.`);
+      if (!ADDRESS.test(rawTo)) throw new WorkspaceError("invalid_input", `${input.to} is not a valid recipient address.`);
+
+      // Resolve alias -> primary mailbox.
+      const aliasRecord = await repository.alias(context.workspace, rawTo);
+      const targetMailbox = aliasRecord ? aliasRecord.mailbox : rawTo;
+      const policy = await settings.securityPolicy(context.workspace);
+
+      // 1. Enforce 50 MB inbound attachment size limit.
+      const decoded = (input.attachments ?? []).map((file) => {
+        const bytes = file.content ? new Uint8Array(Buffer.from(file.content, "base64")) : new Uint8Array(0);
+        const size = file.size !== undefined ? file.size : bytes.byteLength;
+        return { name: file.name.trim() || "attachment", type: file.type?.trim() || "application/octet-stream", bytes, size };
+      });
+      const totalBytes = decoded.reduce((sum, f) => sum + f.size, 0);
+      if (totalBytes > policy.maxInboundAttachmentBytes) {
+        await deps.events?.publish(context, "mail.security.blocked", { mailbox: targetMailbox, direction: "inbound", reason: "ATTACHMENT_TOO_LARGE" }, { subject: targetMailbox });
+        throw new WorkspaceError(
+          "invalid_input",
+          `Inbound attachments weigh ${(totalBytes / 1024 / 1024).toFixed(1)} MB; inbound mail accepts at most ${Math.round(policy.maxInboundAttachmentBytes / 1024 / 1024)} MB.`,
+          { detail: { reason: "ATTACHMENT_TOO_LARGE", direction: "inbound", size: totalBytes, limit: policy.maxInboundAttachmentBytes } },
+        );
+      }
+
+      // 2. Scan for malware (EICAR) and blocked executable attachments.
+      const scan = scanForMalware({ text: input.text, html: input.html, attachments: decoded }, policy);
+      if (!scan.clean) {
+        await deps.events?.publish(context, "mail.security.blocked", { mailbox: targetMailbox, direction: "inbound", reason: scan.code ?? "MALWARE_DETECTED" }, { subject: targetMailbox });
+        await auditSecurityEvent(context, "mail.inbound.receive", targetMailbox, "forbidden");
+        throw new WorkspaceError("invalid_input", scan.reason ?? "Blocked infected inbound mail.", {
+          detail: { reason: scan.code ?? "MALWARE_DETECTED", direction: "inbound", ...(scan.attachment ? { attachment: scan.attachment } : {}) },
+        });
+      }
+
+      // 3. Evaluate organization inbound filtering rules.
+      const orgRules = await repository.orgRules(context.workspace);
+      const ruleEval = evaluateOrgRules(orgRules, "inbound", {
+        from, to: [rawTo, ...(aliasRecord ? [targetMailbox] : [])], subject: input.subject,
+        headers: input.headers, attachments: decoded.map((f) => ({ name: f.name })),
+      });
+      const matchedRules = ruleEval.matched.map((r) => r.id);
+      if (ruleEval.terminal?.action.type === "reject") {
+        await deps.events?.publish(context, "mail.security.blocked", { mailbox: targetMailbox, direction: "inbound", reason: "ORG_RULE_REJECTED", ruleId: ruleEval.terminal.id }, { subject: targetMailbox });
+        throw new WorkspaceError("forbidden", ruleEval.terminal.action.reason || `Rejected by organization mail rule "${ruleEval.terminal.name}".`, {
+          detail: { reason: "ORG_RULE_REJECTED", ruleId: ruleEval.terminal.id, ruleName: ruleEval.terminal.name },
+        });
+      }
+
+      let deliveryMailbox = ruleEval.routeTo ?? targetMailbox;
+      let folder: "inbox" | "spam" | "trash" = "inbox";
+      let subject = input.subject;
+      for (const tag of ruleEval.tags) {
+        const prefix = tag.startsWith("[") && tag.endsWith("]") ? tag : `[${tag}]`;
+        if (!subject.toLowerCase().includes(prefix.toLowerCase())) subject = `${prefix} ${subject}`.trim();
+      }
+      if (ruleEval.terminal?.action.type === "quarantine") folder = "spam";
+
+      // 4. Evaluate spam score and route to spam/quarantine or reject.
+      const spam = evaluateSpam({ from, subject, text: input.text, html: input.html, headers: input.headers }, policy);
+      if (spam.spam) {
+        await deps.events?.publish(context, "mail.security.flagged", { mailbox: deliveryMailbox, action: spam.action ?? "spam", score: spam.score }, { subject: deliveryMailbox });
+        if (spam.action === "reject") {
+          throw new WorkspaceError("forbidden", "Inbound message rejected as spam.", { detail: { reason: "SPAM_REJECTED", score: spam.score } });
+        }
+        folder = "spam";
+      }
+
+      // 5. Evaluate personal blocked senders for the target mailbox owner(s).
+      const ownerBindings = (await repository.bindings(context.workspace)).filter((b) => b.provider === "stalwart" && b.address === deliveryMailbox && b.state === "active");
+      const ownerUsers = new Set(ownerBindings.map((b) => b.user));
+      if (await settings.mode(context.workspace) === "test" && context.actor.kind === "person") ownerUsers.add(context.actor.id);
+      for (const ownerUser of ownerUsers) {
+        const blocked = await repository.blockedSenders(context.workspace, ownerUser);
+        const hit = matchesBlockedSender(from, blocked);
+        if (hit) {
+          folder = hit.action === "trash" ? "trash" : "spam";
+          break;
+        }
+      }
+
+      const client = await provider.client(context.workspace);
+      const delivered = await client.deliverInbound(deliveryMailbox, {
+        from, to: [rawTo], subject, text: input.text, ...(input.html ? { html: input.html } : {}),
+        folder,
+        attachments: decoded.filter((f) => f.bytes.byteLength > 0).map(({ name, type, bytes }) => ({ name, type, bytes })),
+        headers: input.headers,
+      });
+      return {
+        accepted: true,
+        mailbox: deliveryMailbox,
+        ...(aliasRecord ? { resolvedFromAlias: rawTo } : {}),
+        folder,
+        id: delivered.id,
+        messageId: delivered.messageId,
+        spamScore: spam.score,
+        matchedRules,
+      };
     },
   };
 }

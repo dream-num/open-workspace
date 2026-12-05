@@ -147,8 +147,8 @@ interface Call {
   translate?: TranslateInput;
   /** What a voice reads: the excerpt, the voice, and whether the excerpt is the whole text. */
   speak?: { text: string; voice?: string; complete: boolean; authorize?: SpeakInput["authorize"] };
-  /** What an image model draws: the description and the shape asked for. */
-  draw?: { prompt: string; shape: ImageShape; authorize?: DrawInput["authorize"] };
+  /** What an image model draws or edits: the description, shape, and optional source image for subject isolation. */
+  draw?: { prompt: string; shape: ImageShape; sourceImage?: { bytes: Uint8Array; mediaType: string }; transparentBackground?: boolean; authorize?: DrawInput["authorize"] };
   /** The per-person AI allowance this call counts against, if any (BP19, GEN-013). */
   allowance?: ModelAllowance;
   selected?: (candidate: Candidate) => void;
@@ -502,8 +502,12 @@ export function createCalls(options: CallsOptions): Calls {
         return { ok: true, result: { bytes: answer.bytes, mediaType: answer.mediaType, characters: text.length, complete } };
       }
       if (call.operation === "draw") {
-        const { prompt, shape } = call.draw!;
-        const answer = await drawingFor(endpoint).draw({ model: model.model, prompt, shape, signal });
+        const { prompt, shape, sourceImage, transparentBackground } = call.draw!;
+        const answer = await drawingFor(endpoint).draw({
+          model: model.model, prompt, shape, signal,
+          ...(sourceImage ? { sourceImage } : {}),
+          ...(transparentBackground ? { transparentBackground } : {}),
+        });
         if (!answer.bytes.byteLength) throw new ProviderFailure("failed", "The provider answered without a picture.");
         await finish("done");
         return { ok: true, result: { bytes: answer.bytes, mediaType: answer.mediaType } };
@@ -923,7 +927,12 @@ export function createCalls(options: CallsOptions): Calls {
     if (!prompt) throw new WorkspaceError("invalid_input", "There is nothing to draw: describe the picture.");
     // Cutting a description would draw something else than was asked for, so a long one is refused.
     if (prompt.length > MAX_IMAGE_PROMPT) throw new WorkspaceError("invalid_input", `A picture's description is at most ${MAX_IMAGE_PROMPT} characters long.`);
-    return await call("draw", input.use, context, { prompt, shape: input.shape ?? "square", priority: input.priority, signal: input.signal, authorize: input.authorize, ...(input.allowance ? { allowance: input.allowance } : {}) }) as DrawnImage;
+    return await call("draw", input.use, context, {
+      prompt, shape: input.shape ?? "square", priority: input.priority, signal: input.signal, authorize: input.authorize,
+      ...(input.sourceImage ? { sourceImage: input.sourceImage } : {}),
+      ...(input.transparentBackground ? { transparentBackground: input.transparentBackground } : {}),
+      ...(input.allowance ? { allowance: input.allowance } : {}),
+    }) as DrawnImage;
   }
 
   async function engineOf(candidate: Candidate) {

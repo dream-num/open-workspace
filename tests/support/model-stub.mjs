@@ -67,6 +67,34 @@ function picture(width, height) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header),
     chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))), chunk("IEND", Buffer.alloc(0))]);
 }
+/** A deterministic RGBA PNG with a transparent background (alpha 0) and an opaque center subject (alpha 255). */
+function transparentPicture(width, height) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const framed = Buffer.alloc(body.length + 8);
+    framed.writeUInt32BE(data.length, 0); body.copy(framed, 4); framed.writeUInt32BE(crc32(body), body.length + 4);
+    return framed;
+  };
+  const w = Math.max(4, width);
+  const h = Math.max(4, height);
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(w, 0); header.writeUInt32BE(h, 4); header[8] = 8; header[9] = 6;
+  const rows = [];
+  for (let y = 0; y < h; y++) {
+    const row = Buffer.alloc(1 + w * 4);
+    const inY = y >= Math.floor(h / 4) && y < Math.ceil((3 * h) / 4);
+    for (let x = 0; x < w; x++) {
+      const inX = x >= Math.floor(w / 4) && x < Math.ceil((3 * w) / 4);
+      const offset = 1 + x * 4;
+      if (inX && inY) {
+        row[offset] = 11; row[offset + 1] = 87; row[offset + 2] = 208; row[offset + 3] = 255;
+      }
+    }
+    rows.push(row);
+  }
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.concat(rows))), chunk("IEND", Buffer.alloc(0))]);
+}
 /** A value of a JSON Schema, as small as it can be. */
 function sample(schema) {
   if (!schema || typeof schema !== "object") return null;
@@ -132,6 +160,30 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
           scripted.retryAfter === undefined ? {} : { "Retry-After": String(scripted.retryAfter) });
         return json(response, 200, scripted?.transcript ?? { task: "transcribe", text: "A short meeting.", language: "en", duration: 0.12,
           segments: [{ id: 0, seek: 0, start: 0.01, end: 0.08, text: "A short meeting.", tokens: [1], temperature: 0, avg_logprob: -0.3, compression_ratio: 1, no_speech_prob: 0 }] });
+      }
+      if (request.method === "POST" && url.pathname === "/v1/images/edits") {
+        if (!keyed) return json(response, 401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error" } });
+        const form = await new Response(request, { headers: { "content-type": request.headers["content-type"] } }).formData();
+        const image = form.get("image");
+        const model = String(form.get("model") ?? "");
+        const prompt = String(form.get("prompt") ?? "");
+        const size = String(form.get("size") ?? "1024x1024");
+        const background = String(form.get("background") ?? "");
+        if (!image || typeof image === "string") return json(response, 400, { error: { message: "An image file is required.", type: "invalid_request_error" } });
+        const sourceBytes = new Uint8Array(await image.arrayBuffer());
+        const digest = createHash("sha256").update(sourceBytes).digest("hex");
+        requests.push({ path: url.pathname, model, at: Date.now(), keyed, prompt, size, background, digest, bytes: sourceBytes.byteLength });
+        const queue = scripts.get(model);
+        const scripted = queue?.shift();
+        if (scripted?.status === 429) {
+          return json(response, 429, { error: { message: "Rate limit reached for the stub.", type: "rate_limit_exceeded" } },
+            scripted.retryAfter === undefined ? {} : { "Retry-After": String(scripted.retryAfter) });
+        }
+        if (scripted?.status) return json(response, scripted.status, { error: { message: "The stub failed on purpose.", type: "server_error" } });
+        if (model !== "gpt-image-1") return json(response, 400, { error: { message: `The model ${model} edits no images.`, type: "invalid_request_error" } });
+        const [width, height] = size.split("x").map(Number);
+        if (scripted?.delayMs) await new Promise((resolve) => setTimeout(resolve, scripted.delayMs));
+        return json(response, 200, { created: 0, data: [{ b64_json: transparentPicture(Math.round((width || 1024) / 64), Math.round((height || 1024) / 64)).toString("base64") }] });
       }
       if (request.method !== "POST" || !["/v1/chat/completions", "/v1/embeddings", "/v1/audio/speech", "/v1/images/generations"].includes(url.pathname)) return json(response, 404, { error: { message: "Not here." } });
       const body = await read(request);

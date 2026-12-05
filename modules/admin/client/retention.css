@@ -1,0 +1,18 @@
+/* Security › Retention (BP21; RET-006): uses the console's tables, forms and dialogs with --ow-color-* tokens. */
+.ret-scroll { position: relative; width: 100%; max-width: min(1040px, 100%); overflow-x: auto; }
+.ret-scroll .ad-table { margin-top: 8px; }
+.ret-row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ret-meta { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); margin-top: 2px; }
+.ret-form { display: flex; flex-direction: column; gap: 12px; }
+.ret-form .ad-field { max-width: none; }
+.ret-form textarea { min-height: 76px; padding: 8px 12px; font-family: inherit; resize: vertical; }
+.ret-check-card { max-width: 1040px; padding: 20px 24px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.ret-check-grid { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 12px; }
+.ret-verdict { margin-top: 12px; padding: 12px 16px; border-radius: var(--ow-radius-8); border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-low); display: flex; flex-direction: column; gap: 6px; }
+.ret-verdict.allowed { border-color: var(--ow-color-success-container); background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
+.ret-verdict.blocked { border-color: var(--ow-color-error-container); background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.ret-verdict-title { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.ret-verdict-reason { font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18); }
+.ret-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+
+:root[data-form-factor="mobile"] .ret-check-card { padding: 16px; }

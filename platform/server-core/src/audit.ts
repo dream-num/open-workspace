@@ -97,6 +97,8 @@ export interface AuditRecord {
     queued?: string;
     /** For an undo: the operation it undid. */
     undoes?: string;
+    /** For a policy-driven deletion recorded through RETENTION_PORT (BP21; RET-004). Never includes content. */
+    retention?: { app: string; ruleId?: string; count?: number; reason?: string };
   };
 }
 

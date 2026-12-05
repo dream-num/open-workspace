@@ -28,8 +28,10 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { directoryCapabilities, groupSight } from "./people.ts";
 import { trustedDomainEvents } from "@open-workspace/core/trusted-domains";
+import { departmentEvents } from "@open-workspace/core/departments";
 import { TRUSTED_DOMAINS, type TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
+import { createDepartments, departmentSettings } from "./departments.ts";
 import { createTrustedDomains, trustedDomainSettings } from "./trusted-domains.ts";
 import { ORGANIZATION_REPOSITORY, type AcceptedDestination, type InvitationFor, type OrganizationRepository } from "./repository.ts";
 
@@ -73,6 +75,12 @@ const memberSchema: JsonSchema = {
     userId: { type: "string" }, name: { type: "string" }, email: { type: "string" }, picture: { type: "string" },
     reading: { type: "string", description: "How the name is read: pinyin, kana or a romanization." }, role,
     state: { enum: ["active", "suspended"] }, source: { type: "string" }, joinedAt: { type: "number" },
+    title: { type: "string", description: "Job title on the member's organization profile." },
+    managerId: { type: "string", description: "User id of the member's manager in this organization." },
+    employeeId: { type: "string", description: "Organization employee identifier." },
+    costCenter: { type: "string", description: "Organization cost center." },
+    primaryDepartmentId: { type: "string", description: "Primary department id for policy and delegated administration." },
+    secondaryDepartmentIds: { type: "array", items: { type: "string" }, description: "Secondary department ids for directory and department groups." },
   },
 };
 const invitationSchema: JsonSchema = {
@@ -468,11 +476,22 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 
     capability<Record<string, never>>({
       ...query, ...directory, id: "organization.member.list", acts: [{ act: "read", resource: "organization.member" }],
-      description: "The members of the organization, by name: each with their address, role (owner, admin, member or guest), whether they are active or suspended, and how they joined. Guests do not see it.",
+      description: "The members of the organization, by name: each with their address, role (owner, admin, member or guest), whether they are active or suspended, how they joined, and their profile and department assignments when set. Guests do not see it.",
       input: none, output: { type: "array", items: memberSchema },
     }, async (_input, context) => {
       check.member(context);
-      return repository.members(context.workspace);
+      const [list, departmentsByMember] = await Promise.all([
+        repository.members(context.workspace),
+        repository.allMemberDepartments(context.workspace),
+      ]);
+      return list.map((member) => {
+        const assigned = departmentsByMember.get(member.userId);
+        return {
+          ...member,
+          ...(assigned?.primaryDepartmentId ? { primaryDepartmentId: assigned.primaryDepartmentId } : {}),
+          ...(assigned?.secondaryDepartmentIds.length ? { secondaryDepartmentIds: assigned.secondaryDepartmentIds } : {}),
+        };
+      });
     }),
     capability<{ userId: string; role?: WorkspaceRole; state?: MembershipState }>({
       ...command, ...admin, id: "organization.member.update", idempotent: true,
@@ -729,10 +748,10 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY, TRUSTED_DOMAINS],
-    configuration: [...welcomeSettings, ...trustedDomainSettings],
+    configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings],
     optional: [CAPABILITIES, CONFIGURATION, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
     events: [
-      ...Object.values(groupAdminEvents), ...Object.values(trustedDomainEvents), invitationEntered,
+      ...Object.values(groupAdminEvents), ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), invitationEntered,
       {
         type: "organization.organization.changed", version: 1, resource: "organization.organization",
         description: "The organization was renamed, who may join it changed, or who sees a group's members changed. `fields` names what changed, each with its new value.",
@@ -751,12 +770,20 @@ export const organization: ServerModule = {
       },
       {
         type: "organization.member.changed", version: 1, resource: "organization.member",
-        description: "A member's role or state changed, they were removed (`removed`), or how their name is read changed (`reading`, empty when removed).",
+        description: "A member's role, state, reading, department assignments or profile fields (title, manager, employeeId, costCenter) changed, or they were removed (`removed`).",
         data: {
           type: "object", required: ["userId"],
           properties: {
             userId: { type: "string" }, role: { enum: [...workspaceRoles] }, state: { enum: ["active", "suspended"] }, removed: { type: "boolean" },
             reading: { type: "string", description: "The member's reading after the change, empty when it was removed." },
+            primaryDepartmentId: { type: ["string", "null"], description: "The member's primary department id after the change, or null when unassigned." },
+            previousPrimaryDepartmentId: { type: ["string", "null"], description: "The member's previous primary department id, or null." },
+            secondaryDepartmentIds: { type: "array", items: { type: "string" }, description: "The member's secondary department ids after the change." },
+            previousSecondaryDepartmentIds: { type: "array", items: { type: "string" }, description: "The member's previous secondary department ids." },
+            managerId: { type: ["string", "null"], description: "The member's manager user id after the change, or null when cleared." },
+            title: { type: ["string", "null"], description: "The member's job title after the change, or null when cleared." },
+            employeeId: { type: ["string", "null"], description: "The member's employee identifier after the change, or null when cleared." },
+            costCenter: { type: ["string", "null"], description: "The member's cost center after the change, or null when cleared." },
           },
         },
       },
@@ -907,6 +934,7 @@ export const organization: ServerModule = {
     const hasAccounts = () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ?? false;
     const welcome = memberIntroduction(services.find(CONFIGURATION), services.find(CAPABILITIES), () => services.find(SKILLS));
     const entered = async (caller: ExecutionContext, receipt: string) => { await events?.publish(caller, invitationEntered.type, { member: caller.actor.id }, { id: receipt, subject: caller.actor.id }); };
-    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port }), ...trusted.capabilities, ...directory] };
+    const departments = createDepartments({ repository, configuration: services.find(CONFIGURATION), events, memberNews: news });
+    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port }), ...trusted.capabilities, ...departments.capabilities, ...directory] };
   },
 };

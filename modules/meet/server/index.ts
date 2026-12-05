@@ -19,6 +19,7 @@ import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { MEETING_SERIES_MEMORY_POLICY } from "@open-workspace/server-core/place-memory";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { TEXT_TRANSLATOR } from "@open-workspace/server-core/translation";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { createMeetAfterMeeting, FOLLOWUP_CHECK_TASK, meetAfterMeetingNotificationTexts, meetAfterMeetingSettings } from "./after-meeting.ts";
 import { meetAgent } from "./agent.ts";
 import { meetAgenda, meetAgendaSettings } from "./agenda.ts";
@@ -109,7 +110,7 @@ export const meet: ServerModule = {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
     requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS, CALL_AGENDA_NOTES, CALL_OPEN_QUESTIONS, MEETING_SERIES_MEMORY_POLICY, CALL_MEETING_INFO, CALL_ATTENDEE_NOTES, MEET_ATTENDEE_SYNC],
     optional: [
-      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, NOTIFICATIONS, TASKS, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS, REQUESTS,
+      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, NOTIFICATIONS, TASKS, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS, REQUESTS, REGION_POLICY,
       { ...CAPABILITIES, lookup: "on-use" }, { ...CALL_EVENTS, lookup: "on-use" }, { ...CALL_VOICE_SESSIONS, lookup: "on-use" },
       { ...CALL_AGENTS, lookup: "on-use" }, { ...CALL_AGENT_ANSWERS, lookup: "on-use" }, { ...ATTENDEE_NOTES_DELIVERY, lookup: "on-use" }, { ...TEXT_TRANSLATOR, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
       { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" },
@@ -146,6 +147,16 @@ export const meet: ServerModule = {
     const configuration = services.get(CONFIGURATION);
     const calls = services.get(CALLS);
     const repository = services.get(MEET_REPOSITORY);
+    const region = services.find(REGION_POLICY);
+    region?.declareProviders("meet", async () => [{
+      id: "meet.sessions",
+      name: "Meet schedules and session metadata store",
+      kind: "database",
+      region: region.homeRegion?.() ?? "local-primary",
+      stores: true,
+      processes: true,
+      private: true,
+    }]);
     // Who reads a meeting, for the live channel: the people it names. Anyone else has only its code.
     services.find(AUTHORIZATION)?.register({
       type: "meet.meeting",

@@ -22,6 +22,7 @@ import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabiliti
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { WORKSPACE_CONNECTOR_PORT } from "@open-workspace/server-core/workspace-connectors";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -165,7 +166,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [SECRETS, PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...CALL_ATTENDEE_NOTES, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, ATTENDEE_NOTES_DELIVERY, PLACE_MEMORY, WORKSPACE_CONNECTOR_PORT],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [SECRETS, PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...CALL_ATTENDEE_NOTES, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY, REGION_POLICY], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, ATTENDEE_NOTES_DELIVERY, PLACE_MEMORY, WORKSPACE_CONNECTOR_PORT],
     setup: [agentStep], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions, ...placeMemoryEvents, ...workspaceConnectorEvents, ...gemEvents, ...researchEvents, ...briefingEvents, ...copilotImageEvents, ...scheduledActionEvents],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -221,6 +222,16 @@ export const copilot: ServerModule = {
     registerFaceImages(app);
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("copilot", new URL("../skills/", import.meta.url));
+    const region = services.find(REGION_POLICY);
+    region?.declareProviders("copilot", async () => [{
+      id: "copilot.assistant",
+      name: "Copilot sessions, memories and skills store",
+      kind: "database",
+      region: region.homeRegion?.() ?? "local-primary",
+      stores: true,
+      processes: true,
+      private: true,
+    }]);
     const repository = services.get(COPILOT_REPOSITORY);
     const registry = services.get(CAPABILITIES);
     const models = services.get(MODELS);

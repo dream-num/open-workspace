@@ -23,6 +23,7 @@ import { agentStoppedMessages, spaceAgents, type SpaceAgents } from "./space-age
 import { answerMessages, spaceAnswers } from "./answers.ts";
 import { MANAGED_TASK, managedWake, type ManagedTask } from "./managed.ts";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { spaceAgentEvents, type SpaceAgentDuty } from "@open-workspace/core/space-agent";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { FORWARD_RULE_FLOWS } from "@open-workspace/server-core/forward-rule-flows";
@@ -111,7 +112,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, STORAGE_QUOTA_PORT, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
+    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, STORAGE_QUOTA_PORT, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS, REGION_POLICY,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
       { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY],
     configuration: translateSettings(chatSettings, { "zh-CN": settingsZhCN }), events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION)],
@@ -166,6 +167,16 @@ export const chat: ServerModule = {
   async start({ config, app, isOn }, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("chat", new URL("../skills/", import.meta.url));
+    const region = services.find(REGION_POLICY);
+    region?.declareProviders("chat", async () => [{
+      id: "chat.messages",
+      name: "Chat conversations and messages store",
+      kind: "database",
+      region: region.homeRegion?.() ?? "local-primary",
+      stores: true,
+      processes: false,
+      private: true,
+    }]);
     const repository = services.get(CHAT_REPOSITORY);
     const configuration = services.get(CONFIGURATION);
     const settings = chatSettingsOf(configuration);

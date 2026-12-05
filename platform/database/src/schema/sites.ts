@@ -1,4 +1,4 @@
-import type { SiteFile, SitePerson } from "@open-workspace/sites-contracts";
+import type { SiteAnnouncementBanner, SiteFile, SitePerson } from "@open-workspace/sites-contracts";
 import type { SiteSettings, StoredHome, StoredProject, StoredProposal, StoredRelease, StoredVersion } from "@open-workspace/sites-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -91,10 +91,29 @@ const home = (big: string) => `
     updated_by TEXT NOT NULL
   );
 `;
+const publicPublishingAndAnalytics = (big: string) => `
+  ALTER TABLE site_projects ADD COLUMN public_access INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE site_projects ADD COLUMN custom_domain TEXT;
+  ALTER TABLE site_projects ADD COLUMN search_indexing INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE site_projects ADD COLUMN analytics_id TEXT;
+  ALTER TABLE site_projects ADD COLUMN announcement_banner TEXT;
+  ALTER TABLE site_projects ADD COLUMN unpublished_at ${big};
+  CREATE UNIQUE INDEX site_projects_custom_domain ON site_projects (custom_domain) WHERE custom_domain IS NOT NULL;
+  CREATE TABLE site_page_views (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    site_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    path TEXT NOT NULL,
+    views INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (workspace_id, site_id, day, path)
+  );
+  CREATE INDEX site_page_views_site ON site_page_views (workspace_id, site_id, day);
+`;
 export const sitesMigrations: Migration[] = [
   { id: 80, name: "the Sites' drafts, versions, files, releases and proposals", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 84, name: "the Drive media revisions published with each Site release", sqlite: releaseMedia, postgres: releaseMedia },
   { id: 85, name: "the organization's company home", sqlite: home("INTEGER"), postgres: home("BIGINT") },
+  { id: 577, name: "sites anonymous public publishing, custom domains, announcement banners and page view analytics", sqlite: publicPublishingAndAnalytics("INTEGER"), postgres: publicPublishingAndAnalytics("BIGINT") },
 ];
 
 const json = (value: unknown) => value === null || value === undefined ? null : JSON.stringify(value);
@@ -103,15 +122,25 @@ const parsed = <T>(value: string | null): T | null => value === null ? null : JS
 export interface ProjectRow {
   workspace_id: string; id: string; version: number; address: string | null;
   editors_publish: number | boolean; release_id: string | null; created_at: number | string; created_by: string; updated_at: number | string; updated_by: string;
+  public_access?: number | boolean | null; custom_domain?: string | null; search_indexing?: number | boolean | null;
+  analytics_id?: string | null; announcement_banner?: string | null; unpublished_at?: number | string | null;
 }
 /** In the order of the table's columns. */
 export const projectValues = (entry: StoredProject) => [
   entry.workspace, entry.id, entry.version, entry.address, entry.editorsPublish ? 1 : 0,
   entry.release, entry.createdAt, JSON.stringify(entry.createdBy), entry.updatedAt, JSON.stringify(entry.updatedBy),
+  entry.publicAccess ? 1 : 0, entry.customDomain ?? null, entry.searchIndexing ? 1 : 0,
+  entry.analyticsId ?? null, json(entry.announcementBanner), entry.unpublishedAt ?? null,
 ];
 export const projectRow = (row: ProjectRow): StoredProject => ({
   workspace: row.workspace_id, id: row.id, version: Number(row.version), address: row.address, editorsPublish: Boolean(Number(row.editors_publish)), release: row.release_id,
   createdAt: Number(row.created_at), createdBy: JSON.parse(row.created_by) as SitePerson, updatedAt: Number(row.updated_at), updatedBy: JSON.parse(row.updated_by) as SitePerson,
+  publicAccess: Boolean(Number(row.public_access ?? 0)),
+  customDomain: row.custom_domain ?? null,
+  searchIndexing: Boolean(Number(row.search_indexing ?? 0)),
+  analyticsId: row.analytics_id ?? null,
+  announcementBanner: parsed<SiteAnnouncementBanner>(row.announcement_banner ?? null),
+  unpublishedAt: row.unpublished_at === null || row.unpublished_at === undefined ? null : Number(row.unpublished_at),
 });
 
 export interface VersionRow { workspace_id: string; site_id: string; version: number; files: string; settings: string; created_at: number | string; created_by: string; via: string | null }

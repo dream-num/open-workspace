@@ -66,3 +66,8 @@ Left: dates written into a sheet as date cells (the office module's `office.rang
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## BP38 — Sites Business Plus parity (ORG-BP-004)
+
+- [x] Organization `sites.publicPublishing` policy, per-site `publicAccess`, `customDomain`, `searchIndexing`, `analyticsId`, `announcementBanner`, `unpublishedAt`, and privacy-safe `site_page_views` counters (migration 577).
+- [x] Anonymous public publishing on separate sandboxed Sites origin (`/p/*`, `/public/s/*`, `/workspace-api/sites/public-frame`, `#/public-sites/*` via `PublicSite.tsx`), `noindex` robots header control, `sites.release.unpublish`, `sites.analytics.get`, and Sites Editor Share/Publish/Settings UI parity (`ORG-BP-AT-04`).

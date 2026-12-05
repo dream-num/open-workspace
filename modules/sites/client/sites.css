@@ -200,3 +200,6 @@
 .ss-languages { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 16px; margin: 8px 0 16px; padding: 0; border: 0; }
 .ss-languages legend { margin-bottom: 8px; font-weight: var(--ow-font-weight-medium); }
 .ss-languages label { display: flex; align-items: center; gap: 8px; }
+.ss-announcement-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; padding: 10px 16px; background: var(--ow-color-primary); color: #ffffff; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.ss-announcement-banner a { color: #ffffff; font-weight: var(--ow-font-weight-medium); text-decoration: underline; }
+.ss-analytics-card { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-variant); }

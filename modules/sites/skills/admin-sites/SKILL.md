@@ -60,3 +60,10 @@ At the DNS host of the Sites domain, a record pointing the origin at the server,
 - A setting changed with no `value` takes the default again; `capability:admin.setting.history` has the value before.
 - The header, the navigation, the audience and the publishers are set again with the same capabilities, from what `capability:sites.home.settings.get` answered before the change: keep that answer.
 - A Site designated stays the organization's. Designating another moves the company home; the earlier Site stays in its shared drive, and access for its maker is given back by sharing, in Drive.
+
+## Public anonymous Sites, custom domains, unpublish and analytics
+
+- `setting:sites.publicPublishing` controls whether Site owners and managers may mark a published Site as publicly viewable without signing in (off by default; private spreadsheet bindings are never exposed to anonymous visitors).
+- `capability:sites.project.update` configures `publicAccess`, `customDomain`, `searchIndexing`, `analyticsId` and `announcementBanner`.
+- `capability:sites.release.unpublish` takes a published Site offline without deleting its draft or release history.
+- `capability:sites.analytics.get` returns privacy-safe daily and per-page view counts.

@@ -32,6 +32,7 @@
 .rg-relay-results { display: flex; flex-direction: column; gap: 8px; margin-block-start: 16px; }
 .rg-relay-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
 .ad-status.rg-ok { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
+.rg-compliance-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-block-end: 12px; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
 
 @media (max-width: 600px) {
   .rg-facts th { width: 120px; }

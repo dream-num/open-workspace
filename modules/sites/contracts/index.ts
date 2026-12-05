@@ -153,6 +153,24 @@ export function directionOfTag(tag: string): "ltr" | "rtl" {
 /** How a visitor's language was arrived at: what they chose here, their settings, their browser, or the Site's default. */
 export type LanguageSource = "chosen" | "settings" | "browser" | "default";
 
+export interface SiteAnnouncementBanner {
+  enabled: boolean;
+  message: string;
+  linkLabel?: string;
+  linkUrl?: string;
+  color?: string;
+  homeOnly?: boolean;
+}
+
+export interface SiteAnalyticsReport {
+  site: string;
+  daysWindow: number;
+  totalViews: number;
+  analyticsId: string | null;
+  days: { day: string; views: number }[];
+  topPages: { path: string; views: number }[];
+}
+
 export interface SiteProject {
   id: string;
   name: string;
@@ -167,6 +185,20 @@ export interface SiteProject {
   logo: string | null;
   /** Whether the draft's editors may publish (Google Sites' "Editors can publish"). Off unless its managers turn it on. */
   editorsPublish: boolean;
+  /** Whether the published site is accessible anonymously without signing in (BP38; requires organization `sites.publicPublishing`). */
+  publicAccess?: boolean;
+  /** Optional custom hostname mapped to this published site, e.g. `docs.example.com` (BP38). */
+  customDomain?: string | null;
+  /** Whether public search engines are allowed to index this public site (BP38; false emits noindex). */
+  searchIndexing?: boolean;
+  /** Optional external analytics measurement identifier (BP38). */
+  analyticsId?: string | null;
+  /** Optional announcement banner displayed above the published site (BP38). */
+  announcementBanner?: SiteAnnouncementBanner | null;
+  /** Timestamp when the site was last unpublished, if currently offline (BP38). */
+  unpublishedAt?: number | null;
+  /** Shareable anonymous public URL when publicly published (BP38). */
+  publicUrl?: string | null;
   /** The release its address serves, or `null` before it is published. */
   published: SiteRelease | null;
   updatedAt: number;
@@ -227,6 +259,26 @@ export function addressProblem(name: string): string | undefined {
   return undefined;
 }
 
+const CUSTOM_DOMAIN = /^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const ANALYTICS_ID = /^[A-Za-z0-9_-]{3,40}$/;
+
+/** What is wrong with a Site's custom domain hostname, or `undefined` when valid. */
+export function customDomainProblem(domain: string): string | undefined {
+  const normalized = domain.trim().toLowerCase();
+  if (!CUSTOM_DOMAIN.test(normalized)) return "A custom domain must be a valid hostname such as docs.example.com.";
+  if (normalized === "localhost" || normalized.endsWith(".localhost") || normalized.endsWith(".local")) {
+    return "Local hostnames cannot be used as a Site custom domain.";
+  }
+  return undefined;
+}
+
+/** What is wrong with a Site's analytics measurement id, or `undefined` when valid. */
+export function analyticsIdProblem(id: string): string | undefined {
+  const normalized = id.trim();
+  if (!ANALYTICS_ID.test(normalized)) return "An analytics ID must be 3 to 40 letters, digits, hyphens or underscores (for example G-XXXXXXXXXX).";
+  return undefined;
+}
+
 const types: Record<string, string> = {
   html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8", css: "text/css; charset=utf-8", js: "text/javascript; charset=utf-8",
   mjs: "text/javascript; charset=utf-8", json: "application/json", txt: "text/plain; charset=utf-8", md: "text/markdown; charset=utf-8",
@@ -252,15 +304,20 @@ export const sitesAddresses = {
   home: "#/sites",
   /** The published site, by its id or its address's name, at one of its pages. */
   view: (site: string, page?: string) => `#/sites/view/${site}${page ? `/${page}` : ""}`,
+  /** The anonymous public site address, viewable without signing in when publicAccess is enabled (BP38). */
+  publicView: (address: string, page?: string) => `#/public-sites/${address}${page ? `/${page}` : ""}`,
   /** A draft version, for the people who may edit or publish the Site. */
   preview: (site: string, version: number) => `#/sites/preview/${site}/${version}`,
-  /** The published address, a path of the workspace's origin that leads to `view`. */
+  /** The published address, a path of the workspace's origin that leads to `view` (or `publicView` when unauthenticated and public). */
   published: (name: string) => `/s/${name}`,
+  /** Explicit public path of the workspace's origin that leads to `publicView`. */
+  publicPath: (name: string) => `/public/s/${name}`,
 };
 
 /** The paths of a Site's origin. Every one but the bridge's script carries a ticket that names the visitor and what they see. */
 export const originPaths = {
   frame: (ticket: string, path = "") => `/t/${ticket}/${path}`,
+  publicFrame: (ticket: string, path = "") => `/p/${ticket}/${path}`,
   bridge: `/${RESERVED_FOLDER}/bridge.js`,
 };
 
@@ -313,7 +370,7 @@ export interface BindingWatch {
 export const bindingLiveEvents = ["files.file.saved", "office.document.changed"] as const;
 
 export const siteEventTypes = [
-  "sites.project.updated", "sites.release.published", "sites.release.restored", "sites.proposal.created", "sites.proposal.decided", "sites.binding.changed",
+  "sites.project.updated", "sites.release.published", "sites.release.restored", "sites.release.unpublished", "sites.proposal.created", "sites.proposal.decided", "sites.binding.changed",
 ] as const;
 /** What changes about the company home: which Site it is, and how the workspace draws it and for whom. */
 export const homeEventTypes = ["sites.home.designated", "sites.home.updated"] as const;
@@ -357,6 +414,10 @@ export interface SiteInfo {
    * (G8, GLB-053): the visitor's, worked out within the Site's, never its author's. Absent where the Site declares none.
    */
   language?: { tag: string; direction: "ltr" | "rtl"; source: LanguageSource; supported: { tag: string; direction: "ltr" | "rtl" }[] };
+  /** Optional announcement banner configured for the Site (BP38). */
+  announcementBanner?: SiteAnnouncementBanner | null;
+  /** Whether the frame is serving an anonymous public view (BP38). */
+  publicAccess?: boolean;
 }
 
 /** The theme as the CSS custom properties a Site's pages read. */

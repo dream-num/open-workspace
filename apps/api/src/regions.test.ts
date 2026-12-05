@@ -310,7 +310,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(report.languages.filter((language) => language.texts !== "fallback").map((language) => language.tag), ["en-US", "zh-CN"]);
     assert.equal(report.languages.length, 19);
     assert.deepEqual(report.providers.map((provider) => [provider.id, provider.region, provider.allowed]),
-      [["regionfixture.model", "us-east", false], ["regionfixture.archive", "eu-central", true], ["regionfixture.relay", undefined, false]]);
+      [
+        ["organization.groups", "eu-central", true],
+        ["admin.audit", "eu-central", true],
+        ["regionfixture.model", "us-east", false],
+        ["regionfixture.archive", "eu-central", true],
+        ["regionfixture.relay", undefined, false],
+      ]);
     // A missing pack and an unmanaged font are declared, and only change what is shown. What decides work is never "degraded".
     const state = (id: string) => { const check = report.checks.find((entry) => entry.id === id)!; return [check.state, check.affects]; };
     assert.deepEqual([state("languages"), state("fonts")], [["degraded", "display"], ["degraded", "display"]]);
@@ -349,7 +355,7 @@ test("the whole server starts with the region module and its fixtures, and no or
   const modules = (await app.capability("workspace.module.list", {}, hedy)).body as { id: string; state: string; essential: boolean; name?: string; provides: string[]; events: string[] }[];
   const region = modules.find((module) => module.id === "region")!;
   assert.deepEqual([region.state, region.essential, region.name, region.provides], ["running", true, "Data regions", ["region.policy"]]);
-  assert.deepEqual(region.events, ["region.policy.changed", "region.region.registered", "region.region.removed", "region.assignment.changed", "region.migration.changed"]);
+  assert.deepEqual(region.events, ["region.policy.changed", "region.region.registered", "region.region.removed", "region.assignment.changed", "region.migration.changed", "region.department.changed"]);
   assert.deepEqual(modules.filter((module) => module.id.startsWith("region")).map((module) => [module.id, module.state]), [["region", "running"], ["regionfixture", "running"], ["regiontarget", "running"]]);
   const off = await app.capability("workspace.module.turn", { module: "region", on: false }, hedy);
   assert.deepEqual([off.status, off.body.code], [403, "forbidden"]);

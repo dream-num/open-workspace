@@ -19,6 +19,7 @@ import { syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
 import { checkManagerNoCycle, ensureDepartmentPath, normalizeDepartmentPathInput } from "./scim-directory.ts";
+import { consumesSeat, type SeatManagement } from "./seats.ts";
 
 /*
  * Bulk CSV user onboarding & updates (BP31):
@@ -80,10 +81,11 @@ export function memberCsvImportCapabilities(options: {
   events?: Events;
   memberNews: MemberNews;
   provisioning: () => AccountProvisioning | undefined;
+  seats?: SeatManagement;
   chatSpaces?: () => DepartmentChatSpaces | undefined;
   log?: (error: unknown) => void;
 }): Capability[] {
-  const { repository, configuration, events, memberNews, provisioning, chatSpaces, log } = options;
+  const { repository, configuration, events, memberNews, provisioning, seats, chatSpaces, log } = options;
 
   return [{
     definition: memberCsvImportCapability,
@@ -411,6 +413,42 @@ export function memberCsvImportCapabilities(options: {
         validRows = remaining;
       }
 
+      // Enforce organization seat limit (BP38; ORG-BP-001) across projected active non-guest members in hard mode.
+      if (seats) {
+        const seatPolicy = await seats.policyOf(context.workspace);
+        if (seatPolicy.enforcement === "hard") {
+          let projectedSeats = existingMembers.filter((m) => consumesSeat(m.role, m.state)).length;
+          // Count seats freed by rows suspending or demoting existing members first.
+          for (const row of validRows) {
+            const existing = memberByEmail.get(row.email);
+            if (!existing) continue;
+            const wasSeat = consumesSeat(existing.role, existing.state);
+            const nextSeat = consumesSeat(row.role ?? existing.role, row.state ?? existing.state);
+            if (wasSeat && !nextSeat) projectedSeats -= 1;
+          }
+          const withinSeats: ParsedRow[] = [];
+          for (const row of validRows) {
+            const existing = memberByEmail.get(row.email);
+            const wasSeat = existing ? consumesSeat(existing.role, existing.state) : false;
+            const nextSeat = consumesSeat(row.role ?? existing?.role ?? "member", row.state ?? existing?.state ?? "active");
+            if (!wasSeat && nextSeat) {
+              if (projectedSeats + 1 > seatPolicy.limit) {
+                const rowResult = resultByRow.get(row.row);
+                if (rowResult) {
+                  rowResult.action = "error";
+                  rowResult.changes = [];
+                  rowResult.error = `Organization seat limit reached (${seatPolicy.limit} licensed seats).`;
+                }
+                continue;
+              }
+              projectedSeats += 1;
+            }
+            withinSeats.push(row);
+          }
+          validRows = withinSeats;
+        }
+      }
+
       const departmentsToCreate = new Set<string>();
       const groupsToCreate = new Set<string>();
       for (const row of validRows) {
@@ -436,7 +474,20 @@ export function memberCsvImportCapabilities(options: {
         const appliedRows: ParsedRow[] = [];
 
         // Pass 1: Provision accounts, memberships, departments, profile fields (except manager), and groups.
-        for (const item of validRows) {
+        // Process seat-freeing rows (suspending or demoting to guest) before seat-consuming rows so valid
+        // seat-swap CSVs succeed atomically under hard seat limits (BP38; ORG-BP-001).
+        const seatOrder = (row: ParsedRow): number => {
+          const existing = memberByEmail.get(row.email);
+          const wasSeat = existing ? consumesSeat(existing.role, existing.state) : false;
+          const nextSeat = consumesSeat(row.role ?? existing?.role ?? "member", row.state ?? existing?.state ?? "active");
+          if (wasSeat && !nextSeat) return 0;
+          if (!wasSeat && nextSeat) return 2;
+          return 1;
+        };
+        const orderedRows = [...validRows].sort((left, right) => seatOrder(left) - seatOrder(right));
+        let consumedAnySeat = false;
+
+        for (const item of orderedRows) {
           const existing = memberByEmail.get(item.email);
           const rowResult = resultByRow.get(item.row);
           try {
@@ -453,6 +504,7 @@ export function memberCsvImportCapabilities(options: {
 
             const nextRole = item.role ?? existing?.role ?? "member";
             const nextState = item.state ?? existing?.state ?? "active";
+            let rowConsumedSeat = false;
 
             await repository.atomically(async (store) => {
               const live = await store.member(context.workspace, userId);
@@ -461,6 +513,12 @@ export function memberCsvImportCapabilities(options: {
                 if (losesOwner && (await store.owners(context.workspace)) <= 1) {
                   throw new WorkspaceError("conflict", "Cannot suspend or demote the last active organization owner.");
                 }
+              }
+              const liveConsumesSeat = live ? consumesSeat(live.role, live.state) : false;
+              const nextConsumesSeat = consumesSeat(nextRole, nextState);
+              if (!liveConsumesSeat && nextConsumesSeat && seats) {
+                await seats.assertSeatAvailable(store, context.workspace, 1);
+                rowConsumedSeat = true;
               }
               await store.putMember(context.workspace, userId, nextRole, nextState, live?.source ?? existing?.source ?? "csv", live?.joinedAt ?? existing?.joinedAt ?? now);
               const profile: { title?: string; employeeId?: string; costCenter?: string } = {};
@@ -524,6 +582,7 @@ export function memberCsvImportCapabilities(options: {
               }
             });
 
+            if (rowConsumedSeat) consumedAnySeat = true;
             if (existing && item.name && item.name !== existing.name) {
               await accountPort.updateAccount(context.workspace, userId, { name: item.name, allowOwner: isOwner }, now);
             }
@@ -569,6 +628,9 @@ export function memberCsvImportCapabilities(options: {
         }
         if (allTouchedDeptIds.size > 0) {
           await syncLinkedChatSpaces({ repository, chatSpaces, context, touchedDepartmentIds: allTouchedDeptIds, log });
+        }
+        if (consumedAnySeat && seats) {
+          await seats.notifyThresholdIfNeeded(context, context.workspace);
         }
       }
 

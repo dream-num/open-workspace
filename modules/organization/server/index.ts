@@ -29,19 +29,23 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { directoryCapabilities, groupSight } from "./people.ts";
 import { trustedDomainEvents } from "@open-workspace/core/trusted-domains";
-import { ancestorIdsOf, departmentEvents } from "@open-workspace/core/departments";
+import { ancestorIdsOf, departmentEvents, formatDepartmentPath } from "@open-workspace/core/departments";
+import { directoryAdminEvents, seatEvents } from "@open-workspace/core/directory-admin";
 import { memberCsvImportedEvent } from "@open-workspace/core/csv-import";
 import { groupBusinessEvents, groupRoles } from "@open-workspace/core/groups";
 import { ACCOUNT_PROVISIONING, SCIM_DIRECTORY } from "@open-workspace/server-core/scim";
 import { POSTURE_SIGNALS } from "@open-workspace/server-core/security-posture";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TRUSTED_DOMAINS, type TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { createAddressBookDirectory } from "./address-book.ts";
 import { activeAdminScopesFor, createAdminScopes, isOrgAdmin, matchDepartmentAdmin, matchMemberAdmin, requireOrgOrMemberAdmin, scopedMemberIdsFor } from "./admin-scopes.ts";
 import { memberCsvImportCapabilities } from "./csv-import.ts";
 import { createDepartments, departmentSettings, syncDepartmentGroups, syncLinkedChatSpaces, visibleDepartmentIdsFor } from "./departments.ts";
+import { createDirectoryAdmin, directoryAdminSettings } from "./directory-admin.ts";
 import { createGroupsBusiness, groupBusinessSettings } from "./groups-business.ts";
 import { createScimDirectory } from "./scim-directory.ts";
+import { consumesSeat, createSeatManagement, seatSettings, type SeatManagement } from "./seats.ts";
 import { createTrustedDomains, trustedDomainSettings } from "./trusted-domains.ts";
 import { ORGANIZATION_REPOSITORY, type AcceptedDestination, type InvitationFor, type OrganizationRepository } from "./repository.ts";
 
@@ -91,6 +95,10 @@ const memberSchema: JsonSchema = {
     costCenter: { type: "string", description: "Organization cost center." },
     primaryDepartmentId: { type: "string", description: "Primary department id for policy and delegated administration." },
     secondaryDepartmentIds: { type: "array", items: { type: "string" }, description: "Secondary department ids for directory and department groups." },
+    phone: { type: "string", description: "Work phone number on the member's directory profile." },
+    location: { type: "string", description: "Office or work location on the member's directory profile." },
+    hiddenFromDirectory: { type: "boolean", description: "Whether the member is hidden from non-administrator directory search." },
+    customAttributes: { type: "object", additionalProperties: { type: ["string", "number", "boolean"] }, description: "Custom directory attribute values." },
   },
 };
 const invitationSchema: JsonSchema = {
@@ -184,7 +192,8 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
   /** Whose verified address an address is: the accounts module answers it (`ACCOUNT_ADDRESSES`), looked up when used. */
   addresses: () => AccountAddresses | undefined = () => undefined,
   mayOpen?: ReturnType<typeof invitationDestinations>, stillReads?: ReturnType<typeof partnerAccess>,
-  trustedDomains?: () => TrustedDomains | undefined): Memberships {
+  trustedDomains?: () => TrustedDomains | undefined,
+  seats?: () => SeatManagement | undefined): Memberships {
   const pending = async (store: OrganizationRepository, user: User, emailVerified: boolean, now: number) =>
     emailVerified && user.email ? await store.invitationsFor(user.email, now) : [];
   return {
@@ -246,6 +255,14 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       return repository.atomically(async (store) => {
         const join = async (workspace: string, as: WorkspaceRole, source: string, destination?: AcceptedDestination) => {
           if (await store.member(workspace, user.id)) return false;
+          if (consumesSeat(as, "active") && seats?.()) {
+            try {
+              await seats()!.assertSeatAvailable(store, workspace, 1);
+            } catch {
+              // Organization is at hard seat capacity; skip automatic admission without blocking other workspaces.
+              return false;
+            }
+          }
           await store.putMember(workspace, user.id, as, "active", source, now, destination);
           await news(own(user, workspace), "organization.member.joined", { userId: user.id, role: as, source });
           return true;
@@ -294,6 +311,9 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
         if (!accept) return undefined;
         const existing = await store.member(invitation.workspace, user.id);
         if (!existing) {
+          if (consumesSeat(invitation.role, "active") && seats?.()) {
+            await seats()!.assertSeatAvailable(store, invitation.workspace, 1);
+          }
           await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, acceptedPartner(invitation));
           await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
         }
@@ -332,6 +352,16 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       const dept = await repository.department(workspace, departmentId);
       return dept ? ancestorIdsOf(dept.path) : [];
     },
+    listDepartments: async (workspace) => {
+      const depts = await repository.departments(workspace, { includeArchived: false });
+      const byId = new Map(depts.map((d) => [d.id, d]));
+      return depts.map((d) => ({
+        id: d.id,
+        parentId: d.parentId,
+        name: d.name,
+        displayPath: formatDepartmentPath(ancestorIdsOf(d.path).map((id) => byId.get(id)?.name ?? id)),
+      }));
+    },
     adminScopesFor: (workspace, userId) => activeAdminScopesFor(repository, workspace, userId),
     checkDepartmentAdmin: (workspace, userId, departmentId, privilege) => matchDepartmentAdmin(repository, workspace, userId, departmentId, privilege),
     checkMemberAdmin: (workspace, userId, targetUserId, privilege) => matchMemberAdmin(repository, workspace, userId, targetUserId, privilege),
@@ -362,6 +392,9 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
         const invitation = await store.takeInvitationByLink(tokenHash, now);
         if (!invitation) return undefined;
         if (!await store.member(invitation.workspace, user.id)) {
+          if (consumesSeat(invitation.role, "active") && seats?.()) {
+            await seats()!.assertSeatAvailable(store, invitation.workspace, 1);
+          }
           await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, acceptedPartner(invitation));
           await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
         }
@@ -390,6 +423,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
   entered?: (context: ExecutionContext, receipt: string) => Promise<void>;
   welcome?: ReturnType<typeof memberIntroduction>;
   trustedDomains?: TrustedDomains;
+  seats?: SeatManagement;
   chatSpaces?: () => DepartmentChatSpaces | undefined;
   log?: (error: unknown) => void;
 } = {}): Capability[] {
@@ -545,6 +579,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       output: memberSchema,
     }, async ({ userId: target, role: nextRole, state }, context) => {
       let touchedDepts: string[] = [];
+      let consumedSeat = false;
       const updated = await repository.atomically(async (store) => {
         if (!isOrgAdmin(context)) {
           if (nextRole !== undefined) {
@@ -556,7 +591,13 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
           );
         }
         const current = await check.change(store, context, target, { role: nextRole, state });
-        await store.putMember(context.workspace, target, nextRole ?? current.role, state ?? current.state, current.source, current.joinedAt);
+        const resolvedRole = nextRole ?? current.role;
+        const resolvedState = state ?? current.state;
+        if (!consumesSeat(current.role, current.state) && consumesSeat(resolvedRole, resolvedState) && options.seats) {
+          await options.seats.assertSeatAvailable(store, context.workspace, 1);
+          consumedSeat = true;
+        }
+        await store.putMember(context.workspace, target, resolvedRole, resolvedState, current.source, current.joinedAt);
         if ((state !== undefined && state !== current.state) || (nextRole !== undefined && nextRole !== current.role)) {
           const depts = await store.memberDepartments(context.workspace, target);
           touchedDepts = [...new Set([...(depts.primaryDepartmentId ? [depts.primaryDepartmentId] : []), ...depts.secondaryDepartmentIds])];
@@ -575,6 +616,9 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
           source: "admin",
         },
       });
+      if (consumedSeat && options.seats) {
+        await options.seats.notifyThresholdIfNeeded(context, context.workspace);
+      }
       if (touchedDepts.length) {
         await syncLinkedChatSpaces({ repository, chatSpaces: options.chatSpaces, context, touchedDepartmentIds: touchedDepts, log: options.log });
       }
@@ -633,12 +677,23 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       const address = email.trim().toLowerCase();
       if (!EMAIL.test(address)) throw new WorkspaceError("invalid_input", "That is not an email address.");
       if (as === "guest") await options.trustedDomains?.checkAddress(context.workspace, address, "invite");
-      const now = Date.now();
-      const invitation = { id: randomUUID(), workspace: context.workspace, email: address, role: as, invitedBy: context.actor.id, createdAt: now, expiresAt: now + INVITATION_LIFE };
       if (destination && !await options.mayOpen?.(context, destination)) {
         throw new WorkspaceError("not_found", "The invitation destination is unavailable.");
       }
-      await repository.putInvitation(invitation, destination);
+      const now = Date.now();
+      const invitation = { id: randomUUID(), workspace: context.workspace, email: address, role: as, invitedBy: context.actor.id, createdAt: now, expiresAt: now + INVITATION_LIFE };
+      await repository.atomically(async (store) => {
+        if (consumesSeat(as, "active") && options.seats) {
+          await options.seats.assertSeatAvailable(store, context.workspace, 1, {
+            includePendingInvitations: true,
+            ignoreInvitationEmail: address,
+          });
+        }
+        await store.putInvitation(invitation, destination);
+      });
+      if (consumesSeat(as, "active") && options.seats) {
+        await options.seats.notifyThresholdIfNeeded(context, context.workspace);
+      }
       // A link is a random token in the page's fragment, kept as its SHA-256: a copy of the database joins nobody.
       // Mailed only where the organization sends mail (K3): the port is there even where nothing leaves.
       const mails = options.mail !== undefined && (await options.mail.ready?.(context.workspace) ?? true);
@@ -893,10 +948,10 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, SCIM_DIRECTORY, DIRECTORY, ADDRESS_BOOK_DIRECTORY, TRUSTED_DOMAINS],
-    configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings, ...groupBusinessSettings],
-    optional: [CAPABILITIES, CONFIGURATION, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, { ...ACCOUNT_PROVISIONING, lookup: "on-use" }, { ...DEPARTMENT_CHAT_SPACES, lookup: "on-use" }, POSTURE_SIGNALS, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
+    configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings, ...groupBusinessSettings, ...seatSettings, ...directoryAdminSettings],
+    optional: [CAPABILITIES, CONFIGURATION, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, { ...ACCOUNT_PROVISIONING, lookup: "on-use" }, { ...DEPARTMENT_CHAT_SPACES, lookup: "on-use" }, POSTURE_SIGNALS, REGION_POLICY, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
     events: [
-      ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), ...Object.values(groupBusinessEvents), memberCsvImportedEvent, invitationEntered,
+      ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), ...Object.values(groupBusinessEvents), ...seatEvents, ...directoryAdminEvents, memberCsvImportedEvent, invitationEntered,
       {
         type: "organization.organization.changed", version: 1, resource: "organization.organization",
         description: "The organization was renamed, who may join it changed, or who sees a group's members changed. `fields` names what changed, each with its new value.",
@@ -949,10 +1004,22 @@ export const organization: ServerModule = {
     const chatSpaces = () => services.find(DEPARTMENT_CHAT_SPACES);
     const log = (error: unknown) => context.app.log.error(error);
     const departments = createDepartments({ repository, configuration, events, audit: services.find(AUDIT_LOG), memberNews: news, chatSpaces, log });
+    const seatManagement = createSeatManagement({ repository, configuration, events });
+    const directoryAdmin = createDirectoryAdmin({ repository, configuration, events, memberNews: news });
     let trusted: ReturnType<typeof createTrustedDomains> | undefined;
-    const memberships = membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES), mayOpen, stillReads, () => trusted?.port);
+    const memberships = membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES), mayOpen, stillReads, () => trusted?.port, () => seatManagement);
     trusted = createTrustedDomains({ repository, configuration, memberships, events });
     const groupsBusiness = createGroupsBusiness({ repository, configuration, events, mail });
+    const region = services.find(REGION_POLICY);
+    region?.declareProviders("organization", async () => [{
+      id: "organization.groups",
+      name: "Groups and directory store",
+      kind: "database",
+      region: region.homeRegion?.() ?? "local-primary",
+      stores: true,
+      processes: false,
+      private: true,
+    }]);
     services.provide(MEMBERSHIPS, {
       ...memberships,
       memberIds: async (workspace) => (await repository.members(workspace)).map((entry) => entry.userId),
@@ -1075,6 +1142,7 @@ export const organization: ServerModule = {
         const allDepts = await repository.departments(caller.workspace, { includeArchived: true });
         return visibleDepartmentIdsFor(repository, configuration, caller, allDepts);
       },
+      directorySettings: (workspace) => directoryAdmin.effectiveSettings(workspace),
       log,
     };
     const directory = directoryCapabilities(repository, directorySources);
@@ -1094,7 +1162,7 @@ export const organization: ServerModule = {
     });
     // Identity can depend on memberships, so ask only after every module has started.
     const hasAccounts = () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ?? false;
-    services.provide(SCIM_DIRECTORY, createScimDirectory({ repository, configuration, events, memberNews: news, chatSpaces, log }));
+    services.provide(SCIM_DIRECTORY, createScimDirectory({ repository, configuration, events, memberNews: news, seats: seatManagement, chatSpaces, log }));
     services.find(POSTURE_SIGNALS)?.registerOrganization(async (workspace) => {
       const [org, members, domains, trustedDomainsList] = await Promise.all([
         repository.organization(workspace),
@@ -1118,8 +1186,9 @@ export const organization: ServerModule = {
     const csvImport = memberCsvImportCapabilities({
       repository, configuration, events, memberNews: news,
       provisioning: () => services.find(ACCOUNT_PROVISIONING),
+      seats: seatManagement,
       chatSpaces, log,
     });
-    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, chatSpaces, log }), ...groupsBusiness.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...csvImport, ...directory] };
+    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, seats: seatManagement, chatSpaces, log }), ...groupsBusiness.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...seatManagement.capabilities, ...directoryAdmin.capabilities, ...csvImport, ...directory] };
   },
 };

@@ -1,10 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
+import { useSession } from "@open-workspace/client-core/account";
+import { appById, turnedOff } from "@open-workspace/client-core/apps";
+import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { Modal } from "@open-workspace/client-core/shell";
-import { AlignLeft, Bell, Building, CalendarDays, Clock3, Globe, Lock, Repeat, Users, X } from "@open-workspace/client-core/ui/icons";
+import { AlignLeft, Bell, Building, CalendarDays, Clock3, Globe, Lock, Repeat, Users, Video, X } from "@open-workspace/client-core/ui/icons";
 import type { DstPolicy, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
-import { addDays, createTimeService, dateOf, timeOf } from "@open-workspace/intl/time";
+import { MEETING_CODE } from "@open-workspace/core/meeting-code";
+import { addDays, createTimeService, dateOf, epochMilliseconds, icalendarDstPolicy, timeOf } from "@open-workspace/intl/time";
 import { CalendarRefusal, calendarApi, members, type CalendarView, type EventView, type Member, type Occurrence, type Scope, type TimeInput, type Visibility } from "./api";
 import type { SchedulingAnswer } from "@open-workspace/calendar-contracts/scheduling";
 import { SchedulingSuggestion } from "./SchedulingSuggestion";
@@ -72,9 +77,19 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
 }) {
   const t = useT();
   const locale = useLocale();
+  const session = useSession();
   const heading = useId();
   const titleField = useRef<HTMLInputElement>(null);
   const writable = calendars.filter((calendar) => calendar.access === "write" || calendar.access === "manage");
+  const meetApp = appById("meet");
+  const meetAvailable = Boolean(meetApp && meetApp.state !== "planned" && !turnedOff(meetApp, session?.servicesOff));
+  const isGuest = session?.principal?.workspace?.role === "guest";
+  const canAddMeet = meetAvailable && !isGuest;
+  const initialMeeting = event?.attachments.find((item) => item.type === appointmentMeetingType);
+  const otherAttachments = useMemo(
+    () => (event?.attachments ?? []).filter((item) => item.type !== appointmentMeetingType),
+    [event?.attachments],
+  );
   // A timed event is edited on its own zone's wall clock, the one it is kept in.
   // An occurrence of a series is shown at its own time; what the series is changed to is worked out when it is saved.
   const time = occurrence?.time ?? event?.time;
@@ -104,7 +119,18 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [choice, setChoice] = useState<string>();
   const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [meetingState, setMeetingState] = useState<"none" | "pending" | "attached">(initialMeeting ? "attached" : "none");
+  const [meetingCode, setMeetingCode] = useState<string | null>();
+  const createdMeeting = useRef<string | undefined>(undefined);
   useEffect(() => { void members().then(setDirectory); }, []);
+  useEffect(() => {
+    if (meetingState !== "attached" || !initialMeeting?.id || !meetAvailable) { setMeetingCode(undefined); return; }
+    let active = true;
+    void callCapability<{ meeting: { code: string } }>("meet.meeting.get", { meeting: initialMeeting.id }).then(({ meeting }) => {
+      if (active) setMeetingCode(MEETING_CODE.test(meeting.code) ? meeting.code : null);
+    }, () => { if (active) setMeetingCode(null); });
+    return () => { active = false; };
+  }, [meetingState, initialMeeting?.id, meetAvailable]);
   const zones = useMemo(() => { try { return Intl.supportedValuesOf("timeZone"); } catch { return [zone]; } }, [zone]);
   const repeats = startDate ? repeatChoices(startDate as PlainDate, !allDay) : [];
   const repeating = editableRepeat(rule);
@@ -123,8 +149,9 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   }
   const snapshot = () => JSON.stringify([allDay, startDate, endDate, startTime, endTime, timeZone]);
   const initial = useRef(snapshot());
-  const content = JSON.stringify([title, rule, description, location, calendar, guests, visibility, busy]);
+  const content = JSON.stringify([title, rule, description, location, calendar, guests, visibility, busy, meetingState]);
   const initialContent = useRef(content);
+  const meetingChanged = initialMeeting ? meetingState !== "attached" : meetingState !== "none";
   const onlyReminder = event && reminder !== (event.reminderMinutes ?? null) && initialContent.current === content && initial.current === snapshot() && !choice;
   const timeInput = (): TimeInput => {
     if (allDay) return { kind: "allDay", start: startDate, end: addDays(endDate < startDate ? startDate : endDate, 1) };
@@ -151,13 +178,53 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
     const days = Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000);
     return { ...changed, start: `${day}T${startTime}`, end: `${addDays(day, days)}T${endTime}` };
   };
+  async function resolveAttachments(ti: TimeInput, scope?: Scope): Promise<{ type: string; id: string }[] | undefined> {
+    if (scope === "this") return undefined;
+    if (meetingState === "pending") {
+      // Avoid creating an orphan Meet meeting when the chosen zoned start still awaits a DST choice.
+      if (ti.kind === "zoned" && !ti.dst && ti.timeZone && wallClock.resolve(ti.start, ti.timeZone).kind !== "exact") return undefined;
+      let meetingId = createdMeeting.current;
+      if (!meetingId) {
+        const invitees = guests.map((entry) => entry.id).filter((id) => id !== me);
+        let startMs: number | undefined;
+        let endMs: number | undefined;
+        if (ti.kind === "instant") {
+          startMs = Date.parse(ti.start);
+          endMs = Date.parse(ti.end);
+        } else if (ti.kind === "zoned" && ti.timeZone) {
+          const policy = ti.dst ?? icalendarDstPolicy;
+          const resolvedStart = wallClock.toInstant(ti.start, ti.timeZone, policy).instant;
+          const resolvedEnd = wallClock.toInstant(ti.end, ti.timeZone, policy).instant;
+          if (resolvedStart && resolvedEnd) {
+            startMs = epochMilliseconds(resolvedStart);
+            endMs = epochMilliseconds(resolvedEnd);
+          }
+        }
+        const trimmedTitle = title.trim().slice(0, 200);
+        const created = await callCapability<{ meeting: { id: string; code: string } }>("meet.meeting.create", {
+          ...(trimmedTitle ? { title: trimmedTitle } : {}),
+          timeZone: allDay ? zone : timeZone,
+          ...(startMs !== undefined && endMs !== undefined && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs ? { start: startMs, end: endMs } : {}),
+          ...(rule && rule.length <= 500 ? { recurrence: rule } : {}),
+          ...(invitees.length ? { invitees } : {}),
+        });
+        meetingId = created.meeting.id;
+        createdMeeting.current = meetingId;
+      }
+      return [...otherAttachments, { type: appointmentMeetingType, id: meetingId }];
+    }
+    if (meetingState === "none" && initialMeeting) return otherAttachments;
+    return undefined;
+  }
   async function save(scope?: Scope) {
     setSaving(true);
     setProblem(undefined);
     try {
       const touched = snapshot() !== initial.current || Boolean(choice);
       if (!event) {
-        await calendarApi.create({ ...details(), ...(reminder !== null && { reminderMinutes: reminder }), time: timeInput(), ...(calendar ? { calendar } : {}), ...(rule ? { recurrence: rule } : {}) });
+        const ti = timeInput();
+        const attachments = await resolveAttachments(ti);
+        await calendarApi.create({ ...details(), ...(attachments ? { attachments } : {}), ...(reminder !== null && { reminderMinutes: reminder }), time: ti, ...(calendar ? { calendar } : {}), ...(rule ? { recurrence: rule } : {}) });
       } else if (onlyReminder) {
         await calendarApi.reminder(event.id, reminder);
       } else {
@@ -167,9 +234,13 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
         // This event: its time where it was changed, and its guests, who are invited to it alone (G7).
         if (scope === "this") await calendarApi.update({ ...base, scope, recurrenceId: occurrence!.recurrenceId, attendees: guests.map((entry) => entry.id), ...(touched ? { time: timeInput() } : {}) });
         else if (scope === "following") {
-          await calendarApi.update({ ...base, scope, recurrenceId: occurrence!.recurrenceId, ...details(), ...moved, ...rerule, ...(touched ? { time: timeInput() } : {}) });
+          const ti = timeInput();
+          const attachments = await resolveAttachments(ti, scope);
+          await calendarApi.update({ ...base, scope, recurrenceId: occurrence!.recurrenceId, ...details(), ...(attachments ? { attachments } : {}), ...moved, ...rerule, ...(touched ? { time: ti } : {}) });
         } else {
-          await calendarApi.update({ ...base, ...(event.recurrence ? { scope: "all" as const } : {}), ...details(), ...moved, ...rerule, ...(touched ? { time: seriesTime() } : {}) });
+          const ti = seriesTime();
+          const attachments = await resolveAttachments(ti, scope);
+          await calendarApi.update({ ...base, ...(event.recurrence ? { scope: "all" as const } : {}), ...details(), ...(attachments ? { attachments } : {}), ...moved, ...rerule, ...(touched ? { time: ti } : {}) });
         }
       }
       onSaved(t("calendar.saved"));
@@ -257,6 +328,22 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
             input={{ guest: guests[0].id, date: startDate, timeZone, preferredStart: startTime, durationMinutes: duration }} apply={applyTime}/>}
         </div>
       </div>
+      {(meetingState !== "none" || canAddMeet) && <div className="cal-row"><Video size={20} aria-hidden/>
+        <div className="cal-fields cal-meet-row">
+          {meetingState === "none" && <button type="button" className="cal-meet-add" onClick={() => setMeetingState("pending")}>{t("calendar.meet.add")}</button>}
+          {meetingState === "pending" && <div className="cal-meet-attached">
+            <span>{t("calendar.meet.pending")}</span>
+            <button type="button" className="cal-round small" aria-label={t("calendar.meet.remove")} title={t("calendar.meet.remove")} onClick={() => setMeetingState("none")}><X size={16}/></button>
+          </div>}
+          {meetingState === "attached" && <div className="cal-meet-attached">
+            <div className="cal-meet-info">
+              <span>{t("calendar.meet.conferencing")}</span>
+              {meetingCode && <span className="cal-muted">{meetingCode}</span>}
+            </div>
+            <button type="button" className="cal-round small" aria-label={t("calendar.meet.remove")} title={t("calendar.meet.remove")} onClick={() => setMeetingState("none")}><X size={16}/></button>
+          </div>}
+        </div>
+      </div>}
       <div className="cal-row"><Building size={20} aria-hidden/>
         <input aria-label={t("calendar.addLocation")} placeholder={t("calendar.addLocation")} value={location} onChange={(change) => setLocation(change.target.value)}/>
       </div>
@@ -285,6 +372,6 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
         <button type="submit" className="cal-filled" disabled={saving || !calendar}>{t("calendar.save")}</button>
       </div>
     </form>
-    {asking && <ScopeDialog title={t("calendar.editRecurring")} choices={rule !== event?.recurrence ? ["following", "all"] : undefined} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void save(scope); }}/>}
+    {asking && <ScopeDialog title={t("calendar.editRecurring")} choices={rule !== event?.recurrence || meetingChanged ? ["following", "all"] : undefined} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void save(scope); }}/>}
   </Modal>;
 }

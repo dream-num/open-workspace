@@ -354,3 +354,13 @@
   .cal-schedule-period .cal-round { justify-self: end; grid-column: 2; }
 }
 .cal-accepted-chip { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); border-color: var(--ow-color-secondary-container); }
+
+/* Open Meet video conferencing inside the event dialog and event details. */
+.cal-meet-row { align-items: center; }
+.cal-meet-add { height: var(--ow-control-height-36, 36px); padding: 0 16px; border: 0; border-radius: var(--ow-radius-18, 18px); background: var(--ow-color-primary, #0b57d0); color: var(--ow-color-on-primary, #fff); font: 500 14px/20px var(--ow-font-family-display); cursor: pointer; }
+.cal-meet-add:hover { filter: brightness(0.95); }
+.cal-meet-attached { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; padding: 4px 4px 4px 12px; border-radius: var(--ow-radius-8, 8px); background: var(--ow-color-surface-container, #e9eef6); color: var(--ow-color-on-surface, #1f1f1f); }
+.cal-meet-info { display: flex; flex-direction: column; min-width: 0; }
+.cal-meet-detail { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.cal-meet-join { display: inline-flex; align-items: center; height: var(--ow-control-height-36, 36px); padding: 0 16px; border-radius: var(--ow-radius-18, 18px); background: var(--ow-color-primary, #0b57d0); color: var(--ow-color-on-primary, #fff); font: 500 14px/20px var(--ow-font-family-display); text-decoration: none; }
+.cal-meet-join:hover { filter: brightness(0.95); }

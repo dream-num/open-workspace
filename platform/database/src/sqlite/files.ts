@@ -1,4 +1,8 @@
 import type { FilesRepository, FirstDayPair } from "@open-workspace/drive-server/repository";
+import {
+  fileLabelColumns, fileLabelFromRow, fileLabelValues, labelDefinitionColumns, labelDefinitionFromRow, labelDefinitionValues,
+  type FileLabelRow, type LabelDefinitionRow,
+} from "../schema/document-management.ts";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
   catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, storedContent, storedDraft, storedUpload,
@@ -183,6 +187,54 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     },
     expiredUploads(now, limit) {
       return (database.prepare("SELECT * FROM file_uploads WHERE expires_at < ? ORDER BY expires_at, id LIMIT ?").all(now, limit) as UploadRow[]).map(storedUpload);
+    },
+    labelDefinitions(workspace, includeArchived = false) {
+      const sql = includeArchived
+        ? "SELECT * FROM drive_label_definitions WHERE workspace_id = ? ORDER BY name, id"
+        : "SELECT * FROM drive_label_definitions WHERE workspace_id = ? AND state = 'active' ORDER BY name, id";
+      return (database.prepare(sql).all(workspace) as LabelDefinitionRow[]).map(labelDefinitionFromRow);
+    },
+    labelDefinition(workspace, id) {
+      const row = database.prepare("SELECT * FROM drive_label_definitions WHERE workspace_id = ? AND id = ?").get(workspace, id) as LabelDefinitionRow | undefined;
+      return row && labelDefinitionFromRow(row);
+    },
+    createLabelDefinition(workspace, definition) {
+      database.prepare(`INSERT INTO drive_label_definitions (${labelDefinitionColumns.join(", ")}) VALUES (${labelDefinitionColumns.map(() => "?").join(", ")})`)
+        .run(...labelDefinitionValues(workspace, definition));
+    },
+    updateLabelDefinition(workspace, definition, expectedVersion) {
+      return database.prepare(`
+        UPDATE drive_label_definitions
+        SET name = ?, description = ?, color = ?, fields_json = ?, state = ?, version = ?, updated_at = ?, updated_by = ?
+        WHERE workspace_id = ? AND id = ? AND version = ?
+      `).run(
+        definition.name, definition.description, definition.color ?? null, JSON.stringify(definition.fields),
+        definition.state, definition.version, definition.updatedAt, definition.updatedBy,
+        workspace, definition.id, expectedVersion,
+      ).changes > 0;
+    },
+    fileLabels(workspace, fileId) {
+      return (database.prepare("SELECT * FROM drive_file_labels WHERE workspace_id = ? AND file_id = ? ORDER BY label_id")
+        .all(workspace, fileId) as FileLabelRow[]).map(fileLabelFromRow);
+    },
+    allFileLabels(workspace) {
+      return (database.prepare("SELECT * FROM drive_file_labels WHERE workspace_id = ? ORDER BY file_id, label_id")
+        .all(workspace) as FileLabelRow[]).map(fileLabelFromRow);
+    },
+    putFileLabel(workspace, record) {
+      const kept = database.prepare(`
+        INSERT INTO drive_file_labels (${fileLabelColumns.join(", ")})
+        SELECT ${fileLabelColumns.map(() => "?").join(", ")}
+        WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = ? AND id = ?)
+          AND EXISTS (SELECT 1 FROM drive_label_definitions WHERE workspace_id = ? AND id = ?)
+        ON CONFLICT (workspace_id, file_id, label_id) DO UPDATE
+        SET values_json = excluded.values_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+      `).run(...fileLabelValues(workspace, record), workspace, record.fileId, workspace, record.labelId);
+      if (!kept.changes) throw new Error("There is no such file or label in the organization.");
+    },
+    removeFileLabel(workspace, fileId, labelId) {
+      return database.prepare("DELETE FROM drive_file_labels WHERE workspace_id = ? AND file_id = ? AND label_id = ?")
+        .run(workspace, fileId, labelId).changes > 0;
     },
   }, { readJoins: ["catalog", "teamDrives", "minutesDocument"] });
   return { ...files, checklistTransaction: files.atomically, minutesDocumentTransaction: files.atomically };

@@ -1,3 +1,4 @@
+import type { OrgTemplateKind, OrgTemplateSummary } from "@open-workspace/core/document-management";
 import type { CsvImportRecord, ExportContext, SettingsOrigin } from "@open-workspace/core/office-locale";
 import { token } from "@open-workspace/server-core/module";
 import type { ReviewRepository } from "../review/records.ts";
@@ -53,6 +54,12 @@ export interface SpokenDocumentRecord {
   createdBy: string;
 }
 
+/** Record of an organization template stored in the template gallery (BP30; DOCM-004). */
+export interface OrgTemplateRecord extends OrgTemplateSummary {
+  workspace: string;
+  snapshot: unknown;
+}
+
 export interface OfficeRepository extends ReviewRepository {
   locale(workspace: string, file: string): Promise<DocumentLocaleRecord | undefined>;
   /** Keeps `record` when the document has no settings yet. Answers the settings that are kept, the first ones to arrive. */
@@ -71,6 +78,12 @@ export interface OfficeRepository extends ReviewRepository {
   latestSpokenDocument(workspace: string, source: string): Promise<SpokenDocumentRecord | undefined>;
   /** Spoken audio record by its id, or undefined. */
   spokenDocument(workspace: string, id: string): Promise<SpokenDocumentRecord | undefined>;
+  /** Organization template gallery records (BP30; DOCM-004). */
+  orgTemplates(workspace: string, filter?: { kind?: OrgTemplateKind; includeArchived?: boolean }): Promise<OrgTemplateRecord[]>;
+  orgTemplate(workspace: string, id: string): Promise<OrgTemplateRecord | undefined>;
+  createOrgTemplate(record: OrgTemplateRecord): Promise<void>;
+  updateOrgTemplate(record: OrgTemplateRecord, expectedVersion: number): Promise<boolean>;
+  deleteOrgTemplate(workspace: string, id: string): Promise<boolean>;
   atomically<T>(change: (store: OfficeRepository) => Promise<T>): Promise<T>;
 }
 

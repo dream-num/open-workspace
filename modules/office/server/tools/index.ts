@@ -2,8 +2,10 @@ import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permiss
 import { minutesDocumentTool } from "./minutes-document.ts";
 import { randomUUID } from "node:crypto";
 import { summarySource, writeSummary } from "./doc-summary.ts";
-import { ImageSourceType, type IDocumentData } from "@univerjs/core";
+import { ImageSourceType, type IDocumentData, type IWorkbookData } from "@univerjs/core";
+import type { ISlideData } from "@univerjs-pro/slides";
 import { translateSettings } from "@open-workspace/core/configuration";
+import { officeBrandingEvents, officeTemplateEvents } from "@open-workspace/core/document-management";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { selectCapabilityActs } from "@open-workspace/core/capability";
@@ -25,6 +27,11 @@ import type { ServerModule } from "@open-workspace/server-core/module";
 import { checkedDocBlocks, docBlockSchema, MAX_BLOCKS, type DocBlock } from "../generate/doc-draft.ts";
 import { allowedImageTypes, decodeImageInput, MAX_IMAGE_ALT, safeImageFilename, sanitizeAlt, type AllowedImageType } from "../generate/illustration.ts";
 import { generationFeatures, generationSettings, generationTools, generationUses } from "../generate/tools.ts";
+import {
+  applyBrandingToDocSnapshot, applyBrandingToSlideSnapshot, applyBrandingToWorkbookSnapshot,
+  brandedBlankSnapshot, brandingCapabilities, brandingSettings, readBrandingDefaults,
+} from "../branding.ts";
+import { orgTemplateCapabilities } from "../templates.ts";
 import settingsZhCN from "../settings.zh-CN.ts";
 import featuresZhCN from "../features.zh-CN.ts";
 import { DOCUMENT_EXPORT } from "../conversions.ts";
@@ -111,7 +118,7 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS], configuration: translateSettings(generationSettings, { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS], configuration: translateSettings([...generationSettings, ...brandingSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)] },
   start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
@@ -179,10 +186,24 @@ export const office: ServerModule = {
         if (slides !== undefined && kind !== "slide") throw new WorkspaceError("invalid_input", "Only a presentation starts with slides.");
         const file = { id: randomUUID(), kind, name: title, parentId: folder ?? null };
         const owner = callerOf(context);
-        // A file made without content is an entry alone: its editor makes the empty document when it is first opened.
-        if (rows === undefined && present(text) === undefined && slides === undefined) return documents.create(owner, file, undefined, (entry) => savedResult(entry.id, entry));
+        const branding = (await readBrandingDefaults(configuration, context.workspace)).effective;
+        // A file made without content is an entry alone unless organization branding defaults are enabled.
+        if (rows === undefined && present(text) === undefined && slides === undefined) {
+          const branded = brandedBlankSnapshot(kind, file.id, file.name, branding);
+          if (!branded) return documents.create(owner, file, undefined, (entry) => savedResult(entry.id, entry));
+          return documents.create(owner, file, { snapshot: branded, preview: branding.headerText ?? "" }, (entry) => savedResult(entry.id, entry));
+        }
         const content = await initialContent(license, file, { rows, text, slides });
-        return documents.create(owner, file, content, (entry) => savedResult(entry.id, entry));
+        const snapshot = branding.enabled
+          ? (kind === "doc" || kind === "smartdoc"
+            ? applyBrandingToDocSnapshot(content.snapshot as IDocumentData, branding, kind === "smartdoc")
+            : kind === "sheet"
+              ? applyBrandingToWorkbookSnapshot(content.snapshot as IWorkbookData, branding)
+              : kind === "slide"
+                ? applyBrandingToSlideSnapshot(content.snapshot as ISlideData, branding)
+                : content.snapshot)
+          : content.snapshot;
+        return documents.create(owner, file, { snapshot, preview: content.preview }, (entry) => savedResult(entry.id, entry));
       }),
       capability<{ id: string; sheet?: string; range?: string; sheetId?: string; includeSheets?: boolean }>({
         ...query, id: "office.sheet.read",
@@ -466,6 +487,8 @@ export const office: ServerModule = {
     const samples = firstDay && registry && tasks ? firstDayTools({ files: firstDay, registry, tasks, license, setup: () => services.find(SETUP), reopen }) : [];
     const minutes = services.find(MINUTES_DOCUMENTS);
     const meetingDocuments = minutes && registry && tasks ? [minutesDocumentTool(minutes, () => services.find(MEETING_MINUTES_SOURCE), registry, tasks, license)] : [];
-    return { capabilities: [...queued, ...generated, ...own, ...review, ...samples, ...meetingDocuments] };
+    const branding = brandingCapabilities({ configuration, events });
+    const templates = repository ? orgTemplateCapabilities({ repository, documents, collaboration, license, events }) : [];
+    return { capabilities: [...queued, ...generated, ...own, ...review, ...samples, ...meetingDocuments, ...branding, ...templates] };
   },
 };

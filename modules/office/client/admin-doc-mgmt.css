@@ -1,0 +1,9 @@
+.odm-section { margin-top: 24px; }
+.odm-card { display: grid; gap: 12px; max-width: 720px; padding: 16px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); margin-bottom: 16px; }
+.odm-row { display: grid; gap: 6px; }
+.odm-row label { font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.odm-inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.odm-swatch { display: inline-block; width: 22px; height: var(--ow-control-height-22); border-radius: var(--ow-radius-4); border: 1px solid var(--ow-color-divider); }
+.odm-preview { padding: 12px 14px; border-radius: var(--ow-radius-8); border: 1px solid var(--ow-color-divider); background: var(--ow-color-surface-tonal); display: grid; gap: 4px; font-size: var(--ow-font-size-13); }
+.odm-muted { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
+.odm-textarea { min-height: 76px; font-family: inherit; resize: vertical; }

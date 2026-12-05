@@ -17,6 +17,7 @@ import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-cor
 import { WorkspaceSearch } from "@open-workspace/client-core/knowledge";
 import { Miniature } from "@open-workspace/client-core/Miniature";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import type { CreationPolicy, LabelDefinition } from "@open-workspace/core/document-management";
 import { CONTEXT_MAX_RESOURCES, FILE_RESOURCE } from "@open-workspace/core/surface";
 import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
 import { useSession } from "@open-workspace/client-core/account";
@@ -36,6 +37,8 @@ import { createFile, createFromUpload, deleteFile, duplicateFile, filesChanged, 
 import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import { RESUMABLE_ABOVE } from "@open-workspace/drive-contracts/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
+import { FileLabelsEditor } from "./FileLabelsEditor";
+import { OrgTemplatesModal } from "./OrgTemplatesModal";
 import { drivePages } from "./pages";
 import { uploadInParts } from "./resumable.ts";
 import "./drive.css";
@@ -166,6 +169,10 @@ export function Drive({ route, files }: AppPageProps) {
   const [driveName, setDriveName] = useState("");
   const [type, setType] = useState<TypeFilter>();
   const [modified, setModified] = useState<DateFilter>();
+  const [labelFilter, setLabelFilter] = useState<string>();
+  const [labelDefs, setLabelDefs] = useState<LabelDefinition[]>([]);
+  const [creationPolicy, setCreationPolicy] = useState<CreationPolicy>();
+  const [orgTemplatesOpen, setOrgTemplatesOpen] = useState(false);
   const [sort, setSort] = useState<{ key: SortKey; reverse: boolean }>({ key: "name", reverse: false });
   const [selection, setSelection] = useState<string[]>([]);
   const root = useRef<HTMLDivElement>(null);
@@ -230,7 +237,19 @@ export function Drive({ route, files }: AppPageProps) {
   }, [page]);
 
   useEffect(() => {
-    setQuery(""); setDriveName(""); setType(undefined); setModified(undefined); setSelection([]); setMenu(undefined); setNavOpen(false);
+    if (!sharingHere()) return;
+    let active = true;
+    callCapability<CreationPolicy>("drive.policy.creation.get")
+      .then((policy) => { if (active) setCreationPolicy(policy); })
+      .catch(() => undefined);
+    callCapability<LabelDefinition[]>("drive.label.definition.list", {})
+      .then((defs) => { if (active) setLabelDefs(defs); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [scope]);
+
+  useEffect(() => {
+    setQuery(""); setDriveName(""); setType(undefined); setModified(undefined); setLabelFilter(undefined); setSelection([]); setMenu(undefined); setNavOpen(false);
     setSort({ key: "name", reverse: false });
     setManagedDrive(undefined);
   }, [route]);
@@ -255,6 +274,7 @@ export function Drive({ route, files }: AppPageProps) {
   const listed = (trash ? files.filter((file) => file.trashedAt && !ancestry(files, file).some((parent) => parent.trashedAt)) : live)
     .filter((file) => {
       if (type && !matchesType(file, type)) return false;
+      if (labelFilter && !file.labels?.some((entry) => entry.labelId === labelFilter)) return false;
       if (range && !(file.modifiedAt >= range[0] && file.modifiedAt < range[1])) return false;
       if (searching) return matchesQuery(file.name);
       if (trash) return true;
@@ -346,6 +366,10 @@ export function Drive({ route, files }: AppPageProps) {
     }
   }
   function receive(list: FileList | null, folder = false) {
+    const uploadDisabled = creationPolicy
+      ? (!creationPolicy.allowFileCreation ? creationPolicy.reason : creationPolicy.disabledKinds.upload)
+      : undefined;
+    if (uploadDisabled) { setError(uploadDisabled); return; }
     const uploads = Array.from(list ?? []).filter((file) => !file.name.startsWith("."));
     if (!uploads.length) return;
     const paths = folder ? new Map(uploads.map((file) => [file, file.webkitRelativePath.split("/").slice(0, -1)])) : undefined;
@@ -494,22 +518,38 @@ export function Drive({ route, files }: AppPageProps) {
       ] },
       ...(one ? [{ id: "details", label: t(isContainer(file.kind) ? "drive.folderInformation" : "drive.fileInformation"), icon: <Info size={20}/>,
         run: () => setDetails(file) },
+      ...(sharingHere() && labelDefs.length > 0 ? [{ id: "labels", label: t("drive.labels.menu"), icon: <Info size={20}/>,
+        run: () => setDetails(file) }] : []),
       { id: "offline", label: t("drive.makeAvailableOffline"), icon: <CircleCheck size={20}/>, disabled: true,
         title: t(filesPlace().note) }] : []),
       "separator",
       { id: "trash", label: t("drive.moveToTrash"), icon: <Trash2 size={20}/>, shortcut: "Delete", ...denied(all(targets, "canTrash")), run: () => moveToTrash(targets) },
     ];
   }
+  const creationRefusal = (kind: string) => {
+    if (!creationPolicy) return undefined;
+    if (kind === "project") return creationPolicy.allowSharedDriveCreation ? undefined : creationPolicy.disabledKinds.project;
+    if (!creationPolicy.allowFileCreation) return creationPolicy.reason ?? t("drive.creationDisabled");
+    return creationPolicy.disabledKinds[kind];
+  };
   const newEntries = (): Entry[] => {
+    const folderReason = creationRefusal("folder");
+    const uploadReason = creationRefusal("upload");
+    const projectReason = creationRefusal("project");
+    const orgTemplateReason = creationPolicy && !creationPolicy.allowFileCreation ? (creationPolicy.reason ?? t("drive.creationDisabled")) : undefined;
     const offered: (NavigationEntry & { item: Item })[] = [
-      { id: "action:folder", type: "action", item: { id: "folder", label: t("drive.newFolder"), icon: <FolderPlus size={20}/>, run: () => setAction({ type: "folder" }) } },
-      { id: "action:upload", type: "action", item: { id: "upload", label: t("drive.fileUpload"), icon: <FileUp size={20}/>, run: () => fileInput.current?.click() } },
-      { id: "action:upload-folder", type: "action", item: { id: "upload-folder", label: t("drive.folderUpload"), icon: <FolderUp size={20}/>, run: () => folderInput.current?.click() } },
-      ...(mayCreateDrive ? [{ id: "action:project", type: "action" as const, item: { id: "project", label: t("drive.newProject"), icon: <FolderKanban size={20}/>, run: () => setAction({ type: "project" }) } }] : []),
-      ...fileKinds().filter((kind) => kind.creatable !== false).map(({ id }) => ({
-        id: `kind:${id}`, type: "kind" as const,
-        item: { id, label: t(productName(id)), icon: <ProductIcon kind={id} size={20}/>, run: () => create(id) },
-      })),
+      { id: "action:folder", type: "action", item: { id: "folder", label: t("drive.newFolder"), icon: <FolderPlus size={20}/>, ...(folderReason ? { disabled: true, title: folderReason } : {}), run: () => setAction({ type: "folder" }) } },
+      { id: "action:upload", type: "action", item: { id: "upload", label: t("drive.fileUpload"), icon: <FileUp size={20}/>, ...(uploadReason ? { disabled: true, title: uploadReason } : {}), run: () => fileInput.current?.click() } },
+      { id: "action:upload-folder", type: "action", item: { id: "upload-folder", label: t("drive.folderUpload"), icon: <FolderUp size={20}/>, ...(uploadReason || folderReason ? { disabled: true, title: uploadReason || folderReason } : {}), run: () => folderInput.current?.click() } },
+      ...(sharingHere() ? [{ id: "action:org-templates", type: "action" as const, item: { id: "org-templates", label: t("drive.orgTemplates.fromTemplate"), icon: <LayoutGrid size={20}/>, ...(orgTemplateReason ? { disabled: true, title: orgTemplateReason } : {}), run: () => setOrgTemplatesOpen(true) } }] : []),
+      ...(mayCreateDrive ? [{ id: "action:project", type: "action" as const, item: { id: "project", label: t("drive.newProject"), icon: <FolderKanban size={20}/>, ...(projectReason ? { disabled: true, title: projectReason } : {}), run: () => setAction({ type: "project" }) } }] : []),
+      ...fileKinds().filter((kind) => kind.creatable !== false).map(({ id }) => {
+        const reason = creationRefusal(id);
+        return {
+          id: `kind:${id}`, type: "kind" as const,
+          item: { id, label: t(productName(id)), icon: <ProductIcon kind={id} size={20}/>, ...(reason ? { disabled: true, title: reason } : {}), run: () => create(id) },
+        };
+      }),
     ];
     return arrangeNavigation("create", offered).map((entry): Entry => entry === NAVIGATION_SEPARATOR ? "separator" : entry.item);
   };
@@ -601,6 +641,9 @@ export function Drive({ route, files }: AppPageProps) {
   /** A protected file's mark (EN2): its content opens only in an approved browser, and no cover of it is drawn here. */
   const shield = (file: WorkspaceFile) => file.protected ? <Lock size={14} className="dr-protected" role="img" aria-label={t("drive.protected")}/> : null;
   const sample = (file: WorkspaceFile) => file.firstDaySample && <small>{t("drive.firstDaySample")}</small>;
+  const labelBadges = (file: WorkspaceFile) => file.labels?.length
+    ? file.labels.map((entry) => <span key={entry.labelId} className={`dr-label-chip dr-label-${entry.color ?? "gray"}`}><UserText>{entry.labelName}</UserText></span>)
+    : null;
   const reason = (file: WorkspaceFile) => `${t((file.openedAt ?? 0) >= file.modifiedAt ? "drive.youOpened" : "drive.youModified")} • ${formatWhen(activity(file), locale)}`;
   const location = (file: WorkspaceFile) => ancestry(files, file).at(-1)?.name ?? t(file.shared ? "drive.page.shared" : "drive.myFiles");
   const owner = (file: WorkspaceFile) => isMine(file) ? t("drive.me") : file.owner?.name ?? t("drive.someoneElse");
@@ -610,7 +653,7 @@ export function Drive({ route, files }: AppPageProps) {
     {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}
   </div>;
   const card = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className={`dr-item dr-card ${home ? "with-reason" : ""}`} {...itemProps(file)}>
-    <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{sample(file)}{shield(file)}
+    <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{sample(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}</div>
     <div className={`dr-card-thumb ${kindById(file.kind)?.margins ? "padded" : ""}`}>
       {isDocument(file.kind) && file.protected ? <Miniature kind={file.kind} templateId={file.templateId}/>
@@ -624,7 +667,7 @@ export function Drive({ route, files }: AppPageProps) {
     : page === "storage" && !searching ? ["drive.column.name", "drive.column.storageUsed"]
       : trash ? ["drive.column.name", "drive.column.owner", "drive.column.trashed", "drive.column.size"] : ["drive.column.name", "drive.column.owner", page === "recent" ? "drive.column.opened" : "drive.column.modified", "drive.column.size"];
   const row = (file: WorkspaceFile) => <tr key={file.id} role="row" className="dr-item dr-row" {...itemProps(file)}>
-    <td><span className="dr-row-name">{driveList ? <span className="dr-drive-picture"><FolderKanban size={16}/></span> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>{sample(file)}{shield(file)}
+    <td><span className="dr-row-name">{driveList ? <span className="dr-drive-picture"><FolderKanban size={16}/></span> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>{sample(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}</span></td>
     {driveList ? <td>{memberLabel(file) ?? "—"}</td> : home ? <><td>{reason(file)}</td><td>{owner(file)}</td><td>{location(file)}</td></>
       : page === "storage" && !searching ? <td>{formatSize(file.size ?? 0)}</td>
@@ -680,16 +723,18 @@ export function Drive({ route, files }: AppPageProps) {
         : <ProductIcon kind={entry} size={20}/>,
     run: () => setType(entry) }));
   const dateEntries = dateFilters.map((entry): Item => ({ id: entry, label: dateName(entry, t), checked: modified === entry, run: () => setModified(entry) }));
+  const labelEntries = labelDefs.map((entry): Item => ({ id: entry.id, label: entry.name, checked: labelFilter === entry.id, run: () => setLabelFilter(entry.id) }));
+  const activeLabelName = labelFilter ? labelDefs.find((entry) => entry.id === labelFilter)?.name : undefined;
 
   const pageName = drivePages[page as keyof typeof drivePages];
   const title = searching ? t("drive.searchResults") : home ? t("drive.welcomeToDrive") : here ? here.name : t(pageName ?? "drive.myFiles");
   const missing = inside && !here;
   const usage = estimate && t("drive.storageUsed", { used: formatSize(estimate.usage), quota: formatSize(estimate.quota) });
-  const emptyText = !searching && page === "projects" && driveName.trim() ? t("drive.teamDrives.noMatching") : searching || type || modified ? t("drive.noMatchingFiles") : trash ? t("drive.trashIsEmpty") : page === "projects" ? t("drive.noProjectsYet")
+  const emptyText = !searching && page === "projects" && driveName.trim() ? t("drive.teamDrives.noMatching") : searching || type || modified || labelFilter ? t("drive.noMatchingFiles") : trash ? t("drive.trashIsEmpty") : page === "projects" ? t("drive.noProjectsYet")
     : page === "shared" ? t("drive.nothingSharedWithYou")
     : page === "recent" ? t("drive.noRecentFiles") : page === "starred" ? t("drive.noStarredFiles") : page === "storage" ? t("drive.noUploadedFiles")
       : t("drive.noFilesHereYet");
-  const emptyHint = searching || type || modified || (page === "projects" && driveName.trim()) ? "" : trash ? t("drive.itemsMovedToTheTrashAppear")
+  const emptyHint = searching || type || modified || labelFilter || (page === "projects" && driveName.trim()) ? "" : trash ? t("drive.itemsMovedToTheTrashAppear")
     : page === "projects" ? t("drive.aProjectKeepsTheFilesOf")
       : page === "shared" ? t(sharingHere() ? "drive.filesOthersShareAppearHere" : "drive.sharingNeedsTheServer")
       : page === "recent" || page === "storage" ? "" : page === "starred" ? t("drive.addAStarToTheFiles")
@@ -828,6 +873,7 @@ export function Drive({ route, files }: AppPageProps) {
       </div> : page === "storage" && !searching ? null : <div className="dr-chips dr-project-actions">
         {chip(t("drive.type"), type && t(typeName(type)), typeEntries, () => setType(undefined))}
         {chip(t("drive.modified"), modified && dateName(modified, t), dateEntries, () => setModified(undefined))}
+        {labelDefs.length > 0 && chip(t("drive.labels.filter"), activeLabelName, labelEntries, () => setLabelFilter(undefined))}
       </div>)}
 
       <div className="dr-content">
@@ -846,7 +892,7 @@ export function Drive({ route, files }: AppPageProps) {
             {trash ? <Trash2 size={48} strokeWidth={1.2}/> : page === "projects" && !searching ? <FolderKanban aria-hidden size={200} strokeWidth={1}/>
               : page === "shared" ? <Users size={48} strokeWidth={1.2}/> : <Folder size={48} strokeWidth={1.2}/>}
             <strong>{emptyText}</strong>{emptyHint && <p>{emptyHint}</p>}
-            {(searching || type || modified) && <button type="button" className="dr-text" onClick={() => { setQuery(""); setType(undefined); setModified(undefined); }}>{t("drive.clearSearch")}</button>}
+            {(searching || type || modified || labelFilter) && <button type="button" className="dr-text" onClick={() => { setQuery(""); setType(undefined); setModified(undefined); setLabelFilter(undefined); }}>{t("drive.clearSearch")}</button>}
           </div>
             : home ? (suggestions ? <>{body(order)}{displayed.length > order.length && <button type="button" className="dr-text" onClick={() => setShowAll(true)}>{t("drive.viewMore")}</button>}</> : null)
               : page === "recent" && !searching ? groupByDay(order, (file) => file.openedAt ?? 0).map((section, index) => <section key={section.label} aria-label={t(section.label)}>
@@ -872,7 +918,11 @@ export function Drive({ route, files }: AppPageProps) {
     {contentQuery !== undefined && scope && <WorkspaceSearch key={scope + page + (here?.id ?? "")} initial={contentQuery} close={() => setContentQuery(undefined)}
       scope={here ? { place: { workspace, type: FILE_RESOURCE, id: here.id }, label: here.name } : { module: "drive", label: t("drive.drive") }}
       name={source => source.resource.type === FILE_RESOURCE ? files.find(file => file.id === source.resource.id)?.name : undefined}/>}
-    {details && <DetailsDialog file={details} files={files} onClose={() => setDetails(undefined)}/>}
+    {details && <DetailsDialog file={details} files={files} onClose={() => setDetails(undefined)}>
+      {sharingHere() && <FileLabelsEditor file={files.find((entry) => entry.id === details.id) ?? details} canEdit={can(details, "canEdit")} definitions={labelDefs} onChanged={() => filesChanged()}/>}
+    </DetailsDialog>}
+    {orgTemplatesOpen && <OrgTemplatesModal parentId={parentId} creationPolicy={creationPolicy} onClose={() => setOrgTemplatesOpen(false)}
+      onCreated={(file) => { setOrgTemplatesOpen(false); filesChanged(); open(file); }}/>}
     {sharing && files.some((file) => file.id === sharing) && <ShareDialog file={files.find((file) => file.id === sharing)!} files={files} onClose={() => setSharing(undefined)}/>}
     {managedDrive && files.some((file) => file.id === managedDrive.id && (mayManageDrive(file) || memberLabel(file) !== undefined)) && <Suspense fallback={null}>
       <TeamDriveDialog key={managedDrive.id} id={managedDrive.id} name={managedDrive.name} onClose={() => setManagedDrive(undefined)}/>

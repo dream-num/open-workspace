@@ -8,7 +8,7 @@
 .td-table th[scope=row] { font-weight: var(--ow-font-weight-medium); }
 .td-table td p { margin: 0; overflow-wrap: anywhere; }
 .td-error { color: var(--ow-color-error); }
-.app-dialog.td-dialog { width: min(544px, calc(100vw - 32px)); box-sizing: border-box; }
+.app-dialog.td-dialog { width: min(522px, calc(100vw - 32px)); box-sizing: border-box; }
 .app-dialog.td-dialog .td-error { color: var(--ow-color-error); }
 .td-dialog .td-table { width: 100%; border-collapse: collapse; text-align: start; }
 .td-dialog .td-table :is(th, td) { padding: 8px; border-bottom: 1px solid var(--ow-color-outline-variant); }

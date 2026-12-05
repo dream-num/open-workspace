@@ -30,11 +30,11 @@
 /* The column scrolls; its entries keep their height instead of shrinking to fit. */
 .ad-nav > * { flex: none; }
 /* Apps › Overview and data tables: cleanly bounded with hover state and horizontal scrolling for wide tables. */
-.ad-scroll { width: 100%; max-width: 1040px; overflow-x: auto; margin-top: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.ad-scroll { position: relative; width: 100%; max-width: 1040px; overflow-x: auto; margin-top: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
 .ad-scroll > .ad-table { margin-top: 0; border: 0; border-radius: 0; max-width: none; }
 .ad-scroll > .ad-table th, .ad-scroll > .ad-table td { padding: 10px 12px; }
 .ad-table { margin-top: 16px; width: 100%; max-width: 1040px; border-collapse: separate; border-spacing: 0; background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); font-size: var(--ow-font-size-14); overflow: hidden; }
-.ad-table th { padding: 12px 16px; text-align: start; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); border-bottom: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-low); white-space: nowrap; }
+.ad-table th { position: relative; padding: 12px 16px; text-align: start; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); border-bottom: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-low); white-space: nowrap; }
 .ad-table td { padding: 12px 16px; border-bottom: 1px solid var(--ow-color-divider-subtle); color: var(--ow-color-on-surface); vertical-align: middle; }
 .ad-table tbody tr:hover td { background: var(--ow-color-surface-hover); }
 .ad-table tr:last-child td { border-bottom: 0; }

@@ -1,4 +1,4 @@
-import type { KnowledgeFilters, KnowledgePassage, OntologyMapping, OntologyMappingState } from "@open-workspace/core/knowledge";
+import type { KnowledgeFilters, KnowledgePassage, NotebookCitation, NotebookNoteKind, NotebookSourceKind, OntologyMapping, OntologyMappingState } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "@open-workspace/server-core/module";
 
@@ -60,6 +60,43 @@ export interface IndexScope { workspace: string; module: string; place?: Resourc
 
 export interface SearchCheckpoint { version: number; key: string }
 export interface SearchExport { id: string; revision: string; words: string; module: string; type: string }
+
+export interface StoredNotebook {
+  id: string;
+  workspace: string;
+  owner: string;
+  title: string;
+  description: string;
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StoredNotebookSource {
+  id: string;
+  notebookId: string;
+  workspace: string;
+  kind: NotebookSourceKind;
+  title: string;
+  resource?: ResourceRef;
+  passageId?: string;
+  content?: string;
+  addedBy: string;
+  addedAt: number;
+}
+
+export interface StoredNotebookNote {
+  id: string;
+  notebookId: string;
+  workspace: string;
+  kind: NotebookNoteKind;
+  title: string;
+  content: string;
+  citations: NotebookCitation[];
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
 
 export interface KnowledgeRepository {
   /** Durable OCR polling receipt. Neither uploaded bytes nor extracted text is stored in it. */
@@ -124,6 +161,17 @@ export interface KnowledgeRepository {
   relationsOf(workspace: string, entities: readonly string[], options: { types?: readonly string[]; after?: string; limit: number }): Promise<GraphRelation[]>;
   /** The passages that are these resources as a whole: a file's name, a message's text. */
   titles(workspace: string, resources: readonly ResourceRef[]): Promise<KnowledgePassage[]>;
+  /** Indexed passages located in a workspace place (e.g., a Chat space or Drive folder); caller must verify live access. */
+  placePassages(workspace: string, place: ResourceRef, limit: number): Promise<KnowledgePassage[]>;
+  /** Research notebooks (BP35): strictly scoped to workspace and owner. */
+  listNotebooks(workspace: string, owner: string): Promise<(StoredNotebook & { sourceCount: number; noteCount: number })[]>;
+  getNotebook(workspace: string, owner: string, id: string): Promise<{ notebook: StoredNotebook; sources: StoredNotebookSource[]; notes: StoredNotebookNote[] } | undefined>;
+  createNotebook(notebook: StoredNotebook, onWrite?: () => Promise<void>): Promise<void>;
+  updateNotebook(workspace: string, owner: string, id: string, patch: { title?: string; description?: string; updatedAt: number }, expectedVersion?: number, onWrite?: (notebook: StoredNotebook) => Promise<void>): Promise<StoredNotebook | undefined>;
+  deleteNotebook(workspace: string, owner: string, id: string, onWrite?: () => Promise<void>): Promise<boolean>;
+  addNotebookSource(source: StoredNotebookSource, owner: string, updatedAt: number, onWrite?: () => Promise<void>): Promise<boolean>;
+  removeNotebookSource(workspace: string, owner: string, notebookId: string, sourceId: string, updatedAt: number, onWrite?: () => Promise<void>): Promise<boolean>;
+  addNotebookNote(note: StoredNotebookNote, owner: string, updatedAt: number, onWrite?: () => Promise<void>): Promise<boolean>;
 }
 
 export const KNOWLEDGE_REPOSITORY = token<KnowledgeRepository>("knowledge.repository", "the workspace content index");

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
 import {
@@ -62,6 +62,8 @@ export default function Departments() {
   const idPrefix = useId();
   const reader = useReader();
   const refusal = useRefusal();
+  const refusalRef = useRef(refusal);
+  refusalRef.current = refusal;
 
   const [departments, setDepartments] = useState<Department[]>();
   const [members, setMembers] = useState<Member[]>([]);
@@ -98,8 +100,8 @@ export default function Departments() {
   }, [includeArchived]);
 
   useEffect(() => {
-    loadTree().catch((error: unknown) => setFailure(refusal(error)));
-  }, [loadTree, refusal]);
+    loadTree().catch((error: unknown) => setFailure(refusalRef.current(error)));
+  }, [loadTree]);
 
   const loadMembers = useCallback(async () => {
     if (!selectedId) {
@@ -113,9 +115,9 @@ export default function Departments() {
       setDeptMembers(answer.members);
       setMembersFailure("");
     } catch (error) {
-      setMembersFailure(refusal(error));
+      setMembersFailure(refusalRef.current(error));
     }
-  }, [selectedId, includeDescendants, refusal]);
+  }, [selectedId, includeDescendants]);
 
   useEffect(() => {
     void loadMembers();

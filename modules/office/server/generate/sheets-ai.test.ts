@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  checkedSheetCanvas, checkedSheetEdits, checkedSheetPlan, expandRangeCells, layoutSheetCanvas,
+  parseAiFormula, parsedAiCellAnswers, parseRangeBounds, sanitizeAiCellValue,
+} from "./sheets-ai.ts";
+
+test("parseAiFormula parses =AI(prompt) and =AI(prompt, range) strictly and rejects arbitrary formulas", () => {
+  assert.deepEqual(parseAiFormula('=AI("Summarize feedback")'), { prompt: "Summarize feedback" });
+  assert.deepEqual(parseAiFormula('=ai("Classify ""VIP"" tier", A2:B2)'), { prompt: 'Classify "VIP" tier', contextRange: "A2:B2" });
+  assert.deepEqual(parseAiFormula('=AI("Score", Sheet1!$A$2:$C$5)'), { prompt: "Score", contextRange: "A2:C5" });
+  assert.equal(parseAiFormula("=SUM(A1:A5)"), undefined);
+  assert.equal(parseAiFormula('=AI("bad", SUM(A1:A2))'), undefined);
+  assert.equal(parseAiFormula('=AI("")'), undefined);
+});
+
+test("sanitizeAiCellValue strips leading equals signs to prevent formula injection", () => {
+  assert.equal(sanitizeAiCellValue('=HYPERLINK("https://evil.example")'), 'HYPERLINK("https://evil.example")');
+  assert.equal(sanitizeAiCellValue("  Positive \n sentiment "), "Positive sentiment");
+  assert.equal(sanitizeAiCellValue(42), "42");
+});
+
+test("expandRangeCells and parsedAiCellAnswers pair range coordinates cleanly", () => {
+  const cells = expandRangeCells(parseRangeBounds("C2:C4"));
+  assert.deepEqual(cells.map((c) => c.cell), ["C2", "C3", "C4"]);
+  const tasks = cells.map((c) => ({ cell: c.cell, prompt: "Label" }));
+  const mapped = parsedAiCellAnswers({ results: [{ cell: "c2", value: "High" }, { cell: "C3", value: "=BAD()" }, { cell: "C4", value: "Low" }] }, tasks);
+  assert.deepEqual([...mapped.entries()], [["C2", "High"], ["C3", "BAD()"], ["C4", "Low"]]);
+});
+
+test("checkedSheetPlan, checkedSheetEdits and layoutSheetCanvas validate structures and lay out KPIs + tables", () => {
+  const plan = checkedSheetPlan({
+    title: "Q3 Budget",
+    sheetName: "Budget",
+    headers: ["Item", "Amount"],
+    rows: [["Rent", 1000], ["Total", "=SUM(B2:B2)"]],
+  });
+  assert.equal(plan.headers.length, 2);
+  const edits = checkedSheetEdits([{ cell: "c2", rows: [["=B2*1.1"]] }]);
+  assert.equal(edits[0].cell, "C2");
+  const canvas = checkedSheetCanvas({
+    title: "Sales Dashboard",
+    sheetName: "Dashboard",
+    summary: "Regional performance",
+    kpis: [{ label: "Total Revenue", formula: "=SUM(B8:B9)" }, { label: "Deals", value: 12 }],
+    tables: [{ title: "Regions", headers: ["Region", "Revenue"], rows: [["North", 500], ["South", 700]] }],
+  });
+  const layout = layoutSheetCanvas(canvas);
+  assert.equal(layout.kpiLabelRow, 3);
+  assert.equal(layout.kpiValueRow, 4);
+  assert.equal(layout.tableTitleRows.length, 1);
+  assert.equal(layout.tableHeaderRows[0].columns, 2);
+  assert.equal(layout.rows[0][0], "Sales Dashboard");
+});

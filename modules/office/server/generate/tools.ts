@@ -9,6 +9,7 @@ import type { ServerConfigDefinition } from "@open-workspace/server-core/config/
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import { imageShapes, type ImageShape, type ModelFeatureDeclaration, type ModelService, type ModelUseDeclaration } from "@open-workspace/server-core/models";
+import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { OfficeRepository } from "../locale/repository.ts";
 import { capability, command, id, present, query } from "../tools/define.ts";
 import { officeEvents } from "../tools/events.ts";
@@ -24,7 +25,10 @@ import {
 import {
   CHARACTERS_CEILING, CHARACTERS_FLOOR, CHARACTERS_SETTING, DEFAULT_CHARACTERS, DEFAULT_SOURCES, readSources, SOURCES_CEILING, SOURCES_SETTING, type SourceLimits, type SourceReader,
 } from "./sources.ts";
+import { bp28Tools } from "./bp28-tools.ts";
 import { docBlockSchema, docBlocksText, docDraftMessages, docDraftSchema, draftedDocument, extractHeadings, MAX_STYLE, type SampleDocument } from "./doc-draft.ts";
+import { IMAGE_ISOLATE_FEATURE, IMAGE_ISOLATE_USE } from "./image-isolate.ts";
+import { SHEET_AI_FEATURE, SHEET_AI_USE } from "./sheets-ai.ts";
 import {
   allowedImageTypes, BRIEF_PROMPT_THRESHOLD, buildIllustrationPrompt, defaultShape, ILLUSTRATION_FEATURE, ILLUSTRATION_USE,
   MAX_IMAGE_ALT, MAX_IMAGE_PROMPT, MAX_IMAGE_STYLE, sanitizeAlt, validateImageBytes,
@@ -49,23 +53,35 @@ import {
 
 export const generationUses: ModelUseDeclaration[] = [{
   id: DRAFT_USE, kind: "chat", needs: ["structured-output"], priority: "interactive", label: "Generated presentations", sends: ["typed", "documents"],
-  description: "Plans a presentation from a person's instructions and the source documents they name, writes each slide's text and speaker notes from the plan they approved, drafts or changes one slide at a time, and drafts a document from instructions, sources and an optional sample document's style.",
+  description: "Plans a presentation from a person's instructions and the source documents they name, writes each slide's text and speaker notes from the plan they approved, drafts or changes one slide at a time, and drafts, proofreads or condenses a document.",
+}, {
+  id: SHEET_AI_USE, kind: "chat", needs: ["structured-output"], priority: "interactive", personal: true, label: "AI in Sheets", sends: ["typed", "documents"],
+  description: "Evaluates =AI() spreadsheet cell prompts and ranges, generates and revises spreadsheets with formulas, and creates editable spreadsheet canvases.",
 }, {
   id: SPEECH_USE, kind: "speech", priority: "batch", label: "Spoken documents and slide narration", sends: ["documents"],
   description: "Reads a document aloud section by section into an audio file kept beside it in Drive, and reads each slide's narration script aloud.",
 }, {
   id: ILLUSTRATION_USE, kind: "image", priority: "interactive", label: "Illustrations and images", sends: ["typed", "documents"],
   description: "Draws an illustration for a slide or an image for a document from a person's description and optional context from the open slide or document.",
+}, {
+  id: IMAGE_ISOLATE_USE, kind: "image", priority: "interactive", label: "Isolate image subject", sends: ["typed", "documents"],
+  description: "Isolates the main subject of an image and removes its background into a transparent PNG for Docs and Slides.",
 }];
 export const generationFeatures: ModelFeatureDeclaration[] = [{
   id: "office.generation", name: "Generated presentations", uses: [DRAFT_USE], runs: "asked",
-  description: "Makes a presentation from instructions in Slides, drafts or changes one slide, and drafts a document in Docs from instructions, source documents and an optional sample document's style, shown before anything changes. It sends the instructions, the open document or presentation context, the sample document and the source documents the person names.",
+  description: "Makes a presentation from instructions in Slides, drafts or changes one slide, and drafts, proofreads or condenses a document in Docs, shown before anything changes. It sends the instructions, the open document or presentation context, the sample document and the source documents the person names.",
+}, {
+  id: SHEET_AI_FEATURE, name: "AI in Sheets", uses: [SHEET_AI_USE], runs: "asked",
+  description: "Evaluates =AI() formulas in cells and ranges, generates and revises spreadsheets with formulas, and builds editable spreadsheet canvases in Sheets. It sends the prompt, optional referenced cell ranges and named source documents.",
 }, {
   id: SPOKEN_FEATURE, name: "Spoken documents and slide narration", uses: [SPEECH_USE], runs: "asked",
   description: "Creates an audio file beside a document by reading it section by section, and narrates each slide of a presentation with its script and audio. Sends the document's sections or slide narration scripts to the chosen speech model.",
 }, {
   id: ILLUSTRATION_FEATURE, name: "Illustrations and images", uses: [ILLUSTRATION_USE], runs: "asked",
   description: "Creates illustrations in Slides and images in Docs from a person's description, shown before anything is inserted. It sends the description and optional context from the open slide or document.",
+}, {
+  id: IMAGE_ISOLATE_FEATURE, name: "Isolate image subject", uses: [IMAGE_ISOLATE_USE], runs: "asked",
+  description: "Removes the background from an image to isolate its main subject as a transparent PNG ready for Docs and Slides. Sends the chosen image and optional subject hint to the chosen image model.",
 }];
 export const generationSettings: ServerConfigDefinition[] = [{
   key: MAX_SLIDES_SETTING, version: 1, type: "integer", default: DEFAULT_MAX_SLIDES, minimum: 1, maximum: SLIDES_CEILING, scopes: ["organization"], effect: "live",
@@ -92,6 +108,7 @@ export interface GenerationOptions {
   configuration?: Pick<ConfigurationService, "value">;
   repository?: OfficeRepository;
   events?: Events;
+  blobs?: BlobStorage;
 }
 
 const outlineView = {
@@ -968,5 +985,9 @@ export function generationTools(options: GenerationOptions): Capability[] {
       return ready.state === "ready" ? models.available(ILLUSTRATION_USE, context) : ready;
     };
   }
-  return [outline, generate, draft, docDraft, docSpeak, docSpokenGet, slideNarrate, slideIllustrate, docIllustrate];
+  const bp28 = bp28Tools({
+    models, kit, documents, snapshots: options.snapshots, license,
+    configuration: options.configuration, repository: options.repository, events: options.events, blobs: options.blobs,
+  });
+  return [outline, generate, draft, docDraft, docSpeak, docSpokenGet, slideNarrate, slideIllustrate, docIllustrate, ...bp28];
 }

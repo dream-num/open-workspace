@@ -13,7 +13,7 @@ import type { ConsentRequestView } from "@open-workspace/core/service-account";
 import { OPENID_SCOPE, ssoClaims } from "@open-workspace/core/sign-in-service";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
-import type { AuditRepository } from "@open-workspace/server-core/audit";
+import type { AuditRecord, AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import { taskCredentialLifetime } from "@open-workspace/server-core/config";
@@ -65,6 +65,9 @@ import { answerTrust, chosenTrust, heldUntil, mayBeTrusted, trustLongest, trustO
 
 /** What a grant can name. `administer` lets an app use what its person may administer; nothing does without it. */
 export const appScopes = ["read", "write", "administer"] as const;
+/** Audit capability names for interactive OAuth consent and token exchanges, which are not capabilities. */
+export const OAUTH_CONSENT_AUDIT = "identity.oauth.consent";
+export const OAUTH_TOKEN_AUDIT = "identity.oauth.token";
 const ACCESS_LIFE = 60 * 60 * 1000;
 const REFRESH_LIFE = 30 * 24 * 60 * 60 * 1000;
 const CODE_LIFE = 5 * 60 * 1000;
@@ -485,6 +488,40 @@ export function appsServer(options: AppsOptions) {
     });
   }
 
+  async function grantActor(grant: AppGrant): Promise<ExecutionContext["actor"]> {
+    const person = (await memberships.people(grant.workspace, [grant.userId]).catch(() => []))[0];
+    return { id: grant.userId, name: person?.name ?? grant.userId, kind: "person" };
+  }
+
+  /** Records an interactive OAuth consent or token audit entry by ids alone; never logs codes, verifiers, tokens, or secrets. */
+  async function recordOAuthAudit(entry: {
+    workspace: string;
+    at: number;
+    actor: ExecutionContext["actor"];
+    channel: ExecutionContext["channel"];
+    capability: string;
+    outcome: AuditRecord["outcome"];
+    requestId: string;
+    clientId: string;
+    detail: Record<string, unknown>;
+  }) {
+    await options.audit?.add({
+      id: randomUUID(),
+      workspace: entry.workspace,
+      at: entry.at,
+      actor: entry.actor,
+      channel: entry.channel,
+      capability: entry.capability,
+      outcome: entry.outcome,
+      requestId: entry.requestId,
+      operation: {
+        service: "identity",
+        resource: { workspace: entry.workspace, type: "identity.app", id: entry.clientId },
+        ...{ clientId: entry.clientId, ...entry.detail },
+      },
+    }).catch(() => undefined);
+  }
+
   /* ---- the token endpoint's grants ---- */
   const consent = taskConsent(options, admitted);
   const tasks = taskTokens(repository, standing, consent.current, async organization =>
@@ -514,29 +551,88 @@ export function appsServer(options: AppsOptions) {
     // A sign-in app proves itself first, with its secret or, a public one, with none; nothing about the code is said before.
     const app = await ssoApp(body.client_id);
     if (app) {
-      await sso.authenticate(app, request.secret, request.address, now);
+      try {
+        await sso.authenticate(app, request.secret, request.address, now);
+      } catch (error) {
+        if (error instanceof SignInRefusal) {
+          await recordOAuthAudit({
+            workspace: app.workspace, at: now, actor: SYSTEM_ACTOR, channel: "http",
+            capability: OAUTH_TOKEN_AUDIT, outcome: error.status === 429 ? "rate_limited" : "forbidden",
+            requestId: request.id, clientId: app.id,
+            detail: { grantType: "authorization_code", reason: error.status === 429 ? "rate_limited" : "invalid_client" },
+          });
+        }
+        throw error;
+      }
       await sso.keys.current(now);
     }
     const code = body.code ? await repository.code(hash(body.code)) : undefined;
-    if (!code || code.kind !== "code" || code.clientId !== body.client_id) throw new OAuthError("invalid_grant", "The code is not one this app was given.");
+    if (!code || code.kind !== "code" || code.clientId !== body.client_id) {
+      if (app) {
+        await recordOAuthAudit({
+          workspace: app.workspace, at: now, actor: SYSTEM_ACTOR, channel: "http",
+          capability: OAUTH_TOKEN_AUDIT, outcome: "forbidden", requestId: request.id, clientId: app.id,
+          detail: { grantType: "authorization_code", reason: "invalid_code" },
+        });
+      }
+      throw new OAuthError("invalid_grant", "The code is not one this app was given.");
+    }
+    const grant = code.grantId ? await repository.grant(code.grantId) : undefined;
+    const auditCodeFailure = async (reason: string) => {
+      if (!grant) return;
+      await recordOAuthAudit({
+        workspace: grant.workspace, at: now, actor: await grantActor(grant), channel: "http",
+        capability: OAUTH_TOKEN_AUDIT, outcome: "forbidden", requestId: request.id, clientId: grant.clientId,
+        detail: { grantId: grant.id, grantType: "authorization_code", reason },
+      });
+    };
     if (code.state === "used") {
       // A code used twice was stolen or replayed: what it gave goes with it (OAuth 2.1, section 4.1.3).
       if (code.grantId) await revokeTokenGrant(code.grantId, now, request.id);
+      await auditCodeFailure("code_replayed");
       throw new OAuthError("invalid_grant", "The code was used already.");
     }
-    if (code.expiresAt <= now) throw new OAuthError("invalid_grant", "The code ran out. Sign in again.");
-    if (code.redirectUri !== body.redirect_uri) throw new OAuthError("invalid_grant", "redirect_uri is not the one the code was asked with.");
+    if (code.expiresAt <= now) {
+      await auditCodeFailure("code_expired");
+      throw new OAuthError("invalid_grant", "The code ran out. Sign in again.");
+    }
+    if (code.redirectUri !== body.redirect_uri) {
+      await auditCodeFailure("redirect_uri_mismatch");
+      throw new OAuthError("invalid_grant", "redirect_uri is not the one the code was asked with.");
+    }
     const verifier = body.code_verifier ?? "";
     if (!/^[\w\-.~]{43,128}$/.test(verifier) || createHash("sha256").update(verifier).digest("base64url") !== code.challenge) {
+      await auditCodeFailure("invalid_pkce_verifier");
       throw new OAuthError("invalid_grant", "code_verifier does not match the code's challenge.");
     }
-    const grant = code.grantId ? await repository.grant(code.grantId) : undefined;
-    if (!grant || grant.revokedAt) throw new OAuthError("invalid_grant", "The code was used already.");
-    await options.requireEncrypted?.(grant.workspace, request.raw);
-    if (!await repository.moveCode(code.id, "approved", "used")) throw new OAuthError("invalid_grant", "The code was used already.");
+    if (!grant || grant.revokedAt) {
+      await auditCodeFailure("grant_revoked");
+      throw new OAuthError("invalid_grant", "The code was used already.");
+    }
+    try {
+      await options.requireEncrypted?.(grant.workspace, request.raw);
+    } catch (error) {
+      if (isWorkspaceError(error)) await auditCodeFailure("encrypted_required");
+      throw error;
+    }
+    if (!await repository.moveCode(code.id, "approved", "used")) {
+      await auditCodeFailure("code_replayed");
+      throw new OAuthError("invalid_grant", "The code was used already.");
+    }
     if (app) return signedIn(app, grant, code, now, request.id);
-    await exchangeable(grant, code.createdAt, now);
-    return tokensFor(grant, now, undefined, code.createdAt);
+    try {
+      await exchangeable(grant, code.createdAt, now);
+    } catch (error) {
+      await auditCodeFailure("session_ended");
+      throw error;
+    }
+    const issued = await tokensFor(grant, now, undefined, code.createdAt);
+    await recordOAuthAudit({
+      workspace: grant.workspace, at: now, actor: await grantActor(grant), channel: "http",
+      capability: OAUTH_TOKEN_AUDIT, outcome: "done", requestId: request.id, clientId: grant.clientId,
+      detail: { grantId: grant.id, grantType: "authorization_code", scopes: grant.scopes },
+    });
+    return issued;
   }
 
   /**
@@ -544,9 +640,23 @@ export function appsServer(options: AppsOptions) {
    * No refresh token: the tool signs the person in again. The person must still be an active member of the app's organization.
    */
   async function signedIn(app: SsoAppEntry, grant: AppGrant, code: AppCode, now: number, requestId: string) {
-    if (grant.workspace !== app.workspace || !await sso.member(app, grant.userId)) throw new OAuthError("invalid_grant", "The person is no longer a member of the app's organization.");
+    if (grant.workspace !== app.workspace || !await sso.member(app, grant.userId)) {
+      await recordOAuthAudit({
+        workspace: app.workspace, at: now, actor: await grantActor(grant), channel: "http",
+        capability: OAUTH_TOKEN_AUDIT, outcome: "forbidden", requestId, clientId: app.id,
+        detail: { grantId: grant.id, grantType: "authorization_code", reason: "not_a_member" },
+      });
+      throw new OAuthError("invalid_grant", "The person is no longer a member of the app's organization.");
+    }
     // A code from a sign-in an administrator ended since is no sign-in any more.
-    if (await signedOutOf(app.workspace, grant.userId, code.authTime ?? code.createdAt)) throw new OAuthError("invalid_grant", "An administrator of the organization signed you out. Sign in again.");
+    if (await signedOutOf(app.workspace, grant.userId, code.authTime ?? code.createdAt)) {
+      await recordOAuthAudit({
+        workspace: app.workspace, at: now, actor: await grantActor(grant), channel: "http",
+        capability: OAUTH_TOKEN_AUDIT, outcome: "forbidden", requestId, clientId: app.id,
+        detail: { grantId: grant.id, grantType: "authorization_code", reason: "session_ended" },
+      });
+      throw new OAuthError("invalid_grant", "An administrator of the organization signed you out. Sign in again.");
+    }
     const access = secret();
     await repository.putToken(hash(access), grant.id, "access", now, now + ACCESS_LIFE);
     const held = (await repository.token(hash(access)))!;
@@ -554,32 +664,74 @@ export function appsServer(options: AppsOptions) {
     const idToken = await sso.idToken(app, held.user, held.emailVerified === true, scopes, code, access, now);
     await repository.touchGrant(grant.id, now);
     await sso.recordSignIn(app, held.user, grant.id, requestId, now);
+    await recordOAuthAudit({
+      workspace: app.workspace, at: now, actor: { id: held.user.id, name: held.user.name, kind: "person" }, channel: "http",
+      capability: OAUTH_TOKEN_AUDIT, outcome: "done", requestId, clientId: app.id,
+      detail: { grantId: grant.id, grantType: "authorization_code", scopes },
+    });
     return { access_token: access, token_type: "Bearer", expires_in: ACCESS_LIFE / 1000, scope: scopes.join(" "), id_token: idToken };
   }
 
   async function refresh(body: Record<string, string | undefined>, now: number, requestId: string, raw?: IncomingMessage) {
     const held = body.refresh_token ? await repository.token(hash(body.refresh_token)) : undefined;
-    if (!held || held.kind !== "refresh" || held.client.id !== body.client_id) throw new OAuthError("invalid_grant", "The refresh token is not one this app was given.");
+    if (!held || held.kind !== "refresh" || held.client.id !== body.client_id) {
+      if (held && held.kind === "refresh") {
+        await recordOAuthAudit({
+          workspace: held.grant.workspace, at: now, actor: { id: held.user.id, name: held.user.name, kind: "person" }, channel: "http",
+          capability: OAUTH_TOKEN_AUDIT, outcome: "forbidden", requestId, clientId: held.client.id,
+          detail: { grantId: held.grant.id, grantType: "refresh_token", reason: "client_mismatch" },
+        });
+      }
+      throw new OAuthError("invalid_grant", "The refresh token is not one this app was given.");
+    }
+    const actor: ExecutionContext["actor"] = { id: held.user.id, name: held.user.name, kind: "person" };
+    const auditRefreshFailure = (reason: string) => recordOAuthAudit({
+      workspace: held.grant.workspace, at: now, actor, channel: "http",
+      capability: OAUTH_TOKEN_AUDIT, outcome: "forbidden", requestId, clientId: held.client.id,
+      detail: { grantId: held.grant.id, grantType: "refresh_token", reason },
+    });
     if (held.revokedAt) {
       // A refresh token used after it was replaced was copied: the grant ends (OAuth 2.1, section 4.3.1).
       await revokeTokenGrant(held.grant.id, now, requestId);
+      await auditRefreshFailure("token_replayed");
       throw new OAuthError("invalid_grant", "The refresh token was used already. Sign in again.");
     }
-    if (held.expiresAt <= now || held.grant.revokedAt) throw new OAuthError("invalid_grant", "The grant has ended. Sign in again.");
-    await options.requireEncrypted?.(held.grant.workspace, raw);
-    if (!(await admitted(held.grant.workspace, held.client.id)).ok) throw new OAuthError("invalid_grant", "The organization no longer allows this app.");
+    if (held.expiresAt <= now || held.grant.revokedAt) {
+      await auditRefreshFailure(held.grant.revokedAt ? "grant_revoked" : "token_expired");
+      throw new OAuthError("invalid_grant", "The grant has ended. Sign in again.");
+    }
+    try {
+      await options.requireEncrypted?.(held.grant.workspace, raw);
+    } catch (error) {
+      if (isWorkspaceError(error)) await auditRefreshFailure("encrypted_required");
+      throw error;
+    }
+    if (!(await admitted(held.grant.workspace, held.client.id)).ok) {
+      await auditRefreshFailure("app_blocked");
+      throw new OAuthError("invalid_grant", "The organization no longer allows this app.");
+    }
     // The organization asks for a new sign-in after so many hours: a refresh does not stand in for one (ADP-002).
     const refusal = await lifetimes.appRefusal(held, factsOf(held.grant, held.client), now);
-    if (refusal || held.signedInAt === undefined) throw new OAuthError("invalid_grant", refusal ?? "Sign in again.");
+    if (refusal || held.signedInAt === undefined) {
+      await auditRefreshFailure("session_ended");
+      throw new OAuthError("invalid_grant", refusal ?? "Sign in again.");
+    }
     // The person now owes the organization a second step or a security key their account does not have (ADP-010).
     if (await options.accountOwes?.(held.grant.userId, held.grant.workspace).catch(() => true)) {
+      await auditRefreshFailure("stronger_signin_required");
       throw new OAuthError("invalid_grant", "The organization requires 2-Step Verification or a security key that this account does not have yet. Sign in to the workspace and set it up, then sign this app in again.");
     }
     await repository.revokeToken(hash(body.refresh_token!), now);
-    return tokensFor(held.grant, now, held.trust, held.signedInAt);
+    const issued = await tokensFor(held.grant, now, held.trust, held.signedInAt);
+    await recordOAuthAudit({
+      workspace: held.grant.workspace, at: now, actor, channel: "http",
+      capability: OAUTH_TOKEN_AUDIT, outcome: "done", requestId, clientId: held.client.id,
+      detail: { grantId: held.grant.id, grantType: "refresh_token", scopes: held.grant.scopes },
+    });
+    return issued;
   }
 
-  async function exchangeDevice(body: Record<string, string | undefined>, now: number, raw?: IncomingMessage) {
+  async function exchangeDevice(body: Record<string, string | undefined>, now: number, requestId: string, raw?: IncomingMessage) {
     const code = body.device_code ? await repository.code(hash(body.device_code)) : undefined;
     if (!code || code.kind !== "device" || code.clientId !== body.client_id) throw new OAuthError("invalid_grant", "The device code is not one this app was given.");
     if (code.expiresAt <= now) throw new OAuthError("expired_token", "The code ran out. Start again.");
@@ -590,14 +742,44 @@ export function appsServer(options: AppsOptions) {
       throw new OAuthError(early ? "slow_down" : "authorization_pending", early ? "Ask less often." : "The person has not answered yet.");
     }
     const grant = code.grantId ? await repository.grant(code.grantId) : undefined;
-    if (!grant || grant.revokedAt) throw new OAuthError("invalid_grant", "The code was used already.");
-    await options.requireEncrypted?.(grant.workspace, raw);
-    if (!await repository.moveCode(code.id, "approved", "used")) throw new OAuthError("invalid_grant", "The code was used already.");
+    const auditDeviceFailure = async (reason: string) => {
+      if (!grant) return;
+      await recordOAuthAudit({
+        workspace: grant.workspace, at: now, actor: await grantActor(grant), channel: "http",
+        capability: OAUTH_TOKEN_AUDIT, outcome: "forbidden", requestId, clientId: grant.clientId,
+        detail: { grantId: grant.id, grantType: "device_code", reason },
+      });
+    };
+    if (!grant || grant.revokedAt) {
+      await auditDeviceFailure("grant_revoked");
+      throw new OAuthError("invalid_grant", "The code was used already.");
+    }
+    try {
+      await options.requireEncrypted?.(grant.workspace, raw);
+    } catch (error) {
+      if (isWorkspaceError(error)) await auditDeviceFailure("encrypted_required");
+      throw error;
+    }
+    if (!await repository.moveCode(code.id, "approved", "used")) {
+      await auditDeviceFailure("code_replayed");
+      throw new OAuthError("invalid_grant", "The code was used already.");
+    }
     // The trust its person gave on this sign-in, if any, is carried by its tokens alone.
     // A device sign-in counts from its person's approval, not from when the program asked.
     const signedInAt = code.approvedAt ?? code.createdAt;
-    await exchangeable(grant, signedInAt, now);
-    return tokensFor(grant, now, await repository.trustOfCode(code.id), signedInAt);
+    try {
+      await exchangeable(grant, signedInAt, now);
+    } catch (error) {
+      await auditDeviceFailure("session_ended");
+      throw error;
+    }
+    const issued = await tokensFor(grant, now, await repository.trustOfCode(code.id), signedInAt);
+    await recordOAuthAudit({
+      workspace: grant.workspace, at: now, actor: await grantActor(grant), channel: "http",
+      capability: OAUTH_TOKEN_AUDIT, outcome: "done", requestId, clientId: grant.clientId,
+      detail: { grantId: grant.id, grantType: "device_code", scopes: grant.scopes },
+    });
+    return issued;
   }
 
   function serve(app: FastifyInstance) {
@@ -726,7 +908,7 @@ export function appsServer(options: AppsOptions) {
           const presented = { secret: basic?.secret ?? body.client_secret, address: request.ip, id: request.id, raw: request.raw };
           const answer = body.grant_type === "authorization_code" ? await exchangeCode(body, now, presented)
             : body.grant_type === "refresh_token" ? await refresh(body, now, request.id, request.raw)
-              : body.grant_type === DEVICE_GRANT ? await exchangeDevice(body, now, request.raw)
+              : body.grant_type === DEVICE_GRANT ? await exchangeDevice(body, now, request.id, request.raw)
                 : (() => { throw new OAuthError("unsupported_grant_type", "grant_type must be authorization_code, refresh_token, the device code grant or client_credentials."); })();
           return reply.header("Cache-Control", "no-store").header("Pragma", "no-cache").send(answer);
         } catch (error) {
@@ -863,10 +1045,32 @@ export function appsServer(options: AppsOptions) {
         const approve = body.approve === true && !found.refusal;
         const device = "device" in found ? found.device : undefined;
         const checked = "checked" in found ? found.checked : undefined;
+        const actor: ExecutionContext["actor"] = { kind: "person", id: found.holder.user.id, name: found.holder.user.name };
+        const flow = "taskReturn" in found ? "task" : device ? "device" : checked?.app ? "sso" : "authorization_code";
         if (!approve) {
-          if ("taskReturn" in found) return reply.send({ redirect: found.taskReturn });
-          if (!device && checked) return reply.send({ redirect: back(checked.redirectUri, { error: "access_denied", state: body.state, iss: issuer }) });
+          const reason = found.refusal ? "policy_refused" : "user_denied";
+          if ("taskReturn" in found) {
+            await recordOAuthAudit({
+              workspace: found.workspace.id, at: now, actor, channel: "page",
+              capability: OAUTH_CONSENT_AUDIT, outcome: "forbidden", requestId: request.id, clientId: found.client.id,
+              detail: { scopes: found.scopes, flow, decision: "denied", reason },
+            });
+            return reply.send({ redirect: found.taskReturn });
+          }
+          if (!device && checked) {
+            await recordOAuthAudit({
+              workspace: found.workspace.id, at: now, actor, channel: "page",
+              capability: OAUTH_CONSENT_AUDIT, outcome: "forbidden", requestId: request.id, clientId: found.client.id,
+              detail: { scopes: found.scopes, flow, decision: "denied", reason },
+            });
+            return reply.send({ redirect: back(checked.redirectUri, { error: "access_denied", state: body.state, iss: issuer }) });
+          }
           if (device && !await repository.moveCode(device.id, "pending", "denied")) throw new OAuthError("invalid_request", "That code was answered already.", 409);
+          await recordOAuthAudit({
+            workspace: found.workspace.id, at: now, actor, channel: "page",
+            capability: OAUTH_CONSENT_AUDIT, outcome: "forbidden", requestId: request.id, clientId: found.client.id,
+            detail: { scopes: found.scopes, flow, decision: "denied", reason },
+          });
           return reply.send({ done: true, approved: false });
         }
         if ("reauthenticate" in found && found.reauthenticate) throw new OAuthError("login_required", "Sign in again to continue.", 401);
@@ -884,13 +1088,15 @@ export function appsServer(options: AppsOptions) {
         // Unticked on the page: the person connects the app without it, so one that stood from before ends too.
         const withdrawn = Boolean(everything) && Array.isArray(body.selected) && !items.length;
         const context: ExecutionContext = { workspace: found.workspace.id, role: found.workspace.role,
-          actor: { kind: "person", id: found.holder.user.id, name: found.holder.user.name }, scopes: ["write"], channel: "page", requestId: request.id };
+          actor, scopes: ["write"], channel: "page", requestId: request.id };
+        let approvedGrantId: string | undefined;
         const result = await repository.atomically(async store => {
           if ("taskReturn" in found && !await store.approveTaskOnce(found.workspace.id, found.task)) {
             if (await store.taskDecision(found.workspace.id, found.task) === "ended") throw new OAuthError("access_denied", "This task has ended.", 403);
             return { redirect: found.taskReturn };
           }
           const grant = await grantTo(store, found.holder.user.id, found.workspace.id, found.client.id, found.scopes, now);
+          approvedGrantId = grant.id;
           // Approving the same scopes again renews nothing while the scope-wide item still stands.
           const standing = asksDetails ? [] : (await store.grantItems(grant.id)).filter(item => isScopeWide(item) && item.revokedAt === undefined && (item.expiresAt === undefined || item.expiresAt > now));
           if (withdrawn) {
@@ -909,6 +1115,13 @@ export function appsServer(options: AppsOptions) {
           const code = await codeFor(store, found.holder, checked, grant.id, found.scopes, now);
           return { redirect: back(checked.redirectUri, { code, state: body.state, iss: issuer }) };
         });
+        if (approvedGrantId) {
+          await recordOAuthAudit({
+            workspace: found.workspace.id, at: now, actor, channel: "page",
+            capability: OAUTH_CONSENT_AUDIT, outcome: "done", requestId: request.id, clientId: found.client.id,
+            detail: { grantId: approvedGrantId, scopes: found.scopes, flow, decision: "approved" },
+          });
+        }
         return reply.send(result);
       } catch (error) { return answerError(reply, error); }
     });

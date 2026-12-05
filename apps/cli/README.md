@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | FR1 (the first set-up), W9, X2, EN3 (`backup`, `backup verify`, `restore`), X7 (skills, errors with a hint, [decision 0035](../../docs/decisions/0035-ways-in-for-agents.md)), in the [roadmap](../../docs/roadmap.md) |
+| Work packages | FR1 (the first set-up), W9, X2, EN3 (`backup`, `backup verify`, `restore`), X7 (skills, errors with a hint, [decision 0035](../../docs/decisions/0035-ways-in-for-agents.md)), BP41 (`install`, `upgrade`, `license set`, `firewall`, `https`), in the [roadmap](../../docs/roadmap.md) |
 | Requirements | ARC-04, MCP-05, ADM-06, AGF-005, AGF-006 ([every app for programs and agents](../../docs/requirements-agent-friendly.md)) |
 | Read first | [Architecture, section 7](../../docs/architecture.md#7-capabilities-and-the-execution-pipeline), [the MCP guide](../../docs/guides/mcp.md#from-a-terminal) |
 | Depends on | `platform/core` for the routes; the server's OAuth and HTTP API at run time |
@@ -30,6 +30,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | EN3 | `backup`, `backup verify`, `restore` with `--apart`, on the server's machine | done |
 | X2 | A command per capability from the catalog, `open-workspace <module> <noun> <verb>`; JSON in and out, exit codes from the standard errors, `--wait`, `events tail`; files up and down; a workspace of one's own (AGT-07). Paging follows when capabilities page with a cursor; `sites` and `mail` commands with their modules | done |
 | FR1 | The installer's choices (`src/installer.ts`: first-run data and feature choices in the first ten terminal locales, or `--features`, `--yes`, `--answers FILE`) and `setup <link>`, the first administrator from a terminal | in progress |
+| BP41 | Single-machine host lifecycle (`src/host.ts`): `install` (systemd, launchd, Windows helper, ACME vs. local CA), `https` (`init`, `renew`, `export`, `trust`, `enroll`), `license set`, `firewall rules`, and `upgrade --check` (`src/host.test.ts`, OPS-001 to OPS-006) | done |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

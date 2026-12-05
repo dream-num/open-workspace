@@ -52,6 +52,7 @@
 .setup-step h2 { margin: 8px 0 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
 .setup-lead { margin: 0; font-size: var(--ow-font-size-16); line-height: var(--ow-font-line-24); color: var(--ow-color-on-surface-variant); }
 .setup-note { margin: 0; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
+.setup-note a { color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
 .setup-error { margin: 0; color: var(--ow-color-error); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 .setup-facts { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .setup-facts div { padding: 8px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }

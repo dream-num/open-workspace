@@ -19,6 +19,20 @@ export interface MalwareScanResult {
 
 const containsEicar = (value: string) => value.includes(EICAR_TEST_SIGNATURE);
 
+/** Extracts candidate normalized filenames (pre-NUL and control-char stripped, trailing dots/spaces removed). */
+function dangerousFilename(rawName: string): boolean {
+  const candidates = new Set<string>();
+  const beforeNul = rawName.split("\u0000")[0] ?? "";
+  for (const part of [rawName, beforeNul]) {
+    const cleaned = part.replace(/[\u0000-\u001f\u007f]/g, "").trim().replace(/[. ]+$/g, "").toLowerCase();
+    if (cleaned) candidates.add(cleaned);
+  }
+  for (const candidate of candidates) {
+    if (DANGEROUS_EXTENSIONS.some((ext) => candidate.endsWith(ext))) return true;
+  }
+  return false;
+}
+
 /** Scans message body and attachments for malware signatures (including EICAR) and blocked executable extensions. */
 export function scanForMalware(
   input: { text?: string; html?: string; attachments?: { name: string; bytes?: Uint8Array }[] },
@@ -33,8 +47,7 @@ export function scanForMalware(
     }
   }
   for (const file of input.attachments ?? []) {
-    const lowerName = file.name.trim().toLowerCase();
-    if (policy.blockExecutableAttachments && DANGEROUS_EXTENSIONS.some((ext) => lowerName.endsWith(ext))) {
+    if (policy.blockExecutableAttachments && dangerousFilename(file.name)) {
       return {
         clean: false,
         code: "EXECUTABLE_ATTACHMENT_BLOCKED",

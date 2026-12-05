@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useSession } from "@open-workspace/client-core/account";
 import { describe } from "@open-workspace/client-core/apps";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { Cover } from "@open-workspace/client-core/covers";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
@@ -246,34 +247,47 @@ export function Original({ mailbox, message, onClose }: { mailbox: string; messa
 /** Inline calendar invitation card (BP22): shows parsed iCalendar details with direct RSVP into Calendar. */
 export function CalendarInviteCard({ mailbox, invite }: { mailbox: string; invite: MailCalendarInvite }) {
   const t = useT();
+  const session = useSession();
+  const attendee = session?.principal?.user.email || mailbox;
   const [reply, setReply] = useState<"ACCEPTED" | "TENTATIVE" | "DECLINED">();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [problem, setProblem] = useState("");
+  const safeIcs = (value: string) => value.replace(/[\r\n]+/g, " ").trim();
   async function respond(partstat: "ACCEPTED" | "TENTATIVE" | "DECLINED") {
     if (busy) return;
-    setBusy(true); setStatus("");
-    const ics = [
-      "BEGIN:VCALENDAR",
-      "VERSION:2.0",
-      "METHOD:REPLY",
-      "BEGIN:VEVENT",
-      `UID:${invite.uid}`,
-      `SUMMARY:${invite.summary}`,
-      ...(invite.start ? [`DTSTART:${invite.start}`] : []),
-      ...(invite.end ? [`DTEND:${invite.end}`] : []),
-      ...(invite.organizer ? [`ORGANIZER:mailto:${invite.organizer}`] : []),
-      `ATTENDEE;PARTSTAT=${partstat}:mailto:${mailbox}`,
-      "END:VEVENT",
-      "END:VCALENDAR",
-    ].join("\r\n");
+    setBusy(true); setStatus(""); setProblem("");
     try {
-      await callCapability("calendar.event.respond", { ics });
+      const uid = safeIcs(invite.uid);
+      if (uid.endsWith("@open-workspace")) {
+        const ics = [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "METHOD:REPLY",
+          "BEGIN:VEVENT",
+          `UID:${uid}`,
+          `SUMMARY:${safeIcs(invite.summary)}`,
+          ...(invite.start ? [`DTSTART:${safeIcs(invite.start)}`] : []),
+          ...(invite.end ? [`DTEND:${safeIcs(invite.end)}`] : []),
+          ...(invite.organizer ? [`ORGANIZER:mailto:${safeIcs(invite.organizer)}`] : []),
+          `ATTENDEE;PARTSTAT=${partstat}:mailto:${safeIcs(attendee)}`,
+          "END:VEVENT",
+          "END:VCALENDAR",
+        ].join("\r\n");
+        await callCapability("calendar.event.respond", { ics });
+      } else if (partstat !== "DECLINED") {
+        // External iCalendar invitations live outside the local calendar; accepting or marking tentative imports the event.
+        await callCapability("calendar.event.import", { ics: invite.raw });
+      }
       setReply(partstat);
       setStatus(t(`mail.invite.responded.${partstat.toLowerCase()}`));
-    } catch {
-      // Calendar event may only exist in the external organizer's calendar; record local RSVP feedback cleanly.
-      setReply(partstat);
-      setStatus(t(`mail.invite.responded.${partstat.toLowerCase()}`));
+    } catch (failure) {
+      if (failure instanceof CapabilityRefusal && (failure.code === "not_found" || failure.code === "not_enabled")) {
+        setReply(partstat);
+        setStatus(t(`mail.invite.responded.${partstat.toLowerCase()}`));
+      } else {
+        setProblem(errorText(failure));
+      }
     } finally {
       setBusy(false);
     }
@@ -296,6 +310,7 @@ export function CalendarInviteCard({ mailbox, invite }: { mailbox: string; invit
         className={reply === choice ? "ml-filled" : "ml-outlined"} disabled={busy} aria-pressed={reply === choice}
         onClick={() => void respond(choice)}>{t(`mail.invite.${choice.toLowerCase()}`)}</button>)}
       {status && <span className="ml-muted" role="status">{status}</span>}
+      {problem && <span className="ml-why" role="alert">{problem}</span>}
     </div>
   </section>;
 }

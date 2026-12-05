@@ -548,6 +548,9 @@ export function createAccounts(deps: AccountsDeps) {
      * one the servers accept the token for.
      */
     async connectImap(context: ExecutionContext, input: { address: string; name?: string; user?: string; imap: MailServerAddress; smtp: MailServerAddress }) {
+      if (!await settings.imapEnabled(context.workspace)) {
+        throw new WorkspaceError("forbidden", "External IMAP access has been disabled by your organization administrator.", { detail: { reason: "IMAP_DISABLED" } });
+      }
       await allowed(context, "imap");
       const { address, server } = await imapServers(context, input, "a token");
       const app = await application(context.workspace, "imap");

@@ -176,15 +176,25 @@ export function appendLegalSignatureText(text: string, signature: string): strin
   return normalized ? `${normalized}\n\n--\n${footer}` : `--\n${footer}`;
 }
 
-/** Appends the organization's mandatory legal signature to HTML body, idempotently. */
+/** Appends the organization's mandatory legal signature to HTML body, idempotently and resistant to caller-supplied markers. */
 export function appendLegalSignatureHtml(html: string, signature: string): string {
   const footer = signature.trim();
   if (!footer) return html;
-  const escaped = footer.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r?\n/g, "<br>");
+  const escaped = footer
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/\r?\n/g, "<br>");
   const marker = `data-ow-legal-signature="1"`;
-  if (html.includes(marker) && html.includes(escaped)) return html;
   const block = `<hr><div ${marker} style="color:#5e5e5e;font-size:12px;margin-top:12px">${escaped}</div>`;
-  return /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${block}</body>`) : `${html}${block}`;
+  const bodyClose = /<\/body>/i.exec(html);
+  const beforeEnd = (bodyClose ? html.slice(0, bodyClose.index) : html).trimEnd();
+  if (beforeEnd.endsWith(block)) return html;
+  // Strip any caller-supplied marker attributes (including inside comments or hidden tags) before appending the canonical footer.
+  const cleaned = html.replace(/data-ow-legal-signature\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "data-ow-untrusted-signature=\"0\"");
+  return /<\/body>/i.test(cleaned) ? cleaned.replace(/<\/body>/i, `${block}</body>`) : `${cleaned}${block}`;
 }
 
 const str = (description: string) => ({ type: "string", description });

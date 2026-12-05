@@ -444,5 +444,104 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(inviteThread.messages[0].calendarInvite?.summary, "Architecture Sync");
     assert.equal(inviteThread.messages[0].calendarInvite?.location, "Room 4B");
     assert.equal(inviteThread.messages[0].calendarInvite?.organizer, "alice@openworkspace.test");
+
+    // --- Security & correctness regression tests (PR #1164 review) ---
+
+    // R1: SSRF & host validation on mail.gateway.set + sanitized error on gateway.test.
+    for (const badHost of ["169.254.169.254", "10.0.0.1", "0.0.0.0", "http://evil.example/path"]) {
+      const refused = await capability("mail.gateway.set", { enabled: true, host: badHost, port: 587, security: "starttls" }, ada);
+      assert.ok(refused.status === 400 || refused.status === 403, `Expected SSRF refusal for ${badHost}, got ${refused.status}: ${JSON.stringify(refused.body)}`);
+    }
+    // Unreachable loopback port returns sanitized detail without leaking raw socket/banner strings.
+    await ok("mail.gateway.set", { enabled: true, host: "127.0.0.1", port: 9, security: "none" });
+    const badGwTest = await ok<{ ok: boolean; detail: string }>("mail.gateway.test");
+    assert.equal(badGwTest.ok, false);
+    assert.ok(!badGwTest.detail.includes("ECONNREFUSED"), badGwTest.detail);
+    // Restore working loopback gateway for mixed-send test below.
+    await ok("mail.gateway.set", { enabled: true, host: smtp.host, port: smtp.port, security: "none", user: "relay-user", secret: "relay-pass" });
+
+    // R2: Inbound 50 MB / maxInboundAttachmentBytes cannot be bypassed by setting size: 0 with large base64 content.
+    await ok("mail.security.policy.set", { maxInboundAttachmentBytes: 1024 * 1024 });
+    const bigBase64 = Buffer.alloc(1024 * 1024 + 128, 66).toString("base64");
+    const sizeZeroBypass = await capability("mail.inbound.receive", {
+      from: "sender@outside.example", to: "bob@openworkspace.test", subject: "Size zero bypass", text: "Attempt",
+      attachments: [{ name: "huge.bin", type: "application/octet-stream", size: 0, content: bigBase64 }],
+    }, ada);
+    assert.equal(sizeZeroBypass.status, 400, JSON.stringify(sizeZeroBypass.body));
+    assert.equal((sizeZeroBypass.body.detail as { reason?: string })?.reason, "ATTACHMENT_TOO_LARGE");
+    await ok("mail.security.policy.set", { maxInboundAttachmentBytes: MAIL_INBOUND_ATTACHMENT_LIMIT });
+
+    // R3: Malware & executable scanning on draft.save, filename normalization (payload.exe.), and forwarded blobId attachments.
+    const badDraftExe = await capability("mail.draft.save", {
+      mailbox: "alice@openworkspace.test", subject: "Bad draft", text: "Hi",
+      attachments: [{ name: "payload.exe.", type: "application/octet-stream", content: Buffer.from("MZ").toString("base64") }],
+    }, ada);
+    assert.equal(badDraftExe.status, 400);
+    assert.equal((badDraftExe.body.detail as { reason?: string })?.reason, "EXECUTABLE_ATTACHMENT_BLOCKED");
+
+    const badDraftEicar = await capability("mail.draft.save", {
+      mailbox: "alice@openworkspace.test", subject: "Eicar draft", text: "Hi",
+      attachments: [{ name: "note.txt", type: "text/plain", content: eicarBase64 }],
+    }, ada);
+    assert.equal(badDraftEicar.status, 400);
+    assert.equal((badDraftEicar.body.detail as { reason?: string })?.reason, "INFECTED_ATTACHMENT");
+
+    // Deliver an EICAR attachment while virus scanning is temporarily disabled, then re-enable and verify forwarding it is blocked!
+    await ok("mail.security.policy.set", { virusScanEnabled: false });
+    const dormantInfected = await ok<{ id: string }>("mail.inbound.receive", {
+      from: "old@outside.example", to: "alice@openworkspace.test", subject: "Dormant file", text: "Stored earlier",
+      attachments: [{ name: "legacy.txt", type: "text/plain", content: eicarBase64 }],
+    });
+    await ok("mail.security.policy.set", { virusScanEnabled: true });
+    const forwardBlocked = await capability("mail.message.forward", {
+      mailbox: "alice@openworkspace.test", message: dormantInfected.id, to: ["bob@openworkspace.test"], text: "Forwarding",
+    }, ada);
+    assert.equal(forwardBlocked.status, 400, JSON.stringify(forwardBlocked.body));
+    assert.equal((forwardBlocked.body.detail as { reason?: string })?.reason, "INFECTED_ATTACHMENT");
+
+    // R4: Personal sender blocking never mutates shared mailboxes and never leaks admin's blocklist onto another member's mailbox.
+    const adaId = members.find((m) => /ada/i.test(m.name))!.userId;
+    await ok("mail.admin.binding.set", { user: adaId, address: "alice@openworkspace.test", bound: true });
+    await ok("mail.shared.create", { address: "support@openworkspace.test", name: "Support" });
+    await ok("mail.shared.member.set", { mailbox: "support@openworkspace.test", user: adaId, read: true, sendAs: true, manage: true });
+    await ok("mail.message.send", { mailbox: "bob@openworkspace.test", to: ["support@openworkspace.test"], subject: "Shared ticket", text: "Help please" });
+    const blockOnShared = await ok<{ moved: number }>("mail.sender.block", { sender: "bob@openworkspace.test", action: "spam", mailbox: "support@openworkspace.test" });
+    assert.equal(blockOnShared.moved, 0);
+    const sharedInbox = await ok<{ messages: { subject: string }[] }>("mail.message.search", { mailbox: "support@openworkspace.test", folder: "inbox" });
+    assert.ok(sharedInbox.messages.some((m) => m.subject === "Shared ticket"), "Shared mailbox inbox must not be mutated by personal block");
+    await ok("mail.sender.unblock", { sender: "bob@openworkspace.test" });
+
+    await ok("mail.sender.block", { sender: "only-ada-blocks@noise.example", action: "spam" });
+    const graceReceivesAdaBlocked = await ok<{ folder: string }>("mail.inbound.receive", {
+      from: "only-ada-blocks@noise.example", to: "grace@openworkspace.test", subject: "For Grace only", text: "Should reach Grace inbox",
+    });
+    assert.equal(graceReceivesAdaBlocked.folder, "inbox");
+
+    // R6: Outbound quarantine rule refuses delivery (ORG_RULE_QUARANTINED) + mixed local+external gateway send delivers once with blobId attachments.
+    const qRule = await ok<{ rule: { id: string } }>("mail.org.rule.create", {
+      name: "Quarantine sensitive outbound", direction: "outbound", priority: 5,
+      conditions: { subjectContains: "QUARANTINE-OUT" },
+      action: { type: "quarantine", reason: "Held by outbound quarantine rule." },
+    });
+    const qBlocked = await capability("mail.message.send", {
+      mailbox: "alice@openworkspace.test", to: ["bob@openworkspace.test"], subject: "Re: QUARANTINE-OUT", text: "Blocked",
+    }, ada);
+    assert.equal(qBlocked.status, 403, JSON.stringify(qBlocked.body));
+    assert.equal((qBlocked.body.detail as { reason?: string })?.reason, "ORG_RULE_QUARANTINED");
+    await ok("mail.org.rule.delete", { id: qRule.rule.id });
+
+    // Mixed local + external send forwarding a clean blobId attachment: Bob gets 1 local copy, SMTP gateway gets ONLY the external recipient + attachment bytes.
+    const cleanOrig = await ok<{ id: string }>("mail.inbound.receive", {
+      from: "colleague@outside.example", to: "alice@openworkspace.test", subject: "Clean doc", text: "See attached",
+      attachments: [{ name: "brief.txt", type: "text/plain", content: Buffer.from("BRIEF-PAYLOAD-BYTES", "utf8").toString("base64") }],
+    });
+    const smtpBefore = smtp.received.length;
+    const mixedOutcome = await ok<{ state: string; recipients: { address: string; state: string }[] }>("mail.message.forward", {
+      mailbox: "alice@openworkspace.test", message: cleanOrig.id, to: ["bob@openworkspace.test", "mixed-ext@outside.example"], text: "Sharing with both",
+    });
+    assert.equal(mixedOutcome.state, "submitted");
+    assert.equal(smtp.received.length, smtpBefore + 1);
+    assert.deepEqual(smtp.received[smtp.received.length - 1].to, ["mixed-ext@outside.example"]);
+    assert.ok(smtp.received[smtp.received.length - 1].data.includes("brief.txt"), "Gateway MIME must include downloaded blobId attachment");
   });
 }

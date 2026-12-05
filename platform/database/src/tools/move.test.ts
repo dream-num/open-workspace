@@ -334,6 +334,30 @@ async function seeded() {
     text: "Ship release 2.0 on Friday.", provenance: { sourceKind: "manual", writtenBy: "u-ada", writtenByKind: "person" },
     version: 1, createdAt: now, updatedAt: now + 1,
   });
+  await copilot.putConnector({
+    id: "conn-move", workspace: "default", kind: "code", scope: "personal", ownerId: "u-ada", name: "Local repo",
+    enabled: true, code: { sourceType: "upload", fileCount: 1, totalBytes: 18 },
+    codeFiles: [{ path: "src/app.ts", content: "export const v = 1;", size: 19 }],
+    createdAt: now, updatedAt: now + 1, version: 1,
+  });
+  await copilot.putGem({
+    id: "gem-move", workspace: "default", scope: "organization", ownerId: "u-ada", ownerName: "Ada",
+    name: "Launch Specialist", description: "Checks launch readiness", instructions: "Cite every claim.",
+    sourceFiles: ["sheet"], connectorIds: ["conn-move"], apps: ["drive", "office"],
+    createdAt: now, updatedAt: now + 1, version: 1,
+  });
+  await copilot.putResearchReport({
+    id: "rep-move", workspace: "default", userId: "u-ada", query: "Q4 budget", title: "Q4 Budget Report",
+    summary: "Budget totals 1300.", sections: [{ heading: "Overview", body: "Verified.", citationIds: ["c1"] }],
+    citations: [{ id: "c1", source: "drive", title: "Budget", excerpt: "Item Cost" }],
+    sourcesUsed: ["drive"], createdAt: now, updatedAt: now + 1,
+  });
+  await copilot.putDailyBriefing({
+    id: "brief-move", workspace: "default", userId: "u-ada", day: "2026-12-05",
+    summary: "One meeting and one task today.", script: "Good morning. You have one meeting and one task today.",
+    highlights: [{ app: "todos", title: "Prepare launch deck", detail: "Open task" }],
+    appsIncluded: ["todos"], spoken: false, speechUnavailableReason: "No speech model configured.", createdAt: now + 2,
+  });
   const knowledge = sqliteKnowledge(database);
   const resource = { workspace: "default", type: "drive.file", id: "sheet" };
   await knowledge.replace(resource, await knowledge.begin(resource), {
@@ -473,6 +497,7 @@ function expectedTables() {
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 }, { table: "agent_accounts", rows: 0 }, { table: "copilot_agents", rows: 0 }, { table: "copilot_agent_notes", rows: 0 }, { table: "copilot_place_memories", rows: 1 },
     { table: "copilot_agent_work", rows: 0 }, { table: "copilot_agent_inbox", rows: 0 }, { table: "copilot_activity", rows: 0 }, { table: "copilot_failures", rows: 0 }, { table: "copilot_thread_notices", rows: 0 },
     { table: "copilot_skills", rows: 0 }, { table: "copilot_skill_states", rows: 0 },
+    { table: "copilot_connectors", rows: 1 }, { table: "copilot_gems", rows: 1 }, { table: "copilot_research_reports", rows: 1 }, { table: "copilot_daily_briefings", rows: 1 },
     { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
     { table: "notification_notices", rows: 0 }, { table: "notification_mail_state", rows: 0 }, { table: "organization_glossaries", rows: 1 },
     { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
@@ -643,6 +668,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresCopilot(target).runs("default", "s1", "u-ada"), await sqliteCopilot(source).runs("default", "s1", "u-ada"));
   assert.deepEqual(await postgresCopilot(target).sessions("default", "u-ada", 10), await sqliteCopilot(source).sessions("default", "u-ada", 10));
   assert.deepEqual(await postgresCopilot(target).placeMemories("default", "meeting_series", "moved-meeting"), await sqliteCopilot(source).placeMemories("default", "meeting_series", "moved-meeting"));
+  assert.deepEqual(await postgresCopilot(target).connector("default", "conn-move"), await sqliteCopilot(source).connector("default", "conn-move"));
+  assert.deepEqual(await postgresCopilot(target).gem("default", "gem-move"), await sqliteCopilot(source).gem("default", "gem-move"));
+  assert.deepEqual(await postgresCopilot(target).researchReport("default", "rep-move"), await sqliteCopilot(source).researchReport("default", "rep-move"));
+  assert.deepEqual(await postgresCopilot(target).dailyBriefing("default", "u-ada", "2026-12-05"), await sqliteCopilot(source).dailyBriefing("default", "u-ada", "2026-12-05"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

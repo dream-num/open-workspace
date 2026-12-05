@@ -1,8 +1,11 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
-import type { StoredNotice, StoredActivity, StoredFailure, StoredInboxItem, StoredSkill, StoredWork } from "@open-workspace/copilot-server/repository";
+import type {
+  StoredActivity, StoredConnector, StoredDailyBriefing, StoredFailure, StoredGem,
+  StoredInboxItem, StoredNotice, StoredResearchReport, StoredSkill, StoredWork,
+} from "@open-workspace/copilot-server/repository";
 import {
-  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, placeMemoryColumns, placeMemoryRow, placeMemoryValues, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
+  activityValues, agentColumns, agentRow, agentValues, bodyOf, connectorValues, dailyBriefingValues, failureValues, gemValues, inboxValues, noteRow, placeMemoryColumns, placeMemoryRow, placeMemoryValues, researchReportValues, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
   type AgentRow, type BodyRow, type NoteRow, type PlaceMemoryRow, type RunRow, type SessionRow, type SkillStateRow,
 } from "../schema/copilot.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
@@ -81,6 +84,24 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
   const skillStates = sql("SELECT * FROM copilot_skill_states WHERE workspace_id = ? AND person_id = ? ORDER BY skill_id");
   const putSkillState = sql(`INSERT INTO copilot_skill_states (workspace_id, person_id, skill_id, state, at) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, person_id, skill_id) DO UPDATE SET state = excluded.state, at = excluded.at`);
+  const connector = sql("SELECT body FROM copilot_connectors WHERE workspace_id = ? AND id = ?");
+  const connectors = sql("SELECT body FROM copilot_connectors WHERE workspace_id = ? AND (? IS NULL OR kind = ?) ORDER BY updated_at DESC, id");
+  const putConnector = sql(`INSERT INTO copilot_connectors (workspace_id, id, kind, scope, owner_id, created_at, updated_at, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, scope = excluded.scope, owner_id = excluded.owner_id, updated_at = excluded.updated_at, body = excluded.body`);
+  const removeConnector = sql("DELETE FROM copilot_connectors WHERE workspace_id = ? AND id = ?");
+  const gem = sql("SELECT body FROM copilot_gems WHERE workspace_id = ? AND id = ?");
+  const gems = sql("SELECT body FROM copilot_gems WHERE workspace_id = ? AND (? IS NULL OR scope = ?) ORDER BY updated_at DESC, id");
+  const putGem = sql(`INSERT INTO copilot_gems (workspace_id, id, scope, owner_id, created_at, updated_at, body) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, id) DO UPDATE SET scope = excluded.scope, owner_id = excluded.owner_id, updated_at = excluded.updated_at, body = excluded.body`);
+  const removeGem = sql("DELETE FROM copilot_gems WHERE workspace_id = ? AND id = ?");
+  const researchReport = sql("SELECT body FROM copilot_research_reports WHERE workspace_id = ? AND id = ?");
+  const researchReports = sql("SELECT body FROM copilot_research_reports WHERE workspace_id = ? AND user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?");
+  const putResearchReport = sql(`INSERT INTO copilot_research_reports (workspace_id, id, user_id, created_at, updated_at, body) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, id) DO UPDATE SET updated_at = excluded.updated_at, body = excluded.body`);
+  const dailyBriefing = sql("SELECT body FROM copilot_daily_briefings WHERE workspace_id = ? AND user_id = ? AND day = ? ORDER BY created_at DESC, id DESC LIMIT 1");
+  const dailyBriefings = sql("SELECT body FROM copilot_daily_briefings WHERE workspace_id = ? AND user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?");
+  const putDailyBriefing = sql(`INSERT INTO copilot_daily_briefings (workspace_id, id, user_id, day, created_at, body) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, id) DO UPDATE SET day = excluded.day, body = excluded.body`);
   const one = <T>(row: unknown) => row ? bodyOf<T>(row as BodyRow) : undefined;
   const all = <T>(rows: unknown[]) => (rows as BodyRow[]).map((row) => bodyOf<T>(row));
   return repositoryOf<CopilotRepository>(database, {
@@ -170,5 +191,19 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
     },
     skillStates: (workspace, person) => (skillStates.all(workspace, person) as SkillStateRow[]).map(skillStateRow),
     putSkillState(entry) { putSkillState.run(entry.workspace, entry.person, entry.skill, entry.state, entry.at); },
+    connector: (workspace, id) => one<StoredConnector>(connector.get(workspace, id)),
+    connectors: (workspace, filter) => all<StoredConnector>(connectors.all(workspace, filter?.kind ?? null, filter?.kind ?? null)),
+    putConnector(entry) { putConnector.run(...connectorValues(entry)); },
+    removeConnector: (workspace, id) => removeConnector.run(workspace, id).changes > 0,
+    gem: (workspace, id) => one<StoredGem>(gem.get(workspace, id)),
+    gems: (workspace, scope) => all<StoredGem>(gems.all(workspace, scope ?? null, scope ?? null)),
+    putGem(entry) { putGem.run(...gemValues(entry)); },
+    removeGem: (workspace, id) => removeGem.run(workspace, id).changes > 0,
+    researchReport: (workspace, id) => one<StoredResearchReport>(researchReport.get(workspace, id)),
+    researchReports: (workspace, userId, limit) => all<StoredResearchReport>(researchReports.all(workspace, userId, limit)),
+    putResearchReport(entry) { putResearchReport.run(...researchReportValues(entry)); },
+    dailyBriefing: (workspace, userId, day) => one<StoredDailyBriefing>(dailyBriefing.get(workspace, userId, day)),
+    dailyBriefings: (workspace, userId, limit) => all<StoredDailyBriefing>(dailyBriefings.all(workspace, userId, limit)),
+    putDailyBriefing(entry) { putDailyBriefing.run(...dailyBriefingValues(entry)); },
   });
 }

@@ -95,6 +95,7 @@
     "./place-memory": "./src/place-memory.ts",
     "./transport": "./src/transport.ts",
     "./trusted-domains": "./src/trusted-domains.ts",
-    "./wake-name": "./src/wake-name.ts"
+    "./wake-name": "./src/wake-name.ts",
+    "./workspace-connectors": "./src/workspace-connectors.ts"
   }
 }

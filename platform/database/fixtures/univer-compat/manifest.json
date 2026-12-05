@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "univerSdkVersion": "1.6.0",
+  "headlessUniverVersion": "1.6.0",
+  "fixtures": {
+    "doc": "sample-doc.json",
+    "sheet": "sample-sheet.json",
+    "slide": "sample-slide.json",
+    "table": "sample-table.json"
+  },
+  "primaryBaseField": "Name"
+}

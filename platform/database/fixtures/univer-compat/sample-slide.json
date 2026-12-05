@@ -1,0 +1,728 @@
+{
+  "id": "compat-sample-slide",
+  "name": "Q4 Stability Deck",
+  "appVersion": "1.6.0",
+  "locale": "enUS",
+  "defaultPageSize": {
+    "width": 960,
+    "height": 540
+  },
+  "slideOrder": [
+    "qnNgkY",
+    "2wIXxP",
+    "AnlW3B"
+  ],
+  "slides": {
+    "qnNgkY": {
+      "id": "qnNgkY",
+      "pageType": "slide",
+      "name": "Title Slide",
+      "elementOrder": [
+        "7koJV7",
+        "A98n3s"
+      ],
+      "elements": {
+        "7koJV7": {
+          "id": "7koJV7",
+          "type": "placeholder",
+          "placeholder": {
+            "id": "ph-center-title",
+            "type": "centerTitle"
+          },
+          "transform": {
+            "left": 48,
+            "top": 151.20000000000002,
+            "width": 864,
+            "height": 100,
+            "rotation": 0
+          },
+          "text": "Open Workspace Q4 Review",
+          "name": "placeholder 1"
+        },
+        "A98n3s": {
+          "id": "A98n3s",
+          "type": "placeholder",
+          "placeholder": {
+            "id": "ph-subtitle",
+            "type": "subtitle"
+          },
+          "transform": {
+            "left": 48,
+            "top": 267.20000000000005,
+            "width": 864,
+            "height": 56,
+            "rotation": 0
+          },
+          "text": "Stability and Upgrade Readiness",
+          "name": "placeholder 2"
+        }
+      },
+      "showMasterSp": true,
+      "masterPageId": "master-default",
+      "layoutPageId": "layout-title",
+      "speakerNotes": "Welcome everyone to the Q4 review."
+    },
+    "2wIXxP": {
+      "id": "2wIXxP",
+      "pageType": "slide",
+      "name": "Title and Content",
+      "elementOrder": [
+        "2Um8cE",
+        "wOfYTn"
+      ],
+      "elements": {
+        "2Um8cE": {
+          "id": "2Um8cE",
+          "type": "placeholder",
+          "placeholder": {
+            "id": "ph-title",
+            "type": "title"
+          },
+          "transform": {
+            "left": 48,
+            "top": 32,
+            "width": 864,
+            "height": 76,
+            "rotation": 0
+          },
+          "text": "Key Highlights",
+          "name": "placeholder 1"
+        },
+        "wOfYTn": {
+          "id": "wOfYTn",
+          "type": "placeholder",
+          "placeholder": {
+            "id": "ph-body",
+            "type": "body"
+          },
+          "transform": {
+            "left": 48,
+            "top": 128,
+            "width": 864,
+            "height": 380,
+            "rotation": 0
+          },
+          "text": "Zero data loss across upgrades\nDual SQLite and PostgreSQL drills\nFull Univer document fidelity",
+          "name": "placeholder 2"
+        }
+      },
+      "showMasterSp": true,
+      "masterPageId": "master-default",
+      "layoutPageId": "layout-title-body",
+      "speakerNotes": "Emphasize dual database coverage."
+    },
+    "AnlW3B": {
+      "id": "AnlW3B",
+      "pageType": "slide",
+      "name": "Section Header",
+      "elementOrder": [
+        "S1hKn4",
+        "p43ZOe"
+      ],
+      "elements": {
+        "S1hKn4": {
+          "id": "S1hKn4",
+          "type": "placeholder",
+          "placeholder": {
+            "id": "ph-center-title",
+            "type": "centerTitle"
+          },
+          "transform": {
+            "left": 48,
+            "top": 135,
+            "width": 864,
+            "height": 100,
+            "rotation": 0
+          },
+          "text": "Next Steps",
+          "name": "placeholder 1"
+        },
+        "p43ZOe": {
+          "id": "p43ZOe",
+          "type": "placeholder",
+          "placeholder": {
+            "id": "ph-text",
+            "type": "text"
+          },
+          "transform": {
+            "left": 48,
+            "top": 251,
+            "width": 864,
+            "height": 56,
+            "rotation": 0
+          },
+          "text": "Launch internal LAN trial",
+          "name": "placeholder 2"
+        }
+      },
+      "showMasterSp": true,
+      "masterPageId": "master-default",
+      "layoutPageId": "layout-section-header",
+      "speakerNotes": "Collect trial feedback from engineering."
+    }
+  },
+  "activeSlideId": "qnNgkY",
+  "theme": {
+    "id": "office",
+    "name": "Office Theme",
+    "colorScheme": {
+      "dk1": "#000000",
+      "lt1": "#ffffff",
+      "dk2": "#44546a",
+      "lt2": "#e7e6e6",
+      "acc1": "#4472c4",
+      "acc2": "#ed7d31",
+      "acc3": "#a5a5a5",
+      "acc4": "#ffc000",
+      "acc5": "#5b9bd5",
+      "acc6": "#70ad47",
+      "hlink": "#0563c1",
+      "folHlink": "#954f72"
+    },
+    "fontScheme": {
+      "heading": "Calibri Light",
+      "body": "Calibri"
+    },
+    "fmtScheme": {
+      "name": "Office",
+      "fillStyleLst": [
+        {
+          "fillType": 2,
+          "color": "#4472c4",
+          "opacity": 0.2
+        },
+        {
+          "fillType": 2,
+          "color": "#4472c4",
+          "opacity": 1
+        },
+        {
+          "fillType": 3,
+          "gradientAngle": 90,
+          "gradientStops": [
+            {
+              "position": 0,
+              "color": "#5b9bd5"
+            },
+            {
+              "position": 1,
+              "color": "#4472c4"
+            }
+          ]
+        }
+      ],
+      "lnStyleLst": [
+        {
+          "lineStrokeType": 2,
+          "color": "#4472c4",
+          "width": 1,
+          "opacity": 1
+        },
+        {
+          "lineStrokeType": 2,
+          "color": "#44546a",
+          "width": 1.5,
+          "opacity": 1
+        },
+        {
+          "lineStrokeType": 2,
+          "color": "#000000",
+          "width": 2.25,
+          "opacity": 1
+        }
+      ],
+      "effectStyleLst": [
+        {},
+        {
+          "outerShadow": {
+            "color": "rgba(0, 0, 0, 0.18)",
+            "blurRadius": 4,
+            "direction": 45,
+            "distance": 2,
+            "rotateWithShape": false
+          }
+        },
+        {
+          "outerShadow": {
+            "color": "rgba(0, 0, 0, 0.28)",
+            "blurRadius": 8,
+            "direction": 45,
+            "distance": 4,
+            "rotateWithShape": false
+          }
+        }
+      ],
+      "bgFillStyleLst": [
+        {
+          "fillType": 2,
+          "color": "#ffffff",
+          "opacity": 1
+        },
+        {
+          "fillType": 2,
+          "color": "#e7e6e6",
+          "opacity": 1
+        },
+        {
+          "fillType": 3,
+          "gradientAngle": 90,
+          "gradientStops": [
+            {
+              "position": 0,
+              "color": "#ffffff"
+            },
+            {
+              "position": 1,
+              "color": "#e7e6e6"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "masterPageOrder": [
+    "master-default"
+  ],
+  "masterPages": {
+    "master-default": {
+      "id": "master-default",
+      "pageType": "master",
+      "name": "Office Theme",
+      "pageSize": {
+        "width": 960,
+        "height": 540
+      },
+      "elementOrder": [],
+      "elements": {},
+      "background": {
+        "type": "solid",
+        "color": "#ffffff"
+      }
+    }
+  },
+  "layoutPageOrder": [
+    "layout-title",
+    "layout-title-body",
+    "layout-section-header",
+    "layout-two-columns",
+    "layout-comparison",
+    "layout-blank",
+    "layout-title-only",
+    "layout-picture-caption"
+  ],
+  "layoutPages": {
+    "layout-title": {
+      "id": "layout-title",
+      "pageType": "layout",
+      "layoutType": "title",
+      "name": "Title Slide",
+      "masterPageId": "master-default",
+      "pageSize": {
+        "width": 960,
+        "height": 540
+      },
+      "elementOrder": [
+        "ph-center-title",
+        "ph-subtitle"
+      ],
+      "elements": {
+        "ph-center-title": {
+          "id": "ph-center-title",
+          "type": "placeholder",
+          "transform": {
+            "left": 48,
+            "top": 151.20000000000002,
+            "width": 864,
+            "height": 100
+          },
+          "placeholder": {
+            "id": "ph-center-title",
+            "type": "centerTitle"
+          }
+        },
+        "ph-subtitle": {
+          "id": "ph-subtitle",
+          "type": "placeholder",
+          "transform": {
+            "left": 48,
+            "top": 267.20000000000005,
+            "width": 864,
+            "height": 56
+          },
+          "placeholder": {
+            "id": "ph-subtitle",
+            "type": "subtitle"
+          }
+        }
+      }
+    },
+    "layout-title-body": {
+      "id": "layout-title-body",
+      "pageType": "layout",
+      "layoutType": "titleAndBody",
+      "name": "Title and Content",
+      "masterPageId": "master-default",
+      "pageSize": {
+        "width": 960,
+        "height": 540
+      },
+      "elementOrder": [
+        "ph-title",
+        "ph-body"
+      ],
+      "elements": {
+        "ph-title": {
+          "id": "ph-title",
+          "type": "placeholder",
+          "transform": {
+            "left": 48,
+            "top": 32,
+            "width": 864,
+            "height": 76
+          },
+          "placeholder": {
+            "id": "ph-title",
+            "type": "title"
+          }
+        },
+        "ph-body": {
+          "id": "ph-body",
+          "type": "placeholder",
+          "transform": {
+            "left": 48,
+            "top": 128,
+            "width": 864,
+            "height": 380
+          },
+          "placeholder": {
+            "id": "ph-body",
+            "type": "body"
+          }
+        }
+      }
+    },
+    "layout-section-header": {
+      "id": "layout-section-header",
+      "pageType": "layout",
+      "layoutType": "sectionHeader",
+      "name": "Section Header",
+      "masterPageId": "master-default",
+      "pageSize": {
+        "width": 960,
+        "height": 540
+      },
+      "elementOrder": [
+        "ph-center-title",
+        "ph-text"
+      ],
+      "elements": {
+        "ph-center-title": {
+          "id": "ph-center-title",
+          "type": "placeholder",
+          "transform": {
+            "left": 48,
+            "top": 135,
+            "width": 864,
+            "height": 100
+          },
+          "placeholder": {
+            "id": "ph-center-title",
+            "type": "centerTitle"
+          }
+        },
+        "ph-text": {
+          "id": "ph-text",
+          "type": "placeholder",
+          "transform": {
+            "left": 48,
+            "top": 251,
+            "width": 864,
+            "height": 56
+          },
+          "placeholder": {
+            "id": "ph-text",
+            "type": "text"
+          }
+        }
+      }
+    },
+    "layout-two-columns": {
+      "id": "layout-two-columns",
+      "pageType": "layout",
+      "layoutType": "twoColumns",
+      "name": "Two Content",
+      "masterPageId": "master-default",
+      "pageSize": {
+        "width": 960,
+        "height": 540
+      },
+      "elementOrder": [
+        "ph-title",
+        "ph-body-left",
+        "ph-body-right"
+      ],
+      "elements": {
+        "ph-title": {
+          "id": "ph-title",
+          "type": "placeholder",
+          "transform": {
+            "left": 48,
+            "top": 32,
+            "width": 864,
+            "height": 76
+          },
+          "placeholder": {
+            "id": "ph-title",
+            "type": "title"
+          }
+        },
+        "ph-body-left": {
+          "id": "ph-body-left",
+          "type": "placeholder",
+          "transform": {
+            "left": 48,
+            "top": 128,
+            "width": 422,
+            "height": 380
+          },
+          "placeholder": {
+            "id": "ph-body-left",
+            "type": "body",
+            "index": 1
+          }
+        },
+        "ph-body-right": {
+          "id": "ph-body-right",
+          "type": "placeholder",
+          "transform": {
+            "left": 490,
+            "top": 128,
+            "width": 422,
+            "height": 380
+          },
+          "placeholder": {
+            "id": "ph-body-right",
+            "type": "body",
+            "index": 2
+          }
+        }
+      }
+    },
+    "layout-comparison": {
+      "id": "layout-comparison",
+      "pageType": "layout",
+      "layoutType": "comparison",
+      "name": "Comparison",
+      "masterPageId": "master-default",
+      "pageSize": {
+        "width": 960,
+        "height": 540
+      },
+      "elementOrder": [
+        "ph-title",
+        "ph-text-left",
+        "ph-text-right",
+        "ph-body-left",
+        "ph-body-right"
+      ],
+      "elements": {
+        "ph-title": {
+          "id": "ph-title",
+          "type": "placeholder",
+          "transform": {
+            "left": 48,
+            "top": 32,
+            "width": 864,
+            "height": 76
+          },
+          "placeholder": {
+            "id": "ph-title",
+            "type": "title"
+          }
+        },
+        "ph-text-left": {
+          "id": "ph-text-left",
+          "type": "placeholder",
+          "transform": {
+            "left": 48,
+            "top": 128,
+            "width": 422,
+            "height": 40
+          },
+          "placeholder": {
+            "id": "ph-text-left",
+            "type": "text",
+            "index": 1
+          }
+        },
+        "ph-text-right": {
+          "id": "ph-text-right",
+          "type": "placeholder",
+          "transform": {
+            "left": 490,
+            "top": 128,
+            "width": 422,
+            "height": 40
+          },
+          "placeholder": {
+            "id": "ph-text-right",
+            "type": "text",
+            "index": 2
+          }
+        },
+        "ph-body-left": {
+          "id": "ph-body-left",
+          "type": "placeholder",
+          "transform": {
+            "left": 48,
+            "top": 176,
+            "width": 422,
+            "height": 332
+          },
+          "placeholder": {
+            "id": "ph-body-left",
+            "type": "body",
+            "index": 1
+          }
+        },
+        "ph-body-right": {
+          "id": "ph-body-right",
+          "type": "placeholder",
+          "transform": {
+            "left": 490,
+            "top": 176,
+            "width": 422,
+            "height": 332
+          },
+          "placeholder": {
+            "id": "ph-body-right",
+            "type": "body",
+            "index": 2
+          }
+        }
+      }
+    },
+    "layout-blank": {
+      "id": "layout-blank",
+      "pageType": "layout",
+      "layoutType": "blank",
+      "name": "Blank",
+      "masterPageId": "master-default",
+      "pageSize": {
+        "width": 960,
+        "height": 540
+      },
+      "elementOrder": [],
+      "elements": {}
+    },
+    "layout-title-only": {
+      "id": "layout-title-only",
+      "pageType": "layout",
+      "layoutType": "titleOnly",
+      "name": "Title Only",
+      "masterPageId": "master-default",
+      "pageSize": {
+        "width": 960,
+        "height": 540
+      },
+      "elementOrder": [
+        "ph-title"
+      ],
+      "elements": {
+        "ph-title": {
+          "id": "ph-title",
+          "type": "placeholder",
+          "transform": {
+            "left": 48,
+            "top": 32,
+            "width": 864,
+            "height": 76
+          },
+          "placeholder": {
+            "id": "ph-title",
+            "type": "title"
+          }
+        }
+      }
+    },
+    "layout-picture-caption": {
+      "id": "layout-picture-caption",
+      "pageType": "layout",
+      "layoutType": "pictureWithCaption",
+      "name": "Picture with Caption",
+      "masterPageId": "master-default",
+      "pageSize": {
+        "width": 960,
+        "height": 540
+      },
+      "elementOrder": [
+        "ph-picture",
+        "ph-caption"
+      ],
+      "elements": {
+        "ph-picture": {
+          "id": "ph-picture",
+          "type": "placeholder",
+          "transform": {
+            "left": 48,
+            "top": 32,
+            "width": 864,
+            "height": 388
+          },
+          "placeholder": {
+            "id": "ph-picture",
+            "type": "picture"
+          }
+        },
+        "ph-caption": {
+          "id": "ph-caption",
+          "type": "placeholder",
+          "transform": {
+            "left": 48,
+            "top": 436,
+            "width": 864,
+            "height": 56
+          },
+          "placeholder": {
+            "id": "ph-caption",
+            "type": "text"
+          }
+        }
+      }
+    }
+  },
+  "resources": [
+    {
+      "name": "UNIVER_OLE_ATTACHMENT_PLUGIN",
+      "data": "{\"files\":{},\"objects\":{}}"
+    },
+    {
+      "name": "UNIVER_EMBED_RESOURCE_PLUGIN",
+      "data": "{\"version\":1,\"embeds\":{}}"
+    },
+    {
+      "name": "SLIDE_OBJECT_PERMISSION_PLUGIN",
+      "data": "[]"
+    },
+    {
+      "name": "SLIDE_FONT_PLUGIN",
+      "data": "{\"fonts\":[]}"
+    },
+    {
+      "name": "SLIDE_CHART_PLUGIN",
+      "data": "{\"dataSources\":{},\"charts\":{}}"
+    },
+    {
+      "name": "SLIDE_TABLE_PLUGIN",
+      "data": "{\"tables\":{},\"themes\":{}}"
+    },
+    {
+      "name": "SLIDE_UNIVER_THREAD_COMMENT_PLUGIN",
+      "data": "{}"
+    },
+    {
+      "name": "UNIVER_EXTERNAL_REFERENCE_PLUGIN",
+      "data": "{\"references\":{}}"
+    }
+  ]
+}

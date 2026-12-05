@@ -114,6 +114,7 @@ const resourceKindFlags = {
   "sites.proposal": true, // A proposed change awaiting review by a Site editor.
   "sites.home": true, // An organization's designated home Site and its navigation and publishers.
   "knowledge.profile": true, // A person’s own evidence for expertise suggestions.
+  "knowledge.notebook": true, // A research notebook, its selected sources and its saved briefing notes.
   "knowledge.source": true, // An indexed source against which Knowledge may search.
   "knowledge.passage": true, // A passage at a particular source and revision.
   "knowledge.summary": true, // A Knowledge answer or summary derived from authorized passages.

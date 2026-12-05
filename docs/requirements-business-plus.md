@@ -235,3 +235,20 @@ Each scenario runs on both SQLite and PostgreSQL; scenarios for visible behavior
 - **DAT-12** Importing a Google-style `/Sales/East` CSV dry-runs changes accurately and imports the same tree twice without duplicates; SCIM enterprise fields populate department, manager, employee id and cost center.
 
 [Package](roadmap.md#business-plus-parity) · [Decision 0074](decisions/0074-departments.md)
+
+
+## Accessibility (BP47)
+
+WCAG 2.2 Level AA compliance across every workspace application for keyboard users, screen readers, and visual contrast in light and dark themes, verified continuously in end-to-end tests with honest documentation of upstream Univer canvas limits.
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| A11Y-001 | P0 | **WCAG 2.2 AA semantics, landmarks, and contrast across all apps.** Every workspace application (Drive, product home pages, editor shell, Calendar, Tasks, Chat, Meet, Contacts, Mail, Sites, Flows, Copilot, Settings, and Admin) satisfies WCAG 2.2 Level AA rules in both light and dark themes: valid document language and title, landmark structure, logical heading hierarchy, accessible names on interactive controls and inputs, valid ARIA roles and attributes, and minimum text contrast (4.5:1 for normal text, 3:1 for large text). |
+| A11Y-002 | P0 | **Keyboard operation and focus management.** Every primary navigation control, toolbar, menu, dialog, and disclosure is operable from the keyboard alone with visible focus indicators, without keyboard traps. Opening a modal dialog moves focus into the dialog, `Escape` dismisses dialogs and popups, and closing restores focus cleanly. Reduced-motion preferences (`prefers-reduced-motion: reduce`) are respected. |
+| A11Y-003 | P0 | **Automated E2E verification and honest editor-canvas boundaries.** End-to-end tests run automated WCAG 2.2 AA checks (`@axe-core/playwright`) across every workspace application in light and dark themes, plus keyboard and dialog checks. Where the embedded Univer 1.6.0 canvas editors (`.univer-mount`) cannot expose canvas content to assistive technology yet, those exclusions are explicitly scoped in tests and documented in [docs/ui/accessibility.md](ui/accessibility.md) rather than faked. |
+
+### Acceptance
+
+| Scenario | Acceptance |
+| --- | --- |
+| A11Y-AT-01 | Automated Playwright tests (`tests/accessibility.spec.ts`) run `@axe-core/playwright` (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`) with zero violations across Drive, product home and editor shell (excluding `.univer-mount`), Calendar, Tasks, Chat, Meet, Contacts, Mail, Sites, Flows, Copilot, Settings, and Admin in both light and dark themes, verify keyboard Tab navigation, visible focus indicators, and `Escape` dismissal on modal dialogs, and [docs/ui/accessibility.md](ui/accessibility.md) documents keyboard shortcuts, landmarks, focus handling, contrast verification, and Univer 1.6.0 canvas limitations. |

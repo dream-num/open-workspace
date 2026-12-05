@@ -1,0 +1,710 @@
+import { randomUUID, X509Certificate } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
+import { homedir } from "node:os";
+import { extname, join, resolve } from "node:path";
+import {
+  exportLanRoot, lanTrustArtifact, lanTrustCommands, openLanEnrollment,
+  type EnrollmentFormat,
+} from "@open-workspace/server-core/tls/enrollment";
+import { initializeLanHttps, readLanAddress, renewLanHttps, selectTlsMode, type TlsModeSelection } from "@open-workspace/server-core/tls/lan";
+import { renderEnrollmentQrSvg } from "@open-workspace/server-core/tls/qr";
+import { CliError, exitCodes, type Terminal } from "./cli.ts";
+
+/*
+ * Single-machine host operations for `open-workspace` (BP41; OPS-001 to OPS-006):
+ *
+ *   open-workspace install [--data DIR] [--port PORT] [--ip PRIVATE_IPV4 | --domain DOMAIN]
+ *                          [--platform linux|darwin|win32] [--user ACCOUNT] [--env-file FILE]
+ *                          [--https-port PORT] [--media-ports FIRST-LAST] [--dry-run] [--json]
+ *   open-workspace upgrade [--check] [--data DIR] [--json]
+ *   open-workspace license set [--data DIR] [--file FILE]
+ *   open-workspace firewall [rules|show] [--backend auto|ufw|firewalld|windows|pf]
+ *                           [--https-port 443] [--media-ports 44000-44099]
+ *                           [--ip PRIVATE_IP] [--subnet CIDR] [--interface IFACE] [--json]
+ *   open-workspace https init --ip PRIVATE_IPV4 [--extra-ip IP] [--hostname NAME] [--data DIR] [--json]
+ *   open-workspace https renew [--data DIR]
+ *   open-workspace https export --out FILE [--data DIR]
+ *   open-workspace https trust --os macos|windows|linux [--out FILE] [--data DIR]
+ *   open-workspace https enroll --out FILE.svg [--format cer|crt|mobileconfig|ps1|sh|command] [--port PORT] [--data DIR]
+ */
+
+export type HostPlatform = "linux" | "darwin" | "win32";
+export type FirewallBackend = "ufw" | "firewalld" | "windows" | "pf";
+
+const usageError = (message: string) => new CliError(message, exitCodes.usage);
+
+function option(args: string[], name: string): string | undefined {
+  const at = args.indexOf(name);
+  if (at < 0) return undefined;
+  const value = args[at + 1];
+  if (value === undefined || value.startsWith("--")) throw usageError(`${name} needs a value.`);
+  args.splice(at, 2);
+  return value;
+}
+
+function multiOption(args: string[], name: string): string[] {
+  const values: string[] = [];
+  for (;;) {
+    const found = option(args, name);
+    if (found === undefined) break;
+    for (const part of found.split(",")) {
+      const trimmed = part.trim();
+      if (trimmed) values.push(trimmed);
+    }
+  }
+  return values;
+}
+
+function flag(args: string[], name: string): boolean {
+  const at = args.indexOf(name);
+  if (at < 0) return false;
+  args.splice(at, 1);
+  return true;
+}
+
+function nothingElse(args: string[]) {
+  if (args.length) throw usageError(`${args.join(" ")} is not understood here. open-workspace help lists the commands.`);
+}
+
+function parsePort(value: string | undefined, fallback: number, label: string): number {
+  if (value === undefined) return fallback;
+  if (!/^\d+$/.test(value)) throw usageError(`${label} must be a port number between 1 and 65535.`);
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw usageError(`${label} must be between 1 and 65535.`);
+  return port;
+}
+
+export function parsePortRange(value: string | undefined, fallback = "44000-44099"): { first: number; last: number } {
+  const raw = (value ?? fallback).trim();
+  const match = /^(\d+)(?:-(\d+))?$/.exec(raw);
+  if (!match) throw usageError("Media UDP port range must be PORT or FIRST-LAST (for example 44000-44099).");
+  const first = Number(match[1]);
+  const last = Number(match[2] ?? match[1]);
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1024 || last > 65535 || last < first) {
+    throw usageError("Media UDP port range must be between 1024 and 65535 with first <= last.");
+  }
+  return { first, last };
+}
+
+function defaultDataDir(explicit: string | undefined, env: Record<string, string | undefined>, cwd?: string) {
+  const chosen = explicit ?? env.WORKSPACE_DATA ?? join(homedir(), ".open-workspace");
+  return resolve(cwd ?? ".", chosen);
+}
+
+/** Validate a deployment license JSON payload without ever echoing secrets on failure. */
+export function parseLicenseJson(text: string): { license: string; licenseKey: string } {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { /* One sanitized error message without echoing input. */ }
+  const record = value as Record<string, unknown> | null;
+  if (!record || typeof record !== "object" || typeof record.license !== "string" || !record.license.trim() ||
+      typeof record.licenseKey !== "string" || !record.licenseKey.trim()) {
+    throw new CliError("Supply JSON with nonempty license and licenseKey strings.", exitCodes.invalid_input);
+  }
+  return { license: record.license.trim(), licenseKey: record.licenseKey.trim() };
+}
+
+/** Store the deployment license pair atomically with owner-only permissions (0600). */
+export async function saveDeploymentLicense(dataDir: string, text: string): Promise<string> {
+  const pair = parseLicenseJson(text);
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
+  const temporary = join(dataDir, `.license-${randomUUID()}`);
+  const target = join(dataDir, "license.json");
+  const file = await open(temporary, "wx", 0o600);
+  try {
+    await file.writeFile(`${JSON.stringify(pair)}\n`);
+    await file.sync();
+    await file.close();
+    await rename(temporary, target);
+  } finally {
+    await file.close().catch(() => undefined);
+    await rm(temporary, { force: true });
+  }
+  return target;
+}
+
+const cleanServiceText = (value: string) => {
+  if (!value || /[\u0000-\u001f\u007f]/u.test(value)) throw usageError("A service setting contains an empty value or control character.");
+  return value;
+};
+const systemdQuote = (value: string) => `"${cleanServiceText(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%").replaceAll("$", () => "$$")}"`;
+const xmlEscape = (value: string) => cleanServiceText(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const psQuote = (value: string) => `'${cleanServiceText(value).replaceAll("'", "''")}'`;
+/** Quote one Windows command-line argument according to CommandLineToArgvW rules. */
+const winQuoteArg = (value: string) => {
+  const clean = cleanServiceText(value);
+  if (!/[\s"]/u.test(clean)) return clean;
+  return `"${clean.replace(/(\\*)"/g, "$1$1\\\"").replace(/(\\+)$/, "$1$1")}"`;
+};
+
+/** Generate a systemd unit (Linux), launchd plist (macOS), or PowerShell service helper (Windows). */
+export function renderServiceDefinition(options: {
+  platform: HostPlatform;
+  data: string;
+  port: number;
+  user?: string;
+  envFile?: string;
+  lanHttps?: boolean;
+  executable?: string;
+}): { filename: string; content: string; installHint: string } {
+  const user = options.user ?? "open-workspace";
+  if (options.platform !== "win32" && !/^[a-z_][a-z0-9_.-]*\$?$/iu.test(user)) {
+    throw usageError("Supply a valid operating-system account name with --user.");
+  }
+  const executable = options.executable ?? (options.platform === "win32" ? "open-workspace.cmd" : "/usr/local/bin/open-workspace");
+  const args = [executable, "start", "--service", "--data", options.data, "--port", String(options.port)];
+  if (options.lanHttps) args.push("--lan-https");
+
+  if (options.platform === "linux") {
+    const lines = [
+      "[Unit]",
+      "Description=Open Workspace",
+      "After=network-online.target",
+      "Wants=network-online.target",
+      "",
+      "[Service]",
+      "Type=simple",
+      `User=${user}`,
+      ...(options.envFile ? [`EnvironmentFile=${systemdQuote(options.envFile)}`] : []),
+      ...(options.lanHttps ? ["Environment=WORKSPACE_SERVICE_LAN_HTTPS=true"] : []),
+      `ExecStart=${args.map(systemdQuote).join(" ")}`,
+      "Restart=on-failure",
+      "UMask=0077",
+      "",
+      "[Install]",
+      "WantedBy=multi-user.target",
+      "",
+    ];
+    return {
+      filename: "open-workspace.service",
+      content: lines.join("\n"),
+      installHint: "sudo cp open-workspace.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now open-workspace.service",
+    };
+  }
+
+  if (options.platform === "darwin") {
+    const label = "org.open-workspace.server";
+    const lines = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+      "<plist version=\"1.0\"><dict>",
+      `<key>Label</key><string>${label}</string>`,
+      `<key>UserName</key><string>${xmlEscape(user)}</string>`,
+      "<key>ProgramArguments</key><array>",
+      ...args.map(arg => `  <string>${xmlEscape(arg)}</string>`),
+      "</array>",
+      ...(options.lanHttps ? ["<key>EnvironmentVariables</key><dict><key>WORKSPACE_SERVICE_LAN_HTTPS</key><string>true</string></dict>"] : []),
+      "<key>RunAtLoad</key><true/>",
+      "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>",
+      "</dict></plist>",
+      "",
+    ];
+    return {
+      filename: `${label}.plist`,
+      content: lines.join("\n"),
+      installHint: `sudo cp ${label}.plist /Library/LaunchDaemons/ && sudo launchctl bootstrap system /Library/LaunchDaemons/${label}.plist`,
+    };
+  }
+
+  const binaryCommandLine = args.map(winQuoteArg).join(" ");
+  const lines = [
+    "# Open Workspace Windows service setup helper",
+    "# Run from an elevated (Administrator) PowerShell prompt.",
+    '$ErrorActionPreference = "Stop"',
+    `$serviceName = 'OpenWorkspace'`,
+    `$dataDir = ${psQuote(options.data)}`,
+    `$binaryPath = ${psQuote(binaryCommandLine)}`,
+    "if (-not (Test-Path -LiteralPath $dataDir)) { New-Item -ItemType Directory -Path $dataDir -Force | Out-Null }",
+    "if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {",
+    '  Write-Host "Service $serviceName already exists. Stopping before updating..."',
+    "  Stop-Service -Name $serviceName -Force",
+    "  & sc.exe delete $serviceName | Out-Null",
+    "}",
+    `# For production MSI installs, prefer: open-workspace service install --msi OpenWorkspace.msi`,
+    `New-Service -Name $serviceName -DisplayName 'Open Workspace Server' -BinaryPathName $binaryPath -StartupType Automatic`,
+    "Start-Service -Name $serviceName",
+    "",
+  ];
+  return {
+    filename: "install-open-workspace-service.ps1",
+    content: lines.join("\r\n"),
+    installHint: "powershell -ExecutionPolicy Bypass -File .\\install-open-workspace-service.ps1",
+  };
+}
+
+export function resolveFirewallBackend(preferred: string | undefined, platform: string = process.platform): FirewallBackend {
+  const chosen = (preferred ?? "auto").toLowerCase();
+  if (chosen === "ufw" || chosen === "firewalld" || chosen === "windows" || chosen === "pf") return chosen;
+  if (chosen !== "auto") throw usageError("Choose --backend auto, ufw, firewalld, windows or pf.");
+  if (platform === "win32") return "windows";
+  if (platform === "darwin") return "pf";
+  return "ufw";
+}
+
+function parseSubnet(subnet: string): { cidr: string; family: 4 | 6 } {
+  const parts = subnet.split("/");
+  if (parts.length !== 2 || !/^\d{1,3}$/.test(parts[1]!)) {
+    throw usageError("Supply a valid CIDR range with --subnet (for example 192.168.1.0/24 or fd00::/64).");
+  }
+  const family = isIP(parts[0]!);
+  const prefix = Number(parts[1]);
+  const max = family === 4 ? 32 : family === 6 ? 128 : -1;
+  if ((family !== 4 && family !== 6) || !Number.isInteger(prefix) || prefix < 0 || prefix > max) {
+    throw usageError("Supply a valid IPv4 (/0-/32) or IPv6 (/0-/128) CIDR range with --subnet.");
+  }
+  return { cidr: `${parts[0]}/${prefix}`, family };
+}
+
+/** Generate firewall rules and operator commands for HTTPS (TCP) and Meet media (UDP range). */
+export function renderFirewallRules(options: {
+  backend?: string;
+  platform?: string;
+  httpsPort?: number;
+  mediaPorts?: { first: number; last: number };
+  ip?: string;
+  subnet?: string;
+  iface?: string;
+}): {
+  backend: FirewallBackend;
+  httpsPort: number;
+  mediaPorts: { first: number; last: number };
+  rules: string[];
+  commands: string[];
+} {
+  const backend = resolveFirewallBackend(options.backend, options.platform);
+  const httpsPort = options.httpsPort ?? 443;
+  const mediaPorts = options.mediaPorts ?? { first: 44000, last: 44099 };
+  if (!Number.isInteger(httpsPort) || httpsPort < 1 || httpsPort > 65535) throw usageError("HTTPS port must be between 1 and 65535.");
+  const ipFamily = options.ip ? isIP(options.ip) : 0;
+  if (options.ip && ipFamily === 0) throw usageError("Supply a valid IP address with --ip.");
+  const parsedSubnet = options.subnet ? parseSubnet(options.subnet) : undefined;
+  if (ipFamily && parsedSubnet && ipFamily !== parsedSubnet.family) {
+    throw usageError("--ip and --subnet must use the same IP address family.");
+  }
+  const family: 4 | 6 = (ipFamily === 6 || parsedSubnet?.family === 6) ? 6 : 4;
+  if (options.iface && !/^[a-zA-Z0-9][\w.:-]{0,14}$/.test(options.iface)) throw usageError("Supply a valid network interface name with --interface.");
+
+  const udpDash = mediaPorts.first === mediaPorts.last ? String(mediaPorts.first) : `${mediaPorts.first}-${mediaPorts.last}`;
+  const udpColon = mediaPorts.first === mediaPorts.last ? String(mediaPorts.first) : `${mediaPorts.first}:${mediaPorts.last}`;
+
+  if (backend === "ufw") {
+    const scope = [
+      ...(options.iface ? [`in on ${options.iface}`] : []),
+      ...(parsedSubnet ? [`from ${parsedSubnet.cidr}`] : []),
+      ...(options.ip ? [`to ${options.ip}`] : ["to any"]),
+    ].join(" ");
+    const tcp = options.iface || parsedSubnet || options.ip
+      ? `sudo ufw allow ${scope} port ${httpsPort} proto tcp comment "Open Workspace HTTPS"`
+      : `sudo ufw allow ${httpsPort}/tcp comment "Open Workspace HTTPS"`;
+    const udp = options.iface || parsedSubnet || options.ip
+      ? `sudo ufw allow ${scope} port ${udpColon} proto udp comment "Open Workspace Meet Media"`
+      : `sudo ufw allow ${udpColon}/udp comment "Open Workspace Meet Media"`;
+    return { backend, httpsPort, mediaPorts, rules: [tcp, udp], commands: [tcp, udp, "sudo ufw status verbose"] };
+  }
+
+  if (backend === "firewalld") {
+    if (parsedSubnet || options.ip) {
+      const firewalldFamily = family === 6 ? "ipv6" : "ipv4";
+      const src = parsedSubnet ? `source address="${parsedSubnet.cidr}" ` : "";
+      const dst = options.ip ? `destination address="${options.ip}" ` : "";
+      const tcpRich = `rule family="${firewalldFamily}" ${src}${dst}port port="${httpsPort}" protocol="tcp" accept`;
+      const udpRich = `rule family="${firewalldFamily}" ${src}${dst}port port="${udpDash}" protocol="udp" accept`;
+      const commands = [
+        `sudo firewall-cmd --permanent --add-rich-rule='${tcpRich}'`,
+        `sudo firewall-cmd --permanent --add-rich-rule='${udpRich}'`,
+        "sudo firewall-cmd --reload",
+      ];
+      return { backend, httpsPort, mediaPorts, rules: [tcpRich, udpRich], commands };
+    }
+    const tcp = `sudo firewall-cmd --permanent --add-port=${httpsPort}/tcp`;
+    const udp = `sudo firewall-cmd --permanent --add-port=${udpDash}/udp`;
+    return { backend, httpsPort, mediaPorts, rules: [`${httpsPort}/tcp`, `${udpDash}/udp`], commands: [tcp, udp, "sudo firewall-cmd --reload"] };
+  }
+
+  if (backend === "windows") {
+    const remote = parsedSubnet ? ` -RemoteAddress ${parsedSubnet.cidr}` : "";
+    const local = options.ip ? ` -LocalAddress ${options.ip}` : "";
+    const tcp = `New-NetFirewallRule -DisplayName "Open Workspace HTTPS" -Direction Inbound -Protocol TCP -LocalPort ${httpsPort}${local}${remote} -Profile Private,Domain -Action Allow`;
+    const udp = `New-NetFirewallRule -DisplayName "Open Workspace Meet Media (UDP)" -Direction Inbound -Protocol UDP -LocalPort ${udpDash}${local}${remote} -Profile Private,Domain -Action Allow`;
+    return { backend, httpsPort, mediaPorts, rules: [tcp, udp], commands: [tcp, udp] };
+  }
+
+  // macOS / BSD PF rules
+  const onIface = options.iface ? `on ${options.iface} ` : "";
+  const inet = family === 6 ? "inet6" : "inet";
+  const from = parsedSubnet?.cidr ?? "any";
+  const to = options.ip ?? "any";
+  const tcpRule = `pass in ${onIface}${inet} proto tcp from ${from} to ${to} port ${httpsPort}`;
+  const udpRule = `pass in ${onIface}${inet} proto udp from ${from} to ${to} port ${udpColon}`;
+  const commands = [
+    `printf '%s\\n' '${tcpRule}' '${udpRule}' | sudo pfctl -a open-workspace -f -`,
+    "sudo pfctl -a open-workspace -sr",
+  ];
+  return { backend, httpsPort, mediaPorts, rules: [tcpRule, udpRule], commands };
+}
+
+export interface UpgradeCheckItem {
+  name: string;
+  status: "ok" | "warn" | "fail";
+  message: string;
+}
+
+/** Run pre-upgrade safety checks against an installation's data directory. */
+export async function checkUpgradeReadiness(dataDir: string, env: Record<string, string | undefined>): Promise<{
+  ok: boolean;
+  data: string;
+  checks: UpgradeCheckItem[];
+  nextSteps: string[];
+}> {
+  const checks: UpgradeCheckItem[] = [];
+  let dataExists = false;
+  try {
+    const info = await stat(dataDir);
+    if (info.isDirectory()) {
+      dataExists = true;
+      checks.push({ name: "data_directory", status: "ok", message: `Data directory exists at ${dataDir}.` });
+    } else {
+      checks.push({ name: "data_directory", status: "fail", message: `${dataDir} is not a directory.` });
+    }
+  } catch {
+    checks.push({ name: "data_directory", status: "fail", message: `Data directory ${dataDir} does not exist. Run open-workspace install or pass --data.` });
+  }
+
+  const dbEngine = (env.WORKSPACE_DATABASE ?? "sqlite").trim().toLowerCase();
+  if (dbEngine === "postgres") {
+    if (env.WORKSPACE_DATABASE_URL?.trim()) {
+      checks.push({ name: "database", status: "ok", message: "PostgreSQL database URL is configured." });
+    } else {
+      checks.push({ name: "database", status: "fail", message: "WORKSPACE_DATABASE=postgres requires WORKSPACE_DATABASE_URL." });
+    }
+  } else if (dataExists) {
+    const sqlitePath = join(dataDir, "workspace.sqlite");
+    if (existsSync(sqlitePath)) {
+      checks.push({ name: "database", status: "ok", message: "SQLite workspace database found." });
+    } else {
+      checks.push({ name: "database", status: "warn", message: "No workspace.sqlite yet (fresh installation)." });
+    }
+  }
+
+  if (dataExists && existsSync(join(dataDir, "lan-https"))) {
+    try {
+      const ip = await readLanAddress(dataDir);
+      const serverPem = await readFile(join(dataDir, "lan-https", "server.pem"), "utf8");
+      const leaf = new X509Certificate(serverPem);
+      if (!leaf.checkIP(ip)) {
+        checks.push({ name: "tls", status: "fail", message: `LAN HTTPS server certificate does not match enrolled IP ${ip}.` });
+      } else if (Date.parse(leaf.validTo) <= Date.now()) {
+        checks.push({ name: "tls", status: "warn", message: `LAN HTTPS certificate for ${ip} expired on ${leaf.validTo}. Run open-workspace https renew.` });
+      } else {
+        checks.push({ name: "tls", status: "ok", message: `LAN HTTPS certificate for ${ip} is valid until ${leaf.validTo}.` });
+      }
+    } catch (error) {
+      checks.push({ name: "tls", status: "fail", message: error instanceof Error ? error.message : "LAN HTTPS files could not be verified." });
+    }
+  }
+
+  if (dataExists && existsSync(join(dataDir, "license.json"))) {
+    try {
+      parseLicenseJson(await readFile(join(dataDir, "license.json"), "utf8"));
+      checks.push({ name: "license", status: "ok", message: "Deployment license file is present and well-formed." });
+    } catch {
+      checks.push({ name: "license", status: "fail", message: "Deployment license file is invalid. Re-run open-workspace license set." });
+    }
+  }
+
+  const ok = checks.every(item => item.status !== "fail");
+  const nextSteps = ok ? [
+    `1. Take a verified backup first: open-workspace backup --to backup-pre-upgrade`,
+    "2. Upgrade the server package or container image and restart the service.",
+    "3. Confirm readiness at GET /workspace-api/health/ready.",
+  ] : [
+    "Fix every failed pre-check above before upgrading.",
+  ];
+  return { ok, data: dataDir, checks, nextSteps };
+}
+
+function resolveHostPlatform(value: string | undefined): HostPlatform {
+  const chosen = (value ?? process.platform).toLowerCase();
+  if (chosen === "linux" || chosen === "darwin" || chosen === "win32") return chosen;
+  if (chosen === "macos") return "darwin";
+  if (chosen === "windows") return "win32";
+  throw usageError("Choose --platform linux, darwin (macos) or win32 (windows).");
+}
+
+function formatTrustTarget(osName: string | undefined): EnrollmentFormat {
+  const chosen = (osName ?? "").toLowerCase();
+  if (chosen === "windows" || chosen === "win32" || chosen === "ps1") return "ps1";
+  if (chosen === "linux" || chosen === "sh") return "sh";
+  if (chosen === "macos" || chosen === "darwin" || chosen === "command") return "command";
+  if (chosen === "ios" || chosen === "mobileconfig") return "mobileconfig";
+  if (chosen === "android" || chosen === "cer") return "cer";
+  throw usageError("Choose --os macos, windows, linux, ios or android.");
+}
+
+export async function hostCommand(
+  command: "install" | "upgrade" | "license" | "firewall" | "https",
+  args: string[],
+  terminal: Terminal,
+  env: Record<string, string | undefined>,
+  asJson = false,
+): Promise<number> {
+  const json = flag(args, "--json") || asJson;
+
+  if (command === "license") {
+    const sub = args.shift();
+    if (sub !== "set") throw usageError("Use: open-workspace license set [--data DIR] [--file FILE]");
+    const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
+    const file = option(args, "--file");
+    nothingElse(args);
+    let raw: string;
+    if (file) {
+      try { raw = await readFile(resolve(terminal.cwd ?? ".", file), "utf8"); }
+      catch { throw new CliError(`The license file ${file} cannot be read.`, exitCodes.failed); }
+    } else if (terminal.stdin) {
+      raw = await terminal.stdin();
+    } else {
+      throw usageError("Supply --file FILE or pipe the license JSON to standard input.");
+    }
+    const target = await saveDeploymentLicense(data, raw);
+    if (json) terminal.out(JSON.stringify({ stored: true, path: target }, null, 2));
+    else terminal.out("Deployment license stored securely. Restart the workspace server to apply it.");
+    return exitCodes.ok;
+  }
+
+  if (command === "firewall") {
+    const sub = args[0] && !args[0].startsWith("--") ? args.shift() : "rules";
+    if (sub !== "rules" && sub !== "show") throw usageError("Use: open-workspace firewall [rules|show] [--backend auto|ufw|firewalld|windows|pf] [--https-port 443] [--media-ports 44000-44099]");
+    const backend = option(args, "--backend");
+    const httpsPort = parsePort(option(args, "--https-port") ?? option(args, "--port"), 443, "HTTPS port");
+    const mediaPorts = parsePortRange(option(args, "--media-ports"));
+    const ip = option(args, "--ip");
+    const subnet = option(args, "--subnet");
+    const iface = option(args, "--interface");
+    nothingElse(args);
+    const result = renderFirewallRules({ backend, httpsPort, mediaPorts, ip, subnet, iface });
+    if (json) {
+      terminal.out(JSON.stringify(result, null, 2));
+    } else {
+      terminal.out(`Firewall rules (${result.backend}) for HTTPS TCP ${result.httpsPort} and Meet media UDP ${result.mediaPorts.first}-${result.mediaPorts.last}:`);
+      for (const line of result.commands) terminal.out(`  ${line}`);
+    }
+    return exitCodes.ok;
+  }
+
+  if (command === "upgrade") {
+    const sub = args[0] && !args[0].startsWith("--") ? args.shift() : undefined;
+    const checkOnly = flag(args, "--check") || sub === "check";
+    if (sub && sub !== "check") throw usageError("Use: open-workspace upgrade [--check] [--data DIR] [--json]");
+    const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
+    nothingElse(args);
+    const report = await checkUpgradeReadiness(data, env);
+    if (json) {
+      terminal.out(JSON.stringify({ ...report, checkOnly }, null, 2));
+    } else {
+      terminal.out(`Upgrade pre-check for ${report.data}: ${report.ok ? "ready" : "blocked"}`);
+      for (const item of report.checks) terminal.out(`  [${item.status}] ${item.name}: ${item.message}`);
+      for (const step of report.nextSteps) terminal.out(step);
+    }
+    return report.ok ? exitCodes.ok : exitCodes.precondition_failed;
+  }
+
+  if (command === "https") {
+    const sub = args.shift();
+    if (sub === "init") {
+      const ip = option(args, "--ip");
+      const extraIps = multiOption(args, "--extra-ip");
+      const hostnames = multiOption(args, "--hostname");
+      const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
+      nothingElse(args);
+      if (!ip) throw usageError("Supply --ip with the workspace's private IPv4 address.");
+      try {
+        const result = await initializeLanHttps(data, ip, Date.now(), {
+          ...(extraIps.length ? { extraIps } : {}),
+          ...(hostnames.length ? { hostnames } : {}),
+        });
+        const commands = lanTrustCommands(ip, result.fingerprint);
+        if (json) {
+          terminal.out(JSON.stringify({ ip, directory: result.directory, rootCert: join(result.directory, "root.pem"), fingerprint: result.fingerprint, extraIps, hostnames, trustCommands: commands }, null, 2));
+        } else {
+          terminal.out(`Public certificate: ${join(result.directory, "root.pem")}`);
+          terminal.out(`SHA-256: ${result.fingerprint}`);
+          terminal.out(`macOS:   ${commands.macos}`);
+          terminal.out(`Windows: ${commands.windows}`);
+          terminal.out(`Linux:   ${commands.linux}`);
+        }
+        return exitCodes.ok;
+      } catch (error) {
+        throw new CliError(error instanceof Error ? error.message : String(error), exitCodes.invalid_input);
+      }
+    }
+    if (sub === "renew") {
+      const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
+      nothingElse(args);
+      await renewLanHttps(data);
+      if (json) terminal.out(JSON.stringify({ renewed: true, data }, null, 2));
+      else terminal.out("Local HTTPS certificate renewed. A running LAN listener reloads it automatically.");
+      return exitCodes.ok;
+    }
+    if (sub === "export") {
+      const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
+      const out = option(args, "--out");
+      nothingElse(args);
+      if (!out) throw usageError("Supply --out FILE (.cer, .crt, .mobileconfig, .ps1, .command or .sh).");
+      const ip = await readLanAddress(data);
+      const target = resolve(terminal.cwd ?? ".", out);
+      const fingerprint = await exportLanRoot(data, ip, target);
+      if (json) terminal.out(JSON.stringify({ out: target, ip, fingerprint }, null, 2));
+      else terminal.out(`Exported ${target}\nVerify SHA-256: ${fingerprint}`);
+      return exitCodes.ok;
+    }
+    if (sub === "trust") {
+      const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
+      const osTarget = option(args, "--os");
+      const out = option(args, "--out");
+      nothingElse(args);
+      const format = formatTrustTarget(osTarget);
+      const ip = await readLanAddress(data);
+      const artifact = await lanTrustArtifact(data, ip, format);
+      if (out) {
+        const target = resolve(terminal.cwd ?? ".", out);
+        const content = artifact.encoding === "base64" ? Buffer.from(artifact.content, "base64") : artifact.content;
+        await writeFile(target, content, { flag: "wx", mode: 0o644 });
+        if (json) terminal.out(JSON.stringify({ out: target, filename: artifact.filename, ip: artifact.ip, fingerprint: artifact.fingerprint }, null, 2));
+        else terminal.out(`Trust helper written to ${target}\nVerify SHA-256: ${artifact.fingerprint}`);
+      } else if (json) {
+        terminal.out(JSON.stringify(artifact, null, 2));
+      } else {
+        terminal.out(artifact.encoding === "base64" ? artifact.content : artifact.content.trimEnd());
+      }
+      return exitCodes.ok;
+    }
+    if (sub === "enroll") {
+      const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
+      const out = option(args, "--out");
+      const format = (option(args, "--format") ?? "cer") as EnrollmentFormat;
+      const port = parsePort(option(args, "--port"), 0, "Enrollment port");
+      nothingElse(args);
+      if (!out || extname(out).toLowerCase() !== ".svg") throw usageError("Supply --out FILE.svg for the enrollment QR code.");
+      const ip = await readLanAddress(data);
+      const transfer = await openLanEnrollment(data, ip, format, port);
+      const target = resolve(terminal.cwd ?? ".", out);
+      try {
+        await writeFile(target, renderEnrollmentQrSvg(transfer.url), { flag: "wx", mode: 0o600 });
+      } catch (error) {
+        transfer.server.close();
+        throw error;
+      }
+      const lifetime = 5 * 60_000;
+      const expiresAt = new Date(Date.now() + lifetime).toISOString();
+      const closeTransfer = () => { transfer.server.close(); };
+      const timer = setTimeout(closeTransfer, lifetime);
+      timer.unref();
+      process.once("SIGINT", closeTransfer);
+      process.once("SIGTERM", closeTransfer);
+      transfer.server.once("close", () => {
+        clearTimeout(timer);
+        process.off("SIGINT", closeTransfer);
+        process.off("SIGTERM", closeTransfer);
+      });
+      if (json) terminal.out(JSON.stringify({ out: target, url: transfer.url, fingerprint: transfer.fingerprint, expiresAt }, null, 2));
+      else terminal.out(`QR code written to ${target}\nOne-time URL: ${transfer.url}\nVerify SHA-256: ${transfer.fingerprint}\nExpires at ${expiresAt}. Ctrl+C cancels the transfer.`);
+      return exitCodes.ok;
+    }
+    throw usageError("Use: open-workspace https init|renew|export|trust|enroll");
+  }
+
+  // `install`
+  const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
+  const port = parsePort(option(args, "--port"), 3010, "Port");
+  const ip = option(args, "--ip");
+  const domain = option(args, "--domain");
+  const extraIps = multiOption(args, "--extra-ip");
+  const hostnames = multiOption(args, "--hostname");
+  const platform = resolveHostPlatform(option(args, "--platform"));
+  const user = option(args, "--user");
+  const envFile = option(args, "--env-file");
+  const dryRun = flag(args, "--dry-run");
+  const tls: TlsModeSelection = (() => {
+    try { return selectTlsMode({ domain, ip }); }
+    catch (error) { throw new CliError(error instanceof Error ? error.message : String(error), exitCodes.invalid_input); }
+  })();
+  const defaultHttpsPort = tls.mode === "acme" ? 443 : port;
+  const httpsPort = parsePort(option(args, "--https-port"), defaultHttpsPort, "HTTPS port");
+  const mediaPorts = parsePortRange(option(args, "--media-ports"));
+  const backend = option(args, "--backend");
+  nothingElse(args);
+
+  const service = renderServiceDefinition({
+    platform,
+    data,
+    port,
+    user,
+    envFile,
+    lanHttps: tls.mode === "local-ca",
+  });
+  const firewall = renderFirewallRules({
+    backend,
+    platform,
+    httpsPort,
+    mediaPorts,
+    ...(tls.mode === "local-ca" ? { ip: tls.ip } : {}),
+  });
+
+  let fingerprint: string | undefined;
+  let trustCommands: ReturnType<typeof lanTrustCommands> | undefined;
+  let servicePath: string | undefined;
+
+  if (!dryRun) {
+    await mkdir(join(data, "service"), { recursive: true, mode: 0o700 });
+    servicePath = join(data, "service", service.filename);
+    await writeFile(servicePath, service.content, { mode: 0o644 });
+    await writeFile(join(data, "service", "firewall-rules.txt"), `${firewall.commands.join("\n")}\n`, { mode: 0o644 });
+    if (tls.mode === "local-ca") {
+      const initialized = await initializeLanHttps(data, tls.ip, Date.now(), {
+        ...(extraIps.length ? { extraIps } : {}),
+        ...(hostnames.length ? { hostnames } : {}),
+      });
+      fingerprint = initialized.fingerprint;
+      trustCommands = lanTrustCommands(tls.ip, fingerprint);
+    }
+  }
+
+  const plan = {
+    dryRun,
+    platform,
+    data,
+    port,
+    tls,
+    ...(fingerprint ? { fingerprint } : {}),
+    ...(trustCommands ? { trustCommands } : {}),
+    service: { ...service, ...(servicePath ? { path: servicePath } : {}) },
+    firewall,
+    origin: tls.mode === "acme"
+      ? `https://${tls.domain}${httpsPort === 443 ? "" : `:${httpsPort}`}`
+      : tls.mode === "local-ca"
+        ? `https://${tls.ip}:${httpsPort}`
+        : `http://127.0.0.1:${port}`,
+  };
+
+  if (json) {
+    terminal.out(JSON.stringify(plan, null, 2));
+  } else {
+    terminal.out(`Open Workspace installation plan${dryRun ? " (dry run)" : ""}`);
+    terminal.out(`  Platform:  ${platform}`);
+    terminal.out(`  Data dir:  ${data}`);
+    terminal.out(`  TLS mode:  ${tls.mode} (${plan.origin})`);
+    if (fingerprint) terminal.out(`  CA SHA-256: ${fingerprint}`);
+    terminal.out(`  Service:   ${servicePath ?? service.filename}`);
+    terminal.out(`  Install:   ${service.installHint}`);
+    terminal.out(`  Firewall (${firewall.backend}):`);
+    for (const cmd of firewall.commands) terminal.out(`    ${cmd}`);
+    if (trustCommands) {
+      terminal.out("  Device trust:");
+      terminal.out(`    macOS:   ${trustCommands.macos}`);
+      terminal.out(`    Windows: ${trustCommands.windows}`);
+      terminal.out(`    Linux:   ${trustCommands.linux}`);
+    }
+  }
+  return exitCodes.ok;
+}

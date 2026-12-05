@@ -101,6 +101,7 @@
     "./tls/enrollment": "./src/tls/enrollment.ts",
     "./tls/lan": "./src/tls/lan.ts",
     "./tls/public": "./src/tls/public.ts",
+    "./tls/qr": "./src/tls/qr.ts",
     "./cluster/x509": "./src/cluster/x509.ts",
     "./subscriptions": "./src/subscriptions/service.ts",
     "./subscriptions/capabilities": "./src/subscriptions/capabilities.ts",

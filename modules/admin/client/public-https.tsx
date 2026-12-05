@@ -5,18 +5,52 @@ import { errorText } from "@open-workspace/client-core/shell";
 import "./public-https.css";
 
 type Provider = "cloudflare" | "alidns";
+type TrustFormat = "cer" | "crt" | "mobileconfig" | "ps1" | "sh" | "command";
 interface Settings {
   supported: boolean; version: number; configured: boolean; busy: string; startupFailure: boolean;
   domain?: string; email?: string; account?: string; port?: number; provider?: Provider; credentialSet?: boolean;
   serving?: { domain: string; port: number; fingerprint: string; expiresAt: string; restartNeeded: boolean };
+  lan?: { ip: string; fingerprint: string };
   report?: { at: string; operation: string; result: string };
 }
 
 interface DeviceLink { url: string; fingerprint: string; expiresAt: string }
+interface TrustArtifact { ip: string; format: TrustFormat; filename: string; contentType: string; encoding: "utf8" | "base64"; content: string; fingerprint: string }
 
-function DeviceTrust() {
+function triggerDownload(artifact: TrustArtifact) {
+  let blob: Blob;
+  if (artifact.encoding === "base64") {
+    const raw = atob(artifact.content);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    blob = new Blob([bytes], { type: artifact.contentType });
+  } else {
+    blob = new Blob([artifact.content], { type: artifact.contentType });
+  }
+  const href = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = artifact.filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
+
+const TRUST_DOWNLOADS: readonly { format: TrustFormat; labelKey: string }[] = [
+  { format: "mobileconfig", labelKey: "admin.https.downloadMacProfile" },
+  { format: "command", labelKey: "admin.https.downloadMacScript" },
+  { format: "ps1", labelKey: "admin.https.downloadWinScript" },
+  { format: "cer", labelKey: "admin.https.downloadWinCert" },
+  { format: "sh", labelKey: "admin.https.downloadLinuxScript" },
+  { format: "crt", labelKey: "admin.https.downloadLinuxCert" },
+];
+
+function DeviceTrust({ lan }: { lan?: { ip: string; fingerprint: string } }) {
   const t = useT(), [format, setFormat] = useState("cer"), [ticket, setTicket] = useState<DeviceLink & { image: string }>();
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const [downloading, setDownloading] = useState<TrustFormat | "">("");
+  const [downloaded, setDownloaded] = useState<{ filename: string; fingerprint: string }>();
   async function create() {
     setBusy(true); setError(""); setTicket(undefined);
     try {
@@ -26,6 +60,15 @@ function DeviceTrust() {
     } catch (e) { setError(errorText(e)); }
     finally { setBusy(false); }
   }
+  async function download(selected: TrustFormat) {
+    setDownloading(selected); setError("");
+    try {
+      const artifact = await callCapability<TrustArtifact>("workspace.https.trust", { format: selected });
+      triggerDownload(artifact);
+      setDownloaded({ filename: artifact.filename, fingerprint: artifact.fingerprint });
+    } catch (e) { setError(errorText(e)); }
+    finally { setDownloading(""); }
+  }
   useEffect(() => {
     if (!ticket) return;
     const timer = setTimeout(() => setTicket(undefined), Math.max(0, Date.parse(ticket.expiresAt) - Date.now()));
@@ -33,12 +76,27 @@ function DeviceTrust() {
   }, [ticket]);
   return <section aria-labelledby="https-devices"><h3 id="https-devices">{t("admin.https.devices")}</h3>
     <p className="ad-hint">{t("admin.https.deviceHint")}</p>
+    {lan ? <div className="ad-https-lan">
+      <p>{t("admin.https.lanEnrolled", { ip: lan.ip })}</p>
+      <p>SHA-256 <code>{lan.fingerprint}</code></p>
+      <h4>{t("admin.https.desktopTrust")}</h4>
+      <p className="ad-hint">{t("admin.https.desktopTrustHint")}</p>
+      <div className="ad-https-downloads">
+        {TRUST_DOWNLOADS.map(item => (
+          <button key={item.format} type="button" className="ad-button" disabled={Boolean(downloading)}
+            onClick={() => void download(item.format)}>{t(item.labelKey)}</button>
+        ))}
+      </div>
+      {downloaded && <p role="status">{t("admin.https.downloaded", { filename: downloaded.filename })}</p>}
+    </div> : <p className="ad-hint">{t("admin.https.lanNotEnrolled")}</p>}
+    <h4>{t("admin.https.phoneQr")}</h4>
     <label className="ad-field">{t("admin.https.format")}<select className="ad-input" value={format} onChange={e => { setFormat(e.target.value); setTicket(undefined); }}>
       <option value="cer">{t("admin.https.cer")}</option><option value="mobileconfig">{t("admin.https.apple")}</option></select></label>
-    <button className="ad-button" disabled={busy} onClick={() => void create()}>{t("admin.https.createQr")}</button>
+    <button type="button" className="ad-button" disabled={busy} onClick={() => void create()}>{t("admin.https.createQr")}</button>
     {error && <p className="ad-error" role="alert">{error}</p>}
-    {ticket && <div><img width={176} height={176} src={ticket.image} alt={t("admin.https.qrAlt")}/>
+    {ticket && <div className="ad-https-qr"><img width={176} height={176} src={ticket.image} alt={t("admin.https.qrAlt")}/>
       <p>{t("admin.https.qrUntil", { when: new Date(ticket.expiresAt).toLocaleTimeString() })}</p>
+      <p><code>{ticket.url}</code></p>
       <p>SHA-256 <code>{ticket.fingerprint}</code></p></div>}
   </section>;
 }
@@ -117,7 +175,7 @@ export default function PublicHttps() {
         <p>{t("admin.https.expires", { when: new Date(state.serving.expiresAt).toLocaleString() })}</p>
         <p>SHA-256 <code>{state.serving.fingerprint}</code></p>
         {state.serving.restartNeeded && <p role="status">{t("admin.https.restart")}</p>}</section>}
-      <DeviceTrust/>
+      <DeviceTrust lan={state.lan}/>
     </>}
   </section>;
 }

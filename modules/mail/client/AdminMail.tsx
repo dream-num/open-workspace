@@ -206,11 +206,12 @@ function Connected({ connected, onChange }: { connected: NonNullable<MailOvervie
   const [busy, setBusy] = useState(false);
   const [allowed, setAllowed] = useState(connected.allowed ?? true);
   const [selectedProviders, setSelectedProviders] = useState<MailConnectKind[]>(
-    connected.providers.filter((option) => option.available || !/does not let people connect/.test(option.reason ?? "")).map((option) => option.provider),
+    connected.allowedProviders ?? [...mailConnectKinds],
   );
   useEffect(() => {
     setAllowed(connected.allowed ?? true);
-  }, [connected.allowed]);
+    if (connected.allowedProviders) setSelectedProviders(connected.allowedProviders);
+  }, [connected.allowed, connected.allowedProviders]);
   useEffect(() => {
     void mailApi.externalPolicy().then((policy) => {
       setAllowed(policy.allowed);

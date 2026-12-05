@@ -592,6 +592,7 @@ export default {
   "mail.web.syncNow": "立即同步",
   "mail.web.syncing": "正在同步…",
   "mail.web.syncedNotice": "已同步（{count} 封邮件，{unread} 封未读）。",
+  "mail.web.syncDisabledPolicy": "组织管理员已禁用外部邮箱账号。",
   "mail.web.disconnectMailbox": "断开邮箱连接",
   "mail.admin.external.policy": "外部邮箱账号策略",
   "mail.admin.external.allow": "允许连接外部邮箱账号",

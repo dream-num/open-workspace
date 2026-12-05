@@ -65,7 +65,7 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
     const credential = await credentials.oauth(workspace, access);
     const ask = async (token: string) => {
       try {
-        return await fetcher(`${base}${path}`, { ...init, headers: { ...init.headers as Record<string, string>, authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
+        return await fetcher(`${base}${path}`, { ...init, redirect: "error", headers: { ...init.headers as Record<string, string>, authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
       } catch (error) {
         throw new WorkspaceError("unavailable", `Gmail does not answer: ${(error as Error).message}`, { retryable: true });
       }

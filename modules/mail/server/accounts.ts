@@ -40,7 +40,7 @@ const EARLY_MS = 60_000;
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
 const graphScopes = (graph: string) => ["offline_access", ...["Mail.ReadWrite", "Mail.Send", "Mail.ReadWrite.Shared", "Mail.Send.Shared", "User.Read"].map((name) => `${graphResource(graph)}/${name}`)].join(" ");
 /** Microsoft Graph's scopes are named after its resource: graph.microsoft.com, or a national cloud's. */
-const graphResource = (graph: string) => /^https:\/\/graph\.microsoft\./.test(graph) ? new URL(graph).origin : "https://graph.microsoft.com";
+const graphResource = (graph: string) => /^https:\/\/(?:(?:dod-)?graph\.microsoft\.|microsoftgraph\.chinacloudapi\.cn)/.test(graph) ? new URL(graph).origin : "https://graph.microsoft.com";
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
@@ -232,7 +232,7 @@ export function createAccounts(deps: AccountsDeps) {
     let response: Response;
     try {
       response = await fetcher(audience, {
-        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+        method: "POST", redirect: "error", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
         body: new URLSearchParams({ grant_type: JWT_BEARER, assertion: `${unsigned}.${signature}` }), signal: AbortSignal.timeout(15_000),
       });
     } catch (error) {
@@ -250,7 +250,7 @@ export function createAccounts(deps: AccountsDeps) {
     let response: Response;
     try {
       response = await fetcher(`${gmail}/gmail/v1/users/${encodeURIComponent(address)}/settings/delegates/${encodeURIComponent(via)}`, {
-        headers: { authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(15_000),
+        redirect: "error", headers: { authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(15_000),
       });
     } catch (error) {
       throw new WorkspaceError("unavailable", `Gmail does not answer: ${(error as Error).message}`, { retryable: true });
@@ -667,9 +667,14 @@ export function createAccounts(deps: AccountsDeps) {
       }
       const endpoints = await settings.endpoints(context.workspace);
       // The mailbox is the one the provider names for the grant, never one the page or the person says.
-      const profile = signIn.provider === "gmail"
-        ? await fetcher(`${endpoints.gmail}/gmail/v1/users/me/profile`, { headers: { authorization: `Bearer ${token}` } })
-        : await fetcher(`${endpoints.graph}/v1.0/me?$select=mail,userPrincipalName,displayName`, { headers: { authorization: `Bearer ${token}` } });
+      let profile: Response;
+      try {
+        profile = signIn.provider === "gmail"
+          ? await fetcher(`${endpoints.gmail}/gmail/v1/users/me/profile`, { redirect: "error", headers: { authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(15_000) })
+          : await fetcher(`${endpoints.graph}/v1.0/me?$select=mail,userPrincipalName,displayName`, { redirect: "error", headers: { authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
+      } catch (error) {
+        throw new WorkspaceError("unavailable", `${name} does not answer: ${(error as Error).message}`, { retryable: true });
+      }
       if (!profile.ok) throw new WorkspaceError("precondition_failed", `${name} did not say which mailbox the sign-in is for (${profile.status}).`);
       const said = await profile.json() as { emailAddress?: string; mail?: string | null; userPrincipalName?: string; displayName?: string };
       const address = (said.emailAddress ?? said.mail ?? said.userPrincipalName ?? "").trim().toLowerCase();

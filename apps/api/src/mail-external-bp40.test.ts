@@ -33,10 +33,14 @@ test("BP40 SSRF hardening pins official Google and Microsoft endpoints outside W
   assert.equal(assertProviderEndpoint("microsoftLogin", "https://login.microsoftonline.com", { allowTestEndpoints: false }), "https://login.microsoftonline.com");
   assert.equal(assertProviderEndpoint("graph", "https://graph.microsoft.com", { allowTestEndpoints: false }), "https://graph.microsoft.com");
 
-  // Non-official, plain HTTP, loopback, private IP, metadata IP, and credential-bearing URLs are refused in production.
+  // Non-official, plain HTTP, non-default port, lookalike suffix, loopback, private IP, metadata IP, and credential-bearing URLs are refused in production.
   for (const [kind, bad] of [
     ["googleToken", "http://127.0.0.1:4000/google/token"],
     ["googleToken", "http://oauth2.googleapis.com/token"],
+    ["googleToken", "https://oauth2.googleapis.com:8443/token"],
+    ["graph", "https://graph.microsoft.com:8443"],
+    ["microsoftLogin", "https://login.microsoftonline.com.evil.com"],
+    ["graph", "https://graph.microsoft.evil.com"],
     ["gmail", "http://169.254.169.254/latest/meta-data/"],
     ["graph", "https://192.168.1.10/v1.0"],
     ["microsoftLogin", "https://evil.example/microsoft"],
@@ -233,7 +237,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ok("mail.message.move", { mailbox: "grace@contoso.test", messages: [m365MsgId], to: "trash" }, grace);
     assert.equal((await ok<{ messages: unknown[] }>("mail.message.search", { mailbox: "grace@contoso.test", folder: "inbox" }, grace)).messages.length, 0);
 
-    // 6. Org policy enforcement: non-admin refused; admin disables external accounts -> connect/sync/read/send refused.
+    // 6. Org policy enforcement: unauthenticated 401 and non-admin 403 refused; admin disables external accounts -> connect/sync/read/send refused.
+    assert.equal((await capability("mail.external.policy.set", { allowed: false }, {})).status, 401);
     assert.equal((await capability("mail.external.policy.set", { allowed: false }, ada)).status, 403);
     const disabledPolicy = await ok<{ allowed: boolean; options: { available: boolean; reason?: string }[] }>("mail.external.policy.set", { allowed: false }, hedy);
     assert.equal(disabledPolicy.allowed, false);
@@ -280,6 +285,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const lapsedSync = await capability("mail.external.sync", { mailbox: "grace@contoso.test" }, grace);
     assert.equal(lapsedSync.status, 412);
     assert.equal((await database.mail.externalSync("default", "grace", "grace@contoso.test"))?.status, "reconnect");
+
+    // Org policy takes precedence over reconnect state: disabling external accounts returns 403 forbidden, not 412 reconnect.
+    await ok("mail.external.policy.set", { allowed: false }, hedy);
+    const policyOverReconnectSync = await capability("mail.external.sync", { mailbox: "grace@contoso.test" }, grace);
+    assert.equal(policyOverReconnectSync.status, 403);
+    assert.equal(policyOverReconnectSync.body.detail?.reason, "EXTERNAL_ACCOUNTS_DISABLED");
+    const policyOverReconnectSearch = await capability("mail.message.search", { mailbox: "grace@contoso.test" }, grace);
+    assert.equal(policyOverReconnectSearch.status, 403);
+    assert.equal(policyOverReconnectSearch.body.detail?.reason, "EXTERNAL_ACCOUNTS_DISABLED");
+    await ok("mail.external.policy.set", { allowed: true, providers: ["gmail", "microsoft", "imap"] }, hedy);
 
     // 9. Clean disconnect: Gmail via mail.account.remove (triggers /google/revoke), M365 via mail.admin.account.end.
     await ok("mail.account.remove", { address: "grace@gmail.test" }, grace);

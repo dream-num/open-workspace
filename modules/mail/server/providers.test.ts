@@ -684,3 +684,36 @@ test("an organization sending grant reserves the address against employee connec
   assert.equal((await connect()).account.address, GRACE);
   assert.equal(secrets.values.size, 1);
 });
+
+test("BP40: Microsoft Graph rejects cross-origin @odata.nextLink without sending bearer token", async () => {
+  const seenUrls: string[] = [];
+  const fakeFetch: typeof fetch = async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    seenUrls.push(url);
+    return new Response(JSON.stringify({
+      value: [{ id: "m1", subject: "First", receivedDateTime: "2026-12-05T00:00:00Z", from: { emailAddress: { address: "a@contoso.test" } }, toRecipients: [] }],
+      "@odata.nextLink": "https://evil.example/v1.0/me/messages?$skiptoken=leak",
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const creds: import("./accounts.ts").MailCredentials = {
+    endpoints: async () => ({
+      googleAuthorize: "https://accounts.google.com/o/oauth2/v2/auth",
+      googleToken: "https://oauth2.googleapis.com/token",
+      googleRevoke: "https://oauth2.googleapis.com/revoke",
+      gmail: "https://gmail.googleapis.com",
+      microsoftLogin: "https://login.microsoftonline.com",
+      graph: "https://graph.microsoft.com",
+    }),
+    binding: async () => ({ workspace: "default", user: "ada", address: "ada@contoso.test", provider: "microsoft", state: "active", createdAt: 1 }),
+    oauth: async () => ({ token: "secret-bearer-token-do-not-leak", renew: async () => "secret-bearer-token-do-not-leak" }),
+    imap: async () => { throw new Error("unused"); },
+    lapse: async () => new WorkspaceError("precondition_failed", "reconnect"),
+  };
+  const provider = microsoftProvider(creds, { fetch: fakeFetch });
+  await assert.rejects(
+    () => provider.search("default", { address: "ada@contoso.test", owner: "ada" }, { folder: "inbox", text: "First", limit: 10 }),
+    (error: WorkspaceError) => error.code === "forbidden" && (error.toBody().detail as { reason?: string } | undefined)?.reason === "PROVIDER_ENDPOINT_FORBIDDEN",
+  );
+  assert.equal(seenUrls.length, 1);
+  assert.ok(seenUrls.every((url) => url.startsWith("https://graph.microsoft.com/")));
+});

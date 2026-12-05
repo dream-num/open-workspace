@@ -690,6 +690,7 @@ export interface MailOverview extends MailStatus {
    */
   connected?: {
     allowed?: boolean;
+    allowedProviders?: MailConnectKind[];
     redirectUri: string;
     providers: (MailConnectOption & { application?: boolean })[];
     imapServers: string[];

@@ -166,7 +166,7 @@ export function assertProviderEndpoint(kind: ProviderEndpointKind, rawUrl: strin
     throw new WorkspaceError("forbidden", `Provider endpoint for ${kind} must not embed credentials.`, { detail: { reason: "PROVIDER_ENDPOINT_FORBIDDEN", endpoint: kind } });
   }
   const host = parsed.hostname.toLowerCase();
-  const isOfficial = parsed.protocol === "https:" && PINNED_PROVIDER_HOSTS[kind].includes(host);
+  const isOfficial = parsed.protocol === "https:" && parsed.port === "" && PINNED_PROVIDER_HOSTS[kind].includes(host);
   if (isOfficial) return rawUrl;
   const isTestLoopback = Boolean(options.allowTestEndpoints) && (parsed.protocol === "http:" || parsed.protocol === "https:") && LOOPBACK.has(host);
   if (isTestLoopback) return rawUrl;

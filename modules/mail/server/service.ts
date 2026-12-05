@@ -413,10 +413,6 @@ export function createMail(deps: {
     const wanted = address.trim().toLowerCase();
     const own = await personal(context);
     const mine = own.find((mailbox) => mailbox.address === wanted);
-    if (mine?.state === "reconnect") {
-      const binding = (await repository.bindings(context.workspace, context.actor.id)).find((entry) => entry.address === wanted);
-      throw reconnectError(wanted, binding?.reason);
-    }
     if (mine && mine.provider !== "stalwart") {
       if (!await settings.externalAccountsAllowed(context.workspace)) {
         throw new WorkspaceError("forbidden", "External mail accounts are disabled by your organization administrator.", { detail: { reason: "EXTERNAL_ACCOUNTS_DISABLED", provider: mine.provider } });
@@ -425,6 +421,12 @@ export function createMail(deps: {
       if (!allowedProviders.includes(mine.provider)) {
         throw new WorkspaceError("forbidden", "This external mail provider is disabled by your organization administrator.", { detail: { reason: "EXTERNAL_PROVIDER_DISABLED", provider: mine.provider } });
       }
+    }
+    if (mine?.state === "reconnect") {
+      const binding = (await repository.bindings(context.workspace, context.actor.id)).find((entry) => entry.address === wanted);
+      throw reconnectError(wanted, binding?.reason);
+    }
+    if (mine && mine.provider !== "stalwart") {
       const binding = (await repository.bindings(context.workspace, context.actor.id)).find((entry) => entry.address === wanted);
       return { mailbox: mine, access: { address: wanted, owner: context.actor.id, ...(binding?.via ? { via: binding.via } : {}) } };
     }
@@ -1061,10 +1063,11 @@ export function createMail(deps: {
       const overview: MailOverview = { ...current, ...(address ? { address } : {}), domains: [], accounts: 0, testMailboxes: [], testCommand: MAIL_TEST_COMMAND };
       if (deps.accounts) {
         // E3 / BP40: what people connect themselves, and what the organization set for it; never a credential.
-        const [connected, allSyncs, externalAllowed] = await Promise.all([
+        const [connected, allSyncs, externalAllowed, allowedProviders] = await Promise.all([
           deps.accounts.everyone(context.workspace),
           repository.externalSyncs(context.workspace),
           settings.externalAccountsAllowed(context.workspace),
+          settings.providers(context.workspace),
         ]);
         const named = await namesOf(context.workspace, connected.map((binding) => binding.user));
         const syncMap = new Map(allSyncs.map((entry) => [`${entry.user}\u0000${entry.address}`, {
@@ -1074,6 +1077,7 @@ export function createMail(deps: {
         } satisfies MailExternalSync]));
         overview.connected = {
           allowed: externalAllowed,
+          allowedProviders,
           redirectUri: deps.accounts.redirectUri(),
           providers: await Promise.all((current.connect ?? []).map(async (option) => ({
             ...option, ...(option.provider === "imap" ? {} : { application: Boolean(await settings.application(context.workspace, option.provider)) }),
@@ -1939,10 +1943,9 @@ export function createMail(deps: {
       const targetProvider = providerFor(mailbox.provider);
       const syncedAt = now();
       try {
-        const [folderList, page] = await Promise.all([
-          targetProvider.folders ? targetProvider.folders(context.workspace, access) : Promise.resolve({ folders: [], labels: [] }),
-          targetProvider.search(context.workspace, access, { folder: "inbox", limit: 20 }),
-        ]);
+        // Run sequentially so an expired access token triggers a single refresh-token rotation instead of two concurrent ones.
+        const folderList = targetProvider.folders ? await targetProvider.folders(context.workspace, access) : { folders: [], labels: [] };
+        const page = await targetProvider.search(context.workspace, access, { folder: "inbox", limit: 20 });
         const inbox = folderList.folders.find((entry) => entry.folder === "inbox");
         const inboxTotal = inbox?.total ?? page.total;
         const inboxUnread = inbox?.unread ?? page.messages.filter((message) => message.unread).length;

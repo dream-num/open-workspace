@@ -797,7 +797,10 @@ export default function WebMail({ app, route }: AppPageProps) {
               : t("mail.web.notSyncedYet")}
           </p>
           <div className="ml-nav-actions">
-            <button type="button" className="ml-text-button" disabled={syncing || current.state === "reconnect" || status.externalAccountsAllowed === false} onClick={syncCurrent}>
+            <button type="button" className="ml-text-button"
+              disabled={syncing || current.state === "reconnect" || status.externalAccountsAllowed === false}
+              title={status.externalAccountsAllowed === false ? t("mail.web.syncDisabledPolicy") : current.state === "reconnect" ? t("mail.web.reconnectNeeded") : undefined}
+              onClick={syncCurrent}>
               {t(syncing ? "mail.web.syncing" : "mail.web.syncNow")}
             </button>
             <button type="button" className="ml-text-button" onClick={removeCurrent}>{t("mail.web.disconnectMailbox")}</button>

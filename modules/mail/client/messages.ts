@@ -589,6 +589,7 @@ export default {
   "mail.web.syncNow": "Sync now",
   "mail.web.syncing": "Syncing…",
   "mail.web.syncedNotice": "Synced ({count} messages, {unread} unread).",
+  "mail.web.syncDisabledPolicy": "External mail accounts are disabled by your organization administrator.",
   "mail.web.disconnectMailbox": "Disconnect mailbox",
   "mail.admin.external.policy": "External mail accounts policy",
   "mail.admin.external.allow": "Allow external mail accounts",

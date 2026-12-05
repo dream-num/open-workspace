@@ -297,6 +297,38 @@ export function openDocument(context?: { moduleId: string; providerId?: string; 
   return { workspace: source.resource.workspace, id: source.resource.id, revision, ...(beforeParagraph && { beforeParagraph }) };
 }
 
+/**
+ * Why a Sheets AI action cannot modify the open spreadsheet now (BP28; SAI-004): it is protected, the person may only
+ * read it, their latest changes are still being saved, or it is a standalone snapshot.
+ */
+export function sheetBlocked(context?: { moduleId: string; providerId?: string; viewState?: unknown; resources?: readonly unknown[] } | null) {
+  if (context?.moduleId !== "office" || context.providerId !== "office.sheet") return;
+  const resource = context.resources?.[0] as { protected?: boolean; may?: { edit?: boolean } } | undefined;
+  if (resource?.protected) return "protected" as const;
+  if (resource?.may?.edit === false) return "readOnly" as const;
+  const state = (context.viewState as { sheet?: { revision?: unknown; unsaved?: unknown; standalone?: unknown } } | undefined)?.sheet;
+  if (state?.unsaved) return "unsaved" as const;
+  if (!state || state.standalone || typeof state.revision !== "number") return "standalone" as const;
+}
+
+/**
+ * The open spreadsheet at its saved collaboration revision, with active sheet name and optional selection range (BP28).
+ */
+export function openSheet(context?: { moduleId: string; providerId?: string; viewState?: unknown; selection?: unknown; contentRefs?: ContentRef[] } | null) {
+  if (context?.moduleId !== "office" || context.providerId !== "office.sheet") return;
+  const source = context.contentRefs?.find(entry => entry.capability === "office.sheet.read" &&
+    entry.resource.type === "drive.file" && entry.input.id === entry.resource.id);
+  const view = context.viewState as { activeSheet?: unknown; sheet?: { revision?: unknown } } | undefined;
+  const revision = view?.sheet?.revision;
+  if (!source || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
+  const selection = context.selection as { sheet?: unknown; range?: unknown } | undefined;
+  const sheet = typeof selection?.sheet === "string" && selection.sheet
+    ? selection.sheet
+    : typeof view?.activeSheet === "string" && view.activeSheet ? view.activeSheet : undefined;
+  const range = typeof selection?.range === "string" && selection.range ? selection.range : undefined;
+  return { workspace: source.resource.workspace, id: source.resource.id, revision, ...(sheet && { sheet }), ...(range && { range }) };
+}
+
 /** One selected text box and its saved revision. Its words are fetched only after the author requests them. */
 export function slideTextBox(context?: { moduleId: string; providerId?: string; selection?: unknown; contentRefs?: ContentRef[] } | null) {
   if (context?.moduleId !== "office" || context.providerId !== "office.slide") return;

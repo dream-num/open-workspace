@@ -25,11 +25,14 @@ import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { SETUP, SETUP_PROBES, SETUP_REPOSITORY } from "@open-workspace/server-core/setup";
 import { setupStepChanged } from "@open-workspace/core/setup";
 import { dataExportEvents } from "@open-workspace/core/data-export";
+import { retentionEvents } from "@open-workspace/core/retention";
 import { securityAlertEvents } from "@open-workspace/core/admin-reports";
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
+import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
 import { setupService } from "./setup.ts";
 import { dataExportService, dataExportSettings } from "./data-export.ts";
+import { retentionServiceCapabilities } from "./retention.ts";
 import { reportCapabilities } from "./reports.ts";
 import { securityAlertService } from "./alerts.ts";
 import settingsZhCN from "./settings.zh-CN.ts";
@@ -236,9 +239,9 @@ export const admin: ServerModule = {
     id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [CONFIGURATION, SETUP_REPOSITORY],
     provides: [SETUP],
-    optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, SECURITY_ALERT_REPOSITORY, SERVICE_LABELS],
+    optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, SECURITY_ALERT_REPOSITORY, RETENTION_PORT, SERVICE_LABELS],
     configuration: translateSettings(dataExportSettings, { "zh-CN": settingsZhCN }),
-    events: [groupSettingChanged, brandChanged, setupStepChanged, ...Object.values(dataExportEvents), ...Object.values(securityAlertEvents)],
+    events: [groupSettingChanged, brandChanged, setupStepChanged, ...Object.values(dataExportEvents), ...Object.values(securityAlertEvents), ...Object.values(retentionEvents)],
   },
   start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -279,7 +282,7 @@ export const admin: ServerModule = {
       now: context.now,
     });
     const labels = services.find(SERVICE_LABELS);
-    return { capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS), labels), ...work, ...reports, ...alerts.capabilities, ...dataExport.capabilities, ...indexingCapabilities(services.find(INDEXING_CONTROLS), labels), ...brand.capabilities,
+    return { capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS), labels), ...work, ...reports, ...alerts.capabilities, ...dataExport.capabilities, ...retentionServiceCapabilities(services.find(RETENTION_PORT)), ...indexingCapabilities(services.find(INDEXING_CONTROLS), labels), ...brand.capabilities,
       ...accessCapabilities({ authorization: () => services.find(AUTHORIZATION), memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS), reasons: services.find(ACCESS_REASONS) })] };
   },
 };

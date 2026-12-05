@@ -1,4 +1,4 @@
-import type { DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, SpokenDocumentRecord, WorktreeRecord } from "./repository.ts";
+import type { AiCellProvenanceRecord, DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, SpokenDocumentRecord, WorktreeRecord } from "./repository.ts";
 
 /** The Office repository in memory, for tests of what is built on it. */
 export function memoryOffice(): OfficeRepository {
@@ -7,6 +7,7 @@ export function memoryOffice(): OfficeRepository {
   const reviews = new Map<string, DocumentReviewRecord>();
   const worktrees = new Map<string, WorktreeRecord>();
   const spoken = new Map<string, SpokenDocumentRecord>();
+  const provenance = new Map<string, AiCellProvenanceRecord>();
   const key = (workspace: string, id: string) => `${workspace}\u0000${id}`;
   const copy = <T>(value: T): T => structuredClone(value);
   const repository: OfficeRepository = {
@@ -71,6 +72,18 @@ export function memoryOffice(): OfficeRepository {
     async spokenDocument(workspace, id) {
       const found = spoken.get(key(workspace, id));
       return found && copy(found);
+    },
+    async saveAiProvenance(record) {
+      const at = key(record.workspace, record.id);
+      if (!provenance.has(at)) provenance.set(at, copy(record));
+      return copy(provenance.get(at)!);
+    },
+    async listAiProvenance(workspace, file, limit = 50) {
+      return [...provenance.values()]
+        .filter((entry) => entry.workspace === workspace && entry.file === file)
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id))
+        .slice(0, limit)
+        .map(copy);
     },
     atomically: (change) => change(repository),
   };

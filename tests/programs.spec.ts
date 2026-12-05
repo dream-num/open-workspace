@@ -50,6 +50,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "workspace_request_list", "workspace_request_get", "workspace_request_cancel",
     // Drive starts after the authorization service it asks, which starts after the organization it reads; covers after Drive.
     "organization_welcome_get", "organization_invitation_arrival", "organization_invitation_enter", "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
+    "organization_department_list", "organization_department_get", "organization_department_members",
     // The directory every app finds people in, under who may find whom (PE1); its fixture stands for the places guests share.
     "organization_people_search", "organization_people_get", "organization_people_update", "directoryfixture_place_share", "directoryfixture_agent_add",
     // Protected places the caller manages (EN2); protecting and approving are people's, not tools.

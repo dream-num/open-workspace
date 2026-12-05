@@ -1,7 +1,7 @@
 import type { OfficeRepository } from "@open-workspace/office-server/repository";
 import {
-  exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, spokenDocumentRow, spokenDocumentValues, worktreeChange, worktreeRow, worktreeValues,
-  type ExportRow, type LocaleRow, type ReviewRow, type SpokenDocumentRow, type WorktreeRow,
+  aiProvenanceRow, aiProvenanceValues, exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, spokenDocumentRow, spokenDocumentValues, worktreeChange, worktreeRow, worktreeValues,
+  type AiProvenanceRow, type ExportRow, type LocaleRow, type ReviewRow, type SpokenDocumentRow, type WorktreeRow,
 } from "../schema/office.ts";
 import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
 
@@ -17,6 +17,10 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
   const readSpoken = async (on: Queryable, workspace: string, id: string) => {
     const row = (await on.query<SpokenDocumentRow>("SELECT * FROM office_spoken_documents WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
     return row && spokenDocumentRow(row);
+  };
+  const readProvenance = async (on: Queryable, workspace: string, id: string) => {
+    const row = (await on.query<AiProvenanceRow>("SELECT * FROM office_ai_provenance WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+    return row && aiProvenanceRow(row);
   };
   return repositoryOf<OfficeRepository>(database, {
     locale: read,
@@ -88,5 +92,16 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
       return row && spokenDocumentRow(row);
     },
     spokenDocument: readSpoken,
+    async saveAiProvenance(on, record) {
+      await on.query(`INSERT INTO office_ai_provenance (workspace_id, id, file_id, sheet_name, target_range, capability, source_revision, result_revision, cells, created_at, created_by)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (workspace_id, id) DO NOTHING`, aiProvenanceValues(record));
+      return (await readProvenance(on, record.workspace, record.id))!;
+    },
+    async listAiProvenance(on, workspace, file, limit = 50) {
+      return (await on.query<AiProvenanceRow>(
+        "SELECT * FROM office_ai_provenance WHERE workspace_id = $1 AND file_id = $2 ORDER BY created_at DESC, id DESC LIMIT $3",
+        [workspace, file, limit],
+      )).rows.map(aiProvenanceRow);
+    },
   }, { lock: "office" });
 }

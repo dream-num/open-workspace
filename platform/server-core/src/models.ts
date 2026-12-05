@@ -29,7 +29,7 @@ export type ModelNeed = (typeof modelNeeds)[number];
  * module against its own usage records. A caller names the allowance a request counts against; `draw` defaults to
  * `imageGeneration`.
  */
-export const modelAllowances = ["docStyleImitation", "imageGeneration", "presentationGeneration"] as const;
+export const modelAllowances = ["docStyleImitation", "imageGeneration", "presentationGeneration", "sheetGeneration", "sheetCanvas"] as const;
 export type ModelAllowance = (typeof modelAllowances)[number];
 
 /** One place in one module that needs a model, declared in the module's manifest. */
@@ -325,12 +325,16 @@ export type ImageShape = (typeof imageShapes)[number];
 export interface DrawInput {
   /** Recheck permission to send this description after waiting for a provider. */
   authorize?(): Promise<void>;
-  /** A use of the kind `image`, such as `office.illustration`. */
+  /** A use of the kind `image`, such as `office.illustration` or `office.imageIsolate`. */
   use: string;
   /** What the picture shows, in words: what the caller's permissions already let the person read. */
   prompt: string;
   /** Square unless said: a slide takes `landscape`. */
   shape?: ImageShape;
+  /** Optional source image bytes for image-editing uses such as subject isolation (BP28; SAI-007). */
+  sourceImage?: { bytes: Uint8Array; mediaType: string };
+  /** Ask the image model for a transparent PNG background when editing or isolating a subject. */
+  transparentBackground?: boolean;
   priority?: "interactive" | "batch";
   signal?: AbortSignal;
   /** Optional per-person allowance this call counts against (GEN-013). */

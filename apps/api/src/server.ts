@@ -38,6 +38,7 @@ import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { SETUP_PROBES, SETUP_REPOSITORY, setupProbes } from "@open-workspace/server-core/setup";
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, dataExporters, purgeExpiredExports } from "@open-workspace/server-core/data-export";
 import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
+import { createRetentionService, RETENTION_PORT, RETENTION_REPOSITORY } from "@open-workspace/server-core/retention";
 import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
@@ -508,6 +509,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(SETUP_PROBES, setupProbes())
     .bind(DATA_EXPORT_REPOSITORY, database.dataExports)
     .bind(SECURITY_ALERT_REPOSITORY, database.securityAlerts)
+    .bind(RETENTION_REPOSITORY, database.retention)
+    .bind(RETENTION_PORT, createRetentionService({ repository: database.retention, events, audit: database.work.audit, now: machine.clock }))
     .bind(DATA_EXPORTERS, dataExporters())
     .bind(LANGUAGE_PACK_REPOSITORY, database.languagePacks)
     .bind(MODELS_REPOSITORY, database.models)

@@ -1,4 +1,4 @@
-import type { MailAliasRecord, MailBindingRecord, MailBlockedSenderRecord, MailDeliveryRecord, MailImportRecord, MailOrgRuleRecord, MailRepository, MailSendRecord, MailSignInRecord, MailStarOperation, SharedMailboxRecord, SharedMemberRecord } from "./repository.ts";
+import type { MailAliasRecord, MailBindingRecord, MailBlockedSenderRecord, MailDeliveryRecord, MailExternalSyncRecord, MailImportItemRecord, MailImportJobRecord, MailImportRecord, MailOrgRuleRecord, MailRepository, MailSendRecord, MailSignInRecord, MailStarOperation, SharedMailboxRecord, SharedMemberRecord } from "./repository.ts";
 
 /** Mail's store in memory, for tests and a server without a database. The databases keep the same contract (testing.ts). */
 export function memoryMail(): MailRepository {
@@ -6,6 +6,7 @@ export function memoryMail(): MailRepository {
     stars: new Map<string, MailStarOperation>(), imports: new Map<string, MailImportRecord>(), bindings: [] as MailBindingRecord[], shared: [] as SharedMailboxRecord[],
     members: [] as SharedMemberRecord[], sends: new Map<string, MailSendRecord>(), signIns: new Map<string, MailSignInRecord>(), deliveries: [] as MailDeliveryRecord[],
     aliases: [] as MailAliasRecord[], orgRules: [] as MailOrgRuleRecord[], blockedSenders: [] as MailBlockedSenderRecord[],
+    importJobs: new Map<string, MailImportJobRecord>(), importItems: new Map<string, MailImportItemRecord>(), externalSyncs: [] as MailExternalSyncRecord[],
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const sendKey = (workspace: string, id: string) => `${workspace}\u0000${id}`;
@@ -168,11 +169,47 @@ export function memoryMail(): MailRepository {
       state.blockedSenders = state.blockedSenders.filter((entry) => !(entry.workspace === workspace && entry.user === user && entry.sender === sender));
       return state.blockedSenders.length < before;
     },
+    async importJobs(workspace, filter) {
+      return copy([...state.importJobs.values()]
+        .filter((job) => job.workspace === workspace && (!filter?.scope || job.scope === filter.scope) && (!filter?.ownerId || job.ownerId === filter.ownerId))
+        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)));
+    },
+    async importJob(workspace, id) { return copy(state.importJobs.get(sendKey(workspace, id))); },
+    async putImportJob(job) { state.importJobs.set(sendKey(job.workspace, job.id), copy(job)); },
+    async importItems(workspace, jobId) {
+      return copy([...state.importItems.values()]
+        .filter((item) => item.workspace === workspace && item.jobId === jobId)
+        .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id)));
+    },
+    async importItem(workspace, jobId, id) { return copy(state.importItems.get(`${workspace}\u0000${jobId}\u0000${id}`)); },
+    async putImportItem(item) { state.importItems.set(`${item.workspace}\u0000${item.jobId}\u0000${item.id}`, copy(item)); },
+    async externalSyncs(workspace, user) {
+      return copy(state.externalSyncs.filter((entry) => entry.workspace === workspace && (user === undefined || entry.user === user))
+        .sort((left, right) => left.address.localeCompare(right.address) || left.user.localeCompare(right.user)));
+    },
+    async externalSync(workspace, user, address) {
+      return copy(state.externalSyncs.find((entry) => entry.workspace === workspace && entry.user === user && entry.address === address));
+    },
+    async putExternalSync(record) {
+      const there = state.externalSyncs.find((entry) => entry.workspace === record.workspace && entry.user === record.user && entry.address === record.address);
+      if (there) {
+        delete there.lastSyncedAt; delete there.cursor; delete there.lastError;
+        Object.assign(there, copy(record));
+      } else {
+        state.externalSyncs.push(copy(record));
+      }
+    },
+    async removeExternalSync(workspace, user, address) {
+      const before = state.externalSyncs.length;
+      state.externalSyncs = state.externalSyncs.filter((entry) => !(entry.workspace === workspace && entry.user === user && entry.address === address));
+      return state.externalSyncs.length < before;
+    },
     async atomically(change) {
       const before = {
         stars: new Map(state.stars), imports: new Map(state.imports), bindings: copy(state.bindings), shared: copy(state.shared),
         members: copy(state.members), sends: new Map(state.sends), signIns: new Map(state.signIns), deliveries: copy(state.deliveries),
         aliases: copy(state.aliases), orgRules: copy(state.orgRules), blockedSenders: copy(state.blockedSenders),
+        importJobs: new Map(state.importJobs), importItems: new Map(state.importItems), externalSyncs: copy(state.externalSyncs),
       };
       try { return await change(store); } catch (problem) { state = before; throw problem; }
     },

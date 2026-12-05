@@ -57,6 +57,10 @@
 .dr-storage:hover span:last-child { text-decoration: underline; }
 .dr-meter { display: block; height: 4px; border-radius: var(--ow-radius-4); background: var(--ow-color-track); overflow: hidden; }
 .dr-meter i { display: block; height: 100%; border-radius: var(--ow-radius-4); background: var(--ow-color-primary); }
+.dr-meter i.dr-meter-warning { background: var(--ow-color-warning); }
+.dr-meter i.dr-meter-critical, .dr-meter i.dr-meter-exceeded { background: var(--ow-color-error); }
+.dr-storage-warning { color: var(--ow-color-warning); }
+.dr-storage-critical, .dr-storage-exceeded { color: var(--ow-color-error); font-weight: var(--ow-font-weight-medium); }
 .dr-scrim { display: none; }
 
 /* Panel */
@@ -75,6 +79,13 @@
 .dr-view button[aria-checked="true"] { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .dr-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 20px 4px; padding-block: 8px; padding-inline: 16px 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
 .dr-error button { display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); border: 0; border-radius: var(--ow-radius-circle); background: transparent; }
+.dr-quota-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-block: 0 8px; margin-inline: 20px; padding-block: 10px; padding-inline: 16px; border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
+.dr-quota-banner.dr-quota-critical, .dr-quota-banner.dr-quota-exceeded { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.dr-quota-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dr-quota-text strong { font-weight: var(--ow-font-weight-medium); }
+.dr-quota-links { display: flex; flex-wrap: wrap; gap: 12px; flex: 0 0 auto; }
+.dr-quota-links a { font-weight: var(--ow-font-weight-medium); text-decoration: underline; }
+.dr-storage-apps { display: flex; flex-wrap: wrap; gap: 12px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
 
 /* Chips, selection, sorting */
 .dr-chips, .dr-section { display: flex; align-items: center; flex: 0 0 auto; gap: 8px; min-height: var(--ow-control-height-40); margin: 4px 20px; }

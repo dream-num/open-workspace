@@ -11,6 +11,7 @@
     "./memory": "./memory.ts",
     "./msg-fixture": "./msg-fixture.ts",
     "./repository": "./repository.ts",
+    "./settings": "./settings.ts",
     "./stalwart": "./providers/stalwart.ts",
     "./testing": "./testing.ts",
     "./testing/dovecot": "./testing/dovecot.ts"

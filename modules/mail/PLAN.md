@@ -125,6 +125,15 @@ Completed all 14 D1 Business Plus parity rows on the Stalwart path:
 
 Verified on SQLite and PostgreSQL over HTTP and MCP (`apps/api/src/mail-core-bp22.test.ts`) and in production Chrome (`tests/mail-core.spec.ts`).
 
+## BP23: Mail import (D2 parity)
+
+Built and verified bulk organization mail migration and member self-service mail import (migration 530: `mail_import_jobs` and `mail_import_items`):
+1. Admin `<100`-person bulk IMAP migration wizard (`MailImportWizard.tsx` in Admin › Apps › Mail; `mail.import.job.{create,list,get,cancel,retry}`) with Gmail/Microsoft 365/custom IMAP presets, CSV and interactive mailbox mapping, folder/label preservation, partial per-message error reporting, idempotent resume/retry, and cancellation with sealed-credential erasure.
+2. Member self-service personal mail import (`PersonalImportJobs.tsx` in Web Mail › Mail settings › Import old mail; `mail.import.personal.job.{start,list,get,cancel}`) supporting IMAP, MBOX, and EML with organization policy enforcement (`mail.import.personal`), disabled-with-reason UI when off, folder preservation, deduplication, and cross-user isolation.
+3. Security guardrails: SSRF and DNS-rebinding IP pinning (blocking RFC 1918, link-local, cloud metadata `169.254.169.254`, IPv6 private/link-local, IPv4-mapped IPv6, and non-test loopback/plaintext), sealed credentials via `SECRETS` never returned or audited, 100-mailbox job cap, 25 MB archive limit, 50 MB message limit, and concurrent active job cap.
+
+Verified via unit tests (`modules/mail/server/import-jobs.test.ts`), dual-DB HTTP & MCP API tests (`apps/api/src/mail-import-bp23.test.ts`), `platform/database/src/tools/move.test.ts`, and production Chrome E2E (`tests/mail-import.spec.ts`). Live external webmail provider qualification (Gmail, Microsoft 365, third-party IMAP) stays `partial` awaiting the owner's acceptance.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

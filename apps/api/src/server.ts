@@ -40,6 +40,7 @@ import { SETUP_PROBES, SETUP_REPOSITORY, setupProbes } from "@open-workspace/ser
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, dataExporters, purgeExpiredExports } from "@open-workspace/server-core/data-export";
 import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
 import { createRetentionService, RETENTION_PORT, RETENTION_REPOSITORY } from "@open-workspace/server-core/retention";
+import { createStorageQuotaService, STORAGE_QUOTA_PORT, STORAGE_QUOTA_REPOSITORY } from "@open-workspace/server-core/storage-quota";
 import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
@@ -528,6 +529,18 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(SECURITY_ALERT_REPOSITORY, database.securityAlerts)
     .bind(RETENTION_REPOSITORY, database.retention)
     .bind(RETENTION_PORT, createRetentionService({ repository: database.retention, events, audit: database.work.audit, now: machine.clock }))
+    .bind(STORAGE_QUOTA_REPOSITORY, database.storageQuota)
+    .bind(STORAGE_QUOTA_PORT, createStorageQuotaService({
+      repository: database.storageQuota,
+      events,
+      now: machine.clock,
+      members: async (workspace) => (await database.organization.members(workspace)).map((entry) => ({
+        userId: entry.userId,
+        name: entry.name,
+        ...(entry.email ? { email: entry.email } : {}),
+        activeLicensed: entry.state === "active" && entry.role !== "guest",
+      })),
+    }))
     .bind(DATA_EXPORTERS, dataExporters())
     .bind(LANGUAGE_PACK_REPOSITORY, database.languagePacks)
     .bind(MODELS_REPOSITORY, database.models)

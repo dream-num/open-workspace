@@ -275,6 +275,33 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       await pause();
       return drafts.delete(draftKey(workspace, fileId, owner));
     },
+    async contentSizes(workspace) {
+      await pause();
+      const result: Record<string, number> = {};
+      for (const [id, entry] of files) {
+        if (entry.workspace !== workspace) continue;
+        const stored = contents.get(id);
+        if (!stored) continue;
+        result[id] = stored.kind === "bytes"
+          ? (stored.size ?? entry.file.size ?? 0)
+          : Buffer.byteLength(stored.body ?? "", "utf8");
+      }
+      return result;
+    },
+    async draftSizes(workspace) {
+      await pause();
+      let count = 0;
+      let totalBytes = 0;
+      const byUser: Record<string, number> = {};
+      for (const draft of drafts.values()) {
+        if (draft.workspace !== workspace) continue;
+        const bytes = Buffer.byteLength(draft.body ?? "", "utf8");
+        count += 1;
+        totalBytes += bytes;
+        byUser[draft.owner] = (byUser[draft.owner] ?? 0) + bytes;
+      }
+      return { count, totalBytes, byUser };
+    },
     async labelDefinitions(workspace, includeArchived = false) {
       await pause();
       return [...labelDefs.values()]

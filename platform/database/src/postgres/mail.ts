@@ -1,7 +1,7 @@
 import type { MailRepository } from "@open-workspace/mail-server/repository";
 import {
-  aliasRow, aliasValues, bindingRow, bindingValues, blockedSenderRow, blockedSenderValues, deliveryRow, deliverySearchSql, deliveryValues, memberRow, memberValues, orgRuleRow, orgRuleValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
-  type MailAliasRow, type MailBindingRow, type MailBlockedSenderRow, type MailDeliveryRow, type MailOrgRuleRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
+  aliasRow, aliasValues, bindingRow, bindingValues, blockedSenderRow, blockedSenderValues, deliveryRow, deliverySearchSql, deliveryValues, externalSyncRow, externalSyncValues, importItemRow, importItemValues, importJobRow, importJobValues, memberRow, memberValues, orgRuleRow, orgRuleValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
+  type MailAliasRow, type MailBindingRow, type MailBlockedSenderRow, type MailDeliveryRow, type MailExternalSyncRow, type MailImportItemRow, type MailImportJobRow, type MailOrgRuleRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
 } from "../schema/mail.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -128,5 +128,45 @@ export function postgresMail(database: PostgresDatabase): MailRepository {
         ON CONFLICT (workspace_id, user_id, sender) DO UPDATE SET action = excluded.action`, blockedSenderValues(record));
     },
     removeBlockedSender: async (on, workspace, user, sender) => ((await on.query("DELETE FROM mail_blocked_senders WHERE workspace_id = $1 AND user_id = $2 AND sender = $3", [workspace, user, sender])).rowCount ?? 0) > 0,
+    importJobs: async (on, workspace, filter) => (await on.query<MailImportJobRow>(
+      "SELECT * FROM mail_import_jobs WHERE workspace_id = $1 AND ($2::text IS NULL OR scope = $2) AND ($3::text IS NULL OR owner_id = $3) ORDER BY created_at DESC, id DESC",
+      [workspace, filter?.scope ?? null, filter?.ownerId ?? null],
+    )).rows.map(importJobRow),
+    async importJob(on, workspace, id) {
+      const row = (await on.query<MailImportJobRow>("SELECT * FROM mail_import_jobs WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && importJobRow(row);
+    },
+    async putImportJob(on, job) {
+      await on.query(`INSERT INTO mail_import_jobs (workspace_id, id, scope, source_kind, provider, name, owner_id, created_by, source_host, source_port, source_security, folder_map, state, total_items, completed_items, failed_items, messages_copied, messages_skipped, messages_failed, error, created_at, updated_at, completed_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+        ON CONFLICT (workspace_id, id) DO UPDATE SET name = excluded.name, folder_map = excluded.folder_map, state = excluded.state, total_items = excluded.total_items, completed_items = excluded.completed_items, failed_items = excluded.failed_items, messages_copied = excluded.messages_copied, messages_skipped = excluded.messages_skipped, messages_failed = excluded.messages_failed, error = excluded.error, updated_at = excluded.updated_at, completed_at = excluded.completed_at`, importJobValues(job));
+    },
+    importItems: async (on, workspace, jobId) => (await on.query<MailImportItemRow>(
+      "SELECT * FROM mail_import_items WHERE workspace_id = $1 AND job_id = $2 ORDER BY created_at, id",
+      [workspace, jobId],
+    )).rows.map(importItemRow),
+    async importItem(on, workspace, jobId, id) {
+      const row = (await on.query<MailImportItemRow>("SELECT * FROM mail_import_items WHERE workspace_id = $1 AND job_id = $2 AND id = $3", [workspace, jobId, id])).rows[0];
+      return row && importItemRow(row);
+    },
+    async putImportItem(on, item) {
+      await on.query(`INSERT INTO mail_import_items (workspace_id, job_id, id, source_address, source_user, target_address, target_user, secret_ref, state, folders, imported_keys, messages_copied, messages_skipped, messages_failed, errors, last_error, attempts, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+        ON CONFLICT (workspace_id, job_id, id) DO UPDATE SET source_user = excluded.source_user, secret_ref = excluded.secret_ref, state = excluded.state, folders = excluded.folders, imported_keys = excluded.imported_keys, messages_copied = excluded.messages_copied, messages_skipped = excluded.messages_skipped, messages_failed = excluded.messages_failed, errors = excluded.errors, last_error = excluded.last_error, attempts = excluded.attempts, updated_at = excluded.updated_at`, importItemValues(item));
+    },
+    externalSyncs: async (on, workspace, user) => (user === undefined
+      ? await on.query<MailExternalSyncRow>("SELECT * FROM mail_external_sync WHERE workspace_id = $1 ORDER BY address, user_id", [workspace])
+      : await on.query<MailExternalSyncRow>("SELECT * FROM mail_external_sync WHERE workspace_id = $1 AND user_id = $2 ORDER BY address", [workspace, user])).rows.map(externalSyncRow),
+    async externalSync(on, workspace, user, address) {
+      const row = (await on.query<MailExternalSyncRow>("SELECT * FROM mail_external_sync WHERE workspace_id = $1 AND user_id = $2 AND address = $3", [workspace, user, address])).rows[0];
+      return row && externalSyncRow(row);
+    },
+    async putExternalSync(on, record) {
+      await on.query(`INSERT INTO mail_external_sync (workspace_id, user_id, address, provider, status, last_synced_at, inbox_total, inbox_unread, folder_count, cursor, last_error, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        ON CONFLICT (workspace_id, user_id, address) DO UPDATE SET provider = excluded.provider, status = excluded.status, last_synced_at = excluded.last_synced_at,
+          inbox_total = excluded.inbox_total, inbox_unread = excluded.inbox_unread, folder_count = excluded.folder_count, cursor = excluded.cursor, last_error = excluded.last_error, updated_at = excluded.updated_at`, externalSyncValues(record));
+    },
+    removeExternalSync: async (on, workspace, user, address) => ((await on.query("DELETE FROM mail_external_sync WHERE workspace_id = $1 AND user_id = $2 AND address = $3", [workspace, user, address])).rowCount ?? 0) > 0,
   }, { lock: "mail" });
 }

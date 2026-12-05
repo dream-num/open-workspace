@@ -378,7 +378,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       <footer className="ml-composer-actions">
         <button type="submit" className="ml-send" disabled={sending}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : mergeMode ? "mail.merge.sendAll" : "mail.compose.send")}</button>
         <WritingHelp key={JSON.stringify([draft.send, draft.from, draft.text, changed, writing?.state])}
-          availability={writing} mailbox={draft.from} body={draft.text}
+          availability={writing} mailbox={draft.from} body={draft.text} subject={draft.subject} recipients={everyone}
           replace={text => { if (latest.current.send === draft.send && latest.current.text === draft.text) set({ text }); }}
           insert={text => set({ text: draft.text ? text + (draft.text.startsWith("\n") ? "" : "\n\n") + draft.text : text })}/>
         <input ref={picker} type="file" multiple hidden onChange={(event) => { void attach(event.target.files); event.target.value = ""; }}/>

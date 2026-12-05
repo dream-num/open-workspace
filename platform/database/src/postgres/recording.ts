@@ -68,5 +68,8 @@ function recordings(database: PostgresDatabase, reads: string[]): RecordingRepos
     async workspaces(on) {
       return (await on.query<{ workspace_id: string }>("SELECT DISTINCT workspace_id FROM recording_recordings WHERE deleted_at IS NULL")).rows.map((row) => row.workspace_id);
     },
+    inWorkspace(on, workspace) {
+      return many(on, "SELECT * FROM recording_recordings WHERE workspace_id=$1 AND deleted_at IS NULL", [workspace]);
+    },
   }, { lock: "recording", reads, readJoins: ["get"] });
 }

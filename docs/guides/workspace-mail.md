@@ -55,6 +55,20 @@ The page lists the records the sender's domain needs, with the values the chosen
 
 DNS changes can take up to 48 hours.
 
+### Gmail and Microsoft 365 inbox-placement checklist (BP42)
+
+Open **Admin › Apps › Mail › Deliverability & DNS** (or run `mail.deliverability.records` and `mail.deliverability.check` over HTTP, CLI, or MCP) to inspect copy-paste DNS records and run live verification before sending to external recipients:
+
+1. **Forward-confirmed reverse DNS (PTR / FCrDNS).** Request your hosting provider or ISP to set the PTR record of your outbound static public IP to your mail server's HELO hostname (e.g. `mail.example.com`), and confirm the hostname's `A` / `AAAA` record resolves back to that exact IP. Both Gmail and Microsoft 365 routinely reject or spam-folder mail from IPs without matching PTR.
+2. **Single SPF record within 10 DNS lookups (RFC 7208).** Publish **only one** `v=spf1` TXT record on the domain (multiple SPF records cause `PermError`). Authorize your mail server or outgoing SMTP relay (`mx`, `a:mail.example.com`, `ip4:...`, or `include:...`), keep total recursive DNS lookups at or below **10**, avoid the deprecated `ptr` mechanism, never use `+all`, and end with `~all` (or `-all` once all senders are confirmed).
+3. **Active DKIM key match (RFC 6376).** Publish `<selector>._domainkey.<domain>` with `v=DKIM1; k=rsa; p=<public-key>` (2048-bit RSA or Ed25519) matching the active signing key reported by Stalwart. Do not leave `p=` empty (which revokes the key).
+4. **DMARC with alignment and reporting (RFC 7489).** Publish a single `_dmarc.<domain>` TXT record starting with `v=DMARC1; p=none; rua=mailto:dmarc-reports@<domain>`, review aggregate reports for 1–2 weeks to verify aligned SPF/DKIM passes, then step up to `p=quarantine` and finally `p=reject` (`pct=100`).
+5. **MTA-STS and TLS-RPT (RFC 8461 / RFC 8460).** Publish `_mta-sts.<domain>` (`v=STSv1; id=...`), serve `https://mta-sts.<domain>/.well-known/mta-sts.txt` (`mode: testing` then `mode: enforce`), and publish `_smtp._tls.<domain>` (`v=TLSRPTv1; rua=mailto:tls-reports@<domain>`) to catch TLS negotiation failures early. Optional BIMI (`default._bimi.<domain>`) displays a verified SVG logo once DMARC is enforcing.
+6. **IP and domain warm-up.** On a new public IP or domain, ramp outbound volume gradually over 2–4 weeks (starting with engaged conversational mail), monitor Gmail Postmaster Tools and Microsoft SNDS, and keep spam complaint rates under 0.1%.
+7. **Outside diagnostic test send.** Use **Admin › Apps › Mail › Deliverability & DNS › Diagnostic test send** (or `mail.deliverability.test`) to deliver a test message to an external Gmail and Microsoft 365 mailbox and inspect `Authentication-Results` (`spf=pass`, `dkim=pass`, `dmarc=pass`).
+
+> **Owner public-domain acceptance (`#1155`, `#1156`):** Automated CI verifies live DNS checks, copy-paste records, and diagnostic sends deterministically against an injectable DNS resolver and local mail stand-ins. Live internet inbox-placement acceptance against real Gmail and Microsoft 365 mailboxes awaits the owner's public domain and server (`#1155`, `#1156`).
+
 ## 4. Send a test message
 
 On the same page, send a test message to an address. It is queued like any message and tried once. The page then shows when the last message was handed over, or the last failure with what the server said. `outbound.message.test` and `outbound.sender.get` do the same for a program, over HTTP, the command line, and MCP where the organization opened administration to apps.
@@ -69,3 +83,37 @@ On the same page, send a test message to an address. It is queued like any messa
 ## Notices
 
 Admin › Directory › Notices sends a notice to everyone in the organization (its members, not its guests), a group with the groups it holds, or one person, in their notifications, on their phones and by mail, as chosen. It is written once, in one language; each person gets the organization's name, the app and the mail around it in their own language. Programs use `notifications.notice.send` and `notifications.notice.list`, on every channel; both are refused to anyone but the organization's administrators, and an app acts as one only with the `administer` scope. A notice's mail leaves as the organization's other mail does.
+
+## Connecting external Gmail and Microsoft 365 accounts
+
+Alongside self-hosted Stalwart mailboxes, organization administrators can allow members to connect personal **Gmail** (Google Workspace) and **Microsoft 365 / Outlook** mailboxes directly in Web Mail using OAuth 2.0 with PKCE (`S256`). Access and refresh tokens are sealed on the server (`SECRETS`) and are never returned to browsers, logs, events, or database rows.
+
+### Organization policy
+
+In **Admin › Apps › Mail › Mailboxes people connect** (or via `mail.external.policy.set`):
+
+- Toggle **Allow external mail accounts** (`mail.externalAccounts.allowed`, enabled by default). Turning it off immediately refuses new external mailbox connections as well as reads, syncs, and sends on already connected external mailboxes, while allowing members and administrators to inspect and disconnect existing bindings.
+- Choose which external providers are permitted (`mail.connect.providers`: `gmail`, `microsoft`, `imap`).
+- Copy the **Redirect URI** shown on the page: `<WORKSPACE_URL>/workspace-api/mail/oauth/callback`.
+
+### Google / Gmail OAuth 2.0 setup
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and select or create a project in your Google Workspace organization.
+2. Enable the **Gmail API** under **APIs & Services › Library**.
+3. Configure the **OAuth consent screen** as **Internal** (so the restricted `gmail.modify` scope requires no external Google app verification) and add scope `https://www.googleapis.com/auth/gmail.modify` (plus `https://mail.google.com/` only if you also use Gmail IMAP import).
+4. Create an **OAuth client ID** of type **Web application** and register `<WORKSPACE_URL>/workspace-api/mail/oauth/callback` under **Authorized redirect URIs**.
+5. In **Admin › Apps › Mail**, set `mail.google.clientId` and the sealed secret `mail.google.clientSecret`.
+6. Optional (delegated Gmail mailboxes): create a Google service account, grant it domain-wide delegation for `https://www.googleapis.com/auth/gmail.modify` in Google Admin Console › Security › API controls, and store its JSON key in the sealed secret `mail.google.serviceAccount`.
+
+### Microsoft 365 / Outlook OAuth 2.0 setup
+
+1. Open the [Microsoft Entra admin center](https://entra.microsoft.com/) › **App registrations** › **New registration**.
+2. Set the **Redirect URI** (Web platform) to `<WORKSPACE_URL>/workspace-api/mail/oauth/callback`.
+3. Under **API permissions**, add **Microsoft Graph** delegated permissions: `Mail.ReadWrite`, `Mail.Send`, `Mail.ReadWrite.Shared`, `Mail.Send.Shared`, `User.Read`, and `offline_access` (plus `https://outlook.office.com/IMAP.AccessAsUser.All` if using IMAP import), and grant admin consent for your tenant.
+4. Under **Certificates & secrets**, create a client secret.
+5. In **Admin › Apps › Mail**, set `mail.microsoft.clientId`, `mail.microsoft.tenant` (your tenant ID/domain, or `organizations`), and the sealed secret `mail.microsoft.clientSecret`.
+6. Optional (shared Microsoft 365 mailboxes): list shared mailbox addresses in `mail.microsoft.sharedMailboxes` so members can discover mailboxes they have permission to open.
+
+### Endpoint pinning and security
+
+In production, Open Workspace pins all Google and Microsoft OAuth and API calls strictly to official HTTPS Google (`accounts.google.com`, `oauth2.googleapis.com`, `gmail.googleapis.com`) and Microsoft (`login.microsoftonline.*`, `graph.microsoft.*`) hosts. Loopback test endpoints are accepted only when running automated test suites with `WORKSPACE_TESTING=1`. Disconnecting an account sends a best-effort revocation request to Google (`oauth2.googleapis.com/revoke`), overwrites the sealed token in `SECRETS`, removes the binding, and purges local sync metadata (`mail_external_sync`).

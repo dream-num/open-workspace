@@ -23,6 +23,8 @@ export interface UploadBytes {
   heldForReview?(caller: Caller, id: string): Promise<void>;
   /** Enforces organization/group document creation policy outside any write transaction (DOCM-001). */
   checkCreation?(caller: Caller, kind: string): Promise<void>;
+  /** Enforces pooled/user/shared-drive storage quotas on document writes and uploads (BP26). */
+  checkQuota?(caller: Caller, target: { parentId?: string | null; fileId?: string }, deltaBytes: number, operation?: "write" | "upload"): Promise<void>;
 }
 
 /**
@@ -72,6 +74,8 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     create: async (caller, file, content, initialize, derived) => {
       if (file.kind !== "project") await uploads.checkCreation?.(caller, file.kind);
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
+      const snapshotBytes = content ? Buffer.byteLength(JSON.stringify(content.snapshot), "utf8") : 0;
+      if (snapshotBytes > 0) await uploads.checkQuota?.(caller, { parentId: file.parentId }, snapshotBytes, "write");
       return repository.atomically(async (store) => {
         const { workspace } = caller;
         const now = Date.now();
@@ -105,6 +109,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       if (file.parentId) await access.check(caller, file.parentId, "create_child");
       const largest = await uploads.largest(caller);
       if (bytes.byteLength > largest) throw new WorkspaceError("invalid_input", `The file is larger than ${Math.floor(largest / 1048576)} MB, the largest this workspace takes.`);
+      await uploads.checkQuota?.(caller, { parentId: file.parentId }, bytes.byteLength, "upload");
       const key = newBlobKey(id);
       const pending = await uploads.blobs.begin(key);
       let committed = false;
@@ -181,11 +186,16 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     save: async (caller, id, content, base, onSaved) => {
       await access.check(caller, id, "edit");
       await uploads.heldForReview?.(caller, id);
+      const serialized = JSON.stringify(content.snapshot);
+      const existing = await repository.content(caller.workspace, id);
+      const oldBytes = existing?.kind === "bytes" ? (existing.size ?? 0) : Buffer.byteLength(existing?.body ?? "", "utf8");
+      const deltaBytes = Math.max(0, Buffer.byteLength(serialized, "utf8") - oldBytes);
+      if (deltaBytes > 0) await uploads.checkQuota?.(caller, { fileId: id }, deltaBytes, "write");
       return repository.atomically(async (store) => {
         const { workspace, user } = caller;
         const entry = planSave(await store.catalog(workspace), id, content.preview, Date.now(), base);
         await store.put(workspace, user, entry);
-        await store.putContent(workspace, id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
+        await store.putContent(workspace, id, { kind: "snapshot", body: serialized });
         await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id, entry.parentId);
         await onSaved?.(entry);
         return entry;

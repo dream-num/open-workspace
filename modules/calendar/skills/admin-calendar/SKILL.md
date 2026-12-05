@@ -36,7 +36,14 @@ The list of public holidays and the organization's own days off are the administ
 
 Invitations reach people's mailboxes only where the organization's own mail leaves (skill `admin-workspace-mail`) and `setting:notifications.mail.enabled` is on (skill `admin-notifications`); without them invitations are still in people's notifications and calendars.
 
-The default event notification lead — also used by a Chat space agent when reminding a thread before a scheduled meeting — is `setting:calendar.defaultReminderMinutes` (10 minutes by default, matching Google Calendar). Automatic Open Meet video conferencing for new events with guests is controlled by `setting:calendar.defaultConferencing` (`false` by default). Change either with `capability:admin.setting.change`.
+The default event notification lead — also used by a Chat space agent when reminding a thread before a scheduled meeting — is `setting:calendar.defaultReminderMinutes` (10 minutes by default, matching Google Calendar). Automatic Open Meet video conferencing for new events with guests is controlled by `setting:calendar.defaultConferencing` (`false` by default). Organization toggles for member features are `setting:calendar.workingLocationEnabled` (`true` by default), `setting:calendar.timeInsightsEnabled` (`true` by default), and `setting:calendar.eventsFromMail` (`true` by default; members may also opt out at user scope unless locked). Change any of them with `capability:admin.setting.change`.
+
+## Buildings, rooms and bookable equipment
+
+Manage organization buildings and bookable conference rooms or equipment in Admin › Apps › Calendar resources or via capabilities:
+
+- Buildings: list with `capability:calendar.building.list`, create with `capability:calendar.building.create`, update with `capability:calendar.building.update` (using `expectedVersion`), and delete with `capability:calendar.building.delete`.
+- Conference rooms and equipment: list with `capability:calendar.resource.list`, create with `capability:calendar.resource.create`, update with `capability:calendar.resource.update` (using `expectedVersion`), and delete with `capability:calendar.resource.delete`. Check live slot conflicts with `capability:calendar.resource.availability`.
 
 ## Verify
 

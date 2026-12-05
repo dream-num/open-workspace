@@ -1,7 +1,12 @@
 import type { Availability } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
+import { mailDeliverabilityEvents } from "./deliverability.ts";
 import { mailCoreEvents, type MailCalendarInvite } from "./policies.ts";
+import { mailImportJobEvents } from "./import-jobs.ts";
+export * from "./deliverability.ts";
 export * from "./policies.ts";
+export * from "./import-jobs.ts";
+export * from "./ai.ts";
 
 /*
  * Mail's contract (E1; MAIL-001, MAIL-003, MAIL-004; decision 0027). One contract and several providers: Stalwart over
@@ -111,6 +116,8 @@ export interface Mailbox {
   abilities?: MailAbilityState[];
   /** G7: what its provider keeps of time and language, and where (GLB-054). */
   regional?: MailRegionalAbilities;
+  /** BP40: persisted external account sync state (last synced time, counts, status), never holding credentials. */
+  sync?: MailExternalSync;
 }
 
 /** What a person finds mail by (MAIL-027): any of these together. `text` is anywhere in the message. */
@@ -277,6 +284,40 @@ export const mailSecurities = ["tls", "starttls", "none"] as const;
 export type MailSecurity = (typeof mailSecurities)[number];
 export interface MailServerAddress { host: string; port: number; security: MailSecurity }
 
+/** BP40: persisted non-secret sync status for a connected external mailbox. */
+export const mailExternalSyncStatuses = ["idle", "synced", "error", "reconnect"] as const;
+export type MailExternalSyncStatus = (typeof mailExternalSyncStatuses)[number];
+export interface MailExternalSync {
+  status: MailExternalSyncStatus;
+  lastSyncedAt?: number;
+  inboxTotal: number;
+  inboxUnread: number;
+  folderCount: number;
+  cursor?: string;
+  lastError?: string;
+  updatedAt: number;
+}
+
+/** BP40: organization policy controlling whether members may connect and sync external mail accounts. */
+export interface MailExternalPolicy {
+  allowed: boolean;
+  providers: MailConnectKind[];
+  options: MailConnectOption[];
+  redirectUri: string;
+}
+
+/** BP40: result of an explicit external mailbox sync (`mail.external.sync`). */
+export interface MailExternalSyncResult {
+  mailbox: string;
+  provider: MailConnectKind;
+  status: MailExternalSyncStatus;
+  syncedAt: number;
+  inboxTotal: number;
+  inboxUnread: number;
+  folderCount: number;
+  messages: MailSummary[];
+}
+
 /**
  * A mailbox a person connected, as they and programs see it (E3): never its credential. `via` names the person's own
  * mailbox through which a shared or delegated one is reached.
@@ -294,6 +335,8 @@ export interface MailAccount {
   /** For IMAP (E3): whether the servers are signed in to with a password for applications or an OAuth token. */
   auth?: "password" | "oauth";
   createdAt: number;
+  /** BP40: persisted sync metadata for this external account, when present. */
+  sync?: MailExternalSync;
 }
 
 /**
@@ -611,6 +654,7 @@ export const MAIL_ATTACHMENTS_LIMIT = 25 * 1024 * 1024;
 /** What `mail.status.get` answers, for anyone in the organization. */
 export interface MailStatus {
   writing?: Availability;
+  assistant?: Availability;
   /** Whether this deployment offers self-hosted mail at all. */
   selfHosted: boolean;
   mode: MailMode;
@@ -621,6 +665,8 @@ export interface MailStatus {
   abilities: MailAbilityState[];
   /** Where the caller may connect a mailbox of their own (E3): Gmail, Microsoft 365, IMAP with SMTP. */
   connect?: MailConnectOption[];
+  /** BP40: whether the organization allows members to connect and sync external mail accounts. */
+  externalAccountsAllowed?: boolean;
   /** Whether the inbox is strictly advertising-free (no ads or ad trackers). */
   adFree?: boolean;
   /** Effective attachment byte limits and mandatory legal signature indicator. */
@@ -649,10 +695,12 @@ export interface MailOverview extends MailStatus {
    * send people back to, whether each application is set, the IMAP servers allowed, and how many are connected.
    */
   connected?: {
+    allowed?: boolean;
+    allowedProviders?: MailConnectKind[];
     redirectUri: string;
     providers: (MailConnectOption & { application?: boolean })[];
     imapServers: string[];
-    accounts: { user: string; name: string; address: string; provider: MailConnectKind; state: "active" | "reconnect" }[];
+    accounts: { user: string; name: string; address: string; provider: MailConnectKind; state: "active" | "reconnect"; sync?: MailExternalSync }[];
   };
 }
 
@@ -769,6 +817,53 @@ export const mailEvents: EventDefinition[] = [{
     },
   },
 }, {
+  type: "mail.external.connected", version: 1, resource: "mail.mailbox",
+  description: "A person connected or reconnected an external mailbox (Gmail, Microsoft 365, or IMAP). Never carries credentials or tokens.",
+  data: {
+    type: "object", required: ["user", "address", "provider", "kind"],
+    properties: {
+      user: string("The person's id."), address: string("The external mailbox address."),
+      provider: { type: "string", enum: ["gmail", "microsoft", "imap"], description: "The external mail provider." },
+      kind: { type: "string", enum: ["personal", "shared", "delegated"], description: "Personal, shared, or delegated external mailbox." },
+    },
+  },
+}, {
+  type: "mail.external.disconnected", version: 1, resource: "mail.mailbox",
+  description: "A person or organization administrator disconnected an external mailbox, wiping its sealed credentials and local sync metadata.",
+  data: {
+    type: "object", required: ["user", "address", "provider", "kind"],
+    properties: {
+      user: string("The person's id."), address: string("The disconnected external mailbox address."),
+      provider: { type: "string", enum: ["gmail", "microsoft", "imap"], description: "The external mail provider." },
+      kind: { type: "string", enum: ["personal", "shared", "delegated"], description: "Personal, shared, or delegated external mailbox." },
+    },
+  },
+}, {
+  type: "mail.external.synced", version: 1, resource: "mail.mailbox",
+  description: "An external mailbox completed an explicit sync with its provider, updating folder and message counts without storing message content or credentials.",
+  data: {
+    type: "object", required: ["user", "address", "provider", "status", "inboxTotal", "inboxUnread", "folderCount", "syncedAt"],
+    properties: {
+      user: string("The person's id."), address: string("The synced external mailbox address."),
+      provider: { type: "string", enum: ["gmail", "microsoft", "imap"], description: "The external mail provider." },
+      status: { type: "string", enum: [...mailExternalSyncStatuses], description: "Resulting sync status." },
+      inboxTotal: { type: "integer", description: "Total inbox messages reported by the provider." },
+      inboxUnread: { type: "integer", description: "Unread inbox messages reported by the provider." },
+      folderCount: { type: "integer", description: "Number of folders/labels discovered." },
+      syncedAt: { type: "integer", description: "Sync timestamp in milliseconds since 1970." },
+    },
+  },
+}, {
+  type: "mail.external.policy.changed", version: 1,
+  description: "An organization administrator updated the organization policy governing external mail accounts and allowed providers.",
+  data: {
+    type: "object", required: ["allowed", "providers"],
+    properties: {
+      allowed: { type: "boolean", description: "Whether external mail accounts are allowed organization-wide." },
+      providers: { type: "array", items: { type: "string", enum: ["gmail", "microsoft", "imap"] }, description: "External mail providers permitted by the organization." },
+    },
+  },
+}, {
   type: "mail.delivery.changed", version: 1, resource: "mail.mailbox",
   description: "What became of a sent message for one recipient changed, as the mail server reported it: queued, retrying after a temporary failure, delivered to a mailbox of the server, accepted by the receiving server, or bounced. Carries the send's id, its Message-ID and the recipient, never the subject or text (MAIL-030, MAIL-062).",
   data: {
@@ -835,4 +930,4 @@ export const mailEvents: EventDefinition[] = [{
   type: "mail.shared.removed", version: 1, resource: "mail.mailbox",
   description: "An administrator removed a shared mailbox from the workspace: nobody opens it here any longer. Its mail stays on the mail server.",
   data: { type: "object", required: ["address"], properties: { address: string("The shared mailbox's address.") } },
-}, ...mailCoreEvents];
+}, ...mailCoreEvents, ...mailImportJobEvents, ...mailDeliverabilityEvents];

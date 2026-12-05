@@ -1,5 +1,6 @@
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { createFakeDnsResolver, setTestDeliverabilityResolver, type FakeDnsFixture } from "./deliverability.ts";
 import { testRemoteHosts } from "./remote.ts";
 import { testEndpoints } from "./settings.ts";
 
@@ -11,7 +12,7 @@ import { testEndpoints } from "./settings.ts";
  */
 
 const MODULE = "mailfixture";
-const keys = ["mail.google.authorizeEndpoint", "mail.google.tokenEndpoint", "mail.google.apiEndpoint", "mail.microsoft.loginEndpoint", "mail.microsoft.graphEndpoint"];
+const keys = ["mail.google.authorizeEndpoint", "mail.google.tokenEndpoint", "mail.google.revokeEndpoint", "mail.google.apiEndpoint", "mail.microsoft.loginEndpoint", "mail.microsoft.graphEndpoint"];
 
 const definition: CapabilityDefinition = {
   id: `${MODULE}.provider.point`, version: 1, module: MODULE, kind: "command", effect: "write", idempotent: true, execution: "inline",
@@ -21,6 +22,7 @@ const definition: CapabilityDefinition = {
   input: { type: "object", required: ["endpoints"], additionalProperties: false, properties: {
     endpoints: { type: "object", description: "Addresses by setting key." },
     remoteHosts: { type: "array", items: { type: "string" }, description: "Hosts on this machine the workspace may fetch remote pictures from, standing for a sender's server; none given puts the rule back." },
+    dns: { type: "object", description: "Fake DNS records (mx, txt, a, aaaa, ptr, mtaStsPolicies) for deterministic mail deliverability tests; pass { reset: true } to restore Node DNS." },
   } },
   output: { type: "object", required: ["pointed"], properties: { pointed: { type: "integer", description: "How many addresses were replaced." } } },
 };
@@ -32,10 +34,13 @@ export const mailFixture: ServerModule = {
       capabilities: [{
         definition,
         run(input) {
-          const { endpoints, remoteHosts } = input as { endpoints: Record<string, unknown>; remoteHosts?: unknown[] };
+          const { endpoints, remoteHosts, dns } = input as { endpoints: Record<string, unknown>; remoteHosts?: unknown[]; dns?: FakeDnsFixture & { reset?: boolean } };
           testRemoteHosts.splice(0, testRemoteHosts.length, ...(remoteHosts ?? []).filter((host): host is string => typeof host === "string").map((host) => host.toLowerCase()));
           for (const key of Object.keys(testEndpoints)) delete testEndpoints[key];
           for (const [key, value] of Object.entries(endpoints)) if (keys.includes(key) && typeof value === "string") testEndpoints[key] = value;
+          if (dns !== undefined) {
+            setTestDeliverabilityResolver(dns.reset ? undefined : createFakeDnsResolver(dns));
+          }
           return { pointed: Object.keys(testEndpoints).length };
         },
       }],

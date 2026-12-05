@@ -2,6 +2,7 @@
   "$description": "A brand's square shape (U4): no corner is rounded. The circle of a person's picture stays.",
   "radius": {
     "$type": "dimension",
+    "2": {"$value": {"value": 0, "unit": "px"}},
     "3": {"$value": {"value": 0, "unit": "px"}},
     "4": {"$value": {"value": 0, "unit": "px"}},
     "6": {"$value": {"value": 0, "unit": "px"}},

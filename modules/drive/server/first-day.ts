@@ -7,9 +7,10 @@ import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { firstDayOriginals, placementsOf, type FilesAccess } from "./access.ts";
 import { DEFAULT_PAGE_SIZE } from "./search.ts";
+import type { DriveQuotaCheck } from "./storage-quota.ts";
 import type { FilesRepository } from "./repository.ts";
 
-export function firstDayFiles(repository: FilesRepository, documentsOf: (store: FilesRepository) => Documents, memberships?: Memberships, authorization?: Authorization): FirstDayFiles {
+export function firstDayFiles(repository: FilesRepository, documentsOf: (store: FilesRepository) => Documents, memberships?: Memberships, authorization?: Authorization, checkQuota?: DriveQuotaCheck): FirstDayFiles {
   const documents = documentsOf(repository);
   async function get(caller: Caller): Promise<FirstDaySamples> {
     if (await repository.firstDayWithdrawn(caller.workspace, caller.user)) return { state: "withdrawn" };
@@ -58,6 +59,8 @@ export function firstDayFiles(repository: FilesRepository, documentsOf: (store: 
       }
       const read = memberships?.withTransactionReads?.bind(memberships);
       if (!repository.checklistTransaction || !read) throw new WorkspaceError("unavailable", "The setup checklist cannot be verified here.");
+      const sampleBytes = Buffer.byteLength(JSON.stringify(guide.snapshot), "utf8") + Buffer.byteLength(JSON.stringify(checklist.snapshot), "utf8");
+      if (sampleBytes > 0) await checkQuota?.(caller, { parentId: null }, sampleBytes, "write");
       await repository.checklistTransaction(store => read(async () => {
         if (await store.firstDayWithdrawn(caller.workspace, caller.user) || await store.firstDayPair(caller.workspace, caller.user)) return;
         await verifySource();

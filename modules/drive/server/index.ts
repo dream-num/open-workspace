@@ -269,12 +269,15 @@ export const files: ServerModule = {
       if (caller.context && await services.find(DOCUMENT_REVIEW)?.holds(caller.context, id)) throw reviewHeld();
     };
     const documentStore = (store: FilesRepository) => documentsOf(store, announce, access, putNewFile, {
-      blobs, release, heldForReview, checkCreation, checkQuota,
+      blobs, release, heldForReview, checkCreation,
+      // Quota checks query storage_quotas and cross-app repositories, so they must run outside an active
+      // Drive transaction (store !== repository); transactional publishers check quota before entering it.
+      ...(store === repository ? { checkQuota } : {}),
       largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
     });
     services.provide(DOCUMENTS, documentStore(repository));
-    services.provide(MINUTES_DOCUMENTS, minutesDocuments(repository, documentStore, authorization));
-    services.provide(FIRST_DAY_FILES, firstDayFiles(repository, documentStore, memberships, authorization));
+    services.provide(MINUTES_DOCUMENTS, minutesDocuments(repository, documentStore, authorization, checkQuota));
+    services.provide(FIRST_DAY_FILES, firstDayFiles(repository, documentStore, memberships, authorization, checkQuota));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
     // Once an hour, the bytes nothing names and the uploads given up on go (DRV-09). Every machine sweeps; what one
     // removes the others find gone.

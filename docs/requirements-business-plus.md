@@ -129,3 +129,19 @@ Single-machine installation, bare private-IP HTTPS with local CA trust across de
 | OPS-AT-02 | Generating trust artifacts produces valid macOS `.mobileconfig`/`.command`, Windows `.ps1`/`.cer`, Linux `.sh`/`.crt`, and scannable SVG QR codes carrying the verified SHA-256 fingerprint and zero private key material; Admin › Account › HTTPS and device trust exposes both one-click desktop downloads and phone QR code generation. |
 | OPS-AT-03 | `open-workspace install --dry-run` selects local CA for a private IP and ACME for a public domain while generating systemd, launchd, and Windows service helpers; `open-workspace license set` writes mode `0600` without printing secrets; `open-workspace firewall rules` emits valid HTTPS TCP + media UDP rules for `ufw`, `firewalld`, `windows`, and `pf`; `open-workspace upgrade --check` validates installation readiness. |
 | OPS-AT-04 | Opening first-run setup (`#/setup`) on a non-HTTPS LAN HTTP origin shows the camera/microphone warning without calling `getUserMedia` and links directly to `#/admin/p/console.https`, while HTTPS and localhost origins show no warning. |
+
+
+## Security review (BP49)
+
+Self-review of the workspace server, identity, authorization, storage, protocol adapters, and client boundaries against OWASP ASVS v4.0.3 Level 2, with all discovered gaps fixed in code and an automated regression suite so the installation is ready for the owner's chosen outside reviewer (#1154).
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| SEC-001 | P0 | **OWASP ASVS Level 2 self-review and hardening.** Audit chapters V1 through V14 of OWASP ASVS v4.0.3 Level 2 against the live codebase (architecture, authentication, session management, access control, validation and encoding, stored cryptography, error handling and logging, data protection, communications, files and SSRF, API/MCP security headers, and configuration). Fix every genuine gap directly in code without breaking embedded picker/editor frames, SSO flows, or existing tests, and record verified controls, exact code paths, test evidence, and residual external-review items in [docs/security/asvs-l2-review.md](security/asvs-l2-review.md). Unfixed vulnerability details are never published in public documents or issues. |
+| SEC-002 | P0 | **Automated HTTP and MCP security regression suite.** Maintain an automated regression test suite running on both SQLite and PostgreSQL across HTTP and MCP that verifies baseline security response headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options` / `frame-ancestors`, `Cache-Control: no-store`, conditional HSTS over trusted-proxy TLS), uploaded active-markup sandboxing, cross-origin `Origin` rejection on state-changing requests (and WebSocket CSWSH rejection), unauthenticated refusal on protected routes and MCP, cross-organization isolation and non-admin refusal on administrative capabilities, sanitized internal error responses and secret masking in logs, and path-traversal plus prototype-pollution payload rejection. |
+
+### Acceptance
+
+| Scenario | Acceptance |
+| --- | --- |
+| SEC-AT-01 | `apps/api/src/security-asvs.test.ts` passes on both SQLite and PostgreSQL across HTTP and MCP; `apps/api/src/encrypted-connections.test.ts` passes; `pnpm check` and `pnpm build` pass; `tests/embed.spec.ts` passes with portal iframes intact; and [docs/security/asvs-l2-review.md](security/asvs-l2-review.md) maps ASVS Level 2 chapters V1–V14 to verified controls, automated tests, and handoff scope for the outside security reviewer (#1154). |

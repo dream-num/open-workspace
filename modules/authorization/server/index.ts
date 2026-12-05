@@ -3,6 +3,7 @@ import { administrationLeftOut, type CapabilityDefinition } from "@open-workspac
 import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
 import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
 import { AUDIENCE_DEFAULTS } from "@open-workspace/core/audience";
+import { TARGET_AUDIENCE_SUBJECT } from "@open-workspace/core/groups";
 import { hkdfSync } from "node:crypto";
 import { join } from "node:path";
 import { secretKey } from "@open-workspace/server-core/config/secrets";
@@ -34,6 +35,62 @@ import settingsZhCN from "./settings.zh-CN.ts";
  * with the folders' ceilings, and the organization's policy over them, answered for every module that registers a
  * type of resource. It imports no domain. The capabilities that use it are the modules' own (drive.access.*).
  */
+
+const POLICY_TTL_MS = 5_000;
+const POLICY_CACHE_MAX = 10_000;
+
+/**
+ * Epoch-guarded workspace access-policy cache: coalesces concurrent loads per workspace, caps cache size,
+ * and refuses to cache results from any load started before an invalidation (preventing in-flight cache
+ * poisoning when an administrator tightens a policy mid-read).
+ */
+export function createPolicyCache<T>(
+  load: (workspace: string) => Promise<T>,
+  options: { ttlMs?: number; maxEntries?: number; now?: () => number } = {},
+) {
+  const ttlMs = options.ttlMs ?? POLICY_TTL_MS;
+  const maxEntries = options.maxEntries ?? POLICY_CACHE_MAX;
+  const clock = options.now ?? Date.now;
+  let epoch = 0;
+  const entries = new Map<string, { value: T; expiresAt: number }>();
+  const pending = new Map<string, Promise<T>>();
+
+  function invalidate(workspace?: string) {
+    epoch += 1;
+    if (workspace) {
+      entries.delete(workspace);
+      pending.delete(workspace);
+    } else {
+      entries.clear();
+      pending.clear();
+    }
+  }
+
+  async function get(workspace: string): Promise<T> {
+    const now = clock();
+    const cached = entries.get(workspace);
+    if (cached && cached.expiresAt > now) return cached.value;
+    const inflight = pending.get(workspace);
+    if (inflight) return inflight;
+    const startedEpoch = epoch;
+    const promise = load(workspace).then((value) => {
+      if (epoch === startedEpoch) {
+        if (entries.size >= maxEntries && !entries.has(workspace)) {
+          const oldest = entries.keys().next().value;
+          if (oldest !== undefined) entries.delete(oldest);
+        }
+        entries.set(workspace, { value, expiresAt: clock() + ttlMs });
+      }
+      return value;
+    }).finally(() => {
+      if (pending.get(workspace) === promise) pending.delete(workspace);
+    });
+    pending.set(workspace, promise);
+    return promise;
+  }
+
+  return { get, invalidate };
+}
 
 const floorNames: Record<AccessSetting, string> = {
   "collaborators.view": "Seeing who has access", "collaborators.invite": "Adding people", copy: "Copying content",
@@ -126,11 +183,19 @@ export const authorization: ServerModule = {
     const serviceAccounts = services.find(SERVICE_ACCOUNTS);
     // And the accounts of people's agents, which a call names on the person it acts for (decision 0032).
     const agentAccounts = services.find(AGENT_ACCOUNTS);
-    const policy = async (workspace: string): Promise<AccessPolicy> => {
+    // Organization access policy (6 settings) is read on every authorization check; cache per workspace with
+    // epoch-guarded invalidation when any authorization setting changes and a short safety TTL for multi-node deployments.
+    const policyCache = createPolicyCache<AccessPolicy>(async (workspace) => {
+      const place = placesOf(workspace);
       const floors: AccessPolicy["floors"] = {};
-      for (const setting of accessSettingKeys) floors[setting] = await configuration.value<Role>(floorKey(setting), placesOf(workspace)) ?? "viewer";
-      return { floors, shareWithMembers: await configuration.value<boolean>("authorization.shareWithMembers", placesOf(workspace)) ?? true };
-    };
+      for (const setting of accessSettingKeys) floors[setting] = await configuration.value<Role>(floorKey(setting), place) ?? "viewer";
+      const shareWithMembers = await configuration.value<boolean>("authorization.shareWithMembers", place) ?? true;
+      return { floors, shareWithMembers };
+    });
+    configuration.onChange("authorization", async (_scope, at) => {
+      policyCache.invalidate(at.organization);
+    });
+    const policy = (workspace: string) => policyCache.get(workspace);
     const repository = services.get(ACCESS_REPOSITORY);
     const base = createAuthorization({
       repository,
@@ -147,15 +212,28 @@ export const authorization: ServerModule = {
     const protection = protectionOf({ repository, service: base, browsers: services.find(BROWSER_KEYS), audit: services.find(AUDIT_LOG), events });
     const service = protection.extend(base);
     // The directory grants read access to active members of the current organization.
-    if (memberships) service.register({
-      type: "organization.organization",
-      async resolve(workspace, ids, context) {
-        if (workspace !== context.workspace || !ids.includes(workspace)) return new Map();
-        const member = context.actor.kind === "person" && (await memberships.of(context.actor.id)).some(entry => entry.id === workspace);
-        if (!member && context.actor.kind !== "service") return new Map();
-        return new Map([[workspace, { owner: workspace, parents: [], boundary: { id: workspace, role: member ? "viewer" : undefined } }]]);
-      },
-    });
+    if (memberships) {
+      service.register({
+        type: "organization.organization",
+        async resolve(workspace, ids, context) {
+          if (workspace !== context.workspace || !ids.includes(workspace)) return new Map();
+          const member = context.actor.kind === "person" && (await memberships.of(context.actor.id)).some(entry => entry.id === workspace);
+          if (!member && context.actor.kind !== "service") return new Map();
+          return new Map([[workspace, { owner: workspace, parents: [], boundary: { id: workspace, role: member ? "viewer" : undefined } }]]);
+        },
+      });
+      // Preset target audiences (BP25): backed by organization groups, departments or entire organization (never guests).
+      if (memberships.audiencesOf && memberships.audienceExists) {
+        service.registerSubjects?.({
+          kind: TARGET_AUDIENCE_SUBJECT,
+          async of(workspace, user) {
+            const ids = await memberships.audiencesOf!(workspace, user);
+            return ids.map((id) => ({ id }));
+          },
+          exists: (workspace, id) => memberships.audienceExists!(workspace, id),
+        });
+      }
+    }
     // Why someone can or cannot (ENT-045): the protection above a file and the person's approved browsers.
     services.find(ACCESS_REASONS)?.register({ reasons: (workspace, user, resource) => protection.reasons(workspace, user, resource) });
     services.provide(AUTHORIZATION, service);

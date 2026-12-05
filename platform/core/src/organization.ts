@@ -202,6 +202,10 @@ export interface OrganizationDomain {
   addedAt: number;
 }
 
+/** Whether a group is manually managed or automatically synchronized from a department (BP51; DEP-022). */
+export type GroupKind = "standard" | "department";
+export const groupKinds: readonly GroupKind[] = ["standard", "department"];
+
 /** A group of members, which can be given access as one and can hold other groups. */
 export interface Group {
   id: string;
@@ -212,18 +216,26 @@ export interface Group {
   createdAt: number;
   /** How many members it has directly. */
   memberCount: number;
+  /** `standard` for manually managed groups; `department` for automatic read-only department groups (BP51; DEP-022). */
+  kind?: GroupKind;
+  /** For `department` groups: the department id this group tracks. */
+  departmentId?: string;
+  /** For `department` groups: true for "this department and below", false for "this department only". */
+  includeDescendants?: boolean;
   /** True when one or more IT policy exceptions are attached to this group, locking membership to IT administrators (BP51, 7.8a). */
   membershipLocked?: boolean;
   /** Setting keys currently locking this group's membership to IT administrators. */
   membershipLockSettings?: string[];
 }
 
-/** A member of a group: a person, or another group. */
+/** A member of a group: a person (with optional business role: owner, manager or member), or another group. */
 export interface GroupMember {
   kind: "user" | "group";
   id: string;
   name: string;
   email?: string;
+  /** Business role within this group (`owner`, `manager`, `member`), present on user members. */
+  role?: "owner" | "manager" | "member";
 }
 
 /** The text a domain's TXT record carries to prove the organization holds it. */

@@ -421,3 +421,60 @@ export const approvalRow = (row: ApprovalDbRow) => ({
   ...(row.decided_by === null ? {} : { decidedBy: row.decided_by }), ...(row.decided_at === null ? {} : { decidedAt: Number(row.decided_at) }),
   ...(row.expires_at === null ? {} : { expiresAt: Number(row.expires_at) }),
 });
+
+/*
+ * Inbound SCIM 2.0 bearer tokens and externalId resource mappings (BP31; migration 485).
+ * Tokens are stored strictly as per-token salted SHA-256 hashes bound to a single workspace, with
+ * ON DELETE CASCADE to workspaces.
+ */
+const scimTablesSql = (big: string) => `
+  CREATE TABLE identity_scim_tokens (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    prefix TEXT NOT NULL,
+    salt TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_by TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    last_used_at ${big},
+    expires_at ${big},
+    revoked_at ${big}
+  );
+  CREATE INDEX identity_scim_tokens_workspace ON identity_scim_tokens (workspace_id);
+  CREATE TABLE identity_scim_mappings (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    resource_type TEXT NOT NULL,
+    resource_id TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, resource_type, resource_id),
+    UNIQUE (workspace_id, resource_type, external_id)
+  );
+  CREATE INDEX identity_scim_mappings_external ON identity_scim_mappings (workspace_id, resource_type, external_id);
+`;
+accountsMigrations.push({ id: 485, name: "inbound SCIM 2.0 bearer tokens and externalId mappings", sqlite: scimTablesSql("INTEGER"), postgres: scimTablesSql("BIGINT") });
+
+export interface ScimTokenDbRow {
+  id: string; workspace_id: string; name: string; prefix: string; salt: string; token_hash: string;
+  created_by: string; created_at: number | string; last_used_at: number | string | null;
+  expires_at: number | string | null; revoked_at: number | string | null;
+}
+export const scimTokenRow = (row: ScimTokenDbRow) => ({
+  id: row.id, workspace: row.workspace_id, name: row.name, prefix: row.prefix, salt: row.salt, tokenHash: row.token_hash,
+  createdBy: row.created_by, createdAt: Number(row.created_at),
+  ...(row.last_used_at === null ? {} : { lastUsedAt: Number(row.last_used_at) }),
+  ...(row.expires_at === null ? {} : { expiresAt: Number(row.expires_at) }),
+  ...(row.revoked_at === null ? {} : { revokedAt: Number(row.revoked_at) }),
+});
+
+export interface ScimMappingDbRow {
+  workspace_id: string; resource_type: string; resource_id: string; external_id: string; updated_at: number | string;
+}
+export const scimMappingRow = (row: ScimMappingDbRow) => ({
+  workspace: row.workspace_id,
+  resourceType: row.resource_type as "User" | "Group",
+  resourceId: row.resource_id,
+  externalId: row.external_id,
+  updatedAt: Number(row.updated_at),
+});

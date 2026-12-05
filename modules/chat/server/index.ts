@@ -58,7 +58,7 @@ import { createTimeService } from "@open-workspace/intl/time";
 import { mentionCreatedEvent, type MentionCreated } from "@open-workspace/core/mention";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
-import { CHAT_ANNOUNCEMENTS, CHAT_POSTS, MEETING_CONVERSATION_POSTS, PERSONAL_REPORT_CHAT, ORGANIZATION_GOALS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
+import { CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, MEETING_CONVERSATION_POSTS, PERSONAL_REPORT_CHAT, ORGANIZATION_GOALS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
 import { meetingConversationPosts } from "./meeting-posts.ts";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { STORAGE_QUOTA_PORT } from "@open-workspace/server-core/storage-quota";
@@ -111,7 +111,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, STORAGE_QUOTA_PORT, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
+    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, STORAGE_QUOTA_PORT, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
       { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY],
     configuration: translateSettings(chatSettings, { "zh-CN": settingsZhCN }), events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION)],
@@ -527,6 +527,11 @@ export const chat: ServerModule = {
     services.provide(MEETING_CONVERSATION_POSTS, meetingConversationPosts({
       chat: service, repository, audiences: () => services.find(AUDIENCES), isOn: (workspace) => isOn(workspace, { fresh: true }),
     }));
+    services.provide(DEPARTMENT_CHAT_SPACES, {
+      available: async (workspace) => (await isOn(workspace, { fresh: true })) && Boolean(await settings.matrix(workspace)),
+      ensureSpace: (caller, input) => service.ensureDepartmentSpace(caller, input),
+      syncMembers: (caller, input) => service.syncDepartmentSpaceMembers(caller, input),
+    });
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("chat", {
       "en-US": { ...ruleStoppedMessages["en-US"], ...agentStoppedMessages["en-US"], ...answerMessages["en-US"], ...summaryMessages["en-US"], ...spaceTodoMessages["en-US"], ...managementMessages["en-US"], ...standupMessages["en-US"] },

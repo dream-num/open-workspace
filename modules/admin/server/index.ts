@@ -33,12 +33,14 @@ import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS } from "@open-
 import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { STORAGE_QUOTA_PORT } from "@open-workspace/server-core/storage-quota";
 import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
+import { POSTURE_SIGNALS } from "@open-workspace/server-core/security-posture";
 import { setupService } from "./setup.ts";
 import { dataExportService, dataExportSettings } from "./data-export.ts";
 import { retentionServiceCapabilities } from "./retention.ts";
 import { storageAdminCapabilities } from "./storage.ts";
 import { reportCapabilities } from "./reports.ts";
 import { securityAlertService } from "./alerts.ts";
+import { securityPostureCapabilities } from "./posture.ts";
 import { monitoringCapabilities } from "./monitoring.ts";
 import settingsZhCN from "./settings.zh-CN.ts";
 
@@ -374,7 +376,7 @@ export const admin: ServerModule = {
     id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [CONFIGURATION, SETUP_REPOSITORY],
     provides: [SETUP],
-    optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, SECURITY_ALERT_REPOSITORY, RETENTION_PORT, STORAGE_QUOTA_PORT, SERVICE_LABELS, MONITORING_HEALTH],
+    optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, SECURITY_ALERT_REPOSITORY, POSTURE_SIGNALS, RETENTION_PORT, STORAGE_QUOTA_PORT, SERVICE_LABELS, MONITORING_HEALTH],
     configuration: translateSettings(dataExportSettings, { "zh-CN": settingsZhCN }),
     events: [departmentSettingChanged, groupSettingChanged, groupExceptionOrderChanged, brandChanged, setupStepChanged, ...Object.values(dataExportEvents), ...Object.values(securityAlertEvents), ...Object.values(retentionEvents), ...Object.values(storageEvents)],
   },
@@ -418,7 +420,14 @@ export const admin: ServerModule = {
     });
     const labels = services.find(SERVICE_LABELS);
     const monitoring = monitoringCapabilities(services.find(MONITORING_HEALTH));
-    return { capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS), labels), ...work, ...reports, ...alerts.capabilities, ...dataExport.capabilities, ...retentionServiceCapabilities(services.find(RETENTION_PORT)), ...storageAdminCapabilities(services.find(STORAGE_QUOTA_PORT)), ...indexingCapabilities(services.find(INDEXING_CONTROLS), labels), ...brand.capabilities, ...monitoring,
+    const posture = securityPostureCapabilities({
+      configuration,
+      config: context.config,
+      signals: services.find(POSTURE_SIGNALS),
+      retention: services.find(RETENTION_PORT),
+      now: context.now,
+    });
+    return { capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS), labels), ...work, ...reports, ...alerts.capabilities, ...posture, ...dataExport.capabilities, ...retentionServiceCapabilities(services.find(RETENTION_PORT)), ...storageAdminCapabilities(services.find(STORAGE_QUOTA_PORT)), ...indexingCapabilities(services.find(INDEXING_CONTROLS), labels), ...brand.capabilities, ...monitoring,
       ...accessCapabilities({ authorization: () => services.find(AUTHORIZATION), memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS), reasons: services.find(ACCESS_REASONS) })] };
   },
 };

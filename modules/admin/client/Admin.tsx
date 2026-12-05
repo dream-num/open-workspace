@@ -556,6 +556,8 @@ const groupPath = "/admin/p/organization.groups";
 const groupPageId = groupPath.slice("/admin/p/".length);
 const departmentPath = "/admin/p/organization.units";
 const departmentPageId = departmentPath.slice("/admin/p/".length);
+const orgChartPath = "/admin/p/organization.orgchart";
+const orgChartPageId = orgChartPath.slice("/admin/p/".length);
 const rolesPageId = "console.roles";
 const auditPageId = "console.audit";
 
@@ -653,6 +655,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const scopes = grants?.scopes ?? [];
   const privileges = useMemo(() => new Set(scopes.flatMap((scope) => scope.privileges)), [scopes]);
   const deptPage = adminPages().find((page) => page.id === departmentPageId);
+  const orgChartPage = adminPages().find((page) => page.id === orgChartPageId);
   const rolesPage = adminPages().find((page) => page.id === rolesPageId);
   const auditPage = adminPages().find((page) => page.id === auditPageId);
   const normalized = route.replace(/\/$/, "");
@@ -669,6 +672,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     {deptPage && <div className="ad-nav-section">
       <h2>{sectionName("directory")}</h2>
       <a href={`#${departmentPath}`} aria-current={activePageId === departmentPageId ? "page" : undefined}>{t("organization.departments.title")}</a>
+      {orgChartPage && <a href={`#${orgChartPath}`} aria-current={activePageId === orgChartPageId ? "page" : undefined}>{t("organization.orgchart.title")}</a>}
     </div>}
     {canOpenRoles && <div className="ad-nav-section">
       <h2>{sectionName("account")}</h2>
@@ -681,6 +685,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   </>;
 
   const allowedPage = activePageId === departmentPageId ? deptPage
+    : activePageId === orgChartPageId ? orgChartPage
     : activePageId === rolesPageId && canOpenRoles ? rolesPage
     : activePageId === auditPageId && canOpenAudit ? auditPage
     : undefined;

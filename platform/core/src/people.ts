@@ -71,8 +71,24 @@ export interface DirectoryCard extends DirectoryEntry {
   groups?: { id: string; name: string }[];
   /** For a person: their time zone, for their local time. */
   timeZone?: string;
+  /** For a person: their job title on the organization profile (BP51; DEP-024). */
+  title?: string;
+  /** For a person: their visible primary department id (BP51; DEP-024). */
+  departmentId?: string;
+  /** For a person: their visible primary department's Google-style display path (BP51; DEP-024). */
+  departmentPath?: string;
+  /** For a person: their direct manager in the same organization (BP51; DEP-024). */
+  manager?: { id: string; name: string };
+  /** For a person: how many active members report directly to them (BP51; DEP-024). */
+  directReportCount?: number;
   /** For a group: what it is for. */
   description?: string;
+  /** For a group: `standard` or `department` (automatically synchronized from a department, BP51; DEP-022). */
+  groupKind?: "standard" | "department";
+  /** For a department group: the department id it tracks. */
+  departmentGroupId?: string;
+  /** For a department group: whether it includes descendant departments. */
+  includeDescendants?: boolean;
   /**
    * For a group: whether the reader may see who is in it. The organization decides whether everyone who finds the
    * group does, or only its members (`Organization.groupMembers`); the organization's administrators always do.
@@ -155,7 +171,15 @@ export const directoryCardSchema: JsonSchema = {
     ...directoryEntrySchema.properties as Record<string, unknown>,
     groups: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: text, name: text } }, description: "The person's groups." },
     timeZone: { type: "string", description: "The person's time zone, as an IANA name, for their local time." },
+    title: { type: "string", description: "For a person: their job title in the organization." },
+    departmentId: { type: "string", description: "For a person: their visible primary department id." },
+    departmentPath: { type: "string", description: "For a person: their visible primary department path, such as /Sales/East." },
+    manager: { type: "object", required: ["id", "name"], properties: { id: text, name: text }, description: "For a person: their direct manager in the organization." },
+    directReportCount: { type: "integer", minimum: 0, description: "For a person: how many active members report directly to them." },
     description: { type: "string", description: "For a group: what it is for." },
+    groupKind: { enum: ["standard", "department"], description: "For a group: standard or automatic department group." },
+    departmentGroupId: { type: "string", description: "For a department group: the department id it tracks." },
+    includeDescendants: { type: "boolean", description: "For a department group: whether descendant departments are included." },
     membersVisible: { type: "boolean", description: "For a group: whether the caller may see who is in it, by the organization's rule." },
     members: { type: "array", items: groupCardMemberSchema, description: `For a group whose members the caller may see: the people and the groups in it, each held group with its own members under it; at most ${GROUP_CARD_MEMBERS} in all.` },
     membersMore: { type: "boolean", description: "For a group: whether it has more members than members lists." },

@@ -1,7 +1,7 @@
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { FileLabelSummary } from "@open-workspace/core/document-management";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { fileEntrySchema, isTrashed, type FileView } from "@open-workspace/core/files";
+import { fileEntrySchema, trashedIds, type FileView } from "@open-workspace/core/files";
 import { FALLBACK_LANGUAGE, type LocaleTag } from "@open-workspace/core/localization";
 import { canonicalize } from "@open-workspace/intl/negotiate";
 import { pageOf, sortContext, type CursorValue } from "@open-workspace/intl/paging";
@@ -106,9 +106,10 @@ export function searchFiles(views: readonly FileView[], input: FileSearchInput, 
   }
   const query = searchQuery(asked);
   const everything = views as FileView[];
+  const trashed = trashedIds(everything);
   const found: { file: FileView; hit?: IndexedText }[] = [];
   for (const file of everything) {
-    if (isTrashed(everything, file)) continue;
+    if (trashed.has(file.id)) continue;
     if (input.folder !== undefined && file.parentId !== input.folder) continue;
     if (!matchesLabelFilter(file.labels, input.labelId, input.labelField)) continue;
     if (query.empty) { found.push({ file }); continue; }

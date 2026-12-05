@@ -1289,6 +1289,11 @@ export const chatStatements: ChatStatements = {
     const [row] = yield q("SELECT * FROM chat_conversations WHERE workspace_id = ? AND id = ?", workspace, id);
     return row && conversationRow(row);
   },
+  *activeConversations(workspace, user) {
+    return (yield q(`SELECT c.* FROM chat_conversations c
+      JOIN chat_members m ON m.workspace_id = c.workspace_id AND m.conversation_id = c.id
+      WHERE m.workspace_id = ? AND m.user_id = ? AND m.state = 'active' AND c.deleted_at IS NULL`, workspace, user)).map(conversationRow);
+  },
   *conversationByRoom(workspace, room) {
     const [row] = yield q("SELECT * FROM chat_conversations WHERE workspace_id = ? AND room_id = ?", workspace, room);
     return row && conversationRow(row);

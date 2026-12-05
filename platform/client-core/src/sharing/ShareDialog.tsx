@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { atLeast, roles, type AccessSetting, type Role, type SettingInEffect, type Subject } from "@open-workspace/core/access";
+import { TARGET_AUDIENCE_SUBJECT, type TargetAudience } from "@open-workspace/core/groups";
 import { useSession } from "../account";
 import { callCapability, CapabilityRefusal } from "../capabilities";
 import { useT } from "../i18n";
@@ -44,6 +45,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
   const [hidden, setHidden] = useState("");
   const [members, setMembers] = useState<Member[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
+  const [audiences, setAudiences] = useState<TargetAudience[]>([]);
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<"people" | "adding" | "settings">("people");
@@ -71,6 +73,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     // Guests do not see the directory: they add people by what the server already knows, which is nothing here.
     void callCapability<Member[]>("organization.member.list").then(setMembers, () => undefined);
     void callCapability<Group[]>("organization.group.list").then(setGroups, () => undefined);
+    void callCapability<TargetAudience[]>("organization.audience.list").then(setAudiences, () => undefined);
   }, []);
   useEffect(() => { if (offered(mine).length && !offered(mine).includes(role)) setRole(offered(mine).at(-1)!); }, [mine, role]);
 
@@ -82,6 +85,10 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     if (subject.kind === "user") {
       const member = members.find((entry) => entry.userId === subject.id);
       return { name: member?.name ?? subject.id, email: member?.email, picture: member?.picture, group: false };
+    }
+    if (subject.kind === TARGET_AUDIENCE_SUBJECT) {
+      const audience = audiences.find((entry) => entry.id === subject.id);
+      return { name: audience ? t("workspace.share.anyoneInAudience", { name: audience.name }) : subject.id, group: true };
     }
     // A set of people a module keeps, such as a Chat conversation the file was granted to (decision 0026).
     if (subject.kind !== "members") return { name: t("workspace.share.moduleSubject"), group: true };
@@ -111,8 +118,29 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
   for (const entry of [...(access?.grants ?? [])].sort((left, right) => Number(Boolean(left.inherited)) - Number(Boolean(right.inherited)))) {
     if (!byKey.has(keyOf(entry.subject))) byKey.set(keyOf(entry.subject), entry);
   }
-  const people = [...byKey.values()].filter((entry) => entry.subject.kind !== "members");
-  const general = byKey.get("members");
+  const people = [...byKey.values()].filter((entry) => entry.subject.kind !== "members" && entry.subject.kind !== TARGET_AUDIENCE_SUBJECT);
+  const audienceGeneral = [...byKey.values()].find((entry) => entry.subject.kind === TARGET_AUDIENCE_SUBJECT);
+  const general = byKey.get("members") ?? audienceGeneral;
+  const generalValue = general
+    ? general.subject.kind === "members"
+      ? "members"
+      : `audience:${"id" in general.subject ? general.subject.id : ""}`
+    : "restricted";
+  const generalLabel = general
+    ? general.subject.kind === "members"
+      ? organization
+      : person(general.subject).name
+    : t("workspace.share.restricted");
+  const changeGeneral = async (next: string) => {
+    if (next === generalValue) return;
+    await act(async () => {
+      if (general && !general.inherited) await revoke(general.subject);
+      if (next === "restricted") return callCapability<AccessList>("drive.access.get", { id: file.id });
+      if (next === "members") return grant({ kind: "members" }, general?.role ?? "viewer");
+      const audienceId = next.slice("audience:".length);
+      return grant({ kind: TARGET_AUDIENCE_SUBJECT, id: audienceId }, general?.role ?? "viewer");
+    });
+  };
 
   /* ---- adding people ---- */
   const granted = new Set(people.map((entry) => keyOf(entry.subject)));
@@ -297,17 +325,20 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
       <div className="sh-general">
         <span className={`sh-avatar ${general ? "open" : ""}`} aria-hidden>{general ? <Building size={20}/> : <Lock size={20}/>}</span>
         <span className="sh-who">
-          {general?.inherited || !(canShare || canManage) ? <strong>{general ? organization : t("workspace.share.restricted")}</strong>
-            : <select className="sh-plain" value={general ? "members" : "restricted"} disabled={busy} aria-label={t("workspace.share.generalAccess")}
-              onChange={(event) => void act(() => event.target.value === "members" ? grant({ kind: "members" }, "viewer") : revoke({ kind: "members" }))}>
+          {general?.inherited || !(canShare || canManage) ? <strong>{generalLabel}</strong>
+            : <select className="sh-plain" value={generalValue} disabled={busy} aria-label={t("workspace.share.generalAccess")}
+              onChange={(event) => void changeGeneral(event.target.value)}>
               <option value="restricted">{t("workspace.share.restricted")}</option>
               <option value="members">{organization}</option>
+              {audiences.map((audience) => <option key={audience.id} value={`audience:${audience.id}`}>
+                {t("workspace.share.anyoneInAudience", { name: audience.name })}
+              </option>)}
             </select>}
           <small>{general ? t(`workspace.share.anyoneInOrganization.${general.role}`)
             : t("workspace.share.onlyPeopleWithAccess")}{general?.inherited ? ` · ${t("workspace.share.fromFolder", { name: folderName(general.inherited) })}` : ""}</small>
         </span>
         {general && (general.inherited || !canManage ? <span className="sh-fixed">{roleName(general.role)}</span>
-          : roleSelect(general.role, (next) => void act(() => grant({ kind: "members" }, next as Role)), t("workspace.share.roleOfOrganization")))}
+          : roleSelect(general.role, (next) => void act(() => grant(general.subject, next as Role)), t("workspace.share.roleOfOrganization")))}
       </div>
       <div className="sh-foot">
         <button type="button" className="sh-outlined" onClick={() => void copyLink()}><Link size={18}/>{t("workspace.share.copyLink")}</button>

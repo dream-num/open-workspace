@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from "node:util";
 import { API, CONTENT_KIND, CONTENT_REVISION, routes, type ModuleStatus } from "@open-workspace/core/api";
 import type { Action } from "@open-workspace/core/access";
 import {
-  CatalogError, contentRevision, fileEntrySchema, fileSavedEvent, folderItemAdded, folderItemEdited, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave,
+  CatalogError, contentRevision, fileEntrySchema, fileSavedEvent, folderItemAdded, folderItemEdited, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave, trashedIds,
   type FilePatch, type NewFile, type WorkspaceFile,
 } from "@open-workspace/core/files";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -293,7 +293,7 @@ export const files: ServerModule = {
     /** A file of the organization the caller may do `action` to, or a refusal. */
     const allowed = async (caller: Caller, id: string, action: Parameters<typeof access.check>[2]) => {
       await access.check(caller, id, action);
-      const catalog = await repository.catalog(caller.workspace);
+      const catalog = await repository.catalog(caller.workspace, [id]);
       const file = catalog.find((entry) => entry.id === id);
       if (!file) throw new WorkspaceError("not_found", "There is no such file.");
       return { ...file, driveId: driveIdOf(catalog, id) };
@@ -324,7 +324,7 @@ export const files: ServerModule = {
       }
       let checkedKindChange: string | undefined;
       if (fields.kind !== undefined) {
-        const current = (await repository.catalog(workspace)).find((file) => file.id === id);
+        const current = (await repository.catalog(workspace, [id])).find((file) => file.id === id);
         if (current) {
           if ((current.kind === "project") !== (fields.kind === "project")) {
             throw new CatalogError("A shared drive cannot be converted to or from another kind.");
@@ -935,8 +935,9 @@ export const files: ServerModule = {
         }
         const caller = callerOf(context);
         const views = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
+        const trashed = trashedIds(views);
         return views
-          .filter((file) => !isTrashed(views, file) && (!input?.folder || file.parentId === input.folder) && matchesLabelFilter(file.labels, input?.labelId, input?.labelField))
+          .filter((file) => !trashed.has(file.id) && (!input?.folder || file.parentId === input.folder) && matchesLabelFilter(file.labels, input?.labelId, input?.labelField))
           .map(({ id, name, kind, parentId, driveId, modifiedAt, owner, role, source, firstDaySample, labels }) => ({
             id, name, kind, parentId, ...(driveId ? { driveId } : {}), modifiedAt, mine: owner.me, role,
             ...(source ? { source } : {}), ...(firstDaySample && { firstDaySample }),

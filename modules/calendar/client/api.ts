@@ -14,19 +14,68 @@ export type Visibility = "default" | "public" | "private";
 export type Scope = "all" | "this" | "following";
 /** How an invitee answered: going, not going, maybe, or sending their personal agent (MA10; AGH-190). */
 export type Response = "accepted" | "declined" | "tentative" | "agent";
+export type CalendarKind = "personal" | "team";
+export type EventKind = "default" | "outOfOffice" | "focusTime";
+export type ResourceKind = "room" | "equipment";
+export type WorkLocationKind = "office" | "home" | "building" | "custom";
+
+export interface BuildingView {
+  id: string; name: string; description?: string; floors: string[]; address?: string; version: number; createdAt: Instant; updatedAt: Instant;
+}
+export interface ResourceView {
+  id: string; kind: ResourceKind; name: string; buildingId?: string; buildingName?: string; floor?: string; capacity?: number;
+  features: string[]; description?: string; active: boolean; available?: boolean; version: number; createdAt: Instant; updatedAt: Instant;
+}
+export interface EventResourceView {
+  id: string; name: string; kind: ResourceKind; buildingName?: string; floor?: string; capacity?: number; status: "accepted" | "declined";
+}
+export interface ResolvedWorkLocation {
+  date: string; kind: WorkLocationKind; buildingId?: string; buildingName?: string; label?: string; source: "override" | "weekly";
+}
+export interface WeeklyWorkLocation {
+  weekday: number; kind: WorkLocationKind; buildingId?: string; buildingName?: string; label?: string;
+}
+export interface TimeInsightsView {
+  from: Instant; to: Instant; timeZone: TimeZoneId;
+  totalMeetingMinutes: number; totalMeetingHours: number; workingHoursMinutes: number; meetingSharePercent: number;
+  breakdown: { oneOnOneMinutes: number; groupMeetingMinutes: number; soloMinutes: number; focusTimeMinutes: number; outOfOfficeMinutes: number };
+  busiestDay?: { date: string; meetingMinutes: number };
+  daily: { date: string; meetingMinutes: number; focusMinutes: number; eventCount: number }[];
+  topCollaborators: { id: string; name: string; minutes: number; eventCount: number }[];
+  target?: { weeklyHours: number; actualWeeklyHours: number; status: "under" | "at" | "over" };
+}
+export interface MailPreferenceView { enabled: boolean; organizationEnabled: boolean; locked: boolean; importedCount: number }
+export interface MailSyncResult {
+  scannedMessages: number; skippedExisting: number;
+  created: { eventId: string; title: string; category: string; mailbox: string; messageId: string; start: string }[];
+}
+export interface AiScheduleSuggestion {
+  start: Instant; end: Instant; reason: string;
+  room?: { id: string; name: string; buildingName?: string; floor?: string; capacity?: number };
+  workLocations?: { kind: string; count: number }[];
+}
+export interface AiScheduleResult {
+  state: "suggested" | "noCommonTime" | "unavailable";
+  draft?: { title?: string; durationMinutes: number; description?: string };
+  suggestions: AiScheduleSuggestion[];
+}
+export interface GroupSummary { id: string; name: string }
 
 export interface CalendarView {
-  id: string; name: string; description?: string; color: string; timeZone?: TimeZoneId; primary: boolean;
+  id: string; name: string; description?: string; color: string; timeZone?: TimeZoneId; primary: boolean; kind?: CalendarKind; subscribed?: boolean;
   owner: { id: string; name?: string }; access: AccessLevel; organization: "none" | "freeBusy" | "read"; version: number; remindersAvailable?: true; defaultConferencing?: true;
 }
 export interface Occurrence {
   id: string; event: string; calendar: string; recurrenceId: string; time: EventTime; start: Instant; end: Instant; title: string; location?: string;
+  eventKind?: EventKind; resources?: EventResourceView[];
   busy: boolean; visibility: Visibility; recurring: boolean; color: string; canEdit: boolean; changed?: true; applied?: string; invited?: true; hidden?: true;
   /** What the caller answered for this occurrence, or for the whole event (G7). */
   response?: Response;
 }
 export interface EventView {
   id: string; calendar: string; uid: string; time: EventTime; recurrence?: string; exdates?: string[]; title: string; description?: string; location?: string;
+  eventKind?: EventKind; autoDecline?: boolean; declineMessage?: string; resources?: EventResourceView[];
+  mailSource?: { mailbox: string; messageId: string; subject: string; category: string };
   attendees: { id: string; name?: string }[]; attachments: { type: string; id: string }[]; busy: boolean; visibility: Visibility; defaults?: string[];
   version: number; canEdit: boolean; invited?: true; hidden?: true; reminderMinutes?: number | null;
   /** G7: guests of one occurrence only, and what invitees answered (MA10 adds attending-agent badge & private update). */
@@ -37,11 +86,13 @@ export interface EventView {
 export interface TimeInput { kind: EventTime["kind"]; start: string; end: string; timeZone?: TimeZoneId; dst?: DstPolicy }
 export interface EventChanges {
   calendar?: string; title?: string; time?: TimeInput; recurrence?: string | null; description?: string; location?: string;
+  eventKind?: EventKind; autoDecline?: boolean; declineMessage?: string; resources?: string[];
   attendees?: string[]; attachments?: { type: string; id: string }[]; busy?: boolean; visibility?: Visibility; reminderMinutes?: number | null;
 }
 export interface BusyAnswer {
   calendar: string; person?: string; busy?: { start: Instant; end: Instant }[]; error?: "unavailable";
   workingHours?: { calendar: string; version: number; timeZone: TimeZoneId; workingDays: number[]; hours: { start: string; end: string }[] };
+  workingLocations?: ResolvedWorkLocation[];
 }
 export interface AccessList {
   calendar: string; owner: { id: string; name?: string }; organization: CalendarView["organization"];
@@ -67,7 +118,12 @@ export async function capability<T>(id: string, input: object): Promise<T> {
 
 export const calendarApi = {
   calendars: () => callCapability<CalendarView[]>("calendar.calendar.list"),
-  createCalendar: (name: string) => callCapability<CalendarView>("calendar.calendar.create", { name }),
+  createCalendar: (input: string | { name: string; description?: string; kind?: CalendarKind; organization?: CalendarView["organization"]; members?: { subject: { kind: "user" | "group"; id: string }; level: AccessLevel }[] }) =>
+    callCapability<CalendarView>("calendar.calendar.create", typeof input === "string" ? { name: input } : input),
+  discoverCalendars: (input: { query?: string; kind?: CalendarKind } = {}) =>
+    callCapability<{ calendars: CalendarView[] }>("calendar.calendar.discover", input).then((a) => a.calendars),
+  subscribeCalendar: (calendar: string) => callCapability<{ calendar: CalendarView; subscribed: boolean }>("calendar.calendar.subscribe", { calendar }),
+  unsubscribeCalendar: (calendar: string) => callCapability<{ calendar: string; subscribed: boolean }>("calendar.calendar.unsubscribe", { calendar }),
   updateCalendar: (input: { calendar: string; expectedVersion: number; name?: string; color?: string; organization?: CalendarView["organization"] }) =>
     callCapability<CalendarView>("calendar.calendar.update", input),
   deleteCalendar: (calendar: string) => callCapability<{ deleted: boolean }>("calendar.calendar.delete", { calendar }),
@@ -86,9 +142,52 @@ export const calendarApi = {
   access: (calendar: string) => callCapability<AccessList>("calendar.access.list", { calendar }),
   share: (calendar: string, subject: { kind: "user" | "group"; id: string }, level: AccessLevel) => callCapability<AccessList>("calendar.access.share", { calendar, subject, level }),
   unshare: (calendar: string, subject: { kind: "user" | "group"; id: string }) => callCapability<AccessList>("calendar.access.remove", { calendar, subject }),
+  buildings: () => callCapability<{ buildings: BuildingView[] }>("calendar.building.list").then((a) => a.buildings),
+  createBuilding: (input: { name: string; description?: string; floors?: string[]; address?: string }) => callCapability<BuildingView>("calendar.building.create", input),
+  updateBuilding: (input: { id: string; expectedVersion: number; name?: string; description?: string; floors?: string[]; address?: string }) => callCapability<BuildingView>("calendar.building.update", input),
+  deleteBuilding: (id: string) => callCapability<{ deleted: boolean }>("calendar.building.delete", { id }),
+  resources: (input: { kind?: ResourceKind; buildingId?: string; minCapacity?: number; feature?: string; includeInactive?: boolean; from?: Instant; to?: Instant; excludeEventId?: string } = {}) =>
+    callCapability<{ resources: ResourceView[] }>("calendar.resource.list", input).then((a) => a.resources),
+  createResource: (input: { kind: ResourceKind; name: string; buildingId?: string; floor?: string; capacity?: number; features?: string[]; description?: string; active?: boolean }) =>
+    callCapability<ResourceView>("calendar.resource.create", input),
+  updateResource: (input: { id: string; expectedVersion: number; kind?: ResourceKind; name?: string; buildingId?: string | null; floor?: string | null; capacity?: number | null; features?: string[]; description?: string | null; active?: boolean }) =>
+    callCapability<ResourceView>("calendar.resource.update", input),
+  deleteResource: (id: string) => callCapability<{ deleted: boolean }>("calendar.resource.delete", { id }),
+  workLocations: (input: { from: string; to: string; people?: string[] }) =>
+    callCapability<{ enabled: boolean; people: { person: string; locations: ResolvedWorkLocation[] }[]; weekly: WeeklyWorkLocation[] }>("calendar.worklocation.list", input),
+  setWorkLocation: (input: { date?: string; weekdays?: number[]; kind: WorkLocationKind; buildingId?: string; label?: string }) =>
+    callCapability<{ saved: string[]; kind: WorkLocationKind }>("calendar.worklocation.set", input),
+  clearWorkLocation: (input: { date?: string; weekdays?: number[] }) =>
+    callCapability<{ cleared: string[] }>("calendar.worklocation.clear", input),
+  insights: (input: { from: Instant; to: Instant; timeZone?: TimeZoneId; targetMeetingHoursPerWeek?: number }) =>
+    callCapability<TimeInsightsView>("calendar.insights.get", input),
+  mailPreference: () => callCapability<MailPreferenceView>("calendar.mail.preference.get"),
+  setMailPreference: (enabled: boolean) => callCapability<{ enabled: boolean; locked: boolean }>("calendar.mail.preference.set", { enabled }),
+  syncMail: (input: { mailbox?: string; message?: string; limit?: number; timeZone?: TimeZoneId } = {}) =>
+    callCapability<MailSyncResult>("calendar.mail.sync", input),
+  aiSchedule: (input: {
+    prompt?: string; attendees?: string[]; date?: string; days?: number; timeZone: TimeZoneId; durationMinutes?: number;
+    preferredStart?: string; maxSuggestions?: number; needRoom?: boolean; minCapacity?: number; requiredFeatures?: string[]; excludeEventId?: string;
+  }) => callCapability<AiScheduleResult>("calendar.ai.schedule", input),
 };
+
+export async function capabilityAvailability(id: string): Promise<{ state: string; reason?: string }> {
+  try {
+    const response = await fetch(routes.capabilities, { cache: "no-store" });
+    if (!response.ok) return { state: "unavailable" };
+    const list = await response.json() as { id: string; availability?: { state: string; reason?: string } }[];
+    return list.find((entry) => entry.id === id)?.availability ?? { state: "unavailable" };
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+export const aiScheduleAvailability = () => capabilityAvailability(["calendar", "ai", "schedule"].join("."));
 
 let directory: Promise<Member[]> | undefined;
 /** The organization's active members, for guests and for whose free and busy to show; read once per page. */
 export const members = () => directory ??= callCapability<Member[]>("organization.member.list").then(
   (found) => found.filter((member) => member.state === "active"), () => { directory = undefined; return []; });
+
+let groupDirectory: Promise<GroupSummary[]> | undefined;
+/** The organization's groups, for sharing team calendars with groups. */
+export const groups = () => groupDirectory ??= callCapability<GroupSummary[]>("organization.group.list").catch(() => { groupDirectory = undefined; return []; });

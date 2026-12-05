@@ -106,8 +106,14 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // The calendar's tools: time for programs and business calendars (G4), saving the organization's calendars being administration;
     // then calendars, events, free and busy and sharing on the workspace's own store (L1).
     "calendar_timezone_list", "calendar_time_resolve", "calendar_businesscalendar_list", "calendar_businesscalendar_get", "calendar_businesscalendar_compare",
-    "calendar_workingday_add", "calendar_workinghours_save", "calendar_scheduling_personal", "calendar_scheduling_reserve",
-    "calendar_calendar_list", "calendar_calendar_create", "calendar_calendar_update", "calendar_calendar_delete",
+    "calendar_workingday_add", "calendar_workinghours_save",
+    // BP34: bookable rooms & buildings, working locations, Time Insights, and automatic events from Mail.
+    "calendar_building_list", "calendar_resource_list", "calendar_resource_availability",
+    "calendar_worklocation_list", "calendar_worklocation_set", "calendar_worklocation_clear",
+    "calendar_insights_get",
+    "calendar_mail_preference_get", "calendar_mail_preference_set", "calendar_mail_sync",
+    "calendar_scheduling_personal", "calendar_scheduling_reserve",
+    "calendar_calendar_list", "calendar_calendar_create", "calendar_calendar_discover", "calendar_calendar_subscribe", "calendar_calendar_unsubscribe", "calendar_calendar_update", "calendar_calendar_delete",
     // Organizers manage their own appointment schedules. Guests use the published booking page.
     "calendar_appointment_available", "calendar_appointment_create", "calendar_appointment_get", "calendar_appointment_list", "calendar_appointment_publish", "calendar_appointment_reserve", "calendar_appointment_update", "calendar_appointment_withdraw", "calendar_booking_cancel", "calendar_booking_get",
     "calendar_event_list", "calendar_event_get", "calendar_event_create", "calendar_event_update", "calendar_event_delete", "calendar_event_import", "calendar_event_export",

@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { GraphEntity, GraphFact, KnowledgeRepository, ResourceIndex } from "@open-workspace/knowledge-server/repository";
 import { workspaceMigrations } from "./schema/index.ts";
+import { postgresWordsQuery } from "./knowledge.ts";
 import { sourceTermCounts } from "./knowledge-terms.ts";
 import { openPostgres } from "./postgres/database.ts";
 import { postgresKnowledge } from "./postgres/knowledge.ts";
@@ -397,11 +398,11 @@ test("postgres: grouped rankings and cursors agree with native rank across uniqu
   });
   await publish(repository, entry);
   for (const [words, onlySam] of [[["budget", "delivery"], false], [["東京", "budget"], true]] as const) {
-    const expected = (await db.pool.query(`SELECT p.id,0.5+0.5*ts_rank_cd(to_tsvector('simple',p.words),q,32) AS score
-      FROM knowledge_passages p CROSS JOIN (SELECT to_tsquery('simple',$1) AS q) search
-      WHERE p.workspace_id='default' AND p.field<>'formula' AND to_tsvector('simple',p.words) @@ q
+    const expected = (await db.pool.query(`SELECT p.id,0.5+0.5*ts_rank_cd(knowledge_words_vector(p.words),q,32) AS score
+      FROM knowledge_passages p CROSS JOIN (SELECT ${postgresWordsQuery("$1")} AS q) search
+      WHERE p.workspace_id='default' AND p.field<>'formula' AND knowledge_words_vector(p.words) @@ q
         AND (NOT $2::boolean OR EXISTS(SELECT 1 FROM knowledge_passage_people a WHERE a.workspace_id=p.workspace_id AND a.passage_id=p.id AND a.person='sam'))
-      ORDER BY score DESC,p.id`, [words.join(" | "), onlySam])).rows;
+      ORDER BY score DESC,p.id`, [JSON.stringify(words), onlySam])).rows;
     const result: { id: string; score: number }[] = [];
     do {
       const page = await repository.search({ workspace: "default", words: [...words], person: onlySam ? "sam" : undefined, limit: 23, after: result.at(-1) });
@@ -429,4 +430,39 @@ test("postgres: the last group's lower bound can settle a full lexical page with
   const hits = await repository.search({ workspace: file.workspace, words: ["shipment"], limit: 10 });
   assert.deepEqual(hits.map(hit => hit.cursor.id), entry.passages.slice(1, 11).map(row => row.passage.id));
   assert.equal(queries.mock.calls.filter(call => String(call.arguments[0]).includes("FROM knowledge_lexical_groups CROSS JOIN")).length, 1);
+});
+
+test("postgres: locale-independent lexical indexing matches Chinese terms, special tokens and backfills pre-440 rows", async t => {
+  const pg = await startTestPostgres();
+  const url = await pg.database();
+  // Simulate an existing database upgraded from before migration 440, then apply migration 440.
+  const before440 = workspaceMigrations.filter(step => step.id < 440);
+  const legacyDb = await openPostgres(url, before440);
+  t.after(async () => { await legacyDb.close().catch(() => {}); await pg.stop(); });
+  const legacyRepo = postgresKnowledge(legacyDb);
+  const msg: ResourceRef = { workspace: "default", type: "chat.message", id: "cjk-1" };
+  const special: ResourceRef = { workspace: "default", type: "chat.message", id: "special-1" };
+  await publish(legacyRepo, { ...index(msg, "p-cjk", "renewalterms for the contract 契約 更新", [1, 0, 0], []), module: "chat" });
+  // Simulate a database locale where to_tsvector('simple', ...) dropped CJK terms before migration 440.
+  await legacyDb.pool.query("UPDATE knowledge_lexical_groups SET terms = to_tsvector('simple', 'renewalterms for the contract') WHERE workspace_id = 'default'");
+  await legacyDb.close();
+
+  const db = await openPostgres(url, workspaceMigrations);
+  t.after(() => db.close());
+  const repository = postgresKnowledge(db);
+
+  // Migration 440 backfilled the existing lexical group and source terms without relying on to_tsvector('simple', ...).
+  assert.deepEqual((await repository.search({ workspace: "default", words: ["更新"], limit: 10 })).map(hit => hit.passage.id), ["p-cjk"]);
+  // Orthogonal query vector (cosine similarity 0) proves hybrid rankedPassages matched via knowledge_words_vector.
+  assert.deepEqual((await repository.search({ workspace: "default", words: ["契約"], vector: vector([0, 0, 1]), limit: 10 })).map(hit => hit.passage.id), ["p-cjk"]);
+  assert.deepEqual((await repository.lexicalResources!({ workspace: "default", words: ["更新"], module: "chat", limit: 10 })).map(r => r.resource.id), ["cjk-1"]);
+
+  // New publications keep CJK terms, punctuation/escapes and case normalization across lexical, hybrid and source-term paths.
+  await publish(repository, { ...index(special, "p-special", "合同 条款 a'b c\\d x&y|z!w(q):1", [0, 1, 0], []), module: "chat" });
+  for (const term of ["合同", "条款", "a'b", "c\\d", "x&y|z!w(q):1"]) {
+    assert.deepEqual((await repository.search({ workspace: "default", words: [term], limit: 10 })).map(hit => hit.passage.id), ["p-special"], term);
+    assert.deepEqual((await repository.search({ workspace: "default", words: [term], vector: vector([0, 0, 1]), limit: 10 })).map(hit => hit.passage.id), ["p-special"], "hybrid " + term);
+    assert.deepEqual((await repository.lexicalResources!({ workspace: "default", words: [term], module: "chat", limit: 10 })).map(r => r.resource.id), ["special-1"], "source " + term);
+  }
+  assert.deepEqual(await repository.search({ workspace: "default", words: ["", "   "], limit: 10 }), []);
 });

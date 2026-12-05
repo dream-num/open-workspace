@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { getLlama, LlamaChat, type GbnfJsonSchema, type LlamaModel } from "node-llama-cpp";
+import type { GbnfJsonSchema, LlamaModel } from "node-llama-cpp";
 import { functions, history, InvalidInput, record, schema } from "./chat.ts";
 import { installedModels } from "./catalog.ts";
 
 const contextSize = 4096;
 export async function localModels(directory: string) {
   const entries = await installedModels(directory);
+  const { getLlama, LlamaChat } = await import("node-llama-cpp");
   // Apple silicon ships one Metal-capable binding; zero model layers are offloaded on every host.
   const llama = await getLlama({ gpu: process.platform === "darwin" && process.arch === "arm64" ? "metal" : false,
     build: "never", skipDownload: true, maxThreads: 2 });

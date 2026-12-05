@@ -107,6 +107,7 @@ const administering = (context: ExecutionContext) => {
   if (!administers(context.role) && !context.scopes.includes("admin")) throw forbidden("Only the organization's administrators manage its AI models.");
 };
 const ADDRESS = /^https?:\/\/[^\s/$.?#].[^\s]*$/i;
+const MODEL_ID = /^[^\s\x00-\x1f\x7f?#\\]+$/;
 
 // Earlier versions persisted arbitrary provider error text. Only reconstruct public diagnostics from known forms.
 function publicFailure(message: string, connectionName: string | undefined): string {
@@ -244,10 +245,10 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       return Promise.all((await repository.connections()).map(shownConnection));
     }),
 
-    capability<{ preset: string; name?: string; address?: string; key?: string; region?: string; private?: boolean; limits?: ConnectionLimits }>({
+    capability<{ preset: string; name?: string; address?: string; key?: string; region?: string; private?: boolean; limits?: ConnectionLimits; models?: string[] }>({
       ...change, idempotent: false, id: "models.connection.create",
       acts: [{ act: "create", resource: "models.connection", undo: "models.connection.remove" }],
-      description: "Adds a connection to a model provider from a preset, with its key, which is sealed and never shown again, or the address of a server of the company's own. Test it next with models.connection.test, which fetches its models. For the deployment's administrators.",
+      description: "Adds a connection to a model provider from a preset, with its key, which is sealed and never shown again, or the address of a server of the company's own, plus optional model ids for servers that do not publish /v1/models. Test it next with models.connection.test, which fetches its models. For the deployment's administrators.",
       input: {
         type: "object", required: ["preset"], additionalProperties: false,
         properties: {
@@ -256,6 +257,10 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
           key: { type: "string", description: "The provider's key. Kept sealed; never shown again." },
           region: { type: "string", maxLength: 80, description: "Where the provider keeps and processes the data." },
           private: { type: "boolean", description: "It runs on the company's own machines." }, limits: limitsSchema,
+          models: {
+            type: "array", items: { type: "string", minLength: 1, maxLength: 160, pattern: "^[^\\s\\x00-\\x1f\\x7f?#\\\\]+$" }, maxItems: 100, uniqueItems: true,
+            description: "Optional model ids offered by a model server of the company's own, for servers that do not publish /v1/models or before testing.",
+          },
         },
       },
       output: connectionSchema,
@@ -267,6 +272,20 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       if (!address && !preset.address) throw new WorkspaceError("invalid_input", `A connection to ${preset.name} needs its address.`);
       if (address && !ADDRESS.test(address)) throw new WorkspaceError("invalid_input", "The address is an http or https URL, such as http://models.example.internal/v1.");
       if (preset.key === "required" && !input.key?.trim()) throw new WorkspaceError("invalid_input", `A connection to ${preset.name} needs its key.`);
+      const initialModels: string[] = [];
+      if (input.models?.length) {
+        if (preset.address) {
+          throw new WorkspaceError("invalid_input", `Initial model ids are only supported for custom-address presets, not ${preset.name}.`);
+        }
+        if (input.models.length > 100) throw new WorkspaceError("invalid_input", "At most 100 initial model ids may be specified.");
+        const seen = new Set<string>();
+        for (const raw of input.models) {
+          if (typeof raw !== "string" || raw.length < 1 || raw.length > 160 || !MODEL_ID.test(raw) || raw.split("/").includes("..")) {
+            throw new WorkspaceError("invalid_input", "Each model id must be 1 to 160 characters without whitespace, control characters, query/fragment delimiters, backslashes or '..' path segments.");
+          }
+          if (!seen.has(raw)) { seen.add(raw); initialModels.push(raw); }
+        }
+      }
       const at = now();
       const id = `c${randomBytes(6).toString("hex")}`;
       const keyRef = await seal(input.key, undefined);
@@ -277,7 +296,8 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       };
       await repository.atomically(async (store) => {
         await store.putConnection(connection);
-        await announce(context, "models.connection.changed", { connection: id, change: "created", fields: [] }, id);
+        for (const modelId of initialModels) await store.putModel(entryOf(id, { id: modelId }));
+        await announce(context, "models.connection.changed", { connection: id, change: "created", fields: initialModels.length ? ["models"] : [] }, id);
       });
       calls.queue(connection);
       return shownConnection(connection);

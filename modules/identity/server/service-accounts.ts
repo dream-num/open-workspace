@@ -467,6 +467,11 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
       const wanted = new Set(ids);
       return (await repository.serviceAccountsIn(workspace)).filter((account) => wanted.has(account.id)).map((account) => ({ id: account.id, name: account.name }));
     },
+    async active(workspace) {
+      return (await repository.serviceAccountsIn(workspace))
+        .filter((account) => account.state === "active")
+        .map((account) => ({ id: account.id, name: account.name }));
+    },
   };
 
   return { standing, exchange, capabilities, port };

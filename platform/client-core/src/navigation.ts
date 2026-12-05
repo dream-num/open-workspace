@@ -11,18 +11,29 @@ import { currentPack } from "./interface.ts";
  * drawn there, which forbids nothing: its address still opens it.
  */
 
-/** A place that navigates. */
-export type NavigationPlace = "launcher" | "drawer";
+/**
+ * A place that navigates:
+ * - `"launcher"`: the apps launcher in every header
+ * - `"drawer"`: the navigation drawer of an app's home page
+ * - `"files"`: the file manager's side navigation
+ * - `"create"`: the file manager's New menu
+ */
+export type NavigationPlace = "launcher" | "drawer" | "files" | "create";
 
 /** One entry a place offers. */
 export interface NavigationEntry {
-  /** Unique in its place: `app:<app id>`, `link:<n>` for the organization's n-th link, `action:<name>` for the page's own. */
+  /**
+   * Unique in its place: `app:<app id>`, `link:<id>` for an organization or extension link, `action:<name>` for the
+   * page's own actions, `view:<name>` for a place's views, or `kind:<kind id>` for a creatable file kind.
+   */
   id: string;
-  type: "app" | "link" | "action";
+  type: "app" | "link" | "action" | "view" | "kind";
   /** For an app: whether it makes files. */
   makesFiles?: boolean;
   /** For an app: whether it is the home app, which has the addresses no other app claims. */
   home?: boolean;
+  /** Optional source or category identifier (for example, an extension id that groups its links together). */
+  group?: string;
 }
 
 /** Where a place's entries stand: their ids in order, with `"separator"` between one group and the next. */

@@ -6,7 +6,9 @@ import { personActions } from "./actions";
 import { readCard } from "./directory";
 import { GroupCard } from "./GroupCard";
 import { Avatar } from "./PeoplePicker";
-import "./people.css";
+import { loadSkinPart } from "../interface";
+
+void loadSkinPart("people");
 
 export { personActions, registerPersonAction, type PersonAction } from "./actions";
 

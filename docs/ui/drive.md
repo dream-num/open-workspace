@@ -148,7 +148,7 @@ A native Office document can still open for viewing under a copy restriction. Pr
 
 ## The Share dialog
 
-Built with W5 ([design/permissions.md](../design/permissions.md)): [ShareDialog.tsx](../../platform/client-core/src/sharing/ShareDialog.tsx) and [sharing.css](../../platform/client-core/src/sharing/sharing.css), opened from Drive's Share ▸ Share, the list's hover button, the selection toolbar and the editors' Share menu. Google's was read on 2026-11-20 in a window 1440×747, and again on 2026-11-21 in one 1790×1123 with the same measures, by opening the dialog from a file's menu, turning to its settings and closing it with Esc, which changes nothing.
+Built with W5 ([design/permissions.md](../design/permissions.md)): [ShareDialog.tsx](../../platform/client-core/src/sharing/ShareDialog.tsx) and [sharing.css](../../interfaces/google/skin/sharing.css), opened from Drive's Share ▸ Share, the list's hover button, the selection toolbar and the editors' Share menu. Google's was read on 2026-11-20 in a window 1440×747, and again on 2026-11-21 in one 1790×1123 with the same measures, by opening the dialog from a file's menu, turning to its settings and closing it with Esc, which changes nothing.
 
 | Part | Google | This application |
 | --- | --- | --- |

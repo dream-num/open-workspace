@@ -17,7 +17,7 @@ const form = (values: Record<string, string>) => ({ headers: { "Content-Type": "
 const basic = (id: string, secret: string) => `Basic ${Buffer.from(`${encodeURIComponent(id)}:${encodeURIComponent(secret)}`).toString("base64")}`;
 
 let accounts: Page[];
-test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser); });
+test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper"); });
 test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
 test("the consent page names Hedy's account and the organization, lets her choose, and each grant is listed under its organization (AGT-24)", async ({ browser }) => {
@@ -219,19 +219,50 @@ test("Hedy creates the service account Invoices import in Admin, sees its secret
   }
 });
 
-test("a shared drive lists the service account Invoices import as a member, and the sheet's version history names its change as an app's (AGT-25)", async ({ browser }) => {
+test("a shared drive manager picks a service account, manages its role, and sees its edits in version history as an app (AGT-25)", async ({ browser }) => {
   test.setTimeout(180_000);
   const stamp = Date.now();
-  const [hedy] = accounts;
+  const [hedy, grace] = accounts;
   const name = `Invoices import ${stamp}`;
+  const retiredName = `Retired import ${stamp}`;
+  const hedyId = (await (await hedy.request.get(api("session"))).json()).principal.user.id as string;
+  const graceSession = await (await grace.request.get(api("session"))).json() as { principal: { workspace: { role: string } } };
+  expect(graceSession.principal.workspace.role).toBe("member");
   const created = await call<{ account: { id: string }; credential: { secret: string } }>(hedy, "identity.serviceaccount.create",
-    { name, purpose: "Brings the invoices in every night", responsible: (await (await hedy.request.get(api("session"))).json()).principal.user.id });
+    { name, purpose: "Brings the invoices in every night", responsible: hedyId });
+  const retired = await call<{ account: { id: string; version: number } }>(hedy, "identity.serviceaccount.create",
+    { name: retiredName, purpose: "No longer used", responsible: hedyId });
+  await call(hedy, "identity.serviceaccount.update", { id: retired.account.id, expectedVersion: retired.account.version, state: "disabled" });
   const id = created.account.id;
-  const drive = await call<{ id: string }>(hedy, "drive.drive.create", { name: `Accounting ${stamp}` });
+  // Grace (a regular member, not an admin) creates a shared drive that keeps guests out.
+  const driveName = `Accounting ${stamp}`;
+  const drive = await call<{ id: string }>(grace, "drive.drive.create", { name: driveName });
   try {
-    // The drive keeps guests out; the organization's own service account is an internal member all the same, and
-    // Hedy, its manager, adds it with a role.
-    await call(hedy, "drive.drive.member.add", { id: drive.id, userId: id, role: "contributor" });
+    // Grace opens Manage members, picks the active service account from the picker (disabled accounts are excluded),
+    // chooses Contributor, and adds it.
+    await visit(grace, `#/project/${drive.id}`);
+    await grace.getByRole("button", { name: "Manage members" }).click();
+    const manage = grace.getByRole("dialog", { name: `Manage “${driveName}”` });
+    const picker = manage.getByRole("combobox", { name: "Choose a person or service account to add" });
+    await expect(picker.locator("option", { hasText: `${name} (Service account)` })).toHaveCount(1);
+    await expect(picker.locator("option", { hasText: retiredName })).toHaveCount(0);
+    await picker.selectOption({ label: `${name} (Service account)` });
+    await manage.getByRole("combobox", { name: "Role for the new member" }).selectOption("contributor");
+    await manage.getByRole("button", { name: "Add member" }).click();
+    await expect(manage.getByRole("status")).toHaveText("Member added.");
+
+    // The roster lists it by name, badged as a service account, lets Grace change its role, and removes it from the picker.
+    const member = manage.getByRole("list", { name: "Members" }).getByRole("listitem").filter({ hasText: name });
+    await expect(member).toContainText("Service account");
+    const roleSelect = member.getByRole("combobox", { name: `Role for ${name}` });
+    await expect(roleSelect).toHaveValue("contributor");
+    await expect(picker.locator("option", { hasText: name })).toHaveCount(0);
+    await roleSelect.selectOption("contentManager");
+    await expect(manage.getByRole("status")).toHaveText("Role saved.");
+    await expect(roleSelect).toHaveValue("contentManager");
+    await roleSelect.selectOption("contributor");
+    await expect(roleSelect).toHaveValue("contributor");
+    await manage.getByRole("button", { name: "Done" }).click();
 
     // The program signs in and makes a sheet in the drive, then changes it.
     const program = (await browser.newContext()).request;
@@ -246,22 +277,37 @@ test("a shared drive lists the service account Invoices import as a member, and 
     const written = await it.post(api("capabilities/office.sheet.write"), { data: { id: sheet, cell: "A2", rows: [["INV-1", 120]] } });
     expect(written.ok(), await written.text()).toBe(true);
 
-    // Manage members lists it by its name, marked as a service account.
-    await visit(hedy, `#/project/${drive.id}`);
-    await hedy.getByRole("button", { name: "Manage members" }).click();
-    const manage = hedy.getByRole("dialog", { name: `Manage “Accounting ${stamp}”` });
-    const member = manage.getByRole("list", { name: "Members" }).getByRole("listitem").filter({ hasText: name });
-    await expect(member).toContainText("Service account");
-    await expect(member.getByRole("combobox", { name: `Role for ${name}` })).toHaveValue("contributor");
+    // The sheet's version history names the change by the account's name, as an app, not as an unknown person.
+    await visit(grace, `#/file/${sheet}`);
+    await grace.getByRole("button", { name: "Version history", exact: true }).click();
+    await expect(grace.getByText("Edit History").first()).toBeVisible({ timeout: 30_000 });
+    await expect(grace.getByText(`${name} (app)`).first()).toBeVisible({ timeout: 30_000 });
+
+    // Grace removes the service account from the shared drive in Manage members; it returns to the picker.
+    await visit(grace, `#/project/${drive.id}`);
+    await grace.getByRole("button", { name: "Manage members" }).click();
+    await manage.getByRole("combobox", { name: `Role for ${name}` }).selectOption("remove");
+    await expect(manage.getByRole("status")).toHaveText("Member removed.");
+    await expect(manage.getByRole("list", { name: "Members" }).getByRole("listitem").filter({ hasText: name })).toHaveCount(0);
+    await expect(picker.locator("option", { hasText: `${name} (Service account)` })).toHaveCount(1);
     await manage.getByRole("button", { name: "Done" }).click();
 
-    // The sheet's version history names the change by the account's name, as an app, not as an unknown person.
-    await visit(hedy, `#/file/${sheet}`);
-    await hedy.getByRole("button", { name: "Version history", exact: true }).click();
-    await expect(hedy.getByText("Edit History").first()).toBeVisible({ timeout: 30_000 });
-    await expect(hedy.getByText(`${name} (app)`).first()).toBeVisible({ timeout: 30_000 });
+    // Admin › Apps › Manage shared drives also lets an administrator pick and add a service account.
+    await visit(hedy, "#/admin");
+    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Manage shared drives", exact: true }).click();
+    await hedy.getByRole("searchbox", { name: "Name" }).fill(driveName);
+    await hedy.getByRole("table", { name: "Manage shared drives" }).getByRole("button", { name: driveName, exact: true }).click();
+    const adminPicker = hedy.getByRole("combobox", { name: "Choose a person or service account to add" });
+    await expect(adminPicker.locator("option", { hasText: `${name} (Service account)` })).toHaveCount(1);
+    await expect(adminPicker.locator("option", { hasText: retiredName })).toHaveCount(0);
+    await adminPicker.selectOption({ label: `${name} (Service account)` });
+    await hedy.getByRole("combobox", { name: "Role for the new member" }).selectOption("viewer");
+    await hedy.getByRole("button", { name: "Add member" }).click();
+    const adminRow = hedy.getByRole("table", { name: "Members" }).getByRole("row", { name: new RegExp(name) });
+    await expect(adminRow).toContainText("Service account");
+    await expect(adminRow.getByRole("combobox", { name: `Role for ${name}` })).toHaveValue("viewer");
   } finally {
-    await call(hedy, "drive.drive.delete", { id: drive.id });
+    await call(grace, "drive.drive.delete", { id: drive.id });
     const left = (await call<{ accounts: { id: string; version: number; state: string }[] }>(hedy, "identity.serviceaccount.list")).accounts.find((entry) => entry.id === id);
     if (left?.state === "active") await call(hedy, "identity.serviceaccount.update", { id, expectedVersion: left.version, state: "disabled" });
   }

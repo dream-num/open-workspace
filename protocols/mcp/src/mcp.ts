@@ -156,7 +156,8 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
       const catalog = await registry.catalog(context);
       const offered = toolsOf(catalog);
       const listed = offered.filter((tool) => listedIn(catalog.find((entry) => entry.id === tool.id)!, chosen));
-      const server = new Server({ name: "open-workspace", version: options.version }, {
+      const title = principal.workspace.name ? `Open Workspace — ${principal.workspace.name}` : "Open Workspace";
+      const server = new Server({ name: "open-workspace", title, version: options.version }, {
         capabilities: { tools: {}, resources: {}, extensions: { [SKILLS_EXTENSION]: {} } },
         instructions,
       });

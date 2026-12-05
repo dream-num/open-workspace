@@ -118,11 +118,11 @@ export async function prepareMove(repository: FilesRepository, access: FilesAcce
   // Enforce shared-drive hard item count and folder nesting depth limits (BP32).
   const driveLimits = target && readLimits ? await readLimits(workspace) : undefined;
   if (target && driveLimits) {
-    const stats = subtreeStats(catalog, id);
+    const stats = subtreeStats(catalog, id, { includeTrashedRoot: entry.trashedAt === undefined });
     assertSharedDrivePlacementLimits(
       catalog,
       entry.parentId,
-      { items: stats.itemCount, folderDepth: stats.folderDepth, sameDrive: source === target },
+      { items: stats.itemCount, folderDepth: stats.folderDepth, sameDrive: source === target && previous.trashedAt === undefined },
       driveLimits,
     );
   }
@@ -161,11 +161,16 @@ export async function prepareMove(repository: FilesRepository, access: FilesAcce
       throw new WorkspaceError("conflict", "Access or the destination changed. Try moving the file again.");
     }
     if (target && driveLimits) {
-      const currentStats = subtreeStats(current, id);
+      const currentEntry = current.find((file) => file.id === id);
+      const currentStats = subtreeStats(current, id, { includeTrashedRoot: next.trashedAt === undefined });
       assertSharedDrivePlacementLimits(
         current,
         next.parentId,
-        { items: currentStats.itemCount, folderDepth: currentStats.folderDepth, sameDrive: source === target },
+        {
+          items: currentStats.itemCount,
+          folderDepth: currentStats.folderDepth,
+          sameDrive: source === target && currentEntry?.trashedAt === undefined,
+        },
         driveLimits,
       );
     }

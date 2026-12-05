@@ -190,6 +190,7 @@ export interface FilesRepository {
     userId: string,
     fromStatus: StoredOrganizePlan["status"],
     toStatus: StoredOrganizePlan["status"],
+    now: number,
     appliedAt?: number,
   ): Promise<boolean>;
   /**

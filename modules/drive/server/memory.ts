@@ -372,12 +372,12 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       const { workspace: _workspace, ...plan } = structuredClone(found);
       return plan;
     },
-    async updateOrganizePlanStatus(workspace, id, userId, fromStatus, toStatus, appliedAt) {
+    async updateOrganizePlanStatus(workspace, id, userId, fromStatus, toStatus, now, appliedAt) {
       writing();
       await pause();
       const key = organizePlanKey(workspace, id);
       const found = organizePlans.get(key);
-      if (!found || found.userId !== userId || found.status !== fromStatus) return false;
+      if (!found || found.userId !== userId || found.status !== fromStatus || found.expiresAt <= now) return false;
       organizePlans.set(key, { ...found, status: toStatus, ...(appliedAt !== undefined ? { appliedAt } : {}) });
       return true;
     },

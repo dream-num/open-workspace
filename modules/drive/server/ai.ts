@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { driveLabelEvents } from "@open-workspace/core/document-management";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileEntrySchema, isTrashed, type FileView, type WorkspaceFile } from "@open-workspace/core/files";
 import {
@@ -1025,7 +1026,9 @@ export function driveAiCapabilities(options: DriveAiOptions): Capability[] {
       if (stored.expiresAt <= currentAt) {
         throw new WorkspaceError("precondition_failed", "This organization preview plan has expired. Generate a fresh preview.");
       }
-      const claimed = await repository.updateOrganizePlanStatus(caller.workspace, stored.id, caller.user, "pending", "applied", currentAt);
+      const claimed = await repository.updateOrganizePlanStatus(
+        caller.workspace, stored.id, caller.user, "pending", "applied", currentAt, currentAt,
+      );
       if (!claimed) {
         throw new WorkspaceError("conflict", "This organization plan was already applied or cancelled.");
       }
@@ -1078,23 +1081,42 @@ export function driveAiCapabilities(options: DriveAiOptions): Capability[] {
         if (action.labelId) {
           try {
             await access.check(caller, action.fileId, "edit");
-            const def = await repository.labelDefinition(caller.workspace, action.labelId);
-            if (!def || def.state !== "active") {
-              skipped.push({ fileId: action.fileId, fileName: action.fileName, reason: "Classification label is no longer active." });
-            } else {
-              const requiredMissing = def.fields.some((field) => field.required);
-              if (requiredMissing) {
-                skipped.push({ fileId: action.fileId, fileName: action.fileName, reason: "Label has required fields that must be filled explicitly." });
-              } else {
-                await repository.putFileLabel(caller.workspace, {
-                  fileId: action.fileId,
-                  labelId: def.id,
-                  values: {},
-                  updatedAt: now(),
-                  updatedBy: caller.user,
-                });
-                labeled.push({ fileId: action.fileId, fileName: action.fileName, labelId: def.id });
+            const currentCatalog = await repository.catalog(caller.workspace, [action.fileId]);
+            const currentFile = currentCatalog.find((entry) => entry.id === action.fileId);
+            if (!currentFile || isTrashed(currentCatalog, currentFile)) {
+              skipped.push({ fileId: action.fileId, fileName: action.fileName, reason: "File is trashed or no longer available." });
+              continue;
+            }
+            if (await access.isProtected(caller.workspace, action.fileId)) {
+              skipped.push({ fileId: action.fileId, fileName: action.fileName, reason: "File is protected and cannot be modified by Drive AI." });
+              continue;
+            }
+            const labelApplied = await repository.atomically<{ skippedReason: string } | { labelId: string }>(async (store) => {
+              const def = await store.labelDefinition(caller.workspace, action.labelId!);
+              if (!def || def.state !== "active") {
+                return { skippedReason: "Classification label is no longer active." };
               }
+              if (def.fields.some((field) => field.required)) {
+                return { skippedReason: "Label has required fields that must be filled explicitly." };
+              }
+              await store.putFileLabel(caller.workspace, {
+                fileId: action.fileId,
+                labelId: def.id,
+                values: {},
+                updatedAt: now(),
+                updatedBy: caller.user,
+              });
+              await announce(caller, driveLabelEvents.fileLabelChanged.type, {
+                fileId: action.fileId,
+                labelId: def.id,
+                action: "set",
+              }, action.fileId);
+              return { labelId: def.id };
+            });
+            if ("skippedReason" in labelApplied) {
+              skipped.push({ fileId: action.fileId, fileName: action.fileName, reason: labelApplied.skippedReason });
+            } else {
+              labeled.push({ fileId: action.fileId, fileName: action.fileName, labelId: labelApplied.labelId });
             }
           } catch (error) {
             skipped.push({

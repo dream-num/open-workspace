@@ -277,12 +277,12 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       const row = database.prepare("SELECT id, user_id, status, plan_json, created_at, expires_at, applied_at FROM drive_ai_organize_plans WHERE workspace_id = ? AND id = ?").get(workspace, id) as OrganizePlanRow | undefined;
       return row && organizePlanFromRow(row);
     },
-    updateOrganizePlanStatus(workspace, id, userId, fromStatus, toStatus, appliedAt) {
+    updateOrganizePlanStatus(workspace, id, userId, fromStatus, toStatus, now, appliedAt) {
       return database.prepare(`
         UPDATE drive_ai_organize_plans
         SET status = ?, applied_at = COALESCE(?, applied_at)
-        WHERE workspace_id = ? AND id = ? AND user_id = ? AND status = ?
-      `).run(toStatus, appliedAt ?? null, workspace, id, userId, fromStatus).changes > 0;
+        WHERE workspace_id = ? AND id = ? AND user_id = ? AND status = ? AND expires_at > ?
+      `).run(toStatus, appliedAt ?? null, workspace, id, userId, fromStatus, now).changes > 0;
     },
   }, { readJoins: ["catalog", "teamDrives", "minutesDocument"] });
   return { ...files, checklistTransaction: files.atomically, minutesDocumentTransaction: files.atomically };

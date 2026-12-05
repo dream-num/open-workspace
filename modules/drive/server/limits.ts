@@ -106,7 +106,11 @@ export function driveDepthOf(catalog: readonly OwnedFile[], id: string): number 
 }
 
 /** Returns total non-trashed items in the subtree rooted at `rootId` and the deepest folder level below its parent. */
-export function subtreeStats(catalog: readonly OwnedFile[], rootId: string): { itemCount: number; folderDepth: number } {
+export function subtreeStats(
+  catalog: readonly OwnedFile[],
+  rootId: string,
+  options: { includeTrashedRoot?: boolean } = {},
+): { itemCount: number; folderDepth: number } {
   const byId = new Map(catalog.map((entry) => [entry.id, entry]));
   const children = new Map<string, OwnedFile[]>();
   for (const entry of catalog) {
@@ -117,6 +121,9 @@ export function subtreeStats(catalog: readonly OwnedFile[], rootId: string): { i
   }
   const root = byId.get(rootId);
   if (!root) return { itemCount: 0, folderDepth: 0 };
+  if (root.trashedAt !== undefined && !options.includeTrashedRoot) {
+    return { itemCount: 0, folderDepth: 0 };
+  }
 
   let itemCount = 0;
   let folderDepth = 0;
@@ -126,10 +133,10 @@ export function subtreeStats(catalog: readonly OwnedFile[], rootId: string): { i
     const { entry, depth } = stack.pop()!;
     if (visited.has(entry.id)) continue;
     visited.add(entry.id);
-    if (entry.trashedAt === undefined) {
-      itemCount += 1;
-      if (depth > folderDepth) folderDepth = depth;
-    }
+    // Do not count or descend into trashed non-root subtrees so descendants of trashed subfolders are never overcounted.
+    if (entry.id !== root.id && entry.trashedAt !== undefined) continue;
+    itemCount += 1;
+    if (depth > folderDepth) folderDepth = depth;
     for (const child of children.get(entry.id) ?? []) {
       stack.push({ entry: child, depth: child.kind === "folder" ? depth + 1 : depth });
     }

@@ -140,3 +140,91 @@ test("shared-drive placement limits enforce item counts and nested folder depth"
   // Same-drive move does not double-count existing items, but still checks nesting depth.
   assertSharedDrivePlacementLimits(catalog, "drive-1", { items: 2, folderDepth: 1, sameDrive: true }, { maxItems: 3, maxDepth: 2 });
 });
+
+test("PDF extraction resists multi-stream FlateDecode zip bombs, repeated-<< ReDoS, and ignores non-text string operands", () => {
+  // 1. Multi-stream FlateDecode zip-bomb: 12 streams each inflating to ~3.5 MB (> 16 MB cumulative cap).
+  const largePayload = Buffer.from(`BT (${"A".repeat(128)}) Tj ET\n${" ".repeat(3_500_000)}`, "latin1");
+  const compressedBomb = deflateSync(largePayload);
+  let bombPdf = "%PDF-1.4\n";
+  for (let i = 1; i <= 12; i++) {
+    bombPdf += `${i} 0 obj\n<< /Length ${compressedBomb.length} /Filter /FlateDecode >>\nstream\n${compressedBomb.toString("latin1")}\nendstream\nendobj\n`;
+  }
+  bombPdf += "%%EOF\n";
+  const bombStarted = Date.now();
+  const bombResult = extractPdfTextFallback(Buffer.from(bombPdf, "latin1"));
+  assert.ok(Date.now() - bombStarted < 5_000, "multi-stream zip-bomb extraction must stay bounded and fast");
+  assert.equal(bombResult.truncated, true, "multi-stream zip-bomb must mark truncated once cumulative budget is hit");
+  assert.ok(bombResult.pages.length < 12, "cumulative decompressed cap must stop before inflating all 12 streams");
+
+  // 2. Adversarial repeated `<<` and `BT` tokens must run in linear time without regex backtracking.
+  const adversarial = `%PDF-1.4\n${"<< ".repeat(30_000)}stream\n${"BT ".repeat(20_000)}endstream\n%%EOF\n`;
+  const advStarted = Date.now();
+  const advResult = extractPdfTextFallback(Buffer.from(adversarial, "latin1"));
+  assert.ok(Date.now() - advStarted < 1_000, "adversarial repeated << and BT input must complete in linear time");
+  assert.equal(advResult.pages.length, 0);
+
+  // 3. Only text-showing operators (Tj, ', ", TJ) are extracted; non-text operands like BDC metadata strings are ignored.
+  const stream = "BT /Span << /ActualText (ignored) >> BDC (NotShown) /Foo (VisibleOne) Tj [(PartA) -20 (PartB)] TJ (LineTwo) ' ET";
+  const operatorPdf = `%PDF-1.4\n1 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n%%EOF\n`;
+  const opResult = extractPdfTextFallback(Buffer.from(operatorPdf, "latin1"));
+  assert.equal(opResult.pages.length, 1);
+  assert.equal(opResult.pages[0].text, "VisibleOnePartAPartBLineTwo");
+});
+
+test("subtreeStats excludes descendants of trashed subfolders and counts restored trashed roots accurately", () => {
+  const entry = (id: string, kind: string, parentId: string | null, trashedAt?: number): OwnedFile => ({
+    id, kind, name: id, parentId, owner: "ada", createdAt: 1, modifiedAt: 1, ...(trashedAt !== undefined ? { trashedAt } : {}),
+  });
+  const errorReason = (err: unknown): string | undefined => {
+    if (!(err instanceof WorkspaceError)) return undefined;
+    const detail = err.toBody().detail;
+    return detail && typeof detail === "object" ? String(detail.reason ?? "") : undefined;
+  };
+
+  // Case A: Moving a live folder containing a trashed subfolder whose children still have trashedAt === undefined.
+  const withTrashedChild: OwnedFile[] = [
+    entry("drive-1", "project", null),
+    entry("existing-1", "doc", "drive-1"),
+    entry("src-folder", "folder", null),
+    entry("live-doc", "doc", "src-folder"),
+    entry("trashed-sub", "folder", "src-folder", 1000),
+    entry("deep-sub", "folder", "trashed-sub"),
+    entry("buried-doc", "doc", "deep-sub"),
+  ];
+  assert.deepEqual(subtreeStats(withTrashedChild, "src-folder"), { itemCount: 2, folderDepth: 1 });
+  // Fits in a drive with maxItems = 3 (1 existing + 2 live) and maxDepth = 1 (trashed-sub/deep-sub not overcounted!).
+  assertSharedDrivePlacementLimits(
+    withTrashedChild,
+    "drive-1",
+    { items: 2, folderDepth: 1 },
+    { maxItems: 3, maxDepth: 1 },
+  );
+
+  // Case B: Restoring + moving a trashed folder (with a nested child folder + doc, plus a separately trashed child) into a shared drive.
+  const trashedRootCatalog: OwnedFile[] = [
+    entry("drive-2", "project", null),
+    entry("d2-f1", "folder", "drive-2"),
+    entry("trashed-root", "folder", null, 2000),
+    entry("child-folder", "folder", "trashed-root"),
+    entry("child-doc", "doc", "child-folder"),
+    entry("also-trashed", "folder", "trashed-root", 1500),
+    entry("also-trashed-doc", "doc", "also-trashed"),
+  ];
+  // While still trashed (includeTrashedRoot omitted/false): contributes 0.
+  assert.deepEqual(subtreeStats(trashedRootCatalog, "trashed-root"), { itemCount: 0, folderDepth: 0 });
+  // When restored + moved (includeTrashedRoot: true): counts trashed-root + child-folder + child-doc = 3 items, depth 2
+  // (still excluding `also-trashed` and its descendant `also-trashed-doc`).
+  const restored = subtreeStats(trashedRootCatalog, "trashed-root", { includeTrashedRoot: true });
+  assert.deepEqual(restored, { itemCount: 3, folderDepth: 2 });
+
+  // Hits maxItems = 3 when drive-2 already has 1 item (1 + 3 > 3).
+  assert.throws(
+    () => assertSharedDrivePlacementLimits(trashedRootCatalog, "drive-2", { items: restored.itemCount, folderDepth: restored.folderDepth }, { maxItems: 3, maxDepth: 10 }),
+    (err: unknown) => errorReason(err) === "SHARED_DRIVE_ITEM_LIMIT",
+  );
+  // Hits maxDepth = 2 when moving into d2-f1 (depth 1 + subtree depth 2 = 3 > 2).
+  assert.throws(
+    () => assertSharedDrivePlacementLimits(trashedRootCatalog, "d2-f1", { items: restored.itemCount, folderDepth: restored.folderDepth }, { maxItems: 10, maxDepth: 2 }),
+    (err: unknown) => errorReason(err) === "SHARED_DRIVE_DEPTH_LIMIT",
+  );
+});

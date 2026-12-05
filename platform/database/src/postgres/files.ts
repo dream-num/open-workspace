@@ -285,12 +285,12 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       )).rows;
       return row && organizePlanFromRow(row);
     },
-    async updateOrganizePlanStatus(on, workspace, id, userId, fromStatus, toStatus, appliedAt) {
+    async updateOrganizePlanStatus(on, workspace, id, userId, fromStatus, toStatus, now, appliedAt) {
       const result = await on.query(`
         UPDATE drive_ai_organize_plans
         SET status = $1, applied_at = COALESCE($2, applied_at)
-        WHERE workspace_id = $3 AND id = $4 AND user_id = $5 AND status = $6
-      `, [toStatus, appliedAt ?? null, workspace, id, userId, fromStatus]);
+        WHERE workspace_id = $3 AND id = $4 AND user_id = $5 AND status = $6 AND expires_at > $7
+      `, [toStatus, appliedAt ?? null, workspace, id, userId, fromStatus, now]);
       return (result.rowCount ?? 0) > 0;
     },
   }, { lock: "drive", reads, bounded, readJoins: ["catalog", "teamDrives", "minutesDocument"] });

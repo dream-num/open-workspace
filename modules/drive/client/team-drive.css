@@ -45,8 +45,8 @@
 .td-person { display: grid; flex: 1; min-width: 0; }
 .td-person span, .td-person small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .td-person small { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
-.app-dialog.td-dialog select.td-role, .td-role-read { box-sizing: border-box; min-width: 152px; width: auto; max-width: 48%; flex: none; }
-.app-dialog.td-dialog select.td-role { height: var(--ow-control-height-36); border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); }
+.app-dialog.td-dialog select.td-role, .td-role-read { box-sizing: border-box; width: 116px; max-width: 42%; flex: none; }
+.app-dialog.td-dialog select.td-role { height: var(--ow-control-height-36); padding-inline: 8px 24px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-13); }
 .td-done { min-width: 83px; height: var(--ow-control-height-40); padding-inline: 20px; border: 0; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary); color: var(--ow-color-on-primary); font: inherit; font-weight: var(--ow-font-weight-medium); cursor: pointer; }
 .td-done:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); box-shadow: var(--ow-elevation-control); }
 .td-feedback { color: var(--ow-color-on-surface-variant); }

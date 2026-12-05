@@ -182,7 +182,7 @@
 .fl-editor .fl-chip button { flex: none; }
 .fl-variable-trigger:disabled { background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
 .fl-variable-menu .popover-items { box-sizing: border-box; width: min(320px, calc(100vw - 16px)); min-width: 0; max-height: min(320px, var(--available-height)); overflow-y: auto; padding: 12px 24px; border-radius: var(--ow-radius-12); background: var(--ow-color-page); }
-.fl-variable-choices input[type="search"] { box-sizing: border-box; width: 100%; min-height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-pill); background: var(--ow-color-surface); }
+.fl-variable-choices input[type="search"] { box-sizing: border-box; width: 100%; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-pill); background: var(--ow-color-surface); }
 .fl-variable-choices p { margin: 8px 0 4px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .fl-variable-choices summary, .fl-variable-choices button { box-sizing: border-box; min-height: var(--ow-control-height-32); padding: 6px 8px; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); overflow-wrap: anywhere; white-space: normal; cursor: pointer; }
 .fl-variable-choices details button { padding-inline-start: 20px; }

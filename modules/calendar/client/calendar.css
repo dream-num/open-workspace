@@ -116,8 +116,8 @@
   padding-block: 0; padding-inline: 16px 8px; translate: -50% 0; border-radius: var(--ow-radius-4); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); box-shadow: var(--ow-elevation-menu); }
 .cal-snackbar .cal-round { color: var(--ow-color-on-inverse-surface); }
 
-/* The event dialog: 480px wide, radius 28px, the title in 22px, compact inline GM3 rows, sticky footer. */
-.app-dialog.cal-event-dialog { width: min(480px, calc(100vw - 32px)); padding: 12px 24px 20px; }
+/* The event dialog: 448px wide, radius 28px, the title in 22px, compact inline GM3 rows, sticky footer. */
+.app-dialog.cal-event-dialog { width: min(448px, calc(100vw - 32px)); padding: 12px 24px 20px; }
 .cal-dialog-head { display: flex; justify-content: flex-end; height: var(--ow-control-height-36); }
 .cal-dialog-head .cal-round { width: 28px; height: var(--ow-control-height-28); }
 .cal-title-field { width: calc(100% - 44px); height: auto; margin-block: 0 10px; margin-inline: 44px 0; padding: 4px 0; border: 0; border-bottom: 1px solid var(--ow-color-outline); border-radius: 0; background: transparent; color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); }

@@ -170,10 +170,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return { refused: Boolean(result.isError), body: (result.structuredContent ?? parsed) as T };
     };
 
-    // Connect Stalwart test stand-in for Org A.
+    // Connect Stalwart test stand-in for Org A and claim acme.example for Org A.
     await setSetting("mail.stalwart.mode", "test");
     await setSetting("mail.stalwart.url", jmapUrl);
     await setSetting("mail.stalwart.secret", SECRET);
+    await ok("organization.domain.add", { domain: "acme.example" }, ada);
 
     // 1. Authorization: 401 unauthenticated and 403 non-admin member over HTTP & MCP.
     for (const [id, payload] of [
@@ -191,10 +192,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(memberMcp.refused, true, `expected MCP refusal for non-admin on ${id}`);
     }
 
-    // 2. Domain validation rejects DNS injection and malformed hostnames (400).
+    // 2. Domain validation rejects DNS injection and malformed hostnames (400), and unclaimed/internal domains are refused (403).
     for (const bad of ["not-a-domain", "evil.com;cat /etc/passwd", "192.168.1.5", "*.acme.example"]) {
       const res = await capability("mail.deliverability.check", { domain: bad }, ada);
       assert.equal(res.status, 400, `expected 400 for invalid domain "${bad}", got ${res.status}`);
+    }
+    for (const unowned of ["internal.corp", "unowned.example"]) {
+      assert.equal((await capability("mail.deliverability.records", { domain: unowned }, ada)).status, 403, `expected 403 for unowned domain "${unowned}" on records`);
+      assert.equal((await capability("mail.deliverability.check", { domain: unowned }, ada)).status, 403, `expected 403 for unowned domain "${unowned}" on check`);
+      assert.equal((await capability("mail.deliverability.test", { to: "check@partner.example", domain: unowned }, ada)).status, 403, `expected 403 for unowned domain "${unowned}" on test`);
     }
 
     // 3. Copy-paste DNS records over HTTP and MCP (including Stalwart's active DKIM key on openworkspace.test).

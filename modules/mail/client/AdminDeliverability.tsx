@@ -81,10 +81,13 @@ export function DeliverabilityAdmin({ overview }: { overview: MailOverview }) {
   }, []);
 
   useEffect(() => {
-    if (domain.trim()) {
-      void loadRecords(domain, mailHost, outboundIp);
-    }
-  }, [domain]); // eslint-disable-line react-hooks/exhaustive-deps
+    const clean = domain.trim().toLowerCase();
+    if (!clean || !domainOptions.includes(clean)) return;
+    const timer = setTimeout(() => {
+      void loadRecords(clean, mailHost, outboundIp);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [domain, domainOptions.join(","), loadRecords]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function runCheck() {
     const clean = domain.trim();
@@ -107,12 +110,13 @@ export function DeliverabilityAdmin({ overview }: { overview: MailOverview }) {
   }
 
   async function copyRecord(key: string, value: string) {
+    if (!navigator.clipboard?.writeText) return;
     try {
-      await navigator.clipboard?.writeText(value);
+      await navigator.clipboard.writeText(value);
       setCopiedKey(key);
       setTimeout(() => setCopiedKey((prev) => (prev === key ? "" : prev)), 2500);
     } catch {
-      setCopiedKey(key);
+      // Do not mark as copied when clipboard write fails.
     }
   }
 

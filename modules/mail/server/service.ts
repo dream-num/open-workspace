@@ -21,7 +21,7 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { parseCalendarInvite } from "./calendar-invite.ts";
 import {
-  buildExpectedDnsRecords, getTestDeliverabilityResolver, nodeDnsResolver, normalizeDomain, normalizeHostname,
+  buildExpectedDnsRecords, getTestDeliverabilityResolver, isInternalHostname, nodeDnsResolver, normalizeDomain, normalizeHostname,
   normalizeIp, normalizeSelector, verifyDeliverability, type DnsResolver, type ExpectedDkimKey,
 } from "./deliverability.ts";
 import { cleanHtml, fillPictures } from "./html.ts";
@@ -2357,36 +2357,31 @@ export function createMail(deps: {
     }): Promise<DeliverabilityTestSendOutcome> {
       administrator(context, "send a diagnostic deliverability test email");
       const to = input.to.trim().toLowerCase();
-      if (!ADDRESS.test(to) || /[\r\n]/.test(to)) {
+      if (!ADDRESS.test(to) || /[\x00-\x1f\x7f]/.test(to)) {
         throw new WorkspaceError("invalid_input", "Enter a valid recipient email address for the test send.");
       }
 
       let from: string;
-      let domain: string;
+      let targetDomain: string | undefined;
       if (input.from?.trim()) {
         from = input.from.trim().toLowerCase();
-        if (!ADDRESS.test(from) || /[\r\n]/.test(from)) {
+        if (!ADDRESS.test(from) || /[\x00-\x1f\x7f]/.test(from)) {
           throw new WorkspaceError("invalid_input", "Enter a valid sender email address.");
         }
-        domain = normalizeDomain(from.slice(from.lastIndexOf("@") + 1));
+        targetDomain = normalizeDomain(from.slice(from.lastIndexOf("@") + 1));
       } else {
-        const info = await resolveDeliverabilityContext(context, { domain: input.domain });
-        domain = info.domain;
-        from = `no-reply@${domain}`;
+        targetDomain = input.domain;
       }
 
-      if (deps.memberships?.domainOwner) {
-        const owner = await deps.memberships.domainOwner(domain).catch(() => undefined);
-        if (owner && owner.workspace !== context.workspace) {
-          throw new WorkspaceError("forbidden", "This domain belongs to another organization.");
-        }
-      }
+      // Enforces positive organization/Stalwart domain ownership and fails closed on ownership lookup errors.
+      const info = await resolveDeliverabilityContext(context, { domain: targetDomain });
+      const domain = info.domain;
+      from ??= `no-reply@${domain}`;
 
       // Run a non-blocking deliverability preflight so the diagnostic outcome carries current DNS risk warnings.
       let preflightStatus: DeliverabilityTestSendOutcome["preflightStatus"];
       let preflightWarnings: string[] = [];
       try {
-        const info = await resolveDeliverabilityContext(context, { domain });
         const resolver = deps.dnsResolver ?? getTestDeliverabilityResolver() ?? nodeDnsResolver();
         const preflight = await verifyDeliverability({
           domain: info.domain,
@@ -2404,7 +2399,7 @@ export function createMail(deps: {
       }
 
       const messageId = `<deliverability-${randomUUID()}@${domain}>`;
-      const subject = (input.subject?.trim() || `Open Workspace mail deliverability test (${domain})`).replace(/[\r\n]+/g, " ").slice(0, 200);
+      const subject = (input.subject?.trim() || `Open Workspace mail deliverability test (${domain})`).replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 200);
       const text = [
         `Open Workspace mail deliverability diagnostic test for ${domain}.`,
         `From: ${from}`,
@@ -2422,14 +2417,22 @@ export function createMail(deps: {
         const pinned = await resolveGatewayHost(gw.host, { allowLoopback });
         const creds = gw.user && gw.secret ? { user: gw.user, secret: gw.secret } : undefined;
         const mime = writeMessage({ messageId, from, to: [to], subject, text }, []);
-        const outcomes = await smtpGatewaySend({ host: pinned.host, port: gw.port, security: gw.security, lookup: pinned.lookup }, creds, from, [to], mime);
-        const first = outcomes[0];
-        const ok = first?.state === "accepted";
-        const detail = ok
-          ? `Accepted by outgoing SMTP gateway ${gw.host}:${gw.port}${first?.reply ? ` (${first.reply})` : ""}.`
-          : `Refused by outgoing SMTP gateway ${gw.host}:${gw.port}: ${first?.reply ?? "recipient refused"}.`;
-        await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: "gateway", ok });
-        return { ok, from, to, domain, route: "gateway", messageId, detail, ...(preflightStatus ? { preflightStatus } : {}), preflightWarnings };
+        try {
+          const outcomes = await smtpGatewaySend({ host: pinned.host, port: gw.port, security: gw.security, lookup: pinned.lookup }, creds, from, [to], mime);
+          const first = outcomes[0];
+          const ok = first?.state === "accepted";
+          const detail = ok
+            ? `Accepted by outgoing SMTP gateway ${gw.host}:${gw.port}${first?.reply ? ` (${first.reply})` : ""}.`
+            : `Refused by outgoing SMTP gateway ${gw.host}:${gw.port}: ${first?.reply ?? "recipient refused"}.`;
+          await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: "gateway", ok });
+          return { ok, from, to, domain, route: "gateway", messageId, detail, ...(preflightStatus ? { preflightStatus } : {}), preflightWarnings };
+        } catch (error) {
+          const detail = error instanceof SignInRefused
+            ? `Outgoing SMTP gateway ${gw.host}:${gw.port} refused the configured credentials.`
+            : `Outgoing SMTP gateway ${gw.host}:${gw.port} could not complete the diagnostic test send.`;
+          await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: "gateway", ok: false });
+          return { ok: false, from, to, domain, route: "gateway", messageId, detail, ...(preflightStatus ? { preflightStatus } : {}), preflightWarnings };
+        }
       }
 
       const mode = await settings.mode(context.workspace);
@@ -2509,16 +2512,24 @@ export function createMail(deps: {
       throw new WorkspaceError("invalid_input", "Specify a domain name to check mail deliverability.");
     }
     const domain = normalizeDomain(rawDomain);
+    const onMailServer = stalwartDomains.includes(domain);
 
+    // Fail closed on domain ownership lookups and require positive organization or mail-server ownership.
     let domainVerified = false;
+    let ownedByOrg = false;
     if (deps.memberships?.domainOwner) {
-      const owner = await deps.memberships.domainOwner(domain).catch(() => undefined);
+      const owner = await deps.memberships.domainOwner(domain);
       if (owner && owner.workspace !== context.workspace) {
         throw new WorkspaceError("forbidden", "This domain belongs to another organization.");
       }
-      domainVerified = Boolean(owner?.verified && owner.workspace === context.workspace);
+      ownedByOrg = owner?.workspace === context.workspace;
+      domainVerified = Boolean(ownedByOrg && owner?.verified);
+    }
+    if (!ownedByOrg && !onMailServer) {
+      throw new WorkspaceError("forbidden", "Add this domain to your organization or mail server before checking deliverability or sending diagnostic mail.");
     }
 
+    const allowPrivateIps = mode === "test";
     let configuredHost: string | undefined;
     const rawUrl = mode !== "off" ? await settings.address(context.workspace) : undefined;
     if (rawUrl) {
@@ -2539,9 +2550,16 @@ export function createMail(deps: {
     }
 
     const mailHost = normalizeHostname(input.mailHost) ?? configuredHost;
+    if (!allowPrivateIps) {
+      if (isInternalHostname(domain)) {
+        throw new WorkspaceError("invalid_input", `Domain "${domain}" uses a reserved or internal suffix and cannot be checked.`);
+      }
+      if (mailHost && isInternalHostname(mailHost)) {
+        throw new WorkspaceError("invalid_input", `Mail host "${mailHost}" uses a reserved or internal suffix and cannot be checked.`);
+      }
+    }
     const outboundIp = normalizeIp(input.outboundIp);
     const dkimSelector = normalizeSelector(input.dkimSelector);
-    const onMailServer = stalwartDomains.includes(domain);
 
     const dkimKeys: ExpectedDkimKey[] = [];
     if (client && onMailServer) {
@@ -2568,7 +2586,7 @@ export function createMail(deps: {
       dkimKeys,
       domainVerified,
       onMailServer,
-      allowPrivateIps: mode === "test",
+      allowPrivateIps,
     };
   }
 }

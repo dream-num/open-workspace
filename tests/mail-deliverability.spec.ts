@@ -56,6 +56,7 @@ test("DLV-AT-02: Admin runs live DNS deliverability checks, reviews copy-paste D
     const domain = "acme.example";
     const mailHost = "mail.acme.example";
     const ip = "198.51.101.25";
+    await call(admin, "organization.domain.add", { domain });
 
     // Inject failing/warning fake DNS fixture first.
     await call(admin, "mailfixture.provider.point", {
@@ -154,6 +155,7 @@ test("DLV-AT-02: Admin runs live DNS deliverability checks, reviews copy-paste D
       await call(admin, "localization.preferences.reset", { expectedVersions: { uiLocale: prefView.preferences.uiLocale.version } }).catch(() => undefined);
     }
     await call(admin, "mailfixture.provider.point", { endpoints: {}, dns: { reset: true } }).catch(() => undefined);
+    await call(admin, "organization.domain.remove", { domain: "acme.example" }).catch(() => undefined);
     for (const key of ["mail.stalwart.mode", "mail.stalwart.url", "mail.stalwart.secret"]) {
       await setSetting(admin, key, undefined).catch(() => undefined);
     }

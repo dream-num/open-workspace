@@ -60,8 +60,9 @@ export interface DeliverabilityInput {
 
 const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const SELECTOR_LABEL = /^[a-z0-9](?:[a-z0-9._-]{0,61}[a-z0-9])?$/i;
+const INTERNAL_SUFFIXES = [".local", ".internal", ".localhost", ".arpa", ".home.arpa"] as const;
 const DNS_TIMEOUT_MS = 5000;
-const SPF_MAX_LOOKUPS = 10;
+export const SPF_MAX_LOOKUPS = 10;
 
 let testResolver: DnsResolver | undefined;
 
@@ -73,6 +74,13 @@ export function getTestDeliverabilityResolver(): DnsResolver | undefined {
 /** Sets or clears the test DNS resolver override (used exclusively by tests and `mailFixture`). */
 export function setTestDeliverabilityResolver(resolver: DnsResolver | undefined): void {
   testResolver = resolver;
+}
+
+/** Returns true when a normalized hostname uses a reserved/internal TLD or suffix. */
+export function isInternalHostname(hostname: string): boolean {
+  const norm = hostname.trim().toLowerCase().replace(/\.$/, "");
+  if (norm === "localhost") return true;
+  return INTERNAL_SUFFIXES.some((suffix) => norm.endsWith(suffix));
 }
 
 /** Strict RFC 1035 / 1123 domain validation that rejects malformed labels, IP literals, and injection characters. */
@@ -129,39 +137,157 @@ export function normalizeIp(raw: string | undefined): string | undefined {
   return cleaned;
 }
 
-/** Returns true for loopback, RFC 1918 private, CGNAT, link-local, documentation, multicast, or ULA addresses. */
+function parseIpv4Int(ip: string): number | undefined {
+  if (!isIPv4(ip)) return undefined;
+  const parts = ip.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return undefined;
+  return (((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3]) >>> 0;
+}
+
+/** Parses any valid IPv6 literal (with `::` compression and optional embedded IPv4 tail) into 8 × 16-bit groups. */
+function parseIpv6Groups(raw: string): number[] | undefined {
+  const cleaned = raw.trim().toLowerCase();
+  if (!isIPv6(cleaned)) return undefined;
+  const zoneIdx = cleaned.indexOf("%");
+  const addr = zoneIdx >= 0 ? cleaned.slice(0, zoneIdx) : cleaned;
+  const halves = addr.split("::");
+  if (halves.length > 2) return undefined;
+
+  const parseSide = (side: string): number[] | undefined => {
+    if (!side) return [];
+    const parts = side.split(":");
+    const groups: number[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (part.includes(".")) {
+        if (i !== parts.length - 1) return undefined;
+        const v4 = parseIpv4Int(part);
+        if (v4 === undefined) return undefined;
+        groups.push((v4 >>> 16) & 0xffff, v4 & 0xffff);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(part)) return undefined;
+        groups.push(Number.parseInt(part, 16));
+      }
+    }
+    return groups;
+  };
+
+  const left = parseSide(halves[0]);
+  const right = halves.length === 2 ? parseSide(halves[1]) : [];
+  if (!left || !right) return undefined;
+
+  if (halves.length === 1) {
+    return left.length === 8 ? left : undefined;
+  }
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return undefined;
+  return [...left, ...Array.from({ length: missing }, () => 0), ...right];
+}
+
+function ipv6ToBigInt(groups: number[]): bigint {
+  let value = 0n;
+  for (const g of groups) value = (value << 16n) | BigInt(g);
+  return value;
+}
+
+/** Canonical representation of an IPv4 or IPv6 address for reliable equality comparison. */
+export function canonicalizeIp(ip: string): string {
+  const cleaned = ip.trim().toLowerCase();
+  const v4 = parseIpv4Int(cleaned);
+  if (v4 !== undefined) {
+    return `${(v4 >>> 24) & 0xff}.${(v4 >>> 16) & 0xff}.${(v4 >>> 8) & 0xff}.${v4 & 0xff}`;
+  }
+  const v6 = parseIpv6Groups(cleaned);
+  if (v6) {
+    return v6.map((g) => g.toString(16).padStart(4, "0")).join(":");
+  }
+  return cleaned;
+}
+
+/** Checks whether `ip` falls inside `network/prefix` for IPv4 or IPv6. */
+function ipMatchesCidr(ip: string, network: string, prefix: number): boolean {
+  const ipV4 = parseIpv4Int(ip);
+  const netV4 = parseIpv4Int(network);
+  if (ipV4 !== undefined && netV4 !== undefined) {
+    if (prefix < 0 || prefix > 32) return false;
+    if (prefix === 0) return true;
+    const mask = (0xffffffff << (32 - prefix)) >>> 0;
+    return ((ipV4 & mask) >>> 0) === ((netV4 & mask) >>> 0);
+  }
+  const ipV6 = parseIpv6Groups(ip);
+  const netV6 = parseIpv6Groups(network);
+  if (ipV6 && netV6) {
+    if (prefix < 0 || prefix > 128) return false;
+    if (prefix === 0) return true;
+    const shift = BigInt(128 - prefix);
+    return (ipv6ToBigInt(ipV6) >> shift) === (ipv6ToBigInt(netV6) >> shift);
+  }
+  return false;
+}
+
+function isPrivateOrReservedIpv4Int(v4: number): boolean {
+  const a = (v4 >>> 24) & 0xff;
+  const b = (v4 >>> 16) & 0xff;
+  const c = (v4 >>> 8) & 0xff;
+  if (a === 0 || a === 10 || a === 127) return true; // 0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10 (includes 100.100.100.200)
+  if (a === 169 && b === 254) return true; // link-local 169.254.0.0/16
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC 1918 172.16.0.0/12
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // IETF / TEST-NET-1
+  if (a === 192 && b === 168) return true; // RFC 1918 192.168.0.0/16
+  if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking 198.18.0.0/15
+  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
+  if (a >= 224) return true; // multicast + reserved
+  return false;
+}
+
+/** Returns true for loopback, RFC 1918 private, CGNAT, link-local, documentation, multicast, ULA, NAT64, Teredo, 6to4, or mapped private IPv4/IPv6 addresses. */
 export function isPrivateOrReservedIp(ip: string): boolean {
   const cleaned = ip.trim().toLowerCase();
-  if (isIPv4(cleaned)) {
-    const parts = cleaned.split(".").map(Number);
-    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-    const [a, b, c] = parts;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
-    if (a === 169 && b === 254) return true; // link-local
-    if (a === 172 && b >= 16 && b <= 31) return true; // RFC 1918
-    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // IETF / TEST-NET-1
-    if (a === 192 && b === 168) return true; // RFC 1918
-    if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking
-    if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
-    if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
-    if (a >= 224) return true; // multicast + reserved
-    return false;
+  const v4 = parseIpv4Int(cleaned);
+  if (v4 !== undefined) return isPrivateOrReservedIpv4Int(v4);
+
+  const g = parseIpv6Groups(cleaned);
+  if (!g) return true;
+
+  const allZero0to5 = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0;
+  // ::/128 (unspecified) and ::1/128 (loopback)
+  if (allZero0to5 && g[6] === 0 && (g[7] === 0 || g[7] === 1)) return true;
+  // IPv4-compatible ::/96 (deprecated) -> delegate embedded IPv4
+  if (allZero0to5) return isPrivateOrReservedIpv4Int(((g[6] << 16) | g[7]) >>> 0);
+  // IPv4-mapped ::ffff:0:0/96 -> delegate embedded IPv4
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff) {
+    return isPrivateOrReservedIpv4Int(((g[6] << 16) | g[7]) >>> 0);
   }
-  if (isIPv6(cleaned)) {
-    if (cleaned === "::" || cleaned === "::1") return true;
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(cleaned);
-    if (mapped) return isPrivateOrReservedIp(mapped[1]);
-    const firstHex = cleaned.split(":")[0] || "0";
-    const first = Number.parseInt(firstHex, 16);
-    if (Number.isNaN(first)) return true;
-    if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
-    if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
-    if ((first & 0xff00) === 0xff00) return true; // ff00::/8 multicast
-    if (cleaned.startsWith("2001:db8:") || cleaned.startsWith("2001:0db8:")) return true; // documentation
-    return false;
+  // IPv4-translated ::ffff:0:0:0/96 -> delegate embedded IPv4
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) {
+    return isPrivateOrReservedIpv4Int(((g[6] << 16) | g[7]) >>> 0);
   }
-  return true;
+  // NAT64 well-known prefix 64:ff9b::/96 -> delegate embedded IPv4
+  if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+    return isPrivateOrReservedIpv4Int(((g[6] << 16) | g[7]) >>> 0);
+  }
+  // NAT64 local-use 64:ff9b:1::/48
+  if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0x0001) return true;
+  // Discard-Only 100::/64
+  if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true;
+  // Teredo 2001::/32
+  if (g[0] === 0x2001 && g[1] === 0) return true;
+  // Documentation 2001:db8::/32
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return true;
+  // 6to4 2002::/16
+  if (g[0] === 0x2002) return true;
+  // Unique Local Addresses fc00::/7 (includes fd00:ec2::254)
+  if ((g[0] & 0xfe00) === 0xfc00) return true;
+  // Link-local fe80::/10
+  if ((g[0] & 0xffc0) === 0xfe80) return true;
+  // Deprecated site-local fec0::/10
+  if ((g[0] & 0xffc0) === 0xfec0) return true;
+  // Multicast ff00::/8
+  if ((g[0] & 0xff00) === 0xff00) return true;
+
+  return false;
 }
 
 const DNS_NOT_FOUND = new Set(["ENOTFOUND", "ENODATA", "ENOENT", "NXDOMAIN"]);
@@ -221,7 +347,7 @@ export function createFakeDnsResolver(fixture: FakeDnsFixture): DnsResolver {
     aaaaMap.set(norm(k), [...v]);
   }
   for (const [k, v] of Object.entries(fixture.ptr ?? {})) {
-    ptrMap.set(k.trim().toLowerCase(), [...v]);
+    ptrMap.set(canonicalizeIp(k), [...v]);
   }
   for (const [k, v] of Object.entries(fixture.mtaStsPolicies ?? {})) {
     policyMap.set(norm(k), v);
@@ -232,7 +358,7 @@ export function createFakeDnsResolver(fixture: FakeDnsFixture): DnsResolver {
     async resolveTxt(hostname) { return (txtMap.get(norm(hostname)) ?? []).map((chunks) => [...chunks]); },
     async resolve4(hostname) { return [...(aMap.get(norm(hostname)) ?? [])]; },
     async resolve6(hostname) { return [...(aaaaMap.get(norm(hostname)) ?? [])]; },
-    async reverse(ip) { return [...(ptrMap.get(ip.trim().toLowerCase()) ?? [])]; },
+    async reverse(ip) { return [...(ptrMap.get(canonicalizeIp(ip)) ?? [])]; },
     ...(fixture.mtaStsPolicies ? {
       async fetchMtaStsPolicy(domain: string) { return policyMap.get(norm(domain)); },
     } : {}),
@@ -352,6 +478,14 @@ function parseTagList(record: string): Map<string, string> {
 
 const stripTrailingDot = (host: string) => host.trim().toLowerCase().replace(/\.$/, "");
 
+function isSafeDnsTarget(host: string): boolean {
+  if (!host || host.length > 253 || host.includes("%")) return false;
+  if (isIP(host) !== 0) return false;
+  const labels = host.split(".");
+  if (labels.length < 2) return false;
+  return labels.every((label) => /^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/i.test(label));
+}
+
 async function checkMx(
   domain: string,
   resolver: DnsResolver,
@@ -395,7 +529,7 @@ async function checkMx(
         required: true,
         summary: "MX record has an invalid priority.",
         detail: `Priority ${badPriority.priority} for ${badPriority.exchange} is outside the valid 0–65535 range.`,
-        remediation: `Set MX priority to a valid integer such as 10.`,
+        remediation: "Set MX priority to a valid integer such as 10.",
         observed,
         expected,
       },
@@ -405,10 +539,12 @@ async function checkMx(
   const exchanges = valid.map((e) => stripTrailingDot(e.exchange));
   const resolvedIps: string[] = [];
   for (const exchange of exchanges.slice(0, 3)) {
+    if (!allowPrivateIps && isInternalHostname(exchange)) continue;
     const [v4, v6] = await Promise.all([resolver.resolve4(exchange), resolver.resolve6(exchange)]);
     resolvedIps.push(...v4, ...v6);
   }
   const uniqueIps = [...new Set(resolvedIps)];
+  const safeDisplayIps = allowPrivateIps ? uniqueIps : uniqueIps.filter((ip) => !isPrivateOrReservedIp(ip));
 
   if (mailHost && !exchanges.includes(mailHost)) {
     return {
@@ -446,8 +582,7 @@ async function checkMx(
     };
   }
 
-  const publicIps = uniqueIps.filter((ip) => !isPrivateOrReservedIp(ip));
-  if (!allowPrivateIps && !publicIps.length) {
+  if (!allowPrivateIps && !safeDisplayIps.length) {
     return {
       primaryExchanges: exchanges,
       resolvedIps: uniqueIps,
@@ -457,7 +592,7 @@ async function checkMx(
         status: "fail",
         required: true,
         summary: "MX resolves only to private or non-routable IP addresses.",
-        detail: `Resolved ${exchanges[0]} to ${uniqueIps.join(", ")}, which cannot receive internet mail.`,
+        detail: `Resolved ${exchanges[0]} exclusively to private/non-routable IP address(es), which cannot receive internet mail.`,
         remediation: `Point the A/AAAA record of ${exchanges[0]} to a public, static, routable IP address.`,
         observed,
         expected,
@@ -473,8 +608,8 @@ async function checkMx(
       label: "MX",
       status: "pass",
       required: true,
-      summary: `MX points to ${exchanges[0]} (${uniqueIps[0]}).`,
-      detail: `Observed ${observed.join(", ")} resolving to ${uniqueIps.join(", ")}.`,
+      summary: `MX points to ${exchanges[0]} (${safeDisplayIps[0]}).`,
+      detail: `Observed ${observed.join(", ")} resolving to ${safeDisplayIps.join(", ")}.`,
       observed,
       expected,
     },
@@ -491,7 +626,7 @@ interface SpfAudit {
   cycleDetected: boolean;
 }
 
-const SPF_TOKEN = /^([+\-~?])?(all|include|a|mx|ptr|ip4|ip6|exists)(?::([^/\s]+))?(?:\/(\d+)(?:\/\/(\d+))?)?$/i;
+const SPF_TOKEN = /^([+\-~?])?(all|include|a|mx|ptr|ip4|ip6|exists)(?::([^/\s]+))?(?:\/(\d{1,3})(?:\/\/(\d{1,3}))?)?$/i;
 const SPF_MODIFIER = /^([a-z][a-z0-9._-]*)=(.+)$/i;
 
 async function auditSpfRecord(
@@ -500,11 +635,12 @@ async function auditSpfRecord(
   resolver: DnsResolver,
   mailHost: string | undefined,
   outboundIps: string[],
-  visited: Set<string>,
-  depth: number,
+  ancestors: Set<string>,
+  budget: { lookups: number },
+  allowPrivateIps: boolean,
 ): Promise<SpfAudit> {
   const result: SpfAudit = {
-    lookups: 0,
+    lookups: budget.lookups,
     hasPtr: false,
     hasRedirect: false,
     authorizesMailHost: false,
@@ -512,39 +648,52 @@ async function auditSpfRecord(
     cycleDetected: false,
   };
 
-  if (depth > 10) {
-    result.cycleDetected = true;
-    return result;
-  }
-
   const tokens = record.trim().split(/\s+/).slice(1); // skip v=spf1
   const normalizedHost = mailHost ? stripTrailingDot(mailHost) : undefined;
-  const ipSet = new Set(outboundIps.map((ip) => ip.toLowerCase()));
+  const canonicalIps = outboundIps.map(canonicalizeIp);
+  const canonicalIpSet = new Set(canonicalIps);
 
   for (const token of tokens) {
     if (!token) continue;
+    if (budget.lookups > SPF_MAX_LOOKUPS) break;
+
     const mod = SPF_MODIFIER.exec(token);
     if (mod) {
       const key = mod[1].toLowerCase();
       const val = stripTrailingDot(mod[2]);
       if (key === "redirect") {
         result.hasRedirect = true;
-        result.lookups += 1;
-        if (!val || visited.has(val)) {
-          if (visited.has(val)) result.cycleDetected = true;
+        budget.lookups += 1;
+        result.lookups = budget.lookups;
+        if (budget.lookups > SPF_MAX_LOOKUPS) break;
+        if (!val) {
+          result.syntaxErrors.push(`SPF redirect modifier is missing a domain ("${token}")`);
           continue;
         }
-        visited.add(val);
-        const childTxt = (await resolver.resolveTxt(val)).map((c) => c.join(""));
-        const childSpf = childTxt.find((t) => /^v=spf1(?:\s|$)/i.test(t.trim()));
-        if (childSpf) {
-          const child = await auditSpfRecord(val, childSpf, resolver, mailHost, outboundIps, visited, depth + 1);
-          result.lookups += child.lookups;
-          result.hasPtr ||= child.hasPtr;
-          result.authorizesMailHost ||= child.authorizesMailHost;
-          result.allQualifier ??= child.allQualifier;
-          result.syntaxErrors.push(...child.syntaxErrors);
-          result.cycleDetected ||= child.cycleDetected;
+        if (val.includes("%")) continue; // SPF macro: skip live recursive lookup safely
+        if (!isSafeDnsTarget(val) || (!allowPrivateIps && isInternalHostname(val))) {
+          result.syntaxErrors.push(`Invalid SPF redirect domain "${val}"`);
+          continue;
+        }
+        if (ancestors.has(val)) {
+          result.cycleDetected = true;
+          continue;
+        }
+        ancestors.add(val);
+        try {
+          const childTxt = (await resolver.resolveTxt(val)).map((c) => c.join(""));
+          const childSpf = childTxt.find((t) => /^v=spf1(?:\s|$)/i.test(t.trim()));
+          if (childSpf) {
+            const child = await auditSpfRecord(val, childSpf, resolver, mailHost, outboundIps, ancestors, budget, allowPrivateIps);
+            result.lookups = budget.lookups;
+            result.hasPtr ||= child.hasPtr;
+            result.authorizesMailHost ||= child.authorizesMailHost;
+            result.allQualifier ??= child.allQualifier;
+            result.syntaxErrors.push(...child.syntaxErrors);
+            result.cycleDetected ||= child.cycleDetected;
+          }
+        } finally {
+          ancestors.delete(val);
         }
       }
       continue;
@@ -558,57 +707,119 @@ async function auditSpfRecord(
     const qualifier = (match[1] as "+" | "-" | "~" | "?" | undefined) ?? "+";
     const mechanism = match[2].toLowerCase();
     const target = match[3] ? stripTrailingDot(match[3]) : undefined;
+    const prefix1 = match[4] !== undefined ? Number(match[4]) : undefined;
+    const prefix2 = match[5] !== undefined ? Number(match[5]) : undefined;
+
+    // Validate CIDR prefix bounds strictly per RFC 7208 §5.
+    if (prefix1 !== undefined) {
+      if (mechanism === "all" || mechanism === "include" || mechanism === "ptr" || mechanism === "exists") {
+        result.syntaxErrors.push(`CIDR prefix is not valid on "${mechanism}" ("${token}")`);
+        continue;
+      }
+      if ((mechanism === "ip4" || mechanism === "a" || mechanism === "mx") && prefix1 > 32) {
+        result.syntaxErrors.push(`Invalid IPv4 CIDR prefix /${prefix1} in "${token}"`);
+        continue;
+      }
+      if (mechanism === "ip6" && (prefix1 > 128 || prefix2 !== undefined)) {
+        result.syntaxErrors.push(`Invalid IPv6 CIDR prefix in "${token}"`);
+        continue;
+      }
+      if (mechanism === "ip4" && prefix2 !== undefined) {
+        result.syntaxErrors.push(`Dual CIDR prefix is not valid on ip4 ("${token}")`);
+        continue;
+      }
+    }
+    if (prefix2 !== undefined && prefix2 > 128) {
+      result.syntaxErrors.push(`Invalid IPv6 dual-CIDR prefix //${prefix2} in "${token}"`);
+      continue;
+    }
 
     if (mechanism === "all") {
+      if (target) {
+        result.syntaxErrors.push(`SPF all mechanism takes no target ("${token}")`);
+        continue;
+      }
       result.allQualifier = qualifier;
     } else if (mechanism === "include") {
-      result.lookups += 1;
+      budget.lookups += 1;
+      result.lookups = budget.lookups;
+      if (budget.lookups > SPF_MAX_LOOKUPS) break;
       if (!target) {
         result.syntaxErrors.push(`SPF include mechanism is missing a target domain ("${token}")`);
         continue;
       }
-      if (qualifier === "+") result.authorizesMailHost = true; // external include may authorize mail relay
-      if (visited.has(target)) {
+      if (qualifier === "+") result.authorizesMailHost = true;
+      if (target.includes("%")) continue; // SPF macro: cannot resolve statically
+      if (!isSafeDnsTarget(target) || (!allowPrivateIps && isInternalHostname(target))) {
+        result.syntaxErrors.push(`Invalid SPF include target "${target}"`);
+        continue;
+      }
+      if (ancestors.has(target)) {
         result.cycleDetected = true;
         continue;
       }
-      visited.add(target);
-      const childTxt = (await resolver.resolveTxt(target)).map((c) => c.join(""));
-      const childSpf = childTxt.find((t) => /^v=spf1(?:\s|$)/i.test(t.trim()));
-      if (childSpf) {
-        const child = await auditSpfRecord(target, childSpf, resolver, mailHost, outboundIps, visited, depth + 1);
-        result.lookups += child.lookups;
-        result.hasPtr ||= child.hasPtr;
-        result.syntaxErrors.push(...child.syntaxErrors);
-        result.cycleDetected ||= child.cycleDetected;
+      ancestors.add(target);
+      try {
+        const childTxt = (await resolver.resolveTxt(target)).map((c) => c.join(""));
+        const childSpf = childTxt.find((t) => /^v=spf1(?:\s|$)/i.test(t.trim()));
+        if (childSpf) {
+          const child = await auditSpfRecord(target, childSpf, resolver, mailHost, outboundIps, ancestors, budget, allowPrivateIps);
+          result.lookups = budget.lookups;
+          result.hasPtr ||= child.hasPtr;
+          result.syntaxErrors.push(...child.syntaxErrors);
+          result.cycleDetected ||= child.cycleDetected;
+        }
+      } finally {
+        ancestors.delete(target);
       }
     } else if (mechanism === "a") {
-      result.lookups += 1;
+      budget.lookups += 1;
+      result.lookups = budget.lookups;
+      if (budget.lookups > SPF_MAX_LOOKUPS) break;
       if (qualifier === "+") {
-        if (!normalizedHost || (target ?? domain) === normalizedHost) result.authorizesMailHost = true;
-        else {
-          const aHost = target ?? domain;
+        const aHost = target ?? domain;
+        if (!normalizedHost || aHost === normalizedHost) {
+          result.authorizesMailHost = true;
+        } else if (!aHost.includes("%") && isSafeDnsTarget(aHost) && (allowPrivateIps || !isInternalHostname(aHost))) {
           const [v4, v6] = await Promise.all([resolver.resolve4(aHost), resolver.resolve6(aHost)]);
-          if ([...v4, ...v6].some((ip) => ipSet.has(ip.toLowerCase()))) result.authorizesMailHost = true;
+          const resolved = [...v4, ...v6];
+          if (resolved.some((ip) => {
+            if (canonicalIpSet.has(canonicalizeIp(ip))) return true;
+            if (prefix1 !== undefined && isIPv4(ip)) return outboundIps.some((o) => ipMatchesCidr(o, ip, prefix1));
+            if (prefix2 !== undefined && isIPv6(ip)) return outboundIps.some((o) => ipMatchesCidr(o, ip, prefix2));
+            return false;
+          })) {
+            result.authorizesMailHost = true;
+          }
         }
       }
     } else if (mechanism === "mx") {
-      result.lookups += 1;
+      budget.lookups += 1;
+      result.lookups = budget.lookups;
+      if (budget.lookups > SPF_MAX_LOOKUPS) break;
       if (qualifier === "+") result.authorizesMailHost = true;
     } else if (mechanism === "ptr") {
-      result.lookups += 1;
+      budget.lookups += 1;
+      result.lookups = budget.lookups;
       result.hasPtr = true;
+      if (budget.lookups > SPF_MAX_LOOKUPS) break;
     } else if (mechanism === "exists") {
-      result.lookups += 1;
+      budget.lookups += 1;
+      result.lookups = budget.lookups;
+      if (budget.lookups > SPF_MAX_LOOKUPS) break;
     } else if (mechanism === "ip4" || mechanism === "ip6") {
       if (!target || (mechanism === "ip4" && !isIPv4(target)) || (mechanism === "ip6" && !isIPv6(target))) {
         result.syntaxErrors.push(`Invalid ${mechanism} mechanism "${token}"`);
-      } else if (qualifier === "+" && (ipSet.has(target.toLowerCase()) || !normalizedHost)) {
-        result.authorizesMailHost = true;
+      } else if (qualifier === "+") {
+        const effectivePrefix = prefix1 ?? (mechanism === "ip4" ? 32 : 128);
+        if (!normalizedHost || outboundIps.some((o) => ipMatchesCidr(o, target, effectivePrefix))) {
+          result.authorizesMailHost = true;
+        }
       }
     }
   }
 
+  result.lookups = budget.lookups;
   return result;
 }
 
@@ -618,6 +829,7 @@ async function checkSpf(
   expected: DeliverabilityDnsRecord,
   mailHost: string | undefined,
   outboundIps: string[],
+  allowPrivateIps: boolean,
 ): Promise<DeliverabilityCheck> {
   const txtRecords = (await resolver.resolveTxt(domain)).map((chunks) => chunks.join(""));
   const spfRecords = txtRecords.filter((entry) => /^v=spf1(?:\s|$)/i.test(entry.trim()));
@@ -643,7 +855,7 @@ async function checkSpf(
       status: "fail",
       required: true,
       summary: `Multiple SPF records found (${spfRecords.length}).`,
-      detail: `RFC 7208 section 3.2 forbids multiple v=spf1 TXT records on one domain; receivers return PermError and reject or spam-folder mail.`,
+      detail: "RFC 7208 section 3.2 forbids multiple v=spf1 TXT records on one domain; receivers return PermError and reject or spam-folder mail.",
       remediation: `Merge all sending mechanisms into a single v=spf1 TXT record at ${domain} and delete the duplicates.`,
       observed: spfRecords,
       expected,
@@ -651,7 +863,8 @@ async function checkSpf(
   }
 
   const spf = spfRecords[0].trim();
-  const audit = await auditSpfRecord(domain, spf, resolver, mailHost, outboundIps, new Set([domain]), 0);
+  const budget = { lookups: 0 };
+  const audit = await auditSpfRecord(domain, spf, resolver, mailHost, outboundIps, new Set([domain]), budget, allowPrivateIps);
 
   if (audit.syntaxErrors.length) {
     return {
@@ -675,9 +888,9 @@ async function checkSpf(
       required: true,
       summary: audit.cycleDetected
         ? "SPF record contains an include/redirect loop."
-        : `SPF exceeds RFC 7208 limit of 10 DNS lookups (${audit.lookups} lookups).`,
-      detail: `RFC 7208 section 4.6.4 limits SPF evaluation to 10 DNS-querying mechanisms; exceeding 10 produces PermError at Gmail and Microsoft 365.`,
-      remediation: `Flatten unused includes or replace redundant a/mx/include lookups with ip4:/ip6: mechanisms so total DNS lookups stay at or below 10.`,
+        : `SPF exceeds RFC 7208 limit of 10 DNS lookups (>${SPF_MAX_LOOKUPS} lookups).`,
+      detail: "RFC 7208 section 4.6.4 limits SPF evaluation to 10 DNS-querying mechanisms; exceeding 10 produces PermError at Gmail and Microsoft 365.",
+      remediation: "Flatten unused includes or replace redundant a/mx/include lookups with ip4:/ip6: mechanisms so total DNS lookups stay at or below 10.",
       observed: spfRecords,
       expected,
     };
@@ -908,7 +1121,7 @@ async function checkDmarc(
         status: "fail",
         required: true,
         summary: `Invalid or missing DMARC policy (p=${policy ?? "missing"}).`,
-        detail: `DMARC requires p=none, p=quarantine, or p=reject.`,
+        detail: "DMARC requires p=none, p=quarantine, or p=reject.",
         remediation: `Set p=quarantine or p=reject (or p=none during initial monitoring) at ${host}.`,
         observed: dmarcRecords,
         expected,
@@ -1050,10 +1263,10 @@ async function checkPtr(
       label: "Reverse DNS (PTR / FCrDNS)",
       status: "fail",
       required: true,
-      summary: `Outbound IP ${targetIp} is private/non-routable.`,
+      summary: "Outbound IP is private or non-routable.",
       detail: "Internet receivers (Gmail, Microsoft 365) require a public static IP with forward-confirmed reverse DNS.",
       remediation: `Assign a public static IP to ${mailHost ?? expected.value} and ask your hosting/ISP provider to set its PTR record to ${expected.value}.`,
-      observed: [targetIp],
+      observed: [],
       expected,
     };
   }
@@ -1088,21 +1301,37 @@ async function checkPtr(
   }
 
   const ptrHost = mailHost && ptrs.includes(mailHost) ? mailHost : ptrs[0];
+  if (!allowPrivateIps && isInternalHostname(ptrHost)) {
+    return {
+      id: "ptr",
+      label: "Reverse DNS (PTR / FCrDNS)",
+      status: "fail",
+      required: true,
+      summary: `PTR hostname (${ptrHost}) uses a reserved/internal domain.`,
+      detail: "Public internet mail servers must use a publicly routable FQDN in PTR records.",
+      remediation: `Update the PTR record for ${targetIp} to ${mailHost ?? expected.value}.`,
+      observed: ptrs,
+      expected: { ...expected, host: targetIp },
+    };
+  }
+
   const forwardIps = isIPv6(targetIp)
     ? await resolver.resolve6(ptrHost)
     : await resolver.resolve4(ptrHost);
-  const confirmed = forwardIps.some((ip) => ip.toLowerCase() === targetIp.toLowerCase());
+  const canonicalTarget = canonicalizeIp(targetIp);
+  const confirmed = forwardIps.some((ip) => canonicalizeIp(ip) === canonicalTarget);
 
   if (!confirmed) {
+    const safeForward = allowPrivateIps ? forwardIps : forwardIps.filter((ip) => !isPrivateOrReservedIp(ip));
     return {
       id: "ptr",
       label: "Reverse DNS (PTR / FCrDNS)",
       status: "fail",
       required: true,
       summary: `Forward-confirmed reverse DNS (FCrDNS) failed for ${ptrHost}.`,
-      detail: `${targetIp} reverses to ${ptrHost}, but ${ptrHost} resolves to ${forwardIps.length ? forwardIps.join(", ") : "no IP"} instead of ${targetIp}.`,
+      detail: `${targetIp} reverses to ${ptrHost}, but ${ptrHost} resolves to ${safeForward.length ? safeForward.join(", ") : "no matching public IP"} instead of ${targetIp}.`,
       remediation: `Ensure the ${isIPv6(targetIp) ? "AAAA" : "A"} record for ${ptrHost} includes ${targetIp}.`,
-      observed: [...ptrs, ...forwardIps.map((ip) => `${ptrHost} -> ${ip}`)],
+      observed: [...ptrs, ...safeForward.map((ip) => `${ptrHost} -> ${ip}`)],
       expected: { ...expected, host: targetIp },
     };
   }
@@ -1226,7 +1455,7 @@ async function checkMtaSts(
       status: "pass",
       required: false,
       summary: `MTA-STS enforced (id=${id}).`,
-      detail: `TXT record and HTTPS STSv1 policy (mode: enforce) verified.`,
+      detail: "TXT record and HTTPS STSv1 policy (mode: enforce) verified.",
       observed: stsRecords,
       expected,
     };
@@ -1238,7 +1467,9 @@ async function checkMtaSts(
     status: "pass",
     required: false,
     summary: `MTA-STS TXT record published (id=${id}).`,
-    detail: stsRecords[0],
+    detail: checkPolicy
+      ? `${stsRecords[0]} (HTTPS policy fetch at https://mta-sts.${domain}/.well-known/mta-sts.txt was not executed by this resolver.)`
+      : stsRecords[0],
     observed: stsRecords,
     expected,
   };
@@ -1263,6 +1494,20 @@ async function checkTlsRpt(
       detail: `No v=TLSRPTv1 TXT record found at ${host}.`,
       remediation: `Publish TXT record at ${host}: ${expected.value}`,
       observed: [],
+      expected,
+    };
+  }
+
+  if (rptRecords.length > 1) {
+    return {
+      id: "tls_rpt",
+      label: "TLS-RPT",
+      status: "fail",
+      required: false,
+      summary: `Multiple TLS-RPT TXT records found (${rptRecords.length}).`,
+      detail: `RFC 8460 section 3 requires a single v=TLSRPTv1 TXT record at ${host}.`,
+      remediation: `Keep only one _smtp._tls.${domain} TXT record.`,
+      observed: rptRecords,
       expected,
     };
   }
@@ -1403,6 +1648,15 @@ export async function verifyDeliverability(
   const dkimSelector = normalizeSelector(input.dkimSelector) ?? input.dkimKeys?.[0]?.selector ?? "default";
   const allowPrivateIps = Boolean(input.allowPrivateIps);
 
+  if (!allowPrivateIps) {
+    if (isInternalHostname(domain)) {
+      throw new WorkspaceError("invalid_input", `Domain "${domain}" uses a reserved or internal suffix and cannot be checked for public deliverability.`);
+    }
+    if (mailHost && isInternalHostname(mailHost)) {
+      throw new WorkspaceError("invalid_input", `Mail host "${mailHost}" uses a reserved or internal suffix and cannot be checked for public deliverability.`);
+    }
+  }
+
   const records = buildExpectedDnsRecords({
     domain,
     mailHost,
@@ -1425,7 +1679,7 @@ export async function verifyDeliverability(
   }
 
   const [spfCheck, dkimCheck, dmarcResult, ptrCheck, mtaStsCheck, tlsRptCheck] = await Promise.all([
-    checkSpf(domain, resolver, recordBy("spf"), mailHost ?? mxResult.primaryExchanges[0], outboundIps),
+    checkSpf(domain, resolver, recordBy("spf"), mailHost ?? mxResult.primaryExchanges[0], outboundIps, allowPrivateIps),
     checkDkim(domain, resolver, records, input.dkimKeys ?? [], dkimSelector),
     checkDmarc(domain, resolver, recordBy("dmarc")),
     checkPtr(resolver, recordBy("ptr"), mailHost ?? mxResult.primaryExchanges[0], outboundIps, allowPrivateIps),

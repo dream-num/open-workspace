@@ -25,8 +25,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const stand = await launch(t);
     const { capability, mcp, person, call, database } = await accountsServer(t, {
-      WORKSPACE_MODULES: "organization,admin,mail",
+      WORKSPACE_MODULES: "organization,admin,mail", WORKSPACE_TESTING: "1",
       WORKSPACE_MAIL_GOOGLE_AUTHORIZE_ENDPOINT: `${stand.http}/google/authorize`, WORKSPACE_MAIL_GOOGLE_TOKEN_ENDPOINT: `${stand.http}/google/token`,
+      WORKSPACE_MAIL_GOOGLE_REVOKE_ENDPOINT: `${stand.http}/google/revoke`,
       WORKSPACE_MAIL_GOOGLE_API_ENDPOINT: stand.http, WORKSPACE_MAIL_MICROSOFT_LOGIN_ENDPOINT: `${stand.http}/microsoft`, WORKSPACE_MAIL_MICROSOFT_GRAPH_ENDPOINT: stand.http,
       ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
     }).finally(() => { if (pg) t.after(() => pg.stop()); });
@@ -137,8 +138,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const stand = await launch(t);
     const { capability, mcp, person, call, database } = await accountsServer(t, {
-      WORKSPACE_MODULES: "organization,admin,mail",
+      WORKSPACE_MODULES: "organization,admin,mail", WORKSPACE_TESTING: "1",
       WORKSPACE_MAIL_GOOGLE_AUTHORIZE_ENDPOINT: `${stand.http}/google/authorize`, WORKSPACE_MAIL_GOOGLE_TOKEN_ENDPOINT: `${stand.http}/google/token`,
+      WORKSPACE_MAIL_GOOGLE_REVOKE_ENDPOINT: `${stand.http}/google/revoke`,
       WORKSPACE_MAIL_GOOGLE_API_ENDPOINT: stand.http, WORKSPACE_MAIL_MICROSOFT_LOGIN_ENDPOINT: `${stand.http}/microsoft`, WORKSPACE_MAIL_MICROSOFT_GRAPH_ENDPOINT: stand.http,
       ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
     }).finally(() => { if (pg) t.after(() => pg.stop()); });
@@ -222,8 +224,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const stand = await launch(t);
     const { capability, mcp, person, database } = await accountsServer(t, {
-      WORKSPACE_MODULES: "organization,admin,region,mail", WORKSPACE_REGION_ID: "eu-central",
-      WORKSPACE_MAIL_GOOGLE_AUTHORIZE_ENDPOINT: `${stand.http}/google/authorize`, WORKSPACE_MAIL_GOOGLE_TOKEN_ENDPOINT: `${stand.http}/google/token`, WORKSPACE_MAIL_GOOGLE_API_ENDPOINT: stand.http,
+      WORKSPACE_MODULES: "organization,admin,region,mail", WORKSPACE_REGION_ID: "eu-central", WORKSPACE_TESTING: "1",
+      WORKSPACE_MAIL_GOOGLE_AUTHORIZE_ENDPOINT: `${stand.http}/google/authorize`, WORKSPACE_MAIL_GOOGLE_TOKEN_ENDPOINT: `${stand.http}/google/token`, WORKSPACE_MAIL_GOOGLE_REVOKE_ENDPOINT: `${stand.http}/google/revoke`, WORKSPACE_MAIL_GOOGLE_API_ENDPOINT: stand.http,
       ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
     }).finally(() => { if (pg) t.after(() => pg.stop()); });
     const hedy = await person("hedy", "owner");

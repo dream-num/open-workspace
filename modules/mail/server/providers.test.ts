@@ -118,7 +118,7 @@ function setUp(stand: { http: string }, overrides: Record<string, ConfigValue> =
     "mail.google.authorizeEndpoint": `${stand.http}/google/authorize`, "mail.google.tokenEndpoint": `${stand.http}/google/token`, "mail.google.apiEndpoint": stand.http,
     "mail.microsoft.loginEndpoint": `${stand.http}/microsoft`, "mail.microsoft.graphEndpoint": stand.http, ...overrides,
   };
-  const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => values[key] as T | undefined, secret: async (key) => secretValues[key] ?? (key.endsWith("clientSecret") ? "org-app-secret" : undefined) });
+  const settings = mailSettingsOf({ value: async <T extends ConfigValue>(key: string) => values[key] as T | undefined, secret: async (key) => secretValues[key] ?? (key.endsWith("clientSecret") ? "org-app-secret" : undefined) }, { testing: true });
   const repository = memoryMail();
   const secrets = memorySecrets();
   const audit = memoryAudit();

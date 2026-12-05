@@ -1,7 +1,7 @@
 import type { MailRepository } from "@open-workspace/mail-server/repository";
 import {
-  aliasRow, aliasValues, bindingRow, bindingValues, blockedSenderRow, blockedSenderValues, deliveryRow, deliverySearchSql, deliveryValues, memberRow, memberValues, orgRuleRow, orgRuleValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
-  type MailAliasRow, type MailBindingRow, type MailBlockedSenderRow, type MailDeliveryRow, type MailOrgRuleRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
+  aliasRow, aliasValues, bindingRow, bindingValues, blockedSenderRow, blockedSenderValues, deliveryRow, deliverySearchSql, deliveryValues, externalSyncRow, externalSyncValues, memberRow, memberValues, orgRuleRow, orgRuleValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
+  type MailAliasRow, type MailBindingRow, type MailBlockedSenderRow, type MailDeliveryRow, type MailExternalSyncRow, type MailOrgRuleRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
 } from "../schema/mail.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -63,6 +63,14 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
   const putBlocked = sql(`INSERT INTO mail_blocked_senders (workspace_id, user_id, sender, action, created_at) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, user_id, sender) DO UPDATE SET action = excluded.action`);
   const removeBlocked = sql("DELETE FROM mail_blocked_senders WHERE workspace_id = ? AND user_id = ? AND sender = ?");
+  const allExternalSyncs = sql("SELECT * FROM mail_external_sync WHERE workspace_id = ? ORDER BY address, user_id");
+  const userExternalSyncs = sql("SELECT * FROM mail_external_sync WHERE workspace_id = ? AND user_id = ? ORDER BY address");
+  const oneExternalSync = sql("SELECT * FROM mail_external_sync WHERE workspace_id = ? AND user_id = ? AND address = ?");
+  const putExternalSync = sql(`INSERT INTO mail_external_sync (workspace_id, user_id, address, provider, status, last_synced_at, inbox_total, inbox_unread, folder_count, cursor, last_error, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, user_id, address) DO UPDATE SET provider = excluded.provider, status = excluded.status, last_synced_at = excluded.last_synced_at,
+      inbox_total = excluded.inbox_total, inbox_unread = excluded.inbox_unread, folder_count = excluded.folder_count, cursor = excluded.cursor, last_error = excluded.last_error, updated_at = excluded.updated_at`);
+  const removeExternalSync = sql("DELETE FROM mail_external_sync WHERE workspace_id = ? AND user_id = ? AND address = ?");
   return repositoryOf<MailRepository>(database, {
     starOperation(workspace, key) {
       const row = star.get(workspace, key) as { record: string } | undefined;
@@ -118,5 +126,9 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
     blockedSenders: (workspace, user) => (blockedOf.all(workspace, user) as MailBlockedSenderRow[]).map(blockedSenderRow),
     putBlockedSender: (record) => void putBlocked.run(...blockedSenderValues(record)),
     removeBlockedSender: (workspace, user, sender) => removeBlocked.run(workspace, user, sender).changes > 0,
+    externalSyncs: (workspace, user) => ((user === undefined ? allExternalSyncs.all(workspace) : userExternalSyncs.all(workspace, user)) as MailExternalSyncRow[]).map(externalSyncRow),
+    externalSync: (workspace, user, address) => { const row = oneExternalSync.get(workspace, user, address) as MailExternalSyncRow | undefined; return row && externalSyncRow(row); },
+    putExternalSync: (record) => void putExternalSync.run(...externalSyncValues(record)),
+    removeExternalSync: (workspace, user, address) => removeExternalSync.run(workspace, user, address).changes > 0,
   });
 }

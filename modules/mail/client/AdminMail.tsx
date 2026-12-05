@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import type { MailConnectionTest, MailDelivery, MailOverview, SharedMailbox } from "@open-workspace/mail-contracts";
+import type { MailConnectKind, MailConnectionTest, MailDelivery, MailOverview, SharedMailbox } from "@open-workspace/mail-contracts";
+import { mailConnectKinds } from "@open-workspace/mail-contracts";
 import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace/core/service-account";
 import { importImapProviders } from "@open-workspace/core/mail-import";
 import { mailApi } from "./api";
@@ -199,13 +200,69 @@ function SharedMailboxes({ overview, members }: { overview: MailOverview; member
  */
 function Connected({ connected, onChange }: { connected: NonNullable<MailOverview["connected"]>; onChange: () => void }) {
   const t = useT();
+  const locale = useLocale();
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [allowed, setAllowed] = useState(connected.allowed ?? true);
+  const [selectedProviders, setSelectedProviders] = useState<MailConnectKind[]>(
+    connected.providers.filter((option) => option.available || !/does not let people connect/.test(option.reason ?? "")).map((option) => option.provider),
+  );
+  useEffect(() => {
+    setAllowed(connected.allowed ?? true);
+  }, [connected.allowed]);
+  useEffect(() => {
+    void mailApi.externalPolicy().then((policy) => {
+      setAllowed(policy.allowed);
+      setSelectedProviders(policy.providers);
+    }, () => undefined);
+  }, [connected]);
   const people = [...new Map(connected.accounts.map((account) => [account.user, account.name])).entries()];
+  const when = (time: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(time));
+  const updatePolicy = async (patch: { allowed?: boolean; providers?: MailConnectKind[] }) => {
+    if (busy) return;
+    const prevAllowed = allowed;
+    const prevProviders = selectedProviders;
+    if (patch.allowed !== undefined) setAllowed(patch.allowed);
+    if (patch.providers !== undefined) setSelectedProviders(patch.providers);
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const updated = await mailApi.setExternalPolicy(patch);
+      setAllowed(updated.allowed);
+      setSelectedProviders(updated.providers);
+      setNotice(t("mail.admin.saved"));
+      onChange();
+    } catch (failure) {
+      setAllowed(prevAllowed);
+      setSelectedProviders(prevProviders);
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const toggleProvider = (provider: MailConnectKind, enabled: boolean) => {
+    const next = enabled
+      ? [...new Set([...selectedProviders, provider])]
+      : selectedProviders.filter((entry) => entry !== provider);
+    void updatePolicy({ providers: next });
+  };
   const end = async (user: string) => {
     setError("");
     try { await callCapability("mail.admin.account.end", { user }); onChange(); } catch (failure) { setError(errorText(failure)); }
   };
   return <>
+    <div className="ad-filters" role="group" aria-label={t("mail.admin.external.policy")}>
+      <label className="ad-field">
+        <input type="checkbox" checked={allowed} disabled={busy} onChange={(event) => void updatePolicy({ allowed: event.target.checked })}/>
+        {" "}{t("mail.admin.external.allow")}
+      </label>
+      {mailConnectKinds.map((provider) => <label key={provider} className="ad-field">
+        <input type="checkbox" checked={selectedProviders.includes(provider)} disabled={busy || !allowed}
+          onChange={(event) => toggleProvider(provider, event.target.checked)}/>
+        {" "}{t(`mail.provider.${provider}`)}
+      </label>)}
+    </div>
+    {notice && <p role="status">{notice}</p>}
     <div className="ad-value"><span>{t("mail.admin.redirectUri")}</span> <code className="ad-code">{connected.redirectUri}</code></div>
     <p className="ad-hint">{t("mail.admin.importScopes", { google: importImapProviders.gmail.scope, microsoft: importImapProviders.microsoft.scope })}</p>
     <ul className="ad-source" aria-label={t("mail.admin.providers")}>
@@ -216,10 +273,11 @@ function Connected({ connected, onChange }: { connected: NonNullable<MailOvervie
     </ul>
     <p className="ad-hint">{connected.imapServers.length ? t("mail.admin.imapServers", { servers: connected.imapServers.join(", ") }) : t("mail.admin.noImapServers")}</p>
     {connected.accounts.length ? <table className="ad-table" aria-label={t("mail.admin.connectedMailboxes")}>
-      <thead><tr><th>{t("mail.admin.person")}</th><th>{t("mail.admin.mailbox")}</th><th>{t("mail.admin.provider")}</th><th>{t("mail.admin.state")}</th></tr></thead>
+      <thead><tr><th>{t("mail.admin.person")}</th><th>{t("mail.admin.mailbox")}</th><th>{t("mail.admin.provider")}</th><th>{t("mail.admin.state")}</th><th>{t("mail.admin.external.lastSynced")}</th></tr></thead>
       <tbody>{connected.accounts.map((account) => <tr key={`${account.user} ${account.address}`}>
         <td>{account.name}</td><td>{account.address}</td><td>{t(`mail.provider.${account.provider}`)}</td>
         <td>{t(account.state === "active" ? "mail.admin.working" : "mail.web.reconnectNeeded")}</td>
+        <td>{account.sync?.lastSyncedAt ? when(account.sync.lastSyncedAt) : t("mail.web.notSyncedYet")}</td>
       </tr>)}</tbody>
     </table> : <div className="ad-value">{t("mail.admin.none")}</div>}
     {people.length > 0 && <div className="ad-actions">{people.map(([user, name]) => <button key={user} type="button" className="ad-button" onClick={() => void end(user)}>{t("mail.admin.endAll", { name })}</button>)}</div>}

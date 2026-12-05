@@ -1,7 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ImportSourceServer, MailImportView } from "@open-workspace/core/mail-import";
 import type {
-  DeliveryStatus, MailBlockedAction, MailOrgRuleAction, MailOrgRuleConditions, MailProviderKind, MailRuleDirection, MailServerAddress, RetainedMailAccess, SendOutcome,
+  DeliveryStatus, MailBlockedAction, MailConnectKind, MailExternalSyncStatus, MailOrgRuleAction, MailOrgRuleConditions, MailProviderKind, MailRuleDirection, MailServerAddress, RetainedMailAccess, SendOutcome,
 } from "@open-workspace/mail-contracts";
 import { token } from "@open-workspace/server-core/module";
 
@@ -186,6 +186,22 @@ export interface MailBlockedSenderRecord {
   createdAt: number;
 }
 
+/** BP40: persisted non-secret sync metadata for a connected external mailbox. */
+export interface MailExternalSyncRecord {
+  workspace: string;
+  user: string;
+  address: string;
+  provider: MailConnectKind;
+  status: MailExternalSyncStatus;
+  lastSyncedAt?: number;
+  inboxTotal: number;
+  inboxUnread: number;
+  folderCount: number;
+  cursor?: string;
+  lastError?: string;
+  updatedAt: number;
+}
+
 export interface MailRepository {
   starOperation(workspace: string, key: string): Promise<MailStarOperation | undefined>;
   /** Insert, replace or remove only the expected revision. */
@@ -249,6 +265,11 @@ export interface MailRepository {
   blockedSenders(workspace: string, user: string): Promise<MailBlockedSenderRecord[]>;
   putBlockedSender(record: MailBlockedSenderRecord): Promise<void>;
   removeBlockedSender(workspace: string, user: string, sender: string): Promise<boolean>;
+  /** BP40: persisted non-secret sync state for connected external mailboxes. */
+  externalSyncs(workspace: string, user?: string): Promise<MailExternalSyncRecord[]>;
+  externalSync(workspace: string, user: string, address: string): Promise<MailExternalSyncRecord | undefined>;
+  putExternalSync(record: MailExternalSyncRecord): Promise<void>;
+  removeExternalSync(workspace: string, user: string, address: string): Promise<boolean>;
   atomically<T>(change: (store: MailRepository) => Promise<T>): Promise<T>;
 }
 

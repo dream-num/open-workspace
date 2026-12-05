@@ -1,7 +1,7 @@
 import type { MailRepository } from "@open-workspace/mail-server/repository";
 import {
-  aliasRow, aliasValues, bindingRow, bindingValues, blockedSenderRow, blockedSenderValues, deliveryRow, deliverySearchSql, deliveryValues, memberRow, memberValues, orgRuleRow, orgRuleValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
-  type MailAliasRow, type MailBindingRow, type MailBlockedSenderRow, type MailDeliveryRow, type MailOrgRuleRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
+  aliasRow, aliasValues, bindingRow, bindingValues, blockedSenderRow, blockedSenderValues, deliveryRow, deliverySearchSql, deliveryValues, externalSyncRow, externalSyncValues, memberRow, memberValues, orgRuleRow, orgRuleValues, sendRow, sendValues, sharedRow, sharedValues, signInRow, signInValues,
+  type MailAliasRow, type MailBindingRow, type MailBlockedSenderRow, type MailDeliveryRow, type MailExternalSyncRow, type MailOrgRuleRow, type MailSendRow, type MailSignInRow, type SharedMailboxRow, type SharedMemberRow,
 } from "../schema/mail.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -128,5 +128,19 @@ export function postgresMail(database: PostgresDatabase): MailRepository {
         ON CONFLICT (workspace_id, user_id, sender) DO UPDATE SET action = excluded.action`, blockedSenderValues(record));
     },
     removeBlockedSender: async (on, workspace, user, sender) => ((await on.query("DELETE FROM mail_blocked_senders WHERE workspace_id = $1 AND user_id = $2 AND sender = $3", [workspace, user, sender])).rowCount ?? 0) > 0,
+    externalSyncs: async (on, workspace, user) => (user === undefined
+      ? await on.query<MailExternalSyncRow>("SELECT * FROM mail_external_sync WHERE workspace_id = $1 ORDER BY address, user_id", [workspace])
+      : await on.query<MailExternalSyncRow>("SELECT * FROM mail_external_sync WHERE workspace_id = $1 AND user_id = $2 ORDER BY address", [workspace, user])).rows.map(externalSyncRow),
+    async externalSync(on, workspace, user, address) {
+      const row = (await on.query<MailExternalSyncRow>("SELECT * FROM mail_external_sync WHERE workspace_id = $1 AND user_id = $2 AND address = $3", [workspace, user, address])).rows[0];
+      return row && externalSyncRow(row);
+    },
+    async putExternalSync(on, record) {
+      await on.query(`INSERT INTO mail_external_sync (workspace_id, user_id, address, provider, status, last_synced_at, inbox_total, inbox_unread, folder_count, cursor, last_error, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        ON CONFLICT (workspace_id, user_id, address) DO UPDATE SET provider = excluded.provider, status = excluded.status, last_synced_at = excluded.last_synced_at,
+          inbox_total = excluded.inbox_total, inbox_unread = excluded.inbox_unread, folder_count = excluded.folder_count, cursor = excluded.cursor, last_error = excluded.last_error, updated_at = excluded.updated_at`, externalSyncValues(record));
+    },
+    removeExternalSync: async (on, workspace, user, address) => ((await on.query("DELETE FROM mail_external_sync WHERE workspace_id = $1 AND user_id = $2 AND address = $3", [workspace, user, address])).rowCount ?? 0) > 0,
   }, { lock: "mail" });
 }

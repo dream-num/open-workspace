@@ -1,6 +1,6 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type {
-  DeliveryRecord, MailAccessPolicy, MailAccount, MailAlias, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailCorrection, MailDelivery, MailDraft, MailFolder, MailFolderList, MailGatewayConfig, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
+  DeliveryRecord, MailAccessPolicy, MailAccount, MailAlias, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailConnectKind, MailCorrection, MailDelivery, MailDraft, MailExternalPolicy, MailExternalSyncResult, MailFolder, MailFolderList, MailGatewayConfig, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
   MailStatus, MailSummary, Mailbox, SendOutcome, SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import type { SenderSignature, SignatureUpdate } from "@open-workspace/mail-contracts/signature";
@@ -115,6 +115,11 @@ export const mailApi = {
     callCapability<MailBulkSendOutcome>("mail.bulk.send", input),
   createMailbox: (input: { user: string; address: string; name?: string; requireVerifiedDomain?: boolean }) =>
     callCapability<{ user: string; address: string; domain: string; verifiedDomain: boolean; bound: boolean }>("mail.admin.mailbox.create", input),
+  // BP40: external mail accounts policy and explicit sync.
+  externalPolicy: () => callCapability<MailExternalPolicy>("mail.external.policy.get"),
+  setExternalPolicy: (input: { allowed?: boolean; providers?: MailConnectKind[] }) =>
+    callCapability<MailExternalPolicy>("mail.external.policy.set", input),
+  syncExternal: (mailbox: string) => callCapability<MailExternalSyncResult>("mail.external.sync", { mailbox }),
 };
 
 /** A file's bytes in base64, as the capabilities take them. */

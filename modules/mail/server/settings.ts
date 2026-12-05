@@ -1,4 +1,5 @@
 import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import {
   MAIL_INBOUND_ATTACHMENT_LIMIT, MAIL_OUTBOUND_ATTACHMENT_LIMIT, mailConnectKinds, mailSpamActions,
   type MailConnectKind, type MailMode, type MailSpamAction,
@@ -35,7 +36,9 @@ export const mailSettings: ConfigDefinition[] = [
   setting({ key: "mail.import.secret", type: "secret", scopes: [], label: "Mail import worker credential",
     description: "The deployment-wide shared credential of its private import worker. Kept sealed on the workspace server." }),
 
-  // E3: the mailboxes people already have, connected by themselves (MAIL-007, MAIL-010).
+  // E3 / BP40: the mailboxes people already have, connected by themselves (MAIL-007, MAIL-010, MAIL-EXT-003).
+  setting({ key: "mail.externalAccounts.allowed", type: "boolean", default: true, label: "Allow external mail accounts",
+    description: "Whether members may connect and sync personal external mailboxes (Gmail, Microsoft 365, and IMAP/SMTP). Turned off, new external connections and external mailbox reads, syncs, and sends are refused organization-wide." }),
   setting({ key: "mail.connect.providers", type: "list", default: [...mailConnectKinds], narrows: true, label: "Mailboxes people may connect",
     description: "Where people may connect a mailbox of their own: gmail, microsoft (Microsoft 365) and imap (any server by IMAP and SMTP). Gmail and Microsoft 365 also need the organization's application, set below." }),
   setting({ key: "mail.imap.servers", type: "list", default: [], label: "IMAP and SMTP servers allowed",
@@ -106,10 +109,11 @@ export const mailSettings: ConfigDefinition[] = [
     description: "Optional user name for authenticating to the outgoing SMTP gateway." }),
   setting({ key: "mail.gateway.secret", type: "secret", label: "Outgoing gateway password",
     description: "Optional password for authenticating to the outgoing SMTP gateway. Kept sealed on the server." }),
-  // Where Google's and Microsoft's services are reached: the deployment's alone, so that nobody below it can point the
-  // server elsewhere. Microsoft's national clouds are other addresses.
+  // Where Google's and Microsoft's services are reached: pinned to official Google/Microsoft hosts in production (SSRF hardening);
+  // loopback fake URLs are only permitted when WORKSPACE_TESTING=1.
   endpoint("mail.google.authorizeEndpoint", "Google sign-in address", "https://accounts.google.com/o/oauth2/v2/auth", "Google's OAuth authorization endpoint"),
   endpoint("mail.google.tokenEndpoint", "Google token address", "https://oauth2.googleapis.com/token", "Google's OAuth token endpoint"),
+  endpoint("mail.google.revokeEndpoint", "Google token revocation address", "https://oauth2.googleapis.com/revoke", "Google's OAuth token revocation endpoint"),
   endpoint("mail.google.apiEndpoint", "Gmail API address", "https://gmail.googleapis.com", "the Gmail API"),
   endpoint("mail.microsoft.loginEndpoint", "Microsoft sign-in address", "https://login.microsoftonline.com", "Microsoft Entra's sign-in, before the tenant"),
   endpoint("mail.microsoft.graphEndpoint", "Microsoft Graph address", "https://graph.microsoft.com", "Microsoft Graph"),
@@ -133,6 +137,45 @@ export interface SettingsReader {
 
 const defaults = new Map(mailSettings.map((definition) => [definition.key, definition.default]));
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+/** Pinned official Google and Microsoft endpoint host allowlists enforced outside test mode (MAIL-EXT-001 SSRF hardening). */
+export type ProviderEndpointKind = "googleAuthorize" | "googleToken" | "googleRevoke" | "gmail" | "microsoftLogin" | "graph";
+const PINNED_PROVIDER_HOSTS: Record<ProviderEndpointKind, readonly string[]> = {
+  googleAuthorize: ["accounts.google.com"],
+  googleToken: ["oauth2.googleapis.com"],
+  googleRevoke: ["oauth2.googleapis.com"],
+  gmail: ["gmail.googleapis.com"],
+  microsoftLogin: ["login.microsoftonline.com", "login.microsoftonline.us", "login.chinacloudapi.cn", "login.microsoftonline.de"],
+  graph: ["graph.microsoft.com", "graph.microsoft.us", "dod-graph.microsoft.us", "microsoftgraph.chinacloudapi.cn", "graph.microsoft.de"],
+};
+
+/**
+ * Validates an external mail provider endpoint against SSRF (MAIL-EXT-001).
+ * In production (`allowTestEndpoints: false`), only HTTPS URLs on pinned official Google/Microsoft hosts are accepted.
+ * When `allowTestEndpoints: true` (`WORKSPACE_TESTING=1`), loopback HTTP/HTTPS endpoints are also accepted for local fakes;
+ * arbitrary non-official external hosts and non-loopback private/metadata IPs are always refused.
+ */
+export function assertProviderEndpoint(kind: ProviderEndpointKind, rawUrl: string, options: { allowTestEndpoints?: boolean } = {}): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new WorkspaceError("forbidden", `Invalid external mail provider endpoint for ${kind}.`, { detail: { reason: "PROVIDER_ENDPOINT_FORBIDDEN", endpoint: kind } });
+  }
+  if (parsed.username || parsed.password) {
+    throw new WorkspaceError("forbidden", `Provider endpoint for ${kind} must not embed credentials.`, { detail: { reason: "PROVIDER_ENDPOINT_FORBIDDEN", endpoint: kind } });
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isOfficial = parsed.protocol === "https:" && PINNED_PROVIDER_HOSTS[kind].includes(host);
+  if (isOfficial) return rawUrl;
+  const isTestLoopback = Boolean(options.allowTestEndpoints) && (parsed.protocol === "http:" || parsed.protocol === "https:") && LOOPBACK.has(host);
+  if (isTestLoopback) return rawUrl;
+  throw new WorkspaceError(
+    "forbidden",
+    `External mail provider endpoint for ${kind} is not an allowed official host (${PINNED_PROVIDER_HOSTS[kind].join(", ")}).`,
+    { detail: { reason: "PROVIDER_ENDPOINT_FORBIDDEN", endpoint: kind } },
+  );
+}
 
 /** Why an address may not be used in a mode, or nothing when it may (MAIL-011, MAIL-063). */
 export function addressProblem(mode: MailMode, url: string): string | undefined {
@@ -187,7 +230,8 @@ export function namedAddress(entry: string): { address: string; name?: string } 
   return { address, ...(name ? { name } : {}) };
 }
 
-export function mailSettingsOf(reader: SettingsReader) {
+export function mailSettingsOf(reader: SettingsReader, options: { testing?: boolean } = {}) {
+  const allowTestEndpoints = Boolean(options.testing);
   const value = async <T extends ConfigValue>(workspace: string, key: string) =>
     (await reader.value<T>(key, { organization: workspace })) ?? defaults.get(key) as T;
   const selfHosted = (workspace: string) => value<boolean>(workspace, "mail.selfHosted");
@@ -195,9 +239,11 @@ export function mailSettingsOf(reader: SettingsReader) {
     if (!await selfHosted(workspace)) return "off";
     return value<MailMode>(workspace, "mail.stalwart.mode");
   }
-  const endpointOf = async (workspace: string, key: string) => testEndpoints[key] ?? (await value<string>(workspace, key));
+  const endpointOf = async (workspace: string, key: string) => (allowTestEndpoints ? testEndpoints[key] : undefined) ?? (await value<string>(workspace, key));
   return {
     selfHosted, mode,
+    /** BP40: organization-wide toggle permitting or forbidding external mail accounts. */
+    externalAccountsAllowed: async (workspace: string): Promise<boolean> => (await value<boolean>(workspace, "mail.externalAccounts.allowed")) ?? true,
     personalImports: (workspace: string) => value<boolean>(workspace, "mail.import.personal"),
     async importWorker(workspace: string) {
       const input = await value<string>(workspace, "mail.import.url");
@@ -253,11 +299,14 @@ export function mailSettingsOf(reader: SettingsReader) {
     /** The shared mailboxes of Microsoft 365 the organization's administrators named, for people to find theirs among. */
     microsoftShared: async (workspace: string) => ((await value<string[]>(workspace, "mail.microsoft.sharedMailboxes")) ?? [])
       .map(namedAddress).filter((entry): entry is { address: string; name?: string } => Boolean(entry)),
-    /** Where Google's and Microsoft's services are reached. */
+    /** Where Google's and Microsoft's services are reached, validated against SSRF (MAIL-EXT-001). */
     endpoints: async (workspace: string) => ({
-      googleAuthorize: await endpointOf(workspace, "mail.google.authorizeEndpoint"), googleToken: await endpointOf(workspace, "mail.google.tokenEndpoint"),
-      gmail: (await endpointOf(workspace, "mail.google.apiEndpoint")).replace(/\/+$/, ""),
-      microsoftLogin: (await endpointOf(workspace, "mail.microsoft.loginEndpoint")).replace(/\/+$/, ""), graph: (await endpointOf(workspace, "mail.microsoft.graphEndpoint")).replace(/\/+$/, ""),
+      googleAuthorize: assertProviderEndpoint("googleAuthorize", await endpointOf(workspace, "mail.google.authorizeEndpoint"), { allowTestEndpoints }),
+      googleToken: assertProviderEndpoint("googleToken", await endpointOf(workspace, "mail.google.tokenEndpoint"), { allowTestEndpoints }),
+      googleRevoke: assertProviderEndpoint("googleRevoke", await endpointOf(workspace, "mail.google.revokeEndpoint"), { allowTestEndpoints }),
+      gmail: assertProviderEndpoint("gmail", await endpointOf(workspace, "mail.google.apiEndpoint"), { allowTestEndpoints }).replace(/\/+$/, ""),
+      microsoftLogin: assertProviderEndpoint("microsoftLogin", await endpointOf(workspace, "mail.microsoft.loginEndpoint"), { allowTestEndpoints }).replace(/\/+$/, ""),
+      graph: assertProviderEndpoint("graph", await endpointOf(workspace, "mail.microsoft.graphEndpoint"), { allowTestEndpoints }).replace(/\/+$/, ""),
     }),
     /** How many days delivery records are kept (MAIL-031). */
     deliveryDays: async (workspace: string): Promise<number> => Math.min(730, Math.max(7, Number(await value<number>(workspace, "mail.delivery.retentionDays")) || 90)),

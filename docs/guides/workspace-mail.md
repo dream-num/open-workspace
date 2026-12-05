@@ -69,3 +69,37 @@ On the same page, send a test message to an address. It is queued like any messa
 ## Notices
 
 Admin › Directory › Notices sends a notice to everyone in the organization (its members, not its guests), a group with the groups it holds, or one person, in their notifications, on their phones and by mail, as chosen. It is written once, in one language; each person gets the organization's name, the app and the mail around it in their own language. Programs use `notifications.notice.send` and `notifications.notice.list`, on every channel; both are refused to anyone but the organization's administrators, and an app acts as one only with the `administer` scope. A notice's mail leaves as the organization's other mail does.
+
+## Connecting external Gmail and Microsoft 365 accounts
+
+Alongside self-hosted Stalwart mailboxes, organization administrators can allow members to connect personal **Gmail** (Google Workspace) and **Microsoft 365 / Outlook** mailboxes directly in Web Mail using OAuth 2.0 with PKCE (`S256`). Access and refresh tokens are sealed on the server (`SECRETS`) and are never returned to browsers, logs, events, or database rows.
+
+### Organization policy
+
+In **Admin › Apps › Mail › Mailboxes people connect** (or via `mail.external.policy.set`):
+
+- Toggle **Allow external mail accounts** (`mail.externalAccounts.allowed`, enabled by default). Turning it off immediately refuses new external mailbox connections as well as reads, syncs, and sends on already connected external mailboxes, while allowing members and administrators to inspect and disconnect existing bindings.
+- Choose which external providers are permitted (`mail.connect.providers`: `gmail`, `microsoft`, `imap`).
+- Copy the **Redirect URI** shown on the page: `<WORKSPACE_URL>/workspace-api/mail/oauth/callback`.
+
+### Google / Gmail OAuth 2.0 setup
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and select or create a project in your Google Workspace organization.
+2. Enable the **Gmail API** under **APIs & Services › Library**.
+3. Configure the **OAuth consent screen** as **Internal** (so the restricted `gmail.modify` scope requires no external Google app verification) and add scope `https://www.googleapis.com/auth/gmail.modify` (plus `https://mail.google.com/` only if you also use Gmail IMAP import).
+4. Create an **OAuth client ID** of type **Web application** and register `<WORKSPACE_URL>/workspace-api/mail/oauth/callback` under **Authorized redirect URIs**.
+5. In **Admin › Apps › Mail**, set `mail.google.clientId` and the sealed secret `mail.google.clientSecret`.
+6. Optional (delegated Gmail mailboxes): create a Google service account, grant it domain-wide delegation for `https://www.googleapis.com/auth/gmail.modify` in Google Admin Console › Security › API controls, and store its JSON key in the sealed secret `mail.google.serviceAccount`.
+
+### Microsoft 365 / Outlook OAuth 2.0 setup
+
+1. Open the [Microsoft Entra admin center](https://entra.microsoft.com/) › **App registrations** › **New registration**.
+2. Set the **Redirect URI** (Web platform) to `<WORKSPACE_URL>/workspace-api/mail/oauth/callback`.
+3. Under **API permissions**, add **Microsoft Graph** delegated permissions: `Mail.ReadWrite`, `Mail.Send`, `Mail.ReadWrite.Shared`, `Mail.Send.Shared`, `User.Read`, and `offline_access` (plus `https://outlook.office.com/IMAP.AccessAsUser.All` if using IMAP import), and grant admin consent for your tenant.
+4. Under **Certificates & secrets**, create a client secret.
+5. In **Admin › Apps › Mail**, set `mail.microsoft.clientId`, `mail.microsoft.tenant` (your tenant ID/domain, or `organizations`), and the sealed secret `mail.microsoft.clientSecret`.
+6. Optional (shared Microsoft 365 mailboxes): list shared mailbox addresses in `mail.microsoft.sharedMailboxes` so members can discover mailboxes they have permission to open.
+
+### Endpoint pinning and security
+
+In production, Open Workspace pins all Google and Microsoft OAuth and API calls strictly to official HTTPS Google (`accounts.google.com`, `oauth2.googleapis.com`, `gmail.googleapis.com`) and Microsoft (`login.microsoftonline.*`, `graph.microsoft.*`) hosts. Loopback test endpoints are accepted only when running automated test suites with `WORKSPACE_TESTING=1`. Disconnecting an account sends a best-effort revocation request to Google (`oauth2.googleapis.com/revoke`), overwrites the sealed token in `SECRETS`, removes the binding, and purges local sync metadata (`mail_external_sync`).

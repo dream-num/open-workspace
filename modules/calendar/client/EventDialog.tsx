@@ -3,6 +3,9 @@ import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booki
 import { useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
+import { searchAddressBook } from "@open-workspace/client-core/people/directory";
+import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { Modal } from "@open-workspace/client-core/shell";
@@ -111,6 +114,9 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const alone = event?.occurrences?.find((entry) => entry.recurrenceId === occurrence?.recurrenceId)?.attendees ?? [];
   const [guests, setGuests] = useState<{ id: string; name?: string }[]>([...event?.attendees ?? [], ...alone]);
   const [guest, setGuest] = useState("");
+  const [guestOpen, setGuestOpen] = useState(false);
+  const [guestActive, setGuestActive] = useState(0);
+  const [guestResults, setGuestResults] = useState<PickerEntry[]>([]);
   const [calendar, setCalendar] = useState(event?.calendar ?? writable.find((entry) => entry.primary)?.id ?? writable[0]?.id ?? "");
   const [busy, setBusy] = useState<boolean | undefined>(event?.busy);
   const [visibility, setVisibility] = useState<Visibility>(event?.visibility ?? "default");
@@ -125,6 +131,17 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [meetingCode, setMeetingCode] = useState<string | null>();
   const createdMeeting = useRef<string | undefined>(undefined);
   useEffect(() => { void members().then(setDirectory); }, []);
+  useEffect(() => {
+    if (!guestOpen || !guest.trim()) { setGuestResults([]); return; }
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void searchAddressBook({ query: guest.trim(), sources: ["directory", "contact", "other", "external", "label"], limit: 10 })
+        .then(({ results }) => {
+          if (live) { setGuestResults(results as PickerEntry[]); setGuestActive(0); }
+        }, () => { if (live) setGuestResults([]); });
+    }, 100);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [guest, guestOpen]);
   // Apply the organization's default conferencing policy once guests are added to a new event, unless the person removed it.
   useEffect(() => {
     if (defaultConferencing && guests.length > 0 && meetingState === "none" && !meetingDismissed.current) {
@@ -267,11 +284,28 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
     if (event?.recurrence && occurrence && !onlyReminder) setAsking(true);
     else void save();
   };
+  const addGuestEntry = (entry: PickerEntry) => {
+    if (entry.kind === "label" && entry.memberUserIds?.length) {
+      const additions = entry.memberUserIds
+        .filter((uid) => !guests.some((g) => g.id === uid))
+        .map((uid) => ({ id: uid, name: directory.find((m) => m.userId === uid)?.name ?? uid }));
+      if (additions.length) setGuests([...guests, ...additions]);
+    } else if (entry.source === "directory") {
+      if (!guests.some((g) => g.id === entry.id)) setGuests([...guests, { id: entry.id, name: entry.name }]);
+    } else if (entry.email) {
+      const matched = directory.find((m) => m.email?.toLowerCase() === entry.email!.toLowerCase());
+      if (matched && !guests.some((g) => g.id === matched.userId)) setGuests([...guests, { id: matched.userId, name: matched.name }]);
+    }
+    setGuest("");
+    setGuestOpen(false);
+    setGuestResults([]);
+  };
   const addGuest = () => {
     const text = guest.trim().toLowerCase();
     const found = directory.find((member) => member.userId.toLowerCase() === text || member.name.toLowerCase() === text || member.email?.toLowerCase() === text);
     if (found && !guests.some((entry) => entry.id === found.userId)) setGuests([...guests, { id: found.userId, name: found.name }]);
     setGuest("");
+    setGuestOpen(false);
   };
 
   return <Modal className="cal-event-dialog" labelledBy={heading} onClose={onClose} focus={titleField}>
@@ -324,11 +358,28 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
       {(event ? event.reminderMinutes !== undefined : calendars.some(entry => entry.remindersAvailable)) && <div className="cal-row"><Bell size={20} aria-hidden/><ReminderField value={reminder} change={setReminder}/></div>}
       <div className="cal-row"><Users size={20} aria-hidden/>
         <div className="cal-fields cal-guests">
-          <input list={`${heading}-people`} aria-label={t("calendar.addGuests")} placeholder={t("calendar.addGuests")} value={guest} onChange={(change) => setGuest(change.target.value)}
-            onKeyDown={(key) => { if (key.key === "Enter" && !composing(key)) { key.preventDefault(); addGuest(); } }} onBlur={() => guest && addGuest()}/>
-          <datalist id={`${heading}-people`}>{directory.map((member) => <option key={member.userId} value={member.name}>{member.email}</option>)}</datalist>
+          <div className="pp-field" style={{ display: "block", minWidth: 0 }}>
+            <input role="combobox" aria-autocomplete="list" aria-expanded={guestOpen && guestResults.length > 0} aria-controls={`${heading}-people-list`}
+              aria-label={t("calendar.addGuests")} placeholder={t("calendar.addGuests")} value={guest} autoComplete="off"
+              onFocus={() => setGuestOpen(true)} onChange={(change) => { setGuest(change.target.value); setGuestOpen(true); }}
+              onKeyDown={(key) => {
+                if (guestOpen && guestResults.length > 0) {
+                  if (key.key === "ArrowDown" || key.key === "ArrowUp") { key.preventDefault(); setGuestActive((guestActive + (key.key === "ArrowDown" ? 1 : guestResults.length - 1)) % guestResults.length); return; }
+                  if (key.key === "Escape") { key.preventDefault(); setGuestOpen(false); return; }
+                }
+                if (key.key === "Enter" && !composing(key)) {
+                  key.preventDefault();
+                  if (guestOpen && guestResults[guestActive]) addGuestEntry(guestResults[guestActive]);
+                  else addGuest();
+                }
+              }} onBlur={() => { setGuestOpen(false); if (guest) addGuest(); }}/>
+            {guestOpen && guestResults.length > 0 && <div className="pp-popup">
+              <PeopleList id={`${heading}-people-list`} label={t("calendar.addGuests")} results={guestResults} active={guestActive} showSourceBadge
+                onPick={addGuestEntry} onActive={setGuestActive}/>
+            </div>}
+          </div>
           {guests.length > 0 && <ul aria-label={t("calendar.guests")}>
-            {guests.map((entry) => <li key={entry.id}>{entry.name ?? entry.id}
+            {guests.map((entry) => <li key={entry.id}><PersonName id={entry.id} entry={entry.name ? { name: entry.name } : undefined}/>
               <button type="button" className="cal-round small" aria-label={t("calendar.removeGuest", { name: entry.name ?? entry.id })} onClick={() => setGuests(guests.filter((other) => other.id !== entry.id))}><X size={14}/></button>
             </li>)}
           </ul>}

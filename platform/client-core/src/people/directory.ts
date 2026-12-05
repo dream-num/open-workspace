@@ -1,13 +1,17 @@
+import {
+  addressBookCapabilityIds, fromDirectoryEntry,
+  type AddressBookCard, type AddressBookEntry, type AddressBookResolveResult, type AddressBookSearchInput, type AddressBookSearchResult,
+} from "@open-workspace/core/address-book";
 import { peopleCapabilities, type DirectoryCard, type DirectoryEntry, type PeopleSearchInput, type PeopleSearchResult } from "@open-workspace/core/people";
 import { callCapability } from "../capabilities";
 
 /*
- * The page's side of the directory (PE1): the picker searches it, the card and every mention read it, each through the
- * organization's capabilities, which decide what the reader may find. Cards are kept a minute so that a message list
- * with many names asks once per person, and are read again afterwards, so a renamed person reads right (PAT-05).
- *
- * "Recent" is what this browser remembers the reader picked, most recent first: it only orders what the server answers,
- * and the server never widens what it finds because of it.
+ * The page's side of the directory and unified address book (PE1, BP50):
+ * - searchPeople queries the organization directory.
+ * - searchAddressBook queries the unified address book across directory, visible groups,
+ *   personal contacts, Other contacts, shared external contacts and labels, falling back
+ *   cleanly to directory search when Contacts is disabled.
+ * - readCard resolves both directory ids and prefixed contact/other/external/label ids.
  */
 
 const CARD_LIFE = 60_000;
@@ -16,18 +20,54 @@ const RECENT_LIMIT = 20;
 
 export const searchPeople = (input: PeopleSearchInput) => callCapability<PeopleSearchResult>(peopleCapabilities.search.id, input);
 
-const cards = new Map<string, { at: number; card: Promise<DirectoryCard | undefined> }>();
-let batch: { ids: Set<string>; done: Promise<Map<string, DirectoryCard>> } | undefined;
+export async function searchAddressBook(input: AddressBookSearchInput): Promise<AddressBookSearchResult> {
+  try {
+    return await callCapability<AddressBookSearchResult>(addressBookCapabilityIds.search, input);
+  } catch {
+    // Graceful fallback when Contacts is disabled or not installed in the workspace.
+    const kinds = input.kinds?.filter((k): k is "person" | "group" | "agent" => k !== "label");
+    const fallback = await searchPeople({
+      query: input.query,
+      ...(kinds?.length ? { kinds } : {}),
+      ...(input.among?.length ? { among: input.among } : {}),
+      ...(input.recent?.length ? { recent: input.recent } : {}),
+      ...(input.limit ? { limit: input.limit } : {}),
+    });
+    return { results: fallback.results.map(fromDirectoryEntry), more: fallback.more };
+  }
+}
+
+export async function resolveAddressBook(ids: string[]): Promise<AddressBookCard[]> {
+  if (!ids.length) return [];
+  try {
+    const res = await callCapability<AddressBookResolveResult>(addressBookCapabilityIds.resolve, { ids });
+    return res.entries;
+  } catch {
+    const dirIds = ids.filter(id => !id.includes(":"));
+    if (!dirIds.length) return [];
+    const { people } = await callCapability<{ people: DirectoryCard[] }>(peopleCapabilities.get.id, { ids: dirIds });
+    return people.map(card => ({ ...card, source: card.kind === "group" ? "group" : card.kind === "agent" ? "agent" : "directory" }));
+  }
+}
+
+const cards = new Map<string, { at: number; card: Promise<(DirectoryCard | AddressBookCard) | undefined> }>();
+let batch: { ids: Set<string>; done: Promise<Map<string, DirectoryCard | AddressBookCard>> } | undefined;
 
 /** Reads the ids asked in the same moment together, in one call. */
-function readSoon(id: string): Promise<DirectoryCard | undefined> {
-  // One call reads at most 100 ids (GET_LIMIT); a longer list is read in several.
+function readSoon(id: string): Promise<(DirectoryCard | AddressBookCard) | undefined> {
   if (!batch || batch.ids.size >= 100) {
     const ids = new Set<string>();
-    const done = new Promise<Map<string, DirectoryCard>>((resolve) => setTimeout(() => {
+    const done = new Promise<Map<string, DirectoryCard | AddressBookCard>>((resolve) => setTimeout(() => {
       if (batch?.ids === ids) batch = undefined;
-      callCapability<{ people: DirectoryCard[] }>(peopleCapabilities.get.id, { ids: [...ids] })
-        .then(({ people }) => resolve(new Map(people.map((card) => [card.id, card]))), () => resolve(new Map()));
+      const list = [...ids];
+      const hasPrefixed = list.some(entry => entry.startsWith("contact:") || entry.startsWith("other:") || entry.startsWith("external:") || entry.startsWith("label:"));
+      if (hasPrefixed) {
+        void resolveAddressBook(list)
+          .then(entries => resolve(new Map(entries.map(card => [card.id, card]))), () => resolve(new Map()));
+      } else {
+        void callCapability<{ people: DirectoryCard[] }>(peopleCapabilities.get.id, { ids: list })
+          .then(({ people }) => resolve(new Map(people.map((card) => [card.id, card]))), () => resolve(new Map()));
+      }
     }, 0));
     batch = { ids, done };
   }
@@ -35,8 +75,8 @@ function readSoon(id: string): Promise<DirectoryCard | undefined> {
   return batch.done.then((found) => found.get(id));
 }
 
-/** A person's, group's or agent's card, or `undefined` when the reader may not find them. */
-export function readCard(id: string): Promise<DirectoryCard | undefined> {
+/** A person's, group's, agent's or contact's card, or `undefined` when the reader may not find them. */
+export function readCard(id: string): Promise<(DirectoryCard | AddressBookCard) | undefined> {
   const kept = cards.get(id);
   if (kept && Date.now() - kept.at < CARD_LIFE) return kept.card;
   const card = readSoon(id);
@@ -58,7 +98,7 @@ export function recentPeople(): string[] {
 }
 
 /** Remembers a pick, so that the person is offered sooner next time. */
-export function rememberPick(entry: Pick<DirectoryEntry, "kind" | "id">) {
+export function rememberPick(entry: Pick<DirectoryEntry | AddressBookEntry, "kind" | "id">) {
   if (entry.kind !== "person") return;
   try {
     localStorage.setItem(RECENT, JSON.stringify([entry.id, ...recentPeople().filter((id) => id !== entry.id)].slice(0, RECENT_LIMIT)));

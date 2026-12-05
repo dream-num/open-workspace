@@ -11,9 +11,10 @@ import { needsPersonalActivation } from "@open-workspace/automation-contracts/ch
 import { workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import {
-  checkFlowRun, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type AdminFlow, type FlowDocument, type FlowFinding, type FlowFunction,
-  type FlowCallFilter, type FlowRevisionEntry, type FlowRunStep, type FlowRunSummary, type FlowRunView, type FlowView,
+  checkFlowRun, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type AdminFlow, type FlowDocument, type FlowExportView, type FlowFinding, type FlowFunction,
+  type FlowCallFilter, type FlowImportResult, type FlowRevisionEntry, type FlowRunStep, type FlowRunSummary, type FlowRunView, type FlowView,
 } from "@open-workspace/automation-contracts";
 import { TABLE_RECORD_ADDED } from "@open-workspace/automation-contracts/tables";
 import { readFlow, requiresOrganizationReview, stepCount, walk } from "@open-workspace/automation-contracts/tree";
@@ -35,7 +36,8 @@ import type { startRunner } from "./runner.ts";
 import { scheduleOf, scheduleView, type startSchedules } from "./schedule.ts";
 import type { Tables } from "./tables.ts";
 import type { Judgments } from "./judgment.ts";
-import { agentStarterOf, startsOnAgent } from "@open-workspace/automation-contracts/judgment";
+import { agentStarterOf, AGENT_STEP, startsOnAgent } from "@open-workspace/automation-contracts/judgment";
+import { isAiStep } from "@open-workspace/automation-contracts/ai";
 import { verifyFlow, type Limits, type VerifyOptions } from "./verify.ts";
 
 /*
@@ -48,11 +50,50 @@ import { verifyFlow, type Limits, type VerifyOptions } from "./verify.ts";
 export const FLOW_KIND = "flow";
 
 export interface Settings {
-  limits(workspace: string): Promise<Limits & { runsPerDay: number; pauseAfterFailedRuns: number; pauseAfterFailingDays: number }>;
+  limits(workspace: string): Promise<Limits & { activeScheduledActionsPerPerson?: number; runsPerDay: number; pauseAfterFailedRuns: number; pauseAfterFailingDays: number }>;
   /** Whether the organization lets people make flows. */
   allowed(workspace: string): Promise<boolean>;
   /** Modules whose starters and steps the organization keeps from flows. */
   blocked(workspace: string): Promise<string[]>;
+}
+
+/** Whether a flow runs an AI or Workspace Agent step on a timed schedule (FLW-BP-002). */
+export function isScheduledAssistantFlow(definition: FlowDocument): boolean {
+  if (!scheduleOf(definition)) return false;
+  for (const node of walk(readFlow(definition))) {
+    if (node.kind !== "call") continue;
+    const id = node.function.split(":")[0];
+    if (id === AGENT_STEP || isAiStep(id)) return true;
+  }
+  return false;
+}
+
+/** Finding codes that refuse an Open Workflow import outright because the document uses unsupported structure, calls or limits (FLW-015, FLW-BP-001). */
+const IMPORT_BLOCKING_CODES = new Set([
+  "document_field", "document_version", "document_schema", "task_shape", "task_name", "task_name_taken", "task_kind",
+  "function_name", "function_missing", "function_version", "module_blocked", "starter_unknown", "starter_blocked",
+  "expression_invalid", "listen_unknown", "listen_blocked", "listen_calendar", "listen_private",
+  "too_many_steps", "too_many_ai_steps", "too_many_branches", "nesting_too_deep",
+]);
+
+const MAX_IMPORT_DEPTH = 32;
+const FORBIDDEN_IMPORT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function assertSafeImportedTree(value: unknown, depth = 0): void {
+  if (depth > MAX_IMPORT_DEPTH) {
+    throw new WorkspaceError("invalid_input", `The imported Open Workflow document exceeds the maximum nesting depth of ${MAX_IMPORT_DEPTH}.`);
+  }
+  if (!value || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    for (const item of value) assertSafeImportedTree(item, depth + 1);
+    return;
+  }
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (FORBIDDEN_IMPORT_KEYS.has(key)) {
+      throw new WorkspaceError("invalid_input", `The imported Open Workflow document contains a forbidden property name (${key}).`);
+    }
+    assertSafeImportedTree((value as Record<string, unknown>)[key], depth + 1);
+  }
 }
 
 export interface DocumentOptions {
@@ -264,6 +305,8 @@ export function documentCapabilities(options: DocumentOptions) {
     const trackActivation = personal || addressed || sheetWatch(definition) || watchedFolder(definition) || onCalendarOffset(definition) || isReactionEvent(starterEvent) || (starterEvent && events.definition(starterEvent)?.flowSubjectRead);
     // A schedule's zone, policy and calendar version are fixed here, as whoever turns it on, and its first occurrence planned (GLB-015, GLB-032).
     const schedule = await options.schedules?.arm(definition, revision, context);
+    const scheduledAssistant = !serviceAccount && isScheduledAssistantFlow(definition);
+    const activeLimit = scheduledAssistant ? ((await settings.limits(context.workspace)).activeScheduledActionsPerPerson ?? 10) : undefined;
     // A flow on a table counts the table's records now, as whom it will run as: only records added after this start runs (F4).
     const watch = await options.tables?.baseline(definition, id, revision, runAs.asked);
     let on: DocumentFlow = {
@@ -272,6 +315,20 @@ export function documentCapabilities(options: DocumentOptions) {
     };
     await repository.atomically(async (store) => {
       const active = await store.documentFlow(flow.workspace, id, "update");
+      if (scheduledAssistant && activeLimit !== undefined) {
+        const allFlows = await store.documentFlows(context.workspace);
+        let activeCount = 0;
+        for (const other of allFlows) {
+          if (other.id === id || !other.enabled || !other.schedule || other.enabledBy?.kind === "service" || other.enabledBy?.id !== context.actor.id || other.activeRevision === undefined) continue;
+          const otherRev = await store.revision(context.workspace, other.id, other.activeRevision);
+          if (otherRev && isScheduledAssistantFlow(otherRev.definition)) activeCount++;
+        }
+        if (activeCount >= activeLimit) {
+          throw new WorkspaceError("precondition_failed", `You already have ${activeCount} active scheduled assistant actions, which is the limit your organization sets (${activeLimit}).`, {
+            hint: "Turn off or delete another scheduled assistant action before turning this one on, or ask an administrator to raise automation.activeScheduledActionsPerPerson in Admin › Apps › Flows.",
+          });
+        }
+      }
       if (active?.service?.reviewActivation !== flow.service?.reviewActivation || active?.service?.taskOwnerVersion !== flow.service?.taskOwnerVersion)
         throw new WorkspaceError("conflict", "The task assignment changed while this flow was being enabled. Read it again.");
       const prior = active?.enabledBy?.id === serviceAccount ? active?.service : undefined;
@@ -482,7 +539,8 @@ export function documentCapabilities(options: DocumentOptions) {
       if (malformed) throw new WorkspaceError("invalid_input", `This draft does not match Open Workflow ${flowDslVersion}: ${malformed.pointer} ${malformed.message}.`);
     }
     let workflowInput: unknown = input.input;
-    if (!definition.schedule) {
+    const startsOnEvent = Boolean(definition.schedule && "on" in definition.schedule);
+    if (!startsOnEvent) {
       const schema = definition.input?.schema?.document;
       workflowInput = input.input ?? {};
       if (schema) {
@@ -507,7 +565,7 @@ export function documentCapabilities(options: DocumentOptions) {
       const revision = flow.activeRevision !== undefined ? await repository.revision(context.workspace, flow.id, flow.activeRevision) : (await repository.revisions(context.workspace, flow.id))[0];
       const definition = revision?.definition;
       const calls = definition ? [...walk(readFlow(definition))].flatMap((node) => node.kind === "call" ? [node.function.split(":")[0]] : []) : [];
-      const starter = definition?.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : definition ? "manual" : undefined;
+      const starter = definition?.schedule ? ("on" in definition.schedule ? definition.schedule.on?.one?.with?.type : "schedule") : definition ? "manual" : undefined;
       const lastRuns = (await repository.documentRuns(context.workspace, { flow: flow.id, limit: 5 })).map((run) => ({ id: run.id, state: run.state, at: run.at }));
       // What a flow is built from and how it went, never what its runs read (FLW-041).
       return {
@@ -520,7 +578,79 @@ export function documentCapabilities(options: DocumentOptions) {
     if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators see every flow in Admin.");
   };
 
-  return { visible, editable, view, verify, create, update, turnOn, setTaskOwner, turnOff, runView, readableRun, functions, documentFlows, documentRuns, run, adminList, administering, draft, at, summary };
+  async function exportFlow(id: string, revision: number | undefined, format: "yaml" | "json" = "yaml", context: ExecutionContext): Promise<FlowExportView> {
+    const { flow, file } = await visible(context, id);
+    const current = await draft(context, flow);
+    const resolvedRevision = revision === undefined ? current.revision : revision;
+    const definition = resolvedRevision === current.revision ? current.definition : await at(context, flow, resolvedRevision);
+    const content = format === "json" ? JSON.stringify(definition, null, 2) : stringifyYaml(definition);
+    return {
+      id: flow.id,
+      name: file.name,
+      revision: resolvedRevision,
+      format,
+      mediaType: format === "json" ? "application/json" : "application/yaml",
+      content,
+      definition,
+    };
+  }
+
+  async function importFlow(input: { content: string; format?: "auto" | "yaml" | "json"; name?: string }, context: ExecutionContext): Promise<FlowImportResult> {
+    if (!await settings.allowed(context.workspace)) {
+      throw new WorkspaceError("forbidden", "Your organization does not let people make flows. An administrator can allow it in Admin › Apps › Flows.");
+    }
+    const format = input.format ?? "auto";
+    let parsed: unknown;
+    try {
+      parsed = format === "json" ? JSON.parse(input.content) : parseYaml(input.content, { maxAliasCount: 25 });
+    } catch (problem) {
+      throw new WorkspaceError("invalid_input", `The imported Open Workflow document could not be parsed as ${format === "auto" ? "YAML or JSON" : format.toUpperCase()}: ${problem instanceof Error ? problem.message : String(problem)}`);
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new WorkspaceError("invalid_input", "The imported Open Workflow document must be a YAML or JSON object.");
+    }
+    assertSafeImportedTree(parsed);
+    const raw = parsed as FlowDocument;
+    if (raw.document !== undefined && (!raw.document || typeof raw.document !== "object" || Array.isArray(raw.document))) {
+      throw new WorkspaceError("invalid_input", "The imported Open Workflow document header (document) must be an object.");
+    }
+    const rawDoc = raw.document as Record<string, unknown> | undefined;
+    for (const field of ["title", "name", "namespace", "version"] as const) {
+      if (rawDoc && rawDoc[field] !== undefined && typeof rawDoc[field] !== "string") {
+        throw new WorkspaceError("invalid_input", `The imported Open Workflow document field document.${field} must be a string.`);
+      }
+    }
+    const docTitle = typeof rawDoc?.title === "string" ? rawDoc.title : undefined;
+    const docName = typeof rawDoc?.name === "string" ? rawDoc.name : undefined;
+    const docNamespace = typeof rawDoc?.namespace === "string" ? rawDoc.namespace : undefined;
+    const docVersion = typeof rawDoc?.version === "string" ? rawDoc.version : undefined;
+    const inputName = typeof input.name === "string" ? input.name.trim() : "";
+    const title = (inputName || docTitle || docName || "").trim() || "Imported flow";
+    const candidate: FlowDocument = {
+      ...raw,
+      document: {
+        ...(rawDoc ?? {} as FlowDocument["document"]),
+        namespace: docNamespace?.trim() || context.workspace,
+        name: docName?.trim() || title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "flow",
+        version: docVersion?.trim() || "1.0.0",
+        title: inputName || docTitle || title,
+      } as FlowDocument["document"],
+    };
+    const { findings } = await verify(context, candidate);
+    const blocking = findings.filter((finding) => finding.severity === "error" && IMPORT_BLOCKING_CODES.has(finding.code));
+    if (blocking.length) {
+      const summary = blocking.map((finding) => `${finding.pointer ? `${finding.pointer}: ` : ""}${finding.message}`).join(" ");
+      throw new WorkspaceError("invalid_input", `The Open Workflow document cannot be imported: ${summary}`, {
+        detail: { findings: blocking.map((finding) => ({ severity: finding.severity, code: finding.code, message: finding.message, fix: finding.fix, ...(finding.pointer ? { pointer: finding.pointer } : {}) })) },
+        hint: blocking[0].fix,
+      });
+    }
+    const created = await create(candidate, title, context);
+    await events.publish(context, flowEvents.imported.type, { id: created.id, revision: created.draftRevision }, { subject: created.id });
+    return { flow: created, findings };
+  }
+
+  return { visible, editable, view, verify, create, update, turnOn, setTaskOwner, turnOff, runView, readableRun, functions, documentFlows, documentRuns, run, adminList, administering, draft, at, summary, exportFlow, importFlow };
 }
 
 export type DocumentFlows = ReturnType<typeof documentCapabilities>;
@@ -634,6 +764,16 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
       return options.events.definitions().filter((event) => event.type !== chatPlatformEvents.mention.type && !event.type.startsWith("workspace.") && (!event.type.startsWith("automation.") || event.type === TABLE_RECORD_ADDED) && !blocked.has(event.type.split(".")[0]))
         .map((event) => ({ type: event.type, module: event.type.split(".")[0], description: event.description, ...(event.resource ? { resource: event.resource } : {}), data: event.data }));
     }),
+    capability<{ id: string; revision?: number; format?: "yaml" | "json" }>({
+      ...query, id: ops.export.id, input: ops.export.input, output: ops.export.output,
+      acts: [{ act: "export", resource: "automation.flow", target: "id" }],
+      description: ops.export.description,
+    }, ({ id, revision, format }, context) => flows.exportFlow(id, revision, format ?? "yaml", context)),
+    capability<{ content: string; format?: "auto" | "yaml" | "json"; name?: string }>({
+      ...command, id: ops.import.id, idempotent: false, input: ops.import.input, output: ops.import.output,
+      acts: [{ act: "import", resource: "automation.flow" }],
+      description: ops.import.description,
+    }, (input, context) => flows.importFlow(input, context)),
     capability<Record<string, never>>({
       ...query, ...administrativeBase, id: ops.adminList.id, input: ops.adminList.input, output: ops.adminList.output, audited: true,
       acts: [{ act: "read", resource: "automation.flow" }],

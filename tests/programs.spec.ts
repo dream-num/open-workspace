@@ -87,6 +87,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_mentiontask_get", "automation_mentiontask_answer",
     // A decision a flow's run waits for is answered by the people it names, programs among them (F3).
     "automation_decision_answer", "automation_decision_list", "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
+    "automation_flow_export", "automation_flow_import",
     "automation_flow_revision_list", "automation_flow_run", "automation_flow_taskowner_set", "automation_flow_turnoff", "automation_flow_verify",
     "automation_function_list", "automation_starter_list", "automation_run_list", "automation_run_cancel", "automation_run_get", "automation_run_resume",
     "automation_schedule_preview",
@@ -224,6 +225,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_skill_list", "copilot_skill_get", "copilot_skill_create", "copilot_skill_update", "copilot_skill_turnoff", "copilot_skill_copy", "copilot_skill_template_list", "copilot_skill_roles",
     // The person's rule of which flows' approvals their agent gives; the agent's step is a step of flows alone (WA4).
     "copilot_approvals_get", "copilot_approvals_set",
+    // Personal scheduled assistant actions backed by zoned flows (BP36).
+    "copilot_schedule_list", "copilot_schedule_create",
     ...["contact_create", "contact_get", "contact_list", "contact_update", "contact_delete", "contact_duplicates", "contact_merge",
       "source_import", "source_list"].map(name => "contacts_" + name),
     // Outside subscriptions are the host's, as tasks are (X1).

@@ -3,7 +3,8 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { plainDateSchema, type PlainDate } from "@open-workspace/core/localization";
-import { addDays, epochMilliseconds, isPlainDate, parsePlainDate, plainDate, type ITimeService } from "@open-workspace/intl/time";
+import { expandSeries, type EventOccurrence, type EventSeries } from "@open-workspace/intl/recurrence";
+import { addDays, epochMilliseconds, instant, isPlainDate, parsePlainDate, plainDate, type ITimeService } from "@open-workspace/intl/time";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { CalendarAccess } from "./access.ts";
@@ -184,71 +185,155 @@ export function resolvePersonWorkLocations(
   return resolved;
 }
 
+function isRecurringSeries(series: EventSeries): boolean {
+  return Boolean(series.recurrence || series.rdates?.length);
+}
+
+function expandForAutoDecline(time: ITimeService, series: EventSeries, from: number, to: number): EventOccurrence[] {
+  const window = { from: instant(from), to: instant(to), viewerZone: series.time.kind === "zoned" ? series.time.timeZone : "UTC", limit: 500 };
+  try { return expandSeries(time, series, window); }
+  catch {
+    const { recurrence: _r, ...single } = series;
+    return expandSeries(time, single, window);
+  }
+}
+
+function invitedToOccurrence(record: EventRecord, recurrenceId: string | undefined, person: string): boolean {
+  if (record.attendees.includes(person)) return true;
+  if (!recurrenceId) return false;
+  return Boolean(record.occurrences?.find((entry) => entry.recurrenceId === recurrenceId)?.attendees.includes(person));
+}
+
 /**
- * Checks whether any newly invited attendee has an overlapping Out-of-Office (or Focus Time with autoDecline)
- * event on their primary calendar, and appends automatic `declined` responses for those attendees.
+ * Checks whether any invited attendee has an overlapping Out-of-Office (or Focus Time with autoDecline)
+ * event on their primary calendar, and records automatic `declined` responses (per-occurrence for recurring events).
+ * Never declines an organizer's own event; when `recheckExisting` is true (e.g. event retimed), updates prior
+ * non-declined responses to `declined` for newly overlapping intervals.
  */
 export async function applyAutoDeclinesForAttendees(
-  store: CalendarRepository, time: ITimeService, workspace: string, record: EventRecord,
+  store: CalendarRepository, time: ITimeService, workspace: string, record: EventRecord, recheckExisting = false,
 ): Promise<EventRecord> {
-  if (record.attendees.length === 0) return record;
-  const from = record.firstAt;
-  const to = record.lastAt !== null ? Math.min(record.lastAt, record.firstAt + 180 * DAY) : record.firstAt + 180 * DAY;
-  const targetIntervals = eventIntervals(time, record.series, from, to);
-  if (targetIntervals.length === 0) return record;
-  const attendeeCalendars = record.attendees.map((person) => primaryId(person));
+  const allInvited = [...new Set([...record.attendees, ...(record.occurrences ?? []).flatMap((o) => o.attendees)])]
+    .filter((person) => person !== record.createdBy && record.calendar !== primaryId(person));
+  if (allInvited.length === 0) return record;
+  const nowMs = epochMilliseconds(time.now());
+  const from = record.lastAt === null && record.firstAt < nowMs - 2 * DAY ? nowMs - 2 * DAY : record.firstAt;
+  const to = record.lastAt !== null ? Math.min(record.lastAt, from + 180 * DAY) : from + 180 * DAY;
+  const attendeeCalendars = allInvited.map((person) => primaryId(person));
   const candidateEvents = await store.events(workspace, attendeeCalendars, from, to);
-  const autoDecliners = new Set<string>();
+  const oooByPerson = new Map<string, [number, number][]>();
   for (const other of candidateEvents) {
     if (other.id === record.id) continue;
     const shouldDecline = other.eventKind === "outOfOffice" ? other.autoDecline !== false : (other.eventKind === "focusTime" && other.autoDecline === true);
     if (!shouldDecline) continue;
     const owner = other.calendar.startsWith("primary:") ? other.calendar.slice("primary:".length) : undefined;
-    if (!owner || !record.attendees.includes(owner)) continue;
-    const oooIntervals = eventIntervals(time, other.series, from, to);
-    const overlaps = targetIntervals.some(([s1, e1]) => oooIntervals.some(([s2, e2]) => s1 < e2 && s2 < e1));
-    if (overlaps) autoDecliners.add(owner);
+    if (!owner || !allInvited.includes(owner)) continue;
+    const spans = eventIntervals(time, other.series, from, to);
+    if (spans.length === 0) continue;
+    const list = oooByPerson.get(owner) ?? [];
+    list.push(...spans);
+    oooByPerson.set(owner, list);
   }
-  if (autoDecliners.size === 0) return record;
+  if (oooByPerson.size === 0) return record;
+
+  const declines: { person: string; recurrenceId?: string }[] = [];
+  if (isRecurringSeries(record.series)) {
+    const occurrences = expandForAutoDecline(time, record.series, from, to);
+    for (const occ of occurrences) {
+      const s1 = epochMilliseconds(occ.start), e1 = epochMilliseconds(occ.end);
+      if (e1 <= s1) continue;
+      for (const [person, oooSpans] of oooByPerson) {
+        if (!invitedToOccurrence(record, occ.recurrenceId, person)) continue;
+        if (oooSpans.some(([s2, e2]) => s1 < e2 && s2 < e1)) declines.push({ person, recurrenceId: occ.recurrenceId });
+      }
+    }
+  } else {
+    const targetIntervals = eventIntervals(time, record.series, from, to);
+    if (targetIntervals.length === 0) return record;
+    for (const [person, oooSpans] of oooByPerson) {
+      if (targetIntervals.some(([s1, e1]) => oooSpans.some(([s2, e2]) => s1 < e2 && s2 < e1))) {
+        declines.push({ person });
+      }
+    }
+  }
+  if (declines.length === 0) return record;
+
   const at = epochMilliseconds(time.now());
-  const existing = new Map((record.responses ?? []).filter((r) => r.recurrenceId === undefined).map((r) => [r.person, r]));
   const responses: EventResponseRecord[] = [...(record.responses ?? [])];
-  for (const person of autoDecliners) {
-    if (existing.has(person)) continue;
-    responses.push({ person, response: "declined", at });
+  let changed = false;
+  for (const { person, recurrenceId } of declines) {
+    const idx = responses.findIndex((r) => r.person === person && r.recurrenceId === recurrenceId);
+    if (idx >= 0) {
+      if (!recheckExisting || responses[idx].response === "declined") continue;
+      responses[idx] = { person, ...(recurrenceId ? { recurrenceId } : {}), response: "declined", at };
+      changed = true;
+    } else {
+      responses.push({ person, ...(recurrenceId ? { recurrenceId } : {}), response: "declined", at });
+      changed = true;
+    }
   }
-  return { ...record, responses };
+  return changed ? { ...record, responses } : record;
 }
 
 /**
  * When a member creates an Out-of-Office (or auto-declining Focus Time) event on their primary calendar,
- * automatically decline existing overlapping invitations they haven't already declined.
+ * automatically decline existing overlapping invitations they haven't already declined (per-occurrence for
+ * recurring invitations, and never declining the organizer's own events).
  */
 export async function declineExistingOnOoo(
   store: CalendarRepository, events: Events, time: ITimeService, context: ExecutionContext, record: EventRecord,
 ): Promise<void> {
+  const me = context.actor.id;
   const shouldDecline = record.eventKind === "outOfOffice" ? record.autoDecline !== false : (record.eventKind === "focusTime" && record.autoDecline === true);
-  if (!shouldDecline || record.calendar !== primaryId(context.actor.id)) return;
-  const from = record.firstAt;
-  const to = record.lastAt !== null ? Math.min(record.lastAt, record.firstAt + 180 * DAY) : record.firstAt + 180 * DAY;
+  if (!shouldDecline || record.calendar !== primaryId(me)) return;
+  const nowMs = epochMilliseconds(time.now());
+  const from = record.lastAt === null && record.firstAt < nowMs - 2 * DAY ? nowMs - 2 * DAY : record.firstAt;
+  const to = record.lastAt !== null ? Math.min(record.lastAt, from + 180 * DAY) : from + 180 * DAY;
   const oooIntervals = eventIntervals(time, record.series, from, to);
   if (oooIntervals.length === 0) return;
-  const invitations = await store.invitations(context.workspace, context.actor.id, from, to);
+  const invitations = await store.invitations(context.workspace, me, from, to);
   const at = epochMilliseconds(time.now());
   for (const invited of invitations) {
     if (invited.id === record.id) continue;
-    const currentResponse = (invited.responses ?? []).find((r) => r.person === context.actor.id && r.recurrenceId === undefined);
+    if (invited.createdBy === me || invited.calendar === primaryId(me)) continue;
+    if (isRecurringSeries(invited.series)) {
+      const occurrences = expandForAutoDecline(time, invited.series, from, to);
+      const toDecline: string[] = [];
+      for (const occ of occurrences) {
+        if (!invitedToOccurrence(invited, occ.recurrenceId, me)) continue;
+        const s1 = epochMilliseconds(occ.start), e1 = epochMilliseconds(occ.end);
+        if (e1 <= s1 || !oooIntervals.some(([s2, e2]) => s1 < e2 && s2 < e1)) continue;
+        const effective = (invited.responses ?? []).find((r) => r.person === me && r.recurrenceId === occ.recurrenceId)?.response
+          ?? (invited.responses ?? []).find((r) => r.person === me && r.recurrenceId === undefined)?.response;
+        if (effective === "declined") continue;
+        toDecline.push(occ.recurrenceId);
+      }
+      if (toDecline.length === 0) continue;
+      const declineSet = new Set(toDecline);
+      const responses: EventResponseRecord[] = [
+        ...(invited.responses ?? []).filter((r) => !(r.person === me && r.recurrenceId !== undefined && declineSet.has(r.recurrenceId))),
+        ...toDecline.map((recurrenceId): EventResponseRecord => ({ person: me, recurrenceId, response: "declined", at })),
+      ];
+      await store.putEvent({ ...invited, responses });
+      for (const recurrenceId of toDecline) {
+        await events.publish(context, calendarEvents.eventResponded.type, {
+          calendar: invited.calendar, event: invited.id, person: me, response: "declined", recurrenceId,
+        }, { subject: invited.calendar });
+      }
+      continue;
+    }
+    const currentResponse = (invited.responses ?? []).find((r) => r.person === me && r.recurrenceId === undefined);
     if (currentResponse?.response === "declined") continue;
     const invIntervals = eventIntervals(time, invited.series, from, to);
     const overlaps = oooIntervals.some(([s1, e1]) => invIntervals.some(([s2, e2]) => s1 < e2 && s2 < e1));
     if (!overlaps) continue;
     const responses: EventResponseRecord[] = [
-      ...(invited.responses ?? []).filter((r) => !(r.person === context.actor.id && r.recurrenceId === undefined)),
-      { person: context.actor.id, response: "declined", at },
+      ...(invited.responses ?? []).filter((r) => !(r.person === me && r.recurrenceId === undefined)),
+      { person: me, response: "declined", at },
     ];
     await store.putEvent({ ...invited, responses });
     await events.publish(context, calendarEvents.eventResponded.type, {
-      calendar: invited.calendar, event: invited.id, person: context.actor.id, response: "declined",
+      calendar: invited.calendar, event: invited.id, person: me, response: "declined",
     }, { subject: invited.calendar });
   }
 }
@@ -319,6 +404,9 @@ export function workLocationCapabilities(options: {
       if ((input.date ? 1 : 0) + (input.weekdays?.length ? 1 : 0) !== 1) {
         throw new WorkspaceError("invalid_input", "Provide either a specific date or one or more repeating weekdays.");
       }
+      if (input.date !== undefined && !isPlainDate(input.date)) {
+        throw new WorkspaceError("invalid_input", "Provide a valid YYYY-MM-DD date.");
+      }
       let buildingName: string | undefined;
       if (input.kind === "building") {
         if (!input.buildingId) throw new WorkspaceError("invalid_input", "Name the buildingId when setting a building working location.");
@@ -356,6 +444,9 @@ export function workLocationCapabilities(options: {
       if (context.actor.kind !== "person") throw new WorkspaceError("forbidden", "Working locations belong to a person.");
       if ((input.date ? 1 : 0) + (input.weekdays?.length ? 1 : 0) !== 1) {
         throw new WorkspaceError("invalid_input", "Provide either a specific date or one or more repeating weekdays to clear.");
+      }
+      if (input.date !== undefined && !isPlainDate(input.date)) {
+        throw new WorkspaceError("invalid_input", "Provide a valid YYYY-MM-DD date.");
       }
       const keys = input.date
         ? [plainDate(parsePlainDate(input.date))]

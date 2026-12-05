@@ -6,9 +6,9 @@ import { addDays, dateOf, epochMilliseconds, instant, isInstant, isPlainDate, pa
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
-import { CALENDAR, primaryId } from "./access.ts";
+import { CALENDAR, primaryId, type CalendarAccess } from "./access.ts";
 import type { CalendarRepository } from "./repository.ts";
-import { resourceBusyMap } from "./resources.ts";
+import { readableExcludeEventId, resourceBusyMap } from "./resources.ts";
 import { openings, schedulingUse, type AvailabilityForScheduling } from "./scheduling.ts";
 import { dateList, resolvePersonWorkLocations } from "./work-locations.ts";
 
@@ -131,12 +131,14 @@ function inferDurationMinutes(prompt?: string): number {
 export function aiScheduleCapability(options: {
   time: ITimeService;
   repository: CalendarRepository;
+  access: CalendarAccess;
   memberships?: Memberships;
   models: () => ModelService | undefined;
   registry: () => CapabilityRegistry | undefined;
+  workingLocationEnabled?: (workspace: string) => Promise<boolean>;
   availability: (context: ExecutionContext, people: string[], from: number, to: number, zone: string, excludeEventId?: string) => Promise<AvailabilityForScheduling[] | undefined>;
 }): Capability {
-  const { time, repository, memberships, models, registry, availability } = options;
+  const { time, repository, access, memberships, models, registry, workingLocationEnabled, availability } = options;
   const missing = "Configure a scheduling model in Admin › Apps › AI models to use the Calendar AI scheduling assistant.";
 
   return {
@@ -166,7 +168,10 @@ export function aiScheduleCapability(options: {
         return { state: "unavailable", suggestions: [] };
       }
 
-      const startDate = input.date && isPlainDate(input.date)
+      if (input.date !== undefined && !isPlainDate(input.date)) {
+        throw new WorkspaceError("invalid_input", "Provide a valid YYYY-MM-DD date.");
+      }
+      const startDate = input.date !== undefined
         ? plainDate(parsePlainDate(input.date))
         : dateOf(time.toLocal(time.now(), input.timeZone));
       const daysCount = input.days ?? 3;
@@ -178,10 +183,12 @@ export function aiScheduleCapability(options: {
       const maxSuggestions = input.maxSuggestions ?? 3;
 
       const dates = dateList(startDate, endDate);
-      const [allResources, allBuildings, rawLocations] = await Promise.all([
+      const wlOn = await workingLocationEnabled?.(context.workspace) ?? true;
+      const [allResources, allBuildings, rawLocations, safeExcludeId] = await Promise.all([
         repository.resources(context.workspace),
         repository.buildings(context.workspace),
-        repository.workLocations(context.workspace, people, dates),
+        wlOn ? repository.workLocations(context.workspace, people, dates) : Promise.resolve([]),
+        readableExcludeEventId(repository, access, context, input.excludeEventId),
       ]);
       const buildingMap = new Map(allBuildings.map((b) => [b.id, b]));
       const locByPerson = new Map<string, typeof rawLocations>();
@@ -213,11 +220,11 @@ export function aiScheduleCapability(options: {
       const roomMap = new Map(candidateRooms.map((r) => [r.id, r]));
 
       async function readOpenings() {
-        const avail = await availability(context, people, from, to, input.timeZone, input.excludeEventId);
+        const avail = await availability(context, people, from, to, input.timeZone, safeExcludeId);
         if (!avail) return undefined;
         const spans = openings(time, from, to, avail, durationMs);
         const roomBusy = candidateRooms.length > 0
-          ? await resourceBusyMap(repository, time, context.workspace, candidateRooms.map((r) => r.id), from, to, input.excludeEventId)
+          ? await resourceBusyMap(repository, time, context.workspace, candidateRooms.map((r) => r.id), from, to, safeExcludeId)
           : new Map<string, Span[]>();
         return { spans, roomBusy };
       }
@@ -298,7 +305,7 @@ export function aiScheduleCapability(options: {
               openings: initial.spans.map(([a, b]) => ({ start: instant(a), end: instant(b) })),
               candidateSlots: candidateSlots.map((c) => ({
                 start: c.start, end: c.end, rooms: c.availableRooms.map((r) => ({ id: r.id, name: r.name, capacity: r.capacity, building: r.buildingName })),
-                workLocations: c.workLocations,
+                ...(wlOn ? { workLocations: c.workLocations } : {}),
               })),
             }),
           },
@@ -347,7 +354,7 @@ export function aiScheduleCapability(options: {
         if (input.needRoom && !chosenRoom) continue;
         seenStarts.add(at);
         const slotDate = dateOf(time.toLocal(instant(at), input.timeZone));
-        const locs = [...(locationsByDate.get(slotDate)?.kinds.entries() ?? [])].map(([kind, count]) => ({ kind, count }));
+        const locs = wlOn ? [...(locationsByDate.get(slotDate)?.kinds.entries() ?? [])].map(([kind, count]) => ({ kind, count })) : [];
         verified.push({
           start: instant(at), end: instant(end),
           reason: typeof item.reason === "string" && item.reason.trim() ? item.reason.trim().slice(0, 300) : "All attendees are free during working hours.",

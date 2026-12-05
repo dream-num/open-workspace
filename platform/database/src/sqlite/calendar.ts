@@ -44,11 +44,17 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
   const putBuildingSql = sql(`INSERT INTO calendar_buildings (workspace_id, id, name, description, floors, address, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, id) DO UPDATE SET name = excluded.name, description = excluded.description, floors = excluded.floors, address = excluded.address, version = excluded.version, updated_at = excluded.updated_at`);
   const clearBuildingResources = sql("UPDATE calendar_resources SET building_id = NULL WHERE workspace_id = ? AND building_id = ?");
+  const clearBuildingWorkLocations = sql("UPDATE calendar_work_locations SET kind = 'office', building_id = NULL WHERE workspace_id = ? AND building_id = ?");
   const removeBuildingSql = sql("DELETE FROM calendar_buildings WHERE workspace_id = ? AND id = ?");
   const listResources = sql("SELECT * FROM calendar_resources WHERE workspace_id = ? ORDER BY kind, name, id");
   const oneResource = sql("SELECT * FROM calendar_resources WHERE workspace_id = ? AND id = ?");
   const putResourceSql = sql(`INSERT INTO calendar_resources (workspace_id, id, kind, name, building_id, floor, capacity, features, description, active, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, name = excluded.name, building_id = excluded.building_id, floor = excluded.floor, capacity = excluded.capacity, features = excluded.features, description = excluded.description, active = excluded.active, version = excluded.version, updated_at = excluded.updated_at`);
+  const eventsByResource = sql(`SELECT DISTINCT e.* FROM calendar_events e
+    JOIN calendar_event_resources r ON r.workspace_id = e.workspace_id AND r.event_id = e.id
+    WHERE e.workspace_id = ? AND r.resource_id = ?`);
+  const updateEventData = sql("UPDATE calendar_events SET data = ? WHERE workspace_id = ? AND id = ?");
+  const removeEventResourceById = sql("DELETE FROM calendar_event_resources WHERE workspace_id = ? AND resource_id = ?");
   const removeResourceSql = sql("DELETE FROM calendar_resources WHERE workspace_id = ? AND id = ?");
   const putWorkLocationSql = sql(`INSERT INTO calendar_work_locations (workspace_id, person_id, date, kind, building_id, label, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, person_id, date) DO UPDATE SET kind = excluded.kind, building_id = excluded.building_id, label = excluded.label, updated_at = excluded.updated_at`);
@@ -132,11 +138,25 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
     buildings: (workspace) => (listBuildings.all(workspace) as BuildingRow[]).map(buildingRow),
     building: (workspace, id) => { const row = oneBuilding.get(workspace, id) as BuildingRow | undefined; return row && buildingRow(row); },
     putBuilding: (entry) => void putBuildingSql.run(...buildingValues(entry)),
-    removeBuilding: (workspace, id) => { clearBuildingResources.run(workspace, id); removeBuildingSql.run(workspace, id); },
+    removeBuilding: (workspace, id) => {
+      clearBuildingWorkLocations.run(workspace, id);
+      clearBuildingResources.run(workspace, id);
+      removeBuildingSql.run(workspace, id);
+    },
     resources: (workspace) => (listResources.all(workspace) as ResourceRow[]).map(resourceRow),
     resource: (workspace, id) => { const row = oneResource.get(workspace, id) as ResourceRow | undefined; return row && resourceRow(row); },
     putResource: (entry) => void putResourceSql.run(...resourceValues(entry)),
-    removeResource: (workspace, id) => void removeResourceSql.run(workspace, id),
+    removeResource: (workspace, id) => {
+      for (const row of eventsByResource.all(workspace, id) as EventRow[]) {
+        const record = eventRow(row);
+        const remaining = (record.resources ?? []).filter((r) => r.resourceId !== id);
+        const { resources: _removed, ...rest } = record;
+        const cleaned = remaining.length > 0 ? { ...rest, resources: remaining } : rest;
+        updateEventData.run(eventValues(cleaned)[4], workspace, record.id);
+      }
+      removeEventResourceById.run(workspace, id);
+      removeResourceSql.run(workspace, id);
+    },
     resourceEvents: (workspace, resourceIds, from, to) => resourceIds.length === 0 ? [] : (database.prepare(`SELECT DISTINCT e.* FROM calendar_events e
       JOIN calendar_event_resources r ON r.workspace_id = e.workspace_id AND r.event_id = e.id
       WHERE e.workspace_id = ? AND r.status = 'accepted' AND r.resource_id IN (${resourceIds.map(() => "?").join(", ")})

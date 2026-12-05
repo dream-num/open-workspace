@@ -508,5 +508,160 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(rescheduled.suggestions[0].start, "2036-10-06T10:00:00.000Z");
     assert.equal(rescheduled.suggestions[0].room?.id, boardroom.id);
     assert.ok(hedyPrivate.id);
+
+    /* ---- 7. Security, privacy, and correctness regression checks ---- */
+
+    // 7a. Unauthorized excludeEventId cannot clear or probe a private event's busy interval or room booking.
+    // Bob has only freeBusy access to Hedy's calendar, so passing hedyPrivate.id must be ignored.
+    const unauthRoomAvail = await http<{ resources: { id: string; available: boolean; busy: unknown[] }[] }>("calendar.resource.availability", {
+      resources: [boardroom.id],
+      from: "2036-10-06T09:00:00.000Z",
+      to: "2036-10-06T10:00:00.000Z",
+      excludeEventId: hedyPrivate.id,
+    }, bob);
+    // Book boardroom on hedyPrivate first to test resource availability exclusion with an unreadable event!
+    const secretRoomEvent = await http<{ id: string }>("calendar.event.create", {
+      title: "SECRET_ROOM_MEETING", visibility: "private", resources: [boardroom.id],
+      time: { kind: "instant", start: "2036-10-07T09:00:00.000Z", end: "2036-10-07T10:00:00.000Z" },
+    }, hedy);
+    const bobProbe = await http<{ resources: { id: string; available: boolean; busy: unknown[] }[] }>("calendar.resource.availability", {
+      resources: [boardroom.id],
+      from: "2036-10-07T09:00:00.000Z",
+      to: "2036-10-07T10:00:00.000Z",
+      excludeEventId: secretRoomEvent.id,
+    }, bob);
+    assert.equal(bobProbe.resources[0].available, false, "unreadable excludeEventId must not hide room conflict");
+    assert.equal(bobProbe.resources[0].busy.length, 1);
+    assert.equal(unauthRoomAvail.resources[0].id, boardroom.id);
+
+    // Unauthorized excludeEventId in calendar.ai.schedule must not open Hedy's private 09:00-10:00 block for Bob.
+    await fetch(`${stub.control}reset`, { method: "POST" });
+    await fetch(`${stub.control}script`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "gpt-4.1",
+        responses: [{ text: JSON.stringify({ suggestions: [{ start: "2036-10-06T12:00:00.000Z", reason: "Valid open slot" }] }) }],
+      }),
+    });
+    await http("calendar.workinghours.save", { expectedVersion: 0, rules: workRules }, bob);
+    await http("calendar.ai.schedule", {
+      attendees: ["hedy"],
+      date: "2036-10-06",
+      days: 1,
+      timeZone: "UTC",
+      durationMinutes: 60,
+      excludeEventId: hedyPrivate.id,
+    }, bob);
+    const bobStubReqs = await (await fetch(`${stub.control}requests`)).json() as { path: string; messages: { content: string }[] }[];
+    const bobPrompt = JSON.stringify(bobStubReqs.find((r) => r.path === "/v1/chat/completions")!.messages);
+    assert.ok(!bobPrompt.includes("2036-10-06T09:00:00.000Z"), "unreadable excludeEventId must not open Hedy's 09:00 slot");
+
+    // 7b. calendar.ai.schedule respects calendar.workingLocationEnabled = false (omits workLocations from prompt and response).
+    await setSetting("calendar.workingLocationEnabled", false);
+    await fetch(`${stub.control}reset`, { method: "POST" });
+    await fetch(`${stub.control}script`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "gpt-4.1",
+        responses: [{ text: JSON.stringify({ suggestions: [{ start: "2036-10-06T12:00:00.000Z", reason: "Slot without work locations" }] }) }],
+      }),
+    });
+    const aiNoWl = await http<{ state: string; suggestions: { workLocations?: unknown }[] }>("calendar.ai.schedule", {
+      attendees: ["grace"],
+      date: "2036-10-06",
+      days: 1,
+      timeZone: "UTC",
+      durationMinutes: 60,
+    }, hedy);
+    assert.equal(aiNoWl.state, "suggested");
+    assert.equal(aiNoWl.suggestions[0].workLocations, undefined);
+    const noWlReqs = await (await fetch(`${stub.control}requests`)).json() as { path: string; messages: { content: string }[] }[];
+    const noWlPrompt = JSON.stringify(noWlReqs.find((r) => r.path === "/v1/chat/completions")!.messages);
+    assert.ok(!noWlPrompt.includes("workLocations"), "workLocations must not be sent to model when disabled");
+    await setSetting("calendar.workingLocationEnabled", true);
+
+    // 7c. Deleting a booked room succeeds cleanly on SQLite & PG without FK violation, and subsequent event update/RSVP works.
+    const tempRoom = await http<{ id: string }>("calendar.resource.create", {
+      kind: "room", name: "Ephemeral Booth", buildingId: hq.id, capacity: 4,
+    }, hedy);
+    const bookedForDelete = await http<{ id: string; version: number; resources?: { id: string }[] }>("calendar.event.create", {
+      title: "Booth Review", attendees: ["grace"], resources: [tempRoom.id],
+      time: { kind: "instant", start: "2036-11-03T10:00:00.000Z", end: "2036-11-03T11:00:00.000Z" },
+    }, hedy);
+    assert.equal(bookedForDelete.resources?.[0]?.id, tempRoom.id);
+    await http("calendar.resource.delete", { id: tempRoom.id }, hedy);
+    // Rescheduling the event whose room was deleted succeeds (unlinks deleted room instead of throwing 404).
+    const afterRoomDelete = await http<{ event: { id: string; version: number; resources?: unknown[] } }>("calendar.event.update", {
+      event: bookedForDelete.id, expectedVersion: bookedForDelete.version,
+      time: { kind: "instant", start: "2036-11-03T14:00:00.000Z", end: "2036-11-03T15:00:00.000Z" },
+    }, hedy);
+    assert.equal(afterRoomDelete.event.resources, undefined);
+    // RSVP on that event succeeds too.
+    await http("calendar.event.respond", { event: bookedForDelete.id, response: "accepted" }, grace);
+
+    // Deleting a building resets any work location referencing it back to "office" without buildingId.
+    const tempBld = await http<{ id: string }>("calendar.building.create", { name: "Annex Temp", floors: ["1F"] }, hedy);
+    await http("calendar.worklocation.set", { date: "2036-11-10", kind: "building", buildingId: tempBld.id }, grace);
+    await http("calendar.building.delete", { id: tempBld.id }, hedy);
+    const wlAfterBldDelete = await http<{ people: { locations: { date: string; kind: string; buildingId?: string }[] }[] }>(
+      "calendar.worklocation.list", { from: "2036-11-10", to: "2036-11-10" }, grace,
+    );
+    assert.equal(wlAfterBldDelete.people[0].locations[0]?.kind, "office");
+    assert.equal(wlAfterBldDelete.people[0].locations[0]?.buildingId, undefined);
+
+    // 7d. 1-day OOO overlapping a weekly series declines ONLY the overlapping occurrence and never declines organizer's own event.
+    const weeklySync = await http<{ id: string }>("calendar.event.create", {
+      title: "Weekly Eng Sync", attendees: ["grace"],
+      time: { kind: "zoned", start: "2036-12-01T10:00:00", end: "2036-12-01T11:00:00", timeZone: "UTC" },
+      recurrence: "FREQ=WEEKLY;COUNT=3",
+    }, hedy);
+    const graceOwnEvent = await http<{ id: string }>("calendar.event.create", {
+      title: "Grace's Own Planning", attendees: ["grace", "hedy"],
+      time: { kind: "instant", start: "2036-12-08T10:00:00.000Z", end: "2036-12-08T11:00:00.000Z" },
+    }, grace);
+    // Grace takes OOO on week 2 only (2036-12-08).
+    await http("calendar.event.create", {
+      title: "1-day OOO", eventKind: "outOfOffice", autoDecline: true,
+      time: { kind: "instant", start: "2036-12-08T08:00:00.000Z", end: "2036-12-08T18:00:00.000Z" },
+    }, grace);
+    const weeklyAfterOoo = await http<{ responses?: { person: string; recurrenceId?: string; response: string }[] }>(
+      "calendar.event.get", { event: weeklySync.id }, hedy,
+    );
+    const graceDeclines = (weeklyAfterOoo.responses ?? []).filter((r) => r.person === "grace" && r.response === "declined");
+    assert.equal(graceDeclines.length, 1, `expected exactly 1 per-occurrence decline, got ${JSON.stringify(graceDeclines)}`);
+    assert.equal(graceDeclines[0].recurrenceId, "2036-12-08T10:00:00");
+    // Organizer's own event was NOT auto-declined!
+    const graceOwnAfter = await http<{ responses?: { person: string; response: string }[] }>("calendar.event.get", { event: graceOwnEvent.id }, grace);
+    assert.ok(!(graceOwnAfter.responses ?? []).some((r) => r.person === "grace" && r.response === "declined"), "organizer's own event must not be auto-declined");
+
+    // 7e. Crafted JSON-LD {"@type": {"toString": null}} does not throw TypeError during calendar.mail.sync.
+    await http("mail.inbound.receive", {
+      from: "crafted@example.test",
+      to: "alice@openworkspace.test",
+      subject: "Malformed JSON-LD test",
+      text: "Just a regular message.",
+      html: `<html><body><script type="application/ld+json">{"@type":{"toString":null},"__proto__":{"polluted":"yes"}}</script></body></html>`,
+    }, hedy);
+    const craftedSync = await http<{ scannedMessages: number; created: unknown[] }>("calendar.mail.sync", { mailbox: "alice@openworkspace.test", timeZone: "UTC" }, grace);
+    assert.ok(craftedSync.scannedMessages >= 1);
+    assert.equal(({} as { polluted?: string }).polluted, undefined);
+
+    // 7f. calendar.insights.get counts ONLY the single occurrence where the caller is invited, never non-invited occurrences.
+    const recurringPrivate = await http<{ id: string; version: number }>("calendar.event.create", {
+      title: "Hedy Weekly 1:1", attendees: ["ada"],
+      time: { kind: "zoned", start: "2037-01-05T10:00:00", end: "2037-01-05T11:00:00", timeZone: "UTC" },
+      recurrence: "FREQ=WEEKLY;COUNT=3",
+    }, hedy);
+    // Invite Bob to ONLY the second occurrence (2037-01-12).
+    await http("calendar.event.update", {
+      event: recurringPrivate.id, expectedVersion: recurringPrivate.version,
+      scope: "this", recurrenceId: "2037-01-12T10:00:00", attendees: ["ada", "bob"],
+    }, hedy);
+    const bobInsights = await http<{ totalMeetingMinutes: number }>("calendar.insights.get", {
+      from: "2037-01-01T00:00:00.000Z", to: "2037-01-25T00:00:00.000Z", timeZone: "UTC",
+    }, bob);
+    assert.equal(bobInsights.totalMeetingMinutes, 60, "Bob should only have 60 minutes from the single invited occurrence, not all 3 occurrences (180 min)");
   });
 }

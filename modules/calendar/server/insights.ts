@@ -160,6 +160,8 @@ export function insightsCapability(options: {
           occurrences = expandSeries(time, single, window);
         }
         for (const occ of occurrences) {
+          const occExtras = record.occurrences?.find((o) => o.recurrenceId === occ.recurrenceId)?.attendees ?? [];
+          if (record.calendar !== myCalendar && !record.attendees.includes(me) && !occExtras.includes(me)) continue;
           const myResponse = (record.responses ?? []).find((r) => r.person === me && r.recurrenceId === occ.recurrenceId)?.response
             ?? (record.responses ?? []).find((r) => r.person === me && r.recurrenceId === undefined)?.response;
           if (myResponse === "declined") continue;
@@ -170,7 +172,6 @@ export function insightsCapability(options: {
           const dayKey = dateOf(time.toLocal(instant(startMs), zone));
           const bucket = dailyMap.get(dayKey);
 
-          const occExtras = record.occurrences?.find((o) => o.recurrenceId === occ.recurrenceId)?.attendees ?? [];
           const allPeople = new Set([record.createdBy, ...record.attendees, ...occExtras]);
           const others = [...allPeople].filter((id) => id !== me);
 

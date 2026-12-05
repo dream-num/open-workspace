@@ -106,6 +106,9 @@ export function memoryCalendar(): CalendarRepository {
     async removeBuilding(workspace, id) {
       state.buildings.delete(key(workspace, id));
       for (const res of state.resources.values()) if (res.workspace === workspace && res.buildingId === id) delete res.buildingId;
+      for (const wl of state.workLocations.values()) {
+        if (wl.workspace === workspace && wl.buildingId === id) { wl.kind = "office"; delete wl.buildingId; }
+      }
     },
     async resources(workspace) {
       return [...state.resources.values()].filter((r) => r.workspace === workspace).sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)).map(copy);
@@ -115,7 +118,11 @@ export function memoryCalendar(): CalendarRepository {
     async removeResource(workspace, id) {
       state.resources.delete(key(workspace, id));
       for (const ev of state.events.values()) {
-        if (ev.workspace === workspace && ev.resources?.length) ev.resources = ev.resources.filter((r) => r.resourceId !== id);
+        if (ev.workspace === workspace && ev.resources?.length) {
+          const remaining = ev.resources.filter((r) => r.resourceId !== id);
+          if (remaining.length > 0) ev.resources = remaining;
+          else delete ev.resources;
+        }
       }
     },
     async resourceEvents(workspace, resourceIds, from, to) {

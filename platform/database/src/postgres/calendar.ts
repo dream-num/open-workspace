@@ -144,6 +144,7 @@ function calendar(database: PostgresDatabase, reads: string[]) {
         buildingValues(entry));
     },
     async removeBuilding(on, workspace, id) {
+      await on.query("UPDATE calendar_work_locations SET kind = 'office', building_id = NULL WHERE workspace_id = $1 AND building_id = $2", [workspace, id]);
       await on.query("UPDATE calendar_resources SET building_id = NULL WHERE workspace_id = $1 AND building_id = $2", [workspace, id]);
       await on.query("DELETE FROM calendar_buildings WHERE workspace_id = $1 AND id = $2", [workspace, id]);
     },
@@ -159,6 +160,18 @@ function calendar(database: PostgresDatabase, reads: string[]) {
         resourceValues(entry));
     },
     async removeResource(on, workspace, id) {
+      const booked = await on.query<EventRow>(
+        `SELECT DISTINCT e.* FROM calendar_events e
+         JOIN calendar_event_resources r ON r.workspace_id = e.workspace_id AND r.event_id = e.id
+         WHERE e.workspace_id = $1 AND r.resource_id = $2`, [workspace, id]);
+      for (const row of booked.rows) {
+        const record = eventRow(row);
+        const remaining = (record.resources ?? []).filter((r) => r.resourceId !== id);
+        const { resources: _removed, ...rest } = record;
+        const cleaned = remaining.length > 0 ? { ...rest, resources: remaining } : rest;
+        await on.query("UPDATE calendar_events SET data = $1 WHERE workspace_id = $2 AND id = $3", [eventValues(cleaned)[4], workspace, record.id]);
+      }
+      await on.query("DELETE FROM calendar_event_resources WHERE workspace_id = $1 AND resource_id = $2", [workspace, id]);
       await on.query("DELETE FROM calendar_resources WHERE workspace_id = $1 AND id = $2", [workspace, id]);
     },
     resourceEvents: async (on, workspace, resourceIds, from, to) => resourceIds.length === 0 ? [] : (await on.query<EventRow>(

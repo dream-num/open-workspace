@@ -43,7 +43,7 @@ interface MailThreadMessage {
   text?: string;
   html?: string;
   calendarInvite?: { uid: string; summary: string; raw: string };
-  attachments?: { blobId: string; name?: string; type?: string }[];
+  attachments?: { blobId: string; name?: string; type?: string; size?: number }[];
 }
 
 const base = { version: 1, module: "calendar", execution: "inline", openWorld: true } as const;
@@ -168,76 +168,160 @@ function parseDateTimeToEventTime(rawStart: string, rawEnd: string | undefined, 
   return undefined;
 }
 
+const MAX_EML_BYTES = 512 * 1024;
+const MAX_ICS_BYTES = 256 * 1024;
+const MAX_HTML_CHARS = 256 * 1024;
+const MAX_TEXT_CHARS = 64 * 1024;
+const MAX_EVENTS_PER_MESSAGE = 20;
+const MAX_TITLE_CHARS = 1024;
+const MAX_LOCATION_CHARS = 1024;
+const MAX_DESCRIPTION_CHARS = 8000;
+const MAX_SUBJECT_CHARS = 512;
+
+const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function decodeBoundedBase64(encoded: string, maxBytes: number): string | undefined {
+  const clean = encoded.replace(/\s+/g, "");
+  if (Math.floor((clean.length * 3) / 4) > maxBytes) return undefined;
+  try {
+    const buf = Buffer.from(clean, "base64");
+    return buf.byteLength <= maxBytes ? buf.toString("utf8") : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeJsonParse(raw: string): unknown {
+  return JSON.parse(raw, (key, value) => (FORBIDDEN_JSON_KEYS.has(key) ? undefined : value));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function ownString(obj: unknown, key: string): string {
+  if (!isRecord(obj) || !Object.hasOwn(obj, key)) return "";
+  const val = obj[key];
+  return typeof val === "string" ? val : "";
+}
+
+function ownRecord(obj: unknown, key: string): Record<string, unknown> | undefined {
+  if (!isRecord(obj) || !Object.hasOwn(obj, key)) return undefined;
+  const val = obj[key];
+  return isRecord(val) ? val : undefined;
+}
+
+function truncateText(value: string | undefined, max: number): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > max ? trimmed.slice(0, max) : trimmed;
+}
+
 function asArray<T>(value: T | T[] | undefined): T[] {
   if (!value) return [];
   return Array.isArray(value) ? value : [value];
 }
 
+/** Extract JSON-LD script blocks in linear time using indexOf scanning on a bounded HTML slice. */
+function findJsonLdScripts(html: string): string[] {
+  const bounded = html.length > MAX_HTML_CHARS ? html.slice(0, MAX_HTML_CHARS) : html;
+  const lower = bounded.toLowerCase();
+  const blocks: string[] = [];
+  let cursor = 0;
+  while (cursor < lower.length && blocks.length < MAX_EVENTS_PER_MESSAGE) {
+    const open = lower.indexOf("<script", cursor);
+    if (open < 0) break;
+    const tagEnd = lower.indexOf(">", open);
+    if (tagEnd < 0) break;
+    const close = lower.indexOf("</script>", tagEnd + 1);
+    if (close < 0) break;
+    const tagHeader = lower.slice(open, tagEnd + 1);
+    if (tagHeader.includes("application/ld+json")) {
+      blocks.push(bounded.slice(tagEnd + 1, close).trim());
+    }
+    cursor = close + "</script>".length;
+  }
+  return blocks;
+}
+
 function extractSchemaOrg(html: string, mailbox: string, messageId: string, fallbackZone: TimeZoneId): ExtractedMailEvent[] {
   const results: ExtractedMailEvent[] = [];
-  const scriptRe = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = scriptRe.exec(html)) !== null) {
+  for (const scriptBody of findJsonLdScripts(html)) {
+    if (results.length >= MAX_EVENTS_PER_MESSAGE) break;
     let parsed: unknown;
-    try { parsed = JSON.parse(match[1].trim()); } catch { continue; }
-    const nodes = asArray(parsed as Record<string, unknown> | Record<string, unknown>[]).flatMap((node) => {
-      if (node && typeof node === "object" && Array.isArray((node as { "@graph"?: unknown[] })["@graph"])) {
-        return (node as { "@graph": Record<string, unknown>[] })["@graph"];
+    try { parsed = safeJsonParse(scriptBody); } catch { continue; }
+    const nodes = asArray(parsed as unknown | unknown[]).flatMap((node) => {
+      if (isRecord(node) && Object.hasOwn(node, "@graph") && Array.isArray(node["@graph"])) {
+        return node["@graph"];
       }
       return [node];
     });
     for (const node of nodes) {
-      if (!node || typeof node !== "object") continue;
-      const type = String(node["@type"] ?? "");
-      const conf = typeof node.reservationNumber === "string" ? node.reservationNumber : undefined;
+      if (results.length >= MAX_EVENTS_PER_MESSAGE) break;
+      if (!isRecord(node)) continue;
+      const type = ownString(node, "@type");
+      if (!type) continue;
+      const conf = ownString(node, "reservationNumber") || undefined;
       if (type === "FlightReservation") {
-        const flight = (node.reservationFor ?? {}) as Record<string, unknown>;
-        const depTime = typeof flight.departureTime === "string" ? flight.departureTime : undefined;
-        const arrTime = typeof flight.arrivalTime === "string" ? flight.arrivalTime : undefined;
+        const flight = ownRecord(node, "reservationFor");
+        const depTime = ownString(flight, "departureTime") || undefined;
+        const arrTime = ownString(flight, "arrivalTime") || undefined;
         const when = depTime ? parseDateTimeToEventTime(depTime, arrTime, fallbackZone) : undefined;
         if (!when) continue;
-        const flightNum = typeof flight.flightNumber === "string" ? flight.flightNumber : "";
-        const depAirport = ((flight.departureAirport as Record<string, unknown> | undefined)?.iataCode ?? (flight.departureAirport as Record<string, unknown> | undefined)?.name ?? "") as string;
-        const arrAirport = ((flight.arrivalAirport as Record<string, unknown> | undefined)?.iataCode ?? (flight.arrivalAirport as Record<string, unknown> | undefined)?.name ?? "") as string;
+        const flightNum = ownString(flight, "flightNumber");
+        const depAirportObj = ownRecord(flight, "departureAirport");
+        const arrAirportObj = ownRecord(flight, "arrivalAirport");
+        const depAirport = ownString(depAirportObj, "iataCode") || ownString(depAirportObj, "name");
+        const arrAirport = ownString(arrAirportObj, "iataCode") || ownString(arrAirportObj, "name");
         const route = depAirport && arrAirport ? ` (${depAirport} → ${arrAirport})` : "";
-        const title = `Flight ${flightNum}${route}`.trim();
+        const title = truncateText(`Flight ${flightNum}${route}`, MAX_TITLE_CHARS) ?? "Flight";
+        const location = truncateText(depAirport, MAX_LOCATION_CHARS);
+        const description = conf ? truncateText(`Confirmation: ${conf}`, MAX_DESCRIPTION_CHARS) : undefined;
         results.push({
           sourceKey: `mail:ld:flight:${hashKey([mailbox, conf ?? messageId, title, when.start])}`,
           title, time: when, category: "flight",
-          ...(depAirport ? { location: String(depAirport) } : {}),
-          ...(conf ? { description: `Confirmation: ${conf}` } : {}),
+          ...(location ? { location } : {}),
+          ...(description ? { description } : {}),
         });
       } else if (type === "LodgingReservation") {
-        const lodging = (node.reservationFor ?? {}) as Record<string, unknown>;
-        const checkin = typeof node.checkinDate === "string" ? node.checkinDate.slice(0, 10) : undefined;
-        const checkout = typeof node.checkoutDate === "string" ? node.checkoutDate.slice(0, 10) : undefined;
+        const lodging = ownRecord(node, "reservationFor");
+        const checkinRaw = ownString(node, "checkinDate");
+        const checkoutRaw = ownString(node, "checkoutDate");
+        const checkin = checkinRaw ? checkinRaw.slice(0, 10) : undefined;
+        const checkout = checkoutRaw ? checkoutRaw.slice(0, 10) : undefined;
         const when = checkin ? parseDateTimeToEventTime(checkin, checkout, fallbackZone) : undefined;
         if (!when) continue;
-        const hotelName = typeof lodging.name === "string" ? lodging.name : "Hotel stay";
-        const addr = lodging.address && typeof lodging.address === "object"
-          ? String((lodging.address as Record<string, unknown>).streetAddress ?? (lodging.address as Record<string, unknown>).addressLocality ?? "")
-          : typeof lodging.address === "string" ? lodging.address : "";
+        const hotelName = ownString(lodging, "name") || "Hotel stay";
+        const addrObj = ownRecord(lodging, "address");
+        const addr = addrObj
+          ? (ownString(addrObj, "streetAddress") || ownString(addrObj, "addressLocality"))
+          : ownString(lodging, "address");
+        const title = truncateText(`Stay at ${hotelName}`, MAX_TITLE_CHARS) ?? "Hotel stay";
+        const location = truncateText(addr, MAX_LOCATION_CHARS);
+        const description = conf ? truncateText(`Confirmation: ${conf}`, MAX_DESCRIPTION_CHARS) : undefined;
         results.push({
           sourceKey: `mail:ld:hotel:${hashKey([mailbox, conf ?? messageId, hotelName, when.start])}`,
-          title: `Stay at ${hotelName}`, time: when, category: "hotel",
-          ...(addr ? { location: addr } : {}),
-          ...(conf ? { description: `Confirmation: ${conf}` } : {}),
+          title, time: when, category: "hotel",
+          ...(location ? { location } : {}),
+          ...(description ? { description } : {}),
         });
       } else if (type === "EventReservation" || type === "FoodEstablishmentReservation" || type === "RestaurantReservation") {
-        const target = (node.reservationFor ?? {}) as Record<string, unknown>;
-        const startRaw = typeof node.startTime === "string" ? node.startTime : typeof target.startDate === "string" ? target.startDate : undefined;
-        const endRaw = typeof node.endTime === "string" ? node.endTime : typeof target.endDate === "string" ? target.endDate : undefined;
+        const target = ownRecord(node, "reservationFor");
+        const startRaw = ownString(node, "startTime") || ownString(target, "startDate") || undefined;
+        const endRaw = ownString(node, "endTime") || ownString(target, "endDate") || undefined;
         const when = startRaw ? parseDateTimeToEventTime(startRaw, endRaw, fallbackZone) : undefined;
         if (!when) continue;
-        const name = typeof target.name === "string" ? target.name : "Reservation";
-        const loc = target.location && typeof target.location === "object"
-          ? String((target.location as Record<string, unknown>).name ?? "")
-          : typeof target.location === "string" ? target.location : "";
+        const name = ownString(target, "name") || "Reservation";
+        const locObj = ownRecord(target, "location");
+        const loc = locObj ? ownString(locObj, "name") : ownString(target, "location");
+        const title = truncateText(name, MAX_TITLE_CHARS) ?? "Reservation";
+        const location = truncateText(loc, MAX_LOCATION_CHARS);
+        const description = conf ? truncateText(`Confirmation: ${conf}`, MAX_DESCRIPTION_CHARS) : undefined;
         results.push({
           sourceKey: `mail:ld:res:${hashKey([mailbox, conf ?? messageId, name, when.start])}`,
-          title: name, time: when, category: type === "EventReservation" ? "event" : "reservation",
-          ...(loc ? { location: loc } : {}),
-          ...(conf ? { description: `Confirmation: ${conf}` } : {}),
+          title, time: when, category: type === "EventReservation" ? "event" : "reservation",
+          ...(location ? { location } : {}),
+          ...(description ? { description } : {}),
         });
       }
     }
@@ -246,62 +330,72 @@ function extractSchemaOrg(html: string, mailbox: string, messageId: string, fall
 }
 
 function extractPlainTextReservation(subject: string, text: string, mailbox: string, messageId: string, fallbackZone: TimeZoneId): ExtractedMailEvent[] {
-  const combined = `${subject}\n${text}`;
-  const confMatch = combined.match(/(?:confirmation|booking|reference|locator)\s*(?:code|number|#|:)?\s*[:#]?\s*([A-Z0-9-]{4,20})/i);
+  const safeSubject = subject.length > MAX_SUBJECT_CHARS ? subject.slice(0, MAX_SUBJECT_CHARS) : subject;
+  const safeText = text.length > MAX_TEXT_CHARS ? text.slice(0, MAX_TEXT_CHARS) : text;
+  const combined = `${safeSubject}\n${safeText}`;
+  const confMatch = combined.match(/(?:confirmation|booking|reference|locator)(?:[ \t]+(?:code|number))?[ \t]*[:#][ \t]*([A-Z0-9-]{4,20})/i);
   const conf = confMatch?.[1];
 
   // 1. Flight pattern: Flight <code/number> + Departure: YYYY-MM-DD HH:MM / Arrival: YYYY-MM-DD HH:MM
-  const depMatch = combined.match(/departure\s*[:\-]\s*(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)/i);
+  const depMatch = combined.match(/departure[ \t]*[:\-][ \t]*(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)/i);
   if (depMatch && /\bflight\b/i.test(combined)) {
-    const arrMatch = combined.match(/arrival\s*[:\-]\s*(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)/i);
+    const arrMatch = combined.match(/arrival[ \t]*[:\-][ \t]*(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)/i);
     const when = parseDateTimeToEventTime(depMatch[1], arrMatch?.[1], fallbackZone);
     if (when) {
-      const flightMatch = combined.match(/\bflight\s+([A-Z]{2}\s?\d{1,4})\b/i);
-      const routeMatch = combined.match(/\b([A-Z]{3})\s*(?:->|→|to)\s*([A-Z]{3})\b/);
-      const title = flightMatch
-        ? `Flight ${flightMatch[1].replace(/\s+/g, "")}${routeMatch ? ` (${routeMatch[1]} → ${routeMatch[2]})` : ""}`
-        : subject.trim() || "Flight";
+      const flightMatch = combined.match(/\bflight[ \t]+([A-Z]{2}[ \t]?\d{1,4})\b/i);
+      const routeMatch = combined.match(/\b([A-Z]{3})[ \t]*(?:->|→|to)[ \t]*([A-Z]{3})\b/);
+      const rawTitle = flightMatch
+        ? `Flight ${flightMatch[1].replace(/[ \t]+/g, "")}${routeMatch ? ` (${routeMatch[1]} → ${routeMatch[2]})` : ""}`
+        : safeSubject.trim() || "Flight";
+      const title = truncateText(rawTitle, MAX_TITLE_CHARS) ?? "Flight";
+      const location = truncateText(routeMatch?.[1], MAX_LOCATION_CHARS);
+      const description = conf ? truncateText(`Confirmation: ${conf}`, MAX_DESCRIPTION_CHARS) : undefined;
       return [{
         sourceKey: `mail:txt:flight:${hashKey([mailbox, conf ?? messageId, title, when.start])}`,
         title, time: when, category: "flight",
-        ...(routeMatch ? { location: routeMatch[1] } : {}),
-        ...(conf ? { description: `Confirmation: ${conf}` } : {}),
+        ...(location ? { location } : {}),
+        ...(description ? { description } : {}),
       }];
     }
   }
 
   // 2. Hotel pattern: Check-in: YYYY-MM-DD & Check-out: YYYY-MM-DD
-  const checkinMatch = combined.match(/check-?in\s*[:\-]\s*(\d{4}-\d{2}-\d{2})/i);
+  const checkinMatch = combined.match(/check-?in[ \t]*[:\-][ \t]*(\d{4}-\d{2}-\d{2})/i);
   if (checkinMatch) {
-    const checkoutMatch = combined.match(/check-?out\s*[:\-]\s*(\d{4}-\d{2}-\d{2})/i);
+    const checkoutMatch = combined.match(/check-?out[ \t]*[:\-][ \t]*(\d{4}-\d{2}-\d{2})/i);
     const when = parseDateTimeToEventTime(checkinMatch[1], checkoutMatch?.[1], fallbackZone);
     if (when) {
-      const hotelMatch = combined.match(/(?:(?:hotel|property)\s*[:\-]|stay at)\s*([^\n\r,]{2,80})/i);
-      const title = hotelMatch ? `Stay at ${hotelMatch[1].trim()}` : subject.trim() || "Hotel reservation";
-      const locMatch = combined.match(/address\s*[:\-]\s*([^\n\r]{2,120})/i);
+      const hotelMatch = combined.match(/(?:(?:hotel|property)[ \t]*[:\-]|stay at)[ \t]*([^\n\r,]{2,80})/i);
+      const rawTitle = hotelMatch ? `Stay at ${hotelMatch[1].trim()}` : safeSubject.trim() || "Hotel reservation";
+      const title = truncateText(rawTitle, MAX_TITLE_CHARS) ?? "Hotel reservation";
+      const locMatch = combined.match(/address[ \t]*[:\-][ \t]*([^\n\r]{2,120})/i);
+      const location = truncateText(locMatch?.[1], MAX_LOCATION_CHARS);
+      const description = conf ? truncateText(`Confirmation: ${conf}`, MAX_DESCRIPTION_CHARS) : undefined;
       return [{
         sourceKey: `mail:txt:hotel:${hashKey([mailbox, conf ?? messageId, title, when.start])}`,
         title, time: when, category: "hotel",
-        ...(locMatch ? { location: locMatch[1].trim() } : {}),
-        ...(conf ? { description: `Confirmation: ${conf}` } : {}),
+        ...(location ? { location } : {}),
+        ...(description ? { description } : {}),
       }];
     }
   }
 
   // 3. Generic reservation / event confirmation: Reservation / Ticket + Date/Start: YYYY-MM-DD HH:MM
   if (/\b(?:reservation|booking confirmation|ticket|itinerary)\b/i.test(combined)) {
-    const startMatch = combined.match(/(?:date|when|start|time)\s*[:\-]\s*(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)/i);
+    const startMatch = combined.match(/(?:date|when|start|time)[ \t]*[:\-][ \t]*(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)/i);
     if (startMatch) {
-      const endMatch = combined.match(/(?:end|until)\s*[:\-]\s*(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)/i);
+      const endMatch = combined.match(/(?:end|until)[ \t]*[:\-][ \t]*(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)/i);
       const when = parseDateTimeToEventTime(startMatch[1], endMatch?.[1], fallbackZone);
       if (when) {
-        const locMatch = combined.match(/(?:location|venue|at)\s*[:\-]\s*([^\n\r]{2,120})/i);
-        const title = subject.trim() || "Reservation";
+        const locMatch = combined.match(/(?:location|venue|at)[ \t]*[:\-][ \t]*([^\n\r]{2,120})/i);
+        const title = truncateText(safeSubject, MAX_TITLE_CHARS) ?? "Reservation";
+        const location = truncateText(locMatch?.[1], MAX_LOCATION_CHARS);
+        const description = conf ? truncateText(`Confirmation: ${conf}`, MAX_DESCRIPTION_CHARS) : undefined;
         return [{
           sourceKey: `mail:txt:res:${hashKey([mailbox, conf ?? messageId, title, when.start])}`,
           title, time: when, category: "reservation",
-          ...(locMatch ? { location: locMatch[1].trim() } : {}),
-          ...(conf ? { description: `Confirmation: ${conf}` } : {}),
+          ...(location ? { location } : {}),
+          ...(description ? { description } : {}),
         }];
       }
     }
@@ -310,28 +404,57 @@ function extractPlainTextReservation(subject: string, text: string, mailbox: str
   return [];
 }
 
-/** Decode basic quoted-printable sequences in raw .eml parts so JSON-LD scripts remain parseable. */
+/** Decode quoted-printable sequences on a bounded HTML MIME part so JSON-LD scripts remain parseable. */
 function decodeQuotedPrintable(raw: string): string {
-  return raw
+  const bounded = raw.length > MAX_HTML_CHARS ? raw.slice(0, MAX_HTML_CHARS) : raw;
+  return bounded
     .replace(/=\r?\n/g, "")
     .replace(/=([0-9A-Fa-f]{2})/g, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)));
 }
 
-/** Extract decoded text/html bodies (base64, quoted-printable, or raw) from an RFC 5322 .eml message. */
+/** Extract bounded, decoded text/html bodies (base64, quoted-printable, or raw) from an RFC 5322 .eml in linear time. */
 function extractHtmlPartsFromEml(raw: string): string[] {
-  const parts: string[] = [raw, decodeQuotedPrintable(raw)];
-  const mimePartRe = /Content-Type:\s*text\/html[^\r\n]*\r?\n([\s\S]*?)\r?\n\r?\n([\s\S]*?)(?=\r?\n--|$)/gi;
-  let m: RegExpExecArray | null;
-  while ((m = mimePartRe.exec(raw)) !== null) {
-    const headers = m[1];
-    const body = m[2].trim();
-    if (/Content-Transfer-Encoding:\s*base64/i.test(headers)) {
-      try { parts.push(Buffer.from(body.replace(/\s+/g, ""), "base64").toString("utf8")); } catch { /* ignore */ }
-    } else if (/Content-Transfer-Encoding:\s*quoted-printable/i.test(headers)) {
-      parts.push(decodeQuotedPrintable(body));
-    } else {
-      parts.push(body);
+  if (!raw || raw.length > MAX_EML_BYTES) return [];
+  const lower = raw.toLowerCase();
+  const parts: string[] = [];
+  let cursor = 0;
+
+  while (cursor < lower.length && parts.length < 8) {
+    const ctIdx = lower.indexOf("content-type:", cursor);
+    if (ctIdx < 0) break;
+    const lineEnd = lower.indexOf("\n", ctIdx);
+    const headerLine = lower.slice(ctIdx, lineEnd < 0 ? lower.length : lineEnd);
+    if (!headerLine.includes("text/html")) {
+      cursor = lineEnd < 0 ? lower.length : lineEnd + 1;
+      continue;
     }
+    const sepCrlf = raw.indexOf("\r\n\r\n", ctIdx);
+    const sepLf = raw.indexOf("\n\n", ctIdx);
+    const sepIdx = sepCrlf >= 0 && (sepLf < 0 || sepCrlf < sepLf) ? sepCrlf : sepLf;
+    if (sepIdx < 0) break;
+    const sepLen = sepIdx === sepCrlf ? 4 : 2;
+    const headersLower = lower.slice(ctIdx, sepIdx);
+    const bodyStart = sepIdx + sepLen;
+    const nextCrlfBoundary = raw.indexOf("\r\n--", bodyStart);
+    const nextLfBoundary = raw.indexOf("\n--", bodyStart);
+    const bodyEnd = nextCrlfBoundary >= 0 && (nextLfBoundary < 0 || nextCrlfBoundary < nextLfBoundary)
+      ? nextCrlfBoundary
+      : nextLfBoundary >= 0 ? nextLfBoundary : raw.length;
+    const rawBody = raw.slice(bodyStart, bodyEnd).trim();
+    cursor = bodyEnd;
+    if (!rawBody) continue;
+    if (headersLower.includes("content-transfer-encoding:") && headersLower.includes("base64")) {
+      const decoded = decodeBoundedBase64(rawBody, MAX_HTML_CHARS);
+      if (decoded) parts.push(decoded);
+    } else if (headersLower.includes("content-transfer-encoding:") && headersLower.includes("quoted-printable")) {
+      if (rawBody.length <= MAX_HTML_CHARS) parts.push(decodeQuotedPrintable(rawBody));
+    } else if (rawBody.length <= MAX_HTML_CHARS) {
+      parts.push(rawBody);
+    }
+  }
+
+  if (parts.length === 0 && lower.includes("application/ld+json")) {
+    parts.push(raw.length > MAX_HTML_CHARS ? raw.slice(0, MAX_HTML_CHARS) : raw);
   }
   return parts;
 }
@@ -343,24 +466,35 @@ export function extractEventsFromMessage(
   const results: ExtractedMailEvent[] = [];
   const seenKeys = new Set<string>();
   const add = (item: ExtractedMailEvent) => {
-    if (seenKeys.has(item.sourceKey)) return;
+    if (results.length >= MAX_EVENTS_PER_MESSAGE || seenKeys.has(item.sourceKey)) return;
     seenKeys.add(item.sourceKey);
-    results.push(item);
+    const title = truncateText(item.title, MAX_TITLE_CHARS) ?? "Event";
+    const location = truncateText(item.location, MAX_LOCATION_CHARS);
+    const description = truncateText(item.description, MAX_DESCRIPTION_CHARS);
+    results.push({
+      ...item,
+      title,
+      ...(location ? { location } : { location: undefined }),
+      ...(description ? { description } : { description: undefined }),
+    });
   };
 
   // 1. iCalendar invites (from BP22 Mail calendarInvite, .ics attachments, or inline VCALENDAR)
   const icsBlobs: string[] = [];
-  if (message.calendarInvite?.raw) icsBlobs.push(message.calendarInvite.raw);
-  icsBlobs.push(...extraIcs);
-  if (message.text?.includes("BEGIN:VCALENDAR") && message.text.includes("BEGIN:VEVENT")) {
-    const start = message.text.indexOf("BEGIN:VCALENDAR");
-    const end = message.text.indexOf("END:VCALENDAR", start);
-    if (end > start) icsBlobs.push(message.text.slice(start, end + "END:VCALENDAR".length));
+  if (message.calendarInvite?.raw && message.calendarInvite.raw.length <= MAX_ICS_BYTES) icsBlobs.push(message.calendarInvite.raw);
+  for (const blob of extraIcs) if (blob.length <= MAX_ICS_BYTES) icsBlobs.push(blob);
+  const boundedText = message.text && message.text.length > MAX_TEXT_CHARS ? message.text.slice(0, MAX_TEXT_CHARS) : message.text;
+  if (boundedText?.includes("BEGIN:VCALENDAR") && boundedText.includes("BEGIN:VEVENT")) {
+    const start = boundedText.indexOf("BEGIN:VCALENDAR");
+    const end = boundedText.indexOf("END:VCALENDAR", start);
+    if (end > start) icsBlobs.push(boundedText.slice(start, end + "END:VCALENDAR".length));
   }
   for (const rawIcs of icsBlobs) {
+    if (results.length >= MAX_EVENTS_PER_MESSAGE) break;
     try {
       const parsed = importICalendar(rawIcs, time);
       for (const entry of parsed.events) {
+        if (results.length >= MAX_EVENTS_PER_MESSAGE) break;
         const loc = entry.kept?.find((p) => p.name === "LOCATION")?.value;
         const desc = entry.kept?.find((p) => p.name === "DESCRIPTION")?.value;
         add({
@@ -504,16 +638,18 @@ export function mailEventCapabilities(options: {
             for (const att of message.attachments ?? []) {
               const isIcs = att.type?.toLowerCase().includes("text/calendar") || att.name?.toLowerCase().endsWith(".ics");
               if (!isIcs || message.calendarInvite?.raw) continue;
+              if (att.size !== undefined && att.size > MAX_ICS_BYTES) continue;
               try {
                 const file = await capRegistry.execute("mail.attachment.get", { mailbox, message: message.id, attachment: att.blobId }, context) as { content?: string };
-                if (file.content) extraIcs.push(Buffer.from(file.content, "base64").toString("utf8"));
+                const decodedIcs = file.content ? decodeBoundedBase64(file.content, MAX_ICS_BYTES) : undefined;
+                if (decodedIcs) extraIcs.push(decodedIcs);
               } catch { /* ignore unreadable attachment */ }
             }
             let rawOriginal: string | undefined;
             if (!message.calendarInvite?.raw) {
               try {
                 const orig = await capRegistry.execute("mail.message.original.get", { mailbox, message: message.id }, context) as { content?: string };
-                if (orig.content) rawOriginal = Buffer.from(orig.content, "base64").toString("utf8");
+                if (orig.content) rawOriginal = decodeBoundedBase64(orig.content, MAX_EML_BYTES);
               } catch { /* original export optional */ }
             }
             const extracted = extractEventsFromMessage(message, mailbox, fallbackZone, time, extraIcs, rawOriginal);
@@ -539,24 +675,27 @@ export function mailEventCapabilities(options: {
               const id = randomUUID();
               const uid = item.uid ?? `mail-${id}@open-workspace`;
               const series: EventSeries = { uid, time: item.time };
+              const safeTitle = truncateText(item.title, MAX_TITLE_CHARS) ?? "Event";
+              const safeLocation = truncateText(item.location, MAX_LOCATION_CHARS);
+              const safeDescription = truncateText(item.description, MAX_DESCRIPTION_CHARS);
               const mailSource: EventMailSource = {
-                mailbox, messageId: message.id, subject: message.subject?.trim() || item.title, category: item.category,
+                mailbox, messageId: message.id, subject: truncateText(message.subject, MAX_SUBJECT_CHARS) ?? truncateText(safeTitle, MAX_SUBJECT_CHARS) ?? "Event", category: item.category,
               };
               const record: EventRecord = {
-                id, workspace: context.workspace, calendar: calendar.id, series, title: item.title,
-                ...(item.description ? { description: item.description } : {}),
-                ...(item.location ? { location: item.location } : {}),
+                id, workspace: context.workspace, calendar: calendar.id, series, title: safeTitle,
+                ...(safeDescription ? { description: safeDescription } : {}),
+                ...(safeLocation ? { location: safeLocation } : {}),
                 mailSource, attendees: [], attachments: [],
                 busy: item.time.kind !== "allDay", visibility: "private",
                 ...seriesBounds(series), version: 1, createdBy: context.actor.id, createdAt: at, updatedAt: at,
               };
-              await repository.atomically(async (store) => {
+              const inserted = await repository.atomically(async (store): Promise<boolean> => {
                 if (calendar.version === 0) {
                   const kept = await store.calendar(context.workspace, calendar.id);
                   if (!kept) await store.putCalendar({ ...calendar, version: 1, createdAt: at, updatedAt: at });
                 }
                 const again = await store.mailImport(context.workspace, context.actor.id, item.sourceKey);
-                if (again) { skippedExisting += 1; return; }
+                if (again) { skippedExisting += 1; return false; }
                 await store.putEvent(record);
                 await store.putMailImport({
                   workspace: context.workspace, person: context.actor.id, sourceKey: item.sourceKey,
@@ -565,8 +704,11 @@ export function mailEventCapabilities(options: {
                 await events.publish(context, calendarEvents.eventCreated.type, {
                   calendar: record.calendar, event: record.id, version: 1, imported: true,
                 }, { subject: record.calendar });
+                return true;
               });
-              created.push({ eventId: record.id, title: record.title, category: item.category, mailbox, messageId: message.id, start: item.time.start });
+              if (inserted) {
+                created.push({ eventId: record.id, title: record.title, category: item.category, mailbox, messageId: message.id, start: item.time.start });
+              }
             }
           }
         }

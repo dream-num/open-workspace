@@ -509,7 +509,7 @@ export const calendar: ServerModule = {
         ...visitorBookingCapabilities(publishedBookings),
         ...appointmentCapabilities(repository, access, time, services.get(EVENTS)),
         ...calendarCapabilities(repository, services.get(EVENTS), time),
-        ...resourceCapabilities(repository, services.get(EVENTS), time),
+        ...resourceCapabilities(repository, access, services.get(EVENTS), time),
         ...workLocationCapabilities({ repository, access, events: services.get(EVENTS), time, workingLocationEnabled }),
         insightsCapability({ repository, time, ...(memberships ? { memberships } : {}), timeInsightsEnabled }),
         ...mailEventCapabilities({ repository, access, events: services.get(EVENTS), time, ...(configuration ? { configuration } : {}), registry: () => services.find(CAPABILITIES) }),

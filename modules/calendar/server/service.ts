@@ -562,7 +562,8 @@ export function eventCapabilities(options: {
       return found;
     }),
     aiScheduleCapability({
-      time, repository, memberships, models: options.models ?? (() => undefined), registry: options.registry ?? (() => undefined),
+      time, repository, access, memberships, models: options.models ?? (() => undefined), registry: options.registry ?? (() => undefined),
+      ...(options.workingLocationEnabled ? { workingLocationEnabled: options.workingLocationEnabled } : {}),
       availability: async (context, people, from, to, zone, excludeEventId) => {
         if (memberships && (await memberships.people(context.workspace, people)).length !== people.length) return;
         const found: AvailabilityForScheduling[] = [];
@@ -648,6 +649,8 @@ export function eventCapabilities(options: {
     capability<{ calendar: string }>(ops.unsubscribeCalendar, async (input, context) => {
       if (context.actor.kind !== "person") throw new WorkspaceError("forbidden", "Subscriptions belong to a person.");
       await repository.atomically(async (store) => {
+        const had = (await store.subscriptions(context.workspace, context.actor.id)).some((s) => s.calendar === input.calendar);
+        if (!had) return;
         await store.removeSubscription(context.workspace, context.actor.id, input.calendar);
         await publish(context, calendarEvents.subscriptionChanged.type, { calendar: input.calendar }, { person: context.actor.id, subscribed: false });
       });
@@ -824,16 +827,30 @@ export function eventCapabilities(options: {
         const nextSeries = changedTime ? overrideOccurrence(series, { recurrenceId: rid, time: changedTime.time }) : series;
         const occurrences = [...(before.occurrences ?? []).filter((entry) => entry.recurrenceId !== rid), ...(extras.length ? [{ recurrenceId: rid, attendees: extras }] : [])];
         const { occurrences: _was, ...rest } = before;
-        const next: EventRecord = { ...rest, ...(occurrences.length ? { occurrences } : {}), series: nextSeries, version: before.version + 1, updatedAt: at };
+        let next: EventRecord = { ...rest, ...(occurrences.length ? { occurrences } : {}), series: nextSeries, version: before.version + 1, updatedAt: at };
         Object.assign(next, seriesBounds(next.series));
         const when = changedTime?.time ?? occurrenceTime(nextSeries, rid);
         // Who had this occurrence hears its new time; whoever is new to it is invited to it alone (RFC 5546, RECURRENCE-ID).
         const changed = changedTime ? await tell(context, "changed", next, [...before.attendees, ...previous.filter((person) => extras.includes(person))], when, rid) : async () => {};
         const invite = await tell(context, "new", next, extras.filter((person) => !previous.includes(person)), when, rid);
         await repository.atomically(async (store) => {
+          if (changedTime && next.resources?.length) {
+            const activeIds = new Set((await store.resources(context.workspace)).filter((r) => r.active).map((r) => r.id));
+            const existingIds = next.resources.map((r) => r.resourceId).filter((id) => activeIds.has(id));
+            if (existingIds.length > 0) {
+              next = { ...next, resources: await resolveResourceBookings(store, time, context.workspace, existingIds, next.series, next.firstAt, next.lastAt, next.id) };
+            } else {
+              const { resources: _r, ...withoutRes } = next;
+              next = withoutRes;
+            }
+          }
+          if (changedTime || attendees) {
+            next = await applyAutoDeclinesForAttendees(store, time, context.workspace, next, Boolean(changedTime));
+          }
           await store.putEvent(next);
           await saveReminder(store, context, next.id, input.reminderMinutes);
           await publish(context, calendarEvents.eventUpdated.type, next, { event: next.id, version: next.version, scope, recurrenceId, fields: [...changedTime ? ["time"] : [], ...attendees ? ["attendees"] : []] });
+          await declineExistingOnOoo(store, events, time, context, next);
           await changed();
           await invite();
         });
@@ -849,7 +866,7 @@ export function eventCapabilities(options: {
         const moves = JSON.stringify(following.time) !== JSON.stringify(parts.following.time) || recurrence === null;
         const { record: carried, dropped: lost } = narrowed(before, (rid) => rid >= split && !moves);
         const dropped = [...new Set([...changedOnes, ...lost.filter((rid) => rid >= split)])];
-        const later: EventRecord = {
+        let later: EventRecord = {
           ...details({ ...carried, id, series: following }), ...(changedTime?.defaults.length ? { defaults: changedTime.defaults } : {}),
           ...seriesBounds(following), version: 1, createdBy: context.actor.id, createdAt: at, updatedAt: at,
         };
@@ -859,11 +876,30 @@ export function eventCapabilities(options: {
         await repository.atomically(async (store) => {
           if (target) await kept(store, target);
           await store.putEvent(earlier);
+          if (input.resources !== undefined || (moves && later.resources?.length)) {
+            let requestedIds: string[];
+            if (input.resources !== undefined) {
+              requestedIds = input.resources;
+            } else {
+              const activeIds = new Set((await store.resources(context.workspace)).filter((r) => r.active).map((r) => r.id));
+              requestedIds = (later.resources ?? []).map((r) => r.resourceId).filter((rid) => activeIds.has(rid));
+            }
+            if (requestedIds.length > 0) {
+              later = { ...later, resources: await resolveResourceBookings(store, time, context.workspace, requestedIds, later.series, later.firstAt, later.lastAt, before.id) };
+            } else {
+              const { resources: _r, ...withoutRes } = later;
+              later = withoutRes;
+            }
+          }
+          if (attendees || moves) {
+            later = await applyAutoDeclinesForAttendees(store, time, context.workspace, later, Boolean(moves));
+          }
           await store.putEvent(later);
           for (const pref of await store.reminders(context.workspace, earlier.id)) await store.saveReminder(context.workspace, later.id, { ...pref, selection: randomUUID() });
           await saveReminder(store, context, later.id, input.reminderMinutes);
           await publish(context, calendarEvents.eventUpdated.type, earlier, { event: earlier.id, version: earlier.version, scope, recurrenceId, fields: ["recurrence"] });
           await publish(context, calendarEvents.eventCreated.type, later, { event: later.id, version: 1 });
+          await declineExistingOnOoo(store, events, time, context, later);
           await moved();
           await invite();
         });
@@ -885,7 +921,13 @@ export function eventCapabilities(options: {
       await repository.atomically(async (store) => {
         if (target) await kept(store, target);
         if (input.resources !== undefined || (retimedNow && after.resources?.length)) {
-          const requestedIds = input.resources !== undefined ? input.resources : (after.resources ?? []).map((r) => r.resourceId);
+          let requestedIds: string[];
+          if (input.resources !== undefined) {
+            requestedIds = input.resources;
+          } else {
+            const activeIds = new Set((await store.resources(context.workspace)).filter((r) => r.active).map((r) => r.id));
+            requestedIds = (after.resources ?? []).map((r) => r.resourceId).filter((rid) => activeIds.has(rid));
+          }
           if (requestedIds.length > 0) {
             after = { ...after, resources: await resolveResourceBookings(store, time, context.workspace, requestedIds, after.series, after.firstAt, after.lastAt, after.id) };
           } else {
@@ -894,7 +936,7 @@ export function eventCapabilities(options: {
           }
         }
         if (attendees || retimedNow) {
-          after = await applyAutoDeclinesForAttendees(store, time, context.workspace, after);
+          after = await applyAutoDeclinesForAttendees(store, time, context.workspace, after, retimedNow);
         }
         await store.putEvent(after);
         await saveReminder(store, context, after.id, input.reminderMinutes);

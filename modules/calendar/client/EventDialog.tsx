@@ -187,6 +187,8 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const content = JSON.stringify([title, rule, description, location, calendar, guests, visibility, busy, meetingState, eventKind, autoDecline, selectedResources]);
   const initialContent = useRef(content);
   const meetingChanged = initialMeeting ? meetingState !== "attached" : meetingState !== "none";
+  const kindChanged = eventKind !== (event?.eventKind ?? "default") || (eventKind !== "default" && autoDecline !== (event?.autoDecline ?? true));
+  const resourcesChanged = (event?.resources ?? []).map((r) => r.id).sort().join(",") !== [...selectedResources].sort().join(",");
   const onlyReminder = event && reminder !== (event.reminderMinutes ?? null) && initialContent.current === content && initial.current === snapshot() && !choice;
   const timeInput = (): TimeInput => {
     if (allDay) return { kind: "allDay", start: startDate, end: addDays(endDate < startDate ? startDate : endDate, 1) };
@@ -470,6 +472,6 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
         <button type="submit" className="cal-filled" disabled={saving || !calendar}>{t("calendar.save")}</button>
       </div>
     </form>
-    {asking && <ScopeDialog title={t("calendar.editRecurring")} choices={rule !== event?.recurrence || meetingChanged ? ["following", "all"] : undefined} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void save(scope); }}/>}
+    {asking && <ScopeDialog title={t("calendar.editRecurring")} choices={rule !== event?.recurrence || meetingChanged || kindChanged || resourcesChanged ? ["following", "all"] : undefined} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void save(scope); }}/>}
   </Modal>;
 }

@@ -9,6 +9,7 @@ import { expandSeries, type EventSeries } from "@open-workspace/intl/recurrence"
 import { epochMilliseconds, instant, type ITimeService } from "@open-workspace/intl/time";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
+import { atLeast, type CalendarAccess } from "./access.ts";
 import type { BuildingRecord, CalendarRepository, EventRecord, EventResourceBooking, ResourceKind, ResourceRecord } from "./repository.ts";
 
 /*
@@ -307,6 +308,17 @@ export function eventIntervals(time: ITimeService, series: EventSeries, from: nu
     .filter(([s, e]) => e > s);
 }
 
+/** Return excludeEventId only if it names an event the caller may read (prevents blind exclusion probing). */
+export async function readableExcludeEventId(
+  repository: CalendarRepository, access: CalendarAccess, context: ExecutionContext, excludeEventId?: string,
+): Promise<string | undefined> {
+  if (!excludeEventId) return undefined;
+  const record = await repository.event(context.workspace, excludeEventId);
+  if (!record) return undefined;
+  const reach = await access.event(context, record);
+  return reach.invited || atLeast(reach.level, "read") ? record.id : undefined;
+}
+
 /** Compute merged busy spans for each requested resource ID over `[from, to]`. */
 export async function resourceBusyMap(
   store: CalendarRepository, time: ITimeService, workspace: string, resourceIds: string[], from: number, to: number, excludeEventId?: string,
@@ -369,8 +381,9 @@ export async function resolveResourceBookings(
       throw new WorkspaceError("not_found", `Resource ${id} does not exist or is inactive in this organization. calendar.resource.list names bookable resources.`, { hintCapabilities: ["calendar.resource.list"] });
     }
   }
-  const from = firstAt;
-  const to = lastAt !== null ? Math.min(lastAt, firstAt + HORIZON_DAYS * DAY) : firstAt + HORIZON_DAYS * DAY;
+  const nowMs = epochMilliseconds(time.now());
+  const from = lastAt === null && firstAt < nowMs - 2 * DAY ? nowMs - 2 * DAY : firstAt;
+  const to = lastAt !== null ? Math.min(lastAt, from + HORIZON_DAYS * DAY) : from + HORIZON_DAYS * DAY;
   const candidateIntervals = eventIntervals(time, series, from, to);
   const busyMap = await resourceBusyMap(store, time, workspace, unique, from, to, excludeEventId);
   return unique.map((resourceId) => {
@@ -403,7 +416,7 @@ export async function eventResourceViews(
   return views.length > 0 ? views : undefined;
 }
 
-export function resourceCapabilities(repository: CalendarRepository, events: Events, time: ITimeService): Capability[] {
+export function resourceCapabilities(repository: CalendarRepository, access: CalendarAccess, events: Events, time: ITimeService): Capability[] {
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
   const now = () => epochMilliseconds(time.now());
   const cleanList = (items?: string[]) => [...new Set((items ?? []).map((item) => item.trim()).filter(Boolean))];
@@ -483,7 +496,8 @@ export function resourceCapabilities(repository: CalendarRepository, events: Eve
         const from = epochMilliseconds(input.from), to = epochMilliseconds(input.to);
         if (to <= from) throw new WorkspaceError("invalid_input", "to must be later than from.");
         if (to - from > LONGEST_RANGE) throw new WorkspaceError("invalid_input", "Ask for at most 400 days at a time.");
-        busyMap = await resourceBusyMap(repository, time, context.workspace, filtered.map((r) => r.id), from, to, input.excludeEventId);
+        const safeExcludeId = await readableExcludeEventId(repository, access, context, input.excludeEventId);
+        busyMap = await resourceBusyMap(repository, time, context.workspace, filtered.map((r) => r.id), from, to, safeExcludeId);
       }
       return {
         resources: filtered.map((r) => resourceView(r, buildingMap, busyMap ? (busyMap.get(r.id)?.length ?? 0) === 0 : undefined)),
@@ -493,11 +507,6 @@ export function resourceCapabilities(repository: CalendarRepository, events: Eve
       requireAdmin(context);
       const name = input.name.trim();
       if (!name) throw new WorkspaceError("invalid_input", "A resource needs a name.");
-      const buildings = await repository.buildings(context.workspace);
-      const buildingMap = new Map(buildings.map((b) => [b.id, b]));
-      if (input.buildingId && !buildingMap.has(input.buildingId)) {
-        throw new WorkspaceError("not_found", `Building ${input.buildingId} does not exist in this organization.`);
-      }
       const at = now();
       const record: ResourceRecord = {
         id: `res-${randomUUID()}`, workspace: context.workspace, kind: input.kind, name,
@@ -508,20 +517,26 @@ export function resourceCapabilities(repository: CalendarRepository, events: Eve
         ...(input.description?.trim() ? { description: input.description.trim() } : {}),
         active: input.active ?? true, version: 1, createdAt: at, updatedAt: at,
       };
-      await repository.atomically(async (store) => {
+      const buildingMap = await repository.atomically(async (store) => {
+        const buildings = await store.buildings(context.workspace);
+        const map = new Map(buildings.map((b) => [b.id, b]));
+        if (input.buildingId && !map.has(input.buildingId)) {
+          throw new WorkspaceError("not_found", `Building ${input.buildingId} does not exist in this organization.`);
+        }
         await store.putResource(record);
         await events.publish(context, resourceEvents.resourceChanged.type, { id: record.id, kind: record.kind, action: "created", version: 1 }, { subject: record.id });
+        return map;
       });
       return resourceView(record, buildingMap);
     }),
     capability<{ id: string; expectedVersion: number; kind?: ResourceKind; name?: string; buildingId?: string | null; floor?: string | null; capacity?: number | null; features?: string[]; description?: string | null; active?: boolean }>(ops.updateResource, async (input, context) => {
       requireAdmin(context);
-      const buildings = await repository.buildings(context.workspace);
-      const buildingMap = new Map(buildings.map((b) => [b.id, b]));
-      if (input.buildingId && !buildingMap.has(input.buildingId)) {
-        throw new WorkspaceError("not_found", `Building ${input.buildingId} does not exist in this organization.`);
-      }
-      const updated = await repository.atomically(async (store) => {
+      const { next: updated, buildingMap } = await repository.atomically(async (store) => {
+        const buildings = await store.buildings(context.workspace);
+        const map = new Map(buildings.map((b) => [b.id, b]));
+        if (input.buildingId && !map.has(input.buildingId)) {
+          throw new WorkspaceError("not_found", `Building ${input.buildingId} does not exist in this organization.`);
+        }
         const current = await store.resource(context.workspace, input.id);
         if (!current) throw new WorkspaceError("not_found", `Resource ${input.id} does not exist.`);
         if (current.version !== input.expectedVersion) throw new WorkspaceError("conflict", `${current.name} is at version ${current.version}. Read it again before updating.`);
@@ -542,7 +557,7 @@ export function resourceCapabilities(repository: CalendarRepository, events: Eve
         };
         await store.putResource(next);
         await events.publish(context, resourceEvents.resourceChanged.type, { id: next.id, kind: next.kind, action: "updated", version: next.version }, { subject: next.id });
-        return next;
+        return { next, buildingMap: map };
       });
       return resourceView(updated, buildingMap);
     }),
@@ -564,7 +579,8 @@ export function resourceCapabilities(repository: CalendarRepository, events: Eve
       const allResources = await repository.resources(context.workspace);
       const byId = new Map(allResources.map((r) => [r.id, r]));
       const existing = unique.filter((id) => byId.has(id));
-      const busyMap = await resourceBusyMap(repository, time, context.workspace, existing, from, to, input.excludeEventId);
+      const safeExcludeId = await readableExcludeEventId(repository, access, context, input.excludeEventId);
+      const busyMap = await resourceBusyMap(repository, time, context.workspace, existing, from, to, safeExcludeId);
       return {
         from: instant(from), to: instant(to),
         resources: existing.map((id) => {

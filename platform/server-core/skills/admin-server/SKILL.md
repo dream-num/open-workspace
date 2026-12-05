@@ -22,6 +22,7 @@ Open Workspace {{version}}. Use this when the deployment's administrator sets up
 
 - `capability:admin.setting.list` with scope `deployment`: every `workspace.` setting with the value the environment and the deployment file set, a secret only as set or not. An organization's administrator who is not the deployment's is refused there, and sees only `setting:workspace.embedOrigins` and the other settings of the organization with scope `organization`.
 - `capability:workspace.status.get`: which parts of the server run and what each can do now.
+- `capability:admin.monitoring.health.get`: single-machine operational health, database and storage readiness, disk usage, queue backlog, outbox lag, active WebSocket/collaboration sessions, TLS certificate expiry, and Node.js memory/event-loop lag (deployment administrators only).
 
 ## Steps
 
@@ -46,7 +47,8 @@ On the server's machines: the variables or the deployment file, the TLS files, t
 
 - `capability:admin.setting.list` with scope `deployment` after the restart: the values in effect.
 - `capability:workspace.status.get`: the parts running as intended, the worker among them where it should be.
-- The server's own `GET /workspace-api/health/ready` answers 200 while it serves. Say which of these you read and that you did not see the machine.
+- `capability:admin.monitoring.health.get`: confirm database, storage, bus, worker, queues, outbox lag, disk usage and TLS certificate expiry are healthy.
+- The server's own `GET /healthz`, `GET /readyz`, and `GET /workspace-api/health/ready` answer 200 while it serves. Say which of these you read and that you did not see the machine.
 
 ## When it fails
 

@@ -110,10 +110,12 @@ import { transportSettingKeys } from "@open-workspace/core/transport";
 import { parseTrustedProxies, requestTransport } from "@open-workspace/server-core/transport";
 import { administers, type Member } from "@open-workspace/core/organization";
 import { createContext, SERVICE_LABELS, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { MONITORING_HEALTH } from "@open-workspace/server-core/monitoring";
 import { installationSignIn } from "./installation.ts";
 import { serveLive } from "./live.ts";
 import { errorFields, fastifyLogger, observeRequests, REQUEST_ID, ROUTE, silent, type Logger, type Routed } from "./logs.ts";
 import { collaborationChanges, collaborationRooms, createMetrics, processMetrics, serveMetrics, socketCounter, workspaceMetrics } from "./metrics.ts";
+import { createMonitoring } from "./monitoring.ts";
 import { collaborationOf } from "@open-workspace/server-core/cluster/gateway";
 import { platformTaskPages } from "./chat-platform-task-page.ts";
 import { installed, serviceLabels } from "./modules.ts";
@@ -474,8 +476,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
     platforms.register(browserChatPlatform);
     outside = chatFixtureTransport(outside);
   }
+  let monitoring: ReturnType<typeof createMonitoring> | undefined;
   const bindings = new Bindings()
     .bind(SERVICE_LABELS, { workspace: workspaceDisplay, ...serviceLabels })
+    .bind(MONITORING_HEALTH, { snapshot: () => monitoring!.snapshot() })
     .bind(TASKS, tasks)
     .bind(REQUESTS, requests)
     .bind(EVENTS, events)
@@ -574,7 +578,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
       gauges.inFlight.dec();
       gauges.requests.inc({ method: end.method, route: end.route, status: String(end.status) });
       gauges.duration.observe({ method: end.method, route: end.route }, end.seconds);
-      const level = end.status >= 500 || end.status === 0 ? "warn" : end.route.startsWith("/workspace-api/health/") ? "debug" : "info";
+      const isHealth = end.route.startsWith("/workspace-api/health/") || end.route === "/healthz" || end.route === "/readyz";
+      const level = end.status >= 500 || end.status === 0 ? "warn" : isHealth ? "debug" : "info";
       log[level]("request", { requestId: end.requestId, method: end.method, route: end.route, status: end.status, ms: Math.round(end.seconds * 1000) });
     },
     upgraded(request, socket) {
@@ -782,6 +787,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const health = { tags: ["server"] };
   app.get(routes.live, { schema: { summary: "Whether the server process answers", ...health } }, async (_request, reply) =>
     reply.header("Cache-Control", "no-store").send({ live: true }));
+  app.get("/healthz", { schema: { summary: "Single-machine liveness probe", ...health } }, async (_request, reply) =>
+    reply.header("Cache-Control", "no-store").send({ status: "ok", live: true }));
   app.get(routes.ready, { schema: { summary: "Whether the server can do its work now", ...health } }, async (_request, reply) => {
     reply.header("Cache-Control", "no-store");
     if (closing) return reply.code(503).send({ ready: false, reason: "The server is shutting down." });
@@ -792,6 +799,11 @@ export async function compose(config: Config, available: ServerModule[] = instal
     if (!reachable) return reply.code(503).send({ ready: false, reason: "The database does not answer." });
     const bytesReachable = await storage.stores.ping().then(() => true, () => false);
     return bytesReachable ? reply.send({ ready: true }) : reply.code(503).send({ ready: false, reason: "The file storage does not answer." });
+  });
+  app.get("/readyz", { schema: { summary: "Single-machine readiness probe with dependency and optional service summary", ...health } }, async (_request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const report = await monitoring!.readiness();
+    return reply.code(report.ready ? 200 : 503).send(report);
   });
 
   // Machines join the cluster here, with a token (N2); this machine keeps its row in the roster when it is a member.
@@ -950,6 +962,28 @@ export async function compose(config: Config, available: ServerModule[] = instal
     }
   });
   const processGauges = processMetrics(metrics);
+  monitoring = createMonitoring({
+    config,
+    version: release,
+    isClosing: () => closing,
+    isDraining: () => machineDraining,
+    isHeld: () => hold.held(),
+    pingDatabase: () => database.ping(),
+    databasePool: () => database.pool(),
+    pingStorage: () => storage.stores.ping(),
+    busState: () => machines.state(),
+    tasks: database.work.tasks,
+    outbox: database.work.outbox,
+    configuration,
+    moduleStatus: async () => (await status()).modules as Record<string, unknown>,
+    publicCertificateExpiresAt: () => certificates.view().serving?.expiresAt,
+    socketCounts: () => sockets.counts(),
+    collaborationRooms: () => rooms.rooms(),
+    eventLoopLag: () => processGauges.lag(),
+    metricsEnabled: () => Boolean(config.metrics),
+    now: machine.clock,
+  });
+  metrics.collect(() => monitoring!.collectMetrics(gauges));
   const scraped = config.metrics ? await serveMetrics(config.metrics, metrics).catch(async (error: unknown) => {
     processGauges.stop();
     await member?.close();

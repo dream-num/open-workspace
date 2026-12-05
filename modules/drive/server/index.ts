@@ -16,6 +16,10 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { teamDriveEvents } from "@open-workspace/core/team-drives";
+import {
+  CREATION_KIND_LABELS, CREATION_KINDS, driveLabelEvents, isCreationKind, normalizeCreationKinds,
+  type CreationKind, type CreationPolicy,
+} from "@open-workspace/core/document-management";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AUTHORIZATION, type AudienceGain } from "@open-workspace/server-core/authorization";
@@ -26,7 +30,8 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
-import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
+import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import { translateSettings } from "@open-workspace/core/configuration";
 import { WHOLE_FILE, type ProgramRoute, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { DOCUMENT_REVIEW, reviewHeld } from "@open-workspace/server-core/document-review";
@@ -49,6 +54,7 @@ import { CREATE_TEAM_DRIVE, fileWriter } from "./projects.ts";
 import { driveSources, isMounted, mountRefusal } from "./sources.ts";
 import { teamDriveCapabilities } from "./team-drives.ts";
 import { fileSearchDefinition, searchFiles, type FileSearchInput } from "./search.ts";
+import { enrichViewsWithLabels, fileLabelSummarySchema, labelCapabilities, labelFieldFilterSchema, matchesLabelFilter, type LabelFieldFilter } from "./labels.ts";
 import { FILES_REPOSITORY, type FilesRepository, type OwnedFile, type StoredContent } from "./repository.ts";
 import { directUpload, sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 import { moveVerification } from "./verify.ts";
@@ -109,7 +115,7 @@ const PRIVATE = "private, no-store";
 /** What a copy of a file's content leaving the workspace is recorded as in the audit log (ENT-013). */
 export const DOWNLOAD = "drive.file.download";
 
-const settings: ConfigDefinition[] = [{
+const settings: ServerConfigDefinition[] = [{
   key: "files.allowSharedDriveCreation", version: 1, type: "boolean", label: "Allow shared drive creation",
   description: "Allow people in this organization to create shared drives. Existing drives keep their members and settings.",
   default: true, scopes: ["organization"], effect: "live",
@@ -117,6 +123,15 @@ const settings: ConfigDefinition[] = [{
   key: "files.maxUploadMegabytes", version: 1, type: "integer", label: "Largest upload",
   description: "The largest file a person can upload, in megabytes. An organization may set it lower than the deployment, never higher.",
   default: 1024, minimum: 1, scopes: ["organization"], narrows: true, effect: "live",
+}, {
+  key: "files.allowFileCreation", version: 1, type: "boolean", label: "Allow creating and uploading files",
+  description: "Allow people in this organization or group to create new documents, spreadsheets, presentations, folders and uploads. Existing files stay accessible.",
+  default: true, scopes: ["organization", "group"], narrows: true, effect: "live",
+}, {
+  key: "files.allowedCreationKinds", version: 1, type: "list", label: "Allowed file kinds for creation",
+  description: "File kinds members may create or upload when file creation is on: doc, smartdoc, sheet, slide, base, board, pdf, folder, upload. A group can only narrow the organization's list.",
+  default: [...CREATION_KINDS], scopes: ["organization", "group"], narrows: true, effect: "live",
+  normalize: (value) => normalizeCreationKinds(value as string[]),
 }];
 
 export const files: ServerModule = {
@@ -142,13 +157,57 @@ export const files: ServerModule = {
     };
     const repository = releasing(filesRepository, release);
     const configuration = services.get(CONFIGURATION);
-    const putNewFile = fileWriter(async ({ workspace }) =>
-      await configuration.value<boolean>("files.allowSharedDriveCreation", placesOf(workspace)) === true);
+    const creationPolicyOf = async (caller: Caller): Promise<CreationPolicy> => {
+      const places = placesOf(caller.workspace, caller.user);
+      const [allowSharedDriveCreation, allowFileCreation, rawAllowed] = await Promise.all([
+        configuration.value<boolean>("files.allowSharedDriveCreation", placesOf(caller.workspace)),
+        configuration.value<boolean>("files.allowFileCreation", places),
+        configuration.value<string[]>("files.allowedCreationKinds", places),
+      ]);
+      const allowAll = allowFileCreation !== false;
+      const allowedKinds: CreationKind[] = allowAll
+        ? (Array.isArray(rawAllowed) ? rawAllowed.filter(isCreationKind) : [...CREATION_KINDS])
+        : [];
+      const disabledKinds: Record<string, string> = {};
+      const globalReason = "Your organization has turned off creating and uploading new files.";
+      for (const kind of CREATION_KINDS) {
+        if (!allowAll) disabledKinds[kind] = globalReason;
+        else if (!allowedKinds.includes(kind)) {
+          disabledKinds[kind] = `Your organization has turned off creating new ${CREATION_KIND_LABELS[kind]} files.`;
+        }
+      }
+      if (allowSharedDriveCreation === false) {
+        disabledKinds.project = "Your organization has turned off shared drive creation.";
+      }
+      return {
+        allowFileCreation: allowAll,
+        allowedKinds,
+        allowSharedDriveCreation: allowSharedDriveCreation !== false,
+        ...(!allowAll ? { reason: globalReason } : {}),
+        disabledKinds,
+      };
+    };
+    const checkCreation = async (caller: Caller, kind: string) => {
+      const policy = await creationPolicyOf(caller);
+      if (!policy.allowFileCreation) {
+        throw new WorkspaceError("forbidden", policy.reason ?? "Your organization has turned off creating and uploading new files.", {
+          detail: { reason: "file_creation_disabled", kind },
+        });
+      }
+      if (isCreationKind(kind) && !policy.allowedKinds.includes(kind)) {
+        throw new WorkspaceError("forbidden", policy.disabledKinds[kind] ?? `Your organization has turned off creating new ${kind} files.`, {
+          detail: { reason: "kind_creation_disabled", kind, allowedKinds: policy.allowedKinds },
+        });
+      }
+    };
+    const putNewFile = fileWriter(
+      async ({ workspace }) => await configuration.value<boolean>("files.allowSharedDriveCreation", placesOf(workspace)) === true,
+    );
     const events = services.find(EVENTS);
-    const declaredTeamEvents = new Set(events?.definitions().map(({ type }) => type));
+    const declaredDriveEvents = new Set(events?.definitions().map(({ type }) => type));
     // Called inside the change's transaction, so the event is kept exactly when the change is.
     const announce: Announce = async (caller, type, data, subject, parent) => {
-      if (events && caller.context && (!type.startsWith("drive.drive.") || declaredTeamEvents.has(type))) {
+      if (events && caller.context && (!type.startsWith("drive.") || declaredDriveEvents.has(type))) {
         await events.publish(caller.context, type, data, { subject });
         const folder = type === "files.file.created" ? data.parentId : parent;
         if (typeof folder === "string") {
@@ -205,7 +264,7 @@ export const files: ServerModule = {
       if (caller.context && await services.find(DOCUMENT_REVIEW)?.holds(caller.context, id)) throw reviewHeld();
     };
     const documentStore = (store: FilesRepository) => documentsOf(store, announce, access, putNewFile, {
-      blobs, release, heldForReview,
+      blobs, release, heldForReview, checkCreation,
       largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
     });
     services.provide(DOCUMENTS, documentStore(repository));
@@ -222,7 +281,7 @@ export const files: ServerModule = {
     sweeping.unref?.();
     firstSweep.unref?.();
     // Files sent in parts (K4): the same rules for the page's routes and for programs' capabilities.
-    const uploads = uploadsOf({ repository, putNewFile, access, blobs, announce, largest, release });
+    const uploads = uploadsOf({ repository, putNewFile, access, blobs, announce, largest, release, checkCreation });
     /** A file of the organization the caller may do `action` to, or a refusal. */
     const allowed = async (caller: Caller, id: string, action: Parameters<typeof access.check>[2]) => {
       await access.check(caller, id, action);
@@ -279,6 +338,7 @@ export const files: ServerModule = {
       if (entry.kind === "project" && driveFields.length) await announce(caller, teamDriveEvents.changed.type, { id, fields: driveFields }, id);
     }
     async function create(caller: Caller, input: NewFile) {
+      if (input.kind !== "project") await checkCreation(caller, input.kind);
       if (input.parentId) await access.check(caller, input.parentId, "create_child");
       return repository.atomically(async (store) => {
         const entry = planCreate(await store.catalog(caller.workspace), input, Date.now());
@@ -304,6 +364,7 @@ export const files: ServerModule = {
     async function derive(caller: Caller, source: string, plan: (files: WorkspaceFile[], id: string) => WorkspaceFile, bytesOnly = false) {
       const { workspace } = caller;
       const original = await allowed(caller, source, "duplicate");
+      if (original.kind !== "project") await checkCreation(caller, original.kind);
       // A copy of protected content takes it out of where it is protected: it needs what an export needs (EN2).
       await access.guard(caller, source, "export");
       const parentId = await besides(caller, original);
@@ -364,7 +425,11 @@ export const files: ServerModule = {
       };
 
       scope.get(routes.files, { preHandler: allow("read", { capability: "drive.file.list" }), schema: { summary: "The caller's file catalog", tags } },
-        async (request, reply) => reply.header("Cache-Control", PRIVATE).send((await access.visible(me(request))).views));
+        async (request, reply) => {
+          const caller = me(request);
+          const views = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
+          return reply.header("Cache-Control", PRIVATE).send(views);
+        });
 
       scope.post<{ Body: Omit<NewFile, "id"> }>(routes.files, {
         preHandler: allow("write", forNewEntry),
@@ -594,6 +659,9 @@ export const files: ServerModule = {
         if (request.body.files.some((file) => file.parentId && !imported.has(file.parentId))) {
           throw new WorkspaceError("invalid_input", "A catalog can only import files under a folder included in the import.");
         }
+        for (const file of request.body.files) {
+          if (file.kind !== "project") await checkCreation(caller, file.kind);
+        }
         // A browser makes up its ids alone, and the sample files it starts with have the same ones in every
         // browser. An id that someone's file already has is replaced here, and the answer says by what.
         const ids = new Map<string, string>();
@@ -748,11 +816,18 @@ export const files: ServerModule = {
     const capabilities: Capability[] = [
       { ...withdrawSamples(repository, access, (store, caller, id) => changeEntry(store, caller, id, { trashedAt: Date.now() }, [])),
         availability: () => repository.readOnly ? readOnly : { state: "ready" } },
-      capability({
+      capability<{ labelId?: string; labelField?: LabelFieldFilter }>({
         ...query, id: "drive.file.list",
         acts: [{ act: "reach", resource: "drive.file" }],
-        description: "Lists the files the caller has: their own and those shared with them, documents, spreadsheets, presentations, uploads and the folders they are in. Each has an id, a name, a kind, the id of its folder (null at the top, and for a file shared on its own), when it last changed, whether it is the caller's own, and their role on it: viewer, commenter, editor or manager. Files in Trash are left out.",
-        input: { type: "object", properties: {} },
+        description: "Lists the files the caller has: their own and those shared with them, documents, spreadsheets, presentations, uploads and the folders they are in. Optionally filters by an organization classification label (labelId) and field value (labelField). Each has an id, a name, a kind, the id of its folder (null at the top, and for a file shared on its own), when it last changed, whether it is the caller's own, their role on it, and attached labels when present. Files in Trash are left out.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            labelId: { type: "string", minLength: 1, description: "Filter to files carrying this classification label id." },
+            labelField: labelFieldFilterSchema,
+          },
+        },
         output: {
           type: "array",
           items: {
@@ -760,17 +835,25 @@ export const files: ServerModule = {
             properties: {
               id: { type: "string" }, name: { type: "string" }, kind: { type: "string" }, parentId: { type: ["string", "null"] }, driveId: { type: "string" }, modifiedAt: { type: "number" }, mine: { type: "boolean" }, role: { enum: ["viewer", "commenter", "editor", "manager"] },
               source: fileEntrySchema.properties.source, firstDaySample: fileEntrySchema.properties.firstDaySample,
+              labels: { type: "array", items: fileLabelSummarySchema, description: "Organization classification labels attached to the file." },
             },
           },
         },
-      }, async (_input, context) => {
-        const { views } = await access.visible(callerOf(context));
-        return views.filter((file) => !isTrashed(views, file))
-          .map(({ id, name, kind, parentId, driveId, modifiedAt, owner, role, source, firstDaySample }) => ({ id, name, kind, parentId, ...(driveId ? { driveId } : {}), modifiedAt, mine: owner.me, role, ...(source ? { source } : {}), ...(firstDaySample && { firstDaySample }) }));
+      }, async (input, context) => {
+        const caller = callerOf(context);
+        const views = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
+        return views
+          .filter((file) => !isTrashed(views, file) && matchesLabelFilter(file.labels, input?.labelId, input?.labelField))
+          .map(({ id, name, kind, parentId, driveId, modifiedAt, owner, role, source, firstDaySample, labels }) => ({
+            id, name, kind, parentId, ...(driveId ? { driveId } : {}), modifiedAt, mine: owner.me, role,
+            ...(source ? { source } : {}), ...(firstDaySample && { firstDaySample }),
+            ...(labels?.length ? { labels } : {}),
+          }));
       }),
       capability<FileSearchInput>({ ...query, ...fileSearchDefinition }, async (input, context) => {
         // What is searched, ordered and paged is the caller's own view of the catalog, never the catalog (GLB-048).
-        const { views } = await access.visible(callerOf(context));
+        const caller = callerOf(context);
+        const views = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
         return searchFiles(views, input, { locale: context.localization?.uiLocale });
       }),
       capability<{ id: string }>({
@@ -923,10 +1006,30 @@ export const files: ServerModule = {
       }),
     ];
     capabilities.push(...uploadCapabilities(uploads, repository));
+    // Effective document creation policy (DOCM-001) and organization classification labels (DOCM-002).
+    capabilities.push(capability({
+      ...query,
+      id: "drive.policy.creation.get",
+      acts: [{ act: "reach", resource: "drive.file" }],
+      description: "Reads the effective file and document creation policy for the caller in their organization and groups: whether creating and uploading new files is enabled, which file kinds are allowed, whether shared drive creation is allowed, and the refusal reason for each disallowed kind.",
+      input: { type: "object", additionalProperties: false, properties: {} },
+      output: {
+        type: "object",
+        required: ["allowFileCreation", "allowedKinds", "allowSharedDriveCreation", "disabledKinds"],
+        properties: {
+          allowFileCreation: { type: "boolean" },
+          allowedKinds: { type: "array", items: { type: "string" } },
+          allowSharedDriveCreation: { type: "boolean" },
+          reason: { type: "string" },
+          disabledKinds: { type: "object", additionalProperties: { type: "string" } },
+        },
+      },
+    }, (_input, context) => creationPolicyOf(callerOf(context))));
+    capabilities.push(...labelCapabilities({ repository, access, announce }));
     // A move proved against what its source held (ENT-004).
     capabilities.push(moveVerification({ repository, access, blobs }).capability as Capability);
     // What a person changed, kept beside the file when a save was refused or kept failing (ENT-001, ENT-002).
-    capabilities.push(...draftsOf({ repository, putNewFile, access, announce, allowed, besides, taken }).capabilities);
+    capabilities.push(...draftsOf({ repository, putNewFile, access, announce, allowed, besides, taken, checkCreation }).capabilities);
     capabilities.push(...sources.capabilities({ repository, access, announce }));
     if (authorization) {
       capabilities.push(...accessCapabilities(authorization), ...adminFileCapabilities({
@@ -1035,7 +1138,7 @@ export const teamDrives: ServerModule = {
   manifest: {
     id: "drive", version: "0.1.0", platform: 1, essential: true,
     requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS, TRUSTED_DOMAINS, SERVICE_ACCOUNTS, SERVER_SKILLS],
-    events: Object.values(teamDriveEvents),
+    events: [...Object.values(teamDriveEvents), ...Object.values(driveLabelEvents)],
   },
   start(_context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

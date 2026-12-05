@@ -1,4 +1,5 @@
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import type { FileLabelSummary } from "@open-workspace/core/document-management";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { fileEntrySchema, isTrashed, type FileView } from "@open-workspace/core/files";
 import { FALLBACK_LANGUAGE, type LocaleTag } from "@open-workspace/core/localization";
@@ -6,6 +7,7 @@ import { canonicalize } from "@open-workspace/intl/negotiate";
 import { pageOf, sortContext, type CursorValue } from "@open-workspace/intl/paging";
 import { contentLanguage, indexText, searchQuery, type AliasProvider, type IndexedText } from "@open-workspace/intl/search";
 import { byCodeUnit, text as runtimeText, type ITextService } from "@open-workspace/intl/text";
+import { fileLabelSummarySchema, labelFieldFilterSchema, matchesLabelFilter, type LabelFieldFilter } from "./labels.ts";
 
 /*
  * Finding and ordering files for a program, page by page (G5; GLB-047, GLB-048, GLB-012; GAT-25, GAT-26).
@@ -34,6 +36,8 @@ const LONGEST_QUESTION = 200;
 export interface FileSearchInput {
   query?: string;
   folder?: string | null;
+  labelId?: string;
+  labelField?: LabelFieldFilter;
   sort?: "name" | "modifiedAt";
   order?: "asc" | "desc";
   collation?: string;
@@ -44,6 +48,7 @@ export interface FileSearchInput {
 
 export interface FoundFile {
   id: string; name: string; kind: string; parentId: string | null; driveId?: string; modifiedAt: number; mine: boolean; role: FileView["role"]; firstDaySample?: true;
+  labels?: FileLabelSummary[];
   /** With a question: what it was found by. `alias` names the other spelling that matched; the name is never changed. */
   matched?: { field: "name" | "alias"; language: LocaleTag; alias?: string };
 }
@@ -102,6 +107,7 @@ export function searchFiles(views: readonly FileView[], input: FileSearchInput, 
   for (const file of everything) {
     if (isTrashed(everything, file)) continue;
     if (input.folder !== undefined && file.parentId !== input.folder) continue;
+    if (!matchesLabelFilter(file.labels, input.labelId, input.labelField)) continue;
     if (query.empty) { found.push({ file }); continue; }
     const hit = query.match(textsOf(file, language, options.aliases));
     if (hit) found.push({ file, hit });
@@ -116,7 +122,12 @@ export function searchFiles(views: readonly FileView[], input: FileSearchInput, 
   found.sort((left, right) => compare(...keyOf(left), ...keyOf(right)));
 
   // Everything the order and the answer depend on. A cursor made under one of these is no place under another.
-  const context = sortContext({ by, order, collation: collation.id, query: query.text, language: query.empty ? undefined : language, folder: input.folder, aliases: options.aliases ? "provider" : undefined });
+  const context = sortContext({
+    by, order, collation: collation.id, query: query.text, language: query.empty ? undefined : language, folder: input.folder,
+    ...(input.labelId ? { labelId: input.labelId } : {}),
+    ...(input.labelField ? { labelField: JSON.stringify(input.labelField) } : {}),
+    aliases: options.aliases ? "provider" : undefined,
+  });
   const page = pageOf(found, {
     context, limit, cursor: input.cursor,
     position: (entry): CursorValue[] => keyOf(entry),
@@ -129,6 +140,7 @@ export function searchFiles(views: readonly FileView[], input: FileSearchInput, 
     files: page.items.map(({ file, hit }) => ({
       id: file.id, name: file.name, kind: file.kind, parentId: file.parentId, ...(file.driveId ? { driveId: file.driveId } : {}),
       modifiedAt: file.modifiedAt, mine: file.owner.me, role: file.role, ...(file.firstDaySample && { firstDaySample: file.firstDaySample }),
+      ...(file.labels?.length ? { labels: file.labels } : {}),
       ...(hit ? { matched: { field: hit.field === "name" ? "name" as const : "alias" as const, language: hit.language, ...(hit.field === "name" ? {} : { alias: hit.original }) } } : {}),
     })),
     ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
@@ -146,6 +158,8 @@ export const fileSearchDefinition = {
     properties: {
       query: { type: "string", maxLength: 2000, description: "What to find in the names. Left out or empty, every file is listed.", examples: ["quarterly report"] },
       folder: { type: ["string", "null"], description: "Only what is directly in this folder or shared drive, by its id; null for the top. Left out, everywhere." },
+      labelId: { type: "string", minLength: 1, description: "Only files with this organization classification label attached." },
+      labelField: labelFieldFilterSchema,
       sort: { enum: ["name", "modifiedAt"], description: "What to order by. name is the default." },
       order: { enum: ["asc", "desc"], description: "asc or desc. Names default to asc, modifiedAt to desc, the latest first." },
       collation: { type: "string", description: "The language whose order names are sorted by, as a BCP 47 tag, which may name rules: zh-CN, sv-SE, de-DE-u-co-phonebk. Left out, the caller's interface language.", examples: ["zh-CN"] },
@@ -165,6 +179,7 @@ export const fileSearchDefinition = {
           properties: {
             id: { type: "string" }, name: { type: "string", description: "The name as it was written." }, kind: { type: "string" }, parentId: { type: ["string", "null"] }, driveId: { type: "string" },
             modifiedAt: { type: "number", description: "When it last changed, in milliseconds since 1970 UTC." }, mine: { type: "boolean" }, firstDaySample: fileEntrySchema.properties.firstDaySample, role: { enum: ["viewer", "commenter", "editor", "manager"] },
+            labels: { type: "array", items: fileLabelSummarySchema, description: "Organization classification labels attached to the file." },
             matched: {
               type: "object", required: ["field", "language"], description: "With a question: what the file was found by.",
               properties: { field: { enum: ["name", "alias"] }, language: { type: "string", description: "The language the text was searched in." }, alias: { type: "string", description: "The other spelling that matched, when it was not the name." } },

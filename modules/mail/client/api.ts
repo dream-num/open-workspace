@@ -1,6 +1,6 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type {
-  DeliveryRecord, MailAccessPolicy, MailAccount, MailAlias, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailCorrection, MailDelivery, MailDraft, MailFolder, MailFolderList, MailGatewayConfig, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
+  DeliveryRecord, MailAccessPolicy, MailAccount, MailAiAskResult, MailAiCrmContextResult, MailAiDraftAction, MailAiDraftResult, MailAiReplyMode, MailAiReplyResult, MailAiSuggestTimesResult, MailAiSummaryResult, MailAiTone, MailAlias, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailCorrection, MailDelivery, MailDraft, MailFolder, MailFolderList, MailGatewayConfig, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
   MailStatus, MailSummary, Mailbox, SendOutcome, SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import type { SenderSignature, SignatureUpdate } from "@open-workspace/mail-contracts/signature";
@@ -115,6 +115,19 @@ export const mailApi = {
     callCapability<MailBulkSendOutcome>("mail.bulk.send", input),
   createMailbox: (input: { user: string; address: string; name?: string; requireVerifiedDomain?: boolean }) =>
     callCapability<{ user: string; address: string; domain: string; verifiedDomain: boolean; bound: boolean }>("mail.admin.mailbox.create", input),
+  // BP24: Mail AI — compose draft/refine, contextual reply proposals, thread summary, Q&A side panel, meeting time suggestions, CRM context.
+  aiDraft: (input: { mailbox: string; action?: MailAiDraftAction; prompt?: string; body?: string; subject?: string; tone?: MailAiTone; recipients?: string[]; includeCrmContext?: boolean }) =>
+    callCapability<MailAiDraftResult>("mail.ai.draft", input),
+  aiReply: (input: { mailbox: string; message: string; mode?: MailAiReplyMode; instructions?: string; currentDraft?: string; tone?: MailAiTone; includeCrmContext?: boolean; saveDraft?: boolean }) =>
+    callCapability<MailAiReplyResult>("mail.ai.reply", input),
+  aiSummarize: (mailbox: string, message: string, maxBullets?: number) =>
+    callCapability<MailAiSummaryResult>("mail.ai.summarize", { mailbox, message, ...(maxBullets ? { maxBullets } : {}) }),
+  aiAsk: (input: { mailbox: string; question: string; message?: string; includeCrmContext?: boolean }) =>
+    callCapability<MailAiAskResult>("mail.ai.ask", input),
+  aiSuggestTimes: (input: { mailbox: string; message: string; durationMinutes?: number; daysAhead?: number; maxSlots?: number; timeZone?: string; title?: string }) =>
+    callCapability<MailAiSuggestTimesResult>("mail.ai.times.suggest", input),
+  aiCrmContext: (input: { mailbox?: string; message?: string; email?: string; domain?: string; query?: string; connectorId?: string; limit?: number }) =>
+    callCapability<MailAiCrmContextResult>("mail.ai.crm.context", input),
 };
 
 /** A file's bytes in base64, as the capabilities take them. */

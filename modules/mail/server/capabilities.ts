@@ -1,6 +1,6 @@
 import { signatureCapabilities, type SignatureUpdate } from "@open-workspace/mail-contracts/signature";
 import {
-  deliveryStatuses, mailAbilities, mailBlockedActions, mailConditions, mailConnectKinds, mailFolders, mailModes, mailMoves, mailProtections, mailProviderKinds, mailRuleActionTypes, mailRuleDirections, mailSecurities, mailSpamActions,
+  deliveryStatuses, MAIL_AI_BODY_LIMIT, MAIL_AI_INSTRUCTIONS_LIMIT, MAIL_AI_QUESTION_LIMIT, MAIL_ASSISTANT_USE, mailAbilities, mailAiDraftActions, mailAiReplyModes, mailAiTones, mailBlockedActions, mailConditions, mailConnectKinds, mailFolders, mailModes, mailMoves, mailProtections, mailProviderKinds, mailRuleActionTypes, mailRuleDirections, mailSecurities, mailSpamActions,
 } from "@open-workspace/mail-contracts";
 import { vacationCapabilities, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
@@ -14,6 +14,7 @@ import { administers } from "@open-workspace/core/organization";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { MailAccounts } from "./accounts.ts";
+import type { MailAi } from "./ai.ts";
 import { confirmedSend, type Mail } from "./service.ts";
 
 /*
@@ -33,6 +34,7 @@ const abilities: JsonSchema = {
 };
 const statusProperties: Record<string, JsonSchema> = {
   writing: { type: "object", required: ["state"], properties: { state: { type: "string" }, reason: { type: "string" } } },
+  assistant: { type: "object", required: ["state"], properties: { state: { type: "string" }, reason: { type: "string" } } },
   selfHosted: { type: "boolean", description: "Whether this deployment offers self-hosted mail at all." },
   mode: { type: "string", enum: [...mailModes], description: "off; test, the local test on the workspace's machine; or connected, an instance of the organization's own." },
   configured: { type: "boolean" }, ready: { type: "boolean", description: "Whether the instance answers now." },
@@ -251,7 +253,7 @@ const sending = (mail: Mail, capability: Parameters<Mail["outgoing"]>[1]) => asy
   return confirmedSend(from, message, senderGrant);
 };
 
-export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: MailImports): Capability[] {
+export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: MailImports, ai?: MailAi): Capability[] {
   const administrative = (definition: Omit<CapabilityDefinition, Exclude<keyof typeof base, "openWorld"> | "requires" | "channels" | "leftOut" | "administrative"> & { requires?: CapabilityDefinition["requires"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, requires: { scopes: ["read"] }, ...definition },
     run: (input, context) => {
@@ -443,7 +445,11 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         description: "Says whether Mail works in the caller's organization: whether the deployment offers self-hosted mail, its mode (off, the local test, or a connected instance), whether the instance answers now, what the provider can do, and what to do when it does not.",
         input: empty, output: { type: "object", required: ["selfHosted", "mode", "configured", "ready", "abilities"], properties: statusProperties },
       },
-      run: async (_input: Input, context: ExecutionContext) => ({ ...await mail.status(context), writing: await mail.writingAvailable(context) }),
+      run: async (_input: Input, context: ExecutionContext) => ({
+        ...await mail.status(context),
+        writing: await mail.writingAvailable(context),
+        ...(ai ? { assistant: await ai.assistantAvailable(context) } : {}),
+      }),
     },
     {
       definition: {
@@ -1261,5 +1267,261 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         },
       },
     }, (input, context) => mail.inboundReceive(context, input as never)),
+    // BP24: Mail AI capabilities (MAI-001 to MAI-005).
+    ...((ai ? [
+      {
+        definition: {
+          ...base, kind: "query" as const, effect: "none" as const, idempotent: true, openWorld: true, requires: { scopes: ["write" as const] },
+          id: "mail.ai.draft",
+          acts: [{ act: "read" as const, resource: "mail.mailbox" as const, target: "mailbox" }, { act: "spend" as const, resource: "models.use" as const, reaches: ["outside" as const] }],
+          description: "Drafts a new plain-text email or refines an existing draft body (formalize, elaborate, shorten, or polish) with optional tone and CRM recipient context for a mailbox the caller may send as. Never sends mail; returns proposed text for explicit human review.",
+          input: {
+            type: "object", additionalProperties: false, required: ["mailbox"],
+            properties: {
+              mailbox: mailboxField,
+              action: { type: "string", enum: [...mailAiDraftActions], description: "Drafting or refinement action: draft (default), formalize, elaborate, shorten, or polish." },
+              prompt: { type: "string", maxLength: MAIL_AI_INSTRUCTIONS_LIMIT, description: "Instructions describing what to write or how to refine the draft." },
+              body: { type: "string", maxLength: MAIL_AI_BODY_LIMIT, description: "Existing plain-text draft body to refine when formalizing, elaborating, shortening, or polishing." },
+              subject: { type: "string", maxLength: 998, description: "Optional current subject line for context." },
+              tone: { type: "string", enum: [...mailAiTones], description: "Optional target tone: professional, friendly, concise, or direct." },
+              recipients: addresses("Optional recipient addresses used for CRM lookup when includeCrmContext is true."),
+              includeCrmContext: { type: "boolean", description: "When true, looks up CRM context for recipients through the workspace CRM connector." },
+            },
+          },
+          output: {
+            type: "object", required: ["text", "action", "crmUsed", "notices"],
+            properties: {
+              text: { type: "string" }, subject: { type: "string" }, action: { type: "string", enum: [...mailAiDraftActions] },
+              tone: { type: "string", enum: [...mailAiTones] }, crmUsed: { type: "boolean" }, notices: { type: "array", items: { type: "string" } },
+            },
+          },
+        },
+        availability: ai.writingAvailable,
+        resources: (input: Input, context: ExecutionContext) => ({
+          targets: [
+            { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
+            { workspace: context.workspace, type: "models.use", id: MAIL_WRITING_USE },
+          ],
+          uses: [],
+        }),
+        run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => ai.draft(context, input as never, signal),
+      },
+      {
+        definition: {
+          ...base, kind: "command" as const, effect: "write" as const, idempotent: false, openWorld: true, requires: { scopes: ["write" as const] },
+          id: "mail.ai.reply",
+          acts: [
+            { act: "read" as const, resource: "mail.mailbox" as const, target: "mailbox" },
+            { act: "write_draft" as const, resource: "mail.draft" as const, when: "saveDraft", reaches: ["outside" as const] },
+            { act: "spend" as const, resource: "models.use" as const, reaches: ["outside" as const] },
+          ],
+          description: "Generates context-sensitive reply suggestions and an editable reply draft for a readable email thread in a mailbox the caller may send as, optionally enriched with workspace CRM context and optionally saved into Drafts. Never sends mail without explicit user action.",
+          input: {
+            type: "object", additionalProperties: false, required: ["mailbox", "message"],
+            properties: {
+              mailbox: mailboxField,
+              message: messageField,
+              mode: { type: "string", enum: [...mailAiReplyModes], description: "Reply mode: suggest (default, 3 quick proposals), draft, formalize, elaborate, shorten, or polish." },
+              instructions: { type: "string", maxLength: MAIL_AI_INSTRUCTIONS_LIMIT, description: "Optional instructions guiding the reply." },
+              currentDraft: { type: "string", maxLength: MAIL_AI_BODY_LIMIT, description: "Optional existing reply draft to refine." },
+              tone: { type: "string", enum: [...mailAiTones], description: "Optional target tone for the drafted reply." },
+              includeCrmContext: { type: "boolean", description: "Include live workspace CRM context for thread participants when a CRM connector is configured (default true)." },
+              saveDraft: { type: "boolean", description: "When true, saves the drafted reply into the mailbox Drafts folder without sending." },
+            },
+          },
+          output: {
+            type: "object", required: ["mailbox", "message", "subject", "to", "text", "suggestions", "crmUsed", "notices"],
+            properties: {
+              mailbox: { type: "string" }, message: { type: "string" }, subject: { type: "string" }, to: { type: "array", items: { type: "string" } },
+              text: { type: "string" }, draftId: { type: "string" }, crmUsed: { type: "boolean" }, notices: { type: "array", items: { type: "string" } },
+              suggestions: {
+                type: "array",
+                items: {
+                  type: "object", required: ["label", "tone", "text"],
+                  properties: { label: { type: "string" }, tone: { type: "string", enum: [...mailAiTones] }, text: { type: "string" } },
+                },
+              },
+            },
+          },
+        },
+        availability: ai.assistantAvailable,
+        resources: (input: Input, context: ExecutionContext) => ({
+          targets: [
+            { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
+            { workspace: context.workspace, type: "models.use", id: MAIL_ASSISTANT_USE },
+          ],
+          uses: [],
+        }),
+        run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => ai.reply(context, input as never, signal),
+      },
+      {
+        definition: {
+          ...base, kind: "query" as const, effect: "none" as const, idempotent: true, openWorld: true, requires: { scopes: ["read" as const] },
+          id: "mail.ai.summarize",
+          acts: [{ act: "read" as const, resource: "mail.mailbox" as const, target: "mailbox" }, { act: "spend" as const, resource: "models.use" as const, reaches: ["outside" as const] }],
+          description: "Summarizes a readable email conversation on demand into a concise overview, bullet points, extracted action items, and key participants. Strictly scoped to threads the caller may read, rechecking access before and after calling the model.",
+          input: {
+            type: "object", additionalProperties: false, required: ["mailbox", "message"],
+            properties: {
+              mailbox: mailboxField,
+              message: messageField,
+              maxBullets: { type: "integer", minimum: 1, maximum: 8, description: "Maximum number of summary bullet points to return (default 5)." },
+            },
+          },
+          output: {
+            type: "object", required: ["mailbox", "threadId", "subject", "messageCount", "summary", "bullets", "actionItems", "keyParticipants", "notices"],
+            properties: {
+              mailbox: { type: "string" }, threadId: { type: "string" }, subject: { type: "string" }, messageCount: { type: "integer" },
+              summary: { type: "string" }, bullets: { type: "array", items: { type: "string" } },
+              actionItems: {
+                type: "array",
+                items: { type: "object", required: ["text"], properties: { text: { type: "string" }, owner: { type: "string" }, due: { type: "string" } } },
+              },
+              keyParticipants: { type: "array", items: { type: "string" } },
+              notices: { type: "array", items: { type: "string" } },
+            },
+          },
+        },
+        availability: ai.assistantAvailable,
+        resources: (input: Input, context: ExecutionContext) => ({
+          targets: [
+            { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
+            { workspace: context.workspace, type: "models.use", id: MAIL_ASSISTANT_USE },
+          ],
+          uses: [],
+        }),
+        run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => ai.summarize(context, input as never, signal),
+      },
+      {
+        definition: {
+          ...base, kind: "query" as const, effect: "none" as const, idempotent: true, openWorld: true, requires: { scopes: ["read" as const] },
+          id: "mail.ai.ask",
+          acts: [{ act: "read" as const, resource: "mail.mailbox" as const, target: "mailbox" }, { act: "spend" as const, resource: "models.use" as const, reaches: ["outside" as const] }],
+          description: "Answers a question about an open email thread (when message is given) or across the caller's readable mailbox (when message is omitted), returning grounded message citations and optional workspace CRM context while strictly respecting mailbox ACLs and organization isolation.",
+          input: {
+            type: "object", additionalProperties: false, required: ["mailbox", "question"],
+            properties: {
+              mailbox: mailboxField,
+              question: { type: "string", minLength: 1, maxLength: MAIL_AI_QUESTION_LIMIT, description: "Question to answer from the open thread or readable mailbox." },
+              message: { ...messageField, description: "Optional open message ID to scope Q&A to that single thread; omit to search the readable mailbox." },
+              includeCrmContext: { type: "boolean", description: "Include live workspace CRM context when a CRM connector is configured." },
+            },
+          },
+          output: {
+            type: "object", required: ["mailbox", "scope", "answer", "citations", "notices"],
+            properties: {
+              mailbox: { type: "string" }, scope: { type: "string", enum: ["thread", "mailbox"] }, answer: { type: "string" },
+              citations: {
+                type: "array",
+                items: {
+                  type: "object", required: ["mailbox", "message", "subject", "from", "receivedAt", "excerpt"],
+                  properties: {
+                    mailbox: { type: "string" }, message: { type: "string" }, subject: { type: "string" },
+                    from: { type: "string" }, receivedAt: { type: "integer" }, excerpt: { type: "string" },
+                  },
+                },
+              },
+              crmContext: { type: "object", additionalProperties: true, description: "Optional live CRM context matched for the question or thread." },
+              notices: { type: "array", items: { type: "string" } },
+            },
+          },
+        },
+        availability: ai.assistantAvailable,
+        resources: (input: Input, context: ExecutionContext) => ({
+          targets: [
+            { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
+            { workspace: context.workspace, type: "models.use", id: MAIL_ASSISTANT_USE },
+          ],
+          uses: [],
+        }),
+        run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => ai.ask(context, input as never, signal),
+      },
+      {
+        definition: {
+          ...base, kind: "query" as const, effect: "none" as const, idempotent: true, openWorld: true, requires: { scopes: ["read" as const] },
+          id: "mail.ai.times.suggest",
+          acts: [
+            { act: "read" as const, resource: "mail.mailbox" as const, target: "mailbox" },
+            { act: "read_freebusy" as const, resource: "calendar.calendar" as const },
+            { act: "spend" as const, resource: "models.use" as const, reaches: ["outside" as const] },
+          ],
+          description: "Inspects a readable email thread for meeting scheduling intent and checks the caller's and internal participants' real Calendar free/busy availability to propose concrete conflict-free meeting time slots and a ready-to-insert reply snippet.",
+          input: {
+            type: "object", additionalProperties: false, required: ["mailbox", "message"],
+            properties: {
+              mailbox: mailboxField,
+              message: messageField,
+              durationMinutes: { type: "integer", minimum: 15, maximum: 240, description: "Meeting duration in minutes (default 30 or inferred from thread)." },
+              daysAhead: { type: "integer", minimum: 1, maximum: 14, description: "How many days ahead to search for open working-hour slots (default 5)." },
+              maxSlots: { type: "integer", minimum: 1, maximum: 8, description: "Maximum number of proposed slots to return (default 3)." },
+              timeZone: { type: "string", minLength: 1, maxLength: 120, description: "IANA time zone for slot display and working hours (defaults to caller's preference or UTC)." },
+              title: { type: "string", maxLength: 200, description: "Optional explicit meeting title overriding the inferred thread topic." },
+            },
+          },
+          output: {
+            type: "object", required: ["mailbox", "message", "meetingTitle", "durationMinutes", "timeZone", "calendarChecked", "slots", "replySnippet", "notices"],
+            properties: {
+              mailbox: { type: "string" }, message: { type: "string" }, meetingTitle: { type: "string" },
+              durationMinutes: { type: "integer" }, timeZone: { type: "string" }, calendarChecked: { type: "boolean" },
+              reason: { type: "string" }, replySnippet: { type: "string" }, notices: { type: "array", items: { type: "string" } },
+              slots: {
+                type: "array",
+                items: {
+                  type: "object", required: ["start", "end", "localStart", "localEnd", "timeZone", "label", "attendeesAvailable"],
+                  properties: {
+                    start: { type: "string" }, end: { type: "string" }, localStart: { type: "string" }, localEnd: { type: "string" },
+                    timeZone: { type: "string" }, label: { type: "string" }, attendeesAvailable: { type: "array", items: { type: "string" } },
+                  },
+                },
+              },
+            },
+          },
+        },
+        availability: ai.assistantAvailable,
+        resources: (input: Input, context: ExecutionContext) => ({
+          targets: [
+            { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
+            { workspace: context.workspace, type: "models.use", id: MAIL_ASSISTANT_USE },
+          ],
+          uses: [],
+        }),
+        run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => ai.suggestTimes(context, input as never, signal),
+      },
+      {
+        definition: {
+          ...base, kind: "query" as const, effect: "none" as const, idempotent: true, openWorld: true, requires: { scopes: ["read" as const] },
+          id: "mail.ai.crm.context",
+          acts: [
+            { act: "read" as const, resource: "mail.mailbox" as const, target: "mailbox", when: "mailbox" },
+            { act: "read" as const, resource: "workspace.module" as const, reaches: ["outside" as const] },
+          ],
+          description: "Looks up live CRM contacts, accounts, opportunities, and recent activities for an email thread, sender address, domain, or query through the workspace CRM connector port, returning a clear unconfigured state when no CRM connector is set up.",
+          input: {
+            type: "object", additionalProperties: false,
+            properties: {
+              mailbox: { ...mailboxField, description: "Optional readable mailbox address (required when message is given)." },
+              message: { ...messageField, description: "Optional message ID in mailbox whose thread participants are looked up in the CRM." },
+              email: { type: "string", maxLength: 320, description: "Optional contact email address to look up." },
+              domain: { type: "string", maxLength: 255, description: "Optional company domain to look up." },
+              query: { type: "string", maxLength: 300, description: "Optional free-text CRM search query." },
+              connectorId: { type: "string", maxLength: 128, description: "Optional specific CRM connector ID." },
+              limit: { type: "integer", minimum: 1, maximum: 20, description: "Maximum number of CRM records per category (default 5)." },
+            },
+          },
+          output: {
+            type: "object", required: ["configured", "connectorCount", "queried", "results"],
+            properties: {
+              configured: { type: "boolean" }, connectorCount: { type: "integer" }, reason: { type: "string" },
+              queried: {
+                type: "object", required: ["emails", "domains"],
+                properties: { emails: { type: "array", items: { type: "string" } }, domains: { type: "array", items: { type: "string" } } },
+              },
+              results: { type: "array", items: { type: "object", additionalProperties: true } },
+            },
+          },
+        },
+        run: (input: Input, context: ExecutionContext) => ai.crmContext(context, input as never),
+      },
+    ] : []) as Capability[]),
   ];
 }

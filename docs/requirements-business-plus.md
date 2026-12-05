@@ -106,3 +106,34 @@ What Gemini makes in Slides and Docs, with the model a company chose: a presenta
 The scenarios run against a stand-in model, speech engine and image engine, on SQLite and PostgreSQL, over HTTP and MCP; those a person sees also run in the browser. Not in this package: video, avatars and music.
 
 [Create a presentation](https://support.google.com/docs/answer/17111393) · [Draft or modify slides](https://support.google.com/docs/answer/16961475) · [Create a document](https://support.google.com/docs/answer/15541387) · [Match a document's style](https://support.google.com/docs/answer/15541879) · [Audio from a document](https://support.google.com/docs/answer/16386234)
+
+
+## Copilot and workspace connectors
+
+Copilot as a private organizational AI assistant connected to workspace applications, reusable specialist assistants (Gems), grounded research reports, daily spoken summaries, presentation creation, standard image generation and editing, and a workspace-wide connector point (`WORKSPACE_CONNECTOR_PORT`) for any CRM and for GitHub or an uploaded local code folder. BP29 builds it under [decision 0055](decisions/0055-connections-to-outside-services.md) and [decision 0073](decisions/0073-business-plus-scope.md).
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| COP-BP-001 | P0 | Workspace connectors (`WORKSPACE_CONNECTOR_PORT`) provide one organization- and user-scoped contract for any CRM (`kind: "crm"`, generic REST/webhook/MCP — never Salesforce-only) and for code repositories (`kind: "code"`, GitHub API or locally uploaded code folder), usable across Copilot, Mail, Chat, Calendar and Docs without module-to-module imports. |
+| COP-BP-002 | P0 | Connector endpoints enforce SSRF protection (HTTPS in production, loopback only in test mode, link-local/metadata addresses always refused) and seal credentials through the platform secret store so secrets are never returned, logged or emitted in events. |
+| COP-BP-003 | P0 | Reusable specialist assistants (Gems) store custom name, instructions, visibility (`personal` or `organization`), attached Drive sources and bound connectors. Running a Gem verifies the caller's live read access on every attached source before calling a model and honors organization model policies. |
+| COP-BP-004 | P0 | Research reports synthesize evidence across authorized workspace applications (Drive, Office, Mail, Calendar, Chat, Contacts) and accessible workspace connectors into a structured report with sections and citations, with optional export to a Drive document. |
+| COP-BP-005 | P0 | Daily spoken summaries compile the caller's daily highlights from authorized Calendar, Mail, Chat, Tasks and Drive sources and produce a spoken audio summary through the organization's speech model (`copilot.speech`), degrading gracefully to text with an explicit reason when speech is unconfigured. |
+| COP-BP-006 | P0 | Copilot creates new presentations from instructions (and optional Drive or connector sources) with an editable outline preview before creating the deck via Office's presentation capabilities, showing a clear disabled reason when presentation generation is unavailable. |
+| COP-BP-007 | P0 | Copilot generates and edits images with the organization's standard image model (`copilot.image`, kind `image`), validating image bytes and honoring image generation allowances, and showing a clear disabled reason when no image model is configured. |
+| COP-BP-008 | P0 | Copilot connects to installed workspace applications and operates as a private organizational AI assistant: callers inspect connected apps and organization private-model/data-boundary posture, and all runs enforce organization isolation, allowed models, private-data routing and residency policies with zero cross-organization leakage. |
+| COP-BP-009 | P0 | Every BP29 action is a capability served over HTTP, MCP, the command line and flows, and every state change emits a declared business event (`copilot.connector.saved`, `copilot.connector.deleted`, `copilot.gem.created`, `copilot.gem.updated`, `copilot.gem.deleted`, `copilot.research.created`, `copilot.briefing.created`, `copilot.image.generated`). |
+
+| Scenario | Acceptance |
+| --- | --- |
+| COP-BP-AT-01 | Configure a generic CRM connector against a deterministic local CRM server over HTTP and MCP, verify connection test, query contact/account/opportunity context by email through both `copilot.connector.query` and `WORKSPACE_CONNECTOR_PORT`, verify secrets never leak, and verify SSRF-blocked addresses (`169.254.169.254`) are refused. |
+| COP-BP-AT-02 | Upload a local code folder into a `code` (`upload`) connector with path-traversal rejection and query files locally without external network; configure a GitHub `code` (`github`) connector against a local fake GitHub API server, test and search repository code. Real CRM and real GitHub external accounts remain awaiting the owner's acceptance. |
+| COP-BP-AT-03 | Create personal and organization Gems with instructions and attached Drive files; run a Gem as an authorized caller and verify grounded output; verify that a caller lacking read access to an attached file is refused before any model call and cannot read another person's personal Gem. |
+| COP-BP-AT-04 | Generate a multi-step research report over authorized workspace files and connectors, retrieve and list reports, and export a report to a Drive document owned by the caller. |
+| COP-BP-AT-05 | Generate a daily spoken summary with a speech model configured and verify audio output (`audio` base64 and `spoken: true`); disable the speech model and verify graceful text-only degradation (`spoken: false` with reason). |
+| COP-BP-AT-06 | From Copilot, preview a presentation outline from instructions, edit a slide title, and apply to create a new Drive presentation via `copilot.deck.create` / Office capabilities; verify disabled reason when presentation generation is off. |
+| COP-BP-AT-07 | Generate a PNG image with `copilot.image.generate` and revise it with `copilot.image.edit` via the stand-in image model; verify disabled reason when the image feature is turned off. |
+| COP-BP-AT-08 | Inspect connected workspace apps and private AI posture via `copilot.apps.status`; verify organization isolation (org B cannot read org A's connectors, Gems, reports or briefings) and private-data model routing enforcement. |
+| COP-BP-AT-09 | Exercise all BP29 capabilities over HTTP and MCP on SQLite and PostgreSQL, verify declared events and database migration 500 (including SQLite-to-PostgreSQL move), and verify the Copilot UI flows in the browser. |
+
+[Package](roadmap.md#business-plus-parity) · [Connections to outside services](decisions/0055-connections-to-outside-services.md) · [Business Plus scope](decisions/0073-business-plus-scope.md)

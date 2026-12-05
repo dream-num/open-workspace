@@ -128,7 +128,8 @@
     "./place-memory": "./src/place-memory.ts",
     "./transport": "./src/transport.ts",
     "./translation": "./src/translation.ts",
-    "./trusted-domains": "./src/trusted-domains.ts"
+    "./trusted-domains": "./src/trusted-domains.ts",
+    "./workspace-connectors": "./src/workspace-connectors.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

@@ -157,13 +157,13 @@ export default function Authentication() {
     <h1>{t("identity.auth.title")}</h1>
     {failure && <p className="ad-error" role="alert">{t(failure)}</p>}
     {saved && !failure && <p className="ad-message" role="status">{saved}</p>}
-    <section className="ad-section" aria-labelledby={`${id}-two`}>
+    <section className="ad-section id-auth-card" aria-labelledby={`${id}-two`}>
       <h2 id={`${id}-two`}>{t("identity.auth.twoStep")}</h2>
       <p className="ad-lead">{t("identity.auth.twoStepLead")}</p>
       <div className="id-form">
         {requirement(authenticationKeys.secondStep, t("identity.auth.enforcement"), settings)}
         <label htmlFor={`${id}-from`}>{t("identity.auth.from")}</label>
-        <input id={`${id}-from`} type="date" value={typeof from === "string" ? from : ""} disabled={!settings}
+        <input id={`${id}-from`} className="ad-input" type="date" value={typeof from === "string" ? from : ""} disabled={!settings}
           onChange={(event) => void change(authenticationKeys.from, event.target.value || undefined)}/>
         <p className="id-note">{t("identity.auth.fromNote")}</p>
         <label htmlFor={`${id}-days`}>{t("identity.auth.enrollment")}</label>
@@ -176,12 +176,12 @@ export default function Authentication() {
         {locked(settings, authenticationKeys.enrollmentDays)}
       </div>
     </section>
-    <section className="ad-section" aria-labelledby={`${id}-keys`}>
+    <section className="ad-section id-auth-card" aria-labelledby={`${id}-keys`}>
       <h2 id={`${id}-keys`}>{t("identity.auth.keys")}</h2>
       <p className="ad-lead">{t("identity.auth.keysLead")}</p>
       <div className="id-form">{requirement(authenticationKeys.securityKey, t("identity.auth.keyRequired"), settings)}</div>
     </section>
-    <section className="ad-section" aria-labelledby={`${id}-groups`}>
+    <section className="ad-section id-auth-card" aria-labelledby={`${id}-groups`}>
       <h2 id={`${id}-groups`}>{t("identity.auth.groups")}</h2>
       <p className="ad-lead">{t("identity.auth.groupsLead")}</p>
       <div className="id-form">

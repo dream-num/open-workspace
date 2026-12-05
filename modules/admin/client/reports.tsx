@@ -174,7 +174,7 @@ export function Audit({ route }: { route?: string } = {}) {
     <p className="ad-hint">{t("admin.audit.copiesLeft")}</p>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {!records && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
-    {records && (records.length === 0 ? <p className="ad-message">{t("admin.audit.none")}</p> : <table className="ad-table" aria-label={t("admin.audit.title")}>
+    {records && (records.length === 0 ? <p className="ad-message">{t("admin.audit.none")}</p> : <div className="ad-scroll"><table className="ad-table" aria-label={t("admin.audit.title")}>
       <thead><tr><th>{t("admin.audit.when")}</th><th>{t("admin.audit.who")}</th><th>{t("admin.audit.capability")}</th><th>{t("admin.audit.about")}</th><th>{t("admin.audit.ids")}</th><th>{t("admin.audit.through")}</th><th>{t("admin.audit.outcome")}</th><th><span className="ad-hidden">{t("admin.audit.details")}</span></th></tr></thead>
       <tbody>{records.map((record) => <tr key={record.id}>
         <td>{when(record.at)}</td>
@@ -194,7 +194,7 @@ export function Audit({ route }: { route?: string } = {}) {
         <td><span className={`ad-status${record.outcome === "done" ? "" : " refused"}`}>{t(`admin.outcome.${record.outcome}`)}</span></td>
         <td className="ad-row-actions"><button type="button" className="ad-button" onClick={() => setInspecting(record)}>{t("admin.audit.inspect")}</button></td>
       </tr>)}</tbody>
-    </table>)}
+    </table></div>)}
     {more && records && <button type="button" className="ad-button ad-more" onClick={() => load(records[records.length - 1].id)}>{t("admin.more")}</button>}
     {inspecting && (
       <Dialog title={inspecting.capability} onClose={() => setInspecting(undefined)}>

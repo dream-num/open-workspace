@@ -1,6 +1,6 @@
 /* Security › Alert center (BP16): uses --ow-color-* tokens from interfaces/google/tokens.css. */
 .al-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; max-width: 1040px; margin-bottom: 16px; }
-.al-toolbar-end { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+.al-toolbar-end { margin-inline-start: auto; display: flex; flex-wrap: wrap; gap: 8px; }
 .al-scroll { width: 100%; max-width: min(1040px, 100%); overflow-x: auto; }
 .al-scroll .ad-table { margin-top: 8px; }
 

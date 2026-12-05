@@ -259,6 +259,14 @@ jobs:
           echo "workers=$workers" >> "$GITHUB_OUTPUT"
           echo "$processors processors, $(free -g | awk '/^Mem:/ {print $2}') GB of memory; the tests run $workers files at once"
           docker exec "$POSTGRES" sh -ec 'df -hT "$PGDATA"'
+      - name: Match PostgreSQL client tools to the service container
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          clients=$(mktemp -d "$RUNNER_TEMP/pg-clients.XXXXXX")
+          printf '%s\n' "$POSTGRES" > "$clients/service"
+          for tool in pg_dump pg_restore psql; do install -m 0755 .github/scripts/postgres-recovery-client.sh "$clients/$tool"; done
+          echo "$clients" >> "$GITHUB_PATH"
       - name: Unit and API tests, shard ${{ matrix.shard }} of ${{ strategy.job-total }}
         run: >-
           node --experimental-strip-types --test --test-concurrency=${{ steps.machine.outputs.workers }} --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
@@ -271,6 +279,15 @@ jobs:
           WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
           WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
           WORKSPACE_TEST_REDIS_URL: redis://127.0.0.1:6379
+      - name: Backup-wipe-restore-compare and upgrade-rollback drill (SQLite & PostgreSQL)
+        if: matrix.shard == 1
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/unit-node-compile-cache
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+        run: |
+          node --experimental-strip-types --test --test-reporter=tap apps/api/src/backup-restore-drill.test.ts | tee "$RUNNER_TEMP/backup-drill.tap"
+          grep -Eq '^# pass [1-9][0-9]*$' "$RUNNER_TEMP/backup-drill.tap"
+          grep -Fx '# skipped 0' "$RUNNER_TEMP/backup-drill.tap"
 
   # A clean hosted machine runs the selected native protocols while the ordinary unit shards are running.
   native-mail:

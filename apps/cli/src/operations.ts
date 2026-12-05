@@ -46,7 +46,7 @@ function nothingElse(args: string[]) {
 }
 
 /** A key the customer keeps in a file: the file's first line. */
-async function keyFile(path: string | undefined) {
+export async function readKeyFile(path: string | undefined) {
   if (!path) return undefined;
   try {
     return (await readFile(resolve(path), "utf8")).split("\n")[0]!.trim();
@@ -55,7 +55,7 @@ async function keyFile(path: string | undefined) {
   }
 }
 
-function settings(env: NodeJS.ProcessEnv): Config {
+export function readDeploymentSettings(env: NodeJS.ProcessEnv): Config {
   try {
     return readConfig(env);
   } catch (error) {
@@ -64,19 +64,19 @@ function settings(env: NodeJS.ProcessEnv): Config {
 }
 
 /** The areas of an object store a set keeps: the workspace's own, and the Univer Server SDK's under its prefix. */
-function objectAreas(config: Config) {
+export function objectAreas(config: Config) {
   if (config.storage.kind !== "s3") return undefined;
   const { objects, stores } = openBlobStores(config.storage, config.data);
   const sdk = s3BlobStores({ ...objects!, prefix: [objects!.prefix, "univer"].filter(Boolean).join("/") });
   const areas: Record<string, BlobStorage> = {
-    blobs: stores.area("blobs"), brand: stores.area("brand"), "agent-voice": stores.area("agent-voice"),
-    recording: stores.area("recording"), "recording-speech": stores.area("recording-speech"),
+    blobs: stores.area("blobs"), brand: stores.area("brand"), exports: stores.area("exports"),
+    "agent-voice": stores.area("agent-voice"), recording: stores.area("recording"), "recording-speech": stores.area("recording-speech"),
     "univer-files": sdk.area("files"), "univer-blocks": sdk.area("blocks"),
   };
   return { areas, close: async () => { await stores.close(); await sdk.close(); } };
 }
 
-function journalOf(config: Config) {
+export function journalOf(config: Config) {
   if (!config.journal) return undefined;
   const target = journalTarget(config.journal, config.data, config.storage.kind === "s3"
     ? (bucket, prefix) => s3BlobStores({ client: s3Client((config.storage as { s3: Parameters<typeof s3Client>[0] }).s3), bucket, ...(prefix ? { prefix } : {}), owned: true }).area("journal") : undefined);
@@ -90,7 +90,7 @@ function stamp(now: number) {
 export async function operations(command: "backup" | "restore", args: string[], terminal: Terminal, env: NodeJS.ProcessEnv): Promise<number> {
   // Paths are the terminal's, as a person typed them where they stand.
   const at = (path: string) => resolve(terminal.cwd ?? ".", path);
-  const keyAt = async (path: string | undefined) => keyFile(path && at(path));
+  const keyAt = async (path: string | undefined) => readKeyFile(path && at(path));
   if (command === "backup" && args[0] === "verify") {
     args.shift();
     const directory = args.shift();
@@ -103,21 +103,24 @@ export async function operations(command: "backup" | "restore", args: string[], 
     if (check.encrypted && !check.opened) terminal.err("The sizes and hashes hold. Give --key-file as well to open every part with the key.");
     return exitCodes.ok;
   }
-  const config = settings(env);
+  const config = readDeploymentSettings(env);
   if (command === "backup") {
     const to = at(option(args, "--to") ?? `workspace-backup-${stamp(terminal.now())}`);
     const passphrase = await keyAt(option(args, "--key-file"));
+    const mailDir = option(args, "--mail-dir");
     nothingElse(args);
     const journal = journalOf(config);
     const objects = objectAreas(config);
+    const mailArchiveDir = mailDir ? at(mailDir) : config.mailBackupDir;
     try {
       const written = journal && createJournal({ target: journal.target, key: journal.key() });
       const manifest = await backUp({
         config, to, ...(passphrase ? { passphrase } : {}), now: terminal.now, progress: (line) => terminal.err(line),
+        ...(mailArchiveDir ? { mailArchiveDir } : {}),
         ...(objects ? { objects: Object.entries(objects.areas).map(([area, store]) => ({ area, store })) } : {}),
         ...(journal && written ? { journal: { target: journal.target.where, last: written.last } } : {}),
       });
-      terminal.out(JSON.stringify({ set: to, id: manifest.id, takenAt: manifest.takenAt, parts: manifest.parts.length, encrypted: Boolean(manifest.encryption), journal: manifest.journal ?? null, notes: manifest.notes }, null, 2));
+      terminal.out(JSON.stringify({ set: to, id: manifest.id, takenAt: manifest.takenAt, parts: manifest.parts.length, encrypted: Boolean(manifest.encryption), mailArchive: manifest.parts.some((part) => part.role === "mail"), journal: manifest.journal ?? null, notes: manifest.notes }, null, 2));
       for (const note of manifest.notes) terminal.err(`note: ${note}`);
       return exitCodes.ok;
     } finally {
@@ -129,6 +132,7 @@ export async function operations(command: "backup" | "restore", args: string[], 
   const passphrase = await keyAt(option(args, "--key-file"));
   const exported = option(args, "--journal");
   const secretFile = option(args, "--secret-key-file");
+  const mailDir = option(args, "--mail-dir");
   const apart = flag(args, "--apart");
   const address = option(args, "--address");
   nothingElse(args);
@@ -149,12 +153,14 @@ export async function operations(command: "backup" | "restore", args: string[], 
     restoredKey = Buffer.from(given, "base64");
     if (restoredKey.length !== 32) throw new CliError("The secret key is 32 bytes in base64.", exitCodes.invalid_input);
   }
+  const mailArchiveDir = mailDir ? at(mailDir) : config.mailBackupDir;
   const objects = objectAreas(config);
   try {
     const report = await restore({
       from: at(from), ...(passphrase ? { passphrase } : {}), now: terminal.now, progress: (line) => terminal.err(line),
       target: { database: config.database as DatabaseKind, directory: config.data, ...(config.databaseUrl ? { url: config.databaseUrl } : {}) },
       ...(restoredKey ? { secretKey: restoredKey } : {}), ...(journal ? { journal } : {}),
+      ...(mailArchiveDir ? { mailArchiveDir } : {}),
       ...(apart ? { apart: address ? { address } : {} } : {}),
       ...(objects ? { objects: (area: string) => {
         const store = objects.areas[area];

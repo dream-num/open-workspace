@@ -146,11 +146,12 @@ test("presenting with an appointed hosting agent shows spoken narration controls
   const media = await mediaStandIn(tc, mediaSecret);
   const voice = await callVoiceStandIn(tc, voiceSecret, { sendsTo: (target) => media.sendsTo(target) });
   const speech = await startSpeechStub();
-  await fetch(`${speech.url}/stub/delay`, {
+  const delayRes = await fetch(`http://127.0.0.1:${speech.port}/stub/delay`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ fixedSpeechMs: 12_000 }),
   });
+  expect(delayRes.ok).toBe(true);
   const server = await freshServer(`${WITH_AI},exchange,office,rtc,meet`, "embedded", {
     WORKSPACE_TESTING: "1",
     WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",

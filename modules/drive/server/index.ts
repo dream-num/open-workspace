@@ -314,20 +314,36 @@ export const files: ServerModule = {
         await access.check(caller, id, "edit");
         required.push("edit");
       }
+      let checkedKindChange: string | undefined;
+      if (fields.kind !== undefined) {
+        const current = (await repository.catalog(workspace)).find((file) => file.id === id);
+        if (current) {
+          if ((current.kind === "project") !== (fields.kind === "project")) {
+            throw new CatalogError("A shared drive cannot be converted to or from another kind.");
+          }
+          if (fields.kind !== current.kind) {
+            await checkCreation(caller, fields.kind);
+            checkedKindChange = fields.kind;
+          }
+        }
+      }
       await repository.atomically(async (store) => {
         if (checkMark) await checkMark(store);
         if (marking) await store.putMark(workspace, user, id, { ...("starred" in patch ? { starred: Boolean(starred) } : {}), ...("openedAt" in patch ? { openedAt } : {}) });
         if (!Object.keys(fields).length) return;
-        await changeEntry(store, caller, id, fields, required, move);
+        await changeEntry(store, caller, id, fields, required, move, checkedKindChange);
       });
       return (await access.view(caller, id))!;
     }
-    async function changeEntry(store: FilesRepository, caller: Caller, id: string, fields: FilePatch, required: Action[], move?: Awaited<ReturnType<typeof prepareMove>>) {
+    async function changeEntry(store: FilesRepository, caller: Caller, id: string, fields: FilePatch, required: Action[], move?: Awaited<ReturnType<typeof prepareMove>>, checkedKindChange?: string) {
       const { workspace, user } = caller;
       const catalog = await store.catalog(workspace);
       const previous = catalog.find((file) => file.id === id);
       if (fields.kind !== undefined && (previous?.kind === "project") !== (fields.kind === "project")) {
         throw new CatalogError("A shared drive cannot be converted to or from another kind.");
+      }
+      if (fields.kind !== undefined && previous && fields.kind !== previous.kind && checkedKindChange !== fields.kind) {
+        throw new WorkspaceError("conflict", "The file kind changed. Try the change again.");
       }
       const entry = planChange(catalog, id, fields, Date.now());
       if (move) await move(store, catalog, entry, required);
@@ -361,10 +377,11 @@ export const files: ServerModule = {
      * Stores the entry `plan` gives next to `source`, with a copy of the source's content: taking a whole copy, which
      * the file's settings may keep from the caller. The copy is the caller's.
      */
-    async function derive(caller: Caller, source: string, plan: (files: WorkspaceFile[], id: string) => WorkspaceFile, bytesOnly = false) {
+    async function derive(caller: Caller, source: string, plan: (files: WorkspaceFile[], id: string) => WorkspaceFile, bytesOnly = false, targetKind?: string) {
       const { workspace } = caller;
       const original = await allowed(caller, source, "duplicate");
-      if (original.kind !== "project") await checkCreation(caller, original.kind);
+      const createdKind = targetKind ?? original.kind;
+      if (createdKind !== "project") await checkCreation(caller, createdKind);
       // A copy of protected content takes it out of where it is protected: it needs what an export needs (EN2).
       await access.guard(caller, source, "export");
       const parentId = await besides(caller, original);
@@ -387,6 +404,9 @@ export const files: ServerModule = {
           }
           const entry = { ...plan(await store.catalog(workspace), id), parentId };
           if (bytesOnly && entry.kind === "project") throw new CatalogError("An upload cannot be converted to a shared drive.");
+          if (entry.kind !== createdKind) {
+            throw new WorkspaceError("conflict", "The source file kind changed while it was being copied. Try again.");
+          }
           await putNewFile(store, caller, entry);
           if (entry.kind === "project") await announce(caller, teamDriveEvents.created.type, { id }, id);
           if (content) await store.putContent(workspace, id, content);
@@ -641,7 +661,7 @@ export const files: ServerModule = {
         },
       }, async (request, reply) => {
         const caller = me(request);
-        const made = await derive(caller, request.params.id, (all, id) => planConversion(all, request.params.id, id, request.body.kind, Date.now()), true);
+        const made = await derive(caller, request.params.id, (all, id) => planConversion(all, request.params.id, id, request.body.kind, Date.now()), true, request.body.kind);
         return reply.code(201).send(await access.view(caller, made.id));
       });
 
@@ -840,6 +860,9 @@ export const files: ServerModule = {
           },
         },
       }, async (input, context) => {
+        if (input?.labelField && !input.labelId) {
+          throw new WorkspaceError("invalid_input", "Filtering by labelField requires labelId.");
+        }
         const caller = callerOf(context);
         const views = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
         return views

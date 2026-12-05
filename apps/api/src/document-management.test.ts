@@ -58,10 +58,32 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(defaultPolicy.body.allowedKinds.includes("doc"));
     assert.ok(defaultPolicy.body.allowedKinds.includes("sheet"));
 
-    // Grace creates a doc while creation is enabled; it will stay readable after restriction.
+    // Grace creates a doc and uploads a file while creation is enabled; they stay readable after restriction.
     const existingDoc = await capability("office.document.create", { kind: "doc", name: "Existing Handbook", text: "Always readable." }, grace);
     assert.equal(existingDoc.status, 200, JSON.stringify(existingDoc.body));
     const existingId = existingDoc.body.id as string;
+
+    const uploadBytes = Buffer.from("sample uploaded bytes");
+    const startedUpload = await capability("drive.upload.start", {
+      name: "import-source.xlsx",
+      size: uploadBytes.length,
+      sha256: createHash("sha256").update(uploadBytes).digest("hex"),
+    }, grace);
+    assert.equal(startedUpload.status, 200, JSON.stringify(startedUpload.body));
+    const finishedUpload = await server.app.inject({
+      method: "PATCH",
+      url: startedUpload.body.url as string,
+      headers: {
+        host: "127.0.0.1:4999",
+        ...grace,
+        "upload-offset": "0",
+        "content-type": "application/offset+octet-stream",
+        "content-length": String(uploadBytes.length),
+      },
+      payload: uploadBytes,
+    });
+    assert.equal(finishedUpload.statusCode, 200, finishedUpload.body);
+    const uploadedFileId = (JSON.parse(finishedUpload.body) as { id: string }).id;
 
     // Narrow organization allowed kinds to ["sheet", "folder"] only.
     assert.equal((await capability("admin.setting.change", {
@@ -100,6 +122,36 @@ for (const engine of ["sqlite", "postgres"] as const) {
       payload: { kind: "slide", name: "Blocked Slide", parentId: null },
     });
     assert.equal(refusedRoute.statusCode, 403);
+
+    // File conversion checks the target kind: disallowed "doc" is refused, allowed "sheet" succeeds.
+    const refusedConversion = await server.app.inject({
+      method: "POST", url: `/workspace-api/files/${uploadedFileId}/conversion`,
+      headers: { host: "127.0.0.1:4999", ...grace },
+      payload: { kind: "doc" },
+    });
+    assert.equal(refusedConversion.statusCode, 403, refusedConversion.body);
+    assert.match(refusedConversion.body, /turned off creating new Docs/i);
+    const allowedConversion = await server.app.inject({
+      method: "POST", url: `/workspace-api/files/${uploadedFileId}/conversion`,
+      headers: { host: "127.0.0.1:4999", ...grace },
+      payload: { kind: "sheet" },
+    });
+    assert.equal(allowedConversion.statusCode, 201, allowedConversion.body);
+
+    // PATCH changing kind to a disallowed kind is refused, while renaming an allowed file still works.
+    const refusedKindPatch = await server.app.inject({
+      method: "PATCH", url: `/workspace-api/files/${allowedSheet.body.id as string}`,
+      headers: { host: "127.0.0.1:4999", ...grace },
+      payload: { kind: "doc" },
+    });
+    assert.equal(refusedKindPatch.statusCode, 403, refusedKindPatch.body);
+    assert.match(refusedKindPatch.body, /turned off creating new Docs/i);
+    const allowedRenamePatch = await server.app.inject({
+      method: "PATCH", url: `/workspace-api/files/${allowedSheet.body.id as string}`,
+      headers: { host: "127.0.0.1:4999", ...grace },
+      payload: { name: "Allowed Budget Renamed" },
+    });
+    assert.equal(allowedRenamePatch.statusCode, 200, allowedRenamePatch.body);
 
     // Existing file stays readable.
     assert.equal((await capability("office.doc.read", { id: existingId }, grace)).status, 200);
@@ -203,6 +255,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(filteredSearch.status, 200);
     assert.deepEqual(filteredSearch.body.files.map((f: { id: string }) => f.id), [existingId]);
 
+    // Filtering by labelField without labelId is rejected, and inherited prototype keys never match.
+    assert.equal((await capability("drive.file.list", { labelField: { fieldId: "tier", value: "restricted" } }, grace)).status, 400);
+    assert.equal((await capability("drive.file.search", { labelField: { fieldId: "tier", value: "restricted" } }, grace)).status, 400);
+    assert.deepEqual((await capability("drive.file.list", { labelId, labelField: { fieldId: "toString", value: "x" } }, grace)).body, []);
+
     // Archive label -> cannot attach to another file, but existing attachment remains readable and removable.
     assert.equal((await capability("drive.label.definition.archive", { id: labelId, expectedVersion: 2 }, ada)).status, 200);
     assert.equal((await capability("drive.file.label.set", { id: allowedSheet.body.id, labelId, values: { tier: "public" } }, grace)).status, 400);
@@ -272,6 +329,22 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(slideSnap.slides[firstSlideId].background.type, "solid");
     assert.notEqual(slideSnap.slides[firstSlideId].background.color, "#ffffff");
     assert.equal(slideSnap.slides[firstSlideId].headerFooter.header.text, "Acme Holdings");
+
+    // Control characters & CR/LF in headerText are sanitized so Univer Docs dataStream stays single-paragraph; "" coerces to "none".
+    const sanitizedHeader = await capability("office.branding.defaults.set", { headerText: "Acme\r\nLine2\u0000Corp" }, ada);
+    assert.equal(sanitizedHeader.status, 200, JSON.stringify(sanitizedHeader.body));
+    assert.equal(sanitizedHeader.body.effective.headerText, "Acme Line2 Corp");
+    const sanitizedDoc = await capability("office.document.create", { kind: "doc", name: "Sanitized Header Doc" }, grace);
+    assert.equal(sanitizedDoc.status, 200, JSON.stringify(sanitizedDoc.body));
+    const sanitizedDocSnap = await readSnap(sanitizedDoc.body.id, grace);
+    assert.equal(sanitizedDocSnap.headers["brand-header"].body.dataStream, "Acme Line2 Corp\r\n");
+    assert.equal(sanitizedDocSnap.headers["brand-header"].body.paragraphs[0].startIndex, "Acme Line2 Corp".length);
+
+    const clearedHeader = await capability("office.branding.defaults.set", { headerText: "" }, ada);
+    assert.equal(clearedHeader.status, 200, JSON.stringify(clearedHeader.body));
+    assert.equal(clearedHeader.body.headerText, "none");
+    assert.equal(clearedHeader.body.effective.headerText, null);
+    assert.equal((await capability("office.branding.defaults.set", { headerText: "inherit" }, ada)).status, 200);
 
     /* ============================================================================
      * DOCM-004: Organization template gallery

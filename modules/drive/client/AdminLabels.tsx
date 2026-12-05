@@ -188,7 +188,7 @@ export default function AdminLabels() {
     </form>
 
     <section className="dl-section">
-      <div className="dl-actions" style={{ marginBottom: 12 }}>
+      <div className="dl-actions dl-toolbar">
         <label className="ad-switch">
           <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)}/>
           <span>{t("drive.labels.admin.showArchived")}</span>

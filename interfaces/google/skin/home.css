@@ -239,6 +239,9 @@
 }
 @media (max-width: 539px) {
   .ph-templates-inner { width: calc(100vw - 16px); }
+  .ph-templates-head { flex-wrap: wrap; height: auto; padding-block: 8px; gap: 6px; }
+  .ph-templates-head h2 { line-height: var(--ow-font-line-24); }
+  .ph-template-tabs, .ph-templates-head .ph-menu { margin-inline-end: 0; }
   .ph-card { width: calc(var(--ph-pitch) - 8px); margin-block: 0 8px; margin-inline: 0 8px; }
   .ph-list-row { margin-inline-end: 8px; }
 }
@@ -264,6 +267,9 @@
 :root[data-form-factor="mobile"] .ph-drawer { position: static; width: 100%; visibility: visible; transform: none; transition: none; box-shadow: none; }
 :root[data-form-factor="mobile"] .ph-drawer > :is(a, button) { min-height: var(--ow-control-height-44); }
 :root[data-form-factor="mobile"] .ph-recent-head { top: var(--ph-phone-bar); }
+:root[data-form-factor="mobile"] .ph-templates-head { flex-wrap: wrap; height: auto; padding-block: 8px; gap: 6px; }
+:root[data-form-factor="mobile"] .ph-templates-head h2 { line-height: var(--ow-font-line-24); }
+:root[data-form-factor="mobile"] .ph-template-tabs, :root[data-form-factor="mobile"] .ph-templates-head .ph-menu { margin-inline-end: 0; }
 :root[data-form-factor="mobile"] .ph-recent-head > div { height: auto; padding: 4px 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 :root[data-form-factor="mobile"] .ph-recent-head h2 { grid-column: 1 / -1; margin: 0; }
 :root[data-form-factor="mobile"] .ph-recent-head .ph-owner { margin: 0; justify-content: flex-start; }

@@ -101,6 +101,9 @@ export function searchFiles(views: readonly FileView[], input: FileSearchInput, 
   const limit = input.limit ?? options.pageSize ?? DEFAULT_PAGE_SIZE;
   if (!Number.isInteger(limit) || limit < 1 || limit > LARGEST_PAGE_SIZE) throw new WorkspaceError("invalid_input", `A page holds between 1 and ${LARGEST_PAGE_SIZE} files.`, { detail: { field: "limit" } });
 
+  if (input.labelField && !input.labelId) {
+    throw new WorkspaceError("invalid_input", "Filtering by labelField requires labelId.", { detail: { field: "labelField" } });
+  }
   const query = searchQuery(asked);
   const everything = views as FileView[];
   const found: { file: FileView; hit?: IndexedText }[] = [];

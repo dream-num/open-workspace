@@ -101,12 +101,15 @@ export function matchesLabelFilter(
   labelId?: string,
   labelField?: LabelFieldFilter,
 ): boolean {
+  if (labelField && !labelId) {
+    throw new WorkspaceError("invalid_input", "Filtering by labelField requires labelId.");
+  }
   if (!labelId) return true;
   if (!labels?.length) return false;
   const assigned = labels.find((entry) => entry.labelId === labelId);
   if (!assigned) return false;
   if (!labelField) return true;
-  return assigned.values[labelField.fieldId] === labelField.value;
+  return Object.hasOwn(assigned.values, labelField.fieldId) && assigned.values[labelField.fieldId] === labelField.value;
 }
 
 function summarize(record: StoredFileLabel, defs: Map<string, LabelDefinition>): FileLabelSummary | undefined {

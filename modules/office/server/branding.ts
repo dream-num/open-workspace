@@ -49,12 +49,18 @@ function normalizeAccentColor(raw: unknown): string {
   return text.toLowerCase();
 }
 
+const HEADER_CONTROL_CHARS = /[\r\n\u0000-\u001f\u007f]+/g;
+
+function sanitizeHeaderText(raw: string): string {
+  return raw.replace(HEADER_CONTROL_CHARS, " ").trim();
+}
+
 function normalizeHeaderText(raw: unknown): string {
   if (typeof raw !== "string") throw new WorkspaceError("invalid_input", "office.branding.headerText must be text.");
-  const trimmed = raw.trim();
-  if (!trimmed) return "none";
-  if (trimmed.length > 120) throw new WorkspaceError("invalid_input", "office.branding.headerText is at most 120 characters.");
-  return trimmed;
+  const sanitized = sanitizeHeaderText(raw);
+  if (!sanitized) return "none";
+  if (sanitized.length > 120) throw new WorkspaceError("invalid_input", "office.branding.headerText is at most 120 characters.");
+  return sanitized;
 }
 
 export const brandingSettings: ServerConfigDefinition[] = [
@@ -148,11 +154,12 @@ export async function readBrandingDefaults(
   const effectiveAccent = accentColor !== "inherit" && HEX_COLOR_PATTERN.test(accentColor)
     ? accentColor.toLowerCase()
     : (useOrgBrand && orgColor && HEX_COLOR_PATTERN.test(orgColor) ? orgColor.toLowerCase() : DEFAULT_ACCENT);
-  const effectiveHeader = headerText === "none"
-    ? null
+  const rawHeader = headerText === "none"
+    ? ""
     : headerText !== "inherit"
       ? headerText
-      : (useOrgBrand && typeof orgName === "string" && orgName.trim() ? orgName.trim() : null);
+      : (useOrgBrand && typeof orgName === "string" ? orgName : "");
+  const effectiveHeader = sanitizeHeaderText(rawHeader) || null;
 
   const effective: EffectiveBrandingDefaults = {
     enabled,
@@ -200,21 +207,23 @@ export function applyBrandingToDocSnapshot(
     ...(effective.headerText ? { brandHeaderText: { type: "string", value: effective.headerText } } : {}),
   };
   if (!isSmartDoc && effective.headerText) {
-    const headerId = "brand-header";
-    const text = effective.headerText;
-    next.documentStyle.defaultHeaderId = headerId;
-    next.headers = {
-      ...next.headers,
-      [headerId]: {
-        headerId,
-        body: {
-          dataStream: `${text}\r\n`,
-          textRuns: [{ st: 0, ed: text.length, ts: { ff: effective.fontFamily, fs: 10, cl: { rgb: effective.accentColor } } }],
-          paragraphs: [{ paragraphId: "brand-header-p1", startIndex: text.length, paragraphStyle: {} }],
-          sectionBreaks: [{ sectionId: "brand-header-s1", startIndex: text.length + 1 }],
+    const text = sanitizeHeaderText(effective.headerText);
+    if (text) {
+      const headerId = "brand-header";
+      next.documentStyle.defaultHeaderId = headerId;
+      next.headers = {
+        ...next.headers,
+        [headerId]: {
+          headerId,
+          body: {
+            dataStream: `${text}\r\n`,
+            textRuns: [{ st: 0, ed: text.length, ts: { ff: effective.fontFamily, fs: 10, cl: { rgb: effective.accentColor } } }],
+            paragraphs: [{ paragraphId: "brand-header-p1", startIndex: text.length, paragraphStyle: {} }],
+            sectionBreaks: [{ sectionId: "brand-header-s1", startIndex: text.length + 1 }],
+          },
         },
-      },
-    };
+      };
+    }
   }
   return next;
 }
@@ -428,7 +437,7 @@ export function brandingCapabilities(options: {
         queue("useOrgBrand", input.useOrgBrand);
         queue("fontFamily", input.fontFamily);
         queue("accentColor", input.accentColor);
-        queue("headerText", input.headerText);
+        queue("headerText", input.headerText !== undefined ? (sanitizeHeaderText(input.headerText) || "none") : undefined);
         queue("slideTheme", input.slideTheme);
         queue("sheetHeaderStyle", input.sheetHeaderStyle);
         if (!requests.length) throw new WorkspaceError("invalid_input", "Provide at least one branding setting to update.");

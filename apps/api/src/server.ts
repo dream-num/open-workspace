@@ -633,10 +633,12 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const allowedOrigin = (raw: IncomingMessage, origin: string) => {
     if (pageOrigin && origin === pageOrigin) return true;
     if (hasAccounts) return false;
-    if (!URL.canParse(origin) || !raw.headers.host) return false;
+    const rawHost = raw.headers.host;
+    if (!URL.canParse(origin) || !rawHost || /[\s/@?#]/.test(rawHost)) return false;
     const parsed = new URL(origin);
     const scheme = requestTransport(raw, trustedProxy).encrypted ? "https:" : "http:";
-    return parsed.host === raw.headers.host && parsed.protocol === scheme;
+    const expected = URL.parse(`${scheme}//${rawHost}`);
+    return Boolean(expected && parsed.origin === expected.origin);
   };
   // Reject cross-origin browser state-changing requests across both accounts and local deployments (ASVS V4.2.2).
   app.addHook("onRequest", async (request, reply) => {

@@ -41,6 +41,10 @@ export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" |
       return reply.header("Cache-Control", "no-store").send(await registry.catalog(contextFor(principal, "http", request.id)));
     } catch (error) {
       if (!isWorkspaceError(error)) throw error;
+      if (error.code === "internal") {
+        request.log.error(error, "Capability catalog failed with an internal error.");
+        return reply.code(500).header("Cache-Control", "no-store").send(refusal("internal", "An internal error occurred."));
+      }
       return reply.code(statusOf[error.code]).header("Cache-Control", "no-store").send(errorForChannel(error, "http"));
     }
   });

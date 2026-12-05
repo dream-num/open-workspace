@@ -7,6 +7,7 @@ import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Events } from "@open-workspace/server-core/events";
 import { createLiveHub, type LiveHub } from "@open-workspace/server-core/events/live";
 import type { ServerContext } from "@open-workspace/server-core/module";
+import { parseTrustedProxies, requestTransport } from "@open-workspace/server-core/transport";
 import { acceptWebSocket, closeCodes, type WebSocketConnection } from "@open-workspace/server-core/websocket";
 
 /*
@@ -26,12 +27,16 @@ const CLOSING_MS = 1_000;
  * request was sent to. A WebSocket is not held back by the browser's rules for other sites, so a page elsewhere
  * could otherwise read what a workspace of one's own, which has no sign-in, sends. Programs send no origin.
  */
-function fromOwnPage(request: IncomingMessage, page: string | undefined) {
+function fromOwnPage(request: IncomingMessage, page: string | undefined, trustedProxy: ReturnType<typeof parseTrustedProxies>) {
   const origin = request.headers.origin;
   if (!origin) return true;
   if (page) return origin === page;
-  const host = URL.canParse(origin) ? new URL(origin).host : undefined;
-  return Boolean(host && host === request.headers.host);
+  const rawHost = request.headers.host;
+  if (!URL.canParse(origin) || !rawHost || /[\s/@?#]/.test(rawHost)) return false;
+  const parsed = new URL(origin);
+  const scheme = requestTransport(request, trustedProxy).encrypted ? "https:" : "http:";
+  const expected = URL.parse(`${scheme}//${rawHost}`);
+  return Boolean(expected && parsed.origin === expected.origin);
 }
 
 const pathOf = (url = "") => url.split("?")[0];
@@ -47,12 +52,13 @@ export function serveLive(context: ServerContext, options: {
     modulesOff: options.modulesOff, record: config.testing, log: (error) => app.log.error(error),
   });
   const page = config.url && URL.canParse(config.url) ? new URL(config.url).origin : undefined;
+  const trustedProxy = parseTrustedProxies(config.trustedProxies ?? []);
   const sockets = new Set<WebSocketConnection>();
 
   async function open(request: IncomingMessage, socket: Duplex, head: Buffer) {
     // The connection may fail while who is calling is asked.
     socket.on("error", () => socket.destroy());
-    const own = fromOwnPage(request, page);
+    const own = fromOwnPage(request, page, trustedProxy);
     const principal = own ? await identify(request).catch((error: unknown) => { app.log.error(error); return undefined; }) : undefined;
     if (socket.destroyed) return;
     const websocket = acceptWebSocket(request, socket, head, { protocols: [LIVE_PROTOCOL], maxMessageBytes: LIVE_LIMITS.bytes });

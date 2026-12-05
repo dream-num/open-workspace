@@ -343,7 +343,7 @@ export const files: ServerModule = {
       // A refusal of the authorization service answers as the capabilities do.
       scope.setErrorHandler((error, _request, reply) =>
         error instanceof CatalogError ? reply.code(409).send({ message: error.message })
-          : isWorkspaceError(error) ? reply.code(statusOf[error.code]).send(error.toBody()) : reply.send(error));
+          : isWorkspaceError(error) && error.code !== "internal" ? reply.code(statusOf[error.code]).send(error.toBody()) : reply.send(error));
       // The bytes of a file arrive as a stream and go to the store of bytes without being held in memory.
       scope.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
 

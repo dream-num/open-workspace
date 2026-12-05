@@ -211,6 +211,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(mcpCross.status, 403, `MCP with Origin ${origin}`);
     }
 
+    // Protocol-exempt cross-origin form POST endpoints (SAML 2.0 ACS and OIDC RP-Initiated Logout)
+    // must bypass the global Origin guard so their own protocol handlers validate the request.
+    for (const origin of ["https://idp.example", "null"]) {
+      const samlAcs = await inject(
+        "POST",
+        "/workspace-api/auth/saml/nonexistent-provider/acs",
+        "SAMLResponse=invalid",
+        { origin, "content-type": "application/x-www-form-urlencoded" },
+      );
+      assert.notEqual(samlAcs.status, 403, `SAML ACS with Origin ${origin} should reach route handler, not global 403`);
+
+      const oidcLogout = await inject(
+        "POST",
+        "/workspace-api/oauth/logout",
+        { client_id: "unknown", confirm: true },
+        { ...ada, origin },
+      );
+      assert.notEqual(oidcLogout.status, 403, `OIDC logout with Origin ${origin} should reach route handler, not global 403`);
+    }
+
     // Unauthenticated requests are refused (401) across protected HTTP routes and MCP.
     for (const [method, url, payload] of [
       ["GET", "/workspace-api/files", undefined],
@@ -339,6 +359,30 @@ test("SEC-AT-01: local mode rejects cross-origin state-changing requests and liv
     payload: { kind: "doc", name: "Local Same Origin", parentId: null },
   });
   assert.equal(okLocal.statusCode, 201);
+
+  // 1b. Local mode without WORKSPACE_URL canonicalizes Host (default port / mixed case allowed, authority injection rejected).
+  const dataNoUrl = mkdtempSync(join(tmpdir(), "ow-asvs-local-nourl-"));
+  context.after(() => removeTestDirectory(dataNoUrl));
+  const localNoUrl = await compose(readConfig({
+    WORKSPACE_DATA: dataNoUrl, WORKSPACE_AUTH: "local",
+    WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off",
+  }));
+  context.after(() => localNoUrl.close());
+
+  for (const hostHeader of ["localhost:80", "LOCALHOST:80", "LocalHost"]) {
+    const canon = await localNoUrl.app.inject({
+      method: "POST", url: "/workspace-api/files",
+      headers: { host: hostHeader, origin: "http://localhost", "content-type": "application/json" },
+      payload: { kind: "doc", name: `Canon ${hostHeader}`, parentId: null },
+    });
+    assert.equal(canon.statusCode, 201, `canonical Host ${hostHeader} with http://localhost should succeed`);
+  }
+  const injectedHost = await localNoUrl.app.inject({
+    method: "POST", url: "/workspace-api/files",
+    headers: { host: "evil.example@localhost:3010", origin: "http://localhost:3010", "content-type": "application/json" },
+    payload: { kind: "doc", name: "Authority Injection", parentId: null },
+  });
+  assert.equal(injectedHost.statusCode, 403, "Host header with authority injection (@) must be rejected");
 
   // 2. Live WebSocket CSWSH: spoofed X-Forwarded-Host must NOT bypass Origin validation.
   const workspace = await accountsServer(context);

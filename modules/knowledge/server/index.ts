@@ -37,6 +37,7 @@ import { ocrOrigin, ocrSettings, uploadText } from "./upload-text.ts";
 import { knowledgeService } from "./service.ts";
 import { workspaceSearch } from "./workspace-search.ts";
 import { passageSources } from "./sources.ts";
+import { knowledgeNotebooks } from "./notebooks.ts";
 import settingsZhCN from "./settings.zh-CN.ts";
 import featuresZhCN from "./features.zh-CN.ts";
 
@@ -53,7 +54,28 @@ export const knowledge: ServerModule = {
       data: { type: "object", required: ["hidden"], properties: { hidden: { type: "boolean" } } } }, { type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
       type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },
     } }, { type: "knowledge.ontology.changed", version: 1, description: "The organization saved, published or restored a set of knowledge mappings.",
-      data: { type: "object", required: ["revision", "published", "action"], properties: { revision: { type: "integer" }, published: { type: "integer" }, action: { enum: ["draft", "publish", "restore"] } } } }],
+      data: { type: "object", required: ["revision", "published", "action"], properties: { revision: { type: "integer" }, published: { type: "integer" }, action: { enum: ["draft", "publish", "restore"] } } } },
+    { type: "knowledge.notebook.created", version: 1, resource: "knowledge.notebook", audience: "actor", flowSubjectRead: true,
+      description: "A member created a personal research notebook in their organization.",
+      data: { type: "object", required: ["notebookId", "title"], properties: { notebookId: { type: "string" }, title: { type: "string" } } } },
+    { type: "knowledge.notebook.updated", version: 1, resource: "knowledge.notebook", audience: "actor", flowSubjectRead: true,
+      description: "A member updated the title or description of one of their research notebooks.",
+      data: { type: "object", required: ["notebookId", "version"], properties: { notebookId: { type: "string" }, version: { type: "integer" } } } },
+    { type: "knowledge.notebook.deleted", version: 1, resource: "knowledge.notebook", audience: "actor", flowSubjectRead: true,
+      description: "A member deleted one of their research notebooks and its saved notes.",
+      data: { type: "object", required: ["notebookId"], properties: { notebookId: { type: "string" } } } },
+    { type: "knowledge.notebook.source.changed", version: 1, resource: "knowledge.notebook", audience: "actor", flowSubjectRead: true,
+      description: "A member added or removed a source in one of their research notebooks.",
+      data: { type: "object", required: ["notebookId", "sourceId", "action"], properties: {
+        notebookId: { type: "string" }, sourceId: { type: "string" }, action: { enum: ["added", "removed"] },
+        kind: { enum: ["resource", "note"] }, resourceType: { type: "string" },
+      } } },
+    { type: "knowledge.notebook.answered", version: 1, resource: "knowledge.notebook", audience: "actor", flowSubjectRead: true,
+      description: "A research notebook produced a grounded answer or saved a cited briefing note.",
+      data: { type: "object", required: ["notebookId", "mode", "found", "citationCount"], properties: {
+        notebookId: { type: "string" }, mode: { enum: ["ask", "brief"] }, found: { type: "boolean" },
+        citationCount: { type: "integer" }, noteId: { type: "string" },
+      } } }],
     configuration: translateSettings([...ocrSettings, { key: "knowledge.privateEmbeddings", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
       label: "Keep knowledge embeddings private", description: "Send index text and semantic search queries only to connections marked private." },
       { key: "knowledge.extractMeetings", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
@@ -137,6 +159,16 @@ export const knowledge: ServerModule = {
     }
     services.find(AUTHORIZATION)?.register({ type: knowledgeProfile, async resolve(workspace, ids, context) {
       return workspace === context.workspace && ids.includes(context.actor.id) && await ownProfile(context) ? new Map([[context.actor.id, { owner: context.actor.id, parents: [] }]]) : new Map();
+    } });
+    services.find(AUTHORIZATION)?.register({ type: "knowledge.notebook", async resolve(workspace, ids, context) {
+      if (workspace !== context.workspace) return new Map();
+      const resolved = new Map<string, { owner: string; parents: [] }>();
+      for (const id of ids) {
+        if (id === context.actor.id || await store.getNotebook(workspace, context.actor.id, id)) {
+          resolved.set(id, { owner: context.actor.id, parents: [] });
+        }
+      }
+      return resolved;
     } });
     const expertise = expertiseCapabilities(graph, index, store, memberships, services.get(EVENTS), expertiseEnabled, ownProfile);
     const organization = organizationOntology(store, graph, services.find(MEMBERSHIPS), services.get(EVENTS), services.find(CAPABILITIES), async workspace =>
@@ -405,6 +437,10 @@ export const knowledge: ServerModule = {
         return result;
       } },
     ];
-    return { measures: () => ({ ...timings, ...index.measures() }), capabilities: [sourceList, search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities] as Capability[] };
+    const notebooks = knowledgeNotebooks({
+      store, types, queries, index, searchSources, off, models,
+      events: services.get(EVENTS), capabilities: services.find(CAPABILITIES),
+    });
+    return { measures: () => ({ ...timings, ...index.measures() }), capabilities: [sourceList, search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities, ...notebooks] as Capability[] };
   },
 };

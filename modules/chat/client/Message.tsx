@@ -286,6 +286,7 @@ export function noticeText(notice: Notice, names: (ids: string[]) => string, t: 
     case "renamed": return t("chat.notice.renamed", { by: names([notice.by]), name: notice.name });
     case "space": return t("chat.notice.space", { by: names([notice.by]), name: notice.name });
     case "guests_off": return t("chat.notice.guestsOff", { by: names([notice.by]) });
+    case "history": return t(notice.enabled ? "chat.notice.historyOn" : "chat.notice.historyOff", { by: names([notice.by]) });
     case "call": return t("chat.notice.call", { name: names([notice.by]) });
   }
 }

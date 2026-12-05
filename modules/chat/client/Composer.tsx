@@ -240,8 +240,16 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   }
 
   /** Uploads files from the device into the sender's Drive, in the conversation's folder (CHAT-042). */
+  const shareFiles = conversation.may.shareFiles ?? { allowed: true as const };
+  const shareFilesReason = shareFiles.allowed ? undefined : t(`chat.why.${shareFiles.why}`);
+  const postPermission = conversation.may.post ?? { allowed: true as const };
+  const postReason = postPermission.allowed ? undefined : t(`chat.why.${postPermission.why}`);
   async function uploadFiles(files: File[]) {
     if (!files.length) return;
+    if (!shareFiles.allowed) {
+      setError(shareFilesReason ?? shareFiles.reason);
+      return;
+    }
     setError("");
     const placeholders = files.map((file) => ({ id: `uploading-${crypto.randomUUID()}`, name: file.name || t("chat.pastedImage"), uploading: true }));
     setAttached((current) => [...current, ...placeholders]);
@@ -424,7 +432,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
           {!entry.uploading && <button type="button" aria-label={t("chat.removeAttachment", { name: entry.name })} onClick={() => setAttached(attached.filter((other) => other.id !== entry.id))}><X size={14}/></button>}</span>)}
         {meeting && <span className="ch-chip file"><Video size={14}/>{t("chat.meeting")}<button type="button" aria-label={t("chat.removeMeeting")} onClick={() => setMeeting(undefined)}><X size={14}/></button></span>}
       </div>}
-      <textarea ref={field} rows={1} aria-label={label} placeholder={placeholder} value={text} maxLength={MESSAGE_LIMIT}
+      <textarea ref={field} rows={1} aria-label={label} placeholder={postReason ?? placeholder} value={text} maxLength={MESSAGE_LIMIT} disabled={!postPermission.allowed}
         aria-autocomplete="list" aria-controls={active >= 0 ? pickerId : undefined} aria-activedescendant={active >= 0 ? `${pickerId}-${active}` : undefined}
         onBlur={() => setMention(undefined)}
         onInput={(event) => {
@@ -440,8 +448,8 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
       </section>}
       <div className="ch-tools" data-empty={empty}>
         <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={20}/>} align="start">
-          <button type="button" onClick={() => upload.current?.click()}><Upload size={20}/>{t("chat.uploadFromDevice")}</button>
-          <button type="button" onClick={() => setPicking(true)}><HardDrive size={20}/>{t("chat.addFromDrive")}</button>
+          <button type="button" disabled={!shareFiles.allowed} title={shareFilesReason} onClick={() => upload.current?.click()}><Upload size={20}/>{t("chat.uploadFromDevice")}</button>
+          <button type="button" disabled={!shareFiles.allowed} title={shareFilesReason} onClick={() => setPicking(true)}><HardDrive size={20}/>{t("chat.addFromDrive")}</button>
           <button type="button" disabled={!meetReady} title={meetReady ? undefined : t("chat.meetingWaits")}
             onClick={() => setMeeting({ title: t("chat.meeting"), link: "#/meet" })}><Video size={20}/>{t("chat.videoMeeting")}</button>
         </Popover>
@@ -450,16 +458,16 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
           <button type="button" aria-label={t("chat.addEmoji")} title={t("chat.addEmoji")} onClick={() => setEmoji(!emoji)}><Smile size={20}/></button>
           {emoji && <EmojiPicker onPick={(value) => { setEmoji(false); insert(value); }} onClose={() => setEmoji(false)}/>}
         </span>
-        <button type="button" aria-label={t("chat.uploadFromDevice")} title={t("chat.uploadFromDevice")} onClick={() => upload.current?.click()}><Upload size={20}/></button>
-        <button type="button" aria-label={t("chat.addFromDrive")} title={t("chat.addFromDrive")} onClick={() => setPicking(true)}><HardDrive size={20}/></button>
+        <button type="button" aria-label={t("chat.uploadFromDevice")} title={shareFilesReason ?? t("chat.uploadFromDevice")} disabled={!shareFiles.allowed} onClick={() => upload.current?.click()}><Upload size={20}/></button>
+        <button type="button" aria-label={t("chat.addFromDrive")} title={shareFilesReason ?? t("chat.addFromDrive")} disabled={!shareFiles.allowed} onClick={() => setPicking(true)}><HardDrive size={20}/></button>
         {!editing && <Suspense fallback={null}>
           {records
             ? <VoiceRecorder maxSeconds={conversation.voiceMessageSeconds ?? VOICE_MESSAGE_SECONDS} onSend={async clip => { await onVoice({ ...clip, ...(quoteId && { quote: quoteId }) }); setQuoteId(current => current === quoteId ? undefined : current); }}>{choice}</VoiceRecorder>
             : <VoiceInput key={typedSends} use={CHAT_VOICE_USE} editor={field} onText={heard} {...(hints.length ? { hints } : {})} {...(conversation.encrypted ? { encrypted: true } : {})}>{choice}</VoiceInput>}
         </Suspense>}
         <span className="ch-grow"/>
-        <button type="button" className="ch-send" aria-label={editing ? t("chat.saveEdit") : t("chat.send")} title={editing ? t("chat.saveEdit") : t("chat.send")}
-          disabled={empty || busy || attached.some((entry) => entry.uploading)} onClick={() => void submit()}><Send size={20}/></button>
+        <button type="button" className="ch-send" aria-label={editing ? t("chat.saveEdit") : t("chat.send")} title={postReason ?? (editing ? t("chat.saveEdit") : t("chat.send"))}
+          disabled={!postPermission.allowed || empty || busy || attached.some((entry) => entry.uploading)} onClick={() => void submit()}><Send size={20}/></button>
       </div>
       <input ref={upload} type="file" multiple hidden aria-label={t("chat.uploadFromDevice")} onChange={(event) => { void uploadFiles([...event.target.files ?? []]); event.target.value = ""; }}/>
     </div>

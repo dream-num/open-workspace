@@ -83,6 +83,18 @@ The same monitor accepts `--backend ufw`, `--backend windows` or `--backend pf`.
 
 UFW applies the source, interface, destination, port and UTC deadline in the kernel. PF stages rules with an empty source table before reserving their independent launchd cleanup, then fills only that table. Windows stages disabled rules before scheduling deletion and enables only the reserved names. Forced termination while staging can leave an empty PF anchor or disabled Windows rule. They admit no traffic. Windows uses its persistent policy store. A restart can briefly reinstate the scoped rules until their SYSTEM startup task runs; a normal stop removes them before shutdown. Firewalls honor their existing higher-priority block rules.
 
+## Hardware sizing for one machine (up to 300 seats)
+
+A single machine running Open Workspace (API, collaboration, and worker), its database, and optional Mail/Chat services should be sized by seat count (`PRF-003`; full storage breakdown, PostgreSQL and Node.js tuning, and measured 300-seat benchmark numbers live in [performance.md](performance.md)):
+
+| Tier | Seats (typical concurrent active) | vCPU | RAM | Storage | Database | `WORKSPACE_DATABASE_POOL` | Total disk (Drive + Mail + DB + Backups) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Small team | 1–50 (5–10 active) | 4 vCPU | 8 GB | Local SSD / NVMe (≥ 3,000 IOPS) | `sqlite` (or `postgres` 15+) | 10 (if Postgres) | ≥ 250 GB |
+| Growing company | 50–150 (15–30 active) | 8 vCPU | 16 GB | Local NVMe SSD (≥ 10,000 IOPS) | **`postgres` 15+** | 20 | ≥ 1 TB |
+| Full Business Plus | 150–300 (30–60 active) | 8–12 vCPU | 32 GB | Dedicated NVMe SSD / RAID-1 (≥ 25,000 IOPS) | **`postgres` 15+** | 30 | ≥ 2.5 TB (or S3 for Drive blobs) |
+
+For 150–300 seats on PostgreSQL 15+, configure `shared_buffers=4GB`, `effective_cache_size=16GB`, `max_connections=150`, `max_locks_per_transaction=256`, `work_mem=24MB`, and `NODE_OPTIONS="--max-old-space-size=8192"`. See [performance.md](performance.md) for optional Meet media/Stalwart add-ons, measured p50/p95/p99 latencies, and how to run `pnpm bench:300`.
+
 ## Choosing the database
 
 **SQLite**, the default, needs nothing installed: the workspace's data is `workspace.sqlite` in the data directory, and the SDK's is `collaboration.sqlite` beside it. It suits one server on one machine, a NAS or a small team. Writes take turns, so a large organization writing all day is better served by PostgreSQL.

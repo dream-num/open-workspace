@@ -2,7 +2,7 @@ import { accessSettingKeys, accessSettings, actions, atLeast, capabilityOf, fixe
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import { fileRef, FILE_RESOURCE_TYPE as FILE, isTrashed, type FileView, type WorkspaceFile } from "@open-workspace/core/files";
+import { fileRef, FILE_RESOURCE_TYPE as FILE, isTrashed, trashedIds, type FileView, type WorkspaceFile } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { ContentUse } from "@open-workspace/core/protection";
 import type { TeamDriveRole } from "@open-workspace/core/team-drives";
@@ -270,17 +270,22 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       const shielded = await shieldedAmong(caller, situated);
       const views = catalog.filter((file) => reached.has(file.id)).map((file) => viewOf(caller, file, reached, marks, situated, byId, shielded));
       // A file in a folder its owner put in Trash goes with the folder, also for whoever does not see the folder.
-      return { catalog, views: views.filter((view) => isTrashed(views, view) === isTrashed(catalog, byId.get(view.id)!)) };
+      const trashedInViews = trashedIds(views);
+      const trashedInCatalog = trashedIds(catalog);
+      return { catalog, views: views.filter((view) => trashedInViews.has(view.id) === trashedInCatalog.has(view.id)) };
     },
     /** One file as the caller may see it, or `undefined`. */
     async view(caller: Caller, id: string, activeOnly = false) {
-      const catalog = await repository.catalog(caller.workspace);
+      const catalog = await repository.catalog(caller.workspace, [id]);
       const file = catalog.find(entry => entry.id === id);
       if (!file || (activeOnly && isTrashed(catalog, file))) return undefined;
       const situated = await placements(caller, catalog);
       const reached = await reach(caller, catalog, situated);
+      if (!reached.has(id)) return undefined;
+      const marks = await personalMarks(caller, catalog, id);
+      const shielded = await shieldedAmong(caller, situated);
       const byId = new Map(catalog.map((file) => [file.id, file]));
-      return reached.has(id) ? viewOf(caller, file, reached, await personalMarks(caller, catalog, id), situated, byId, await shieldedAmong(caller, situated)) : undefined;
+      return viewOf(caller, file, reached, marks, situated, byId, shielded);
     },
     /**
      * Who a move under `parentId` (null: the top of the caller's files) would give the file to, or a higher role on it,

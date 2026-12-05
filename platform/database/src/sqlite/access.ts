@@ -17,9 +17,21 @@ export function sqliteAccess(database: SqliteDatabase): AccessRepository {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, resource_type, resource_id) DO UPDATE SET approvers = excluded.approvers, reverify_hours = excluded.reverify_hours,
       export_verify = excluded.export_verify, approval_days = excluded.approval_days, protected_by = excluded.protected_by, protected_at = excluded.protected_at`);
+  const allGrantsByType = sql("SELECT * FROM grants WHERE workspace_id = ? AND resource_type = ? ORDER BY granted_at, subject_kind, subject_id");
+  const allSettingsByType = sql("SELECT * FROM resource_settings WHERE workspace_id = ? AND resource_type = ? ORDER BY resource_id, key");
+  const allProtectionsByType = sql("SELECT * FROM protected_places WHERE workspace_id = ? AND resource_type = ? ORDER BY protected_at, resource_id");
+  const allProtectionsByWorkspace = sql("SELECT * FROM protected_places WHERE workspace_id = ? ORDER BY protected_at, resource_id");
+  const BULK_IN_LIMIT = 128;
   const store = repositoryOf<AccessRepository>(database, {
-    grants: (workspace, type, resources) => resources.length ? (sql(`SELECT * FROM grants WHERE workspace_id = ? AND resource_type = ? AND resource_id IN (${marks(resources.length)})
-      ORDER BY granted_at, subject_kind, subject_id`).all(workspace, type, ...resources) as GrantDbRow[]).map(grantRow) : [],
+    grants: (workspace, type, resources) => {
+      if (!resources.length) return [];
+      if (resources.length > BULK_IN_LIMIT) {
+        const wanted = new Set(resources);
+        return (allGrantsByType.all(workspace, type) as GrantDbRow[]).filter((row) => wanted.has(row.resource_id)).map(grantRow);
+      }
+      return (sql(`SELECT * FROM grants WHERE workspace_id = ? AND resource_type = ? AND resource_id IN (${marks(resources.length)})
+      ORDER BY granted_at, subject_kind, subject_id`).all(workspace, type, ...resources) as GrantDbRow[]).map(grantRow);
+    },
     granted: (workspace, type, subjects) => {
       if (!subjects.length) return [];
       const clauses = subjects.map(() => "(subject_kind = ? AND subject_id = ?)").join(" OR ");
@@ -30,8 +42,15 @@ export function sqliteAccess(database: SqliteDatabase): AccessRepository {
       .all(workspace, ...subjectColumns(subject)) as GrantDbRow[]).map(grantRow),
     putGrant: (workspace, grant) => void putGrant.run(workspace, grant.type, grant.resource, ...subjectColumns(grant.subject), grant.role, grant.grantedBy, grant.grantedAt),
     removeGrant: (workspace, type, resource, subject) => void removeGrant.run(workspace, type, resource, ...subjectColumns(subject)),
-    settings: (workspace, type, resources) => resources.length ? (sql(`SELECT * FROM resource_settings WHERE workspace_id = ? AND resource_type = ? AND resource_id IN (${marks(resources.length)})
-      ORDER BY resource_id, key`).all(workspace, type, ...resources) as SettingDbRow[]).map(settingRow) : [],
+    settings: (workspace, type, resources) => {
+      if (!resources.length) return [];
+      if (resources.length > BULK_IN_LIMIT) {
+        const wanted = new Set(resources);
+        return (allSettingsByType.all(workspace, type) as SettingDbRow[]).filter((row) => wanted.has(row.resource_id)).map(settingRow);
+      }
+      return (sql(`SELECT * FROM resource_settings WHERE workspace_id = ? AND resource_type = ? AND resource_id IN (${marks(resources.length)})
+      ORDER BY resource_id, key`).all(workspace, type, ...resources) as SettingDbRow[]).map(settingRow);
+    },
     putSetting: (workspace, setting, expectedVersion) => {
       const there = getSetting.get(workspace, setting.type, setting.resource, setting.key) as { version: number } | undefined;
       if ((there?.version ?? 0) !== expectedVersion) return false;
@@ -46,9 +65,18 @@ export function sqliteAccess(database: SqliteDatabase): AccessRepository {
     },
     protections: (workspace, type, resources) => {
       if (resources && !resources.length) return [];
-      const where = ["workspace_id = ?", ...(type ? ["resource_type = ?"] : []), ...(resources ? [`resource_id IN (${marks(resources.length)})`] : [])];
+      if (!resources) {
+        const rows = (type ? allProtectionsByType.all(workspace, type) : allProtectionsByWorkspace.all(workspace)) as unknown as ProtectedPlaceDbRow[];
+        return rows.map(protectedPlaceRow);
+      }
+      if (resources.length > BULK_IN_LIMIT) {
+        const wanted = new Set(resources);
+        const rows = (type ? allProtectionsByType.all(workspace, type) : allProtectionsByWorkspace.all(workspace)) as unknown as ProtectedPlaceDbRow[];
+        return rows.filter((row) => wanted.has(row.resource_id)).map(protectedPlaceRow);
+      }
+      const where = ["workspace_id = ?", ...(type ? ["resource_type = ?"] : []), `resource_id IN (${marks(resources.length)})`];
       return (sql(`SELECT * FROM protected_places WHERE ${where.join(" AND ")} ORDER BY protected_at, resource_id`)
-        .all(workspace, ...(type ? [type] : []), ...(resources ?? [])) as unknown as ProtectedPlaceDbRow[]).map(protectedPlaceRow);
+        .all(workspace, ...(type ? [type] : []), ...resources) as unknown as ProtectedPlaceDbRow[]).map(protectedPlaceRow);
     },
     putProtection: (workspace, place) => void putProtection.run(workspace, place.type, place.id, place.approvers, place.reverifyHours, place.exportVerify ? 1 : 0, place.approvalDays, place.by, place.at),
     removeProtection: (workspace, type, resource) => Number(sql("DELETE FROM protected_places WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?").run(workspace, type, resource).changes) > 0,

@@ -30,6 +30,8 @@ export const identityPages: AdminPage[] = [
     managedSettings: Object.values(transportSettingKeys) },
   // Security › Single sign-on, for external OIDC/SAML 2.0 identity providers and workspace OIDC relying-party apps (BP18, ADP-060).
   { id: "identity.sso", section: "security", name: "Single sign-on", messages: "identity", order: 29, Page: lazy(() => import("./SingleSignOn")) },
+  // Security › SCIM provisioning, for inbound SCIM 2.0 directory sync tokens (Okta, Entra ID, Google Cloud Identity; BP31).
+  { id: "identity.scim", section: "security", name: "SCIM provisioning", messages: "identity", order: 32, Page: lazy(() => import("./ScimProvisioning")) },
   { id: "security.apps", section: "security", name: "App access control", messages: "identity", order: 30, Page: lazy(() => import("./Apps")) },
   // Apps › Web and mobile apps, where Google's console keeps the custom apps people sign in to with their account (K8).
   { id: "apps.web", section: "apps", name: "Web and mobile apps", messages: "identity", order: 20, Page: lazy(() => import("./SignInApps")) },

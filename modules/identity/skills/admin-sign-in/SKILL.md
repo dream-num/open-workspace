@@ -107,6 +107,14 @@ The page is Admin › Security › Single sign-on. Each organization can configu
 - `capability:identity.sso.provider.remove` removes a provider and deletes its sealed client secret and assertion replay records.
 - SAML sign-in attempts are audited as `identity.saml.signin.succeeded` and `identity.saml.signin.failed` (filterable in Admin › Reporting › Audit and investigation under SAML sign-in).
 
+### Inbound SCIM 2.0 provisioning (Okta, Microsoft Entra ID, Google Cloud Identity)
+
+The page is Admin › Security › SCIM provisioning. Administrators manage organization-scoped SCIM 2.0 bearer tokens for inbound user, department, and group provisioning at `/workspace-api/scim/v2/`.
+
+- `capability:identity.scim.token.list` lists the organization's SCIM bearer tokens (non-secret prefixes and timestamps only) and returns the SCIM 2.0 base URL.
+- `capability:identity.scim.token.create` creates a high-entropy bearer token bound strictly to the organization; its raw token is shown once (`oneTimeResult`) and stored only as a salted SHA-256 hash. Because it outputs a secret once, direct the administrator to Admin › Security › SCIM provisioning or their own terminal rather than repeating the secret in chat.
+- `capability:identity.scim.token.revoke` immediately revokes an active SCIM token so subsequent SCIM calls using it are rejected with 401. Ask first before revoking an active integration token.
+
 ### Signing a member out
 
 For a lost device or an account someone else may be using. `capability:identity.session.list` with the member's `user` id (from `capability:organization.member.list`) answers where they are signed in to this organization: each browser session that works in it, with its browser and system, when it began and was last used, and how many apps they connected here. Sessions of theirs in other organizations are not shown: say so, and that those organizations' administrators end them. `capability:identity.session.end` with `session` ends that one; with `all: true` it signs the member out of this organization: every session that works in it, the tokens of their apps in it and what those apps queued, and no older session of theirs can switch to it. A guest answers `not_found`; an owner is signed out by an owner, and a deployment administrator by the deployment's. Neither can be undone, and the member may sign in again at once: to keep someone out, suspend or remove them with `capability:organization.member.update` or `capability:organization.member.remove`. Ask first, and name the member and what will end.

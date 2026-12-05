@@ -23,6 +23,7 @@
     "./authenticator": "./authenticator.ts",
     "./totp": "./totp.ts",
     "./browsers-repository": "./browsers-repository.ts",
+    "./scim-repository": "./scim-repository.ts",
     "./sso-repository": "./sso-repository.ts"
   },
   "dependencies": {

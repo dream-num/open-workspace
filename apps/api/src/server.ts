@@ -39,6 +39,8 @@ import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { SETUP_PROBES, SETUP_REPOSITORY, setupProbes } from "@open-workspace/server-core/setup";
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, dataExporters, purgeExpiredExports } from "@open-workspace/server-core/data-export";
 import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
+import { POSTURE_SIGNALS, postureSignals } from "@open-workspace/server-core/security-posture";
+import { ACCOUNT_PROVISIONING } from "@open-workspace/server-core/scim";
 import { createRetentionService, RETENTION_PORT, RETENTION_REPOSITORY } from "@open-workspace/server-core/retention";
 import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
@@ -49,7 +51,7 @@ import { TRANSCRIPTS } from "@open-workspace/transcription-server/repository";
 import { RECORDING_REPOSITORY } from "@open-workspace/recording-server/repository";
 import { OFFICE_REPOSITORY } from "@open-workspace/office-server/repository";
 import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
-import { accountModules, localAgents } from "@open-workspace/identity-server";
+import { accountModules, createAccountProvisioning, localAgents } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
 import { PLATFORM_GRANT_REPOSITORY } from "@open-workspace/identity-server/chat-platform-grants-repository";
@@ -526,6 +528,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(SETUP_PROBES, setupProbes())
     .bind(DATA_EXPORT_REPOSITORY, database.dataExports)
     .bind(SECURITY_ALERT_REPOSITORY, database.securityAlerts)
+    .bind(POSTURE_SIGNALS, postureSignals())
     .bind(RETENTION_REPOSITORY, database.retention)
     .bind(RETENTION_PORT, createRetentionService({ repository: database.retention, events, audit: database.work.audit, now: machine.clock }))
     .bind(DATA_EXPORTERS, dataExporters())
@@ -563,6 +566,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const local = async () => await started?.find(MEMBERSHIPS)?.local() ?? { id: DEFAULT_WORKSPACE, name: "My organization", role: "owner" as const };
   if (!hasAccounts) {
     bindings.bind(IDENTITY, localIdentity(local));
+    bindings.bind(ACCOUNT_PROVISIONING, createAccountProvisioning({ accounts: database.accounts, apps: database.apps, memberships: () => started?.find(MEMBERSHIPS), ownAccountsEnabled: false }));
     // That person is a member like any other, so the organization's pages list them as its owner. When the
     // deployment turns accounts on, the first person to sign in becomes them, files and ownership alike.
     const now = Date.now();

@@ -127,6 +127,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       for (const [at, scope] of state.adminScopes) if (scope.workspaceId === workspace && scope.principalKind === "user" && scope.principalId === userId) state.adminScopes.delete(at);
       for (const [at, dm] of state.departmentMembers) if (dm.workspace === workspace && dm.memberId === userId) state.departmentMembers.delete(at);
       for (const [at, dh] of state.departmentHeads) if (dh.workspace === workspace && dh.memberId === userId) state.departmentHeads.delete(at);
+      for (const [at, req] of state.groupJoinRequests) if (req.workspace === workspace && req.userId === userId) state.groupJoinRequests.delete(at);
     },
     owners: async (workspace) => [...state.members.values()].filter((entry) => entry.workspace === workspace && entry.role === "owner" && entry.state === "active").length,
     invitations: async (workspace) => [...state.invitations.values()].filter((entry) => entry.workspace === workspace)

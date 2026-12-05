@@ -174,8 +174,11 @@ export async function transitiveGroupLockSettings(
   return [...keys].sort();
 }
 
+const MAX_NESTING_DEPTH = 32;
+const MAX_GROUP_RECIPIENTS = 500;
+
 /**
- * Expands a group's membership transitively across all nested child groups with cycle protection.
+ * Expands a group's membership transitively across all nested child groups using iterative BFS with cycle and depth protection.
  * Returns only active organization members, recording direct membership and via-group paths.
  */
 export async function expandGroupMembers(
@@ -190,7 +193,9 @@ export async function expandGroupMembers(
 
   const result = new Map<string, { direct: boolean; role?: GroupRole; via: Map<string, string> }>();
   const visited = new Set<string>([groupId]);
-  const walk = async (currentId: string, path: { id: string; name: string }[]) => {
+  const queue: { id: string; path: { id: string; name: string }[]; depth: number }[] = [{ id: groupId, path: [], depth: 0 }];
+  for (let head = 0; head < queue.length; head++) {
+    const { id: currentId, path, depth } = queue[head]!;
     const entries = await store.groupMembers(workspace, currentId);
     for (const entry of entries) {
       if (entry.kind === "user") {
@@ -203,15 +208,14 @@ export async function expandGroupMembers(
         } else {
           for (const via of path) bucket.via.set(via.id, via.name);
         }
-      } else if (entry.kind === "group" && !visited.has(entry.id)) {
+      } else if (entry.kind === "group" && depth < MAX_NESTING_DEPTH && !visited.has(entry.id)) {
         const child = groupById.get(entry.id);
         if (!child) continue;
         visited.add(entry.id);
-        await walk(entry.id, [...path, { id: child.id, name: child.name }]);
+        queue.push({ id: entry.id, path: [...path, { id: child.id, name: child.name }], depth: depth + 1 });
       }
     }
-  };
-  await walk(groupId, []);
+  }
 
   return [...result.entries()]
     .map(([userId, info]): ExpandedGroupMember => {
@@ -297,6 +301,13 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       throw new WorkspaceError("forbidden", `This group's membership is locked to IT administrators because it carries policy exceptions (${locks.join(", ")}).`);
     }
   };
+  /**
+   * Shared guard for all manual group membership mutations (add, remove, join, leave, join-request approval).
+   * Kept alongside `requireNotItLocked` so dynamic/auto-managed groups can enforce membership immutability in one place.
+   */
+  const requireMembershipMutable = async (store: OrganizationRepository, workspace: string, groupId: string, context: ExecutionContext) => {
+    await requireNotItLocked(store, workspace, groupId, context);
+  };
   const roleRank = (role: GroupRole | undefined) => role === "owner" ? 3 : role === "manager" ? 2 : role === "member" ? 1 : 0;
 
   async function callerGroupStanding(store: OrganizationRepository, context: ExecutionContext, groupId: string) {
@@ -374,8 +385,16 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     message: { topicId: string; postId: string; subject: string; body: string },
   ): Promise<string[]> {
     if (!settings.distributionEnabled || !group.email) return [];
-    const expanded = await expandGroupMembers(store, context.workspace, group.id);
-    const recipients = [...new Set(expanded.map((m) => m.email?.trim().toLowerCase()).filter((addr): addr is string => Boolean(addr)))].sort();
+    const [allGroups, expanded] = await Promise.all([
+      store.groups(context.workspace),
+      expandGroupMembers(store, context.workspace, group.id),
+    ]);
+    const allGroupEmails = new Set(allGroups.map((g) => g.email?.trim().toLowerCase()).filter((e): e is string => Boolean(e)));
+    const recipients = [...new Set(
+      expanded
+        .map((m) => m.email?.trim().toLowerCase())
+        .filter((addr): addr is string => Boolean(addr && !allGroupEmails.has(addr))),
+    )].sort().slice(0, MAX_GROUP_RECIPIENTS);
     if (!recipients.length) return [];
     // Attempt real outbound delivery when Stalwart/outbound mail is configured and ready; never fail posting if mail server is unconfigured.
     if (mail && (await mail.ready?.(context.workspace).catch(() => false))) {
@@ -394,37 +413,88 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     return recipients;
   }
 
-  /** Port helper for Mail: expands any workspace group email addresses to active transitive member email addresses. */
-  async function expandGroupAddresses(workspace: string, addresses: string[]) {
-    const matchedGroups: { id: string; name: string; email: string; recipients: string[] }[] = [];
+  /**
+   * Port helper for Mail: preflights and expands workspace distribution group addresses for `context`.
+   * Enforces guest refusal, `postPolicy`, moderation hold (excluding pending groups from outbound SMTP),
+   * loop stripping of workspace group emails, and `MAX_GROUP_RECIPIENTS`.
+   */
+  async function expandGroupAddresses(context: ExecutionContext, addresses: string[]) {
+    if (!addresses.length) return { expanded: [] as string[], matchedGroups: [] as { id: string; name: string; email: string; recipients: string[]; moderationState: "approved" | "pending" }[] };
+    const allGroups = await repository.groups(context.workspace);
+    const groupByEmail = new Map<string, Group>();
+    const allGroupEmails = new Set<string>();
+    for (const g of allGroups) {
+      const normalized = g.email?.trim().toLowerCase();
+      if (normalized) {
+        groupByEmail.set(normalized, g);
+        allGroupEmails.add(normalized);
+      }
+    }
+    if (groupByEmail.size === 0) {
+      return {
+        expanded: [...new Set(addresses.map((raw) => raw.trim().toLowerCase()).filter(Boolean))],
+        matchedGroups: [] as { id: string; name: string; email: string; recipients: string[]; moderationState: "approved" | "pending" }[],
+      };
+    }
+
+    const matchedGroups: { id: string; name: string; email: string; recipients: string[]; moderationState: "approved" | "pending" }[] = [];
+    const seenGroups = new Set<string>();
     const expandedSet = new Set<string>();
+    const groupRecipientSet = new Set<string>();
+
     for (const raw of addresses) {
       const addr = raw.trim().toLowerCase();
       if (!addr) continue;
-      const found = await repository.groupByEmail(workspace, addr);
+      const found = groupByEmail.get(addr);
       if (!found) {
         expandedSet.add(addr);
         continue;
       }
-      const settings = effectiveSettingsOf(await repository.groupSettings(workspace, found.id));
-      if (!settings.distributionEnabled) {
-        expandedSet.add(addr);
-        continue;
+      if (seenGroups.has(found.id)) continue;
+      seenGroups.add(found.id);
+
+      const settings = effectiveSettingsOf(await repository.groupSettings(context.workspace, found.id));
+      if (context.role === "guest" && settings.postPolicy !== "anyone") {
+        throw new WorkspaceError("forbidden", `Guests are not permitted to post to ${found.name} (${found.email}).`);
       }
-      const members = await expandGroupMembers(repository, workspace, found.id);
-      const recipients = [...new Set(members.map((m) => m.email?.trim().toLowerCase()).filter((e): e is string => Boolean(e)))].sort();
-      matchedGroups.push({ id: found.id, name: found.name, email: found.email!, recipients });
-      for (const recipient of recipients) expandedSet.add(recipient);
+      const standing = await callerGroupStanding(repository, context, found.id);
+      if (!canPostToGroup(settings.postPolicy, standing)) {
+        throw new WorkspaceError("forbidden", `You are not permitted to post to ${found.name} (${found.email}).`);
+      }
+      const moderationState: "approved" | "pending" = standing.manages ? "approved"
+        : settings.moderationPolicy === "all_messages" ? "pending"
+        : settings.moderationPolicy === "new_members" && !(await repository.hasApprovedGroupPost(context.workspace, found.id, context.actor.id)) ? "pending"
+        : "approved";
+
+      let recipients: string[] = [];
+      if (moderationState === "approved" && settings.distributionEnabled) {
+        const members = await expandGroupMembers(repository, context.workspace, found.id);
+        recipients = [...new Set(
+          members
+            .map((m) => m.email?.trim().toLowerCase())
+            .filter((e): e is string => Boolean(e && !allGroupEmails.has(e))),
+        )].sort();
+        for (const recipient of recipients) {
+          groupRecipientSet.add(recipient);
+          if (groupRecipientSet.size > MAX_GROUP_RECIPIENTS) {
+            throw new WorkspaceError("invalid_input", `Group distribution exceeds the maximum of ${MAX_GROUP_RECIPIENTS} recipients.`);
+          }
+          expandedSet.add(recipient);
+        }
+      }
+      matchedGroups.push({ id: found.id, name: found.name, email: found.email!, recipients, moderationState });
     }
     return { expanded: [...expandedSet], matchedGroups };
   }
 
   /** Port helper for Mail: archives an email sent to a group address into the group's discussion / collaborative inbox. */
   async function deliverToGroup(context: ExecutionContext, input: { groupEmail: string; subject: string; body: string }) {
-    if (context.role === "guest") return undefined;
     const found = await repository.groupByEmail(context.workspace, input.groupEmail);
     if (!found) return undefined;
     const settings = effectiveSettingsOf(await repository.groupSettings(context.workspace, found.id));
+    if (context.role === "guest" && settings.postPolicy !== "anyone") {
+      throw new WorkspaceError("forbidden", `Guests are not permitted to post to ${found.name} (${found.email}).`);
+    }
     const standing = await callerGroupStanding(repository, context, found.id);
     if (!canPostToGroup(settings.postPolicy, standing)) {
       throw new WorkspaceError("forbidden", `You are not permitted to post to ${found.name} (${found.email}).`);
@@ -668,20 +738,30 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       },
     }, async ({ id, kind, member, role }, context) => {
       requireMember(context);
-      await requireGroup(repository, context.workspace, id);
-      const standing = await callerGroupStanding(repository, context, id);
-      if (!standing.manages) throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can add members.");
-      if (kind === "user" && role === "owner" && !standing.owns) {
-        throw new WorkspaceError("forbidden", "Only a group owner or organization administrator can add another owner.");
-      }
-      await requireNotItLocked(repository, context.workspace, id, context);
       return repository.atomically(async (store) => {
         await requireGroup(store, context.workspace, id);
+        const standing = await callerGroupStanding(store, context, id);
+        if (!standing.manages) throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can add members.");
+        if (kind === "user" && role === "owner" && !standing.owns) {
+          throw new WorkspaceError("forbidden", "Only a group owner or organization administrator can add another owner.");
+        }
+        await requireMembershipMutable(store, context.workspace, id, context);
         if (kind === "user") {
           const targetMember = await store.member(context.workspace, member);
           if (!targetMember) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
+          const existingRole = await store.groupMemberRole(context.workspace, id, member);
+          if (existingRole !== undefined) {
+            if (role === undefined || role === existingRole) return store.groupMembers(context.workspace, id);
+            throw new WorkspaceError("forbidden", "This person is already a member of this group. Use organization.group.member.role.set to change their role.");
+          }
         } else {
           await requireGroup(store, context.workspace, member);
+          if (!standing.orgAdmin) {
+            const childStanding = await callerGroupStanding(store, context, member);
+            if (!childStanding.manages) {
+              throw new WorkspaceError("forbidden", "You must also own or manage the child group to nest it into another group.");
+            }
+          }
           if (member === id || (await store.groupsHolding(context.workspace, id)).includes(member)) {
             throw new WorkspaceError("conflict", "A group cannot hold a group that holds it.");
           }
@@ -712,19 +792,24 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       },
     }, async ({ id, kind, member }, context) => {
       requireMember(context);
-      await requireGroup(repository, context.workspace, id);
-      const standing = await callerGroupStanding(repository, context, id);
-      const selfLeave = kind === "user" && member === context.actor.id;
-      if (!standing.manages && !selfLeave) {
-        throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can remove members.");
-      }
-      await requireNotItLocked(repository, context.workspace, id, context);
-      if (kind === "user" && !standing.owns) {
-        const targetRole = await repository.groupMemberRole(context.workspace, id, member);
-        if (targetRole === "owner") throw new WorkspaceError("forbidden", "Only a group owner or organization administrator can remove a group owner.");
-      }
       return repository.atomically(async (store) => {
         await requireGroup(store, context.workspace, id);
+        const standing = await callerGroupStanding(store, context, id);
+        const selfLeave = kind === "user" && member === context.actor.id;
+        if (!standing.manages && !selfLeave) {
+          throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can remove members.");
+        }
+        await requireMembershipMutable(store, context.workspace, id, context);
+        if (kind === "user") {
+          const targetRole = await store.groupMemberRole(context.workspace, id, member);
+          if (targetRole === "owner" && !standing.owns) {
+            throw new WorkspaceError("forbidden", "Only a group owner or organization administrator can remove a group owner.");
+          }
+          if (!standing.orgAdmin && targetRole === "owner") {
+            const owners = (await store.groupMembers(context.workspace, id)).filter((m) => m.kind === "user" && m.role === "owner");
+            if (owners.length <= 1) throw new WorkspaceError("conflict", "A member-managed group must keep at least one owner.");
+          }
+        }
         await store.removeGroupMember(context.workspace, id, kind, member);
         await events?.publish(context, groupBusinessEvents.groupMemberChanged.type, {
           groupId: id, action: "removed", kind, memberId: member,
@@ -745,10 +830,10 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       output: { type: "object", required: ["id", "userId", "role"], properties: { id: { type: "string" }, userId: { type: "string" }, role: { enum: [...groupRoles] } } },
     }, async ({ id, userId, role }, context) => {
       requireMember(context);
-      await requireGroup(repository, context.workspace, id);
-      const standing = await callerGroupStanding(repository, context, id);
-      if (!standing.owns) throw new WorkspaceError("forbidden", "Only a group owner or organization administrator can change group roles.");
       return repository.atomically(async (store) => {
+        await requireGroup(store, context.workspace, id);
+        const standing = await callerGroupStanding(store, context, id);
+        if (!standing.owns) throw new WorkspaceError("forbidden", "Only a group owner or organization administrator can change group roles.");
         const currentRole = await store.groupMemberRole(context.workspace, id, userId);
         if (!currentRole) throw new WorkspaceError("not_found", "That person is not a direct member of this group.");
         if (!standing.orgAdmin && currentRole === "owner" && role !== "owner") {
@@ -815,21 +900,21 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       await requireGroup(repository, context.workspace, id);
       const standing = await callerGroupStanding(repository, context, id);
       if (standing.directRole) return { joined: true, status: "already_member" as const };
-      // IT-locked groups never allow self-join or join requests (even if an org admin somehow left joinPolicy open).
-      const locks = await transitiveGroupLockSettings(repository, configuration, context.workspace, id);
-      if (locks.length > 0 && !standing.orgAdmin) {
-        throw new WorkspaceError("forbidden", `This group's membership is locked to IT administrators because it carries policy exceptions (${locks.join(", ")}).`);
-      }
+      // IT-locked / immutable groups never allow self-join or join requests (even if an org admin somehow left joinPolicy open).
+      await requireMembershipMutable(repository, context.workspace, id, context);
       const settings = effectiveSettingsOf(await repository.groupSettings(context.workspace, id));
       if (settings.joinPolicy === "invited_only") {
         throw new WorkspaceError("forbidden", "This group is invite-only; ask a group owner or manager to add you.");
       }
       if (settings.joinPolicy === "open") {
         await repository.atomically(async (store) => {
-          await store.addGroupMember(context.workspace, id, "user", context.actor.id, "member");
-          await events?.publish(context, groupBusinessEvents.groupMemberChanged.type, {
-            groupId: id, action: "added", kind: "user", memberId: context.actor.id, role: "member",
-          }, { subject: id });
+          await requireMembershipMutable(store, context.workspace, id, context);
+          if (!(await store.groupMemberRole(context.workspace, id, context.actor.id))) {
+            await store.addGroupMember(context.workspace, id, "user", context.actor.id, "member");
+            await events?.publish(context, groupBusinessEvents.groupMemberChanged.type, {
+              groupId: id, action: "added", kind: "user", memberId: context.actor.id, role: "member",
+            }, { subject: id });
+          }
         });
         return { joined: true, status: "joined" as const };
       }
@@ -859,9 +944,14 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       output: { type: "object", required: ["left"], properties: { left: { type: "boolean" } } },
     }, async ({ id }, context) => {
       requireMember(context);
-      await requireGroup(repository, context.workspace, id);
-      await requireNotItLocked(repository, context.workspace, id, context);
       await repository.atomically(async (store) => {
+        await requireGroup(store, context.workspace, id);
+        await requireMembershipMutable(store, context.workspace, id, context);
+        const myRole = await store.groupMemberRole(context.workspace, id, context.actor.id);
+        if (!isOrgAdmin(context) && myRole === "owner") {
+          const owners = (await store.groupMembers(context.workspace, id)).filter((m) => m.kind === "user" && m.role === "owner");
+          if (owners.length <= 1) throw new WorkspaceError("conflict", "A member-managed group must keep at least one owner.");
+        }
         await store.removeGroupMember(context.workspace, id, "user", context.actor.id);
         await events?.publish(context, groupBusinessEvents.groupMemberChanged.type, {
           groupId: id, action: "removed", kind: "user", memberId: context.actor.id,
@@ -900,12 +990,12 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       output: joinRequestSchema,
     }, async ({ groupId, requestId, decision }, context) => {
       requireMember(context);
-      await requireGroup(repository, context.workspace, groupId);
-      const standing = await callerGroupStanding(repository, context, groupId);
-      if (!standing.manages) throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can decide join requests.");
-      if (decision === "approve") await requireNotItLocked(repository, context.workspace, groupId, context);
       const now = Date.now();
       await repository.atomically(async (store) => {
+        await requireGroup(store, context.workspace, groupId);
+        const standing = await callerGroupStanding(store, context, groupId);
+        if (!standing.manages) throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can decide join requests.");
+        if (decision === "approve") await requireMembershipMutable(store, context.workspace, groupId, context);
         const req = await store.groupJoinRequest(context.workspace, groupId, requestId);
         if (!req) throw new WorkspaceError("not_found", "There is no such join request.");
         if (req.state !== "pending") throw new WorkspaceError("conflict", "That join request has already been decided.");
@@ -918,10 +1008,13 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
         if (decision === "approve") {
           const targetMember = await store.member(context.workspace, req.userId);
           if (!targetMember || targetMember.state !== "active") throw new WorkspaceError("not_found", "That person is no longer an active member of this organization.");
-          await store.addGroupMember(context.workspace, groupId, "user", req.userId, "member");
-          await events?.publish(context, groupBusinessEvents.groupMemberChanged.type, {
-            groupId, action: "added", kind: "user", memberId: req.userId, role: "member",
-          }, { subject: groupId });
+          const existingRole = await store.groupMemberRole(context.workspace, groupId, req.userId);
+          if (!existingRole) {
+            await store.addGroupMember(context.workspace, groupId, "user", req.userId, "member");
+            await events?.publish(context, groupBusinessEvents.groupMemberChanged.type, {
+              groupId, action: "added", kind: "user", memberId: req.userId, role: "member",
+            }, { subject: groupId });
+          }
         }
         await events?.publish(context, groupBusinessEvents.groupJoinDecided.type, {
           groupId, requestId, userId: req.userId, decision,
@@ -1223,25 +1316,34 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       output: topicSchema,
     }, async ({ groupId, topicId, status, assigneeId, resolutionNote }, context) => {
       requireMember(context);
-      await requireGroup(repository, context.workspace, groupId);
-      const settings = effectiveSettingsOf(await repository.groupSettings(context.workspace, groupId));
-      if (!settings.collaborativeInbox) {
-        throw new WorkspaceError("precondition_failed", "Enable Collaborative Inbox in group settings before assigning or resolving conversations.");
-      }
-      const standing = await callerGroupStanding(repository, context, groupId);
-      if (!standing.isMember && !standing.orgAdmin) {
-        throw new WorkspaceError("forbidden", "Only members of this collaborative inbox group or organization administrators can assign or resolve conversations.");
-      }
-      if (assigneeId !== undefined && assigneeId !== null) {
-        const expanded = await expandGroupMembers(repository, context.workspace, groupId);
-        if (!expanded.some((m) => m.userId === assigneeId)) {
-          throw new WorkspaceError("invalid_input", "The assignee must be an active member of this group.");
-        }
-      }
       const now = Date.now();
       await repository.atomically(async (store) => {
+        await requireGroup(store, context.workspace, groupId);
+        const settings = effectiveSettingsOf(await store.groupSettings(context.workspace, groupId));
+        if (!settings.collaborativeInbox) {
+          throw new WorkspaceError("precondition_failed", "Enable Collaborative Inbox in group settings before assigning or resolving conversations.");
+        }
+        const standing = await callerGroupStanding(store, context, groupId);
         const topic = await store.groupTopic(context.workspace, groupId, topicId);
-        if (!topic) throw new WorkspaceError("not_found", "There is no such topic in this group.");
+        if (!standing.manages) {
+          if (!canReadArchive(settings.archiveVisibility, standing)) {
+            throw new WorkspaceError("forbidden", "You do not have permission to view or update this group's message archive.");
+          }
+          if (!topic || topic.moderationState !== "approved") {
+            throw new WorkspaceError("not_found", "There is no such topic in this group.");
+          }
+          if (assigneeId !== undefined || topic.assigneeId !== context.actor.id) {
+            throw new WorkspaceError("forbidden", "Only the group's owners, managers, organization administrators, or the current assignee can update this conversation.");
+          }
+        } else {
+          if (!topic) throw new WorkspaceError("not_found", "There is no such topic in this group.");
+          if (assigneeId !== undefined && assigneeId !== null) {
+            const expanded = await expandGroupMembers(store, context.workspace, groupId);
+            if (!expanded.some((m) => m.userId === assigneeId)) {
+              throw new WorkspaceError("invalid_input", "The assignee must be an active member of this group.");
+            }
+          }
+        }
         const nextStatus = status ?? topic.status;
         const nextAssignee = assigneeId === undefined ? topic.assigneeId : (assigneeId ?? undefined);
         const nextNote = resolutionNote === undefined ? topic.resolutionNote : (resolutionNote?.trim() || undefined);
@@ -1459,6 +1561,11 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
     expandGroupAddresses,
     deliverToGroup,
     groupMemberUsers: async (workspace: string, groupId: string) => (await expandGroupMembers(repository, workspace, groupId)).map((m) => m.userId),
+    canSeeGroupMembers: async (context: ExecutionContext, groupId: string) => {
+      if (context.role === "guest") return false;
+      const standing = await callerGroupStanding(repository, context, groupId);
+      return standing.manages || (await (await sightOfGroups(context)).members(groupId));
+    },
     audiencesOf: (workspace: string, userId: string) => targetAudiencesForUser(repository, workspace, userId),
     audienceExists: async (workspace: string, audienceId: string) => Boolean(await repository.targetAudience(workspace, audienceId)),
     audienceNames: async (workspace: string, audienceIds: string[]) => {

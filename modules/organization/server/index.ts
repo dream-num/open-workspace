@@ -699,9 +699,16 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       check.administering(context);
       const existing = id ? await group(context, id) : undefined;
       if (email && !EMAIL.test(email.trim())) throw new WorkspaceError("invalid_input", "A group's address has to be an email address.");
+      const normalizedEmail = email?.trim().toLowerCase() || undefined;
+      if (normalizedEmail) {
+        const taken = await repository.groupByEmail(context.workspace, normalizedEmail);
+        if (taken && taken.id !== existing?.id) {
+          throw new WorkspaceError("conflict", "Another group in this organization already uses that email address.");
+        }
+      }
       const saved = {
         id: existing?.id ?? randomUUID(), workspace: context.workspace, name: named(name), createdAt: existing?.createdAt ?? Date.now(),
-        ...(email?.trim() ? { email: email.trim().toLowerCase() } : {}), ...(description?.trim() ? { description: description.trim() } : {}),
+        ...(normalizedEmail ? { email: normalizedEmail } : {}), ...(description?.trim() ? { description: description.trim() } : {}),
       };
       await repository.putGroup(saved);
       return enrichGroup(context.workspace, await repository.group(context.workspace, saved.id));
@@ -852,6 +859,7 @@ export const organization: ServerModule = {
       ...memberships,
       memberIds: async (workspace) => (await repository.members(workspace)).map((entry) => entry.userId),
       groupMemberUsers: groupsBusiness.groupMemberUsers,
+      canSeeGroupMembers: groupsBusiness.canSeeGroupMembers,
       expandGroupAddresses: groupsBusiness.expandGroupAddresses,
       deliverToGroup: groupsBusiness.deliverToGroup,
       audiencesOf: groupsBusiness.audiencesOf,

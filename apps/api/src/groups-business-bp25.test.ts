@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { toolName } from "@open-workspace/core/capability";
 import {
   TARGET_AUDIENCE_SUBJECT,
@@ -7,6 +11,19 @@ import {
 } from "@open-workspace/core/groups";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
+
+const JMAP_SECRET = "bp25-groups-mail-secret";
+const JMAP_STAND_IN = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+
+async function launchJmap(context: TestContext) {
+  const child = spawn(process.execPath, [JMAP_STAND_IN], {
+    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${JMAP_SECRET}` },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
+  const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
+  return /(http:\/\/\S+)/.exec(line)![1];
+}
 
 /*
  * BP25 Groups for Business — dual-database (SQLite + PostgreSQL) acceptance suite over HTTP and MCP.
@@ -302,5 +319,207 @@ for (const engine of engines) {
       const err = await failStatus(capId, input, guest, 403, `guest refused on ${capId}`);
       assert.equal(String(err.message ?? "").includes("copilot.agentDailyBudget"), false, `guest error must not leak IT lock keys on ${capId}`);
     }
+
+    // === 9. Security & ACL regression tests (Findings 1–5 & polish) ===
+    // (1) Manager cannot demote an owner via member.add (403 on role change; idempotent no-op when role omitted).
+    await failStatus("organization.group.member.add", { id: product.id, kind: "user", member: "grace", role: "member" }, bob, 403, "manager cannot demote owner via member.add");
+    const afterNoopAdd = await ok<{ kind: string; id: string; role?: string }[]>("organization.group.member.add", { id: product.id, kind: "user", member: "grace" }, bob);
+    assert.equal(afterNoopAdd.find((m) => m.id === "grace")?.role, "owner", "omitting role on existing owner preserves owner role");
+
+    // Stale joinrequest.decide approve must NEVER demote an existing owner/manager!
+    const askGroup = await ok<GroupDetail>("organization.group.create", {
+      name: "Stale Join Guard", email: "stale-join@acme.example",
+      settings: { joinPolicy: "ask", postPolicy: "members", archiveVisibility: "members" },
+    }, grace);
+    const staleReqRes = await ok<{ request?: GroupJoinRequest }>("organization.group.join", { id: askGroup.id, message: "Please add me" }, bob);
+    assert.ok(staleReqRes.request?.id);
+    // Owner directly adds Bob as co-owner BEFORE deciding the pending join request.
+    await ok("organization.group.member.add", { id: askGroup.id, kind: "user", member: "bob", role: "owner" }, grace);
+    await ok("organization.group.joinrequest.decide", { groupId: askGroup.id, requestId: staleReqRes.request.id, decision: "approve" }, grace);
+    const staleMembers = await ok<{ kind: string; id: string; role?: string }[]>("organization.group.members", { id: askGroup.id }, grace);
+    assert.equal(staleMembers.find((m) => m.id === "bob")?.role, "owner", "approving stale join request preserves existing owner role");
+
+    // (2) Last non-admin owner cannot be removed via member.remove OR leave via group.leave (409).
+    await failStatus("organization.group.member.remove", { id: product.id, kind: "user", member: "grace" }, grace, 409, "sole owner cannot remove self");
+    await failStatus("organization.group.leave", { id: product.id }, grace, 409, "sole owner cannot leave group");
+    // Once a second owner exists (askGroup has grace + bob as owners), grace CAN leave cleanly.
+    const leftAsk = await ok<{ left: boolean }>("organization.group.leave", { id: askGroup.id }, grace);
+    assert.equal(leftAsk.left, true);
+
+    // (3) Non-admin owner cannot nest a private/unmanaged group to exfiltrate membership (403).
+    const execGroup = await ok<GroupDetail>("organization.group.create", {
+      name: "Executive Confidential", email: "exec@acme.example",
+      settings: { joinPolicy: "invited_only", postPolicy: "owners", archiveVisibility: "owners_only" },
+    }, ada);
+    await failStatus("organization.group.member.add", { id: product.id, kind: "group", member: execGroup.id }, grace, 403, "non-admin cannot nest unmanaged child group");
+
+    // (5) organization.group.topic.manage enforces manager/assignee ACL, archiveVisibility & moderationState.
+    const unassignedTopic = await ok<{ topic: GroupTopic }>("organization.group.topic.create", {
+      groupId: product.id, subject: "Unassigned triage", body: "Needs manager triage.",
+    }, bob);
+    assert.equal(unassignedTopic.topic.moderationState, "approved");
+    // Regular member Carol cannot assign an approved topic or mutate an unassigned topic.
+    await failStatus("organization.group.topic.manage", { groupId: product.id, topicId: unassignedTopic.topic.id, assigneeId: "carol" }, carol, 403, "member cannot assign topic");
+    await failStatus("organization.group.topic.manage", { groupId: product.id, topicId: unassignedTopic.topic.id, status: "resolved" }, carol, 403, "member cannot mutate unassigned topic");
+    // Regular member Carol cannot read/mutate a pending (unapproved) topic via topic.manage (404).
+    const stillPending = await ok<{ topic: GroupTopic }>("organization.group.topic.create", {
+      groupId: product.id, subject: "Pending review item", body: "Awaiting moderator.",
+    }, carol);
+    assert.equal(stillPending.topic.moderationState, "pending");
+    await failStatus("organization.group.topic.manage", { groupId: product.id, topicId: stillPending.topic.id, status: "resolved" }, carol, 404, "pending topic hidden on topic.manage");
+    // When archiveVisibility restricts regular members ("managers"), Carol gets 403 on topic.manage even if assigned!
+    await ok("organization.group.topic.manage", { groupId: product.id, topicId: unassignedTopic.topic.id, assigneeId: "carol" }, bob);
+    await ok("organization.group.settings.update", { id: product.id, settings: { archiveVisibility: "managers" } }, grace);
+    await failStatus("organization.group.topic.manage", { groupId: product.id, topicId: unassignedTopic.topic.id, status: "resolved" }, carol, 403, "restricted archiveVisibility blocks topic.manage");
+    await ok("organization.group.settings.update", { id: product.id, settings: { archiveVisibility: "members" } }, grace);
+
+    // Polish: duplicate group email rejected (409) in admin organization.group.save.
+    await failStatus("organization.group.save", { name: "Duplicate Email Group", email: "eng-all@acme.example" }, ada, 409, "admin group.save rejects duplicate email");
+
+    // Polish: Calendar checkedAttendees honors organization.groupMembers ("members") & refuses guest expansion.
+    await ok("organization.organization.update", { groupMembers: "members" }, ada);
+    await failStatus("calendar.event.create", {
+      title: "Unauthorized Group Invite",
+      time: { kind: "zoned", start: "2026-12-11T10:00", end: "2026-12-11T11:00", timeZone: "UTC" },
+      attendees: [execGroup.id],
+    }, carol, 403, "calendar invite refuses expanding group whose members caller cannot see");
+    await failStatus("calendar.event.create", {
+      title: "Guest Group Invite",
+      time: { kind: "zoned", start: "2026-12-11T11:00", end: "2026-12-11T12:00", timeZone: "UTC" },
+      attendees: [engAll.id],
+    }, guest, 400, "calendar invite never expands group for guest");
+  });
+
+  test(`${engine}: BP25 mail distribution expansion enforces guest refusal, postPolicy, moderation, idempotency & org rules`, { timeout: 180_000 }, async (t) => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    if (pg) t.after(() => pg.stop());
+    const jmapUrl = await launchJmap(t);
+
+    const server = await accountsServer(t, {
+      WORKSPACE_MODULES: "organization,admin,mail",
+      WORKSPACE_DATABASE: engine,
+      ...(pg ? { WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+    });
+    const { capability, person, database } = server;
+    const ok = async <T>(id: string, input: object, who: Headers) => {
+      const answer = await capability(id, input, who);
+      assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+      return answer.body as T;
+    };
+    const failStatus = async (id: string, input: object, who: Headers, expectedStatus: number, note?: string) => {
+      const answer = await capability(id, input, who);
+      assert.equal(answer.status, expectedStatus, `${note ?? id}: expected ${expectedStatus}, got ${answer.status} (${JSON.stringify(answer.body)})`);
+      return answer.body as { code?: string; message?: string };
+    };
+
+    const ada = await person("ada", "owner");
+    const bob = await person("bob", "member");
+    const carol = await person("carol", "member");
+    const guest = await person("guest", "guest");
+    for (const [id, name, email] of [
+      ["ada", "Ada Lovelace", "ada@openworkspace.test"],
+      ["bob", "Bob Grant", "bob@openworkspace.test"],
+      ["carol", "Carol Danvers", "carol@openworkspace.test"],
+      ["guest", "External Guest", "guest@openworkspace.test"],
+    ]) {
+      await database.accounts.putUser({ id, name, email }, Date.now(), true);
+    }
+
+    // Configure Stalwart JMAP stand-in & provision mailboxes.
+    await ok("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 }, ada);
+    await ok("admin.setting.change", { key: "mail.stalwart.url", value: jmapUrl, expectedVersion: 0 }, ada);
+    await ok("admin.setting.change", { key: "mail.stalwart.secret", value: JMAP_SECRET, expectedVersion: 0 }, ada);
+    for (const [user, address, name] of [
+      ["ada", "ada@openworkspace.test", "Ada Lovelace"],
+      ["bob", "bob@openworkspace.test", "Bob Grant"],
+      ["carol", "carol@openworkspace.test", "Carol Danvers"],
+      ["guest", "guest@openworkspace.test", "External Guest"],
+    ]) {
+      await ok("mail.admin.mailbox.create", { user, address, name }, ada);
+    }
+
+    // Create 3 test groups:
+    // 1) members-only moderated group (`mod-team@openworkspace.test`) with ada (owner) + bob (member)
+    const modTeam = await ok<GroupDetail>("organization.group.create", {
+      name: "Moderated Team", email: "mod-team@openworkspace.test",
+      settings: { postPolicy: "members", moderationPolicy: "all_messages", distributionEnabled: true, archiveVisibility: "members" },
+    }, ada);
+    await ok("organization.group.member.add", { id: modTeam.id, kind: "user", member: "bob", role: "member" }, ada);
+
+    // 2) archive-only (distributionEnabled: false) group (`archive-only@openworkspace.test`)
+    const archiveOnly = await ok<GroupDetail>("organization.group.create", {
+      name: "Archive Only", email: "archive-only@openworkspace.test",
+      settings: { postPolicy: "organization", distributionEnabled: false, archiveVisibility: "organization" },
+    }, ada);
+
+    // 3) open distribution group (`dist-all@openworkspace.test`) with bob + carol
+    const distAll = await ok<GroupDetail>("organization.group.create", {
+      name: "Dist All", email: "dist-all@openworkspace.test",
+      settings: { postPolicy: "organization", moderationPolicy: "none", distributionEnabled: true, archiveVisibility: "organization" },
+    }, ada);
+    await ok("organization.group.member.add", { id: distAll.id, kind: "user", member: "bob", role: "member" }, ada);
+    await ok("organization.group.member.add", { id: distAll.id, kind: "user", member: "carol", role: "member" }, ada);
+
+    // (a) Guest refused when sending to workspace group (postPolicy: "organization", not "anyone")!
+    await failStatus("mail.message.send", {
+      mailbox: "guest@openworkspace.test", send: "guest-blocked-1", to: ["dist-all@openworkspace.test"], subject: "Guest attempt", text: "Should fail",
+    }, guest, 403, "guest refused sending to organization group");
+    assert.equal((await ok<GroupTopic[]>("organization.group.topic.list", { groupId: distAll.id }, ada)).length, 0);
+
+    // (b) Non-member Carol refused by postPolicy ("members") on mod-team -> 403, zero topics archived!
+    await failStatus("mail.message.send", {
+      mailbox: "carol@openworkspace.test", send: "carol-blocked-1", to: ["mod-team@openworkspace.test"], subject: "Outsider mail", text: "Should fail",
+    }, carol, 403, "postPolicy enforced on mail.message.send");
+    assert.equal((await ok<GroupTopic[]>("organization.group.topic.list", { groupId: modTeam.id }, ada)).length, 0);
+
+    // (c) Member Bob sends to moderated group -> archived as `pending`, EXCLUDED from SMTP expansion (ada receives 0 emails)!
+    const modSend = await ok<{ state: string; recipients: unknown[] }>("mail.message.send", {
+      mailbox: "bob@openworkspace.test", send: "bob-mod-1", to: ["mod-team@openworkspace.test"], subject: "Moderated Pitch", text: "Hold for moderator.",
+    }, bob);
+    assert.equal(modSend.state, "submitted");
+    assert.deepEqual(modSend.recipients, [], "pending moderated group is excluded from immediate SMTP delivery");
+    const modTopics = await ok<GroupTopic[]>("organization.group.topic.list", { groupId: modTeam.id }, ada);
+    assert.equal(modTopics.length, 1);
+    assert.equal(modTopics[0].moderationState, "pending");
+    const adaInboxAfterMod = await ok<{ messages: { subject: string }[] }>("mail.message.search", { mailbox: "ada@openworkspace.test" }, ada);
+    assert.equal(adaInboxAfterMod.messages.some((m) => m.subject === "Moderated Pitch"), false, "moderated message must not hit member inbox before approval");
+
+    // (d) Archive-only group (distributionEnabled: false) replaces matched group address with [] (never falls back to raw group email)!
+    const archSend = await ok<{ state: string; recipients: unknown[] }>("mail.message.send", {
+      mailbox: "bob@openworkspace.test", send: "bob-arch-1", to: ["archive-only@openworkspace.test"], subject: "Archive Note", text: "Store only.",
+    }, bob);
+    assert.equal(archSend.state, "submitted");
+    assert.deepEqual(archSend.recipients, []);
+    assert.equal((await ok<GroupTopic[]>("organization.group.topic.list", { groupId: archiveOnly.id }, ada)).length, 1);
+
+    // (e) Idempotency: retrying the same `send` id MUST NOT duplicate the archived group topic!
+    const archRetry = await ok<{ state: string; recipients: unknown[] }>("mail.message.send", {
+      mailbox: "bob@openworkspace.test", send: "bob-arch-1", to: ["archive-only@openworkspace.test"], subject: "Archive Note", text: "Store only.",
+    }, bob);
+    assert.equal(archRetry.state, "submitted");
+    assert.equal((await ok<GroupTopic[]>("organization.group.topic.list", { groupId: archiveOnly.id }, ada)).length, 1, "idempotent retry must not duplicate group topic");
+
+    // (f) Approved distribution expands to Bob & Carol's inboxes, archives once, and re-checks org outbound rules on expanded recipients!
+    const distSend = await ok<{ state: string; recipients: { address: string; state: string }[] }>("mail.message.send", {
+      mailbox: "ada@openworkspace.test", send: "ada-dist-1", to: ["dist-all@openworkspace.test"], subject: "Release Notes", text: "Live now!",
+    }, ada);
+    assert.equal(distSend.state, "submitted");
+    const deliveredAddrs = distSend.recipients.map((r) => r.address).sort();
+    assert.ok(deliveredAddrs.includes("bob@openworkspace.test") && deliveredAddrs.includes("carol@openworkspace.test"));
+    assert.equal(deliveredAddrs.includes("dist-all@openworkspace.test"), false, "group address itself never stays in expanded recipients");
+    const carolInbox = await ok<{ messages: { subject: string }[] }>("mail.message.search", { mailbox: "carol@openworkspace.test" }, carol);
+    assert.ok(carolInbox.messages.some((m) => m.subject === "Release Notes"), "expanded group member receives email");
+    assert.equal((await ok<GroupTopic[]>("organization.group.topic.list", { groupId: distAll.id }, ada)).length, 1);
+
+    // Org outbound rule blocking Carol also blocks sending to dist-all@openworkspace.test AFTER expansion (zero new topics archived)!
+    await ok("mail.org.rule.create", {
+      name: "Block Carol Outbound", direction: "outbound", priority: 10, enabled: true,
+      conditions: { recipient: "carol@openworkspace.test" },
+      action: { type: "reject", reason: "Recipient restricted by outbound rule" },
+    }, ada);
+    await failStatus("mail.message.send", {
+      mailbox: "ada@openworkspace.test", send: "ada-dist-blocked-rule", to: ["dist-all@openworkspace.test"], subject: "Blocked After Expansion", text: "Should be blocked",
+    }, ada, 403, "org outbound rule re-checked on expanded group recipients");
+    assert.equal((await ok<GroupTopic[]>("organization.group.topic.list", { groupId: distAll.id }, ada)).length, 1, "blocked expanded send must not archive topic");
   });
 }

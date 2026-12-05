@@ -231,17 +231,25 @@ export function eventCapabilities(options: {
     parseRecurrence(text, kind);
     return text;
   }
-  async function checkedAttendees(workspace: string, ids: string[]): Promise<string[]> {
+  async function checkedAttendees(context: ExecutionContext, ids: string[]): Promise<string[]> {
     const unique = [...new Set(ids)];
     if (!memberships) return unique;
-    const found = await names(workspace, unique);
+    const found = await names(context.workspace, unique);
     const expanded: string[] = [];
     const missing: string[] = [];
     for (const id of unique) {
       if (found.has(id)) { expanded.push(id); continue; }
       const rawGroupId = id.startsWith("group:") ? id.slice("group:".length) : id;
-      if (memberships.groupExists && memberships.groupMemberUsers && await memberships.groupExists(workspace, rawGroupId)) {
-        for (const memberId of await memberships.groupMemberUsers(workspace, rawGroupId)) expanded.push(memberId);
+      if (
+        context.role !== "guest"
+        && memberships.groupExists
+        && memberships.groupMemberUsers
+        && await memberships.groupExists(context.workspace, rawGroupId)
+      ) {
+        if (memberships.canSeeGroupMembers && !await memberships.canSeeGroupMembers(context, rawGroupId)) {
+          throw new WorkspaceError("forbidden", "This organization shows a group's members only to the people in it and to organization administrators.");
+        }
+        for (const memberId of await memberships.groupMemberUsers(context.workspace, rawGroupId)) expanded.push(memberId);
         continue;
       }
       missing.push(id);
@@ -508,7 +516,7 @@ export function eventCapabilities(options: {
     const { calendar } = await access.require(context, input.calendar ?? primaryId(context.actor.id), "write");
     const { time: when, defaults } = eventTime(input.time, context);
     const recurrence = input.recurrence ? checkedRule(input.recurrence, when.kind) : undefined;
-    const attendees = await checkedAttendees(context.workspace, input.attendees ?? []);
+    const attendees = await checkedAttendees(context, input.attendees ?? []);
     const id = randomUUID();
     const series: EventSeries = { uid: `${id}@open-workspace`, time: when, ...(recurrence ? { recurrence } : {}) };
     const at = now();
@@ -668,7 +676,7 @@ export function eventCapabilities(options: {
       const target = input.calendar && input.calendar !== before.calendar ? (await access.require(context, input.calendar, "write")).calendar : undefined;
       const changedTime = input.time ? eventTime(input.time, context) : undefined;
       const recurrence = input.recurrence === undefined ? undefined : input.recurrence === null ? null : checkedRule(input.recurrence, (changedTime?.time ?? before.series.time).kind);
-      const attendees = input.attendees ? await checkedAttendees(context.workspace, input.attendees) : undefined;
+      const attendees = input.attendees ? await checkedAttendees(context, input.attendees) : undefined;
       const series = before.series;
       const repeats = Boolean(series.recurrence || series.rdates?.length);
       let scope = repeats ? input.scope ?? "all" : "all";

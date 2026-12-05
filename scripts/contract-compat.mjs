@@ -15,8 +15,8 @@
 //   node --experimental-strip-types scripts/contract-compat.mjs --write-baseline [--freeze] [--release <version>] [--out <path>]
 //   node --experimental-strip-types scripts/contract-compat.mjs --init-pre-release [--out <path>]
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -24,11 +24,54 @@ export const DEFAULT_CONTRACT_BASELINE_PATH = join(root, "scripts", "contract-ba
 
 const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete", "head", "options"]);
 const COSMETIC_SCHEMA_KEYS = new Set(["description", "title", "examples", "$comment"]);
+const SCHEMA_MAP_KEYS = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
+const LITERAL_VALUE_KEYS = new Set(["const", "enum", "default"]);
+const SUBSCHEMA_ARRAY_KEYS = new Set(["anyOf", "oneOf", "allOf", "prefixItems"]);
+const SUBSCHEMA_SINGLE_KEYS = new Set(["items", "additionalProperties", "not", "if", "then", "else", "contains", "propertyNames"]);
 const EFFECT_SEVERITY = { none: 0, write: 1, external: 2, destructive: 3 };
 
 const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** Canonicalizes a JSON Schema object by stripping prose-only keys and sorting keys deterministically. */
+/** Atomically writes text to `filePath` via a sibling temp file and rename. */
+function writeFileAtomic(filePath, content) {
+  const tmpPath = join(dirname(filePath), `.${relative(dirname(filePath), filePath)}.tmp-${process.pid}-${Date.now()}`);
+  try {
+    writeFileSync(tmpPath, content, "utf8");
+    renameSync(tmpPath, filePath);
+  } catch (error) {
+    try { unlinkSync(tmpPath); } catch { /* ignore cleanup error */ }
+    throw error;
+  }
+}
+
+/** Recursively sorts object keys on literal JSON values without stripping any keys or reordering arrays. */
+function canonicalizeValue(value) {
+  if (Array.isArray(value)) return value.map(canonicalizeValue);
+  if (!isPlainObject(value)) return value;
+  const out = {};
+  for (const key of Object.keys(value).sort()) {
+    const raw = value[key];
+    if (raw === undefined) continue;
+    out[key] = canonicalizeValue(raw);
+  }
+  return out;
+}
+
+/** Canonicalizes a map of named subschemas (e.g. `properties`, `$defs`), preserving every key including `title`/`description`. */
+function canonicalizeSchemaMap(map) {
+  const out = {};
+  for (const key of Object.keys(map).sort()) {
+    const raw = map[key];
+    if (raw === undefined) continue;
+    out[key] = isPlainObject(raw) ? canonicalizeSchema(raw) : canonicalizeValue(raw);
+  }
+  return out;
+}
+
+/**
+ * Canonicalizes a JSON Schema object by stripping prose-only metadata on schema nodes themselves while
+ * preserving all property/definition names and literal values (`const`, `enum`, `default`) intact.
+ */
 export function canonicalizeSchema(value) {
   if (Array.isArray(value)) return value.map(canonicalizeSchema);
   if (!isPlainObject(value)) return value;
@@ -37,12 +80,20 @@ export function canonicalizeSchema(value) {
     if (COSMETIC_SCHEMA_KEYS.has(key)) continue;
     const raw = value[key];
     if (raw === undefined) continue;
-    if (key === "required" && Array.isArray(raw)) {
+    if (SCHEMA_MAP_KEYS.has(key)) {
+      out[key] = isPlainObject(raw) ? canonicalizeSchemaMap(raw) : canonicalizeValue(raw);
+    } else if (LITERAL_VALUE_KEYS.has(key)) {
+      out[key] = canonicalizeValue(raw);
+    } else if (key === "required" && Array.isArray(raw)) {
       out[key] = [...new Set(raw)].sort();
     } else if (key === "type" && Array.isArray(raw)) {
       out[key] = [...new Set(raw)].sort();
+    } else if (SUBSCHEMA_ARRAY_KEYS.has(key) && Array.isArray(raw)) {
+      out[key] = raw.map((entry) => (isPlainObject(entry) ? canonicalizeSchema(entry) : canonicalizeValue(entry)));
+    } else if (SUBSCHEMA_SINGLE_KEYS.has(key)) {
+      out[key] = isPlainObject(raw) ? canonicalizeSchema(raw) : canonicalizeValue(raw);
     } else {
-      out[key] = canonicalizeSchema(raw);
+      out[key] = canonicalizeValue(raw);
     }
   }
   return out;
@@ -201,13 +252,18 @@ function compareSchemas(baseRaw, curRaw, variance, path, target, area, out) {
   const prefix = variance === "contravariant" ? "input" : area === "event" ? "event" : "output";
 
   // 1. Handle union branches (`anyOf` / `oneOf`).
+  // When BOTH sides declare a union, compare the union branches and continue checking sibling keywords
+  // (`type`, `properties`, `required`, `additionalProperties`, `items`, constraints). Return early only
+  // when one side is a union and the other side is not.
   const baseBranches = unionBranches(base);
   const curBranches = unionBranches(cur);
   if (baseBranches || curBranches) {
     const left = baseBranches ?? [base];
     const right = curBranches ?? [cur];
+    const bothUnions = Boolean(baseBranches && curBranches);
     if (variance === "contravariant") {
       // Every previously accepted branch must still be accepted by at least one new branch.
+      let unionBroken = false;
       for (const oldBranch of left) {
         const matched = right.some((newBranch) => {
           const probe = { breaking: [], additive: [] };
@@ -219,10 +275,11 @@ function compareSchemas(baseRaw, curRaw, variance, path, target, area, out) {
             area, target, code: `${prefix}.union_narrowed`,
             message: `${target} ${path}: union schema narrowed; a previously accepted variant is no longer accepted`,
           });
-          return;
+          unionBroken = true;
+          break;
         }
       }
-      if (right.length > left.length) {
+      if (!unionBroken && right.length > left.length) {
         out.additive.push({
           area, target, code: `${prefix}.union_widened`,
           message: `${target} ${path}: union schema widened from ${left.length} to ${right.length} variants`,
@@ -241,11 +298,11 @@ function compareSchemas(baseRaw, curRaw, variance, path, target, area, out) {
             area, target, code: `${prefix}.union_incompatible`,
             message: `${target} ${path}: union schema now emits a variant incompatible with the baseline`,
           });
-          return;
+          break;
         }
       }
     }
-    return;
+    if (!bothUnions) return;
   }
 
   // 2. Compare primitive / union `type` sets.
@@ -379,11 +436,51 @@ function compareSchemas(baseRaw, curRaw, variance, path, target, area, out) {
         });
       }
     }
-    if (base.additionalProperties !== false && cur.additionalProperties === false) {
-      out.breaking.push({
-        area, target, code: `${prefix}.additional_properties_disallowed`,
-        message: `${target} ${path}: input now rejects additionalProperties`,
-      });
+  }
+
+  // 5b. Compare `additionalProperties` (boolean or schema-valued; omitted/`true` means `{}`).
+  const baseAp = base.additionalProperties === undefined ? true : base.additionalProperties;
+  const curAp = cur.additionalProperties === undefined ? true : cur.additionalProperties;
+  if (baseAp !== false || curAp !== false) {
+    if (variance === "contravariant") {
+      if (baseAp !== false && curAp === false) {
+        out.breaking.push({
+          area, target, code: `${prefix}.additional_properties_disallowed`,
+          message: `${target} ${path}: input now rejects additionalProperties`,
+        });
+      } else if (baseAp === false && curAp !== false) {
+        out.additive.push({
+          area, target, code: `${prefix}.additional_properties_allowed`,
+          message: `${target} ${path}: input now accepts additionalProperties`,
+        });
+      } else if (isPlainObject(baseAp) || isPlainObject(curAp)) {
+        compareSchemas(
+          isPlainObject(baseAp) ? baseAp : {},
+          isPlainObject(curAp) ? curAp : {},
+          "contravariant",
+          `${path}.*`,
+          target,
+          area,
+          out,
+        );
+      }
+    } else {
+      if (baseAp === false && curAp !== false) {
+        out.breaking.push({
+          area, target, code: `${prefix}.additional_properties_widened`,
+          message: `${target} ${path}: ${prefix} now allows additionalProperties that were previously forbidden`,
+        });
+      } else if (baseAp !== false && curAp !== false && (isPlainObject(baseAp) || isPlainObject(curAp))) {
+        compareSchemas(
+          isPlainObject(baseAp) ? baseAp : {},
+          isPlainObject(curAp) ? curAp : {},
+          "covariant",
+          `${path}.*`,
+          target,
+          area,
+          out,
+        );
+      }
     }
   }
 
@@ -455,9 +552,17 @@ function compareSchemas(baseRaw, curRaw, variance, path, target, area, out) {
     }
   }
 
-  // 7. Compare array `items`.
-  if (isPlainObject(base.items) && isPlainObject(cur.items)) {
-    compareSchemas(base.items, cur.items, variance, `${path}[]`, target, area, out);
+  // 7. Compare array `items` (including one-sided `items` transitions against unconstrained `{}`).
+  if (isPlainObject(base.items) || isPlainObject(cur.items)) {
+    compareSchemas(
+      isPlainObject(base.items) ? base.items : {},
+      isPlainObject(cur.items) ? cur.items : {},
+      variance,
+      `${path}[]`,
+      target,
+      area,
+      out,
+    );
   }
 }
 
@@ -648,6 +753,14 @@ export function checkCatalogContracts(catalog, baselinePath = DEFAULT_CONTRACT_B
   return { ...evaluation, snapshot };
 }
 
+function requireArgValue(argv, index, flag) {
+  const value = argv[index + 1];
+  if (typeof value !== "string" || !value.trim() || value.startsWith("-")) {
+    throw new Error(`${flag} requires a non-empty value`);
+  }
+  return value.trim();
+}
+
 function parseArgs(argv) {
   const flags = {
     action: "check",
@@ -661,8 +774,8 @@ function parseArgs(argv) {
     else if (arg === "--write-baseline") flags.action = "write-baseline";
     else if (arg === "--init-pre-release") flags.action = "init-pre-release";
     else if (arg === "--freeze") flags.freeze = true;
-    else if (arg === "--release") flags.release = argv[++i];
-    else if (arg === "--baseline" || arg === "--out") flags.baselinePath = resolve(argv[++i]);
+    else if (arg === "--release") { flags.release = requireArgValue(argv, i, "--release"); i++; }
+    else if (arg === "--baseline" || arg === "--out") { flags.baselinePath = resolve(requireArgValue(argv, i, arg)); i++; }
     else throw new Error(`Unknown argument: ${arg}`);
   }
   return flags;
@@ -673,7 +786,7 @@ async function main() {
   const rel = args.baselinePath.startsWith(root) ? relative(root, args.baselinePath) : args.baselinePath;
   if (args.action === "init-pre-release") {
     const placeholder = buildPreReleaseContractBaseline();
-    writeFileSync(args.baselinePath, `${JSON.stringify(placeholder, null, 2)}\n`, "utf8");
+    writeFileAtomic(args.baselinePath, `${JSON.stringify(placeholder, null, 2)}\n`);
     console.log(`Pre-release contract baseline written to ${rel}.`);
     return;
   }
@@ -689,7 +802,7 @@ async function main() {
       release,
       frozenAt: args.freeze ? new Date().toISOString() : null,
     });
-    writeFileSync(args.baselinePath, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
+    writeFileAtomic(args.baselinePath, `${JSON.stringify(snapshot, null, 2)}\n`);
     const label = args.freeze ? `Frozen contract baseline (release ${release})` : "Contract snapshot";
     console.log(`${label} written to ${rel}: ${Object.keys(snapshot.capabilities).length} capabilities, ${Object.keys(snapshot.events).length} events, ${Object.keys(snapshot.httpRoutes).length} HTTP routes (fingerprint ${snapshot.fingerprint.slice(0, 12)}).`);
     return;

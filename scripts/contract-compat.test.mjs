@@ -341,3 +341,246 @@ test("evaluateContractBaseline respects pre-release mode and enforces breaking-c
   assert.equal(frozenPass.ok, true);
   assert.deepEqual(frozenPass.problems, []);
 });
+
+test("canonicalizeSchema strips schema-level prose metadata while preserving properties named title/description/examples/$comment and literal values", () => {
+  const withProps = (overrides = {}) =>
+    sampleCapability({
+      input: {
+        type: "object",
+        title: "Original input title",
+        description: "Original schema prose",
+        required: ["title"],
+        properties: {
+          title: { type: "string", description: "Doc title prose" },
+          description: { type: "string", examples: ["hello"] },
+          examples: { type: "array", items: { type: "string" } },
+          $comment: { type: "string" },
+          meta: { const: { title: "fixed", description: "keep-me" } },
+        },
+        ...overrides.input,
+      },
+      output: {
+        type: "object",
+        description: "Original output prose",
+        required: ["title", "description"],
+        properties: {
+          title: { type: "string", title: "Title schema label" },
+          description: { type: "string", $comment: "internal note" },
+        },
+        ...overrides.output,
+      },
+    });
+
+  // Changing schema-level prose does NOT alter the fingerprint.
+  const base = makeSnapshot({ capabilities: [withProps()] });
+  const proseEdited = makeSnapshot({
+    capabilities: [
+      withProps({
+        input: {
+          type: "object",
+          title: "Rewritten input title",
+          description: "Completely rewritten schema prose",
+          required: ["title"],
+          properties: {
+            title: { type: "string", description: "Rewritten field prose" },
+            description: { type: "string", examples: ["updated example"] },
+            examples: { type: "array", items: { type: "string" } },
+            $comment: { type: "string" },
+            meta: { const: { description: "keep-me", title: "fixed" } },
+          },
+        },
+        output: {
+          type: "object",
+          description: "Rewritten output prose",
+          required: ["title", "description"],
+          properties: {
+            title: { type: "string", title: "Rewritten label" },
+            description: { type: "string", $comment: "other note" },
+          },
+        },
+      }),
+    ],
+  });
+  assert.equal(base.fingerprint, proseEdited.fingerprint);
+  assert.deepEqual(diffContracts(base, proseEdited).breaking, []);
+
+  // All real properties named title/description/examples/$comment and literal const keys are preserved.
+  const capSnap = base.capabilities["drive.file.rename"];
+  assert.ok(Object.hasOwn(capSnap.input.properties, "title"));
+  assert.ok(Object.hasOwn(capSnap.input.properties, "description"));
+  assert.ok(Object.hasOwn(capSnap.input.properties, "examples"));
+  assert.ok(Object.hasOwn(capSnap.input.properties, "$comment"));
+  assert.deepEqual(capSnap.input.properties.meta.const, { description: "keep-me", title: "fixed" });
+  assert.ok(Object.hasOwn(capSnap.output.properties, "title"));
+  assert.ok(Object.hasOwn(capSnap.output.properties, "description"));
+
+  // Removing properties.description on output or changing properties.title type on input IS flagged as breaking.
+  const broken = makeSnapshot({
+    capabilities: [
+      withProps({
+        input: {
+          type: "object",
+          required: ["title"],
+          properties: {
+            title: { type: "number" }, // type changed
+            // description removed
+            examples: { type: "array", items: { type: "string" } },
+            $comment: { type: "string" },
+            meta: { const: { title: "changed", description: "keep-me" } },
+          },
+        },
+        output: {
+          type: "object",
+          required: ["title"],
+          properties: {
+            title: { type: "string" },
+            // description removed
+          },
+        },
+      }),
+    ],
+  });
+  const diff = diffContracts(base, broken);
+  const codes = new Set(diff.breaking.map((b) => b.code));
+  assert.ok(codes.has("input.type_narrowed"));
+  assert.ok(codes.has("input.property_removed"));
+  assert.ok(codes.has("input.const_changed"));
+  assert.ok(codes.has("output.property_removed"));
+});
+
+test("compareSchemas evaluates sibling keywords alongside anyOf/oneOf when both sides are unions", () => {
+  const capWithUnionAndProps = (inputOverrides = {}, outputOverrides = {}) =>
+    sampleCapability({
+      input: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          slug: { type: "string" },
+          mode: { type: "string" },
+        },
+        anyOf: [{ required: ["id"] }, { required: ["slug"] }],
+        ...inputOverrides,
+      },
+      output: {
+        type: "object",
+        required: ["id", "url"],
+        properties: {
+          id: { type: "string" },
+          url: { type: "string" },
+        },
+        oneOf: [{ required: ["id"] }, { required: ["url"] }],
+        ...outputOverrides,
+      },
+    });
+
+  const base = makeSnapshot({ capabilities: [capWithUnionAndProps()] });
+  const brokenSiblings = makeSnapshot({
+    capabilities: [
+      capWithUnionAndProps(
+        {
+          required: ["mode"], // newly required sibling property while anyOf stays identical
+          properties: {
+            id: { type: "string" },
+            // slug removed from sibling properties
+            mode: { type: "string" },
+          },
+        },
+        {
+          properties: {
+            id: { type: "string" },
+            // url removed from sibling output properties while oneOf stays identical
+          },
+        },
+      ),
+    ],
+  });
+
+  const diff = diffContracts(base, brokenSiblings);
+  const codes = new Set(diff.breaking.map((b) => b.code));
+  assert.ok(codes.has("input.required_added"));
+  assert.ok(codes.has("input.property_removed"));
+  assert.ok(codes.has("output.property_removed"));
+});
+
+test("compareSchemas checks schema-valued additionalProperties and one-sided array items in both variances", () => {
+  const base = makeSnapshot({
+    capabilities: [
+      sampleCapability({
+        input: {
+          type: "object",
+          properties: {
+            openMap: { type: "object" }, // additionalProperties omitted (any)
+            typedMap: { type: "object", additionalProperties: { type: "string" } },
+            openList: { type: "array" }, // items omitted (any)
+            typedList: { type: "array", items: { type: "string" } },
+          },
+        },
+        output: {
+          type: "object",
+          properties: {
+            closedMap: { type: "object", additionalProperties: false, properties: { a: { type: "string" } } },
+            typedMap: { type: "object", additionalProperties: { type: "string" } },
+            typedList: { type: "array", items: { type: "string" } },
+          },
+        },
+      }),
+    ],
+  });
+
+  // Breaking: narrowing open input map/list to typed, changing typed map value type, widening closed/typed output map/list.
+  const broken = makeSnapshot({
+    capabilities: [
+      sampleCapability({
+        input: {
+          type: "object",
+          properties: {
+            openMap: { type: "object", additionalProperties: { type: "string" } }, // any -> string breaks callers
+            typedMap: { type: "object", additionalProperties: { type: "number" } }, // string -> number breaks callers
+            openList: { type: "array", items: { type: "string" } }, // any -> string breaks callers
+            typedList: { type: "array", items: { type: "string" } },
+          },
+        },
+        output: {
+          type: "object",
+          properties: {
+            closedMap: { type: "object", additionalProperties: { type: "string" }, properties: { a: { type: "string" } } }, // false -> schema breaks consumers
+            typedMap: { type: "object", additionalProperties: true }, // string -> any breaks consumers
+            typedList: { type: "array" }, // items removed (string -> any) breaks consumers
+          },
+        },
+      }),
+    ],
+  });
+  const brokenDiff = diffContracts(base, broken);
+  assert.equal(brokenDiff.breaking.filter((b) => b.code === "input.type_narrowed").length, 3);
+  assert.ok(brokenDiff.breaking.some((b) => b.code === "output.additional_properties_widened"));
+  assert.equal(brokenDiff.breaking.filter((b) => b.code === "output.type_incompatible").length, 2);
+
+  // Additive: widening typed input map/list to any, narrowing output map from typed to false.
+  const additive = makeSnapshot({
+    capabilities: [
+      sampleCapability({
+        input: {
+          type: "object",
+          properties: {
+            openMap: { type: "object" },
+            typedMap: { type: "object", additionalProperties: true }, // string -> any is additive on input
+            openList: { type: "array" },
+            typedList: { type: "array" }, // string -> any is additive on input
+          },
+        },
+        output: {
+          type: "object",
+          properties: {
+            closedMap: { type: "object", additionalProperties: false, properties: { a: { type: "string" } } },
+            typedMap: { type: "object", additionalProperties: false }, // tightening output map is safe
+            typedList: { type: "array", items: { type: "string" } },
+          },
+        },
+      }),
+    ],
+  });
+  const additiveDiff = diffContracts(base, additive);
+  assert.deepEqual(additiveDiff.breaking, []);
+  assert.ok(additiveDiff.additive.some((a) => a.code === "input.type_widened"));
+});

@@ -13,9 +13,17 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const argv = process.argv.slice(2);
 let release;
 for (let i = 0; i < argv.length; i++) {
-  if (argv[i] === "--release") release = argv[++i];
-  else if (argv[i] === "--") continue;
-  else throw new Error(`Unknown argument: ${argv[i]}`);
+  if (argv[i] === "--release") {
+    const value = argv[++i];
+    if (typeof value !== "string" || !value.trim() || value.startsWith("-")) {
+      throw new Error("--release requires a non-empty version string");
+    }
+    release = value.trim();
+  } else if (argv[i] === "--") {
+    continue;
+  } else {
+    throw new Error(`Unknown argument: ${argv[i]}`);
+  }
 }
 if (!release) {
   release = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;

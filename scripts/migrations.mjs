@@ -17,9 +17,9 @@
 //   node --experimental-strip-types scripts/migrations.mjs --freeze [--release <version>] [--baseline <path>]
 //   node --experimental-strip-types scripts/migrations.mjs --init-pre-release [--baseline <path>]
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { workspaceMigrations } from "../platform/database/src/schema/index.ts";
 import { openDatabase } from "../platform/database/src/sqlite/database.ts";
@@ -28,6 +28,18 @@ import { removeTestDirectory } from "../platform/database/src/testing/directory.
 const root = fileURLToPath(new URL("..", import.meta.url));
 export const DEFAULT_BASELINE_PATH = join(root, "platform", "database", "stability-baseline.json");
 export const ALLOWLIST_REASON_FLOOR = 15;
+
+/** Atomically writes text to `filePath` via a sibling temp file and rename. */
+function writeFileAtomic(filePath, content) {
+  const tmpPath = join(dirname(filePath), `.${relative(dirname(filePath), filePath)}.tmp-${process.pid}-${Date.now()}`);
+  try {
+    writeFileSync(tmpPath, content, "utf8");
+    renameSync(tmpPath, filePath);
+  } catch (error) {
+    try { unlinkSync(tmpPath); } catch { /* ignore cleanup error */ }
+    throw error;
+  }
+}
 
 /** Normalizes line endings and outer whitespace so formatting noise does not alter checksums. */
 export function normalizeSql(sql) {
@@ -81,9 +93,9 @@ export function stripSqlCommentsAndLiterals(sql) {
 const DESTRUCTIVE_PATTERNS = [
   { kind: "DROP TABLE", pattern: /\bDROP\s+TABLE\b(?:\s+IF\s+EXISTS)?\s+([`"\w.]+)/gi },
   { kind: "DROP COLUMN", pattern: /\bDROP\s+COLUMN\b(?:\s+IF\s+EXISTS)?\s+([`"\w.]+)/gi },
-  { kind: "TRUNCATE TABLE", pattern: /\bTRUNCATE\s+(?:TABLE\s+)?([`"\w.]+)/gi },
-  { kind: "RENAME COLUMN", pattern: /\bALTER\s+TABLE\s+[`"\w.]+\s+RENAME\s+COLUMN\s+([`"\w.]+)/gi },
-  { kind: "RENAME TABLE", pattern: /\bALTER\s+TABLE\s+([`"\w.]+)\s+RENAME\s+TO\b/gi },
+  { kind: "TRUNCATE TABLE", pattern: /\bTRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?([`"\w.]+)/gi },
+  { kind: "RENAME COLUMN", pattern: /\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?[`"\w.]+\s+RENAME\s+(?:COLUMN\s+)?(?!TO\b)([`"\w.]+)\s+TO\b/gi },
+  { kind: "RENAME TABLE", pattern: /\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([`"\w.]+)\s+RENAME\s+TO\b/gi },
 ];
 
 /** Returns every destructive DDL operation detected in `sql`. */
@@ -384,15 +396,24 @@ export function runMigrationChecks({ migrations = workspaceMigrations, baselineP
   };
 }
 
+function requireArgValue(argv, index, flag) {
+  const value = argv[index + 1];
+  if (typeof value !== "string" || !value.trim() || value.startsWith("-")) {
+    throw new Error(`${flag} requires a non-empty value`);
+  }
+  return value.trim();
+}
+
 function parseArgs(argv) {
-  const flags = { mode: "check", baselinePath: DEFAULT_BASELINE_PATH, release: undefined };
+  const flags = { mode: "check", baselinePath: DEFAULT_BASELINE_PATH, sourceBaselinePath: DEFAULT_BASELINE_PATH, release: undefined };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--freeze") flags.mode = "freeze";
     else if (arg === "--init-pre-release") flags.mode = "init-pre-release";
     else if (arg === "--check") flags.mode = "check";
-    else if (arg === "--baseline" || arg === "--out") flags.baselinePath = resolve(argv[++i]);
-    else if (arg === "--release") flags.release = argv[++i];
+    else if (arg === "--baseline") { flags.baselinePath = resolve(requireArgValue(argv, i, "--baseline")); flags.sourceBaselinePath = flags.baselinePath; i++; }
+    else if (arg === "--out") { flags.baselinePath = resolve(requireArgValue(argv, i, "--out")); i++; }
+    else if (arg === "--release") { flags.release = requireArgValue(argv, i, "--release"); i++; }
     else throw new Error(`Unknown argument: ${arg}`);
   }
   return flags;
@@ -406,14 +427,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       console.error(`Cannot write migration stability baseline:\n  ${defProblems.join("\n  ")}`);
       process.exit(1);
     }
-    const existing = existsSync(args.baselinePath) ? JSON.parse(readFileSync(args.baselinePath, "utf8")) : {};
+    const existing = existsSync(args.sourceBaselinePath) ? JSON.parse(readFileSync(args.sourceBaselinePath, "utf8")) : {};
     const inspection = inspectWorkspaceCascades(workspaceMigrations);
+    if (args.mode === "freeze") {
+      // Never silently auto-allowlist a new non-cascading workspace_id table when freezing a release.
+      const cascadeProblems = checkCascadePolicy(inspection, existing.cascadeAllowlist ?? {});
+      if (cascadeProblems.length) {
+        console.error(`Cannot freeze migration stability baseline with un-allowlisted cascade violations:\n  ${cascadeProblems.join("\n  ")}`);
+        process.exit(1);
+      }
+    }
     const baseline = buildMigrationBaseline(workspaceMigrations, inspection, {
       mode: args.mode === "freeze" ? "frozen" : "pre-release",
       release: args.release,
       existingAllowlist: existing.cascadeAllowlist,
     });
-    writeFileSync(args.baselinePath, `${JSON.stringify(baseline, null, 2)}\n`, "utf8");
+    writeFileAtomic(args.baselinePath, `${JSON.stringify(baseline, null, 2)}\n`);
     const rel = args.baselinePath.startsWith(root) ? relative(root, args.baselinePath) : args.baselinePath;
     if (baseline.mode === "frozen") {
       console.log(`Frozen migration stability baseline written to ${rel} (release ${baseline.release}, ${Object.keys(baseline.migrations).length} migrations, last id ${baseline.lastMigrationId}).`);

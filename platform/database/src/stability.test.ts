@@ -271,28 +271,40 @@ test("SQLite forward-migrates from checkpoint 250 with real data to HEAD and re-
 
   // Step 1: Start at an earlier checkpoint (ID 100), then upgrade to checkpoint 250.
   const dbEarly = openDatabase(dir, earlyMigrations);
-  dbEarly.close();
+  try {
+    // Migrations up to ID 100 applied cleanly.
+  } finally {
+    dbEarly.close();
+  }
 
   const dbMid = openDatabase(dir, checkpointMigrations);
-  await seedCheckpoint250Data(sqliteDriver(dbMid));
-  dbMid.close();
+  try {
+    await seedCheckpoint250Data(sqliteDriver(dbMid));
+  } finally {
+    dbMid.close();
+  }
 
   // Step 2: Upgrade in place through all remaining migrations to HEAD.
+  let beforeReopen: { id: number; applied_at: number }[];
   const dbHead = openDatabase(dir, workspaceMigrations);
-  cleanups.push(() => { dbHead.close(); });
-  const driver = sqliteDriver(dbHead);
-  await verifyUpgradedDatabase(driver);
-
-  // Snapshot migration timestamps before idempotent re-execution.
-  const beforeReopen = await driver.all<{ id: number; applied_at: number }>(
-    "SELECT id, applied_at FROM schema_migrations ORDER BY id ASC",
-    "SELECT id, applied_at FROM schema_migrations ORDER BY id ASC",
-  );
-  dbHead.close();
+  try {
+    const driver = sqliteDriver(dbHead);
+    await verifyUpgradedDatabase(driver);
+    beforeReopen = await driver.all<{ id: number; applied_at: number }>(
+      "SELECT id, applied_at FROM schema_migrations ORDER BY id ASC",
+      "SELECT id, applied_at FROM schema_migrations ORDER BY id ASC",
+    );
+  } finally {
+    dbHead.close();
+  }
 
   // Step 3: Re-run migrations twice on the already-migrated database (idempotency check).
   const dbReopen1 = openDatabase(dir, workspaceMigrations);
-  dbReopen1.close();
+  try {
+    // First idempotent re-execution.
+  } finally {
+    dbReopen1.close();
+  }
   const dbReopen2 = openDatabase(dir, workspaceMigrations);
   cleanups.push(() => { dbReopen2.close(); });
 
@@ -319,26 +331,40 @@ test("PostgreSQL forward-migrates from checkpoint 250 with real data to HEAD and
 
   // Step 1: Start at an earlier checkpoint (ID 100), then upgrade to checkpoint 250 and seed real data.
   const dbEarly = await openPostgres(url, earlyMigrations);
-  await dbEarly.close();
+  try {
+    // Migrations up to ID 100 applied cleanly.
+  } finally {
+    await dbEarly.close();
+  }
 
   const dbMid = await openPostgres(url, checkpointMigrations);
-  await seedCheckpoint250Data(postgresDriver(dbMid));
-  await dbMid.close();
+  try {
+    await seedCheckpoint250Data(postgresDriver(dbMid));
+  } finally {
+    await dbMid.close();
+  }
 
   // Step 2: Upgrade in place through all remaining migrations to HEAD.
+  let beforeReopen: { id: number; applied_at: number }[];
   const dbHead = await openPostgres(url, workspaceMigrations);
-  const driver = postgresDriver(dbHead);
-  await verifyUpgradedDatabase(driver);
-
-  const beforeReopen = await driver.all<{ id: number; applied_at: number }>(
-    "SELECT id, applied_at FROM schema_migrations ORDER BY id ASC",
-    "SELECT id, applied_at FROM schema_migrations ORDER BY id ASC",
-  );
-  await dbHead.close();
+  try {
+    const driver = postgresDriver(dbHead);
+    await verifyUpgradedDatabase(driver);
+    beforeReopen = await driver.all<{ id: number; applied_at: number }>(
+      "SELECT id, applied_at FROM schema_migrations ORDER BY id ASC",
+      "SELECT id, applied_at FROM schema_migrations ORDER BY id ASC",
+    );
+  } finally {
+    await dbHead.close();
+  }
 
   // Step 3: Re-run migrations twice on the already-migrated PostgreSQL database (idempotency check).
   const dbReopen1 = await openPostgres(url, workspaceMigrations);
-  await dbReopen1.close();
+  try {
+    // First idempotent re-execution.
+  } finally {
+    await dbReopen1.close();
+  }
   const dbReopen2 = await openPostgres(url, workspaceMigrations);
   cleanups.push(() => dbReopen2.close());
 

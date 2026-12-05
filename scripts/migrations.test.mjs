@@ -17,6 +17,9 @@ import {
 } from "./migrations.mjs";
 
 const scriptPath = fileURLToPath(new URL("./migrations.mjs", import.meta.url));
+const nodeArgs = process.execArgv.includes("--experimental-strip-types")
+  ? [...process.execArgv, "--no-warnings=ExperimentalWarning"]
+  : [...process.execArgv, "--experimental-strip-types", "--no-warnings=ExperimentalWarning"];
 
 const baseMigrations = () => [
   {
@@ -131,13 +134,19 @@ test("detectDestructiveDdl flags destructive operations and ignores comments and
   const destructiveSql = `
     ALTER TABLE projects DROP COLUMN old_flag;
     DROP TABLE IF EXISTS legacy_cache;
-    ALTER TABLE project_items RENAME COLUMN title TO heading;
+    TRUNCATE ONLY audit_scratch;
+    ALTER TABLE IF EXISTS ONLY project_items RENAME COLUMN title TO heading;
+    ALTER TABLE IF EXISTS project_items RENAME subtitle TO subheading;
+    ALTER TABLE IF EXISTS ONLY legacy_items RENAME TO archived_items;
   `;
   const found = detectDestructiveDdl(destructiveSql);
   assert.deepEqual(found.map((item) => `${item.kind}:${item.target}`), [
     "DROP TABLE:legacy_cache",
     "DROP COLUMN:old_flag",
+    "TRUNCATE TABLE:audit_scratch",
     "RENAME COLUMN:title",
+    "RENAME COLUMN:subtitle",
+    "RENAME TABLE:legacy_items",
   ]);
 });
 
@@ -216,12 +225,12 @@ test("baseline compatibility enforces pre-release freedom and frozen post-releas
   assert.deepEqual(checkBaselineCompatibility(approvedDrop, frozen), []);
 });
 
-test("CLI --freeze writes a verifiable frozen baseline without mutating the repository baseline", (context) => {
+test("CLI --freeze writes a verifiable frozen baseline, rejects blank --release, and refuses un-allowlisted cascade gaps", (context) => {
   const dir = mkdtempSync(join(tmpdir(), "workspace-migrations-cli-"));
   context.after(() => rmSync(dir, { recursive: true, force: true }));
   const outPath = join(dir, "frozen-baseline.json");
 
-  const freezeOut = execFileSync(process.execPath, [scriptPath, "--freeze", "--release", "1.0.0", "--out", outPath], { encoding: "utf8" });
+  const freezeOut = execFileSync(process.execPath, [...nodeArgs, scriptPath, "--freeze", "--release", "1.0.0", "--out", outPath], { encoding: "utf8" });
   assert.match(freezeOut, /Frozen migration stability baseline written/);
 
   const parsed = JSON.parse(readFileSync(outPath, "utf8"));
@@ -229,6 +238,14 @@ test("CLI --freeze writes a verifiable frozen baseline without mutating the repo
   assert.equal(parsed.release, "1.0.0");
   assert.ok(Object.keys(parsed.migrations).length >= 190);
 
-  const checkOut = execFileSync(process.execPath, [scriptPath, "--check", "--baseline", outPath], { encoding: "utf8" });
+  const checkOut = execFileSync(process.execPath, [...nodeArgs, scriptPath, "--check", "--baseline", outPath], { encoding: "utf8" });
   assert.match(checkOut, /Migrations verified \(frozen release 1\.0\.0\)/);
+
+  // Blank or missing --release is rejected.
+  assert.throws(() => execFileSync(process.execPath, [...nodeArgs, scriptPath, "--freeze", "--release", "   ", "--out", outPath], { stdio: "pipe" }));
+  assert.throws(() => execFileSync(process.execPath, [...nodeArgs, scriptPath, "--freeze", "--release"], { stdio: "pipe" }));
+
+  // Freezing against a baseline missing cascadeAllowlist fails rather than auto-allowlisting.
+  const emptyBaseline = join(dir, "empty.json");
+  assert.throws(() => execFileSync(process.execPath, [...nodeArgs, scriptPath, "--freeze", "--release", "1.0.0", "--baseline", emptyBaseline], { stdio: "pipe" }));
 });

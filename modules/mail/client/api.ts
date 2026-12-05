@@ -1,5 +1,6 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type {
+  DeliverabilityRecordsAnswer, DeliverabilityReport, DeliverabilityTestSendOutcome,
   DeliveryRecord, MailAccessPolicy, MailAccount, MailAiAskResult, MailAiCrmContextResult, MailAiDraftAction, MailAiDraftResult, MailAiReplyMode, MailAiReplyResult, MailAiSuggestTimesResult, MailAiSummaryResult, MailAiTone, MailAlias, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailCorrection, MailDelivery, MailDraft, MailFolder, MailFolderList, MailGatewayConfig, MailImportJobView, MailImportPersonalListResult, MailImportProviderPreset, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurity, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
   MailStatus, MailSummary, Mailbox, SendOutcome, SharedMailbox,
 } from "@open-workspace/mail-contracts";
@@ -149,6 +150,13 @@ export const mailApi = {
     callCapability<MailAiSuggestTimesResult>("mail.ai.times.suggest", input),
   aiCrmContext: (input: { mailbox?: string; message?: string; email?: string; domain?: string; query?: string; connectorId?: string; limit?: number }) =>
     callCapability<MailAiCrmContextResult>("mail.ai.crm.context", input),
+  // BP42: live DNS deliverability verification, copy-paste DNS records, and outside diagnostic test send.
+  deliverabilityRecords: (input: { domain?: string; mailHost?: string; outboundIp?: string; dkimSelector?: string } = {}) =>
+    callCapability<DeliverabilityRecordsAnswer>("mail.deliverability.records", input),
+  deliverabilityCheck: (input: { domain?: string; mailHost?: string; outboundIp?: string; dkimSelector?: string; checkMtaStsPolicy?: boolean } = {}) =>
+    callCapability<DeliverabilityReport>("mail.deliverability.check", input),
+  deliverabilityTestSend: (input: { to: string; from?: string; domain?: string; subject?: string }) =>
+    callCapability<DeliverabilityTestSendOutcome>("mail.deliverability.test", input),
 };
 
 /** A file's bytes in base64, as the capabilities take them. */

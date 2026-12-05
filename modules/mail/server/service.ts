@@ -13,6 +13,7 @@ import type { ConfirmedAct } from "@open-workspace/core/request";
 import {
   appendLegalSignatureHtml, appendLegalSignatureText, cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
   renderMailMergeTemplate,
+  type DeliverabilityRecordsAnswer, type DeliverabilityReport, type DeliverabilityTestSendOutcome,
   type DeliveryRecord, type MailAbility, type MailAbilityState, type MailAccessPolicy, type MailAlias, type MailAttachment, type MailBlockedAction, type MailBlockedSender, type MailBulkRecipient, type MailBulkResultItem, type MailBulkSendOutcome, type MailboxAccess, type MailCard, type MailCardCheck, type MailCheck, type MailConnectionTest, type MailDelivery, type MailDraft, type MailFolderList, type MailGatewayConfig, type MailLabel, type MailMessage, type MailMove, type MailOrgRule, type MailOrgRuleAction, type MailOrgRuleConditions, type MailOverview, type MailPreview, type MailProvider, type MailProviderKind, type MailRuleDirection, type MailSearch, type MailSecurityPolicy, type MailSpamAction, type MailStatus, type MailWritingInput, type Mailbox, type OutgoingMessage, type ReportedDelivery, type SendOutcome, type SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import { signatureChanged, type SignatureUpdate } from "@open-workspace/mail-contracts/signature";
@@ -20,6 +21,10 @@ import { vacationChanged, type VacationUpdate } from "@open-workspace/mail-contr
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { parseCalendarInvite } from "./calendar-invite.ts";
+import {
+  buildExpectedDnsRecords, getTestDeliverabilityResolver, isInternalHostname, nodeDnsResolver, normalizeDomain, normalizeHostname,
+  normalizeIp, normalizeSelector, verifyDeliverability, type DnsResolver, type ExpectedDkimKey,
+} from "./deliverability.ts";
 import { cleanHtml, fillPictures } from "./html.ts";
 import { addressesOf, parseMessage, writeMessage } from "./mime.ts";
 import { readMsg } from "./msg.ts";
@@ -238,6 +243,8 @@ export function createMail(deps: {
   watchEveryMs?: number;
   /** G7: where each provider keeps the organization's mail, against its residency policy (G9). */
   regions?: MailRegions;
+  /** BP42: injectable DNS resolver for deliverability verification; defaults to test fixture or Node DNS. */
+  dnsResolver?: DnsResolver;
 }) {
   const { settings, provider, repository } = deps;
   const now = deps.now ?? Date.now;
@@ -2323,6 +2330,299 @@ export function createMail(deps: {
         matchedRules,
       };
     },
+
+    // --- BP42: Mail deliverability (live DNS verification, copy-paste DNS records, outside test send) ---
+
+    /** Builds copy-paste DNS records tailored to an organization's domain, mail host, and Stalwart DKIM keys. */
+    async deliverabilityRecords(context: ExecutionContext, input: {
+      domain?: string; mailHost?: string; outboundIp?: string; dkimSelector?: string;
+    } = {}): Promise<DeliverabilityRecordsAnswer> {
+      administrator(context, "inspect mail deliverability DNS records");
+      const info = await resolveDeliverabilityContext(context, input);
+      const records = buildExpectedDnsRecords({
+        domain: info.domain,
+        mailHost: info.mailHost,
+        outboundIp: info.outboundIp,
+        dkimSelector: info.dkimSelector,
+        dkimKeys: info.dkimKeys,
+      });
+      return {
+        domain: info.domain,
+        ...(info.mailHost ? { mailHost: info.mailHost } : {}),
+        domainVerified: info.domainVerified,
+        onMailServer: info.onMailServer,
+        records,
+      };
+    },
+
+    /** Runs live DNS deliverability checks (MX, SPF, DKIM, DMARC, PTR/FCrDNS, MTA-STS, TLS-RPT, optional BIMI). */
+    async deliverabilityCheck(context: ExecutionContext, input: {
+      domain?: string; mailHost?: string; outboundIp?: string; dkimSelector?: string; checkMtaStsPolicy?: boolean;
+    } = {}): Promise<DeliverabilityReport> {
+      administrator(context, "run mail deliverability DNS checks");
+      const info = await resolveDeliverabilityContext(context, input);
+      const resolver = deps.dnsResolver ?? getTestDeliverabilityResolver() ?? nodeDnsResolver();
+      const report = await verifyDeliverability({
+        domain: info.domain,
+        mailHost: info.mailHost,
+        outboundIp: info.outboundIp,
+        dkimSelector: info.dkimSelector,
+        dkimKeys: info.dkimKeys,
+        domainVerified: info.domainVerified,
+        onMailServer: info.onMailServer,
+        allowPrivateIps: info.allowPrivateIps,
+        checkMtaStsPolicy: input.checkMtaStsPolicy,
+        now: now(),
+      }, resolver);
+      const failedCount = report.checks.filter((check) => check.status === "fail").length;
+      const warningCount = report.checks.filter((check) => check.status === "warn").length;
+      await deps.events?.publish(context, "mail.deliverability.checked", {
+        domain: report.domain,
+        status: report.status,
+        score: report.score,
+        failedCount,
+        warningCount,
+      });
+      return report;
+    },
+
+    /** Sends an outbound diagnostic test email via Stalwart or the organization's outgoing SMTP gateway. */
+    async deliverabilityTestSend(context: ExecutionContext, input: {
+      to: string; from?: string; domain?: string; subject?: string;
+    }): Promise<DeliverabilityTestSendOutcome> {
+      administrator(context, "send a diagnostic deliverability test email");
+      const to = input.to.trim().toLowerCase();
+      if (!ADDRESS.test(to) || /[\x00-\x1f\x7f]/.test(to)) {
+        throw new WorkspaceError("invalid_input", "Enter a valid recipient email address for the test send.");
+      }
+
+      let from: string;
+      let targetDomain: string | undefined;
+      if (input.from?.trim()) {
+        from = input.from.trim().toLowerCase();
+        if (!ADDRESS.test(from) || /[\x00-\x1f\x7f]/.test(from)) {
+          throw new WorkspaceError("invalid_input", "Enter a valid sender email address.");
+        }
+        targetDomain = normalizeDomain(from.slice(from.lastIndexOf("@") + 1));
+      } else {
+        targetDomain = input.domain;
+      }
+
+      // Enforces positive organization/Stalwart domain ownership and fails closed on ownership lookup errors.
+      const info = await resolveDeliverabilityContext(context, { domain: targetDomain });
+      const domain = info.domain;
+      from ??= `no-reply@${domain}`;
+
+      // Run a non-blocking deliverability preflight so the diagnostic outcome carries current DNS risk warnings.
+      let preflightStatus: DeliverabilityTestSendOutcome["preflightStatus"];
+      let preflightWarnings: string[] = [];
+      try {
+        const resolver = deps.dnsResolver ?? getTestDeliverabilityResolver() ?? nodeDnsResolver();
+        const preflight = await verifyDeliverability({
+          domain: info.domain,
+          mailHost: info.mailHost,
+          dkimKeys: info.dkimKeys,
+          domainVerified: info.domainVerified,
+          onMailServer: info.onMailServer,
+          allowPrivateIps: info.allowPrivateIps,
+          now: now(),
+        }, resolver);
+        preflightStatus = preflight.status;
+        preflightWarnings = preflight.warnings;
+      } catch {
+        // Preflight errors must not block the diagnostic send itself.
+      }
+
+      const messageId = `<deliverability-${randomUUID()}@${domain}>`;
+      const subject = (input.subject?.trim() || `Open Workspace mail deliverability test (${domain})`).replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 200);
+      const text = [
+        `Open Workspace mail deliverability diagnostic test for ${domain}.`,
+        `From: ${from}`,
+        `To: ${to}`,
+        `Sent at: ${new Date(now()).toISOString()}`,
+        ...(preflightStatus ? [`DNS preflight: ${preflightStatus}`] : []),
+      ].join("\n");
+
+      const gw = await settings.gateway(context.workspace);
+      if (gw.enabled && gw.host) {
+        const allowLoopback = await settings.mode(context.workspace) === "test";
+        if (gw.security === "none" && (!allowLoopback || !isLoopback(gw.host))) {
+          throw new WorkspaceError("invalid_input", "Unencrypted SMTP gateway is permitted only on loopback hosts in test mode.");
+        }
+        const pinned = await resolveGatewayHost(gw.host, { allowLoopback });
+        const creds = gw.user && gw.secret ? { user: gw.user, secret: gw.secret } : undefined;
+        const mime = writeMessage({ messageId, from, to: [to], subject, text }, []);
+        try {
+          const outcomes = await smtpGatewaySend({ host: pinned.host, port: gw.port, security: gw.security, lookup: pinned.lookup }, creds, from, [to], mime);
+          const first = outcomes[0];
+          const ok = first?.state === "accepted";
+          const detail = ok
+            ? `Accepted by outgoing SMTP gateway ${gw.host}:${gw.port}${first?.reply ? ` (${first.reply})` : ""}.`
+            : `Refused by outgoing SMTP gateway ${gw.host}:${gw.port}: ${first?.reply ?? "recipient refused"}.`;
+          await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: "gateway", ok });
+          return { ok, from, to, domain, route: "gateway", messageId, detail, ...(preflightStatus ? { preflightStatus } : {}), preflightWarnings };
+        } catch (error) {
+          const detail = error instanceof SignInRefused
+            ? `Outgoing SMTP gateway ${gw.host}:${gw.port} refused the configured credentials.`
+            : `Outgoing SMTP gateway ${gw.host}:${gw.port} could not complete the diagnostic test send.`;
+          await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: "gateway", ok: false });
+          return { ok: false, from, to, domain, route: "gateway", messageId, detail, ...(preflightStatus ? { preflightStatus } : {}), preflightWarnings };
+        }
+      }
+
+      const mode = await settings.mode(context.workspace);
+      if (mode === "off") {
+        throw new WorkspaceError("not_configured", "Configure Stalwart or an outgoing SMTP gateway in Admin › Apps › Mail before sending a diagnostic test email.");
+      }
+      const client = await provider.client(context.workspace);
+      try {
+        const submitted = await client.submitOwn({
+          from: { address: from, name: "Open Workspace Deliverability Test" },
+          to,
+          subject,
+          text,
+        });
+        const detail = `Submitted to Stalwart for ${to} (submission ${submitted.submission}).`;
+        await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: "stalwart", ok: true });
+        return {
+          ok: true,
+          from,
+          to,
+          domain,
+          route: "stalwart",
+          messageId,
+          submission: submitted.submission,
+          envId: submitted.envId,
+          detail,
+          ...(preflightStatus ? { preflightStatus } : {}),
+          preflightWarnings,
+        };
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "not_configured") throw error;
+        const detail = error instanceof Error ? error.message : "The mail server refused the diagnostic test send.";
+        await deps.events?.publish(context, "mail.deliverability.tested", { domain, from, to, route: "stalwart", ok: false });
+        return {
+          ok: false,
+          from,
+          to,
+          domain,
+          route: "stalwart",
+          messageId,
+          detail,
+          ...(preflightStatus ? { preflightStatus } : {}),
+          preflightWarnings,
+        };
+      }
+    },
   };
+
+  /** Resolves domain ownership, Stalwart hostname, and active DKIM keys scoped strictly to the caller's organization. */
+  async function resolveDeliverabilityContext(
+    context: ExecutionContext,
+    input: { domain?: string; mailHost?: string; outboundIp?: string; dkimSelector?: string },
+  ): Promise<{
+    domain: string;
+    mailHost?: string;
+    outboundIp?: string;
+    dkimSelector?: string;
+    dkimKeys: ExpectedDkimKey[];
+    domainVerified: boolean;
+    onMailServer: boolean;
+    allowPrivateIps: boolean;
+  }> {
+    const mode = await settings.mode(context.workspace);
+    let stalwartDomains: string[] = [];
+    let client: StalwartClient | undefined;
+    if (mode !== "off") {
+      try {
+        client = await provider.client(context.workspace);
+        stalwartDomains = (await client.domains()).map((entry) => entry.name.toLowerCase());
+      } catch {
+        client = undefined;
+      }
+    }
+
+    const rawDomain = input.domain?.trim() || stalwartDomains[0];
+    if (!rawDomain) {
+      throw new WorkspaceError("invalid_input", "Specify a domain name to check mail deliverability.");
+    }
+    const domain = normalizeDomain(rawDomain);
+    const onMailServer = stalwartDomains.includes(domain);
+
+    // Fail closed on domain ownership lookups and require positive organization or mail-server ownership.
+    let domainVerified = false;
+    let ownedByOrg = false;
+    if (deps.memberships?.domainOwner) {
+      const owner = await deps.memberships.domainOwner(domain);
+      if (owner && owner.workspace !== context.workspace) {
+        throw new WorkspaceError("forbidden", "This domain belongs to another organization.");
+      }
+      ownedByOrg = owner?.workspace === context.workspace;
+      domainVerified = Boolean(ownedByOrg && owner?.verified);
+    }
+    if (!ownedByOrg && !onMailServer) {
+      throw new WorkspaceError("forbidden", "Add this domain to your organization or mail server before checking deliverability or sending diagnostic mail.");
+    }
+
+    const allowPrivateIps = mode === "test";
+    let configuredHost: string | undefined;
+    const rawUrl = mode !== "off" ? await settings.address(context.workspace) : undefined;
+    if (rawUrl) {
+      try {
+        const parsedHost = new URL(rawUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+        if (parsedHost && isIP(parsedHost) === 0 && !isLoopback(parsedHost) && parsedHost.includes(".")) {
+          configuredHost = normalizeHostname(parsedHost);
+        }
+      } catch {
+        // Ignore unparseable URL when deriving default hostname.
+      }
+    }
+    if (!configuredHost) {
+      const gw = await settings.gateway(context.workspace);
+      if (gw.enabled && gw.host && isIP(gw.host) === 0 && !isLoopback(gw.host) && gw.host.includes(".")) {
+        try { configuredHost = normalizeHostname(gw.host); } catch { /* ignore */ }
+      }
+    }
+
+    const mailHost = normalizeHostname(input.mailHost) ?? configuredHost;
+    if (!allowPrivateIps) {
+      if (isInternalHostname(domain)) {
+        throw new WorkspaceError("invalid_input", `Domain "${domain}" uses a reserved or internal suffix and cannot be checked.`);
+      }
+      if (mailHost && isInternalHostname(mailHost)) {
+        throw new WorkspaceError("invalid_input", `Mail host "${mailHost}" uses a reserved or internal suffix and cannot be checked.`);
+      }
+    }
+    const outboundIp = normalizeIp(input.outboundIp);
+    const dkimSelector = normalizeSelector(input.dkimSelector);
+
+    const dkimKeys: ExpectedDkimKey[] = [];
+    if (client && onMailServer) {
+      const rawRecords = await client.dkimRecords(domain).catch(() => []);
+      for (const entry of rawRecords) {
+        if (dkimSelector && entry.selector.toLowerCase() !== dkimSelector) continue;
+        const kMatch = /\bk=([a-z0-9]+)/i.exec(entry.value);
+        const pMatch = /\bp=([^;\s]+)/i.exec(entry.value);
+        const keyType = kMatch?.[1]?.toLowerCase() === "ed25519" ? "ed25519" : "rsa";
+        dkimKeys.push({
+          selector: entry.selector.toLowerCase(),
+          keyType,
+          ...(pMatch?.[1] ? { publicKey: pMatch[1] } : {}),
+          recordValue: entry.value,
+        });
+      }
+    }
+
+    return {
+      domain,
+      ...(mailHost ? { mailHost } : {}),
+      ...(outboundIp ? { outboundIp } : {}),
+      ...(dkimSelector ? { dkimSelector } : {}),
+      dkimKeys,
+      domainVerified,
+      onMailServer,
+      allowPrivateIps,
+    };
+  }
 }
 export type Mail = ReturnType<typeof createMail>;

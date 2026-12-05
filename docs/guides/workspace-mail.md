@@ -55,6 +55,20 @@ The page lists the records the sender's domain needs, with the values the chosen
 
 DNS changes can take up to 48 hours.
 
+### Gmail and Microsoft 365 inbox-placement checklist (BP42)
+
+Open **Admin › Apps › Mail › Deliverability & DNS** (or run `mail.deliverability.records` and `mail.deliverability.check` over HTTP, CLI, or MCP) to inspect copy-paste DNS records and run live verification before sending to external recipients:
+
+1. **Forward-confirmed reverse DNS (PTR / FCrDNS).** Request your hosting provider or ISP to set the PTR record of your outbound static public IP to your mail server's HELO hostname (e.g. `mail.example.com`), and confirm the hostname's `A` / `AAAA` record resolves back to that exact IP. Both Gmail and Microsoft 365 routinely reject or spam-folder mail from IPs without matching PTR.
+2. **Single SPF record within 10 DNS lookups (RFC 7208).** Publish **only one** `v=spf1` TXT record on the domain (multiple SPF records cause `PermError`). Authorize your mail server or outgoing SMTP relay (`mx`, `a:mail.example.com`, `ip4:...`, or `include:...`), keep total recursive DNS lookups at or below **10**, avoid the deprecated `ptr` mechanism, never use `+all`, and end with `~all` (or `-all` once all senders are confirmed).
+3. **Active DKIM key match (RFC 6376).** Publish `<selector>._domainkey.<domain>` with `v=DKIM1; k=rsa; p=<public-key>` (2048-bit RSA or Ed25519) matching the active signing key reported by Stalwart. Do not leave `p=` empty (which revokes the key).
+4. **DMARC with alignment and reporting (RFC 7489).** Publish a single `_dmarc.<domain>` TXT record starting with `v=DMARC1; p=none; rua=mailto:dmarc-reports@<domain>`, review aggregate reports for 1–2 weeks to verify aligned SPF/DKIM passes, then step up to `p=quarantine` and finally `p=reject` (`pct=100`).
+5. **MTA-STS and TLS-RPT (RFC 8461 / RFC 8460).** Publish `_mta-sts.<domain>` (`v=STSv1; id=...`), serve `https://mta-sts.<domain>/.well-known/mta-sts.txt` (`mode: testing` then `mode: enforce`), and publish `_smtp._tls.<domain>` (`v=TLSRPTv1; rua=mailto:tls-reports@<domain>`) to catch TLS negotiation failures early. Optional BIMI (`default._bimi.<domain>`) displays a verified SVG logo once DMARC is enforcing.
+6. **IP and domain warm-up.** On a new public IP or domain, ramp outbound volume gradually over 2–4 weeks (starting with engaged conversational mail), monitor Gmail Postmaster Tools and Microsoft SNDS, and keep spam complaint rates under 0.1%.
+7. **Outside diagnostic test send.** Use **Admin › Apps › Mail › Deliverability & DNS › Diagnostic test send** (or `mail.deliverability.test`) to deliver a test message to an external Gmail and Microsoft 365 mailbox and inspect `Authentication-Results` (`spf=pass`, `dkim=pass`, `dmarc=pass`).
+
+> **Owner public-domain acceptance (`#1155`, `#1156`):** Automated CI verifies live DNS checks, copy-paste records, and diagnostic sends deterministically against an injectable DNS resolver and local mail stand-ins. Live internet inbox-placement acceptance against real Gmail and Microsoft 365 mailboxes awaits the owner's public domain and server (`#1155`, `#1156`).
+
 ## 4. Send a test message
 
 On the same page, send a test message to an address. It is queued like any message and tried once. The page then shows when the last message was handed over, or the last failure with what the server said. `outbound.message.test` and `outbound.sender.get` do the same for a program, over HTTP, the command line, and MCP where the organization opened administration to apps.

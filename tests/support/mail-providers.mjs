@@ -46,6 +46,7 @@ const tokens = new Map(); // access token -> { provider, address }
 let importLifetime = 3600;
 const refreshes = new Map(); // refresh token -> { provider, address }
 const revoked = new Set(); // "provider address"
+const stats = { refreshCalls: 0, revokeCalls: 0, revokedTokens: [] };
 
 // --- Messages -----------------------------------------------------------------------------------------------------
 let counter = 1;
@@ -219,6 +220,7 @@ async function token(provider, request, response) {
   } else if (form.get("grant_type") === "refresh_token") {
     const found = refreshes.get(form.get("refresh_token"));
     if (!found || found.provider !== provider || revoked.has(`${provider} ${found.address}`)) return json(response, 400, { error: "invalid_grant", error_description: "Token has been expired or revoked." });
+    stats.refreshCalls += 1;
     address = found.address; importScope = found.importScope;
   } else return json(response, 400, { error: "unsupported_grant_type" });
   if (importScope && provider === "microsoft" && form.get("scope") !== importScope) return json(response, 400, { error: "invalid_scope" });
@@ -453,6 +455,19 @@ const http = createServer(async (request, response) => {
     const path = url.pathname;
     if (path === "/google/authorize") return authorize("gmail", url, response);
     if (path === "/google/token" && request.method === "POST") return await token("gmail", request, response);
+    if (path === "/google/revoke" && request.method === "POST") {
+      const form = new URLSearchParams(await readBody(request));
+      const given = form.get("token") ?? url.searchParams.get("token") ?? "";
+      stats.revokeCalls += 1;
+      if (given) {
+        stats.revokedTokens.push(given);
+        const entry = refreshes.get(given) ?? tokens.get(given);
+        if (entry) revoked.add(`${entry.provider} ${entry.address}`);
+        tokens.delete(given);
+        refreshes.delete(given);
+      }
+      return json(response, 200, { revoked: true });
+    }
     const micro = /^\/microsoft\/[^/]+\/oauth2\/v2\.0\/(authorize|token)$/.exec(path);
     if (micro?.[1] === "authorize") return authorize("microsoft", url, response);
     if (micro?.[1] === "token" && request.method === "POST") return await token("microsoft", request, response);
@@ -472,6 +487,18 @@ const http = createServer(async (request, response) => {
     if (path === "/control/next" && request.method === "POST") { const body = JSON.parse(await readBody(request)); next[body.provider] = body.address; return json(response, 200, next); }
     if (path === "/control/import-lifetime" && request.method === "POST") { importLifetime = Number(JSON.parse(await readBody(request)).seconds); return json(response, 200, { seconds: importLifetime }); }
     if (path === "/control/revoke" && request.method === "POST") { const body = JSON.parse(await readBody(request)); revoked.add(`${body.provider} ${body.address}`); return json(response, 200, { revoked: true }); }
+    if (path === "/control/expire" && request.method === "POST") {
+      const body = JSON.parse(await readBody(request));
+      let expired = 0;
+      for (const [key, entry] of tokens.entries()) {
+        if (entry.provider === body.provider && entry.address === String(body.address).toLowerCase()) {
+          tokens.delete(key);
+          expired += 1;
+        }
+      }
+      return json(response, 200, { expired });
+    }
+    if (path === "/control/stats" && request.method === "GET") return json(response, 200, { refreshCalls: stats.refreshCalls, revokeCalls: stats.revokeCalls, revokedCount: stats.revokedTokens.length });
     if (path === "/control/deliver" && request.method === "POST") {
       const body = JSON.parse(await readBody(request));
       const raw = rawMessage({ from: body.from, to: [body.to], subject: body.subject, text: body.text, file: body.file });

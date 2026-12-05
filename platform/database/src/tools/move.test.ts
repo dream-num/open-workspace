@@ -71,8 +71,12 @@ import { sqliteSecurityAlerts } from "../sqlite/security-alerts.ts";
 import { postgresSecurityAlerts } from "../postgres/security-alerts.ts";
 import { sqliteRetention } from "../sqlite/retention.ts";
 import { postgresRetention } from "../postgres/retention.ts";
+import { sqliteStorageQuota } from "../sqlite/storage-quota.ts";
+import { postgresStorageQuota } from "../postgres/storage-quota.ts";
 import { sqliteTodos } from "../sqlite/todos.ts";
 import { postgresTodos } from "../postgres/todos.ts";
+import { sqliteMail } from "../sqlite/mail.ts";
+import { postgresMail } from "../postgres/mail.ts";
 import { databaseHolds, moveToPostgres } from "./move.ts";
 
 /* Moving an installation from SQLite to PostgreSQL (move.ts): what was kept is there afterwards, read the same way. */
@@ -464,6 +468,21 @@ async function seeded() {
     targetUsers: ["u-ada"], targetResources: ["studio"], reason: "Litigation hold",
     state: "active", createdBy: "u-ada", createdAt: now + 50,
   });
+  const storageQuota = sqliteStorageQuota(database);
+  await storageQuota.saveConfig({
+    workspace: "default", perSeatBytes: 5 * 1024 ** 4, extraPoolBytes: 1024 ** 4,
+    defaultUserLimitBytes: 500 * 1024 ** 3, warningPercent: 80, criticalPercent: 95,
+    enforceHardLimit: true, updatedBy: "u-ada", updatedAt: now,
+  });
+  await storageQuota.putUserLimit({
+    workspace: "default", userId: "u-ada", limitBytes: 250 * 1024 ** 3, note: "Admin cap", updatedBy: "u-ada", updatedAt: now + 10,
+  });
+  await storageQuota.putDriveLimit({
+    workspace: "default", driveId: "project", limitBytes: 100 * 1024 ** 3, note: "Team cap", updatedBy: "u-ada", updatedAt: now + 20,
+  });
+  await storageQuota.putUsageSnapshot({
+    workspace: "default", app: "mail", subjectKind: "user", subjectId: "u-ada", bytes: 8192, itemCount: 4, updatedAt: now + 30,
+  });
   await files.createLabelDefinition("default", {
     id: "lbl-move-1", name: "Classification", description: "Sensitivity label", color: "blue",
     fields: [{ id: "tier", name: "Tier", type: "selection", required: true, options: [{ id: "internal", label: "Internal" }] }],
@@ -478,6 +497,10 @@ async function seeded() {
     preview: "Company Memo", status: "published", version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
   });
   const todos = sqliteTodos(database);
+  await sqliteMail(database).putExternalSync({
+    workspace: "default", user: "u-ada", address: "ada@gmail.test", provider: "gmail", status: "synced",
+    lastSyncedAt: now + 100, inboxTotal: 4, inboxUnread: 1, folderCount: 5, cursor: "g-4", updatedAt: now + 100,
+  });
   await todos.putList({ id: "primary:u-ada", workspace: "default", owner: "u-ada", title: "My tasks", primary: true, version: 1, createdAt: now, updatedAt: now });
   await todos.putTodo({
     id: "todo-starred", workspace: "default", list: "primary:u-ada", owner: "u-ada", title: "Prepare launch deck", state: "open",
@@ -488,6 +511,20 @@ async function seeded() {
     id: "todo-plain", workspace: "default", list: "primary:u-ada", owner: "u-ada", title: "Archive old notes", state: "open",
     busy: true, starred: false, position: 1, related: [], membersCanEdit: false, createdBy: { kind: "person", id: "u-ada", name: "Ada" },
     version: 1, createdAt: now + 1, updatedAt: now + 1,
+  });
+  const mail = sqliteMail(database);
+  await mail.putImportJob({
+    workspace: "default", id: "import-job-move", scope: "organization", sourceKind: "imap", provider: "imap",
+    name: "Legacy team move", ownerId: "u-ada", createdBy: "u-ada", sourceHost: "imap.legacy.example", sourcePort: 993,
+    sourceSecurity: "tls", folderMap: { OldInbox: "INBOX" }, state: "completed", totalItems: 1, completedItems: 1,
+    failedItems: 0, messagesCopied: 4, messagesSkipped: 1, messagesFailed: 0, createdAt: now, updatedAt: now + 5, completedAt: now + 5,
+  });
+  await mail.putImportItem({
+    workspace: "default", jobId: "import-job-move", id: "import-item-move", sourceAddress: "ada@legacy.example",
+    sourceUser: "ada@legacy.example", targetAddress: "ada@openworkspace.test", targetUser: "u-ada",
+    state: "completed", folders: [{ sourceFolder: "INBOX", targetFolder: "INBOX", total: 5, copied: 4, skipped: 1, failed: 0 }],
+    importedKeys: ["k-1", "k-2"], messagesCopied: 4, messagesSkipped: 1, messagesFailed: 0, errors: [], attempts: 1,
+    createdAt: now, updatedAt: now + 5,
   });
   database.close();
   return { directory, now };
@@ -556,13 +593,15 @@ function expectedTables() {
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
     { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },
+    { table: "calendar_buildings", rows: 0 }, { table: "calendar_resources", rows: 0 }, { table: "calendar_event_resources", rows: 0 },
+    { table: "calendar_work_locations", rows: 0 }, { table: "calendar_subscriptions", rows: 0 }, { table: "calendar_mail_imports", rows: 0 },
     { table: "region_regions", rows: 0 }, { table: "region_assignments", rows: 0 }, { table: "region_migrations", rows: 0 },
     { table: "office_document_locales", rows: 0 }, { table: "office_exports", rows: 0 },
     { table: "office_document_reviews", rows: 0 }, { table: "office_worktrees", rows: 0 }, { table: "office_spoken_documents", rows: 0 }, { table: "office_ai_provenance", rows: 0 },
     { table: "todo_lists", rows: 1 }, { table: "todos", rows: 2 }, { table: "todo_people", rows: 0 },
     { table: "personal_contacts", rows: 0 }, { table: "translation_messages", rows: 0 }, { table: "operations_restores", rows: 0 },
     { table: "language_packs", rows: 1 },
-    { table: "mail_star_operations", rows: 0 }, { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 }, { table: "mail_aliases", rows: 0 }, { table: "mail_org_rules", rows: 0 }, { table: "mail_blocked_senders", rows: 0 },
+    { table: "mail_star_operations", rows: 0 }, { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 }, { table: "mail_aliases", rows: 0 }, { table: "mail_org_rules", rows: 0 }, { table: "mail_blocked_senders", rows: 0 }, { table: "mail_import_jobs", rows: 1 }, { table: "mail_import_items", rows: 1 }, { table: "mail_external_sync", rows: 1 },
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
     { table: "recording_recordings", rows: 1 }, { table: "transcription_transcripts", rows: 1 }, { table: "transcription_corrections", rows: 1 }, { table: "minutes_summaries", rows: 1 },
     { table: "chat_platform_installations", rows: 3 }, { table: "chat_platform_message_pairs", rows: 1 }, { table: "chat_platform_deliveries", rows: 2 },
@@ -574,6 +613,10 @@ function expectedTables() {
     { table: "admin_security_alerts", rows: 1 },
     { table: "workspace_retention_rules", rows: 1 },
     { table: "workspace_legal_holds", rows: 1 },
+    { table: "workspace_storage_quotas", rows: 1 },
+    { table: "workspace_storage_user_limits", rows: 1 },
+    { table: "workspace_storage_drive_limits", rows: 1 },
+    { table: "workspace_storage_usage_snapshots", rows: 1 },
     { table: "drive_label_definitions", rows: 1 },
     { table: "drive_file_labels", rows: 1 },
     { table: "office_org_templates", rows: 1 },
@@ -665,6 +708,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresSecurityAlerts(target).get("default", "alert-move-1"), await sqliteSecurityAlerts(source).get("default", "alert-move-1"));
   assert.deepEqual(await postgresRetention(target).getRule("default", "rule-move-1"), await sqliteRetention(source).getRule("default", "rule-move-1"));
   assert.deepEqual(await postgresRetention(target).getHold("default", "hold-move-1"), await sqliteRetention(source).getHold("default", "hold-move-1"));
+  assert.deepEqual(await postgresMail(target).externalSync("default", "u-ada", "ada@gmail.test"), await sqliteMail(source).externalSync("default", "u-ada", "ada@gmail.test"));
   const [todosBefore, todosMoved] = [sqliteTodos(source), postgresTodos(target)];
   assert.deepEqual(await todosMoved.todo("default", "todo-starred"), await todosBefore.todo("default", "todo-starred"));
   assert.equal((await todosMoved.todo("default", "todo-starred"))?.starred, true);
@@ -812,6 +856,15 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await toldMoved.preferences("default", "u-ada"), await toldBefore.preferences("default", "u-ada"));
   assert.deepEqual(await toldMoved.devices("default", "u-ada"), await toldBefore.devices("default", "u-ada"));
   assert.deepEqual(await toldMoved.deliveries("n1"), await toldBefore.deliveries("n1"));
+  const [quotaBefore, quotaMoved] = [sqliteStorageQuota(source), postgresStorageQuota(target)];
+  assert.deepEqual(await quotaMoved.getConfig("default"), await quotaBefore.getConfig("default"));
+  assert.deepEqual(await quotaMoved.listUserLimits("default"), await quotaBefore.listUserLimits("default"));
+  assert.deepEqual(await quotaMoved.listDriveLimits("default"), await quotaBefore.listDriveLimits("default"));
+  assert.deepEqual(await quotaMoved.listUsageSnapshots("default"), await quotaBefore.listUsageSnapshots("default"));
+
+  const [mailBefore, mailMoved] = [sqliteMail(source), postgresMail(target)];
+  assert.deepEqual(await mailMoved.importJob("default", "import-job-move"), await mailBefore.importJob("default", "import-job-move"));
+  assert.deepEqual(await mailMoved.importItems("default", "import-job-move"), await mailBefore.importItems("default", "import-job-move"));
 });
 
 test("a move goes only into an empty database, and leaves it as it was when it is refused", async () => {

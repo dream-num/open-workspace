@@ -1,7 +1,10 @@
 import type { CalendarRepository, EventReminder } from "@open-workspace/calendar-server/repository";
 import {
-  bookingValues, scheduleValues, businessCalendarRow, businessCalendarValues, businessCalendarVersionRow, businessCalendarVersionValues, calendarRow, calendarValues, eventRow, eventValues,
-  type BusinessCalendarRow, type BusinessCalendarVersionRow, type CalendarRow, type EventRow,
+  bookingValues, buildingRow, buildingValues, businessCalendarRow, businessCalendarValues, businessCalendarVersionRow, businessCalendarVersionValues,
+  calendarRow, calendarValues, eventRow, eventValues, mailImportRow, mailImportValues, resourceRow, resourceValues, scheduleValues,
+  subscriptionRow, subscriptionValues, workLocationRow, workLocationValues,
+  type BuildingRow, type BusinessCalendarRow, type BusinessCalendarVersionRow, type CalendarRow, type EventRow, type MailImportRow,
+  type ResourceRow, type SubscriptionRow, type WorkLocationRow,
 } from "../schema/calendar.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
@@ -60,6 +63,8 @@ function calendar(database: PostgresDatabase, reads: string[]) {
     },
     calendars: async (on, workspace, owner) =>
       (await on.query<CalendarRow>("SELECT * FROM calendar_calendars WHERE workspace_id = $1 AND owner_id = $2 ORDER BY is_primary DESC, created_at, id", [workspace, owner])).rows.map(calendarRow),
+    workspaceCalendars: async (on, workspace) =>
+      (await on.query<CalendarRow>("SELECT * FROM calendar_calendars WHERE workspace_id = $1 ORDER BY is_primary DESC, created_at, id", [workspace])).rows.map(calendarRow),
     async calendar(on, workspace, id) {
       const row = (await on.query<CalendarRow>("SELECT * FROM calendar_calendars WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
       return row && calendarRow(row);
@@ -69,6 +74,7 @@ function calendar(database: PostgresDatabase, reads: string[]) {
         ON CONFLICT (workspace_id, id) DO UPDATE SET owner_id = excluded.owner_id, is_primary = excluded.is_primary, data = excluded.data, version = excluded.version, updated_at = excluded.updated_at`, calendarValues(entry));
     },
     async removeCalendar(on, workspace, id) {
+      await on.query("DELETE FROM calendar_event_resources WHERE workspace_id = $1 AND event_id IN (SELECT id FROM calendar_events WHERE workspace_id = $1 AND calendar_id = $2)", [workspace, id]);
       await on.query("DELETE FROM calendar_event_attendees WHERE workspace_id = $1 AND event_id IN (SELECT id FROM calendar_events WHERE workspace_id = $1 AND calendar_id = $2)", [workspace, id]);
       await on.query("DELETE FROM calendar_events WHERE workspace_id = $1 AND calendar_id = $2", [workspace, id]);
       await on.query("DELETE FROM calendar_calendars WHERE workspace_id = $1 AND id = $2", [workspace, id]);
@@ -94,8 +100,14 @@ function calendar(database: PostgresDatabase, reads: string[]) {
       for (const person of [...new Set([...entry.attendees, ...(entry.occurrences ?? []).flatMap((one) => one.attendees)])]) {
         await on.query("INSERT INTO calendar_event_attendees (workspace_id, event_id, person_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [entry.workspace, entry.id, person]);
       }
+      await on.query("DELETE FROM calendar_event_resources WHERE workspace_id = $1 AND event_id = $2", [entry.workspace, entry.id]);
+      for (const booking of entry.resources ?? []) {
+        await on.query("INSERT INTO calendar_event_resources (workspace_id, event_id, resource_id, status) VALUES ($1, $2, $3, $4) ON CONFLICT (workspace_id, event_id, resource_id) DO UPDATE SET status = excluded.status",
+          [entry.workspace, entry.id, booking.resourceId, booking.status]);
+      }
     },
     async removeEvent(on, workspace, id) {
+      await on.query("DELETE FROM calendar_event_resources WHERE workspace_id = $1 AND event_id = $2", [workspace, id]);
       await on.query("DELETE FROM calendar_event_attendees WHERE workspace_id = $1 AND event_id = $2", [workspace, id]);
       await on.query("DELETE FROM calendar_events WHERE workspace_id = $1 AND id = $2", [workspace, id]);
     },
@@ -120,5 +132,86 @@ function calendar(database: PostgresDatabase, reads: string[]) {
     },
     businessCalendarVersions: async (on, workspace, id) =>
       (await on.query<BusinessCalendarVersionRow>("SELECT * FROM calendar_business_calendar_versions WHERE workspace_id = $1 AND calendar_id = $2 ORDER BY version DESC", [workspace, id])).rows.map(businessCalendarVersionRow),
-  }, { lock: "calendar", reads, readJoins: ["calendar", "event", "events", "invitations", "businessCalendar", "businessCalendarVersion"] });
+    buildings: async (on, workspace) =>
+      (await on.query<BuildingRow>("SELECT * FROM calendar_buildings WHERE workspace_id = $1 ORDER BY name, id", [workspace])).rows.map(buildingRow),
+    async building(on, workspace, id) {
+      const row = (await on.query<BuildingRow>("SELECT * FROM calendar_buildings WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && buildingRow(row);
+    },
+    async putBuilding(on, entry) {
+      await on.query(`INSERT INTO calendar_buildings (workspace_id, id, name, description, floors, address, version, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        ON CONFLICT (workspace_id, id) DO UPDATE SET name = excluded.name, description = excluded.description, floors = excluded.floors, address = excluded.address, version = excluded.version, updated_at = excluded.updated_at`,
+        buildingValues(entry));
+    },
+    async removeBuilding(on, workspace, id) {
+      await on.query("UPDATE calendar_work_locations SET kind = 'office', building_id = NULL WHERE workspace_id = $1 AND building_id = $2", [workspace, id]);
+      await on.query("UPDATE calendar_resources SET building_id = NULL WHERE workspace_id = $1 AND building_id = $2", [workspace, id]);
+      await on.query("DELETE FROM calendar_buildings WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+    },
+    resources: async (on, workspace) =>
+      (await on.query<ResourceRow>("SELECT * FROM calendar_resources WHERE workspace_id = $1 ORDER BY kind, name, id", [workspace])).rows.map(resourceRow),
+    async resource(on, workspace, id) {
+      const row = (await on.query<ResourceRow>("SELECT * FROM calendar_resources WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && resourceRow(row);
+    },
+    async putResource(on, entry) {
+      await on.query(`INSERT INTO calendar_resources (workspace_id, id, kind, name, building_id, floor, capacity, features, description, active, version, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, name = excluded.name, building_id = excluded.building_id, floor = excluded.floor, capacity = excluded.capacity, features = excluded.features, description = excluded.description, active = excluded.active, version = excluded.version, updated_at = excluded.updated_at`,
+        resourceValues(entry));
+    },
+    async removeResource(on, workspace, id) {
+      const booked = await on.query<EventRow>(
+        `SELECT DISTINCT e.* FROM calendar_events e
+         JOIN calendar_event_resources r ON r.workspace_id = e.workspace_id AND r.event_id = e.id
+         WHERE e.workspace_id = $1 AND r.resource_id = $2`, [workspace, id]);
+      for (const row of booked.rows) {
+        const record = eventRow(row);
+        const remaining = (record.resources ?? []).filter((r) => r.resourceId !== id);
+        const { resources: _removed, ...rest } = record;
+        const cleaned = remaining.length > 0 ? { ...rest, resources: remaining } : rest;
+        await on.query("UPDATE calendar_events SET data = $1 WHERE workspace_id = $2 AND id = $3", [eventValues(cleaned)[4], workspace, record.id]);
+      }
+      await on.query("DELETE FROM calendar_event_resources WHERE workspace_id = $1 AND resource_id = $2", [workspace, id]);
+      await on.query("DELETE FROM calendar_resources WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+    },
+    resourceEvents: async (on, workspace, resourceIds, from, to) => resourceIds.length === 0 ? [] : (await on.query<EventRow>(
+      `SELECT DISTINCT e.* FROM calendar_events e
+       JOIN calendar_event_resources r ON r.workspace_id = e.workspace_id AND r.event_id = e.id
+       WHERE e.workspace_id = $1 AND r.status = 'accepted' AND r.resource_id = ANY($2::text[])
+       AND e.first_at < $3 AND (e.last_at IS NULL OR e.last_at > $4)`, [workspace, resourceIds, to, from])).rows.map(eventRow),
+    async workLocations(on, workspace, people, dates) {
+      if (people.length === 0) return [];
+      if (!dates || dates.length === 0) {
+        return (await on.query<WorkLocationRow>("SELECT * FROM calendar_work_locations WHERE workspace_id = $1 AND person_id = ANY($2::text[]) ORDER BY person_id, date", [workspace, people])).rows.map(workLocationRow);
+      }
+      return (await on.query<WorkLocationRow>("SELECT * FROM calendar_work_locations WHERE workspace_id = $1 AND person_id = ANY($2::text[]) AND (date LIKE 'weekly:%' OR date = ANY($3::text[])) ORDER BY person_id, date", [workspace, people, dates])).rows.map(workLocationRow);
+    },
+    async putWorkLocation(on, entry) {
+      await on.query(`INSERT INTO calendar_work_locations (workspace_id, person_id, date, kind, building_id, label, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+        ON CONFLICT (workspace_id, person_id, date) DO UPDATE SET kind = excluded.kind, building_id = excluded.building_id, label = excluded.label, updated_at = excluded.updated_at`,
+        workLocationValues(entry));
+    },
+    async removeWorkLocation(on, workspace, person, date) {
+      await on.query("DELETE FROM calendar_work_locations WHERE workspace_id = $1 AND person_id = $2 AND date = $3", [workspace, person, date]);
+    },
+    subscriptions: async (on, workspace, person) =>
+      (await on.query<SubscriptionRow>("SELECT * FROM calendar_subscriptions WHERE workspace_id = $1 AND person_id = $2 ORDER BY subscribed_at, calendar_id", [workspace, person])).rows.map(subscriptionRow),
+    async putSubscription(on, entry) {
+      await on.query(`INSERT INTO calendar_subscriptions (workspace_id, person_id, calendar_id, subscribed_at) VALUES ($1, $2, $3, $4)
+        ON CONFLICT (workspace_id, person_id, calendar_id) DO UPDATE SET subscribed_at = excluded.subscribed_at`, subscriptionValues(entry));
+    },
+    async removeSubscription(on, workspace, person, cal) {
+      await on.query("DELETE FROM calendar_subscriptions WHERE workspace_id = $1 AND person_id = $2 AND calendar_id = $3", [workspace, person, cal]);
+    },
+    async mailImport(on, workspace, person, sourceKey) {
+      const row = (await on.query<MailImportRow>("SELECT * FROM calendar_mail_imports WHERE workspace_id = $1 AND person_id = $2 AND source_key = $3", [workspace, person, sourceKey])).rows[0];
+      return row && mailImportRow(row);
+    },
+    mailImports: async (on, workspace, person) =>
+      (await on.query<MailImportRow>("SELECT * FROM calendar_mail_imports WHERE workspace_id = $1 AND person_id = $2 ORDER BY imported_at DESC", [workspace, person])).rows.map(mailImportRow),
+    async putMailImport(on, entry) {
+      await on.query(`INSERT INTO calendar_mail_imports (workspace_id, person_id, source_key, mailbox, message_id, event_id, category, imported_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        ON CONFLICT (workspace_id, person_id, source_key) DO UPDATE SET event_id = excluded.event_id, imported_at = excluded.imported_at`, mailImportValues(entry));
+    },
+  }, { lock: "calendar", reads, readJoins: ["calendar", "event", "events", "invitations", "businessCalendar", "businessCalendarVersion", "buildings", "building", "resources", "resource", "resourceEvents", "workLocations", "workspaceCalendars", "subscriptions", "mailImport", "mailImports"] });
 }

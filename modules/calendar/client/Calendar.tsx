@@ -9,20 +9,24 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
-import { CalendarDays, ChevronLeft, ChevronRight, EllipsisVertical, ListChecks, Menu, Plus, X } from "@open-workspace/client-core/ui/icons";
+import { Building, CalendarDays, ChartColumn, ChevronLeft, ChevronRight, Compass, EllipsisVertical, House, ListChecks, Mail, Menu, Plus, X } from "@open-workspace/client-core/ui/icons";
 import type { Instant, PlainDate, WeekDay } from "@open-workspace/core/localization";
 import { createTimeService, dateOf, localMilliseconds, parsePlainDate } from "@open-workspace/intl/time";
-import { calendarApi, members, type BusyAnswer, type CalendarView, type EventView, type Member, type Occurrence } from "./api";
+import { calendarApi, members, type BusyAnswer, type CalendarView, type EventView, type Member, type Occurrence, type ResolvedWorkLocation } from "./api";
 import { AppointmentSchedules } from "./AppointmentSchedules";
 import { EventDetails, NewCalendarDialog, SharingDialog } from "./Dialogs";
+import { DiscoverCalendarsDialog } from "./DiscoverCalendarsDialog";
 import { EventDialog, type Draft } from "./EventDialog";
+import { EventsFromMailDialog } from "./EventsFromMailDialog";
 import { dateText, datesText, hourText, offsetLabel, timeText } from "./format";
 import { daysOf, inAllDayRow, layOut, monthDays, onDate, placeOf, routeOf, step, type Place, type View } from "./layout";
 import { Tasks } from "./Tasks";
 import { dueMarks, movedBlock, movedDue, placedBlock, tasksPlace } from "./tasks-layout";
+import { TimeInsightsDialog } from "./TimeInsightsDialog";
 import { DueMark, TodoBlock, type GridMove } from "./TodoMarks";
 import { TodoPanel, type TodoDraft } from "./TodoPanel";
 import { todosApi, type Todo, type TodoList } from "./todos";
+import { WorkLocationDialog } from "./WorkLocationDialog";
 import "./calendar.css";
 import "./booking.css";
 
@@ -46,6 +50,10 @@ type Dialog =
   | { kind: "edit"; event: EventView; occurrence: Occurrence }
   | { kind: "sharing"; calendar: CalendarView }
   | { kind: "newCalendar" }
+  | { kind: "discover" }
+  | { kind: "workLocation"; date: PlainDate }
+  | { kind: "insights" }
+  | { kind: "mailEvents" }
   | { kind: "appointments"; create?: true }
   | { kind: "todo"; todo?: Todo; draft?: TodoDraft };
 
@@ -116,10 +124,18 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const [todosOff, setTodosOff] = useState<string>();
   const [showDone, setShowDone] = useState(() => localStorage.getItem(doneKey(me)) !== "hidden");
   const [creating, setCreating] = useState(false);
+  const [myLocations, setMyLocations] = useState<Map<string, ResolvedWorkLocation>>(() => new Map());
   useEffect(() => setMini(place.date), [place.date]);
 
   const go = (next: Partial<Place>) => { location.hash = routeOf({ ...place, ...next }); };
   const loadCalendars = useCallback(() => void calendarApi.calendars().then(setCalendars, (failure: Error) => setProblem(failure.message)), []);
+  const firstVisibleDay = days[0], lastVisibleDay = days[days.length - 1];
+  const loadLocations = useCallback(() => {
+    void calendarApi.workLocations({ from: firstVisibleDay, to: lastVisibleDay }).then((res) => {
+      const mine = res.people.find((p) => p.person === me)?.locations ?? res.people[0]?.locations ?? [];
+      setMyLocations(new Map(mine.map((loc) => [loc.date, loc])));
+    }, () => setMyLocations(new Map()));
+  }, [firstVisibleDay, lastVisibleDay, me]);
   // Only the latest answer is shown: one for days no longer shown, or overtaken by a newer read, is dropped.
   const eventsAsked = useRef(0);
   const todosAsked = useRef(0);
@@ -137,6 +153,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
   }, [from, to, zone, tasks !== undefined]);
   useEffect(loadCalendars, [loadCalendars]);
   useEffect(load, [load]);
+  useEffect(loadLocations, [loadLocations]);
   useEffect(loadTodos, [loadTodos]);
   useEffect(() => { void todosApi.lists().then(setTodoLists, () => setTodoLists([])); }, [dialog?.kind]);
   useEffect(() => { void members().then((found) => setDirectory(found.filter((member) => member.userId !== me))); }, [me]);
@@ -160,10 +177,12 @@ function CalendarGrid({ app, route }: AppPageProps) {
   loadNow.current = load;
   const loadTodosNow = useRef(loadTodos);
   loadTodosNow.current = loadTodos;
+  const loadLocationsNow = useRef(loadLocations);
+  loadLocationsNow.current = loadLocations;
   const soon = useRef<number>(undefined);
   useLiveEvents(["calendar.*"], () => {
     if (soon.current !== undefined) return;
-    soon.current = window.setTimeout(() => { soon.current = undefined; loadNow.current(); loadCalendars(); }, 150);
+    soon.current = window.setTimeout(() => { soon.current = undefined; loadNow.current(); loadCalendars(); loadLocationsNow.current(); }, 150);
   });
   // A to-do finished, moved or planned anywhere, on any device, shows here within the live channel's delay (CAL-030).
   const todosSoon = useRef<number>(undefined);
@@ -185,7 +204,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const busyBlocks = [...others.flatMap((other) => (other.answer?.busy ?? []).map((span, index) => ({ id: `${other.id}/${index}`, who: other.name, ...span }))),
     ...shared.flatMap((answer) => (answer.busy ?? []).map((span, index) => ({ id: `${answer.calendar}/${index}`, who: calendars.find((calendar) => calendar.id === answer.calendar)?.name ?? answer.calendar, ...span })))];
   const toLocal = (at: Instant) => time.toLocal(at, zone);
-  const saved = (message: string) => { setDialog(undefined); setSnack(message); load(); loadTodos(); };
+  const saved = (message: string) => { setDialog(undefined); setSnack(message); load(); loadLocations(); loadTodos(); };
   const shownTodos = todos.filter((todo) => showDone || todo.state !== "done");
   const failed = (failure: unknown) => setProblem(failure instanceof Error ? failure.message : String(failure));
   const todoActions = {
@@ -265,6 +284,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
           {creating && <div className="cal-create-menu" role="menu" aria-label={t("calendar.create")}>
             <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "new", draft: { date: place.date } }); }}>{t("calendar.createEvent")}</button>
             <button type="button" role="menuitem" disabled={Boolean(todosOff)} title={todosOff} onClick={() => { setCreating(false); setDialog({ kind: "todo", draft: { date: place.date } }); }}>{t("calendar.createTask")}</button>
+            <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "workLocation", date: place.date }); }}>{t("calendar.workloc.title")}</button>
             {canSchedule && <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "appointments", create: true }); }}>{t("calendar.schedule.new")}</button>}
           </div>}
         </div>
@@ -288,11 +308,20 @@ function CalendarGrid({ app, route }: AppPageProps) {
           <input list="cal-people" type="search" aria-label={t("calendar.searchPeople")} placeholder={t("calendar.searchPeople")} value={search}
             onChange={(change) => setSearch(change.target.value)} onKeyDown={(key) => { if (key.key === "Enter" && !composing(key)) { key.preventDefault(); addOther(); } }}/>
           <datalist id="cal-people">{directory.map((member) => <option key={member.userId} value={member.name}>{member.email}</option>)}</datalist>
-          {others.length > 0 && <ul aria-label={t("calendar.peopleShown")}>{others.map((other) => <li key={other.id}>
-            <span>{other.name}</span>{other.answer?.error && <span className="cal-muted"> · {t("calendar.notShared")}</span>}
-            <button type="button" className="cal-round tiny" aria-label={t("calendar.hidePerson", { name: other.name })} onClick={() => setOthers(others.filter((entry) => entry.id !== other.id))}><X size={14}/></button>
-          </li>)}</ul>}
+          {others.length > 0 && <ul aria-label={t("calendar.peopleShown")}>{others.map((other) => {
+            const loc = other.answer?.workingLocations?.find((entry) => entry.date === place.date) ?? other.answer?.workingLocations?.[0];
+            const locLabel = loc ? (loc.buildingName ?? loc.label ?? t(`calendar.workloc.kind.${loc.kind}`)) : undefined;
+            return <li key={other.id}>
+              <span>{other.name}{locLabel ? ` · ${locLabel}` : ""}</span>{other.answer?.error && <span className="cal-muted"> · {t("calendar.notShared")}</span>}
+              <button type="button" className="cal-round tiny" aria-label={t("calendar.hidePerson", { name: other.name })} onClick={() => setOthers(others.filter((entry) => entry.id !== other.id))}><X size={14}/></button>
+            </li>;
+          })}</ul>}
         </div>
+        <section className="cal-tools-list" aria-label={t("calendar.toolsHeading")}>
+          <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "insights" })}><ChartColumn size={16} aria-hidden/> {t("calendar.insights.title")}</button>
+          <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "workLocation", date: place.date })}><House size={16} aria-hidden/> {t("calendar.workloc.title")}</button>
+          <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "mailEvents" })}><Mail size={16} aria-hidden/> {t("calendar.mail.title")}</button>
+        </section>
         {canSchedule && <section className="cal-list" aria-label={t("calendar.schedule.pages")}>
           <h2><button type="button" className="cal-pages-button" onClick={() => setDialog({ kind: "appointments" })}>{t("calendar.schedule.pages")}</button>
             <button type="button" className="cal-round tiny" aria-label={t("calendar.schedule.create")} onClick={() => setDialog({ kind: "appointments", create: true })}><Plus size={18}/></button></h2>
@@ -300,15 +329,18 @@ function CalendarGrid({ app, route }: AppPageProps) {
         <CalendarList heading={t("calendar.myCalendars")} calendars={mine} unchecked={unchecked} onToggle={toggle} onSettings={(calendar) => setDialog({ kind: "sharing", calendar })}/>
         {!todosOff && <label className="cal-show-done"><input type="checkbox" checked={showDone} onChange={toggleDone}/>{t("calendar.tasks.showCompleted")}</label>}
         <CalendarList heading={t("calendar.otherCalendars")} calendars={theirs} unchecked={unchecked} onToggle={toggle}
-          action={<button type="button" className="cal-round tiny" aria-label={t("calendar.createCalendar")} title={t("calendar.createCalendar")} onClick={() => setDialog({ kind: "newCalendar" })}><Plus size={18}/></button>}/>
+          action={<span className="cal-list-actions">
+            <button type="button" className="cal-round tiny" aria-label={t("calendar.team.browseTitle")} title={t("calendar.team.browseTitle")} onClick={() => setDialog({ kind: "discover" })}><Compass size={18}/></button>
+            <button type="button" className="cal-round tiny" aria-label={t("calendar.createCalendar")} title={t("calendar.createCalendar")} onClick={() => setDialog({ kind: "newCalendar" })}><Plus size={18}/></button>
+          </span>}/>
       </aside>}
       <main className="cal-panel" aria-label={title}>
         {problem && <p className="cal-problem" role="alert">{problem}</p>}
         {place.view === "month"
-          ? <MonthGrid days={days} month={parsePlainDate(place.date).month} today={today} occurrences={shown} todos={shownTodos} onTodo={todoActions.open} toLocal={toLocal} zone={zone} locale={locale}
+          ? <MonthGrid days={days} month={parsePlainDate(place.date).month} today={today} occurrences={shown} todos={shownTodos} locations={myLocations} onWorkLocation={(day) => setDialog({ kind: "workLocation", date: day })} onTodo={todoActions.open} toLocal={toLocal} zone={zone} locale={locale}
             onDay={(day) => go({ view: "day", date: day })} onOpen={(occurrence) => setDialog({ kind: "details", occurrence })}
             onNew={(day) => setDialog({ kind: "new", draft: { date: day, allDay: true } })}/>
-          : <TimeGrid days={days} today={today} occurrences={shown} todos={shownTodos} todoActions={todoActions} busy={busyBlocks} toLocal={toLocal} zone={zone} locale={locale}
+          : <TimeGrid days={days} today={today} occurrences={shown} todos={shownTodos} locations={myLocations} onWorkLocation={(day) => setDialog({ kind: "workLocation", date: day })} todoActions={todoActions} busy={busyBlocks} toLocal={toLocal} zone={zone} locale={locale}
             onDay={(day) => go({ view: "day", date: day })} onOpen={(occurrence) => setDialog({ kind: "details", occurrence })}
             onNew={(draft) => setDialog({ kind: "new", draft })}/>}
       </main>
@@ -321,6 +353,10 @@ function CalendarGrid({ app, route }: AppPageProps) {
     {dialog?.kind === "sharing" && <SharingDialog calendar={dialog.calendar} onClose={() => setDialog(undefined)} onChanged={loadCalendars}/>}
     {dialog?.kind === "appointments" && canSchedule && <AppointmentSchedules calendars={mine} zone={zone} create={dialog.create} onClose={() => setDialog(undefined)}/>}
     {dialog?.kind === "newCalendar" && <NewCalendarDialog onClose={() => setDialog(undefined)} onMade={() => { setDialog(undefined); loadCalendars(); }}/>}
+    {dialog?.kind === "discover" && <DiscoverCalendarsDialog onClose={() => setDialog(undefined)} onChanged={() => { loadCalendars(); load(); }}/>}
+    {dialog?.kind === "workLocation" && <WorkLocationDialog date={dialog.date} onClose={() => setDialog(undefined)} onSaved={saved}/>}
+    {dialog?.kind === "insights" && <TimeInsightsDialog from={from} to={to} zone={zone} onClose={() => setDialog(undefined)}/>}
+    {dialog?.kind === "mailEvents" && <EventsFromMailDialog zone={zone} onClose={() => setDialog(undefined)} onSynced={(msg) => { setSnack(msg); load(); }}/>}
     {dialog?.kind === "todo" && <TodoPanel key={dialog.todo?.id ?? "new"} todo={dialog.todo} draft={dialog.draft} lists={todoLists} zone={zone} me={me}
       onClose={() => setDialog(undefined)} onChanged={(message, keepOpen) => { if (keepOpen) { setSnack(message); loadTodos(); } else saved(message); }}/>}
   </div>;
@@ -349,12 +385,15 @@ function useLabel() {
 
 interface TodoActions { open: (todo: Todo) => void; complete: (todo: Todo) => void; schedule: (todo: Todo, move: GridMove) => void; moveDue: (todo: Todo, move: GridMove) => void }
 
-function TimeGrid({ days, today, occurrences, todos, todoActions, busy, toLocal, zone, locale, onDay, onOpen, onNew }: {
-  days: PlainDate[]; today: PlainDate; occurrences: Occurrence[]; todos: Todo[]; todoActions: TodoActions; busy: { id: string; who: string; start: Instant; end: Instant }[];
+function TimeGrid({ days, today, occurrences, todos, locations, onWorkLocation, todoActions, busy, toLocal, zone, locale, onDay, onOpen, onNew }: {
+  days: PlainDate[]; today: PlainDate; occurrences: Occurrence[]; todos: Todo[]; locations: Map<string, ResolvedWorkLocation>; onWorkLocation: (day: PlainDate) => void;
+  todoActions: TodoActions; busy: { id: string; who: string; start: Instant; end: Instant }[];
   toLocal: (at: Instant) => string; zone: string; locale: string; onDay: (day: PlainDate) => void; onOpen: (occurrence: Occurrence) => void; onNew: (draft: Draft) => void;
 }) {
   const t = useT();
   const label = useLabel();
+  const hasLocation = days.some((d) => locations.has(d));
+  const locText = (loc: ResolvedWorkLocation) => loc.buildingName ?? loc.label ?? t(`calendar.workloc.kind.${loc.kind}`);
   // Planned blocks share the day's width with events, side by side as Google Calendar draws a task beside an event.
   const { bars, blocks } = layOut<Occurrence | ReturnType<typeof placedBlock>>([...occurrences, ...todos.filter((todo) => todo.planned).map(placedBlock)], days, toLocal);
   const marks = dueMarks(todos.filter((todo) => todo.state !== "pending"), days, toLocal);
@@ -388,6 +427,20 @@ function TimeGrid({ days, today, occurrences, todos, todoActions, busy, toLocal,
           onClick={() => onDay(day)}>{parsePlainDate(day).day}</button>
       </div>)}
     </div>
+    {hasLocation && <div className="cal-workloc-row" role="row" aria-label={t("calendar.workloc.title")}>
+      <span className="cal-gutter" aria-hidden/>
+      <div className="cal-workloc-days" role="gridcell">
+        {days.map((day) => {
+          const loc = locations.get(day);
+          return <div key={day} className="cal-workloc-cell">
+            {loc && <button type="button" className="cal-workloc-badge" data-testid={`workloc-${day}`} onClick={() => onWorkLocation(day)}>
+              {loc.kind === "home" ? <House size={12} aria-hidden/> : <Building size={12} aria-hidden/>}
+              <span>{locText(loc)}</span>
+            </button>}
+          </div>;
+        })}
+      </div>
+    </div>}
     <div className="cal-allday" role="row" style={{ minHeight: Math.max(1, rows) * 24 + 4 }} aria-label={t("calendar.allDayRow")}>
       <span className="cal-gutter" aria-hidden/>
       <div className="cal-allday-days" role="gridcell">
@@ -431,18 +484,21 @@ function TimeGrid({ days, today, occurrences, todos, todoActions, busy, toLocal,
   </div>;
 }
 
-function MonthGrid({ days, month, today, occurrences, todos, onTodo, toLocal, zone, locale, onDay, onOpen, onNew }: {
-  days: PlainDate[]; month: number; today: PlainDate; occurrences: Occurrence[]; todos: Todo[]; onTodo: (todo: Todo) => void; toLocal: (at: Instant) => string; zone: string; locale: string;
+function MonthGrid({ days, month, today, occurrences, todos, locations, onWorkLocation, onTodo, toLocal, zone, locale, onDay, onOpen, onNew }: {
+  days: PlainDate[]; month: number; today: PlainDate; occurrences: Occurrence[]; todos: Todo[]; locations: Map<string, ResolvedWorkLocation>; onWorkLocation: (day: PlainDate) => void;
+  onTodo: (todo: Todo) => void; toLocal: (at: Instant) => string; zone: string; locale: string;
   onDay: (day: PlainDate) => void; onOpen: (occurrence: Occurrence) => void; onNew: (day: PlainDate) => void;
 }) {
   const t = useT();
   const label = useLabel();
   const marks = dueMarks(todos.filter((todo) => todo.state !== "pending"), days, toLocal);
+  const locText = (loc: ResolvedWorkLocation) => loc.buildingName ?? loc.label ?? t(`calendar.workloc.kind.${loc.kind}`);
   return <div className="cal-month" role="grid" style={{ "--weeks": days.length / 7 } as CSSProperties}>
     <div className="cal-month-heads" role="row">{days.slice(0, 7).map((day) => <span key={day} role="columnheader">{dateText(day, locale, { weekday: "short" })}</span>)}</div>
     {Array.from({ length: days.length / 7 }, (_, week) => <div key={week} role="row" className="cal-month-row">
       {days.slice(week * 7, week * 7 + 7).map((day) => {
         const here = onDate(occurrences, day, toLocal);
+        const loc = locations.get(day);
         const { day: number, month: monthOf } = parsePlainDate(day);
         return <div key={day} role="gridcell" className={`cal-cell ${monthOf !== month ? "outside" : ""}`} onClick={(click) => { if (click.target === click.currentTarget) onNew(day); }}>
           <button type="button" className={`cal-cell-date ${day === today ? "today" : ""}`} aria-current={day === today ? "date" : undefined}
@@ -451,6 +507,10 @@ function MonthGrid({ days, month, today, occurrences, todos, onTodo, toLocal, zo
               : dateText(day, locale, { weekday: "long", month: "long", day: "numeric" })} onClick={() => onDay(day)}>
             {number === 1 ? dateText(day, locale, { month: "short", day: "numeric" }) : number}
           </button>
+          {loc && <button type="button" className="cal-workloc-badge cal-workloc-month" data-testid={`workloc-${day}`} onClick={() => onWorkLocation(day)}>
+            {loc.kind === "home" ? <House size={12} aria-hidden/> : <Building size={12} aria-hidden/>}
+            <span>{locText(loc)}</span>
+          </button>}
           {here.slice(0, 3).map((occurrence) => <button key={occurrence.id} type="button" className={inAllDayRow(occurrence) ? "cal-bar" : "cal-chip"} onClick={() => onOpen(occurrence)}
             style={{ "--event": occurrence.color } as CSSProperties} aria-label={`${label(occurrence)}, ${inAllDayRow(occurrence) ? t("calendar.allDay") : timeText(occurrence.start, zone, locale)}`}>
             {!inAllDayRow(occurrence) && <span className="cal-dot" aria-hidden/>}{!inAllDayRow(occurrence) && <span className="cal-chip-time">{timeText(occurrence.start, zone, locale)}</span>}{label(occurrence)}

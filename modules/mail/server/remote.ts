@@ -26,16 +26,88 @@ export const REMOTE_USER_AGENT = "Open Workspace image proxy";
  */
 export const testRemoteHosts: string[] = [];
 
+/** Parses an IPv6 literal (with optional brackets, zone id, `::`, and embedded dotted-quad IPv4) into 8 16-bit groups. */
+export function parseIpv6Groups(raw: string): number[] | undefined {
+  const bare = raw.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
+  if (!bare || isIP(bare) !== 6) return undefined;
+  let expanded = bare;
+  const lastColon = bare.lastIndexOf(":");
+  if (lastColon >= 0 && bare.slice(lastColon + 1).includes(".")) {
+    const v4 = bare.slice(lastColon + 1);
+    if (isIP(v4) !== 4) return undefined;
+    const octets = v4.split(".").map(Number);
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    expanded = `${bare.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+  const halves = expanded.split("::");
+  if (halves.length > 2) return undefined;
+  const parsePart = (part: string) => {
+    if (!part) return [];
+    const pieces = part.split(":");
+    const nums: number[] = [];
+    for (const piece of pieces) {
+      if (!/^[0-9a-f]{1,4}$/.test(piece)) return undefined;
+      nums.push(Number.parseInt(piece, 16));
+    }
+    return nums;
+  };
+  const left = parsePart(halves[0]);
+  if (!left) return undefined;
+  if (halves.length === 1) return left.length === 8 ? left : undefined;
+  const right = parsePart(halves[1]);
+  if (!right) return undefined;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return undefined;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function isPrivateIpv4Octets(a: number, b: number, c: number, d: number): boolean {
+  return a === 0 || a === 10 || a === 127
+    || (a === 100 && b >= 64 && b <= 127)
+    || (a === 100 && b === 100 && c === 100 && d === 200) // Alibaba Cloud metadata
+    || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168)
+    || (a === 192 && b === 0)
+    || (a === 198 && (b === 18 || b === 19))
+    || (a === 198 && b === 51 && c === 100)
+    || (a === 203 && b === 0 && c === 113)
+    || a >= 224;
+}
+
 /** Whether an IP address is one a message may not make the workspace reach: this machine, a private or special network. */
 export function privateAddress(address: string): boolean {
-  if (isIP(address) === 4) {
-    const [a, b] = address.split(".").map(Number);
-    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19)) || a >= 224;
+  const bare = address.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
+  const family = isIP(bare);
+  if (family === 4) {
+    const [a, b, c, d] = bare.split(".").map(Number);
+    return isPrivateIpv4Octets(a, b, c, d);
   }
-  const lower = address.toLowerCase();
-  if (lower.startsWith("::ffff:")) return privateAddress(lower.slice(7));
-  return lower === "::" || lower === "::1" || /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower) || lower.startsWith("ff") || lower.startsWith("64:ff9b:") || lower.startsWith("2001:db8");
+  if (family === 6) {
+    const g = parseIpv6Groups(bare);
+    if (!g) return true;
+    // ::/96 covers ::/128 (unspecified), ::1/128 (loopback), and deprecated IPv4-compatible ::a.b.c.d.
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) return true;
+    // ::ffff:0:0/96 (IPv4-mapped IPv6, e.g. ::ffff:169.254.169.254, ::ffff:a9fe:a9fe, 0:0:0:0:0:ffff:7f00:1).
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff) {
+      return isPrivateIpv4Octets(g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff);
+    }
+    // ::ffff:0:0:0/96 (IPv4-translated RFC 2765).
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) return true;
+    // 64:ff9b::/96 (NAT64 well-known) and 64:ff9b:1::/48 (NAT64 local-use).
+    if (g[0] === 0x0064 && g[1] === 0xff9b && ((g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) || g[2] === 0x0001)) return true;
+    // 2002::/16 (6to4): inspect embedded IPv4 address in g[1], g[2].
+    if (g[0] === 0x2002) return isPrivateIpv4Octets(g[1] >> 8, g[1] & 0xff, g[2] >> 8, g[2] & 0xff);
+    // 100::/64 (discard-only).
+    if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true;
+    // fc00::/7 (unique-local, includes fd00:ec2::254), fe80::/10 (link-local), ff00::/8 (multicast).
+    if ((g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xff00) === 0xff00) return true;
+    // 2001:db8::/32 (documentation) and 2001:0::/32 (Teredo).
+    if (g[0] === 0x2001 && (g[1] === 0x0db8 || g[1] === 0)) return true;
+    return false;
+  }
+  return true;
 }
 
 export interface RemotePicture { type: string; bytes: Uint8Array }

@@ -4,6 +4,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Caller } from "@open-workspace/server-core/documents";
 import { driveIdOf, type FilesAccess } from "./access.ts";
 import type { FilesRepository, OwnedFile, StoredTeamDrive } from "./repository.ts";
+import type { DriveQuotaCheck } from "./storage-quota.ts";
 
 export function planChange(catalog: OwnedFile[], id: string, patch: FilePatch, now: number): WorkspaceFile {
   const entry = planUpdate(catalog, id, patch, now);
@@ -49,7 +50,9 @@ function descendants(catalog: OwnedFile[], id: string) {
 /** Check the planned placement, then recheck permissions and placement in the write transaction. */
 export async function prepareMove(repository: FilesRepository, access: FilesAccess, caller: Caller, id: string, patch: FilePatch,
   /** Run in the write transaction after the checks, with the store and where the file goes: a confirmed move's hold. */
-  hold?: (store: FilesRepository, parentId: string | null) => Promise<void>) {
+  hold?: (store: FilesRepository, parentId: string | null) => Promise<void>,
+  /** Enforces destination shared-drive or personal storage quota when moving across quota boundaries (BP26). */
+  checkQuota?: DriveQuotaCheck) {
   const { workspace, user } = caller;
   const catalog = await repository.catalog(workspace);
   const previous = catalog.find((file) => file.id === id);
@@ -75,6 +78,27 @@ export async function prepareMove(repository: FilesRepository, access: FilesAcce
     }
   }
   if (entry.parentId && entry.parentId !== patch.parentId) await access.check(caller, entry.parentId, "create_child");
+
+  // Crossing a quota boundary (into a shared drive, between shared drives, or out of a shared drive to My Drive)
+  // enforces the destination's storage limit without double-charging the organization pool (BP26).
+  if (checkQuota && source !== target) {
+    const contentSizes = await repository.contentSizes(workspace);
+    const subtreeIds = descendants(catalog, id);
+    let subtreeBytes = 0;
+    for (const file of catalog) {
+      if (!subtreeIds.has(file.id)) continue;
+      if (file.kind === "folder" || file.kind === "project" || file.source) continue;
+      subtreeBytes += Math.max(0, Math.round(Math.max(file.size ?? 0, contentSizes[file.id] ?? 0)));
+    }
+    if (subtreeBytes > 0) {
+      if (target) {
+        await checkQuota(caller, { driveId: target }, subtreeBytes, "move");
+      } else if (source) {
+        const destinationOwner = entry.parentId ? catalog.find((file) => file.id === entry.parentId)?.owner ?? user : user;
+        await checkQuota(caller, { owner: destinationOwner }, subtreeBytes, "move");
+      }
+    }
+  }
 
   const ids = [id, entry.parentId];
   const expectedPath = JSON.stringify(pathOf(catalog, ids));

@@ -267,6 +267,8 @@ Before applying an upgrade on a single-machine installation, `open-workspace upg
 
    A rollback refuses a tampered or unreadable checkpoint before touching live files, preserves revocation journal replay, and starts the restored workspace held until an administrator releases the hold with `open-workspace workspace restore release --id <restore-id>`.
 
+For post-v1.0 schema migration immutability, dual-database forward-upgrade checks, HTTP/MCP/CLI/event breaking-change gates, and the v1.0 release cutover playbook (`pnpm stability:freeze`), see [stability.md](stability.md).
+
 ### Upgrading a cluster one machine at a time
 
 The machines of a cluster are upgraded one after the other while people work and tasks run. For a while two releases run side by side, which the database's steps allow ([installation](installation.md#postgresql-with-a-standby)); never three.

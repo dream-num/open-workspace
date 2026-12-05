@@ -1,6 +1,6 @@
 import { signatureChanged } from "@open-workspace/mail-contracts/signature";
 import { vacationChanged } from "@open-workspace/mail-contracts/vacation";
-import { MAILBOX_RESOURCE, MAIL_WRITING_USE, mailEvents } from "@open-workspace/mail-contracts";
+import { MAILBOX_RESOURCE, MAIL_ASSISTANT_USE, MAIL_WRITING_USE, mailEvents } from "@open-workspace/mail-contracts";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
@@ -17,16 +17,22 @@ import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
-import { MODELS } from "@open-workspace/server-core/models";
+import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
+import { STORAGE_QUOTA_PORT } from "@open-workspace/server-core/storage-quota";
+import { TIME } from "@open-workspace/server-core/time";
+import { WORKSPACE_CONNECTOR_PORT } from "@open-workspace/server-core/workspace-connectors";
+import { createMailAi } from "./ai.ts";
+import featuresZhCN from "./features.zh-CN.ts";
 import { mailKnowledge } from "./knowledge.ts";
 import { createAccounts, importStatePrefix, OAUTH_CALLBACK } from "./accounts.ts";
 import { welcomeNewMailboxes } from "./welcome.ts";
 import { mailImportOAuthStart, mailPersonalImportPrivateSourceRoute, mailImportPrivateSourceRoute, mailImportPrivateSourceSchema, mailImportViewSchema, type PrivateImportLogin } from "@open-workspace/core/mail-import";
 import { mailImports } from "./imports.ts";
+import { createMailImportJobs } from "./import-jobs.ts";
 import { importWorker } from "./import-worker.ts";
 import { mailCapabilities } from "./capabilities.ts";
 import { stalwartOutbound } from "./outbound.ts";
@@ -58,17 +64,25 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS],
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS],
-    models: [{ id: MAIL_WRITING_USE, kind: "chat", sends: ["typed"], personal: true, label: "Email writing",
-      description: "Proposes email wording from the writer’s instructions or proofreads the draft body they submit." }],
-    aiFeatures: [{ id: "mail.writing", name: "Help me write in Mail", uses: [MAIL_WRITING_USE], runs: "asked",
-      description: "Generate or proofread email text for review. The selected model receives the instructions or draft body the writer submits." }],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, { ...WORKSPACE_CONNECTOR_PORT, lookup: "on-use" }],
+    models: [
+      { id: MAIL_WRITING_USE, kind: "chat", sends: ["typed"], personal: true, label: "Email writing",
+        description: "Proposes email wording from the writer’s instructions, refines tone or length, or proofreads the draft body they submit." },
+      { id: MAIL_ASSISTANT_USE, kind: "chat", sends: ["messages", "typed"], personal: true, label: "Mail assistant",
+        description: "Summarizes email threads, proposes contextual replies, answers questions about readable mail, and extracts meeting scheduling intent." },
+    ],
+    aiFeatures: translateFeatures([
+      { id: "mail.writing", name: "Help me write in Mail", uses: [MAIL_WRITING_USE], runs: "asked",
+        description: "Generate, refine (formalize, elaborate, shorten, polish), or proofread email text for review. The selected model receives only the instructions or draft body the writer submits." },
+      { id: "mail.assistant", name: "Mail AI assistant", uses: [MAIL_ASSISTANT_USE], runs: "asked",
+        description: "Summarize email threads, propose contextual replies, answer questions about readable mail, and suggest meeting times. The selected model receives readable messages, optional CRM context, and instructions you submit." },
+    ], { "zh-CN": featuresZhCN }),
     configuration: mailSettings, events: [...mailEvents, vacationChanged, signatureChanged],
   },
   async start(context, services, checkProviderLogin?: Parameters<typeof importWorker>[4]) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("mail", new URL("../skills/", import.meta.url));
-    const settings = mailSettingsOf(services.get(CONFIGURATION));
+    const settings = mailSettingsOf(services.get(CONFIGURATION), { testing: context.config.testing });
     const provider = stalwartProvider((workspace) => settings.connection(workspace));
     const memberships = services.find(MEMBERSHIPS);
     const repository = services.get(MAIL_REPOSITORY);
@@ -94,9 +108,25 @@ export const mail = {
     microsoft = microsoftProvider(accounts.credentials);
     const registry = services.find(CAPABILITIES);
     if (registry) services.find(PASSAGE_SOURCES)?.registerQuery("mail.message", mailKnowledge(registry, services.find(ACCOUNT_ADDRESSES), services.find(MEMBERSHIPS)));
+    const storageQuota = services.find(STORAGE_QUOTA_PORT);
+    storageQuota?.registerContributor({
+      app: "mail",
+      async measure(_workspace, snapshots) {
+        let totalBytes = 0;
+        const byUser: Record<string, number> = {};
+        for (const snap of snapshots) {
+          const bytes = Math.max(0, snap.bytes);
+          totalBytes += bytes;
+          if (snap.subjectKind === "user") {
+            byUser[snap.subjectId] = (byUser[snap.subjectId] ?? 0) + bytes;
+          }
+        }
+        return { totalBytes, byUser };
+      },
+    });
     const service = createMail({
       memberships, trustedDomains: services.find(TRUSTED_DOMAINS), serviceAccounts: services.find(SERVICE_ACCOUNTS), reviewers: () => services.find(FLOW_TASK_REVIEWERS),
-      settings, configuration: services.get(CONFIGURATION), provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions,
+      settings, configuration: services.get(CONFIGURATION), provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions, storageQuota,
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? {
         activeMember: (workspace: string, user: string, committing: boolean) => {
@@ -115,6 +145,10 @@ export const mail = {
     }
     const imports = mailImports(repository, importWorker(settings, accounts.credentials, accounts.allowed, accounts.importOAuth, checkProviderLogin), tasks, events, services.find(NOTIFICATIONS),
       memberships, settings.personalImports, accounts.importOAuth);
+    const importJobs = createMailImportJobs({
+      repository, settings, stalwartClientOf: (workspace) => provider.client(workspace),
+      secrets: services.find(SECRETS), events, memberships,
+    });
     // Secrets are entered directly in a human session. A generic capability may pass its input to an approval or automation.
     for (const path of [mailImportPrivateSourceRoute, mailPersonalImportPrivateSourceRoute]) {
       context.app.post<{ Body: PrivateImportLogin }>(path, {
@@ -145,13 +179,72 @@ export const mail = {
         return reply.code(503).send({ code: "unavailable", message: "The mail service could not start authorization." });
       }
     });
-    const capabilities = mailCapabilities(service, accounts, imports);
-    services.find(REQUESTS)?.registerReviewInput("mail.message.send", ({ mailbox, to, cc, bcc, subject, text }) => {
+    const ai = createMailAi({
+      models: services.find(MODELS),
+      registry,
+      connectors: () => services.find(WORKSPACE_CONNECTOR_PORT),
+      accountAddresses: () => services.find(ACCOUNT_ADDRESSES),
+      memberships,
+      time: services.find(TIME),
+      use: (asked, addr, need) => service.use(asked, addr, need),
+      thread: (asked, input) => service.thread(asked, input),
+      search: (asked, input) => service.search(asked, input),
+      draftSave: (asked, input) => service.draftSave(asked, input),
+    });
+    const capabilities = mailCapabilities(service, accounts, imports, importJobs, ai);
+    const requests = services.find(REQUESTS);
+    requests?.registerReviewInput("mail.message.send", ({ mailbox, to, cc, bcc, subject, text }) => {
       if (typeof mailbox !== "string" || !Array.isArray(to)) return;
       // Attachment names and versions are already in the confirmed facts. Never copy their bytes into a preview.
       return { mailbox, to, ...(cc !== undefined && { cc }), ...(bcc !== undefined && { bcc }),
         ...(subject !== undefined && { subject }), ...(text !== undefined && { text }) };
     });
+    // BP23: Strip all credentials, raw CSV lines, and archive message content before agent approval requests are persisted.
+    requests?.registerReviewInput("mail.import.job.create", ({ name, provider, host, port, security, folderMap, items, csv, runNow }) => {
+      const safeItems = Array.isArray(items)
+        ? items.map((entry) => {
+          const row = entry as Record<string, unknown>;
+          return {
+            ...(typeof row.sourceAddress === "string" ? { sourceAddress: row.sourceAddress } : {}),
+            ...(typeof row.targetAddress === "string" ? { targetAddress: row.targetAddress } : {}),
+            ...(typeof row.sourceUser === "string" ? { sourceUser: row.sourceUser } : {}),
+          };
+        })
+        : undefined;
+      return {
+        ...(typeof name === "string" ? { name } : {}),
+        ...(typeof provider === "string" ? { provider } : {}),
+        ...(typeof host === "string" ? { host } : {}),
+        ...(typeof port === "number" ? { port } : {}),
+        ...(typeof security === "string" ? { security } : {}),
+        ...(folderMap !== undefined ? { folderMap } : {}),
+        ...(safeItems !== undefined ? { items: safeItems } : {}),
+        ...(typeof csv === "string" && csv.length > 0 ? { hasCsv: true } : {}),
+        ...(typeof runNow === "boolean" ? { runNow } : {}),
+      };
+    });
+    requests?.registerReviewInput("mail.import.job.retry", ({ jobId, credentials }) => ({
+      ...(typeof jobId === "string" ? { jobId } : {}),
+      ...(credentials && typeof credentials === "object" ? { hasReplacementCredentials: Object.keys(credentials as object).length > 0 } : {}),
+    }));
+    requests?.registerReviewInput("mail.import.personal.job.start", ({
+      sourceKind, targetAddress, name, provider, host, port, security, sourceAddress, sourceUser, folderMap, targetFolder, content, messages, runNow,
+    }) => ({
+      ...(typeof sourceKind === "string" ? { sourceKind } : {}),
+      ...(typeof targetAddress === "string" ? { targetAddress } : {}),
+      ...(typeof name === "string" ? { name } : {}),
+      ...(typeof provider === "string" ? { provider } : {}),
+      ...(typeof host === "string" ? { host } : {}),
+      ...(typeof port === "number" ? { port } : {}),
+      ...(typeof security === "string" ? { security } : {}),
+      ...(typeof sourceAddress === "string" ? { sourceAddress } : {}),
+      ...(typeof sourceUser === "string" ? { sourceUser } : {}),
+      ...(folderMap !== undefined ? { folderMap } : {}),
+      ...(typeof targetFolder === "string" ? { targetFolder } : {}),
+      ...(typeof content === "string" && content.length > 0 ? { hasArchiveContent: true } : {}),
+      ...(Array.isArray(messages) ? { messageCount: messages.length } : {}),
+      ...(typeof runNow === "boolean" ? { runNow } : {}),
+    }));
 
     // A mailbox is read by whoever may use it as Mail decides (MAIL-004): the live channel and subscriptions ask this
     // before they send anyone a mailbox's events, such as new mail arriving; nobody else learns it exists.

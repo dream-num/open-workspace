@@ -1,6 +1,7 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type {
-  DeliveryRecord, MailAccessPolicy, MailAccount, MailAlias, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailCorrection, MailDelivery, MailDraft, MailFolder, MailFolderList, MailGatewayConfig, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
+  DeliverabilityRecordsAnswer, DeliverabilityReport, DeliverabilityTestSendOutcome,
+  DeliveryRecord, MailAccessPolicy, MailAccount, MailAiAskResult, MailAiCrmContextResult, MailAiDraftAction, MailAiDraftResult, MailAiReplyMode, MailAiReplyResult, MailAiSuggestTimesResult, MailAiSummaryResult, MailAiTone, MailAlias, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailConnectKind, MailCorrection, MailDelivery, MailDraft, MailExternalPolicy, MailExternalSyncResult, MailFolder, MailFolderList, MailGatewayConfig, MailImportJobView, MailImportPersonalListResult, MailImportProviderPreset, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurity, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
   MailStatus, MailSummary, Mailbox, SendOutcome, SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import type { SenderSignature, SignatureUpdate } from "@open-workspace/mail-contracts/signature";
@@ -115,6 +116,52 @@ export const mailApi = {
     callCapability<MailBulkSendOutcome>("mail.bulk.send", input),
   createMailbox: (input: { user: string; address: string; name?: string; requireVerifiedDomain?: boolean }) =>
     callCapability<{ user: string; address: string; domain: string; verifiedDomain: boolean; bound: boolean }>("mail.admin.mailbox.create", input),
+  // BP23: organization bulk mail migration wizard and member self-service personal import jobs.
+  importJobs: async () => (await callCapability<{ jobs: MailImportJobView[] }>("mail.import.job.list")).jobs,
+  importJob: (jobId: string) => callCapability<MailImportJobView>("mail.import.job.get", { jobId }),
+  createImportJob: (input: {
+    name?: string; provider?: MailImportProviderPreset; host?: string; port?: number; security?: MailSecurity;
+    folderMap?: Record<string, string>; csv?: string;
+    items?: { sourceAddress: string; targetAddress: string; sourceUser?: string; password?: string; token?: string }[];
+    runNow?: boolean;
+  }) => callCapability<MailImportJobView>("mail.import.job.create", input),
+  cancelImportJob: (jobId: string) => callCapability<MailImportJobView>("mail.import.job.cancel", { jobId }),
+  retryImportJob: (jobId: string, credentials?: Record<string, { password?: string; token?: string }>) =>
+    callCapability<MailImportJobView>("mail.import.job.retry", { jobId, ...(credentials ? { credentials } : {}) }),
+  personalImportJobs: () => callCapability<MailImportPersonalListResult>("mail.import.personal.job.list"),
+  startPersonalImportJob: (input: {
+    sourceKind: "imap" | "mbox" | "eml"; targetAddress: string; name?: string;
+    provider?: MailImportProviderPreset; host?: string; port?: number; security?: MailSecurity;
+    sourceAddress?: string; sourceUser?: string; password?: string; token?: string;
+    folderMap?: Record<string, string>; targetFolder?: string; content?: string;
+    messages?: { filename?: string; folder?: string; content: string }[]; runNow?: boolean;
+  }) => callCapability<MailImportJobView>("mail.import.personal.job.start", input),
+  cancelPersonalImportJob: (jobId: string) => callCapability<MailImportJobView>("mail.import.personal.job.cancel", { jobId }),
+  // BP24: Mail AI — compose draft/refine, contextual reply proposals, thread summary, Q&A side panel, meeting time suggestions, CRM context.
+  aiDraft: (input: { mailbox: string; action?: MailAiDraftAction; prompt?: string; body?: string; subject?: string; tone?: MailAiTone; recipients?: string[]; includeCrmContext?: boolean }) =>
+    callCapability<MailAiDraftResult>("mail.ai.draft", input),
+  aiReply: (input: { mailbox: string; message: string; mode?: MailAiReplyMode; instructions?: string; currentDraft?: string; tone?: MailAiTone; includeCrmContext?: boolean; saveDraft?: boolean }) =>
+    callCapability<MailAiReplyResult>("mail.ai.reply", input),
+  aiSummarize: (mailbox: string, message: string, maxBullets?: number) =>
+    callCapability<MailAiSummaryResult>("mail.ai.summarize", { mailbox, message, ...(maxBullets ? { maxBullets } : {}) }),
+  aiAsk: (input: { mailbox: string; question: string; message?: string; includeCrmContext?: boolean }) =>
+    callCapability<MailAiAskResult>("mail.ai.ask", input),
+  aiSuggestTimes: (input: { mailbox: string; message: string; durationMinutes?: number; daysAhead?: number; maxSlots?: number; timeZone?: string; title?: string }) =>
+    callCapability<MailAiSuggestTimesResult>("mail.ai.times.suggest", input),
+  aiCrmContext: (input: { mailbox?: string; message?: string; email?: string; domain?: string; query?: string; connectorId?: string; limit?: number }) =>
+    callCapability<MailAiCrmContextResult>("mail.ai.crm.context", input),
+  // BP42: live DNS deliverability verification, copy-paste DNS records, and outside diagnostic test send.
+  deliverabilityRecords: (input: { domain?: string; mailHost?: string; outboundIp?: string; dkimSelector?: string } = {}) =>
+    callCapability<DeliverabilityRecordsAnswer>("mail.deliverability.records", input),
+  deliverabilityCheck: (input: { domain?: string; mailHost?: string; outboundIp?: string; dkimSelector?: string; checkMtaStsPolicy?: boolean } = {}) =>
+    callCapability<DeliverabilityReport>("mail.deliverability.check", input),
+  deliverabilityTestSend: (input: { to: string; from?: string; domain?: string; subject?: string }) =>
+    callCapability<DeliverabilityTestSendOutcome>("mail.deliverability.test", input),
+  // BP40: external mail accounts policy and explicit sync.
+  externalPolicy: () => callCapability<MailExternalPolicy>("mail.external.policy.get"),
+  setExternalPolicy: (input: { allowed?: boolean; providers?: MailConnectKind[] }) =>
+    callCapability<MailExternalPolicy>("mail.external.policy.set", input),
+  syncExternal: (mailbox: string) => callCapability<MailExternalSyncResult>("mail.external.sync", { mailbox }),
 };
 
 /** A file's bytes in base64, as the capabilities take them. */

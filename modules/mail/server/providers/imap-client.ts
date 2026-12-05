@@ -1,4 +1,4 @@
-import { connect as connectTcp, type LookupFunction, type Socket } from "node:net";
+import { connect as connectTcp, isIP, type LookupFunction, type Socket } from "node:net";
 import { connect as connectTls, type TLSSocket } from "node:tls";
 import type { MailSecurity } from "@open-workspace/mail-contracts";
 
@@ -52,9 +52,10 @@ const TIMEOUT_MS = 20_000;
 
 /** Opens a connection as the server's security asks: TLS at once, plain then STARTTLS, or plain on this machine. */
 export async function openSocket(server: ImapServer, greeting: (socket: Socket | TLSSocket) => Promise<void>, upgrade: (socket: Socket) => Promise<void>, timeoutMs = TIMEOUT_MS): Promise<Socket | TLSSocket> {
+  const sni = isIP(server.host.replace(/^\[|\]$/g, "")) ? {} : { servername: server.host };
   const opened = await new Promise<Socket | TLSSocket>((resolve, reject) => {
     const socket = server.security === "tls"
-      ? connectTls({ host: server.host, port: server.port, servername: server.host, ...(server.lookup ? { lookup: server.lookup } : {}) })
+      ? connectTls({ host: server.host, port: server.port, ...sni, ...(server.lookup ? { lookup: server.lookup } : {}) })
       : connectTcp({ host: server.host, port: server.port, ...(server.lookup ? { lookup: server.lookup } : {}) });
     const fail = (error: Error) => reject(new ServerUnreachable(`${server.host}:${server.port} does not answer: ${error.message}`));
     socket.once("error", fail);
@@ -65,7 +66,7 @@ export async function openSocket(server: ImapServer, greeting: (socket: Socket |
   if (server.security !== "starttls") return opened;
   await upgrade(opened);
   return new Promise<TLSSocket>((resolve, reject) => {
-    const secured = connectTls({ socket: opened, servername: server.host });
+    const secured = connectTls({ socket: opened, ...sni });
     secured.once("error", (error) => reject(new ServerUnreachable(`${server.host} refused TLS: ${error.message}`)));
     secured.once("secureConnect", () => { secured.setTimeout(timeoutMs, () => secured.destroy(new Error("no answer in time"))); resolve(secured); });
   });

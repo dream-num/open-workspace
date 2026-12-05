@@ -241,5 +241,34 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
     async removeFileLabel(on, workspace, fileId, labelId) {
       return ((await on.query("DELETE FROM drive_file_labels WHERE workspace_id = $1 AND file_id = $2 AND label_id = $3", [workspace, fileId, labelId])).rowCount ?? 0) > 0;
     },
+    async contentSizes(on, workspace) {
+      const { rows } = await on.query<{ file_id: string; bytes: string | number }>(`
+        SELECT file_id, COALESCE(size, OCTET_LENGTH(body), 0) AS bytes
+        FROM file_contents
+        WHERE workspace_id = $1
+      `, [workspace]);
+      const result: Record<string, number> = {};
+      for (const row of rows) result[row.file_id] = Number(row.bytes) || 0;
+      return result;
+    },
+    async draftSizes(on, workspace) {
+      const { rows } = await on.query<{ owner: string; count: string | number; bytes: string | number }>(`
+        SELECT owner, COUNT(*) AS count, COALESCE(SUM(OCTET_LENGTH(body)), 0) AS bytes
+        FROM file_drafts
+        WHERE workspace_id = $1
+        GROUP BY owner
+      `, [workspace]);
+      let count = 0;
+      let totalBytes = 0;
+      const byUser: Record<string, number> = {};
+      for (const row of rows) {
+        const c = Number(row.count) || 0;
+        const b = Number(row.bytes) || 0;
+        count += c;
+        totalBytes += b;
+        byUser[row.owner] = b;
+      }
+      return { count, totalBytes, byUser };
+    },
   }, { lock: "drive", reads, bounded, readJoins: ["catalog", "teamDrives", "minutesDocument"] });
 }

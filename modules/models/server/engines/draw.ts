@@ -16,6 +16,10 @@ export interface DrawingRequest {
   /** What the picture shows, already within the length a description may have. */
   prompt: string;
   shape: ImageShape;
+  /** Optional source image bytes for image editing / subject isolation (BP28; SAI-007). */
+  sourceImage?: { bytes: Uint8Array; mediaType: string };
+  /** Ask the provider for a transparent PNG background when editing or isolating a subject. */
+  transparentBackground?: boolean;
   signal: AbortSignal;
 }
 
@@ -25,6 +29,9 @@ export interface DrawingEngine {
 }
 
 const trimmed = (address: string) => address.replace(/\/+$/, "");
+
+const extensionFor = (mediaType: string) =>
+  mediaType === "image/jpeg" ? "jpg" : mediaType === "image/webp" ? "webp" : "png";
 
 /**
  * The sizes OpenAI's image models draw (platform.openai.com/docs/guides/image-generation): 1024×1024, and
@@ -37,6 +44,40 @@ export function sizeOf(model: string, shape: ImageShape): `${number}x${number}` 
   return shape === "landscape" ? `${long}x1024` : `1024x${long}`;
 }
 
+async function editImage(baseURL: string, key: string | undefined, request: DrawingRequest): Promise<{ bytes: Uint8Array; mediaType: string }> {
+  const source = request.sourceImage!;
+  const form = new FormData();
+  form.set("model", request.model);
+  form.set("prompt", request.prompt);
+  form.set("n", "1");
+  form.set("size", sizeOf(request.model, request.shape));
+  form.set("response_format", "b64_json");
+  if (request.transparentBackground) form.set("background", "transparent");
+  const copy = new Uint8Array(source.bytes.byteLength);
+  copy.set(source.bytes);
+  form.set("image", new Blob([copy], { type: source.mediaType }), `source.${extensionFor(source.mediaType)}`);
+  const headers: Record<string, string> = {};
+  if (key) headers.Authorization = `Bearer ${key}`;
+  const response = await fetch(`${baseURL}/images/edits`, { method: "POST", headers, body: form, signal: request.signal });
+  if (!response.ok) {
+    const retryAfter = response.headers.get("retry-after");
+    const body = await response.json().catch(() => ({})) as { error?: { message?: string } };
+    const message = body.error?.message ?? `The image edit endpoint answered ${response.status}.`;
+    if (response.status === 429) {
+      const parsed = retryAfter ? Number(retryAfter) : Number.NaN;
+      throw new ProviderFailure("rate_limited", message, {
+        status: 429,
+        ...(Number.isFinite(parsed) && parsed >= 0 ? { retryAfterMs: Math.round(parsed * 1000) } : {}),
+      });
+    }
+    throw new ProviderFailure(response.status >= 400 && response.status < 500 ? "refused" : "failed", message);
+  }
+  const payload = await response.json() as { data?: { b64_json?: string }[] };
+  const encoded = payload.data?.[0]?.b64_json;
+  if (!encoded) throw new ProviderFailure("failed", "The provider answered without an edited image.");
+  return { bytes: Uint8Array.from(Buffer.from(encoded, "base64")), mediaType: "image/png" };
+}
+
 export function drawingEngineFor(endpoint: Endpoint): DrawingEngine {
   const baseURL = trimmed(endpoint.address);
   return {
@@ -45,12 +86,14 @@ export function drawingEngineFor(endpoint: Endpoint): DrawingEngine {
         throw new ProviderFailure("refused", "This kind of connection offers no image generation the workspace can call: use an OpenAI or OpenAI-compatible one.");
       }
       try {
+        if (request.sourceImage) return await editImage(baseURL, endpoint.key, request);
         const model = endpoint.family === "openai"
           ? createOpenAI({ baseURL, apiKey: endpoint.key ?? "" }).image(request.model)
           : createOpenAICompatible({ name: "connection", baseURL, apiKey: endpoint.key }).imageModel(request.model);
         const answer = await generateImage({ model, prompt: request.prompt, n: 1, size: sizeOf(request.model, request.shape), maxRetries: 0, abortSignal: request.signal });
         return { bytes: answer.image.uint8Array, mediaType: answer.image.mediaType || "image/png" };
       } catch (error) {
+        if (error instanceof ProviderFailure) throw error;
         throw failureOf(error, request.signal);
       }
     },

@@ -81,6 +81,16 @@ export interface DirectoryCard extends DirectoryEntry {
   manager?: { id: string; name: string };
   /** For a person: how many active members report directly to them (BP51; DEP-024). */
   directReportCount?: number;
+  /** For a person: work phone number when visible under directory settings (BP38). */
+  phone?: string;
+  /** For a person: work location when visible under directory settings (BP38). */
+  location?: string;
+  /** For a person: employee identifier when visible under directory settings (BP38). */
+  employeeId?: string;
+  /** For a person: cost center when visible under directory settings (BP38). */
+  costCenter?: string;
+  /** For a person: visible custom directory attribute values keyed by attribute key (BP38). */
+  customAttributes?: Record<string, string | number | boolean>;
   /** For a group: what it is for. */
   description?: string;
   /** For a group: `standard` or `department` (automatically synchronized from a department, BP51; DEP-022). */
@@ -176,6 +186,11 @@ export const directoryCardSchema: JsonSchema = {
     departmentPath: { type: "string", description: "For a person: their visible primary department path, such as /Sales/East." },
     manager: { type: "object", required: ["id", "name"], properties: { id: text, name: text }, description: "For a person: their direct manager in the organization." },
     directReportCount: { type: "integer", minimum: 0, description: "For a person: how many active members report directly to them." },
+    phone: { type: "string", description: "For a person: work phone number when visible under directory settings." },
+    location: { type: "string", description: "For a person: office or work location when visible under directory settings." },
+    employeeId: { type: "string", description: "For a person: employee identifier when visible under directory settings." },
+    costCenter: { type: "string", description: "For a person: cost center when visible under directory settings." },
+    customAttributes: { type: "object", additionalProperties: { type: ["string", "number", "boolean"] }, description: "For a person: visible custom directory attribute values." },
     description: { type: "string", description: "For a group: what it is for." },
     groupKind: { enum: ["standard", "department"], description: "For a group: standard or automatic department group." },
     departmentGroupId: { type: "string", description: "For a department group: the department id it tracks." },

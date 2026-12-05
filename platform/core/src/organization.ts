@@ -76,6 +76,14 @@ export interface Member {
   primaryDepartmentId?: string;
   /** Secondary department ids for directory and department groups (BP51). */
   secondaryDepartmentIds?: string[];
+  /** Work phone number on the member's directory profile (BP38). */
+  phone?: string;
+  /** Office or work location on the member's directory profile (BP38). */
+  location?: string;
+  /** Whether the member is hidden from non-administrator directory searches and cards (BP38). */
+  hiddenFromDirectory?: boolean;
+  /** Custom organization-defined directory attribute values keyed by attribute key (BP38). */
+  customAttributes?: Record<string, string | number | boolean>;
 }
 
 /** An address asked to join an organization, until its person signs in with it or it is withdrawn. */

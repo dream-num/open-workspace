@@ -31,6 +31,7 @@
     "./csv-import": "./src/csv-import.ts",
     "./data-export": "./src/data-export.ts",
     "./departments": "./src/departments.ts",
+    "./directory-admin": "./src/directory-admin.ts",
     "./developer": "./src/developer.ts",
     "./document-management": "./src/document-management.ts",
     "./embedding": "./src/embedding.ts",

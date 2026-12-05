@@ -10,12 +10,18 @@ export function sqliteSites(database: SqliteDatabase): SitesRepository {
   const project = sql("SELECT * FROM site_projects WHERE workspace_id = ? AND id = ?");
   const projects = sql("SELECT * FROM site_projects WHERE workspace_id = ? ORDER BY created_at, id");
   const projectAt = sql("SELECT * FROM site_projects WHERE workspace_id = ? AND address = ?");
-  const addProject = sql(`INSERT INTO site_projects (workspace_id, id, version, address, editors_publish, release_id, created_at, created_by, updated_at, updated_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, id) DO NOTHING`);
+  const projectByDomain = sql("SELECT * FROM site_projects WHERE lower(custom_domain) = lower(?) LIMIT 1");
+  const publicProjectsByAddress = sql("SELECT * FROM site_projects WHERE public_access = 1 AND release_id IS NOT NULL AND (address = ? OR id = ?)");
+  const recordPageView = sql(`INSERT INTO site_page_views (workspace_id, site_id, day, path, views) VALUES (?, ?, ?, ?, 1)
+    ON CONFLICT (workspace_id, site_id, day, path) DO UPDATE SET views = site_page_views.views + 1`);
+  const pageViews = sql("SELECT day, path, views FROM site_page_views WHERE workspace_id = ? AND site_id = ? AND day >= ? ORDER BY day, path");
+  const addProject = sql(`INSERT INTO site_projects (workspace_id, id, version, address, editors_publish, release_id, created_at, created_by, updated_at, updated_by, public_access, custom_domain, search_indexing, analytics_id, announcement_banner, unpublished_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, id) DO NOTHING`);
   const putProject = sql(`UPDATE site_projects SET version = ?, address = ?, editors_publish = ?, release_id = ?,
-    created_at = ?, created_by = ?, updated_at = ?, updated_by = ? WHERE workspace_id = ? AND id = ? AND version = ?`);
+    created_at = ?, created_by = ?, updated_at = ?, updated_by = ?, public_access = ?, custom_domain = ?, search_indexing = ?, analytics_id = ?, announcement_banner = ?, unpublished_at = ?
+    WHERE workspace_id = ? AND id = ? AND version = ?`);
   const removals = ["site_projects WHERE workspace_id = ? AND id = ?", "site_versions WHERE workspace_id = ? AND site_id = ?",
-    "site_releases WHERE workspace_id = ? AND site_id = ?", "site_proposals WHERE workspace_id = ? AND site_id = ?"].map((where) => sql(`DELETE FROM ${where}`));
+    "site_releases WHERE workspace_id = ? AND site_id = ?", "site_proposals WHERE workspace_id = ? AND site_id = ?", "site_page_views WHERE workspace_id = ? AND site_id = ?"].map((where) => sql(`DELETE FROM ${where}`));
   const version = sql("SELECT * FROM site_versions WHERE workspace_id = ? AND site_id = ? AND version = ?");
   const versions = sql("SELECT * FROM site_versions WHERE workspace_id = ? AND site_id = ? ORDER BY version DESC LIMIT ?");
   const addVersion = sql("INSERT INTO site_versions (workspace_id, site_id, version, files, settings, created_at, created_by, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
@@ -49,6 +55,11 @@ export function sqliteSites(database: SqliteDatabase): SitesRepository {
     project: (workspace, id) => { const row = project.get(workspace, id) as ProjectRow | undefined; return row && projectRow(row); },
     projects: (workspace, ids) => (projects.all(workspace) as ProjectRow[]).map(projectRow).filter((entry) => !ids || ids.includes(entry.id)),
     projectAt: (workspace, address) => { const row = projectAt.get(workspace, address) as ProjectRow | undefined; return row && projectRow(row); },
+    projectByDomain: (domain) => { const row = projectByDomain.get(domain.trim().toLowerCase()) as ProjectRow | undefined; return row && projectRow(row); },
+    publicProjectsByAddress: (address) => (publicProjectsByAddress.all(address, address) as ProjectRow[]).map(projectRow),
+    recordPageView: (workspace, site, day, path) => void recordPageView.run(workspace, site, day, path),
+    pageViews: (workspace, site, sinceDay) => (pageViews.all(workspace, site, sinceDay) as { day: string; path: string; views: number }[])
+      .map((row) => ({ day: row.day, path: row.path, views: Number(row.views) })),
     addProject: (entry) => addProject.run(...projectValues(entry)).changes > 0,
     putProject: (entry, expected) => {
       const [workspace, id, ...rest] = projectValues(entry);

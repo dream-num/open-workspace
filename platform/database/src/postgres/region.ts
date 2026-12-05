@@ -1,6 +1,7 @@
 import type { RegionRepository } from "@open-workspace/region-server/repository";
 import {
-  assignmentRow, assignmentValues, migrationRow, migrationValues, regionRow, regionValues, type AssignmentRow, type MigrationRow, type RegionRow,
+  assignmentRow, assignmentValues, departmentRegionRow, departmentRegionValues, migrationRow, migrationValues, regionRow, regionValues,
+  type AssignmentRow, type DepartmentRegionRow, type MigrationRow, type RegionRow,
 } from "../schema/region.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -44,6 +45,19 @@ export function postgresRegions(database: PostgresDatabase): RegionRepository {
         ON CONFLICT (workspace_id, id) DO UPDATE SET source_region = excluded.source_region, target_region = excluded.target_region, state = excluded.state,
           active = excluded.active, requested_at = excluded.requested_at, record = excluded.record`, migrationValues(entry));
     },
+    departmentAssignments: async (on, workspace) =>
+      (await on.query<DepartmentRegionRow>("SELECT * FROM region_department_assignments WHERE workspace_id = $1 ORDER BY department_id", [workspace])).rows.map(departmentRegionRow),
+    async departmentAssignment(on, workspace, departmentId) {
+      const row = (await on.query<DepartmentRegionRow>("SELECT * FROM region_department_assignments WHERE workspace_id = $1 AND department_id = $2", [workspace, departmentId])).rows[0];
+      return row && departmentRegionRow(row);
+    },
+    async putDepartmentAssignment(on, entry) {
+      await on.query(`INSERT INTO region_department_assignments (workspace_id, department_id, region_id, assigned_at, assigned_by, note) VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (workspace_id, department_id) DO UPDATE SET region_id = excluded.region_id, assigned_at = excluded.assigned_at,
+          assigned_by = excluded.assigned_by, note = excluded.note`, departmentRegionValues(entry));
+    },
+    removeDepartmentAssignment: async (on, workspace, departmentId) =>
+      ((await on.query("DELETE FROM region_department_assignments WHERE workspace_id = $1 AND department_id = $2", [workspace, departmentId])).rowCount ?? 0) > 0,
   // The residency check is asked by other modules wherever they are, also inside a change of their own: its reads
   // take part in that transaction instead of being refused there.
   }, { lock: "region", joins: true });

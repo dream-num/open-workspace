@@ -30,6 +30,8 @@ export interface ResidencyTarget {
   destination?: string;
   /** What the operation works on, for the record of a refusal. Content is never given. */
   resources?: ResourceRef[];
+  /** Optional department/OU id for department-level data region checks (BP38). */
+  departmentId?: string;
 }
 
 /** What the check answers when it is only asked, without refusing anything. */
@@ -76,6 +78,8 @@ export interface RegionPolicyService {
   decide(context: ExecutionContext, action: ResidencyAction, target: ResidencyTarget): Promise<ResidencyDecision>;
   /** The region an organization belongs to. */
   regionOf(workspace: string): Promise<string>;
+  /** The deployment's own home region id, when known. */
+  homeRegion?(): string;
   /** Declares where a module's providers keep and compute data, asked again each time the list is shown. */
   declareProviders(module: string, source: (workspace: string) => Promise<ProviderPlacement[]>): void;
 }

@@ -5,6 +5,7 @@ End-to-end guide for installing, configuring, securing, monitoring, backing up, 
 This guide pulls together the daily operator workflows and links to the focused references for each subsystem:
 
 - [Installing a workspace server](installation.md) — storage, database engines, containers, environment variables, private IPv4 HTTPS, and firewall setup
+- [Single-machine performance and hardware sizing](performance.md) — 1–50 / 50–150 / 150–300 seat hardware table, PostgreSQL and Node.js tuning, and measured 300-seat benchmarks (`pnpm bench:300`)
 - [Local-network trial guide](trial.md) — repeatable internal LAN setup on a private IP with local CA trust and phone QR enrollment
 - [Accounts and signing in](accounts.md) — workspace accounts, OpenID Connect, SAML 2.0 Service Provider, OAuth 2.1 apps, and service accounts
 - [The workspace's own mail](workspace-mail.md) and [Mail cutover](mail-cutover.md) — domain verification, Stalwart or SMTP relay setup, and DNS records

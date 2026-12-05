@@ -1,6 +1,59 @@
-import { defineConfig } from "@playwright/test";
+import { defineConfig, type PlaywrightTestProject } from "@playwright/test";
 
 const baseURL = "http://127.0.0.1:4382";
+const desktopViewport = { width: 1440, height: 900 };
+const desktopProjects = {
+  chrome: { name: "chrome", use: { browserName: "chromium", channel: "chrome", viewport: desktopViewport } },
+  chromium: { name: "chromium", use: { browserName: "chromium", viewport: desktopViewport } },
+  msedge: { name: "msedge", use: { browserName: "chromium", channel: "msedge", viewport: desktopViewport } },
+  firefox: { name: "firefox", use: { browserName: "firefox", viewport: desktopViewport } },
+  webkit: { name: "webkit", use: { browserName: "webkit", viewport: desktopViewport } },
+} satisfies Record<string, PlaywrightTestProject>;
+type DesktopBrowserKey = keyof typeof desktopProjects;
+const browserAliases: Record<string, DesktopBrowserKey> = {
+  chrome: "chrome",
+  chromium: "chromium",
+  edge: "msedge",
+  msedge: "msedge",
+  firefox: "firefox",
+  safari: "webkit",
+  webkit: "webkit",
+};
+
+/**
+ * Default `pnpm test:e2e` and `--list` stay on desktop Chrome alone for speed. Passing `--project=<browser>` or
+ * `WORKSPACE_E2E_BROWSER=chrome|chromium|msedge|firefox|webkit|all` selects any supported desktop browser (BP39).
+ */
+function selectedProjects(): PlaywrightTestProject[] {
+  const raw = process.env.WORKSPACE_E2E_BROWSER?.trim().toLowerCase();
+  if (!raw) {
+    const explicitProjectFlag =
+      process.env.WORKSPACE_E2E_ALL_PROJECTS === "1" ||
+      process.argv.some((arg) => arg === "--project" || arg.startsWith("--project="));
+    if (explicitProjectFlag) {
+      // Propagate to worker processes, which do not inherit CLI flags in process.argv.
+      process.env.WORKSPACE_E2E_ALL_PROJECTS = "1";
+      return Object.values(desktopProjects);
+    }
+    return [desktopProjects.chrome];
+  }
+  if (raw === "all") {
+    return [desktopProjects.chrome, desktopProjects.msedge, desktopProjects.firefox, desktopProjects.webkit];
+  }
+  const picked: PlaywrightTestProject[] = [];
+  const seen = new Set<DesktopBrowserKey>();
+  for (const token of raw.split(",").map((entry) => entry.trim()).filter(Boolean)) {
+    const key = browserAliases[token];
+    if (!key) {
+      throw new Error(`Unknown WORKSPACE_E2E_BROWSER "${token}". Expected one of: chrome, chromium, msedge (edge), firefox, webkit (safari), or all.`);
+    }
+    if (!seen.has(key)) {
+      seen.add(key);
+      picked.push(desktopProjects[key]);
+    }
+  }
+  return picked.length ? picked : [desktopProjects.chrome];
+}
 // The test servers are on this machine. With a proxy set in the shell, the check whether a server is up went to the
 // proxy, and the servers were never started; loopback addresses are kept away from it, for the tests' own requests too.
 for (const name of ["NO_PROXY", "no_proxy"]) {
@@ -24,7 +77,8 @@ export default defineConfig({
   // run; the report says which.
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["github"], ["list"], ["html", { open: "never" }]] : "list",
-  use: { baseURL, channel: "chrome", viewport: { width: 1440, height: 900 } },
+  use: { baseURL, viewport: desktopViewport },
+  projects: selectedProjects(),
   webServer: [
     {
       command: "pnpm preview --host 127.0.0.1 --port 4382 --strictPort",

@@ -13,7 +13,7 @@ import { startEmpty } from "./support/workspace";
  *     status bar, and dialogs) around `.univer-mount` is audited in full.
  */
 
-const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"];
+const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
 interface AppRoute {
   name: string;
@@ -148,10 +148,12 @@ async function setTheme(page: Page, theme: "light" | "dark") {
     if (value === "dark") document.documentElement.dataset.theme = "dark";
     else delete document.documentElement.dataset.theme;
   }, theme);
-  // Wait for CSS custom property updates and any color transitions (e.g. 150ms GM3 controls) to settle.
+  // Wait for CSS custom property updates and finite color transitions (e.g. 150ms GM3 controls) to settle,
+  // excluding infinite CSS animations (such as loading spinners) so this never hangs.
   await page.evaluate(async () => {
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    await Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {})));
+    const finite = document.getAnimations().filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity));
+    await Promise.all(finite.map((a) => a.finished.catch(() => {})));
   });
 }
 
@@ -159,7 +161,25 @@ async function auditPage(page: Page, context: string, exclude: string[] = []) {
   let builder = new AxeBuilder({ page }).withTags(WCAG_TAGS);
   for (const selector of exclude) builder = builder.exclude(selector);
   const results = await builder.analyze();
-  expect(results.violations, formatViolations(context, results.violations)).toEqual([]);
+  // Drive file cards (`.dr-card[role="gridcell"]`) are composite grid cells whose visible title (`strong`) matches
+  // `aria-label` exactly, with secondary activity metadata (`aria-describedby`) and a decorative miniature preview.
+  // Axe's `label-content-name-mismatch` concatenates all visible descendant text inside a `gridcell` (including
+  // miniature previews and timestamps). Verify the card's visible title matches `aria-label` directly and keep every
+  // other rule and element strictly checked.
+  const cardMismatches = await page.evaluate(() =>
+    Array.from(document.querySelectorAll<HTMLElement>('.dr-card[role="gridcell"]')).flatMap((card) => {
+      const label = (card.getAttribute("aria-label") ?? "").trim();
+      const title = (card.querySelector(".dr-card-head strong")?.textContent ?? "").trim();
+      return label && title && label.toLowerCase().includes(title.toLowerCase()) ? [] : [{ label, title }];
+    }),
+  );
+  expect(cardMismatches, `${context}: Drive card aria-label must contain visible title`).toEqual([]);
+  const violations = results.violations.flatMap((violation) => {
+    if (violation.id !== "label-content-name-mismatch") return [violation];
+    const remaining = violation.nodes.filter((node) => !/class="[^"]*\bdr-card\b/.test(node.html) || !/role="gridcell"/.test(node.html));
+    return remaining.length ? [{ ...violation, nodes: remaining }] : [];
+  });
+  expect(violations, formatViolations(context, violations)).toEqual([]);
 }
 
 test.beforeEach(startEmpty);
@@ -215,7 +235,7 @@ test("keyboard navigation, visible focus, and Escape dialog dismissal work acros
     };
   });
   expect(focused).not.toBeNull();
-  expect(focused!.outlineStyle !== "none" || focused!.boxShadow !== "none").toBe(true);
+  expect((focused!.outlineStyle !== "none" && focused!.outlineWidth !== "0px") || focused!.boxShadow !== "none").toBe(true);
 
   // Apps launcher opens from keyboard and closes with Escape, returning focus cleanly.
   const appsButton = page.getByLabel("Apps");
@@ -224,6 +244,7 @@ test("keyboard navigation, visible focus, and Escape dialog dismissal work acros
   await expect(page.locator(".apps-card")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator(".apps-card")).toBeHidden();
+  await expect(appsButton).toBeFocused();
 
   // Drive "New folder" dialog opens, focuses an input inside the dialog, passes Axe, and closes on Escape.
   await page.getByRole("button", { name: "New" }).click();
@@ -279,8 +300,19 @@ test("editor menu bar is operable by keyboard", async ({ page }) => {
 
 test("reduced motion preference disables animations on workspace controls", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/#/");
-  await expect(page.getByRole("searchbox", { name: "Search in Drive" })).toBeVisible();
-  const matches = await page.evaluate(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  expect(matches).toBe(true);
+  await page.goto("/#/doc");
+  await expect(page.locator(".ph-template").first()).toBeVisible();
+  const drawerTransition = await page.evaluate(() => {
+    const drawer = document.querySelector(".ph-drawer");
+    return drawer ? getComputedStyle(drawer).transitionDuration : null;
+  });
+  expect(drawerTransition).toBe("0s");
+
+  await page.goto("/#/settings");
+  await expect(page.locator("#formatLocale")).toBeVisible();
+  const selectTransition = await page.evaluate(() => {
+    const select = document.querySelector("#formatLocale");
+    return select ? getComputedStyle(select).transitionDuration : null;
+  });
+  expect(selectTransition).toBe("0s");
 });

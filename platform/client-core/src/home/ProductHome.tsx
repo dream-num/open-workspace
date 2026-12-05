@@ -199,7 +199,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
         {query && <button type="button" aria-label={t("workspace.clearSearch")} title={t("workspace.clearSearch")}
           onClick={() => { setQuery(""); search.current?.focus(); }}><X size={22}/></button>}
       </form>}
-      language={other && <button type="button" className="ph-language" aria-label={t("workspace.language")} title={t("workspace.language")}
+      language={other && <button type="button" className="ph-language" aria-label={`${t("workspace.language")}: ${other === "en-US" ? "EN" : "中文"}`} title={t("workspace.language")}
         onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
       panels={<AppPanels current={app.id}/>}
       launcher={<AppsLauncher current={app.id}/>}
@@ -263,10 +263,10 @@ export default function ProductHome({ app, files }: AppPageProps) {
         </div>}
         {shown.length > 0 && view === "grid" && <div className="ph-width ph-grid">
           {shown.map((file) => <article className="ph-card" key={file.id}>
-            <a className="ph-card-thumb" href={filePath(file)} aria-label={t("workspace.openName", { name: file.name })}>
+            <a className="ph-card-thumb" href={filePath(file)} tabIndex={-1} aria-hidden="true">
               <Cover file={file}><Miniature kind={kind} templateId={file.templateId} preview={file.preview}/></Cover></a>
             <div className="ph-card-meta">
-              <a className="ph-card-title" href={filePath(file)} title={file.name} tabIndex={-1}><UserText>{file.name}</UserText></a>
+              <a className="ph-card-title" href={filePath(file)} title={file.name}><UserText>{file.name}</UserText></a>
               <div className="ph-card-row"><ProductIcon kind={kind} size={20}/>
                 <span>{t(byOpening ? "workspace.opened" : "workspace.modified")} <time>{activityText(file)}</time></span></div>
               {fileMenu(file)}

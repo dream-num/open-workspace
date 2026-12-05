@@ -49,7 +49,7 @@ export function ProductBar({ app, search, brand, navigation, drawer }: {
       {search.value && <button type="button" aria-label={t("workspace.clearSearch")} title={t("workspace.clearSearch")}
         onClick={() => { search.onChange(""); field.current?.focus(); }}><X size={22}/></button>}
     </form>}
-    language={other && <button type="button" className="ph-language" aria-label={t("workspace.language")} title={t("workspace.language")}
+    language={other && <button type="button" className="ph-language" aria-label={`${t("workspace.language")}: ${other === "en-US" ? "EN" : "中文"}`} title={t("workspace.language")}
       onClick={() => chooseInterfaceLocale(other)}>{other === "en-US" ? "EN" : "中文"}</button>}
     panels={<AppPanels current={app.id}/>}
     launcher={<AppsLauncher current={app.id}/>}

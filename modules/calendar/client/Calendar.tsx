@@ -381,7 +381,7 @@ function TimeGrid({ days, today, occurrences, todos, todoActions, busy, toLocal,
   };
   return <div className="cal-time" role="grid" aria-label={t("calendar.calendar")} style={{ "--days": days.length } as CSSProperties}>
     <div className="cal-heads" role="row">
-      <span className="cal-gutter cal-zone" role="columnheader">{offsetLabel(zone, new Date(now))}</span>
+      <span className="cal-gutter cal-zone" role="rowheader">{offsetLabel(zone, new Date(now))}</span>
       {days.map((day) => <div key={day} role="columnheader" className={`cal-head ${day === today ? "today" : ""}`}>
         <span className="cal-weekday">{dateText(day, locale, { weekday: "short" })}</span>
         <button type="button" className="cal-date" aria-label={dateText(day, locale, { weekday: "long", month: "long", day: "numeric" })} aria-current={day === today ? "date" : undefined}
@@ -446,7 +446,9 @@ function MonthGrid({ days, month, today, occurrences, todos, onTodo, toLocal, zo
         const { day: number, month: monthOf } = parsePlainDate(day);
         return <div key={day} role="gridcell" className={`cal-cell ${monthOf !== month ? "outside" : ""}`} onClick={(click) => { if (click.target === click.currentTarget) onNew(day); }}>
           <button type="button" className={`cal-cell-date ${day === today ? "today" : ""}`} aria-current={day === today ? "date" : undefined}
-            aria-label={dateText(day, locale, { weekday: "long", month: "long", day: "numeric" })} onClick={() => onDay(day)}>
+            aria-label={number === 1
+              ? `${dateText(day, locale, { month: "short", day: "numeric" })}, ${dateText(day, locale, { weekday: "long", month: "long", day: "numeric" })}`
+              : dateText(day, locale, { weekday: "long", month: "long", day: "numeric" })} onClick={() => onDay(day)}>
             {number === 1 ? dateText(day, locale, { month: "short", day: "numeric" }) : number}
           </button>
           {here.slice(0, 3).map((occurrence) => <button key={occurrence.id} type="button" className={inAllDayRow(occurrence) ? "cal-bar" : "cal-chip"} onClick={() => onOpen(occurrence)}

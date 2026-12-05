@@ -158,7 +158,9 @@ test("MAT-EXT-02: Admin toggles external mail accounts policy while Web Mail con
     if (adaId) await call(hedy, "mail.admin.account.end", { user: adaId }).catch(() => undefined);
     await call(hedy, "mail.external.policy.set", { allowed: true, providers: ["gmail", "microsoft", "imap"] }).catch(() => undefined);
     await setting(hedy, "mail.google.clientId", undefined).catch(() => undefined);
+    await setting(hedy, "mail.google.clientSecret", undefined).catch(() => undefined);
     await setting(hedy, "mail.microsoft.clientId", undefined).catch(() => undefined);
+    await setting(hedy, "mail.microsoft.clientSecret", undefined).catch(() => undefined);
     await call(hedy, "mailfixture.provider.point", { endpoints: {} }).catch(() => undefined);
     await closeAccounts(accounts);
   }

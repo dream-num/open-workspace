@@ -207,6 +207,10 @@ test("BP23: Admin runs bulk <100-person IMAP migration wizard with CSV, folder p
     await expect(hedy.getByRole("list", { name: "Messages" })).toContainText(`Bulk Migrated Memo ${stamp}`, { timeout: 15_000 });
   } finally {
     await imap.close();
+    for (const binding of (await call<{ bindings?: { user?: string; serviceAccount?: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
+      const target = binding.serviceAccount ? { serviceAccount: binding.serviceAccount } : binding.user ? { user: binding.user } : undefined;
+      if (target) await call(hedy, "mail.admin.binding.set", { ...target, address: binding.address, bound: false }).catch(() => undefined);
+    }
     await setSetting(hedy, "mail.stalwart.mode", undefined).catch(() => undefined);
     await setSetting(hedy, "mail.stalwart.url", undefined).catch(() => undefined);
     await setSetting(hedy, "mail.stalwart.secret", undefined).catch(() => undefined);
@@ -304,6 +308,10 @@ test("BP23: Member self-service mail import respects org policy and imports pers
     await expect(grace.getByRole("list", { name: "Messages" })).toContainText(`Personal IMAP Hello ${stamp}`, { timeout: 15_000 });
   } finally {
     await imap.close();
+    for (const binding of (await call<{ bindings?: { user?: string; serviceAccount?: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
+      const target = binding.serviceAccount ? { serviceAccount: binding.serviceAccount } : binding.user ? { user: binding.user } : undefined;
+      if (target) await call(hedy, "mail.admin.binding.set", { ...target, address: binding.address, bound: false }).catch(() => undefined);
+    }
     await setSetting(hedy, "mail.import.personal", undefined).catch(() => undefined);
     await setSetting(hedy, "mail.stalwart.mode", undefined).catch(() => undefined);
     await setSetting(hedy, "mail.stalwart.url", undefined).catch(() => undefined);

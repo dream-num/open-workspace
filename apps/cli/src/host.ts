@@ -495,6 +495,10 @@ export async function hostCommand(
   }
 
   if (command === "upgrade") {
+    if (flag(args, "--help") || flag(args, "-h")) {
+      terminal.out("Use: open-workspace upgrade [--check | --rollback | status] [--data DIR] [--backup-dir DIR] [--key-file FILE] [--mail-dir DIR] [--health-url URL] [--dry-run] [--json]");
+      return exitCodes.ok;
+    }
     const sub = args[0] && !args[0].startsWith("--") ? args.shift() : undefined;
     const checkOnly = flag(args, "--check") || sub === "check";
     const rollback = flag(args, "--rollback") || sub === "rollback";
@@ -504,7 +508,7 @@ export async function hostCommand(
     }
     const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
     if (checkOnly) {
-      if (rollback || dryRun) throw usageError("--check cannot be combined with --rollback or --dry-run.");
+      if (rollback || dryRun || sub === "status") throw usageError("--check cannot be combined with --rollback, --dry-run or status.");
       nothingElse(args);
       const report = await checkUpgradeReadiness(data, env);
       if (json) {
@@ -527,6 +531,16 @@ export async function hostCommand(
     const applyCommand = option(args, "--apply-command");
     const healthUrl = option(args, "--health-url");
     nothingElse(args);
+    if (sub === "status") {
+      if (rollback || dryRun || applyCommand || fromBackup || healthUrl || fromVersion || toVersion || keyFile || secretKeyFile || mailDir || journalPath) {
+        throw usageError("upgrade status accepts only --data, --backup-dir and --json.");
+      }
+    }
+    if (rollback) {
+      if (dryRun || applyCommand || fromVersion || toVersion) {
+        throw usageError("--rollback cannot be combined with --dry-run, --apply-command, --from-version or --to-version.");
+      }
+    }
     if (fromBackup && !rollback) throw usageError("--from is only valid with --rollback.");
     const { executeUpgradeCommand } = await import("./upgrade.ts");
     return await executeUpgradeCommand({

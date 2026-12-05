@@ -211,7 +211,7 @@ test("BKP-AT-02: rollback refuses a tampered checkpoint without destroying curre
   await db.close();
   writeFileSync(join(dataDir, "blobs", "keep"), "live-bytes");
 
-  const env = { WORKSPACE_DATA: dataDir, WORKSPACE_DATABASE: "sqlite" };
+  const env = { WORKSPACE_DATA: dataDir, WORKSPACE_DATABASE: "sqlite", WORKSPACE_SECRET_KEY: randomBytes(32).toString("base64") };
 
   // --backup-dir inside dataDir must be rejected.
   const nested = terminal(work);
@@ -231,4 +231,76 @@ test("BKP-AT-02: rollback refuses a tampered checkpoint without destroying curre
   assert.equal(await main(["upgrade", "--rollback", "--data", dataDir, "--backup-dir", backupRoot], badRollback.shell, env), exitCodes.failed);
   assert.match(badRollback.err.join("\n"), /failed verification/);
   assert.equal(readFileSync(join(dataDir, "blobs", "keep"), "utf8"), "live-bytes");
+});
+
+test("BKP-AT-02: flag conflicts, health-url validation, >64KB stdout apply command, post-rollback health failure preservation, syslog refusal, and corrupt state", async (context) => {
+  const work = temporary(context, "hardening");
+  const dataDir = join(work, "data");
+  const backupRoot = join(work, "upgrades");
+  mkdirSync(join(dataDir, "blobs"), { recursive: true });
+  const db = await openWorkspaceDatabase("sqlite", { directory: dataDir });
+  await db.accounts.putUser({ id: "ada", name: "Ada", email: "ada@example.com" }, Date.now(), true);
+  await db.close();
+  writeFileSync(join(dataDir, "blobs", "doc-1"), "original-bytes");
+  const env = { WORKSPACE_DATA: dataDir, WORKSPACE_DATABASE: "sqlite", WORKSPACE_SECRET_KEY: randomBytes(32).toString("base64") };
+
+  // `upgrade --help` works cleanly.
+  const help = terminal(work);
+  assert.equal(await main(["upgrade", "--help"], help.shell, env), exitCodes.ok);
+  assert.match(help.out.join("\n"), /--rollback/);
+
+  // Conflicting flags are refused with usage exit code without modifying anything.
+  for (const args of [
+    ["upgrade", "--rollback", "--dry-run", "--data", dataDir, "--backup-dir", backupRoot],
+    ["upgrade", "--rollback", "--apply-command", "true", "--data", dataDir, "--backup-dir", backupRoot],
+    ["upgrade", "--rollback", "--to-version", "2.0.0", "--data", dataDir, "--backup-dir", backupRoot],
+    ["upgrade", "status", "--rollback", "--data", dataDir, "--backup-dir", backupRoot],
+    ["upgrade", "status", "--dry-run", "--data", dataDir, "--backup-dir", backupRoot],
+    ["upgrade", "status", "--health-url", "http://127.0.0.1/health", "--data", dataDir, "--backup-dir", backupRoot],
+    ["upgrade", "--check", "--rollback", "--data", dataDir],
+    ["upgrade", "--data", dataDir, "--health-url", "file:///etc/passwd"],
+    ["upgrade", "--data", dataDir, "--health-url", "http://user:pass@127.0.0.1:3010/health"],
+  ]) {
+    const run = terminal(work);
+    assert.equal(await main(args, run.shell, env), exitCodes.usage, `Expected usage error for ${args.join(" ")}`);
+  }
+
+  // `--apply-command` writing >128 KB to stdout must not deadlock on a full pipe buffer.
+  const noisyScript = join(work, "noisy-apply.mjs");
+  writeFileSync(noisyScript, "process.stdout.write('x'.repeat(200_000));\n");
+  const noisy = terminal(work);
+  assert.equal(
+    await main(["upgrade", "--data", dataDir, "--backup-dir", backupRoot, "--apply-command", `"${process.execPath}" "${noisyScript}"`, "--json"], noisy.shell, env),
+    exitCodes.ok,
+    noisy.err.join("\n"),
+  );
+  assert.equal(JSON.parse(noisy.out.join("\n")).status, "completed");
+
+  // Manual rollback refuses write-only syslog:// journal without --journal BEFORE touching live files.
+  writeFileSync(join(dataDir, "blobs", "doc-1"), "mutated-before-syslog-check");
+  const syslogRollback = terminal(work);
+  assert.equal(
+    await main(["upgrade", "--rollback", "--data", dataDir, "--backup-dir", backupRoot], syslogRollback.shell, { ...env, WORKSPACE_JOURNAL: "syslog://127.0.0.1:514" }),
+    exitCodes.failed,
+  );
+  assert.match(syslogRollback.err.join("\n"), /--journal/);
+  assert.equal(readFileSync(join(dataDir, "blobs", "doc-1"), "utf8"), "mutated-before-syslog-check", "live data untouched on preflight refusal");
+
+  // Manual rollback with a failing `--health-url` commits & keeps verified restored files intact (never reverts to broken staging).
+  const unhealthyUrl = await healthServer(context, 503);
+  const rbBadHealth = terminal(work);
+  assert.equal(
+    await main(["upgrade", "--rollback", "--data", dataDir, "--backup-dir", backupRoot, "--health-url", unhealthyUrl], rbBadHealth.shell, env),
+    exitCodes.failed,
+  );
+  assert.equal(readFileSync(join(dataDir, "blobs", "doc-1"), "utf8"), "original-bytes", "verified restored data is preserved even if post-rollback HTTP probe fails");
+  const afterBadProbe = await readUpgradeState(backupRoot);
+  assert.equal(afterBadProbe?.status, "rolled_back");
+  assert.equal(afterBadProbe?.healthCheck?.ok, false);
+
+  // Corrupt upgrade-state.json throws a clean CliError.
+  writeFileSync(join(backupRoot, UPGRADE_STATE_FILE), "{not-valid-json");
+  const corruptStatus = terminal(work);
+  assert.equal(await main(["upgrade", "status", "--data", dataDir, "--backup-dir", backupRoot], corruptStatus.shell, env), exitCodes.failed);
+  assert.match(corruptStatus.err.join("\n"), /corrupt or invalid JSON/);
 });

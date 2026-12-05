@@ -60,7 +60,13 @@ async function dumpable(url: string) {
 async function runCli(args: string[], env: Record<string, string>, expectCode = 0): Promise<{ stdout: string; stderr: string; code: number }> {
   try {
     const { stdout, stderr } = await execFileAsync(process.execPath, ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", cliMain, ...args], {
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, SystemRoot: process.env.SystemRoot, ...env },
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        SystemRoot: process.env.SystemRoot,
+        ...(process.env.DOCKER_HOST ? { DOCKER_HOST: process.env.DOCKER_HOST } : {}),
+        ...env,
+      },
       encoding: "utf8",
     });
     assert.equal(0, expectCode, `Expected exit code ${expectCode}, got 0.\nstdout: ${stdout}\nstderr: ${stderr}`);
@@ -177,6 +183,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     const mailArchiveDbPath = join(mailDir, "stalwart-archive.sqlite3");
     const liveMailDb = new Database(mailArchiveDbPath);
+    context.after(() => { try { liveMailDb.close(); } catch { /* already closed */ } });
     liveMailDb.exec("PRAGMA journal_mode = WAL; CREATE TABLE archived_messages (id TEXT PRIMARY KEY, subject TEXT NOT NULL, body_sha TEXT NOT NULL);");
     liveMailDb.prepare("INSERT INTO archived_messages (id, subject, body_sha) VALUES (?, ?, ?)").run("msg-001", "Q4 Budget", sha256(emlBytes));
     liveMailDb.prepare("INSERT INTO archived_messages (id, subject, body_sha) VALUES (?, ?, ?)").run("msg-002", "Board Pack", sha256(attachmentBytes));
@@ -354,7 +361,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     await restored.server.close();
 
-    // 7. Exercise `open-workspace upgrade` with a simulated mutation + failed post-upgrade health check -> automatic rollback!
+    // 7. Exercise `open-workspace upgrade` with a simulated DB + blob + mail mutation + failed post-upgrade health check -> automatic rollback!
     const badHealthUrl = await failingHealthServer(context);
     const corruptScript = join(work, "mutate-on-upgrade.mjs");
     writeFileSync(
@@ -364,6 +371,24 @@ import { join } from "node:path";
 const blobsDir = join(process.env.WORKSPACE_DATA, "blobs");
 for (const entry of readdirSync(blobsDir)) writeFileSync(join(blobsDir, entry), "CORRUPTED-UPGRADE-BLOB");
 writeFileSync(join(process.env.WORKSPACE_MAIL_BACKUP_DIR, "attachments", "budget-q4.bin"), "CORRUPTED-UPGRADE-MAIL");
+if (process.env.WORKSPACE_DATABASE === "postgres") {
+  const { default: pg } = await import("pg");
+  const client = new pg.Client({ connectionString: process.env.WORKSPACE_DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query("UPDATE config_values SET value = '\\"CORRUPTED-CORP\\"' WHERE key = 'workspace.brand.name'");
+  } finally {
+    await client.end();
+  }
+} else {
+  const { default: Database } = await import("libsql");
+  const db = new Database(join(process.env.WORKSPACE_DATA, "workspace.sqlite"));
+  try {
+    db.prepare("UPDATE config_values SET value = ? WHERE key = ?").run('"CORRUPTED-CORP"', "workspace.brand.name");
+  } finally {
+    db.close();
+  }
+}
 `,
     );
 

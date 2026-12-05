@@ -200,7 +200,7 @@ if (command === "start" || command.startsWith("--")) {
   const input = values.file ? await readFile(values.file, "utf8") : await new Response(process.stdin).text();
   await saveLicense(dataPath(values.data), input);
   console.log("Deployment license stored. Restart the workspace server to apply it.");
-} else if (process.platform === "win32" && (command === "service" && args[1] === "install" || command === "upgrade" && args[1] !== "check" && !args.includes("--check"))) {
+} else if (process.platform === "win32" && (command === "service" && args[1] === "install" || command === "upgrade" && args.some(arg => arg === "--msi" || arg.startsWith("--msi=")))) {
   const { values } = parseArgs({ args: args.slice(command === "service" ? 2 : 1), options: { msi: { type: "string" } } });
   const restart = await installWindowsMsi(values.msi);
   console.log(restart ? "Windows Installer completed. Restart the machine to finish the update." : "Windows Installer completed.");
@@ -289,10 +289,11 @@ if (command === "start" || command.startsWith("--")) {
       "apply-command": { type: "string" },
       "health-url": { type: "string" },
       json: { type: "boolean" },
+      help: { type: "boolean", short: "h" },
     },
   });
   const singleMachine = Boolean(
-    values.check || values.rollback || values["dry-run"] || values.data !== undefined ||
+    values.help || values.check || values.rollback || values["dry-run"] || values.data !== undefined ||
     values["backup-dir"] !== undefined || values.from !== undefined || values["key-file"] !== undefined ||
     values["secret-key-file"] !== undefined || values["mail-dir"] !== undefined ||
     values.journal !== undefined || values["from-version"] !== undefined || values["to-version"] !== undefined ||

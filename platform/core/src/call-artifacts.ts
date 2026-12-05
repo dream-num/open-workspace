@@ -20,10 +20,14 @@ export const processingTransitions: Transitions<ProcessingState> = {
   ready: [], partial: [], failed: [], cancelled: [],
 };
 export const recordingModes = ["audio", "tracks", "composed"] as const;
+/** Video and shared-screen recording quality: standard 720p, high 1080p, or high-detail shared screen (BP27). */
+export const recordingQualities = ["standard", "high", "screen_hd"] as const;
+export type RecordingQuality = (typeof recordingQualities)[number];
 export interface Recording {
   id: string;
   callId: string;
   mode: (typeof recordingModes)[number];
+  quality?: RecordingQuality;
   state: RecordingState;
   manifestRef?: ResourceRef;
   timeline: { startedAt: number; durationMs?: number; gaps: { startMs: number; endMs: number }[] };
@@ -63,6 +67,12 @@ export interface TranscriptMatches {
   segments: TranscriptSegment[];
   nextCursor?: string;
 }
+export interface TranscriptDriveFile {
+  file: string;
+  folder?: string;
+  name: string;
+  at: number;
+}
 export interface Transcript {
   id: string;
   /** Where the transcript came from: a finished recording, or live room hearing while the hosting agent took notes (AGH-114). */
@@ -80,6 +90,8 @@ export interface Transcript {
   originalRevision?: number;
   latestRevision?: number;
   edited?: { by: string; at: number };
+  /** Separate transcript document filed in Drive (BP27). */
+  driveFile?: TranscriptDriveFile;
   you?: { export: boolean; edit?: boolean };
 }
 /** A summary item cites the exact source revision and time span of the supporting speech. */
@@ -154,7 +166,7 @@ const array = (items: JsonSchema) => ({ type: "array", items });
 const resource = object({ workspace: id, type: id, id, source: object({ connection: id, id }) }, ["workspace", "type", "id"]);
 const span = { startMs: number, endMs: number };
 export const recordingSchema = object({
-  id, callId: id, mode: { enum: recordingModes }, state: { enum: recordingStates }, manifestRef: resource,
+  id, callId: id, mode: { enum: recordingModes }, quality: { enum: recordingQualities }, state: { enum: recordingStates }, manifestRef: resource,
   timeline: object({ startedAt: number, durationMs: number, gaps: array(object(span)) }, ["startedAt", "gaps"]), revision: number,
 }, ["id", "callId", "mode", "state", "timeline", "revision"]);
 const passageEvidence = object({
@@ -170,12 +182,16 @@ export const searchTranscript = {
   }, required: ["transcript", "revision", "query"], additionalProperties: false },
   output: object({ revision: number, segments: transcriptSegments, nextCursor: id }, ["revision", "segments"]),
 } as const;
+export const transcriptDriveFileSchema = object({
+  file: id, folder: id, name: text, at: number,
+}, ["file", "name", "at"]);
 export const transcriptSchema: JsonSchema = {
   ...object({
     id, source: { enum: [...transcriptSources] }, recordingRef: resource, liveSource: liveTranscriptSourceSchema,
     sourceRevision: number, state: { enum: processingStates }, language: id, revision: number,
     segments: transcriptSegments,
     originalRevision: number, latestRevision: number, edited: object({ by: id, at: number }),
+    driveFile: transcriptDriveFileSchema,
     you: object({ export: { type: "boolean" }, edit: { type: "boolean" } }, ["export"]),
   }, ["id", "sourceRevision", "state", "language", "revision", "segments"]),
   anyOf: [{ required: ["recordingRef"] }, { required: ["liveSource"] }],
@@ -275,7 +291,7 @@ export interface RecordingView extends Recording {
 /** Whether a call is being recorded, as everyone in it sees it, without any right on the recording (RTC-037). */
 export interface CallRecordingStatus {
   call: string;
-  recording?: { id: string; state: RecordingState; mode: (typeof recordingModes)[number]; startedAt?: number; startedBy: { id: string; name: string }; startedByAgent?: { id: string; name: string; delegation?: string } };
+  recording?: { id: string; state: RecordingState; mode: (typeof recordingModes)[number]; quality?: RecordingQuality; startedAt?: number; startedBy: { id: string; name: string }; startedByAgent?: { id: string; name: string; delegation?: string } };
   /** What the caller may do now, and why not. */
   start: { allowed: boolean; reason?: string };
   stop: { allowed: boolean; reason?: string };
@@ -303,6 +319,6 @@ export const recordingViewSchema = object({
 }, ["id", "callId", "mode", "state", "timeline", "revision", "workspace", "origin", "startedBy", "requestedAt", "encryption", "tracks", "marks", "objects", "you"]);
 const permission = object({ allowed: { type: "boolean" }, reason: text }, ["allowed"]);
 export const callRecordingStatusSchema = object({
-  call: id, recording: object({ id, state: { enum: recordingStates }, mode: { enum: recordingModes }, startedAt: number, startedBy: object({ id, name: text }), startedByAgent: startedByAgentSchema }, ["id", "state", "mode", "startedBy"]),
+  call: id, recording: object({ id, state: { enum: recordingStates }, mode: { enum: recordingModes }, quality: { enum: recordingQualities }, startedAt: number, startedBy: object({ id, name: text }), startedByAgent: startedByAgentSchema }, ["id", "state", "mode", "startedBy"]),
   start: permission, stop: permission, encryption: { const: "transport" },
 }, ["call", "start", "stop", "encryption"]);

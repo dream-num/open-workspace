@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import type { ListeningState } from "@open-workspace/core/call";
 import type { AttendeeAgentView } from "@open-workspace/core/call-agent";
+import type { MeetExternalInvite, MeetingAutoCapture } from "@open-workspace/core/call-management";
 
 /*
  * Names that look like messages and are not: the module's events and the origin of its calls. Written in parts so that
@@ -16,6 +17,8 @@ export const MEET_EVENTS = {
   minutesReviewRequested: dotted("meet", "minutes", "held"),
   attendeeAgentChanged: dotted("meet", "attendee", "agent", "changed"),
   attendeeNotesReady: dotted("meet", "attendee", "notes", "ready"),
+  hostDelegated: dotted("meet", "host", "delegated"),
+  externalInvited: dotted("meet", "external", "invited"),
 };
 export const CALL_ORIGIN = dotted("meet", "call");
 /** The service Meet's calls are held on, as the session names it among the organization's services turned off. */
@@ -27,6 +30,8 @@ export interface MeetingView {
   id: string; code: string; link: string; title?: string; host: { id: string; name: string }; cohosts: string[]; invitees: string[];
   start?: number; end?: number; timeZone: string; recurrence?: string; access: "open" | "trusted" | "restricted"; guests: boolean;
   allowAttendingAgents?: boolean;
+  autoCapture?: MeetingAutoCapture;
+  externalInvitees?: MeetExternalInvite[];
   attendingAgents?: AttendeeAgentView[];
   createdAt: number; revision: number; you: "host" | "cohost" | "invited" | "none"; call?: { id: string; state: string; startedAt?: number; listening?: ListeningState[] };
   /** G7: the schedule as instants, on the meeting's own wall clock, and the occurrence it is held at now or next. */

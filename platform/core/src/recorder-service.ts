@@ -1,3 +1,4 @@
+import type { RecordingQuality } from "./call-artifacts.ts";
 import type { MediaExitTarget, MediaRtpParameters, MediaSrtpParameters } from "./media-service.ts";
 
 /*
@@ -145,7 +146,7 @@ export type RecorderFinal = { state: "running"; progress?: number } | { state: "
 export interface RecorderRpc {
   "node.describe": { request: Record<string, never>; response: RecorderNode };
   /** Opens a session, or answers the one this recording has. */
-  "session.open": { request: { operationId: string; recordingId: string; workspace: string; mode: RecorderMode }; response: RecorderSession };
+  "session.open": { request: { operationId: string; recordingId: string; workspace: string; mode: RecorderMode; quality?: RecordingQuality }; response: RecorderSession };
   /** Opens a receiving address for a track and answers it; the workspace checks it before any exit is made there. */
   "track.add": { request: { operationId: string; recordingId: string; trackId: string; kind: "audio" | "video"; prepareSpeech?: boolean }; response: { target: MediaExitTarget } };
   /** Starts listening with what the exit sends; answers once it can receive, which is when the exit is resumed. */

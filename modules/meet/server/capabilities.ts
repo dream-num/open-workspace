@@ -1,5 +1,10 @@
 import { meetingConversationLinkSchema, meetingPostMinutesSettingsSchema } from "@open-workspace/core/call-after-meeting";
 import { attendanceChange, attendanceReport, attendanceSelection, type AttendanceChange, type AttendanceSelection } from "@open-workspace/core/call-attendance";
+import { recordingQualities } from "@open-workspace/core/call-artifacts";
+import {
+  appearanceTouchUpLevels, hostDelegateRoles, meetExternalInviteSchema, meetUserPreferencesSchema, meetingAutoCaptureSchema,
+  type HostDelegateRole, type MeetUserPreferences,
+} from "@open-workspace/core/call-management";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { attendanceCsv } from "./attendance.ts";
 import { callViewSchema, clientKinds, endpointModes, joinAnswerSchema, listeningStateSchema } from "@open-workspace/core/call";
@@ -58,6 +63,8 @@ const meetingSchema = {
     postMinutes: meetingPostMinutesSettingsSchema,
     access: { enum: [...meetingAccess] }, guests: { type: "boolean" },
     allowAttendingAgents: { type: "boolean", description: "Whether invited organization members may send their personal agent to attend this meeting (AGH-190)." },
+    autoCapture: meetingAutoCaptureSchema,
+    externalInvitees: { type: "array", items: meetExternalInviteSchema, description: "External guest emails invited to this meeting (visible to hosts and co-hosts)." },
     attendingAgents: { type: "array", items: attendeeAgentViewSchema, description: "Invited members who configured their personal agent to attend this meeting." },
     createdAt: { type: "integer" }, revision: { type: "integer" }, you: { enum: ["host", "cohost", "invited", "none"] },
     call: { type: "object", description: "The call that holds it now, if one does.", properties: { id: text, state: text, startedAt: { type: "integer" }, listening: { type: "array", items: listeningStateSchema } } },
@@ -76,6 +83,7 @@ const fields = {
   access: { enum: [...meetingAccess], description: "open: anyone in the organization with the link joins; trusted: members join and others ask; restricted: only people invited join and others ask." },
   guests: { type: "boolean", description: "Whether the organization's guests may ask to join." },
   allowAttendingAgents: { type: "boolean", description: "Whether invited organization members may send their personal agent to attend this meeting for them (AGH-190). Default true." },
+  autoCapture: meetingAutoCaptureSchema,
   invitees: { type: "array", maxItems: 200, items: { type: "string" }, description: "User ids of members invited by name, who join without asking." },
   cohosts: { type: "array", maxItems: 20, items: { type: "string" }, description: "User ids of members who co-host: they let people in, mute and remove." },
   languages: { ...languagesSchema, description: "The languages of its captions and its transcript, each its own. Given on a change, it replaces both; {} clears them." },
@@ -223,6 +231,86 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
       return { csv: attendanceCsv(report.attendees) };
     },
   };
-  const all = [create, get, list, update, start, join, sessions, call, post, messages, attendanceGet, attendanceSet, attendanceExport] as unknown as Capability[];
+  const hostDelegate: Capability<{ meeting?: string; call?: string; user: string; role: HostDelegateRole }> = {
+    definition: {
+      ...write, id: "meet.host.delegate", version: 1, module: "meet", effect: "write", idempotent: true,
+      acts: [{ act: "edit", resource: "meet.meeting", target: "meeting", when: "meeting", reaches: ["people"] }, { act: "host", resource: "rtc.call", target: "call", when: "call", reaches: ["people"] }],
+      description: "As the meeting's host, promote an active organization member to co-host, demote a co-host back to participant, or transfer primary hosting (moving yourself to co-host). Takes effect immediately on the running call.",
+      input: {
+        type: "object", required: ["user", "role"], additionalProperties: false,
+        properties: {
+          meeting: which.meeting,
+          call: { type: "string", minLength: 1, maxLength: 64, description: "The running call id (used to locate its meeting when meeting is omitted)." },
+          user: { type: "string", minLength: 1, maxLength: 128, description: "User id of the organization member." },
+          role: { enum: [...hostDelegateRoles], description: "cohost, host (transfer primary host), or participant (demote co-host)." },
+        },
+      },
+      output: {
+        type: "object", required: ["meeting", "previousRole", "role"],
+        properties: { meeting: meetingSchema, previousRole: { enum: [...hostDelegateRoles] }, role: { enum: [...hostDelegateRoles] } },
+      },
+    },
+    run: (input, ctx) => service.delegateHost(ctx, input),
+  };
+  const inviteExternal: Capability<{ meeting: string; email: string; name?: string }> = {
+    definition: {
+      ...write, id: "meet.external.invite", version: 1, module: "meet", effect: "write", idempotent: true,
+      acts: [{ act: "edit", resource: "meet.meeting", target: "meeting", reaches: ["people", "outside"] }],
+      description: "Invite an external attendee from another organization by email, honoring meet.guests and organization.trustedDomainsOnly. Only hosts and co-hosts may invite external guests.",
+      input: {
+        type: "object", required: ["meeting", "email"], additionalProperties: false,
+        properties: {
+          meeting: which.meeting,
+          email: { type: "string", minLength: 3, maxLength: 254, description: "External attendee's email address." },
+          name: { type: "string", minLength: 1, maxLength: 120, description: "Optional display name for the external attendee." },
+        },
+      },
+      output: { type: "object", required: ["invite", "meeting"], properties: { invite: meetExternalInviteSchema, meeting: meetingSchema } },
+    },
+    run: (input, ctx) => service.inviteExternal(ctx, input),
+  };
+  const revokeExternal: Capability<{ meeting: string; email: string }> = {
+    definition: {
+      ...write, id: "meet.external.revoke", version: 1, module: "meet", effect: "write", idempotent: true,
+      acts: [{ act: "edit", resource: "meet.meeting", target: "meeting", reaches: ["people"] }],
+      description: "Revoke an external attendee's invitation to a meeting, re-evaluating their admission on any running call.",
+      input: {
+        type: "object", required: ["meeting", "email"], additionalProperties: false,
+        properties: { meeting: which.meeting, email: { type: "string", minLength: 3, maxLength: 254 } },
+      },
+      output: { type: "object", required: ["revoked", "meeting"], properties: { revoked: { type: "boolean" }, meeting: meetingSchema } },
+    },
+    run: (input, ctx) => service.revokeExternal(ctx, input),
+  };
+  const preferencesGet: Capability<Record<string, never>> = {
+    definition: {
+      ...read, id: "meet.preferences.get", version: 1, module: "meet",
+      acts: [{ act: "read", resource: "meet.preference" }],
+      description: "Read your saved Meet device and media preferences: microphone noise suppression, studio sound enhancement, camera appearance touch-up, low-light adjustment and default shared-screen recording quality.",
+      input: { type: "object", additionalProperties: false, properties: {} },
+      output: one("preferences", meetUserPreferencesSchema),
+    },
+    run: async (_input, ctx) => ({ preferences: await service.preferencesGet(ctx) }),
+  };
+  const preferencesUpdate: Capability<Partial<Omit<MeetUserPreferences, "updatedAt">>> = {
+    definition: {
+      ...write, id: "meet.preferences.update", version: 1, module: "meet", effect: "write", idempotent: true,
+      acts: [{ act: "edit", resource: "meet.preference" }],
+      description: "Save your Meet microphone noise suppression, studio sound, camera appearance touch-up, video lighting adjustment and default recording quality preferences.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          noiseSuppression: { type: "boolean" },
+          studioSound: { type: "boolean" },
+          appearanceTouchUp: { enum: [...appearanceTouchUpLevels] },
+          lightingAdjustment: { type: "boolean" },
+          recordingQuality: { enum: [...recordingQualities] },
+        },
+      },
+      output: one("preferences", meetUserPreferencesSchema),
+    },
+    run: async (input, ctx) => ({ preferences: await service.preferencesUpdate(ctx, input) }),
+  };
+  const all = [create, get, list, update, start, join, sessions, call, post, messages, attendanceGet, attendanceSet, attendanceExport, hostDelegate, inviteExternal, revokeExternal, preferencesGet, preferencesUpdate] as unknown as Capability[];
   return calls ? all.map((capability) => onCalls.has(capability.definition.id) ? { ...capability, availability: calls } : capability) : all;
 }

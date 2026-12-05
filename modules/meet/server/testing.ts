@@ -212,4 +212,28 @@ export function meetRepositoryContract(name: string, make: () => MeetRepository 
     await store.removeAttendeeAgent("default", "m1", "grace");
     assert.equal(await store.attendeeAgent("default", "m1", "grace"), undefined);
   });
+
+  test(`${name}: auto-capture settings, external invites and user media preferences round-trip cleanly (BP27)`, async () => {
+    const store = await make();
+    const captured = meeting("m27", { autoCapture: { recording: true, transcript: true, notes: true, quality: "screen_hd" } });
+    await store.putMeeting(captured);
+    assert.deepEqual(await store.meeting("default", "m27"), captured);
+
+    await store.putExternalInvite({ id: "ext-1", workspace: "default", meeting: "m27", email: "Partner@Example.org", name: "Partner Guest", invitedBy: "ada", invitedAt: 100 });
+    const found = await store.externalInviteByEmail("default", "m27", "partner@example.org");
+    assert.equal(found?.email, "partner@example.org");
+    assert.equal((await store.externalInvites("default", "m27")).length, 1);
+    assert.equal(await store.revokeExternalInvite("default", "m27", "partner@example.org", 200), true);
+    assert.equal(await store.externalInviteByEmail("default", "m27", "partner@example.org"), undefined);
+
+    await store.putUserPreferences({
+      workspace: "default", user: "ada", noiseSuppression: true, studioSound: true,
+      appearanceTouchUp: "subtle", lightingAdjustment: true, recordingQuality: "screen_hd", updatedAt: 300,
+    });
+    assert.deepEqual(await store.userPreferences("default", "ada"), {
+      workspace: "default", user: "ada", noiseSuppression: true, studioSound: true,
+      appearanceTouchUp: "subtle", lightingAdjustment: true, recordingQuality: "screen_hd", updatedAt: 300,
+    });
+    assert.equal(await store.userPreferences("other", "ada"), undefined);
+  });
 }

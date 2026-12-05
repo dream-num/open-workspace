@@ -201,6 +201,6 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     removeGroupMember: (workspace, id, kind, memberId) => void removeGroupMember.run(workspace, id, kind, memberId),
     groupsOf: (workspace, userId) => (groupsOf.all(workspace, userId) as { id: string }[]).map((row) => row.id),
     groupsHolding: (workspace, id) => (groupsHolding.all(workspace, id) as { id: string }[]).map((row) => row.id),
-  }, { readJoins: ["members", "activeRoles", "membershipsOf", "groupsOf", "group", "administeredGroups"] });
+  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "administeredGroups"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

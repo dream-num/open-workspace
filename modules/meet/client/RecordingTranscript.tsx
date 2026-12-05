@@ -77,6 +77,23 @@ export function RecordingTranscript({ recording, clocks, media, play, compact }:
     } catch (error) { if (mounted.current) setProblem(errorText(error)); }
     finally { if (mounted.current) setPending(false); }
   }
+  const [driveLink, setDriveLink] = useState<{ file: string; name: string }>();
+  async function fileInDrive() {
+    if (!result?.you?.export) return;
+    setPending(true); setProblem(undefined);
+    try {
+      const filed = await callCapability<{ file: string; name: string }>("transcription.transcript.file", {
+        transcript: result.id,
+        expectedRevision: result.revision,
+        shareWithInvitees: true,
+      });
+      if (mounted.current) {
+        setDriveLink({ file: filed.file, name: filed.name });
+        refresh();
+      }
+    } catch (error) { if (mounted.current) setProblem(errorText(error)); }
+    finally { if (mounted.current) setPending(false); }
+  }
   async function exportSubtitles() {
     if (!result?.you?.export) return;
     setPending(true); setProblem(undefined);
@@ -109,7 +126,21 @@ export function RecordingTranscript({ recording, clocks, media, play, compact }:
         {result.revision < result.latestRevision && <button type="button" disabled={pending} onClick={() => setRevision(result.revision + 1 === result.latestRevision ? undefined : result.revision + 1)}>{t("meet.transcript.next")}</button>}
       </>}
       {result.segments.length > 0 && <TranscriptPassages key={result.id + ":" + result.revision} transcript={result} clocks={clocks} media={media} play={play} refresh={refresh}/>}
-      {result.you?.export && <button type="button" disabled={pending} onClick={() => void exportSubtitles()}>{t("meet.transcript.download")}</button>}
+      {result.state === "ready" && (result.driveFile || driveLink) && (
+        <p className="mr-transcript-drive">
+          <a data-testid="transcript-drive-link" href={`#/file/${(driveLink ?? result.driveFile)!.file}`} target="_blank" rel="noopener noreferrer">
+            {t("meet.transcript.openInDrive", { name: (driveLink ?? result.driveFile)!.name })}
+          </a>
+        </p>
+      )}
+      {result.state === "ready" && result.you?.export && (
+        <div className="mr-transcript-actions">
+          <button type="button" data-testid="transcript-file-drive" disabled={pending} onClick={() => void fileInDrive()}>
+            {t(result.driveFile || driveLink ? "meet.transcript.updateDrive" : "meet.transcript.saveToDrive")}
+          </button>
+          <button type="button" disabled={pending} onClick={() => void exportSubtitles()}>{t("meet.transcript.download")}</button>
+        </div>
+      )}
       {result.state === "ready" && !result.segments.length && <p>{t("meet.transcript.silence")}</p>}
     </>}
   </section>

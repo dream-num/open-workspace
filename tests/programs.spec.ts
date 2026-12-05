@@ -181,12 +181,15 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "meet_breakout_create", "meet_breakout_assign", "meet_breakout_open", "meet_breakout_broadcast", "meet_breakout_help", "meet_breakout_close", "meet_breakout_get",
     // After the meeting (MA9): posting/approving minutes, inspecting post status, listing/checking/muting action-item follow-ups.
     "meet_minutes_post", "meet_minutes_status", "meet_followup_list", "meet_followup_check", "meet_followup_mute",
+    // Meeting management, external guest invites, device preferences, audited media API and in-call assistant (BP27).
+    "meet_host_delegate", "meet_external_invite", "meet_external_revoke", "meet_preferences_get", "meet_preferences_update",
+    "meet_media_get", "meet_media_recording_get", "meet_media_transcript_get", "meet_assistant_ask",
     // Tidying what was said is offered once an organization turned it on; what would read aloud can always be asked (V5).
     "recording_permission_check",
     // Recordings (R5): what a call's people see of one, and each recording's own reading, export, sharing and deleting.
     // Starting one is listed once a recorder is configured, which this workspace has not.
     "recording_call_get", "recording_recording_stop", "recording_recording_get", "recording_recording_list", "recording_recording_export",
-    "recording_recording_share", "recording_recording_delete", "transcription_transcript_get", "transcription_transcript_find", "transcription_transcript_export", "transcription_transcript_edit", "transcription_transcript_search", "minutes_summary_get", "minutes_summary_find", "minutes_summary_edit", "minutes_summary_export", "minutes_summary_notify", "minutes_summary_propose", "models_voice_get", "models_voice_set", "models_speech_get",
+    "recording_recording_share", "recording_recording_delete", "transcription_transcript_get", "transcription_transcript_find", "transcription_transcript_export", "transcription_transcript_edit", "transcription_transcript_search", "transcription_transcript_file", "minutes_summary_get", "minutes_summary_find", "minutes_summary_edit", "minutes_summary_export", "minutes_summary_notify", "minutes_summary_propose", "models_voice_get", "models_voice_set", "models_speech_get",
     // A person's own model (A2) and current AI allowances (BP19, GEN-013); the fixture's document summaries ask the model inside the call, with no availability of their own.
     "models_allowances_get", "models_personal_get", "models_personal_set", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",

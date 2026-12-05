@@ -3,6 +3,7 @@ import type { AgentParticipant, CallAgentRole, CallView, ListeningState, Partici
 import type { AgendaActionItem, AgendaDecision, ParkedItem } from "@open-workspace/core/call-agenda";
 import type { AgentBlock, AgentState, AttendeeLeaveReason, AttendeeNoteKind, AttendeeNotesView, CallAgentFloor, CallAgentStage, CallAnswerStatus, CallOpenQuestion, CallSourceCitation, Caption, CaptionTranslation, LiveTranscriptSource, SpokenInterpretation } from "@open-workspace/core/call-agent";
 import type { CallTranslationPreference } from "@open-workspace/core/call-translation";
+import type { MeetingAutoCapture } from "@open-workspace/core/call-management";
 import type { VoiceFormat } from "@open-workspace/core/call-voice-service";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -389,6 +390,7 @@ export interface CallMeetingInfo {
     invitees: string[];
     conversation?: { id: string; thread?: string };
     minutesFile?: string;
+    autoCapture?: MeetingAutoCapture;
   } | undefined>;
 }
 export const CALL_MEETING_INFO = token<CallMeetingInfo>("meet.call-meeting-info", "meeting roster and linked minutes document for absent-invitee recaps", "on-use");

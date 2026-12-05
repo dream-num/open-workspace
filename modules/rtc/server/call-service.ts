@@ -112,7 +112,7 @@ export type AttachMedia = (ctx: ExecutionContext, answer: JoinAnswer) => Promise
 
 export function createCallService(repository: RtcRepository, directory: Pick<Memberships, "of" | "people">,
   events: Pick<Events, "publish">, now = Date.now, attach: AttachMedia = async (_ctx, answer) => answer,
-  options: { membership?: boolean; meetingLimit?(): Promise<number>; presenting?(workspace: string, call: string): CallPresentation | undefined } = {}): RtcCallService {
+  options: { membership?: boolean; meetingLimit?(): Promise<number>; maxDurationMinutes?(workspace: string): Promise<number>; presenting?(workspace: string, call: string): CallPresentation | undefined } = {}): RtcCallService {
   const rules = new Map<string, CallOriginRules>();
   const restrictListeners = new Set<(notice: CallRestrictionNotice) => void | Promise<void>>();
   const emit = (ctx: ExecutionContext, type: string, id: string, data: Record<string, unknown>) =>
@@ -120,8 +120,14 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
   const agentMeta = (ctx: ExecutionContext) => ctx.actor.agent
     ? { id: ctx.actor.agent.id, name: ctx.actor.agent.name, of: ctx.actor.id, ofName: ctx.actor.name, ...(appointmentMark(ctx) ? { delegation: appointmentMark(ctx) } : {}) }
     : undefined;
-  const viewOf = (c: CallRecord, listening?: ListeningState[]): CallView => {
-    const base = callView(c, listening);
+  const maxMinutesFor = async (store: RtcRepository, workspace: string) => {
+    const raw = await store.readRules(() => options.maxDurationMinutes?.(workspace) ?? Promise.resolve(CALL_DEFAULTS.maxDurationMinutes));
+    return Math.max(1, Math.min(CALL_DEFAULTS.maxDurationMinutes, Math.floor(raw || CALL_DEFAULTS.maxDurationMinutes)));
+  };
+  const durationExceeded = (c: CallRecord, limitMinutes: number) =>
+    !callOver(c.state) && c.startedAt !== undefined && now() - c.startedAt >= limitMinutes * 60_000;
+  const viewOf = (c: CallRecord, listening?: ListeningState[], maxDurationMinutes?: number): CallView => {
+    const base = { ...callView(c, listening), ...(maxDurationMinutes !== undefined ? { maxDurationMinutes } : {}) };
     if (callOver(c.state)) return base;
     const presenting = options.presenting?.(c.workspace, c.id);
     return presenting ? { ...base, presenting } : base;
@@ -309,6 +315,11 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     const invite = (await store.invitations(c.workspace, c.id)).find(i => i.invitee === ctx.actor.id);
     if (answer && !invite) throw hidden();
     if (c.emptySince !== undefined && c.emptySince <= now() - CALL_DEFAULTS.emptyGraceSeconds * 1000) throw conflict("This call has ended.");
+    const limitMinutes = await maxMinutesFor(store, c.workspace);
+    if (durationExceeded(c, limitMinutes)) {
+      await finish(store, systemContext(c.workspace), c, "max_duration");
+      throw conflict("This call reached its maximum duration.");
+    }
     if (callOver(c.state) || (answer && (invite!.state !== "offered" || invite!.expiresAt <= now()))) throw conflict("This invitation is no longer open.");
     if (c.mode === "direct" && invite?.state === "offered" && invite.expiresAt <= now()) throw conflict("This invitation expired.");
     const role = currentRole(c, ctx.actor.id, decision.role);
@@ -329,7 +340,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     if (endpoint) delete changed.emptySince;
     await store.putCall(changed);
     if (active && c.state !== "active") await emit(ctx, "rtc.call.active", c.id, { startedAt: changed.startedAt });
-    return { call: viewOf(changed, await listeningViews(store, changed.workspace, changed.id)), admission: { ...decision, role, outcome: waiting ? "wait" : "admit" }, participant: p.id, ...(endpoint && { endpoint: endpoint.id }), media };
+    return { call: viewOf(changed, await listeningViews(store, changed.workspace, changed.id), limitMinutes), admission: { ...decision, role, outcome: waiting ? "wait" : "admit" }, participant: p.id, ...(endpoint && { endpoint: endpoint.id }), media };
   }
 
   async function readCall(store: RtcRepository, ctx: ExecutionContext, id: string) {
@@ -535,12 +546,24 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     }),
     running: async (workspace, origin) => {
       const [c] = await repository.callsOf(workspace, origin.type, origin.id, 1);
-      return c && !callOver(c.state) ? viewOf(c, await listeningViews(repository, workspace, c.id)) : undefined;
+      if (!c || callOver(c.state)) return undefined;
+      const limitMinutes = await repository.atomically(workspace, (store) => maxMinutesFor(store, workspace));
+      if (durationExceeded(c, limitMinutes)) {
+        await repository.atomically(workspace, async (store) => {
+          const latest = await store.call(workspace, c.id);
+          if (latest && durationExceeded(latest, limitMinutes)) await finish(store, systemContext(workspace), latest, "max_duration");
+        });
+        return undefined;
+      }
+      return viewOf(c, await listeningViews(repository, workspace, c.id), limitMinutes);
     },
     history: async (workspace, origin, limit = 20) => (await repository.callsOf(workspace, origin.type, origin.id, limit)).map(c => viewOf(c)),
     get: (ctx, id) => repository.atomically(ctx.workspace, async store => {
-      const c = await store.call(ctx.workspace, id);
-      return c && await visibleParticipant(store, ctx, c, true) ? viewOf(c, callOver(c.state) ? undefined : await listeningViews(store, ctx.workspace, c.id)) : undefined;
+      let c = await store.call(ctx.workspace, id);
+      if (!c) return undefined;
+      const limitMinutes = await maxMinutesFor(store, ctx.workspace);
+      if (durationExceeded(c, limitMinutes)) c = await finish(store, systemContext(ctx.workspace), c, "max_duration");
+      return await visibleParticipant(store, ctx, c, true) ? viewOf(c, callOver(c.state) ? undefined : await listeningViews(store, ctx.workspace, c.id), limitMinutes) : undefined;
     }),
     list: (ctx, limit) => repository.atomically(ctx.workspace, async store => {
       const result: CallView[] = [];
@@ -588,12 +611,17 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       return invitations.filter(i => maySeeRoster(c, p) || i.invitee === p.user).map(invitationView);
     }),
     snapshot: (ctx, id) => repository.atomically(ctx.workspace, async store => {
-      const { c, p } = await current(store, ctx, id, true);
+      const existing = await store.call(ctx.workspace, id);
+      if (!existing) throw hidden();
+      const limitMinutes = await maxMinutesFor(store, ctx.workspace);
+      const c = durationExceeded(existing, limitMinutes) ? await finish(store, systemContext(ctx.workspace), existing, "max_duration") : existing;
+      const p = await visibleParticipant(store, ctx, c, true);
+      if (!p) throw hidden();
       const endpoints = await store.endpoints(ctx.workspace, id);
       const participants = maySeeRoster(c, p) ? await store.participants(ctx.workspace, id) : [p];
       const invitations = await store.invitations(ctx.workspace, id);
       const listening = callOver(c.state) ? undefined : await listeningViews(store, ctx.workspace, id);
-      return { call: viewOf(c, listening), participants: participants.filter(x => x.admission !== "waiting" || x.id === p.id || hosts(p.role)).map(x => participantView(x.id === p.id ? p : x, endpoints)),
+      return { call: viewOf(c, listening, limitMinutes), participants: participants.filter(x => x.admission !== "waiting" || x.id === p.id || hosts(p.role)).map(x => participantView(x.id === p.id ? p : x, endpoints)),
         invitations: invitations.filter(i => maySeeRoster(c, p) || i.invitee === p.user).map(invitationView),
         you: { participant: p.id, role: p.role, actions: p.admission === "admitted" ? actionsOf(p.role, c.policy) : [] } };
     }),
@@ -651,6 +679,11 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     authorize: (workspace, id) => repository.atomically(workspace, async store => {
       const c = await store.call(workspace, id);
       if (!c || callOver(c.state)) return [];
+      const limitMinutes = await maxMinutesFor(store, workspace);
+      if (durationExceeded(c, limitMinutes)) {
+        await finish(store, systemContext(workspace), c, "max_duration");
+        return [];
+      }
       const ctx = systemContext(workspace);
       const endpoints = await store.endpoints(workspace, id);
       const keep = new Set<string>();

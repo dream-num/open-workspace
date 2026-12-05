@@ -10,6 +10,8 @@ export const reportPages: AdminPage[] = [
   { id: "console.tasks", section: "reporting", name: "Tasks", messages: "admin", order: 15, Page: lazy(() => import("./reports").then((module) => ({ default: module.Tasks }))) },
   // Organization trend summary, app adoption & member/admin activity reports (BP16).
   { id: "console.reports", section: "reporting", name: "Reports", messages: "admin", order: 20, Page: lazy(() => import("./org-reports")) },
+  // Security posture recommendations & score dashboard (BP31).
+  { id: "console.posture", section: "security", name: "Security posture", messages: "admin", order: 12, Page: lazy(() => import("./posture")) },
   // Security alerts & triage console (BP16, Alert Center).
   { id: "console.alerts", section: "security", name: "Alert center", messages: "admin", order: 15, Page: lazy(() => import("./alerts")) },
   { id: "console.developers", section: "security", name: "Developer tools", messages: "admin", order: 40, Page: lazy(() => import("./developer")) },

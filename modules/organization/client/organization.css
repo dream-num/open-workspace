@@ -99,3 +99,8 @@
 .og-it-lock { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
 .og-lock-banner { display: flex; align-items: center; gap: 10px; max-width: 1040px; margin-block: 12px; padding-block: 10px; padding-inline: 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
 .og-chip-list { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Directory › Bulk CSV import (BP31). */
+.og-csv-card { max-width: 1040px; margin-block-start: 16px; }
+.og-csv-card h2 { margin: 0 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.og-csv-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-block-start: 8px; }
+.og-csv-scroll { max-width: 1040px; overflow-x: auto; }

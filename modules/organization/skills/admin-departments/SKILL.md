@@ -38,6 +38,7 @@ Open Workspace {{version}}. Use this when an administrator organizes members int
 7. **Update a member's profile:** call `capability:organization.member.profile.update` with `userId` and any of `title`, `managerId`, `employeeId` and `costCenter` (`null` clears a field). Manager cycles are refused.
 8. **Configure directory visibility and department policies:** set `setting:organization.directoryVisibility` (`everyone`, `own_and_descendants`, or `selected_departments`) and `setting:organization.directoryVisibleDepartments` at the organization or department layer via `capability:admin.setting.change`.
 9. **Delegate department administration:** call `capability:organization.adminscope.assign` with `principalKind`, `principalId`, `scopes` (`{ departmentId, includeDescendants }`) and `privileges`; revoke immediately with `capability:organization.adminscope.revoke`.
+10. **Bulk CSV onboarding and updates:** call `capability:organization.member.import.csv` with `dryRun: true` first to preview creates, updates, suspensions, new departments/groups, and per-row validation or formula-injection errors without mutating the database; confirm the summary with the administrator, then apply with `dryRun: false` (Admin › Directory › Bulk CSV import).
 
 ## Outside the workspace
 

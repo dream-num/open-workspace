@@ -28,10 +28,15 @@ import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { directoryCapabilities, groupSight } from "./people.ts";
 import { trustedDomainEvents } from "@open-workspace/core/trusted-domains";
 import { ancestorIdsOf, departmentEvents } from "@open-workspace/core/departments";
+import { memberCsvImportedEvent } from "@open-workspace/core/csv-import";
+import { ACCOUNT_PROVISIONING, SCIM_DIRECTORY } from "@open-workspace/server-core/scim";
+import { POSTURE_SIGNALS } from "@open-workspace/server-core/security-posture";
 import { TRUSTED_DOMAINS, type TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { activeAdminScopesFor, createAdminScopes, isOrgAdmin, matchDepartmentAdmin, matchMemberAdmin, requireOrgOrMemberAdmin, scopedMemberIdsFor } from "./admin-scopes.ts";
+import { memberCsvImportCapabilities } from "./csv-import.ts";
 import { createDepartments, departmentSettings, visibleDepartmentIdsFor } from "./departments.ts";
+import { createScimDirectory } from "./scim-directory.ts";
 import { createTrustedDomains, trustedDomainSettings } from "./trusted-domains.ts";
 import { ORGANIZATION_REPOSITORY, type AcceptedDestination, type InvitationFor, type OrganizationRepository } from "./repository.ts";
 
@@ -788,11 +793,11 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 
 export const organization: ServerModule = {
   manifest: {
-    id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY, TRUSTED_DOMAINS],
+    id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, SCIM_DIRECTORY, DIRECTORY, TRUSTED_DOMAINS],
     configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings],
-    optional: [CAPABILITIES, CONFIGURATION, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
+    optional: [CAPABILITIES, CONFIGURATION, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, { ...ACCOUNT_PROVISIONING, lookup: "on-use" }, POSTURE_SIGNALS, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
     events: [
-      ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), invitationEntered,
+      ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), memberCsvImportedEvent, invitationEntered,
       {
         type: "organization.organization.changed", version: 1, resource: "organization.organization",
         description: "The organization was renamed, who may join it changed, or who sees a group's members changed. `fields` names what changed, each with its new value.",
@@ -964,10 +969,32 @@ export const organization: ServerModule = {
     // Identity can depend on memberships, so ask only after every module has started.
     const hasAccounts = () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ?? false;
     const configuration = services.find(CONFIGURATION);
+    services.provide(SCIM_DIRECTORY, createScimDirectory({ repository, configuration, memberNews: news }));
+    services.find(POSTURE_SIGNALS)?.registerOrganization(async (workspace) => {
+      const [org, members, domains, trustedDomainsList] = await Promise.all([
+        repository.organization(workspace),
+        repository.members(workspace),
+        repository.domains(workspace),
+        repository.trustedDomains(workspace),
+      ]);
+      const active = members.filter((entry) => entry.state === "active");
+      return {
+        activeMembers: active.length,
+        activeAdmins: active.filter((entry) => administers(entry.role)).length,
+        activeOwners: active.filter((entry) => entry.role === "owner").length,
+        verifiedDomains: domains.filter((entry) => entry.verifiedAt !== undefined).length,
+        trustedDomainsCount: trustedDomainsList.length,
+        joinPolicy: org?.joinPolicy ?? "invitation",
+      };
+    });
     const welcome = memberIntroduction(configuration, services.find(CAPABILITIES), () => services.find(SKILLS));
     const entered = async (caller: ExecutionContext, receipt: string) => { await events?.publish(caller, invitationEntered.type, { member: caller.actor.id }, { id: receipt, subject: caller.actor.id }); };
     const departments = createDepartments({ repository, configuration, events, memberNews: news });
     const adminScopes = createAdminScopes({ repository, events });
-    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port }), ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...directory] };
+    const csvImport = memberCsvImportCapabilities({
+      repository, configuration, events, memberNews: news,
+      provisioning: () => services.find(ACCOUNT_PROVISIONING),
+    });
+    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port }), ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...csvImport, ...directory] };
   },
 };

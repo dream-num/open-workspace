@@ -5,7 +5,7 @@
 //   node --experimental-strip-types scripts/schema-snapshot.mjs --write
 //   node --experimental-strip-types scripts/schema-snapshot.mjs --check [--require-postgres]
 //   node --experimental-strip-types scripts/schema-snapshot.mjs --check \
-//     --base-ref <sha> --pr-labels <csv> --require-migration-label
+//     --base-ref <sha> --pr-labels <json-or-csv> --require-migration-label
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
@@ -466,11 +466,15 @@ export function isSafeTypeTransition(fromType, toType) {
     return to.precision >= from.precision && to.scale >= from.scale && (to.precision - to.scale) >= (from.precision - from.scale);
   }
 
-  // Safe cross-family widening: int -> float/numeric/unbounded text; float/numeric -> unbounded text.
-  if (from.family === "int" && (to.family === "float" || (to.family === "numeric" && to.precision === Infinity))) {
-    // 64-bit BIGINT to 32-bit REAL is lossy; allow BIGINT -> unbounded numeric/text or INT/SMALLINT -> DOUBLE PRECISION/REAL.
-    if (from.rank >= 3 && to.family === "float") return false;
+  // Safe cross-family widening: int -> unbounded numeric / lossless float / unbounded text; float/numeric -> unbounded text.
+  if (from.family === "int" && to.family === "numeric" && to.precision === Infinity) {
     return true;
+  }
+  if (from.family === "int" && to.family === "float") {
+    // SMALLINT (16-bit) fits losslessly in REAL (24-bit mantissa) and DOUBLE PRECISION (53-bit).
+    // INTEGER (32-bit) fits losslessly only in DOUBLE PRECISION (53-bit), not REAL (24-bit).
+    // BIGINT (64-bit) loses precision in both float types.
+    return from.rank === 1 || (from.rank === 2 && to.rank >= 2);
   }
   if ((from.family === "int" || from.family === "float" || from.family === "numeric" || from.family === "boolean")
     && to.family === "text" && to.maxLength === Infinity && !to.fixed) {
@@ -478,6 +482,24 @@ export function isSafeTypeTransition(fromType, toType) {
   }
 
   return false;
+}
+
+/** Strips an optional SQL schema qualifier (`public.items` -> `items`, `main.items` -> `items`). */
+function stripSchemaQualifier(identifier) {
+  const cleaned = String(identifier ?? "").replaceAll('"', "").replaceAll("`", "").trim();
+  const dot = cleaned.lastIndexOf(".");
+  return dot >= 0 ? cleaned.slice(dot + 1) : cleaned;
+}
+
+/** Resolves an unqualified/schema-qualified SQL identifier against keys in `mapObj`. */
+function resolveSchemaKey(mapObj, rawName) {
+  const bare = stripSchemaQualifier(rawName);
+  if (!mapObj) return bare;
+  if (Object.hasOwn(mapObj, bare)) return bare;
+  const lower = bare.toLowerCase();
+  if (Object.hasOwn(mapObj, lower)) return lower;
+  const match = Object.keys(mapObj).find((k) => k.toLowerCase() === lower);
+  return match ?? bare;
 }
 
 /**
@@ -492,9 +514,10 @@ export function diffSchemaSnapshots(before, after, newMigrations = []) {
   const destructive = [];
   const additive = [];
 
-  // 1. Detect edited or removed baselined migrations.
+  // 1. Detect edited, removed, or back-inserted baselined migrations.
   const beforeMigs = before?.migrations ?? {};
   const afterMigs = after?.migrations ?? {};
+  const beforeLastId = Number(before?.lastMigrationId ?? 0);
   for (const [idStr, expected] of Object.entries(beforeMigs)) {
     const current = afterMigs[idStr];
     if (!current) {
@@ -513,35 +536,64 @@ export function diffSchemaSnapshots(before, after, newMigrations = []) {
       });
     }
   }
-
-  // 2. Scan new migrations' DDL for explicit renames, drops, and truncates (catches TRUNCATE and DROP+CREATE too).
-  const renamedTables = new Map(); // oldName -> newName
-  const renamedCols = new Map(); // table -> Map(oldCol -> newCol)
-  const ddlDropsSeen = new Set();
-  for (const step of newMigrations) {
-    const sql = engine === "postgres" ? step.postgres : step.sqlite;
-    for (const finding of detectDestructiveDdl(sql)) {
-      if (finding.kind === "RENAME TABLE" && finding.to) {
-        renamedTables.set(finding.target, finding.to);
-      } else if (finding.kind === "RENAME COLUMN" && finding.table && finding.to) {
-        if (!renamedCols.has(finding.table)) renamedCols.set(finding.table, new Map());
-        renamedCols.get(finding.table).set(finding.target, finding.to);
-      } else if (finding.kind === "TRUNCATE TABLE") {
-        destructive.push({
-          kind: "table_truncated",
-          engine,
-          table: finding.target,
-          migrationId: step.id,
-          message: `${engine}: migration ${step.id} executes TRUNCATE TABLE "${finding.target}"`,
-        });
-      } else if (finding.kind === "DROP TABLE" || finding.kind === "DROP COLUMN") {
-        ddlDropsSeen.add(`${finding.kind}:${finding.target}:${step.id}`);
-      }
+  for (const [idStr, current] of Object.entries(afterMigs)) {
+    if (Object.hasOwn(beforeMigs, idStr)) continue;
+    const migId = Number(idStr);
+    if (Number.isFinite(migId) && migId <= beforeLastId) {
+      baselineMutations.push({
+        kind: "migration_back_inserted",
+        engine,
+        migrationId: migId,
+        message: `${engine}: migration ${idStr} ("${current.name}") was back-inserted at or below baseline watermark ${beforeLastId}`,
+      });
     }
   }
 
   const beforeTables = before?.tables ?? {};
   const afterTables = after?.tables ?? {};
+
+  // 2. Scan new migrations' DDL for explicit renames, drops, and truncates (catches TRUNCATE, DROP+CREATE, and DROP+ADD COLUMN too).
+  const renamedTables = new Map(); // oldName -> newName
+  const renamedCols = new Map(); // table -> Map(oldCol -> newCol)
+  const ddlTableDrops = [];
+  const ddlColumnDrops = [];
+  for (const step of newMigrations) {
+    const sql = engine === "postgres" ? step.postgres : step.sqlite;
+    for (const finding of detectDestructiveDdl(sql)) {
+      if (finding.kind === "RENAME TABLE" && finding.to) {
+        const oldTable = resolveSchemaKey(beforeTables, finding.target);
+        const newTable = resolveSchemaKey(afterTables, finding.to);
+        renamedTables.set(oldTable, newTable);
+      } else if (finding.kind === "RENAME COLUMN" && finding.table && finding.to) {
+        const tableName = resolveSchemaKey(beforeTables, finding.table);
+        const oldCol = resolveSchemaKey(beforeTables[tableName]?.columns, finding.target);
+        const newCol = resolveSchemaKey(afterTables[tableName]?.columns, finding.to);
+        if (!renamedCols.has(tableName)) renamedCols.set(tableName, new Map());
+        renamedCols.get(tableName).set(oldCol, newCol);
+      } else if (finding.kind === "TRUNCATE TABLE") {
+        const tableName = resolveSchemaKey(beforeTables, finding.target);
+        destructive.push({
+          kind: "table_truncated",
+          engine,
+          table: tableName,
+          migrationId: step.id,
+          message: `${engine}: migration ${step.id} executes TRUNCATE TABLE "${tableName}"`,
+        });
+      } else if (finding.kind === "DROP TABLE") {
+        ddlTableDrops.push({
+          table: resolveSchemaKey(beforeTables, finding.target),
+          migrationId: step.id,
+        });
+      } else if (finding.kind === "DROP COLUMN") {
+        ddlColumnDrops.push({
+          table: finding.table ? resolveSchemaKey(beforeTables, finding.table) : undefined,
+          column: stripSchemaQualifier(finding.target),
+          migrationId: step.id,
+        });
+      }
+    }
+  }
+
   const droppedTableNames = Object.keys(beforeTables).filter((name) => !Object.hasOwn(afterTables, name));
   const addedTableNames = Object.keys(afterTables).filter((name) => !Object.hasOwn(beforeTables, name));
   const matchedAddedTables = new Set();
@@ -597,20 +649,24 @@ export function diffSchemaSnapshots(before, after, newMigrations = []) {
   }
 
   // Catch DROP TABLE on a table that still exists in `afterTables` (DROP + CREATE wipes all rows!).
-  for (const key of ddlDropsSeen) {
-    const [kind, target, migId] = key.split(":");
-    if (kind === "DROP TABLE" && Object.hasOwn(beforeTables, target) && Object.hasOwn(afterTables, target)) {
+  const reportedRecreatedTables = new Set();
+  for (const drop of ddlTableDrops) {
+    const dedupeKey = `${drop.table}\0${drop.migrationId}`;
+    if (reportedRecreatedTables.has(dedupeKey)) continue;
+    if (Object.hasOwn(beforeTables, drop.table) && Object.hasOwn(afterTables, drop.table)) {
+      reportedRecreatedTables.add(dedupeKey);
       destructive.push({
         kind: "table_recreated",
         engine,
-        table: target,
-        migrationId: Number(migId),
-        message: `${engine}: migration ${migId} drops and recreates existing table "${target}"`,
+        table: drop.table,
+        migrationId: drop.migrationId,
+        message: `${engine}: migration ${drop.migrationId} drops and recreates existing table "${drop.table}"`,
       });
     }
   }
 
   // 4. Column-level diffs for tables present in both snapshots.
+  const reportedDroppedCols = new Set();
   for (const tableName of Object.keys(beforeTables)) {
     if (!Object.hasOwn(afterTables, tableName)) continue;
     const beforeTbl = beforeTables[tableName];
@@ -635,6 +691,7 @@ export function diffSchemaSnapshots(before, after, newMigrations = []) {
     const matchedAddedCols = new Set();
 
     for (const oldCol of droppedCols) {
+      reportedDroppedCols.add(`${tableName}\0${oldCol}`);
       const explicitTarget = tableRenames.get(oldCol);
       if (explicitTarget && Object.hasOwn(afterCols, explicitTarget)) {
         matchedAddedCols.add(explicitTarget);
@@ -752,6 +809,33 @@ export function diffSchemaSnapshots(before, after, newMigrations = []) {
     }
   }
 
+  // 5. Catch DROP COLUMN + ADD COLUMN on an existing column (wipes all cell values while leaving the column in `afterTables`).
+  const reportedRecreatedCols = new Set();
+  for (const drop of ddlColumnDrops) {
+    const candidateTables = drop.table
+      ? [drop.table]
+      : Object.keys(beforeTables).filter((t) => Object.hasOwn(afterTables, t));
+    for (const tableName of candidateTables) {
+      if (!Object.hasOwn(beforeTables, tableName) || !Object.hasOwn(afterTables, tableName)) continue;
+      const beforeCols = beforeTables[tableName]?.columns ?? {};
+      const afterCols = afterTables[tableName]?.columns ?? {};
+      const colName = resolveSchemaKey(beforeCols, drop.column);
+      if (!Object.hasOwn(beforeCols, colName) || !Object.hasOwn(afterCols, colName)) continue;
+      if (reportedDroppedCols.has(`${tableName}\0${colName}`)) continue;
+      const dedupeKey = `${tableName}\0${colName}\0${drop.migrationId}`;
+      if (reportedRecreatedCols.has(dedupeKey)) continue;
+      reportedRecreatedCols.add(dedupeKey);
+      destructive.push({
+        kind: "column_recreated",
+        engine,
+        table: tableName,
+        column: colName,
+        migrationId: drop.migrationId,
+        message: `${engine}: migration ${drop.migrationId} drops and recreates existing column "${tableName}.${colName}"`,
+      });
+    }
+  }
+
   return { identical, baselineMutations, destructive, additive };
 }
 
@@ -811,7 +895,11 @@ export function evaluatePrMigrationGate({
   for (const engine of ["sqlite", "postgres"]) {
     const before = baseSnapshots?.[engine];
     const after = headSnapshots?.[engine];
-    if (!before || !after) continue;
+    if (!before) continue;
+    if (!after) {
+      problems.push(`${engine}: head schema snapshot is missing while base snapshot exists; cannot verify PR migration gate`);
+      continue;
+    }
     const baseLastId = Number(before.lastMigrationId ?? 0);
     const newMigrations = migrations.filter((m) => m.id > baseLastId);
     const diff = diffSchemaSnapshots(before, after, newMigrations);
@@ -834,17 +922,58 @@ export function evaluatePrMigrationGate({
   return { ok: problems.length === 0, problems, destructive: allDestructive };
 }
 
-/** Reads a file from a git commit ref, or returns `undefined` if the file did not exist at that ref. */
-function readGitFile(ref, repoRelPath) {
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+
+/** Returns true when `ref` resolves to a commit object in local git history. */
+function gitCommitExists(ref) {
   try {
-    return execFileSync("git", ["show", `${ref}:${repoRelPath}`], {
+    execFileSync("git", ["cat-file", "-e", `${ref}^{commit}`], {
       cwd: root,
-      encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: GIT_MAX_BUFFER,
     });
-  } catch {
-    return undefined;
+    return true;
+  } catch (error) {
+    if (error && typeof error === "object" && "status" in error && typeof error.status === "number") {
+      return false;
+    }
+    throw error;
   }
+}
+
+/**
+ * Reads a file from a validated git commit ref.
+ * Returns `undefined` ONLY when the commit exists in git history AND `repoRelPath` genuinely did not exist at `ref`.
+ * Fails closed (throws) when `ref` is missing/invalid or on any git I/O or maxBuffer error.
+ */
+export function readGitFile(ref, repoRelPath) {
+  if (!gitCommitExists(ref)) {
+    throw new Error(
+      `Cannot read ${repoRelPath} from --base-ref "${ref}": commit does not exist in local git history (ensure checkout uses fetch-depth: 0).`,
+    );
+  }
+  let pathExists = true;
+  try {
+    execFileSync("git", ["cat-file", "-e", `${ref}:${repoRelPath}`], {
+      cwd: root,
+      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: GIT_MAX_BUFFER,
+    });
+  } catch (error) {
+    if (error && typeof error === "object" && "status" in error && typeof error.status === "number") {
+      pathExists = false;
+    } else {
+      throw error;
+    }
+  }
+  if (!pathExists) return undefined;
+
+  return execFileSync("git", ["show", `${ref}:${repoRelPath}`], {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: GIT_MAX_BUFFER,
+  });
 }
 
 /**
@@ -953,21 +1082,27 @@ export async function runSchemaSnapshotChecks({
   // 4. PR base-ref diff & `migration` label gate.
   let destructiveCount = 0;
   if (baseRef) {
-    const baseSqliteText = readGitFile(baseRef, relative(root, sqliteSnapshotPath).replaceAll("\\", "/"));
-    const basePostgresText = readGitFile(baseRef, relative(root, postgresSnapshotPath).replaceAll("\\", "/"));
-    const baseSnapshots = {
-      sqlite: baseSqliteText ? JSON.parse(baseSqliteText) : undefined,
-      postgres: basePostgresText ? JSON.parse(basePostgresText) : undefined,
-    };
-    const prGate = evaluatePrMigrationGate({
-      baseSnapshots,
-      headSnapshots,
-      migrations,
-      prLabels,
-      requireMigrationLabel,
-    });
-    destructiveCount = prGate.destructive.length;
-    problems.push(...prGate.problems);
+    if (!gitCommitExists(baseRef)) {
+      problems.push(
+        `Invalid or unfetched --base-ref "${baseRef}": commit does not exist in local git history (BP45 PR migration gate refuses to fail open; ensure git checkout fetched the base commit with fetch-depth: 0).`,
+      );
+    } else {
+      const baseSqliteText = readGitFile(baseRef, relative(root, sqliteSnapshotPath).replaceAll("\\", "/"));
+      const basePostgresText = readGitFile(baseRef, relative(root, postgresSnapshotPath).replaceAll("\\", "/"));
+      const baseSnapshots = {
+        sqlite: baseSqliteText !== undefined ? JSON.parse(baseSqliteText) : undefined,
+        postgres: basePostgresText !== undefined ? JSON.parse(basePostgresText) : undefined,
+      };
+      const prGate = evaluatePrMigrationGate({
+        baseSnapshots,
+        headSnapshots,
+        migrations,
+        prLabels,
+        requireMigrationLabel,
+      });
+      destructiveCount = prGate.destructive.length;
+      problems.push(...prGate.problems);
+    }
   }
 
   return {
@@ -1010,6 +1145,28 @@ function requireArgValue(argv, index, flag) {
   return value.trim();
 }
 
+/** Parses `--pr-labels` from either a GitHub Actions `toJSON(...)` JSON array or a comma-separated list. */
+export function parsePrLabels(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item).trim()).filter(Boolean);
+  }
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith("[")) {
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (error) {
+      throw new Error(`Invalid JSON array passed to --pr-labels: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (!Array.isArray(parsed)) {
+      throw new Error("Expected --pr-labels JSON value to be an array of label names");
+    }
+    return parsed.map((item) => String(item).trim()).filter(Boolean);
+  }
+  return trimmed.split(",").map((s) => s.trim()).filter(Boolean);
+}
+
 function parseArgs(argv) {
   const flags = {
     mode: "check",
@@ -1031,8 +1188,7 @@ function parseArgs(argv) {
     else if (arg === "--require-migration-label") flags.requireMigrationLabel = true;
     else if (arg === "--base-ref") { flags.baseRef = requireArgValue(argv, i, "--base-ref") || undefined; i++; }
     else if (arg === "--pr-labels") {
-      const raw = argv[i + 1] ?? "";
-      flags.prLabels = raw.split(",").map((s) => s.trim()).filter(Boolean);
+      flags.prLabels = parsePrLabels(argv[i + 1] ?? "");
       i++;
     } else if (arg === "--sqlite-snapshot") { flags.sqliteSnapshotPath = resolve(requireArgValue(argv, i, "--sqlite-snapshot")); i++; }
     else if (arg === "--postgres-snapshot") { flags.postgresSnapshotPath = resolve(requireArgValue(argv, i, "--postgres-snapshot")); i++; }

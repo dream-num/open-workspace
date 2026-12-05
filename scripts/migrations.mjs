@@ -117,6 +117,12 @@ export function detectDestructiveDdl(sql) {
         findings.push({ kind, table: cleanId(match[1]), target: cleanId(match[2]), to: cleanId(match[3]) });
       } else if (kind === "RENAME TABLE") {
         findings.push({ kind, target: cleanId(match[1]), to: cleanId(match[2]) });
+      } else if (kind === "DROP COLUMN") {
+        const stmtStart = cleaned.lastIndexOf(";", match.index) + 1;
+        const stmtPrefix = cleaned.slice(stmtStart, match.index);
+        const alterMatch = /\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([`"\w.]+)/i.exec(stmtPrefix);
+        const table = alterMatch ? cleanId(alterMatch[1]) : undefined;
+        findings.push({ kind, ...(table ? { table } : {}), target: cleanId(match[1]) });
       } else {
         findings.push({ kind, target: cleanId(match[1]) });
       }

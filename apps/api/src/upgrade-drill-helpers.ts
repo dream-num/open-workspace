@@ -140,10 +140,19 @@ export async function openDrillServer(options: {
     call,
     capability,
     async close() {
-      await server.close();
-      await database.close();
-      await matrix.close();
-      if (options.matrixStateFile) await wait(60);
+      try {
+        await server.close();
+      } finally {
+        try {
+          await database.close();
+        } finally {
+          try {
+            await matrix.close();
+          } finally {
+            if (options.matrixStateFile) await wait(60);
+          }
+        }
+      }
     },
   };
 }

@@ -9,6 +9,8 @@ import {
   introspectPostgresSchema,
   introspectSqliteSchema,
   isSafeTypeTransition,
+  parsePrLabels,
+  readGitFile,
   runSchemaSnapshotChecks,
   validateDataPreservingMigrations,
   writeSchemaSnapshots,
@@ -143,6 +145,30 @@ test("detects edited or removed baselined migrations as hard baseline mutations"
   const diffRemoved = diffSchemaSnapshots(before, introspectSqliteSchema(removed), []);
   assert.equal(diffRemoved.baselineMutations.length, 1);
   assert.equal(diffRemoved.baselineMutations[0].kind, "migration_removed");
+
+  // Back-inserting a migration with id <= before.lastMigrationId is also caught unconditionally.
+  const sparseBefore = introspectSqliteSchema([
+    base[0],
+    { ...base[1], id: 5 },
+  ]);
+  const backInserted = introspectSqliteSchema([
+    base[0],
+    { id: 3, name: "back inserted", sqlite: "SELECT 1;", postgres: "SELECT 1;" },
+    { ...base[1], id: 5 },
+  ]);
+  const diffBackInserted = diffSchemaSnapshots(sparseBefore, backInserted, []);
+  assert.equal(diffBackInserted.baselineMutations.length, 1);
+  assert.equal(diffBackInserted.baselineMutations[0].kind, "migration_back_inserted");
+  assert.equal(diffBackInserted.baselineMutations[0].migrationId, 3);
+  const backGate = evaluatePrMigrationGate({
+    baseSnapshots: { sqlite: sparseBefore },
+    headSnapshots: { sqlite: backInserted },
+    migrations: [base[0], { id: 3, name: "back inserted", sqlite: "SELECT 1;", postgres: "SELECT 1;" }, { ...base[1], id: 5 }],
+    prLabels: ["migration"],
+    requireMigrationLabel: true,
+  });
+  assert.equal(backGate.ok, false);
+  assert.match(backGate.problems.join("\n"), /back-inserted at or below baseline watermark 5/);
 });
 
 test("detects table drop, table rename, column drop, column rename, NOT NULL without default, type narrowing, and TRUNCATE", () => {
@@ -211,6 +237,10 @@ test("isSafeTypeTransition permits widening and refuses narrowing or incompatibl
   assert.equal(isSafeTypeTransition("smallint", "integer"), true);
   assert.equal(isSafeTypeTransition("integer", "bigint"), true);
   assert.equal(isSafeTypeTransition("integer", "text"), true);
+  assert.equal(isSafeTypeTransition("smallint", "real"), true);
+  assert.equal(isSafeTypeTransition("smallint", "double precision"), true);
+  assert.equal(isSafeTypeTransition("integer", "double precision"), true);
+  assert.equal(isSafeTypeTransition("bigint", "numeric"), true);
   assert.equal(isSafeTypeTransition("character varying(50)", "character varying(200)"), true);
   assert.equal(isSafeTypeTransition("character varying(50)", "text"), true);
   assert.equal(isSafeTypeTransition("real", "double precision"), true);
@@ -219,6 +249,9 @@ test("isSafeTypeTransition permits widening and refuses narrowing or incompatibl
   // Destructive narrowing / incompatible.
   assert.equal(isSafeTypeTransition("bigint", "integer"), false);
   assert.equal(isSafeTypeTransition("integer", "smallint"), false);
+  assert.equal(isSafeTypeTransition("integer", "real"), false);
+  assert.equal(isSafeTypeTransition("bigint", "real"), false);
+  assert.equal(isSafeTypeTransition("bigint", "double precision"), false);
   assert.equal(isSafeTypeTransition("text", "integer"), false);
   assert.equal(isSafeTypeTransition("text", "character varying(100)"), false);
   assert.equal(isSafeTypeTransition("character varying(200)", "character varying(50)"), false);
@@ -379,4 +412,167 @@ test("live PostgreSQL introspection detects NOT NULL without default, type narro
   assert.ok(destDiff.destructive.some((d) => d.kind === "not_null_without_default" && d.column === "required_code"));
   assert.ok(destDiff.destructive.some((d) => d.kind === "column_type_narrowed" && d.column === "budget"));
   assert.ok(destDiff.destructive.some((d) => d.kind === "column_dropped" && d.column === "notes"));
+});
+
+test("DROP COLUMN + ADD COLUMN (column recreate) and schema-qualified DROP TABLE require the migration PR label", () => {
+  const base = baseMigrations();
+  const before = introspectSqliteSchema(base);
+
+  // 1. DROP COLUMN + ADD COLUMN with the exact same name and type leaves schema columns identical,
+  //    yet wipes every existing cell — must be flagged as `column_recreated` and require `migration` label.
+  const recreateColMig = {
+    id: 3,
+    name: "recreate notes column",
+    sqlite: `
+      ALTER TABLE items DROP COLUMN notes;
+      ALTER TABLE items ADD COLUMN notes TEXT;
+    `,
+    postgres: `
+      ALTER TABLE public.items
+        DROP COLUMN notes,
+        ADD COLUMN notes TEXT;
+    `,
+    dataMigration: {
+      strategy: "owner-approved-delete",
+      description: "Owner approved clearing deprecated notes column values before recreating the column.",
+    },
+  };
+  const afterSqlite = introspectSqliteSchema([...base, recreateColMig]);
+  const sqliteDiff = diffSchemaSnapshots(before, afterSqlite, [recreateColMig]);
+  assert.ok(
+    sqliteDiff.destructive.some((d) => d.kind === "column_recreated" && d.table === "items" && d.column === "notes"),
+    `expected column_recreated in SQLite diff, got ${JSON.stringify(sqliteDiff.destructive)}`,
+  );
+
+  // Also test PostgreSQL schema-qualified multi-action ALTER TABLE public.items DROP COLUMN notes, ADD COLUMN notes TEXT.
+  const beforePgSim = { ...before, engine: "postgres" };
+  const afterPgSim = { ...afterSqlite, engine: "postgres" };
+  const pgDiff = diffSchemaSnapshots(beforePgSim, afterPgSim, [recreateColMig]);
+  assert.ok(
+    pgDiff.destructive.some((d) => d.kind === "column_recreated" && d.table === "items" && d.column === "notes"),
+    `expected column_recreated in Postgres diff, got ${JSON.stringify(pgDiff.destructive)}`,
+  );
+
+  const missingLabelCol = evaluatePrMigrationGate({
+    baseSnapshots: { sqlite: before, postgres: beforePgSim },
+    headSnapshots: { sqlite: afterSqlite, postgres: afterPgSim },
+    migrations: [...base, recreateColMig],
+    prLabels: ["wp", "area:database"],
+    requireMigrationLabel: true,
+  });
+  assert.equal(missingLabelCol.ok, false);
+  assert.match(missingLabelCol.problems.join("\n"), /without the `migration` pull request label/);
+  assert.match(missingLabelCol.problems.join("\n"), /drops and recreates existing column "items\.notes"/);
+
+  const withLabelCol = evaluatePrMigrationGate({
+    baseSnapshots: { sqlite: before, postgres: beforePgSim },
+    headSnapshots: { sqlite: afterSqlite, postgres: afterPgSim },
+    migrations: [...base, recreateColMig],
+    prLabels: ["wp", "migration"],
+    requireMigrationLabel: true,
+  });
+  assert.equal(withLabelCol.ok, true, withLabelCol.problems.join("\n"));
+
+  // 2. Schema-qualified DROP TABLE public.items + CREATE TABLE public.items must be flagged as `table_recreated`.
+  const qualifiedDropMig = {
+    id: 3,
+    name: "recreate qualified items table",
+    sqlite: `
+      DROP TABLE main.items;
+      CREATE TABLE main.items (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        notes TEXT,
+        priority INTEGER NOT NULL DEFAULT 0,
+        budget BIGINT
+      );
+    `,
+    postgres: `
+      DROP TABLE public.items;
+      CREATE TABLE public.items (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        notes TEXT,
+        priority INTEGER NOT NULL DEFAULT 0,
+        budget BIGINT
+      );
+    `,
+    dataMigration: {
+      strategy: "owner-approved-delete",
+      description: "Owner approved dropping and recreating items table from scratch during schema rebuild.",
+    },
+  };
+  const afterQualifiedSqlite = introspectSqliteSchema([...base, qualifiedDropMig]);
+  const qualSqliteDiff = diffSchemaSnapshots(before, afterQualifiedSqlite, [qualifiedDropMig]);
+  assert.ok(
+    qualSqliteDiff.destructive.some((d) => d.kind === "table_recreated" && d.table === "items"),
+    `expected table_recreated for main.items, got ${JSON.stringify(qualSqliteDiff.destructive)}`,
+  );
+  const qualPgDiff = diffSchemaSnapshots(beforePgSim, { ...afterQualifiedSqlite, engine: "postgres" }, [qualifiedDropMig]);
+  assert.ok(
+    qualPgDiff.destructive.some((d) => d.kind === "table_recreated" && d.table === "items"),
+    `expected table_recreated for public.items, got ${JSON.stringify(qualPgDiff.destructive)}`,
+  );
+
+  const missingLabelTbl = evaluatePrMigrationGate({
+    baseSnapshots: { postgres: beforePgSim },
+    headSnapshots: { postgres: { ...afterQualifiedSqlite, engine: "postgres" } },
+    migrations: [...base, qualifiedDropMig],
+    prLabels: ["area:database"],
+    requireMigrationLabel: true,
+  });
+  assert.equal(missingLabelTbl.ok, false);
+  assert.match(missingLabelTbl.problems.join("\n"), /without the `migration` pull request label/);
+  assert.match(missingLabelTbl.problems.join("\n"), /drops and recreates existing table "items"/);
+});
+
+test("invalid or unfetched --base-ref and missing head snapshots fail closed", async () => {
+  const bogusRef = "0000000000000000000000000000000000000000";
+  assert.throws(
+    () => readGitFile(bogusRef, "platform/database/schema-snapshot.sqlite.json"),
+    /commit does not exist in local git history/,
+  );
+
+  // Valid commit (`HEAD`) with a nonexistent file genuinely returns `undefined`.
+  assert.equal(readGitFile("HEAD", "path/that/does/not/exist/in/repo.json"), undefined);
+
+  // Valid commit (`HEAD`) with an existing snapshot file reads its content cleanly.
+  const headSnap = readGitFile("HEAD", "platform/database/schema-snapshot.sqlite.json");
+  assert.ok(typeof headSnap === "string" && headSnap.length > 1000);
+
+  // runSchemaSnapshotChecks fails closed when --base-ref does not exist in git history.
+  const res = await runSchemaSnapshotChecks({
+    postgresUrl: null,
+    baseRef: bogusRef,
+    prLabels: [],
+    requireMigrationLabel: true,
+  });
+  assert.equal(res.ok, false);
+  assert.match(res.problems.join("\n"), /Invalid or unfetched --base-ref/);
+
+  // evaluatePrMigrationGate fails closed if base snapshot exists but head snapshot is missing.
+  const before = introspectSqliteSchema(baseMigrations());
+  const missingHead = evaluatePrMigrationGate({
+    baseSnapshots: { sqlite: before },
+    headSnapshots: {},
+    migrations: baseMigrations(),
+    prLabels: ["migration"],
+    requireMigrationLabel: true,
+  });
+  assert.equal(missingHead.ok, false);
+  assert.match(missingHead.problems.join("\n"), /head schema snapshot is missing while base snapshot exists/);
+});
+
+test("parsePrLabels handles GitHub Actions JSON arrays (including commas in labels) and CSV fallback", () => {
+  assert.deepEqual(parsePrLabels('[\n  "wp",\n  "area:database, core",\n  "migration"\n]'), [
+    "wp",
+    "area:database, core",
+    "migration",
+  ]);
+  assert.deepEqual(parsePrLabels("[]"), []);
+  assert.deepEqual(parsePrLabels(""), []);
+  assert.deepEqual(parsePrLabels("wp, area:database, migration"), ["wp", "area:database", "migration"]);
+  assert.throws(() => parsePrLabels("[invalid json"), /Invalid JSON array/);
 });

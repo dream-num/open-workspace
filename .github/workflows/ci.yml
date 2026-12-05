@@ -2,7 +2,9 @@ name: Verify
 # Only this title is eligible as proof for an identical merge on main.
 run-name: >-
   ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !github.event.pull_request.draft &&
-      (github.event.action != 'edited' || github.event.changes.base) && format('Verify main PR #{0} on {1}', github.event.number, github.event.pull_request.base.sha) ||
+      (github.event.action != 'edited' || github.event.changes.base) &&
+      ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'migration') &&
+      format('Verify main PR #{0} on {1}', github.event.number, github.event.pull_request.base.sha) ||
       format('Verify {0} {1}', github.event_name, github.ref_name) }}
 
 # Pull requests and the main line run what every change needs; the slower checks (the end-to-end suite on
@@ -27,9 +29,9 @@ on:
 
 # A newer push to the same pull request cancels the run it makes stale; the main line's runs all finish.
 concurrency:
-  # Ready main edits wait for the current run. Draft and stacked metadata have no required checks.
-  group: verify-${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base || (github.base_ref == 'main' && !github.event.pull_request.draft)) && github.event.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
+  # Ready main edits wait for the current run. Draft, stacked metadata, and non-migration labels have no required checks.
+  group: verify-${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base || (github.base_ref == 'main' && !github.event.pull_request.draft)) && ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'migration') && github.event.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) && ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'migration') }}
 
 permissions:
   contents: read
@@ -167,7 +169,7 @@ jobs:
         env:
           WORKSPACE_TEST_DATABASE_URL: ${{ needs.changes.outputs.full == 'true' && 'postgres://workspace:workspace@127.0.0.1:5432/postgres' || '' }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: >-
           node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/schema-snapshot.mjs --check
           --base-ref "$PR_BASE_SHA"

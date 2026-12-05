@@ -1,5 +1,6 @@
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { routes } from "@open-workspace/core/api";
+import { TARGET_AUDIENCE_SUBJECT } from "@open-workspace/core/groups";
 import type { DstPolicy, Instant, TimeZoneId } from "@open-workspace/core/localization";
 import type { EventTime } from "@open-workspace/intl/recurrence";
 
@@ -43,11 +44,14 @@ export interface BusyAnswer {
   calendar: string; person?: string; busy?: { start: Instant; end: Instant }[]; error?: "unavailable";
   workingHours?: { calendar: string; version: number; timeZone: TimeZoneId; workingDays: number[]; hours: { start: string; end: string }[] };
 }
+export type CalendarShareSubject = { kind: "user" | "group" | typeof TARGET_AUDIENCE_SUBJECT; id: string };
 export interface AccessList {
   calendar: string; owner: { id: string; name?: string }; organization: CalendarView["organization"];
-  entries: { subject: { kind: "user" | "group"; id: string }; level: AccessLevel; name?: string }[];
+  entries: { subject: CalendarShareSubject; level: AccessLevel; name?: string }[];
 }
 export interface Member { userId: string; name: string; email?: string; role: string; state: string }
+export interface ShareGroup { id: string; name: string; email?: string }
+export interface ShareAudience { id: string; name: string; description?: string }
 
 /** A refusal with what the server said beside its reason: for a time the clocks skip or repeat, the choices. */
 export class CalendarRefusal extends CapabilityRefusal {
@@ -84,11 +88,13 @@ export const calendarApi = {
   freeBusy: (input: { people?: string[]; calendars?: string[]; from: Instant; to: Instant; timeZone: TimeZoneId }) =>
     callCapability<{ calendars: BusyAnswer[] }>("calendar.freebusy.query", input).then((answer) => answer.calendars),
   access: (calendar: string) => callCapability<AccessList>("calendar.access.list", { calendar }),
-  share: (calendar: string, subject: { kind: "user" | "group"; id: string }, level: AccessLevel) => callCapability<AccessList>("calendar.access.share", { calendar, subject, level }),
-  unshare: (calendar: string, subject: { kind: "user" | "group"; id: string }) => callCapability<AccessList>("calendar.access.remove", { calendar, subject }),
+  share: (calendar: string, subject: CalendarShareSubject, level: AccessLevel) => callCapability<AccessList>("calendar.access.share", { calendar, subject, level }),
+  unshare: (calendar: string, subject: CalendarShareSubject) => callCapability<AccessList>("calendar.access.remove", { calendar, subject }),
 };
 
 let directory: Promise<Member[]> | undefined;
 /** The organization's active members, for guests and for whose free and busy to show; read once per page. */
 export const members = () => directory ??= callCapability<Member[]>("organization.member.list").then(
   (found) => found.filter((member) => member.state === "active"), () => { directory = undefined; return []; });
+export const shareGroups = () => callCapability<ShareGroup[]>("organization.group.list").catch(() => [] as ShareGroup[]);
+export const shareAudiences = () => callCapability<ShareAudience[]>("organization.audience.list").catch(() => [] as ShareAudience[]);

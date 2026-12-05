@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ArrowLeft, Lock, Users as GroupIcon, UserMinus } from "@open-workspace/client-core/ui/icons";
+import type { ExpandedGroupMember } from "@open-workspace/core/groups";
 import type { Group, GroupMember } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useAnswer, useReader, useRefusal } from "./shared";
 
@@ -73,11 +74,13 @@ function GroupPage({ id }: { id: string }) {
   const refusal = useRefusal();
   const groups = useAnswer<Group[]>("organization.group.list");
   const members = useAnswer<GroupMember[]>("organization.group.members", { id });
+  const expanded = useAnswer<{ effectiveCount: number; members: ExpandedGroupMember[] }>("organization.group.members.expanded", { id });
+  const [showExpanded, setShowExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [failure, setFailure] = useState("");
   const group = groups.answer?.find((each) => each.id === id);
-  const reload = () => { groups.reload(); members.reload(); };
+  const reload = () => { groups.reload(); members.reload(); expanded.reload(); };
   // The shared picker offers people and groups from the directory; those already in, and the group itself, are left out.
   const inside = [id, ...(members.answer ?? []).map((member) => member.id)];
   const act = (work: Promise<unknown>) => { setFailure(""); work.then(reload).catch((error: unknown) => setFailure(refusal(error))); };
@@ -89,6 +92,7 @@ function GroupPage({ id }: { id: string }) {
   return <>
     <a className="og-back" href={here}><ArrowLeft size={18}/>{t("organization.groups.title")}</a>
     <Heading title={group?.name ?? ""} lead={[group?.email, group?.description].filter(Boolean).join(" · ") || undefined}>
+      {group && <a className="ad-button" href={`#/groups/${encodeURIComponent(group.id)}`}>{t("organization.groups.openInGroups")}</a>}
       {reader.administers && group && <>
         <button type="button" className="ad-button" onClick={() => setEditing(true)}>{t("organization.groups.edit")}</button>
         <button type="button" className="ad-button" onClick={() => setDeleting(true)}>{t("organization.groups.delete")}</button>
@@ -103,7 +107,24 @@ function GroupPage({ id }: { id: string }) {
       <PeoplePicker label={t("organization.groups.addWho")} placeholder={t("organization.groups.choose")} kinds={["person", "group"]} exclude={inside}
         onPick={(entry) => act(capability("organization.group.add", { id, kind: entry.kind === "group" ? "group" : "user", member: entry.id }))}/>
     </div>}
-    {members.answer && (members.answer.length === 0 ? <p className="ad-message">{t("organization.groups.empty")}</p>
+    <div className="og-inline">
+      <button type="button" className={`ad-button ${!showExpanded ? "primary" : ""}`} onClick={() => setShowExpanded(false)}>{t("organization.groups.app.directMembers")}</button>
+      <button type="button" className={`ad-button ${showExpanded ? "primary" : ""}`} onClick={() => setShowExpanded(true)}>
+        {t("organization.groups.app.expandedMembers")}{expanded.answer ? ` (${expanded.answer.effectiveCount})` : ""}
+      </button>
+    </div>
+    {showExpanded && expanded.answer && (expanded.answer.members.length === 0 ? <p className="ad-message">{t("organization.groups.empty")}</p>
+      : <div className="ad-scroll"><table className="ad-table og-table" aria-label={t("organization.groups.app.expandedMembers")}>
+        <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.app.membershipSource")}</th></tr></thead>
+        <tbody>{expanded.answer.members.map((m) => <tr key={m.userId}>
+          <td>{m.name}</td><td>{m.email ?? "—"}</td>
+          <td><div className="og-chip-list">
+            {m.direct && <span className="og-dept-badge primary">{t("organization.groups.app.direct")}</span>}
+            {m.viaGroups.map((via) => <span key={via.id} className="og-dept-badge">{t("organization.groups.app.viaGroup", { name: via.name })}</span>)}
+          </div></td>
+        </tr>)}</tbody>
+      </table></div>)}
+    {!showExpanded && members.answer && (members.answer.length === 0 ? <p className="ad-message">{t("organization.groups.empty")}</p>
       : <div className="ad-scroll"><table className="ad-table og-table" aria-label={t("organization.groups.members")}>
         <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.kind")}</th>
           {reader.administers && <th><span className="og-hidden">{t("organization.actions")}</span></th>}</tr></thead>

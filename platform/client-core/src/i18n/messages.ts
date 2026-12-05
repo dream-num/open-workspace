@@ -421,6 +421,7 @@ export default {
   "workspace.share.aFolder": "a folder",
   "workspace.share.access": "Access",
   "workspace.share.addPeopleAndGroups": "Add people and groups",
+  "workspace.share.anyoneInAudience": "Anyone in {name}",
   "workspace.share.anyoneInOrganization.commenter": "Anyone in this organization with the link can comment",
   "workspace.share.anyoneInOrganization.editor": "Anyone in this organization with the link can edit",
   "workspace.share.anyoneInOrganization.manager": "Anyone in this organization with the link can manage",

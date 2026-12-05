@@ -3,6 +3,7 @@ import { administrationLeftOut, type CapabilityDefinition } from "@open-workspac
 import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
 import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
 import { AUDIENCE_DEFAULTS } from "@open-workspace/core/audience";
+import { TARGET_AUDIENCE_SUBJECT } from "@open-workspace/core/groups";
 import { hkdfSync } from "node:crypto";
 import { join } from "node:path";
 import { secretKey } from "@open-workspace/server-core/config/secrets";
@@ -147,15 +148,28 @@ export const authorization: ServerModule = {
     const protection = protectionOf({ repository, service: base, browsers: services.find(BROWSER_KEYS), audit: services.find(AUDIT_LOG), events });
     const service = protection.extend(base);
     // The directory grants read access to active members of the current organization.
-    if (memberships) service.register({
-      type: "organization.organization",
-      async resolve(workspace, ids, context) {
-        if (workspace !== context.workspace || !ids.includes(workspace)) return new Map();
-        const member = context.actor.kind === "person" && (await memberships.of(context.actor.id)).some(entry => entry.id === workspace);
-        if (!member && context.actor.kind !== "service") return new Map();
-        return new Map([[workspace, { owner: workspace, parents: [], boundary: { id: workspace, role: member ? "viewer" : undefined } }]]);
-      },
-    });
+    if (memberships) {
+      service.register({
+        type: "organization.organization",
+        async resolve(workspace, ids, context) {
+          if (workspace !== context.workspace || !ids.includes(workspace)) return new Map();
+          const member = context.actor.kind === "person" && (await memberships.of(context.actor.id)).some(entry => entry.id === workspace);
+          if (!member && context.actor.kind !== "service") return new Map();
+          return new Map([[workspace, { owner: workspace, parents: [], boundary: { id: workspace, role: member ? "viewer" : undefined } }]]);
+        },
+      });
+      // Preset target audiences (BP25): backed by organization groups, departments or entire organization (never guests).
+      if (memberships.audiencesOf && memberships.audienceExists) {
+        service.registerSubjects?.({
+          kind: TARGET_AUDIENCE_SUBJECT,
+          async of(workspace, user) {
+            const ids = await memberships.audiencesOf!(workspace, user);
+            return ids.map((id) => ({ id }));
+          },
+          exists: (workspace, id) => memberships.audienceExists!(workspace, id),
+        });
+      }
+    }
     // Why someone can or cannot (ENT-045): the protection above a file and the person's approved browsers.
     services.find(ACCESS_REASONS)?.register({ reasons: (workspace, user, resource) => protection.reasons(workspace, user, resource) });
     services.provide(AUTHORIZATION, service);

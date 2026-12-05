@@ -215,7 +215,7 @@ export function createMail(deps: {
   providers?: Partial<Record<Exclude<MailProviderKind, "stalwart">, MailProvider>>;
   accounts?: MailAccounts;
   serviceAccounts?: ServiceAccounts;
-  memberships?: Pick<Memberships, "of" | "withTransactionReads" | "domainOwner">;
+  memberships?: Pick<Memberships, "of" | "withTransactionReads" | "domainOwner" | "expandGroupAddresses" | "deliverToGroup">;
   trustedDomains?: TrustedDomains;
   reviewers?: () => FlowTaskReviewers | undefined;
   repository: MailRepository;
@@ -563,10 +563,43 @@ export function createMail(deps: {
     // BP22: append mandatory organization legal signature (idempotent, cannot be removed by sender).
     const effectiveText = policy.legalSignature.trim() ? appendLegalSignatureText(message.text, policy.legalSignature) : message.text;
     const effectiveHtml = message.html && policy.legalSignature.trim() ? appendLegalSignatureHtml(message.html, policy.legalSignature) : message.html;
+    // BP25: expand any workspace distribution-group email addresses to transitive active member emails and archive into the group.
+    let expandedTo = message.to;
+    let expandedCc = message.cc;
+    let expandedBcc = effectiveBcc;
+    const matchedGroupEmails: string[] = [];
+    if (deps.memberships?.expandGroupAddresses) {
+      const toRes = await deps.memberships.expandGroupAddresses(context.workspace, message.to);
+      if (toRes.matchedGroups.length) {
+        if (toRes.expanded.length) expandedTo = toRes.expanded;
+        for (const g of toRes.matchedGroups) matchedGroupEmails.push(g.email);
+      }
+      if (message.cc?.length) {
+        const ccRes = await deps.memberships.expandGroupAddresses(context.workspace, message.cc);
+        if (ccRes.matchedGroups.length) {
+          if (ccRes.expanded.length) expandedCc = ccRes.expanded;
+          for (const g of ccRes.matchedGroups) matchedGroupEmails.push(g.email);
+        }
+      }
+      if (effectiveBcc?.length) {
+        const bccRes = await deps.memberships.expandGroupAddresses(context.workspace, effectiveBcc);
+        if (bccRes.matchedGroups.length) {
+          if (bccRes.expanded.length) expandedBcc = bccRes.expanded;
+          for (const g of bccRes.matchedGroups) matchedGroupEmails.push(g.email);
+        }
+      }
+      // Archive email-to-group messages (enforces group postPolicy and moderationPolicy).
+      if (matchedGroupEmails.length && deps.memberships.deliverToGroup) {
+        for (const groupEmail of [...new Set(matchedGroupEmails)]) {
+          await deps.memberships.deliverToGroup(context, { groupEmail, subject: effectiveSubject, body: effectiveText });
+        }
+      }
+    }
     const effectiveMessage: Omit<OutgoingMessage, "send" | "messageId" | "from"> = {
-      ...message, subject: effectiveSubject, text: effectiveText,
+      ...message, to: expandedTo, subject: effectiveSubject, text: effectiveText,
+      ...(expandedCc ? { cc: expandedCc } : {}),
       ...(effectiveHtml ? { html: effectiveHtml } : {}),
-      ...(effectiveBcc ? { bcc: effectiveBcc } : {}),
+      ...(expandedBcc ? { bcc: expandedBcc } : {}),
     };
     const fingerprint = createHash("sha256").update(JSON.stringify([kind, from, message.to, message.cc ?? [], message.bcc ?? [], message.subject, message.text, message.inReplyTo ?? "",
       (message.attachments ?? []).map((file) => "bytes" in file ? createHash("sha256").update(file.bytes).digest("hex") : file.blobId)])).digest("hex");

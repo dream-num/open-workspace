@@ -28,10 +28,12 @@ import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { directoryCapabilities, groupSight } from "./people.ts";
 import { trustedDomainEvents } from "@open-workspace/core/trusted-domains";
 import { ancestorIdsOf, departmentEvents } from "@open-workspace/core/departments";
+import { groupBusinessEvents, groupRoles } from "@open-workspace/core/groups";
 import { TRUSTED_DOMAINS, type TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { activeAdminScopesFor, createAdminScopes, isOrgAdmin, matchDepartmentAdmin, matchMemberAdmin, requireOrgOrMemberAdmin, scopedMemberIdsFor } from "./admin-scopes.ts";
 import { createDepartments, departmentSettings, visibleDepartmentIdsFor } from "./departments.ts";
+import { createGroupsBusiness, groupBusinessSettings } from "./groups-business.ts";
 import { createTrustedDomains, trustedDomainSettings } from "./trusted-domains.ts";
 import { ORGANIZATION_REPOSITORY, type AcceptedDestination, type InvitationFor, type OrganizationRepository } from "./repository.ts";
 
@@ -101,7 +103,7 @@ const groupSchema: JsonSchema = {
 };
 const groupMemberSchema: JsonSchema = {
   type: "object", required: ["kind", "id", "name"],
-  properties: { kind: { enum: ["user", "group"] }, id: { type: "string" }, name: { type: "string" }, email: { type: "string" } },
+  properties: { kind: { enum: ["user", "group"] }, id: { type: "string" }, name: { type: "string" }, email: { type: "string" }, role: { enum: [...groupRoles] } },
 };
 const userId: JsonSchema = { type: "string", description: "The member's user id, as organization.member.list gives it." };
 const groupId: JsonSchema = { type: "string", description: "The group's id, as organization.group.list gives it." };
@@ -789,10 +791,10 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY, TRUSTED_DOMAINS],
-    configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings],
+    configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings, ...groupBusinessSettings],
     optional: [CAPABILITIES, CONFIGURATION, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
     events: [
-      ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), invitationEntered,
+      ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), ...Object.values(groupBusinessEvents), invitationEntered,
       {
         type: "organization.organization.changed", version: 1, resource: "organization.organization",
         description: "The organization was renamed, who may join it changed, or who sees a group's members changed. `fields` names what changed, each with its new value.",
@@ -840,12 +842,21 @@ export const organization: ServerModule = {
     const mayOpen = invitationDestinations(services.find(CAPABILITIES), () => services.find(DOCUMENTS));
     const stillReads = partnerAccess(() => services.find(DOCUMENTS), () => services.find(AUTHORIZATION), async workspace =>
       await services.find(CONFIGURATION)?.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []);
+    const configuration = services.find(CONFIGURATION);
+    const mail = services.find(OUTBOUND_MAIL);
     let trusted: ReturnType<typeof createTrustedDomains> | undefined;
     const memberships = membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES), mayOpen, stillReads, () => trusted?.port);
-    trusted = createTrustedDomains({ repository, configuration: services.find(CONFIGURATION), memberships, events });
+    trusted = createTrustedDomains({ repository, configuration, memberships, events });
+    const groupsBusiness = createGroupsBusiness({ repository, configuration, events, mail });
     services.provide(MEMBERSHIPS, {
       ...memberships,
       memberIds: async (workspace) => (await repository.members(workspace)).map((entry) => entry.userId),
+      groupMemberUsers: groupsBusiness.groupMemberUsers,
+      expandGroupAddresses: groupsBusiness.expandGroupAddresses,
+      deliverToGroup: groupsBusiness.deliverToGroup,
+      audiencesOf: groupsBusiness.audiencesOf,
+      audienceExists: groupsBusiness.audienceExists,
+      audienceNames: groupsBusiness.audienceNames,
     });
     services.provide(TRUSTED_DOMAINS, trusted.port);
     services.find(DATA_EXPORTERS)?.register({
@@ -948,7 +959,6 @@ export const organization: ServerModule = {
       log: (error) => context.app.log.error(error),
     });
     const organizationNews: OrganizationNews = async (context, data) => { await events?.publish(context, "organization.organization.changed", data, { subject: context.workspace }); };
-    const mail = services.find(OUTBOUND_MAIL);
     // The workspace's own mail is from the organization, at its primary domain: the one it verified first (K3).
     mail?.register?.({
       organizations: {
@@ -963,11 +973,10 @@ export const organization: ServerModule = {
     });
     // Identity can depend on memberships, so ask only after every module has started.
     const hasAccounts = () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ?? false;
-    const configuration = services.find(CONFIGURATION);
     const welcome = memberIntroduction(configuration, services.find(CAPABILITIES), () => services.find(SKILLS));
     const entered = async (caller: ExecutionContext, receipt: string) => { await events?.publish(caller, invitationEntered.type, { member: caller.actor.id }, { id: receipt, subject: caller.actor.id }); };
     const departments = createDepartments({ repository, configuration, events, memberNews: news });
     const adminScopes = createAdminScopes({ repository, events });
-    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port }), ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...directory] };
+    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port }), ...groupsBusiness.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...directory] };
   },
 };

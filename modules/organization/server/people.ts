@@ -367,7 +367,9 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
         }
         if (inVisibleDept(member.userId) && canSeeField("manager")) {
           const manager = member.managerId ? activeOrgMembers?.get(member.managerId) : undefined;
-          if (manager && inVisibleDept(manager.userId)) card.manager = { id: manager.userId, name: manager.name };
+          if (manager && inVisibleDept(manager.userId) && (adminViewer || manager.userId === context.actor.id || !manager.hiddenFromDirectory)) {
+            card.manager = { id: manager.userId, name: manager.name };
+          }
           const reports = directReportCounts?.get(member.userId) ?? 0;
           if (reports > 0) card.directReportCount = reports;
         }
@@ -383,7 +385,7 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
         for (const [attrKey, val] of Object.entries(member.customAttributes)) {
           const def = attrDefsByKey.get(attrKey);
           if (!def) continue;
-          if (fullView || def.visibility === "organization") filtered[attrKey] = val;
+          if (adminViewer || def.visibility === "organization" || (selfView && def.selfEditable)) filtered[attrKey] = val;
         }
         if (Object.keys(filtered).length > 0) card.customAttributes = filtered;
       }

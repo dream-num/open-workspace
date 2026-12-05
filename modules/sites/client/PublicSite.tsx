@@ -31,7 +31,9 @@ export default function PublicSite({ route }: { route: string }) {
   const t = useT();
   const frameName = useId();
   const segments = route.replace(/^\/+/, "").split("/");
-  const site = decodeURIComponent(segments[1] ?? "");
+  const site = (() => {
+    try { return decodeURIComponent(segments[1] ?? ""); } catch { return ""; }
+  })();
   const page = segments.slice(2).join("/") || undefined;
 
   const element = useRef<HTMLIFrameElement>(null);
@@ -116,10 +118,12 @@ export default function PublicSite({ route }: { route: string }) {
   const siteRoot = `${root.origin}/p/${root.pathname.split("/")[2]}/`;
   const language = frame.info.language;
   const banner = frame.info.announcementBanner;
+  const isHomePage = !page || page === "index.html";
+  const showBanner = Boolean(banner?.enabled && banner.message && (!banner.homeOnly || isHomePage));
 
   return <div className="ss-published">
     <div className="ss-frame-shell ss-published-frame">
-      {banner?.enabled && banner.message && (
+      {showBanner && banner && (
         <div className="ss-announcement-banner" role="region" aria-label={t("sites.banner.region")}
           style={banner.color ? { backgroundColor: banner.color } : undefined}>
           <span>{banner.message}</span>

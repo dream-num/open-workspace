@@ -577,6 +577,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       output: memberSchema,
     }, async ({ userId: target, role: nextRole, state }, context) => {
       let touchedDepts: string[] = [];
+      let consumedSeat = false;
       const updated = await repository.atomically(async (store) => {
         if (!isOrgAdmin(context)) {
           if (nextRole !== undefined) {
@@ -592,6 +593,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         const resolvedState = state ?? current.state;
         if (!consumesSeat(current.role, current.state) && consumesSeat(resolvedRole, resolvedState) && options.seats) {
           await options.seats.assertSeatAvailable(store, context.workspace, 1);
+          consumedSeat = true;
         }
         await store.putMember(context.workspace, target, resolvedRole, resolvedState, current.source, current.joinedAt);
         if ((state !== undefined && state !== current.state) || (nextRole !== undefined && nextRole !== current.role)) {
@@ -602,6 +604,9 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         await news(context, "organization.member.changed", { userId: target, role: nextRole ?? current.role, state: state ?? current.state });
         return store.member(context.workspace, target);
       });
+      if (consumedSeat && options.seats) {
+        await options.seats.notifyThresholdIfNeeded(context, context.workspace);
+      }
       if (touchedDepts.length) {
         await syncLinkedChatSpaces({ repository, chatSpaces: options.chatSpaces, context, touchedDepartmentIds: touchedDepts, log: options.log });
       }
@@ -655,18 +660,23 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       const address = email.trim().toLowerCase();
       if (!EMAIL.test(address)) throw new WorkspaceError("invalid_input", "That is not an email address.");
       if (as === "guest") await options.trustedDomains?.checkAddress(context.workspace, address, "invite");
-      if (consumesSeat(as, "active") && options.seats) {
-        await options.seats.assertSeatAvailable(repository, context.workspace, 1, {
-          includePendingInvitations: true,
-          ignoreInvitationEmail: address,
-        });
-      }
-      const now = Date.now();
-      const invitation = { id: randomUUID(), workspace: context.workspace, email: address, role: as, invitedBy: context.actor.id, createdAt: now, expiresAt: now + INVITATION_LIFE };
       if (destination && !await options.mayOpen?.(context, destination)) {
         throw new WorkspaceError("not_found", "The invitation destination is unavailable.");
       }
-      await repository.putInvitation(invitation, destination);
+      const now = Date.now();
+      const invitation = { id: randomUUID(), workspace: context.workspace, email: address, role: as, invitedBy: context.actor.id, createdAt: now, expiresAt: now + INVITATION_LIFE };
+      await repository.atomically(async (store) => {
+        if (consumesSeat(as, "active") && options.seats) {
+          await options.seats.assertSeatAvailable(store, context.workspace, 1, {
+            includePendingInvitations: true,
+            ignoreInvitationEmail: address,
+          });
+        }
+        await store.putInvitation(invitation, destination);
+      });
+      if (consumesSeat(as, "active") && options.seats) {
+        await options.seats.notifyThresholdIfNeeded(context, context.workspace);
+      }
       // A link is a random token in the page's fragment, kept as its SHA-256: a copy of the database joins nobody.
       // Mailed only where the organization sends mail (K3): the port is there even where nothing leaves.
       const mails = options.mail !== undefined && (await options.mail.ready?.(context.workspace) ?? true);

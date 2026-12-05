@@ -111,10 +111,6 @@ const dataActions: Record<string, string> = {
 export function serveOrigin({ context: server, repository, drafts, access, assets: media, tickets, memberships, origin, bindings, registry, publicPublishingAllowed }: OriginOptions) {
   const { app, allow, config } = server;
   const todayDay = () => new Date().toISOString().slice(0, 10);
-  const normalizedViewPath = (raw?: string) => {
-    const cleaned = (raw ?? "").replace(/^\/+/, "").trim();
-    return cleaned || HOME_PAGE;
-  };
   const withNoIndex = (html: string) => {
     const meta = '<meta name="robots" content="noindex, nofollow">';
     if (/<meta\s+[^>]*name=["']robots["']/i.test(html)) return html;
@@ -178,7 +174,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     reply.header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff").header("Referrer-Policy", "no-referrer");
     const ticket = (await tickets()).read(given);
     const refuse = (status: number, title: string, text: string) => reply.code(status).type("text/html; charset=utf-8").send(page(title, text));
-    if (!ticket) return refuse(403, "This view has ended", "Open the Site again from the workspace.");
+    if (!ticket || ticket.p) return refuse(403, "This view has ended", "Open the Site again from the workspace.");
     const assets = await origin();
     reply.header("Content-Security-Policy", [
       "sandbox allow-scripts", "default-src 'none'", `script-src ${assets} 'unsafe-inline'`, `style-src ${assets} 'unsafe-inline'`,
@@ -199,6 +195,12 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     } catch (error) {
       if (!isWorkspaceError(error)) throw error;
       return refuse(error.code === "not_found" ? 404 : 403, "You need access", "You no longer have access to this Site. Ask its owner to share it with you.");
+    }
+    if (ticket.r) {
+      const project = await repository.project(ticket.w, ticket.s);
+      if (!project || !project.release) {
+        return refuse(404, "Release unavailable", "This Site is no longer published.");
+      }
     }
     const version = await drafts.version(ticket.w, ticket.s, ticket.v);
     // A page in the visitor's language where the Site has one, else the default's: under the same checks as every file.
@@ -241,6 +243,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     if (!project || !project.publicAccess || project.release !== ticket.r || !await server.isOn(ticket.w) || !await publicPublishingAllowed?.(ticket.w)) {
       return refuse(404, "Site unavailable", "This public Site is no longer available.");
     }
+    if (!project.searchIndexing) reply.header("X-Robots-Tag", "noindex, nofollow");
     const entry = await access.entryOf(ticket.w, ticket.s);
     if (!entry) return refuse(404, "Site unavailable", "This public Site is no longer available.");
     if (request.headers["sec-fetch-dest"] === "document" && project.address) {
@@ -354,8 +357,9 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
         ...(project.announcementBanner?.enabled ? { announcementBanner: project.announcementBanner } : {}),
       };
       const opened = request.body.page?.replace(/^\/+/, "") ?? "";
-      if (release) {
-        await repository.recordPageView(who.workspace, id, todayDay(), normalizedViewPath(opened)).catch(() => undefined);
+      const targetFile = release ? fileIn(version.files, opened, version.settings.languages, language?.tag) : undefined;
+      if (release && targetFile && isPage(targetFile.path)) {
+        await repository.recordPageView(who.workspace, id, todayDay(), targetFile.path).catch(() => undefined);
       }
       return reply.header("Cache-Control", "no-store").send({ url: `${at}${originPaths.frame(ticket, opened)}`, origin: at, expiresAt, info, address: project.address });
     } catch (error) {
@@ -375,7 +379,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
   }, async (request, reply) => {
     const who = contextFor(request.principal!, "page", request.id);
     const ticket = (await tickets()).read(request.body.ticket);
-    if (!ticket || ticket.a !== workspaceOrigin(request) || ticket.s !== request.body.site || ticket.w !== who.workspace || ticket.u !== who.actor.id) {
+    if (!ticket || ticket.p || ticket.a !== workspaceOrigin(request) || ticket.s !== request.body.site || ticket.w !== who.workspace || ticket.u !== who.actor.id) {
       return reply.code(403).send({ code: "forbidden", message: "This frame is unavailable." });
     }
     try {
@@ -385,7 +389,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       const project = await repository.project(who.workspace, ticket.s);
       const version = await drafts.version(who.workspace, ticket.s, ticket.v);
       const release = ticket.r && await repository.release(who.workspace, ticket.r);
-      if (!entry || !version || (ticket.r && (!release || release.site !== ticket.s || release.version !== ticket.v))) {
+      if (!entry || !version || (ticket.r && (!project || !project.release || !release || release.site !== ticket.s || release.version !== ticket.v))) {
         return reply.code(404).send({ code: "not_found", message: "This frame is unavailable." });
       }
       const info: SiteInfo = {
@@ -452,7 +456,10 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       publicAccess: true,
     };
     const opened = request.body.page?.replace(/^\/+/, "") ?? "";
-    await repository.recordPageView(project.workspace, project.id, todayDay(), normalizedViewPath(opened)).catch(() => undefined);
+    const targetFile = fileIn(version.files, opened, version.settings.languages, language?.tag);
+    if (targetFile && isPage(targetFile.path)) {
+      await repository.recordPageView(project.workspace, project.id, todayDay(), targetFile.path).catch(() => undefined);
+    }
     return reply.header("Cache-Control", "no-store").send({
       url: `${at}${originPaths.publicFrame(ticket, opened)}`,
       origin: at,

@@ -317,8 +317,8 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
         if (message.length > 300) throw new WorkspaceError("invalid_input", "Announcement banner message must be at most 300 characters.");
         const linkLabel = wanted.announcementBanner.linkLabel?.trim() || undefined;
         const linkUrl = wanted.announcementBanner.linkUrl?.trim() || undefined;
-        if (linkUrl && !/^https:\/\/[^\s"'<>]+$/i.test(linkUrl) && !linkUrl.startsWith("/")) {
-          throw new WorkspaceError("invalid_input", "Announcement banner link must be an https:// URL or a relative path.");
+        if (linkUrl && !/^https:\/\/[^\s"'<>]+$/i.test(linkUrl) && !/^\/(?!\/)[^\s"'<>\\]*$/.test(linkUrl)) {
+          throw new WorkspaceError("invalid_input", "Announcement banner link must be an https:// URL or a single-slash relative path.");
         }
         const color = wanted.announcementBanner.color?.trim() || undefined;
         if (color && !/^#[0-9a-f]{6}$/i.test(color)) {

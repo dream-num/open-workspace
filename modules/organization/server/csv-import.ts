@@ -473,7 +473,20 @@ export function memberCsvImportCapabilities(options: {
         const appliedRows: ParsedRow[] = [];
 
         // Pass 1: Provision accounts, memberships, departments, profile fields (except manager), and groups.
-        for (const item of validRows) {
+        // Process seat-freeing rows (suspending or demoting to guest) before seat-consuming rows so valid
+        // seat-swap CSVs succeed atomically under hard seat limits (BP38; ORG-BP-001).
+        const seatOrder = (row: ParsedRow): number => {
+          const existing = memberByEmail.get(row.email);
+          const wasSeat = existing ? consumesSeat(existing.role, existing.state) : false;
+          const nextSeat = consumesSeat(row.role ?? existing?.role ?? "member", row.state ?? existing?.state ?? "active");
+          if (wasSeat && !nextSeat) return 0;
+          if (!wasSeat && nextSeat) return 2;
+          return 1;
+        };
+        const orderedRows = [...validRows].sort((left, right) => seatOrder(left) - seatOrder(right));
+        let consumedAnySeat = false;
+
+        for (const item of orderedRows) {
           const existing = memberByEmail.get(item.email);
           const rowResult = resultByRow.get(item.row);
           try {
@@ -490,6 +503,7 @@ export function memberCsvImportCapabilities(options: {
 
             const nextRole = item.role ?? existing?.role ?? "member";
             const nextState = item.state ?? existing?.state ?? "active";
+            let rowConsumedSeat = false;
 
             await repository.atomically(async (store) => {
               const live = await store.member(context.workspace, userId);
@@ -498,6 +512,12 @@ export function memberCsvImportCapabilities(options: {
                 if (losesOwner && (await store.owners(context.workspace)) <= 1) {
                   throw new WorkspaceError("conflict", "Cannot suspend or demote the last active organization owner.");
                 }
+              }
+              const liveConsumesSeat = live ? consumesSeat(live.role, live.state) : false;
+              const nextConsumesSeat = consumesSeat(nextRole, nextState);
+              if (!liveConsumesSeat && nextConsumesSeat && seats) {
+                await seats.assertSeatAvailable(store, context.workspace, 1);
+                rowConsumedSeat = true;
               }
               await store.putMember(context.workspace, userId, nextRole, nextState, live?.source ?? existing?.source ?? "csv", live?.joinedAt ?? existing?.joinedAt ?? now);
               const profile: { title?: string; employeeId?: string; costCenter?: string } = {};
@@ -561,6 +581,7 @@ export function memberCsvImportCapabilities(options: {
               }
             });
 
+            if (rowConsumedSeat) consumedAnySeat = true;
             if (existing && item.name && item.name !== existing.name) {
               await accountPort.updateAccount(context.workspace, userId, { name: item.name, allowOwner: isOwner }, now);
             }
@@ -606,6 +627,9 @@ export function memberCsvImportCapabilities(options: {
         }
         if (allTouchedDeptIds.size > 0) {
           await syncLinkedChatSpaces({ repository, chatSpaces, context, touchedDepartmentIds: allTouchedDeptIds, log });
+        }
+        if (consumedAnySeat && seats) {
+          await seats.notifyThresholdIfNeeded(context, context.workspace);
         }
       }
 

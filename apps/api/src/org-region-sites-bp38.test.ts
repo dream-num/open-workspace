@@ -149,6 +149,18 @@ for (const engine of engines) {
     const guestInvite = await cap("organization.invitation.create", { email: "partner-guest@example.com", role: "guest" }, ada);
     assert.equal(guestInvite.status, 200);
 
+    // 6b. Seat-swap CSV at hard cap (3/3): new active member listed BEFORE suspending existing member succeeds atomically!
+    const swapCsv = await cap(memberCsvImportCapability.id, {
+      dryRun: false,
+      csv: "email,name,role,state\nswap-new@example.com,Swap New,member,active\ndave@example.com,dave,member,suspended\n",
+    }, ada);
+    assert.equal(swapCsv.status, 200, JSON.stringify(swapCsv.body));
+    const swapRes = swapCsv.body as MemberCsvImportResult;
+    assert.equal(swapRes.created, 1);
+    assert.equal(swapRes.suspended, 1);
+    assert.equal(swapRes.errors, 0);
+    assert.equal(((await cap("organization.seats.get", {}, ada)).body as SeatOverview).activeSeats, 3);
+
     // 7. Switching to soft enforcement allows exceeding the limit and reports over_limit.
     const toSoft = await cap("organization.seats.update", { enforcement: "soft" }, ada);
     assert.equal(toSoft.status, 200);
@@ -269,6 +281,11 @@ for (const engine of engines) {
       customAttributes: { nickname: "Bob-San" },
     }, bobApp);
     assert.equal(selfOk.isError, false, JSON.stringify(selfOk.raw));
+    // Non-admin self-edit response AND self people.get card MUST NOT leak admins_only cost_center!
+    assert.equal((selfOk.data as { customAttributes?: Record<string, unknown> }).customAttributes?.cost_center, undefined);
+    const bobSelfCard = (await cap("organization.people.get", { ids: [bobMember.userId] }, bob)).body as { people: DirectoryCard[] };
+    assert.equal(bobSelfCard.people[0].customAttributes?.cost_center, undefined);
+    assert.equal(bobSelfCard.people[0].customAttributes?.nickname, "Bob-San");
 
     // Bob tries self-edit of non-selfEditable custom attribute (employee_id) -> refused 403!
     const selfBadAttr = await cap("organization.directory.profile.update", {
@@ -295,12 +312,21 @@ for (const engine of engines) {
     assert.equal(daveCardNoPhone.people[0].phone, undefined);
     assert.equal(daveCardNoPhone.people[0].location, "Tokyo");
 
-    // 7. Admin hides Bob from directory -> Dave cannot find Bob in people.search or people.get.
+    // 7. Admin hides Bob from directory -> Dave cannot find Bob in people.search or people.get,
+    // and hidden Bob is NOT leaked as Dave's manager to non-admins!
+    const eve = await ws.person("eve", "member", "default");
+    const daveMember = ((await cap("organization.member.list", {}, ada)).body as Member[]).find((m) => m.email?.includes("dave"))!;
+    assert.equal((await cap("organization.member.profile.update", { userId: daveMember.userId, managerId: bobMember.userId }, ada)).status, 200);
     assert.equal((await cap("organization.directory.profile.update", { userId: bobMember.userId, hiddenFromDirectory: true }, ada)).status, 200);
     const searchHidden = (await cap("organization.people.search", { query: "bob" }, dave)).body as { results: { id: string }[] };
     assert.equal(searchHidden.results.some((p) => p.id === bobMember.userId), false);
     const hiddenGet = (await cap("organization.people.get", { ids: [bobMember.userId] }, dave)).body as { people: DirectoryCard[] };
     assert.equal(hiddenGet.people.length, 0);
+    // Non-admin Eve viewing Dave's card does NOT see hidden manager Bob, while Admin Ada still sees him!
+    const eveDaveCard = (await cap("organization.people.get", { ids: [daveMember.userId] }, eve)).body as { people: DirectoryCard[] };
+    assert.equal(eveDaveCard.people[0].manager, undefined);
+    const adaDaveCard = (await cap("organization.people.get", { ids: [daveMember.userId] }, ada)).body as { people: DirectoryCard[] };
+    assert.equal(adaDaveCard.people[0].manager?.id, bobMember.userId);
     // Admin still sees Bob!
     const adminStillSees = (await cap("organization.people.get", { ids: [bobMember.userId] }, ada)).body as { people: DirectoryCard[] };
     assert.equal(adminStillSees.people.length, 1);
@@ -374,9 +400,12 @@ for (const engine of engines) {
     assert.equal(nycRes.status, 200);
     const nyc = nycRes.body as { id: string };
 
-    // 4. Non-admin cannot set or clear department regions.
+    // 4. Non-admin cannot read compliance reports, list/set/clear department regions; nonexistent dept fails closed (404).
+    assert.equal((await cap("region.compliance.report", {}, bob)).status, 403);
+    assert.equal((await cap("region.department.list", {}, bob)).status, 403);
     assert.equal((await cap("region.department.set", { departmentId: americas.id, region: "us-east" }, bob)).status, 403);
     assert.equal((await cap("region.department.clear", { departmentId: americas.id }, bob)).status, 403);
+    assert.equal((await cap("region.department.set", { departmentId: "does-not-exist", region: "us-east" }, ada)).status, 404);
 
     // 5. Admin assigns us-east to Americas; New York inherits us-east automatically!
     const setDept = await cap("region.department.set", { departmentId: americas.id, region: "us-east" }, ada);
@@ -418,7 +447,8 @@ for (const engine of engines) {
     const refusedDept = await cap("region.department.set", { departmentId: americas.id, region: "us-east" }, ada);
     assert.equal(refusedDept.status, 403);
 
-    // 10. Pipeline residency gate blocks non-region write capabilities when the org's data lives in another region!
+    // 10. Pipeline residency gate blocks non-region data writes when the org's data lives in another region,
+    // while keeping administrative recovery (`admin.setting.change`) operational!
     await ws.database.region.putAssignment({
       workspace: "default",
       region: "us-east",
@@ -428,6 +458,8 @@ for (const engine of engines) {
     });
     const gatedWrite = await cap("organization.group.create", { name: "Blocked By Residency Gate" }, ada);
     assert.equal(gatedWrite.status, 403);
+    const recoverySetting = await cap("admin.setting.change", { key: "region.storeRegions", value: ["eu-central", "us-east"], expectedVersion: 1 }, ada);
+    assert.equal(recoverySetting.status, 200);
   });
 
   test(`BP38 ORG-BP-AT-04: Sites parity (public publishing, custom domains, indexing, announcement banner, unpublish & analytics) on ${label}`, { skip: needsPostgres(engine) }, async (context) => {
@@ -462,7 +494,16 @@ for (const engine of engines) {
     assert.equal((await cap("sites.analytics.get", { site: site.id }, bob)).status, 403);
     assert.equal((await cap("sites.release.unpublish", { site: site.id }, bob)).status, 403);
 
-    // 5. Owner enables publicAccess, sets customDomain, disables searchIndexing, adds analyticsId & announcementBanner.
+    // 5a. Protocol-relative and backslash open-redirect URLs in announcementBanner.linkUrl are rejected (400).
+    for (const badUrl of ["//evil.example/phish", "/\\evil.example", "javascript:alert(1)"]) {
+      const badBanner = await cap("sites.project.update", {
+        site: site.id,
+        announcementBanner: { enabled: true, message: "Alert", linkUrl: badUrl },
+      }, ada);
+      assert.equal(badBanner.status, 400, `Expected 400 for ${badUrl}`);
+    }
+
+    // 5b. Owner enables publicAccess, sets customDomain, disables searchIndexing, adds analyticsId & announcementBanner.
     const updatedRes = await cap("sites.project.update", {
       site: site.id,
       publicAccess: true,
@@ -520,8 +561,18 @@ for (const engine of engines) {
     const csp = String(renderedNoIndex.headers["content-security-policy"] ?? "");
     assert.ok(csp.includes("sandbox allow-scripts"), `Expected sandbox CSP, got: ${csp}`);
     assert.ok(renderedNoIndex.body.includes('<meta name="robots" content="noindex, nofollow">'), "Expected noindex robots tag");
+    assert.equal(renderedNoIndex.headers["x-robots-tag"], "noindex, nofollow");
 
-    // 9. Enabling searchIndexing removes the noindex robots tag on next view!
+    // 8b. A public ticket MUST NOT be accepted on the authenticated /t/* route (403)!
+    const publicTicket = new URL(frame.url).pathname.split("/")[2];
+    const pubOnAuthRoute = await fetchOnOrigin(`${SITES_ORIGIN}/t/${publicTicket}/`);
+    assert.equal(pubOnAuthRoute.status, 403);
+
+    // 8c. Bogus non-existent page paths on /sites/public-frame do NOT poison analytics!
+    const bogusFrame = await inject("POST", "/workspace-api/sites/public-frame", { site: address, page: "bogus-does-not-exist-999.html" });
+    assert.equal(bogusFrame.status, 200);
+
+    // 9. Enabling searchIndexing removes the noindex robots tag and X-Robots-Tag header on next view!
     const indexOn = await cap("sites.project.update", {
       site: site.id, searchIndexing: true,
     }, ada);
@@ -530,6 +581,14 @@ for (const engine of engines) {
     const renderedIndexed = await fetchOnOrigin(frame2.url);
     assert.equal(renderedIndexed.status, 200);
     assert.equal(renderedIndexed.body.includes("noindex"), false);
+    assert.equal(renderedIndexed.headers["x-robots-tag"], undefined);
+
+    // 9b. Capture an authenticated /t/* ticket BEFORE unpublishing so we verify unpublish invalidates it immediately.
+    const authFrameRes = await inject("POST", "/workspace-api/sites/frame", { site: address }, ada);
+    assert.equal(authFrameRes.status, 200);
+    const authFrameUrl = (authFrameRes.body as { url: string }).url;
+    const authTicket = new URL(authFrameUrl).pathname.split("/")[2];
+    assert.equal((await fetchOnOrigin(authFrameUrl)).status, 200);
 
     // 10. Anonymous POST /workspace-api/sites/public-frame-info returns banner and publicAccess.
     const ticket = new URL(frame2.url).pathname.split("/")[2];
@@ -538,13 +597,14 @@ for (const engine of engines) {
     assert.equal((infoRes.body as { publicAccess: boolean }).publicAccess, true);
     assert.equal((infoRes.body as { announcementBanner?: { enabled: boolean } }).announcementBanner?.enabled, true);
 
-    // 11. Built-in privacy-safe analytics recorded all views and is readable over HTTP and MCP!
+    // 11. Built-in privacy-safe analytics recorded valid page views (and ignored bogus paths) over HTTP and MCP!
     const analyticsHttp = await cap("sites.analytics.get", { site: site.id, days: 30 }, ada);
     assert.equal(analyticsHttp.status, 200);
     const analytics = analyticsHttp.body as { totalViews: number; analyticsId: string; topPages: { path: string; views: number }[]; days: { day: string; views: number }[] };
     assert.ok(analytics.totalViews >= 2, `Expected >= 2 page views, got ${analytics.totalViews}`);
     assert.equal(analytics.analyticsId, "G-BP38TEST01");
     assert.equal(analytics.topPages[0].path, "index.html");
+    assert.equal(analytics.topPages.some((p) => p.path.includes("bogus-does-not-exist")), false, "Bogus pages must not pollute analytics");
     assert.ok(analytics.days.length >= 1);
 
     const analyticsMcp = await mcpCall("sites.analytics.get", { site: site.id, days: 7 }, adaApp);
@@ -566,8 +626,10 @@ for (const engine of engines) {
     assert.equal(siteAfterUnpub.published, null);
     assert.equal(siteAfterUnpub.unpublishedAt, afterUnpub.unpublishedAt);
 
-    // Public access immediately returns 404 once unpublished!
+    // Public access AND previously issued authenticated /t/* & /sites/frame-info tickets immediately return 404 once unpublished!
     assert.equal((await inject("POST", "/workspace-api/sites/public-frame", { site: address })).status, 404);
+    assert.equal((await fetchOnOrigin(authFrameUrl)).status, 404);
+    assert.equal((await inject("POST", "/workspace-api/sites/frame-info", { site: site.id, ticket: authTicket }, ada)).status, 404);
 
     // Release history is still intact and restoring Release 1 brings the public Site back online!
     const releases = (await cap("sites.release.list", { site: site.id }, ada)).body as { id: string; number: number }[];

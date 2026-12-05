@@ -443,7 +443,16 @@ export async function compose(config: Config, available: ServerModule[] = instal
     audit: journal ? { ...database.work.audit, add: async (record, options) => { await database.work.audit.add(record, options); journal!.audited(record); } } : database.work.audit,
     gate: async (id, definition, context) => {
       await holdGate(hold, id, definition.kind);
-      if (definition.effect !== "none" && definition.module !== "region" && definition.module !== "regionfixture" && definition.module !== "regiontarget") {
+      if (
+        definition.effect !== "none"
+        && context.actor.kind !== "system"
+        && definition.module !== "region"
+        && definition.module !== "regionfixture"
+        && definition.module !== "regiontarget"
+        && definition.module !== "identity"
+        && definition.module !== "workspace"
+        && id !== "admin.setting.change"
+      ) {
         const region = started?.find(REGION_POLICY);
         if (region) await region.check(context, "store", { service: definition.module });
       }

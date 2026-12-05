@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { DEFAULT_DIRECTORY_EDITABLE_FIELDS, DEFAULT_DIRECTORY_VISIBLE_FIELDS } from "../platform/core/src/directory-admin";
 import { resetPreferences, setLanguage } from "./support/localization";
 import { SERVER } from "./support/workspace";
 
@@ -124,19 +125,19 @@ test("BP38 ORG-BP-AT-02: Employee directory settings, custom attributes, member 
     await expect(page.getByRole("heading", { name: "通讯录设置", exact: true, level: 1 })).toBeVisible();
     await expect(page.getByRole("heading", { name: "自定义通讯录属性" })).toBeVisible();
   } finally {
+    if (ownUserId) {
+      await call(request, "organization.directory.profile.update", {
+        userId: ownUserId, phone: "", location: "", hiddenFromDirectory: false, customAttributes: { [attrKey]: null },
+      }).catch(() => undefined);
+    }
     await call(request, "organization.directory.attribute.delete", { key: attrKey }).catch(() => undefined);
     await call(request, "organization.directory.settings.update", {
       sharing: "enabled",
       externalSharing: "organization_users",
       directoryVisibility: "everyone",
-      visibleFields: ["title", "department", "manager", "phone", "location", "employeeId", "costCenter", "customAttributes"],
-      editableFields: ["reading", "phone", "location"],
+      visibleFields: [...DEFAULT_DIRECTORY_VISIBLE_FIELDS],
+      editableFields: [...DEFAULT_DIRECTORY_EDITABLE_FIELDS],
     }).catch(() => undefined);
-    if (ownUserId) {
-      await call(request, "organization.directory.profile.update", {
-        userId: ownUserId, phone: "", location: "", hiddenFromDirectory: false, customAttributes: {},
-      }).catch(() => undefined);
-    }
     await resetPreferences({ request });
   }
 });

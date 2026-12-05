@@ -254,8 +254,10 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
   const siteRoot = `${root.origin}/t/${root.pathname.split("/")[2]}/`;
   const language = frame.info.language;
   const banner = frame.info.announcementBanner;
+  const isHomePage = !target.page || target.page === "index.html";
+  const showBanner = Boolean(banner?.enabled && banner.message && (!banner.homeOnly || isHomePage));
   return <div className={`ss-frame-shell ${className ?? ""}`}>
-    {banner?.enabled && banner.message && (
+    {showBanner && banner && (
       <div className="ss-announcement-banner" role="region" aria-label={t("sites.banner.region")}
         style={banner.color ? { backgroundColor: banner.color } : undefined}>
         <span>{banner.message}</span>

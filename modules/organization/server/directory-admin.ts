@@ -631,6 +631,16 @@ export function createDirectoryAdmin(options: {
           ...(reading !== undefined ? { reading: reading ?? "" } : {}),
           ...(title !== undefined ? { title } : {}),
         });
+        const visibleCustom: Record<string, DirectoryAttributeValue> = {};
+        if (updated.customAttributes) {
+          for (const [attrKey, val] of Object.entries(updated.customAttributes)) {
+            const def = defsByKey.get(attrKey);
+            if (!def) continue;
+            if (isAdminEditor || def.visibility === "organization" || (isSelf && def.selfEditable)) {
+              visibleCustom[attrKey] = val;
+            }
+          }
+        }
         return {
           userId: updated.userId,
           ...(updated.reading ? { reading: updated.reading } : {}),
@@ -638,7 +648,7 @@ export function createDirectoryAdmin(options: {
           ...(updated.phone ? { phone: updated.phone } : {}),
           ...(updated.location ? { location: updated.location } : {}),
           hiddenFromDirectory: Boolean(updated.hiddenFromDirectory),
-          ...(updated.customAttributes && Object.keys(updated.customAttributes).length > 0 ? { customAttributes: updated.customAttributes } : {}),
+          ...(Object.keys(visibleCustom).length > 0 ? { customAttributes: visibleCustom } : {}),
         };
       });
     },

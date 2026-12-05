@@ -508,12 +508,12 @@ export function regionCapabilities(options: {
         ...(input.departmentId ? { departmentId: input.departmentId } : {}),
       })),
     capability<Record<string, never>>(ops.complianceReport, async (_input, context) => {
-      if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot read organization data region compliance reports.");
+      organization(context, "read organization data region compliance reports");
       const report = options.compliance ?? createComplianceReporter({ repository, residency, home, memberships, now });
       return report(context.workspace);
     }),
     capability<Record<string, never>>(ops.listDepartmentRegions, async (_input, context) => {
-      if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot read department data region assignments.");
+      organization(context, "list department data region assignments");
       const [organizationRegion, policy, deptAssignments, deptList] = await Promise.all([
         residency.regionOf(context.workspace),
         residency.policyOf(context.workspace),
@@ -534,7 +534,7 @@ export function regionCapabilities(options: {
       const targetRegion = input.region.trim().toLowerCase();
       if (!REGION_ID.test(targetRegion)) throw new WorkspaceError("invalid_input", "A region's id is lower-case letters, digits and hyphens, such as eu-central.");
       const exists = await memberships?.()?.departmentExists?.(context.workspace, departmentId);
-      if (exists === false) throw new WorkspaceError("not_found", "That department does not exist in this organization.");
+      if (!exists) throw new WorkspaceError("not_found", "That department does not exist in this organization.");
       const regionRecord = await described(targetRegion);
       if (!regionRecord) throw new WorkspaceError("not_found", `Region ${targetRegion} is not registered.`);
       if (!regionRecord.storage.includes("database") || !regionRecord.storage.includes("objects")) {

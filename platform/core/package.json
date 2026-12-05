@@ -29,6 +29,7 @@
     "./configuration": "./src/configuration.ts",
     "./context": "./src/context.ts",
     "./data-export": "./src/data-export.ts",
+    "./departments": "./src/departments.ts",
     "./developer": "./src/developer.ts",
     "./embedding": "./src/embedding.ts",
     "./errors": "./src/errors.ts",

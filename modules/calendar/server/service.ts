@@ -94,6 +94,8 @@ export function eventCapabilities(options: {
   /** Telling invitees, each in their own language and zone (G7), where the notifications module is installed. */
   invitations?: Invitations;
   reminders?: ReturnType<typeof eventReminders>;
+  /** Organization setting `calendar.defaultConferencing`: automatically add video conferencing to new events with guests. */
+  defaultConferencing?: (workspace: string) => Promise<boolean>;
   /** Optional ports for MA10 "Send my agent" RSVP validation and Meet synchronization (AGH-190). */
   agentAccounts?: () => AgentAccounts | undefined;
   delegations?: () => AgentDelegations | undefined;
@@ -141,12 +143,18 @@ export function eventCapabilities(options: {
   }
 
   /* ---- Calendars. ---- */
-  async function calendarView(context: ExecutionContext, record: CalendarRecord, level: AccessLevel, known?: Map<string, string>): Promise<CalendarView> {
+  async function calendarView(
+    context: ExecutionContext, record: CalendarRecord, level: AccessLevel, known?: Map<string, string>,
+    defaults?: { reminders?: boolean; conferencing?: boolean },
+  ): Promise<CalendarView> {
     const name = (known ?? await names(context.workspace, [record.owner])).get(record.owner);
+    const remindersAvailable = defaults?.reminders ?? (context.actor.kind === "person" && Boolean(await options.reminders?.available(context.workspace)));
+    const defaultConferencing = defaults?.conferencing ?? Boolean(await options.defaultConferencing?.(context.workspace));
     return {
       id: record.id, name: record.name, ...(record.description ? { description: record.description } : {}), color: record.color, ...(record.timeZone ? { timeZone: record.timeZone } : {}),
       primary: record.primary, owner: { id: record.owner, ...(name ? { name } : {}) }, access: level, organization: record.organization, version: record.version,
-      ...(context.actor.kind === "person" && await options.reminders?.available(context.workspace) ? { remindersAvailable: true as const } : {}),
+      ...(remindersAvailable ? { remindersAvailable: true as const } : {}),
+      ...(defaultConferencing ? { defaultConferencing: true as const } : {}),
     };
   }
   /** A person's own calendar is kept once something is put in it or changed about it. */
@@ -527,8 +535,12 @@ export function eventCapabilities(options: {
     }),
     capability<Record<string, never>>(ops.listCalendars, async (_input, context) => {
       const found = await reachable(context);
-      const known = await names(context.workspace, found.map((entry) => entry.calendar.owner));
-      return Promise.all(found.map((entry) => calendarView(context, entry.calendar, entry.level, known)));
+      const [known, reminders, conferencing] = await Promise.all([
+        names(context.workspace, found.map((entry) => entry.calendar.owner)),
+        context.actor.kind === "person" ? (options.reminders?.available(context.workspace).then(Boolean) ?? false) : false,
+        options.defaultConferencing?.(context.workspace).then(Boolean) ?? false,
+      ]);
+      return Promise.all(found.map((entry) => calendarView(context, entry.calendar, entry.level, known, { reminders, conferencing })));
     }),
     capability<{ name: string; description?: string; color?: string; timeZone?: TimeZoneId }>(ops.createCalendar, async (input, context) => {
       if (context.actor.kind !== "person") throw new WorkspaceError("forbidden", "A calendar is a person's: a program makes one for the person it acts for.");

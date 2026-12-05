@@ -334,3 +334,107 @@ test("an event attaches Open Meet video conferencing on save, opens the meeting,
   await expect(afterRemove.getByRole("link", { name: "Open meeting" })).toHaveCount(0);
   await expect(afterRemove.getByRole("list", { name: "Attachments" }).getByRole("link", { name: "Open file" })).toBeVisible();
 });
+
+test.describe("with accounts, default conferencing policy", () => {
+  test("an administrator enables default video conferencing in Admin › Calendar and new events with guests auto-attach Open Meet unless removed", async ({ browser }) => {
+    const pages = await prepareAccounts(browser, "Grace Hopper", "Ada Lovelace");
+    const [hedy, grace] = pages;
+    const stamp = Date.now().toString(36);
+    const createdEvents: string[] = [];
+    let restoreSetting = false;
+    try {
+      // (a) Admin enables calendar.defaultConferencing in Admin › Calendar.
+      await visit(hedy, "#/admin");
+      await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Calendar", exact: true }).click();
+      const setting = hedy.getByRole("region", { name: "Default video conferencing" });
+      await expect(setting).toBeVisible();
+      await setting.getByRole("button", { name: "Change" }).click();
+      await setting.getByRole("checkbox").check();
+      await setting.getByRole("button", { name: "Save" }).click();
+      await expect(setting.locator(".ad-value")).toHaveText("On");
+      restoreSetting = true;
+
+      // (b) Member creates a new event with a guest -> Open Meet conferencing is automatically pending -> saved -> EventDetails opens Meet cleanly.
+      await visit(grace, "#/calendar/week/2027-05-06");
+      await side(grace).getByRole("button", { name: "Create", exact: true }).click();
+      await side(grace).getByRole("menuitem", { name: "Event", exact: true }).click();
+      const autoDialog = dialog(grace, "New event");
+      const autoTitle = `Policy sync ${stamp}`;
+      await autoDialog.getByLabel("Add title").fill(autoTitle);
+      await autoDialog.getByLabel("Start date").fill("2027-05-06");
+      await autoDialog.getByLabel("Start time").fill("10:00");
+      await autoDialog.getByLabel("End time").fill("11:00");
+      await expect(autoDialog.getByRole("button", { name: "Add Open Meet video conferencing", exact: true })).toBeVisible();
+      await autoDialog.getByLabel("Add guests").fill("Hedy Lamarr");
+      await autoDialog.getByLabel("Add guests").press("Enter");
+      await expect(autoDialog.getByRole("list", { name: "Guests" })).toContainText("Hedy Lamarr");
+      await expect(autoDialog.getByText("Open Meet video conferencing will be added when saved")).toBeVisible();
+      await autoDialog.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(snackbar(grace, "Event saved")).toBeVisible();
+
+      const autoChip = grace.getByRole("button", { name: new RegExp(`^${autoTitle}, `) });
+      await expect(autoChip).toBeVisible();
+      await autoChip.click();
+      const autoDetails = dialog(grace, autoTitle);
+      const openMeeting = autoDetails.getByRole("link", { name: "Open meeting", exact: true });
+      await expect(openMeeting).toBeVisible();
+      const href = (await openMeeting.getAttribute("href"))!;
+      expect(href).toMatch(/^#\/meet\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/);
+      await openMeeting.click();
+      await expect(grace).toHaveURL(new RegExp(`${href.replace("/", "\\/")}$`));
+      await expect(grace.getByRole("heading", { name: "Ready to join?" })).toBeVisible();
+
+      // (c) Member can click Remove to opt out of conferencing, and adding another guest does not re-add it.
+      await visit(grace, "#/calendar/week/2027-05-06");
+      await side(grace).getByRole("button", { name: "Create", exact: true }).click();
+      await side(grace).getByRole("menuitem", { name: "Event", exact: true }).click();
+      const optOutDialog = dialog(grace, "New event");
+      const optOutTitle = `In-person chat ${stamp}`;
+      await optOutDialog.getByLabel("Add title").fill(optOutTitle);
+      await optOutDialog.getByLabel("Start date").fill("2027-05-06");
+      await optOutDialog.getByLabel("Start time").fill("14:00");
+      await optOutDialog.getByLabel("End time").fill("15:00");
+      await optOutDialog.getByLabel("Add guests").fill("Hedy Lamarr");
+      await optOutDialog.getByLabel("Add guests").press("Enter");
+      await expect(optOutDialog.getByText("Open Meet video conferencing will be added when saved")).toBeVisible();
+      await optOutDialog.getByRole("button", { name: "Remove video conferencing", exact: true }).click();
+      await expect(optOutDialog.getByRole("button", { name: "Add Open Meet video conferencing", exact: true })).toBeVisible();
+      await optOutDialog.getByLabel("Add guests").fill("Ada Lovelace");
+      await optOutDialog.getByLabel("Add guests").press("Enter");
+      await expect(optOutDialog.getByRole("list", { name: "Guests" })).toContainText("Ada Lovelace");
+      await expect(optOutDialog.getByRole("button", { name: "Add Open Meet video conferencing", exact: true })).toBeVisible();
+      await optOutDialog.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(snackbar(grace, "Event saved")).toBeVisible();
+
+      const optOutChip = grace.getByRole("button", { name: new RegExp(`^${optOutTitle}, `) });
+      await expect(optOutChip).toBeVisible();
+      await optOutChip.click();
+      const optOutDetails = dialog(grace, optOutTitle);
+      await expect(optOutDetails.getByRole("link", { name: "Open meeting" })).toHaveCount(0);
+
+      const { occurrences } = await call<{ occurrences: Occurrence[] }>(grace, "calendar.event.list", {
+        from: "2027-05-05T00:00:00.000Z", to: "2027-05-08T00:00:00.000Z", timeZone: "UTC",
+      });
+      for (const title of [autoTitle, optOutTitle]) {
+        const found = occurrences.find((entry) => entry.title === title);
+        if (found) createdEvents.push(found.event);
+      }
+    } finally {
+      for (const eventId of createdEvents) {
+        try { await call(grace, "calendar.event.delete", { event: eventId }); } catch { /* best-effort cleanup */ }
+      }
+      if (restoreSetting) {
+        try {
+          const listed = await call<{ key: string; own?: { version: number } }[]>(hedy, "admin.setting.list", { scope: "organization" });
+          const current = listed.find((entry) => entry.key === "calendar.defaultConferencing");
+          await call(hedy, "admin.setting.change", {
+            key: "calendar.defaultConferencing",
+            value: false,
+            expectedVersion: current?.own?.version ?? 0,
+          });
+        } catch { /* best-effort restore */ }
+      }
+      await closeAccounts(pages);
+    }
+  });
+});

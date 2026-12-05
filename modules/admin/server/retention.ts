@@ -82,9 +82,9 @@ export function retentionServiceCapabilities(retention?: RetentionPort): Capabil
     },
     {
       definition: definitions.check,
-      async run(input: RetentionCheckInput, context) {
+      async run(input, context) {
         requireAdmin(context);
-        return retention.canDeleteByPolicy(context, input);
+        return retention.canDeleteByPolicy(context, input as unknown as RetentionCheckInput);
       },
     },
   ];

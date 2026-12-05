@@ -6,7 +6,7 @@ import { retentionServiceCapabilities } from "./retention.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function ctx(workspace: string, role: ExecutionContext["role"], scopes: ExecutionContext["scopes"] = ["read", "write"]): ExecutionContext {
+function ctx(workspace: string, role: NonNullable<ExecutionContext["role"]>, scopes: ExecutionContext["scopes"] = ["read", "write"]): ExecutionContext {
   return {
     workspace,
     actor: { id: `u-${role}`, name: role, kind: "person" },

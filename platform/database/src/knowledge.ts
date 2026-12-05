@@ -1,6 +1,6 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
-import type { IndexCandidate, IndexQuery, KnowledgeRepository, PassageVector } from "@open-workspace/knowledge-server/repository";
+import type { IndexCandidate, IndexQuery, KnowledgeRepository, PassageVector, StoredNotebook, StoredNotebookNote, StoredNotebookSource } from "@open-workspace/knowledge-server/repository";
 import { addFacts, dropFactsIn, dropFactsOf, entityFilters, forgetExtractions, graphRepository, type Engine } from "./knowledge-graph.ts";
 import { currentPassage, resourceJoin } from "./knowledge-passage.ts";
 import { sourceTermCounts } from "./knowledge-terms.ts";
@@ -273,6 +273,122 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
         await tx.write(`UPDATE knowledge_resources SET term_counts=NULL,source_checkpoint=NULL,passage_revision=NULL,passage_updated_at=NULL,extraction_revision=NULL, extracted_revision=NULL, search_version=$${scopeArgs.length + 1} WHERE workspace_id=$1 AND module=$2` + placeFilter, [...scopeArgs, generation]);
       }
       await options?.onChanged(generation);
+    }),
+    async placePassages(workspace, place, limit) {
+      if (place.workspace !== workspace || limit <= 0) return [];
+      const rows = await sql.rows(`SELECT p.passage,m.passage_revision,m.passage_updated_at FROM knowledge_passages p
+        JOIN knowledge_places l ON l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key ${resourceJoin}
+        WHERE p.workspace_id=$1 AND l.place=$2 AND p.field<>'formula' ORDER BY m.passage_updated_at DESC,p.id ASC LIMIT $3`,
+        [workspace, resourceKey(place), limit]);
+      return rows.map(row => currentPassage(row));
+    },
+    async listNotebooks(workspace, owner) {
+      const rows = await sql.rows(`SELECT n.workspace_id,n.id,n.owner_id,n.title,n.description,n.version,n.created_at,n.updated_at,
+        (SELECT COUNT(*) FROM knowledge_notebook_sources s WHERE s.workspace_id=n.workspace_id AND s.notebook_id=n.id) AS source_count,
+        (SELECT COUNT(*) FROM knowledge_notebook_notes t WHERE t.workspace_id=n.workspace_id AND t.notebook_id=n.id) AS note_count
+        FROM knowledge_notebooks n WHERE n.workspace_id=$1 AND n.owner_id=$2 ORDER BY n.updated_at DESC,n.id ASC`, [workspace, owner]);
+      return rows.map(row => ({
+        id: String(row.id), workspace: String(row.workspace_id), owner: String(row.owner_id),
+        title: String(row.title), description: String(row.description), version: Number(row.version),
+        createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+        sourceCount: Number(row.source_count), noteCount: Number(row.note_count),
+      }));
+    },
+    async getNotebook(workspace, owner, id) {
+      const [row] = await sql.rows("SELECT workspace_id,id,owner_id,title,description,version,created_at,updated_at FROM knowledge_notebooks WHERE workspace_id=$1 AND owner_id=$2 AND id=$3",
+        [workspace, owner, id]);
+      if (!row) return undefined;
+      const notebook: StoredNotebook = {
+        id: String(row.id), workspace: String(row.workspace_id), owner: String(row.owner_id),
+        title: String(row.title), description: String(row.description), version: Number(row.version),
+        createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+      };
+      const sourceRows = await sql.rows("SELECT id,notebook_id,workspace_id,kind,title,resource_json,passage_id,content,added_by,added_at FROM knowledge_notebook_sources WHERE workspace_id=$1 AND notebook_id=$2 ORDER BY added_at ASC,id ASC",
+        [workspace, id]);
+      const sources: StoredNotebookSource[] = sourceRows.map(s => ({
+        id: String(s.id), notebookId: String(s.notebook_id), workspace: String(s.workspace_id),
+        kind: String(s.kind) as StoredNotebookSource["kind"], title: String(s.title),
+        ...(typeof s.resource_json === "string" ? { resource: JSON.parse(s.resource_json) as ResourceRef } : {}),
+        ...(typeof s.passage_id === "string" ? { passageId: s.passage_id } : {}),
+        ...(typeof s.content === "string" ? { content: s.content } : {}),
+        addedBy: String(s.added_by), addedAt: Number(s.added_at),
+      }));
+      const noteRows = await sql.rows("SELECT id,notebook_id,workspace_id,kind,title,content,citations_json,created_by,created_at,updated_at FROM knowledge_notebook_notes WHERE workspace_id=$1 AND notebook_id=$2 ORDER BY created_at DESC,id ASC",
+        [workspace, id]);
+      const notes: StoredNotebookNote[] = noteRows.map(n => ({
+        id: String(n.id), notebookId: String(n.notebook_id), workspace: String(n.workspace_id),
+        kind: String(n.kind) as StoredNotebookNote["kind"], title: String(n.title), content: String(n.content),
+        citations: JSON.parse(String(n.citations_json)),
+        createdBy: String(n.created_by), createdAt: Number(n.created_at), updatedAt: Number(n.updated_at),
+      }));
+      return { notebook, sources, notes };
+    },
+    createNotebook: (notebook, onWrite) => sql.atomically(async tx => {
+      await tx.write(`INSERT INTO knowledge_notebooks(workspace_id,id,owner_id,title,description,version,created_at,updated_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [notebook.workspace, notebook.id, notebook.owner, notebook.title, notebook.description, notebook.version, notebook.createdAt, notebook.updatedAt]);
+      await onWrite?.();
+    }),
+    updateNotebook: (workspace, owner, id, patch, expectedVersion, onWrite) => sql.atomically(async tx => {
+      const [row] = await tx.rows("SELECT workspace_id,id,owner_id,title,description,version,created_at,updated_at FROM knowledge_notebooks WHERE workspace_id=$1 AND owner_id=$2 AND id=$3",
+        [workspace, owner, id]);
+      if (!row) return undefined;
+      const currentVersion = Number(row.version);
+      if (expectedVersion !== undefined && currentVersion !== expectedVersion) {
+        throw new WorkspaceError("conflict", "This research notebook changed. Reload it and try again.");
+      }
+      const next: StoredNotebook = {
+        id: String(row.id), workspace: String(row.workspace_id), owner: String(row.owner_id),
+        title: patch.title ?? String(row.title), description: patch.description ?? String(row.description),
+        version: currentVersion + 1, createdAt: Number(row.created_at), updatedAt: patch.updatedAt,
+      };
+      await tx.write("UPDATE knowledge_notebooks SET title=$4,description=$5,version=$6,updated_at=$7 WHERE workspace_id=$1 AND owner_id=$2 AND id=$3",
+        [workspace, owner, id, next.title, next.description, next.version, next.updatedAt]);
+      await onWrite?.(next);
+      return next;
+    }),
+    deleteNotebook: (workspace, owner, id, onWrite) => sql.atomically(async tx => {
+      const removed = await tx.rows("DELETE FROM knowledge_notebooks WHERE workspace_id=$1 AND owner_id=$2 AND id=$3 RETURNING id", [workspace, owner, id]);
+      if (!removed.length) return false;
+      await onWrite?.();
+      return true;
+    }),
+    addNotebookSource: (source, owner, updatedAt, onWrite) => sql.atomically(async tx => {
+      const owned = await tx.rows("SELECT id FROM knowledge_notebooks WHERE workspace_id=$1 AND owner_id=$2 AND id=$3", [source.workspace, owner, source.notebookId]);
+      if (!owned.length) return false;
+      await tx.write(`INSERT INTO knowledge_notebook_sources(workspace_id,id,notebook_id,kind,title,resource_type,resource_id,resource_json,passage_id,content,added_by,added_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, [
+        source.workspace, source.id, source.notebookId, source.kind, source.title,
+        source.resource?.type ?? null, source.resource?.id ?? null, source.resource ? JSON.stringify(source.resource) : null,
+        source.passageId ?? null, source.content ?? null, source.addedBy, source.addedAt,
+      ]);
+      await tx.write("UPDATE knowledge_notebooks SET version=version+1,updated_at=$4 WHERE workspace_id=$1 AND owner_id=$2 AND id=$3",
+        [source.workspace, owner, source.notebookId, updatedAt]);
+      await onWrite?.();
+      return true;
+    }),
+    removeNotebookSource: (workspace, owner, notebookId, sourceId, updatedAt, onWrite) => sql.atomically(async tx => {
+      const owned = await tx.rows("SELECT id FROM knowledge_notebooks WHERE workspace_id=$1 AND owner_id=$2 AND id=$3", [workspace, owner, notebookId]);
+      if (!owned.length) return false;
+      const removed = await tx.rows("DELETE FROM knowledge_notebook_sources WHERE workspace_id=$1 AND notebook_id=$2 AND id=$3 RETURNING id",
+        [workspace, notebookId, sourceId]);
+      if (!removed.length) return false;
+      await tx.write("UPDATE knowledge_notebooks SET version=version+1,updated_at=$4 WHERE workspace_id=$1 AND owner_id=$2 AND id=$3",
+        [workspace, owner, notebookId, updatedAt]);
+      await onWrite?.();
+      return true;
+    }),
+    addNotebookNote: (note, owner, updatedAt, onWrite) => sql.atomically(async tx => {
+      const owned = await tx.rows("SELECT id FROM knowledge_notebooks WHERE workspace_id=$1 AND owner_id=$2 AND id=$3", [note.workspace, owner, note.notebookId]);
+      if (!owned.length) return false;
+      await tx.write(`INSERT INTO knowledge_notebook_notes(workspace_id,id,notebook_id,kind,title,content,citations_json,created_by,created_at,updated_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [
+        note.workspace, note.id, note.notebookId, note.kind, note.title, note.content, JSON.stringify(note.citations),
+        note.createdBy, note.createdAt, note.updatedAt,
+      ]);
+      await tx.write("UPDATE knowledge_notebooks SET version=version+1,updated_at=$4 WHERE workspace_id=$1 AND owner_id=$2 AND id=$3",
+        [note.workspace, owner, note.notebookId, updatedAt]);
+      await onWrite?.();
+      return true;
     }),
   };
 }

@@ -20,6 +20,7 @@ import { after, test } from "node:test";
 import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
+import { postgresScim } from "../postgres/scim.ts";
 import { postgresSso } from "../postgres/sso.ts";
 import { postgresApps } from "../postgres/apps.ts";
 import { postgresChat } from "../postgres/chat.ts";
@@ -41,6 +42,7 @@ import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
+import { sqliteScim } from "../sqlite/scim.ts";
 import { sqliteSso } from "../sqlite/sso.ts";
 import { sqliteApps } from "../sqlite/apps.ts";
 import { sqliteDelegations } from "../sqlite/delegations.ts";
@@ -148,6 +150,14 @@ async function seeded() {
     certificatePem: "-----BEGIN CERTIFICATE-----\nMOVE\n-----END CERTIFICATE-----", version: 1, createdBy: "u-ada", createdAt: now, updatedAt: now,
   });
   await sso.claimAssertion("idp-move", "_moved-assertion", now + 60_000, now);
+  const scim = sqliteScim(database);
+  await scim.createToken({
+    id: "scim-tok-move", workspace: "default", name: "Okta Move", prefix: "owscim_scim-tok",
+    salt: "0011223344556677", tokenHash: "deadbeef00112233445566778899aabb", createdBy: "u-ada", createdAt: now,
+  });
+  await scim.putMapping({
+    workspace: "default", resourceType: "User", resourceId: "u-ada", externalId: "okta-ext-ada", updatedAt: now,
+  });
   // Ada let an app act for her, which the organization trusts.
   const apps = sqliteApps(database);
   await apps.putClient({ id: "app", name: "Notes app", redirectUris: ["http://127.0.0.1/callback"], createdAt: now });
@@ -499,7 +509,7 @@ function expectedTables() {
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 },
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
-    { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "sso_providers", rows: 1 }, { table: "saml_assertions", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 }, { table: "workspace_trusted_domains", rows: 1 },
+    { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "sso_providers", rows: 1 }, { table: "saml_assertions", rows: 1 }, { table: "identity_scim_tokens", rows: 1 }, { table: "identity_scim_mappings", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 }, { table: "workspace_trusted_domains", rows: 1 },
     { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 },
     { table: "workspace_departments", rows: 2 }, { table: "workspace_department_members", rows: 2 }, { table: "workspace_department_heads", rows: 1 }, { table: "workspace_admin_scopes", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "config_exception_orders", rows: 1 }, { table: "secrets", rows: 5 },
@@ -675,6 +685,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const movedSso = postgresSso(target);
   assert.deepEqual(await movedSso.list("default"), await sqliteSso(source).list("default"));
   assert.equal(await movedSso.claimAssertion("idp-move", "_moved-assertion", now + 60_000, now), false);
+  const movedScim = postgresScim(target);
+  assert.deepEqual(await movedScim.listTokens("default"), await sqliteScim(source).listTokens("default"));
+  assert.deepEqual(await movedScim.listMappings("default", "User"), await sqliteScim(source).listMappings("default", "User"));
   assert.equal(await moved.minutesDocument("other", "u-ada", "meeting-notes", 4), undefined);
   assert.deepEqual(await moved.taken(["deleted-minutes-doc"]), ["deleted-minutes-doc"]);
   assert.deepEqual(await moved.firstDayPair("default", "u-ada"), { guide: "deleted-guide", checklist: "sheet" });

@@ -18,7 +18,9 @@ import { CliError, exitCodes, type Terminal } from "./cli.ts";
  *   open-workspace install [--data DIR] [--port PORT] [--ip PRIVATE_IPV4 | --domain DOMAIN]
  *                          [--platform linux|darwin|win32] [--user ACCOUNT] [--env-file FILE]
  *                          [--https-port PORT] [--media-ports FIRST-LAST] [--dry-run] [--json]
- *   open-workspace upgrade [--check] [--data DIR] [--json]
+ *   open-workspace upgrade [--check | --rollback | status] [--data DIR] [--backup-dir DIR]
+ *                          [--key-file FILE] [--mail-dir DIR] [--to-version VERSION]
+ *                          [--apply-command CMD] [--health-url URL] [--dry-run] [--json]
  *   open-workspace license set [--data DIR] [--file FILE]
  *   open-workspace firewall [rules|show] [--backend auto|ufw|firewalld|windows|pf]
  *                           [--https-port 443] [--media-ports 44000-44099]
@@ -495,18 +497,57 @@ export async function hostCommand(
   if (command === "upgrade") {
     const sub = args[0] && !args[0].startsWith("--") ? args.shift() : undefined;
     const checkOnly = flag(args, "--check") || sub === "check";
-    if (sub && sub !== "check") throw usageError("Use: open-workspace upgrade [--check] [--data DIR] [--json]");
-    const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
-    nothingElse(args);
-    const report = await checkUpgradeReadiness(data, env);
-    if (json) {
-      terminal.out(JSON.stringify({ ...report, checkOnly }, null, 2));
-    } else {
-      terminal.out(`Upgrade pre-check for ${report.data}: ${report.ok ? "ready" : "blocked"}`);
-      for (const item of report.checks) terminal.out(`  [${item.status}] ${item.name}: ${item.message}`);
-      for (const step of report.nextSteps) terminal.out(step);
+    const rollback = flag(args, "--rollback") || sub === "rollback";
+    const dryRun = flag(args, "--dry-run");
+    if (sub && sub !== "check" && sub !== "rollback" && sub !== "status") {
+      throw usageError("Use: open-workspace upgrade [--check | --rollback | status] [--data DIR] [--backup-dir DIR] [--key-file FILE] [--mail-dir DIR] [--dry-run] [--json]");
     }
-    return report.ok ? exitCodes.ok : exitCodes.precondition_failed;
+    const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
+    if (checkOnly) {
+      if (rollback || dryRun) throw usageError("--check cannot be combined with --rollback or --dry-run.");
+      nothingElse(args);
+      const report = await checkUpgradeReadiness(data, env);
+      if (json) {
+        terminal.out(JSON.stringify({ ...report, checkOnly }, null, 2));
+      } else {
+        terminal.out(`Upgrade pre-check for ${report.data}: ${report.ok ? "ready" : "blocked"}`);
+        for (const item of report.checks) terminal.out(`  [${item.status}] ${item.name}: ${item.message}`);
+        for (const step of report.nextSteps) terminal.out(step);
+      }
+      return report.ok ? exitCodes.ok : exitCodes.precondition_failed;
+    }
+    const backupDir = option(args, "--backup-dir");
+    const fromBackup = option(args, "--from");
+    const keyFile = option(args, "--key-file");
+    const secretKeyFile = option(args, "--secret-key-file");
+    const mailDir = option(args, "--mail-dir");
+    const journalPath = option(args, "--journal");
+    const fromVersion = option(args, "--from-version");
+    const toVersion = option(args, "--to-version");
+    const applyCommand = option(args, "--apply-command");
+    const healthUrl = option(args, "--health-url");
+    nothingElse(args);
+    if (fromBackup && !rollback) throw usageError("--from is only valid with --rollback.");
+    const { executeUpgradeCommand } = await import("./upgrade.ts");
+    return await executeUpgradeCommand({
+      ...(sub ? { sub } : {}),
+      rollback,
+      dryRun,
+      data,
+      ...(backupDir ? { backupDir } : {}),
+      ...(fromBackup ? { fromBackup } : {}),
+      ...(keyFile ? { keyFile } : {}),
+      ...(secretKeyFile ? { secretKeyFile } : {}),
+      ...(mailDir ? { mailDir } : {}),
+      ...(journalPath ? { journalPath } : {}),
+      ...(fromVersion ? { fromVersion } : {}),
+      ...(toVersion ? { toVersion } : {}),
+      ...(applyCommand ? { applyCommand } : {}),
+      ...(healthUrl ? { healthUrl } : {}),
+      json,
+      terminal,
+      env,
+    });
   }
 
   if (command === "https") {

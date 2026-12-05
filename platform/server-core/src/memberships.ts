@@ -1,6 +1,6 @@
 import type { User } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import type { AdminScope, DelegatableAdminPrivilege } from "@open-workspace/core/departments";
+import type { AdminScope, DelegatableAdminPrivilege, ScimEnterpriseUserInput } from "@open-workspace/core/departments";
 import type { InvitationDestination, PendingInvitation, WorkspaceRole, WorkspaceSummary } from "@open-workspace/core/organization";
 import { token } from "./module.ts";
 
@@ -71,6 +71,15 @@ export interface Memberships {
   checkMemberAdmin?(workspace: string, userId: string, targetUserId: string, privilege: DelegatableAdminPrivilege): Promise<{ scopeId: string; role: string; departmentId: string; includeDescendants: boolean } | undefined>;
   /** Member user ids whose primary department falls inside `userId`'s scopes with `privilege`, or undefined if none. */
   scopedMemberIds?(workspace: string, userId: string, privilege: DelegatableAdminPrivilege): Promise<string[] | undefined>;
+  /**
+   * Maps inbound SCIM 2.0 enterprise user attributes (`department`, `manager`, `employeeNumber`, `costCenter`, `title`)
+   * into the organization's department tree and member profile (BP51 Step C; DEP-027, DAT-12).
+   */
+  applyScimEnterpriseUser?(
+    context: ExecutionContext,
+    userId: string,
+    input: ScimEnterpriseUserInput | Record<string, unknown>,
+  ): Promise<{ primaryDepartmentId: string | null; managerId: string | null; title?: string; employeeId?: string; costCenter?: string }>;
   /** The groups of an organization a person is in, directly or through other groups. */
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   /** The display names of these organization groups, by group id, for directory-backed summaries such as join request advice (AGH-221). */

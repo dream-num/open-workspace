@@ -84,11 +84,13 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
   const groups = sql(`SELECT ${groupColumns} WHERE workspace_id = ? ORDER BY name COLLATE NOCASE, id`);
   const group = sql(`SELECT ${groupColumns} WHERE workspace_id = ? AND id = ?`);
   const putGroup = sql(`
-    INSERT INTO workspace_groups (id, workspace_id, name, email, description, created_at) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, description = excluded.description
+    INSERT INTO workspace_groups (id, workspace_id, name, email, description, created_at, kind, department_id, include_descendants) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, description = excluded.description,
+      kind = excluded.kind, department_id = excluded.department_id, include_descendants = excluded.include_descendants
     WHERE workspace_groups.workspace_id = excluded.workspace_id
   `);
   const removeGroup = sql("DELETE FROM workspace_groups WHERE workspace_id = ? AND id = ?");
+  const clearGroupMembers = sql("DELETE FROM workspace_group_members WHERE workspace_id = ? AND group_id = ?");
   const removePrincipalAdminScopes = sql("DELETE FROM workspace_admin_scopes WHERE workspace_id = ? AND principal_kind = ? AND principal_id = ?");
   const adminScopeSelect = `
     SELECT s.*,
@@ -155,6 +157,10 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
   `);
   const updateDepartment = sql(`
     UPDATE workspace_departments SET name = ?, code = ?, sort_order = ?, state = ?, updated_at = ?, version = ?
+    WHERE workspace_id = ? AND id = ?
+  `);
+  const setDepartmentChatSpace = sql(`
+    UPDATE workspace_departments SET chat_space_id = ?, chat_space_include_descendants = ?, updated_at = ?, version = ?
     WHERE workspace_id = ? AND id = ?
   `);
   const updateMovedRoot = sql(`
@@ -291,7 +297,10 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       const row = group.get(workspace, id) as GroupRow | undefined;
       return row && groupRow(row);
     },
-    putGroup: (entry: Omit<Group, "memberCount" | "membershipLocked" | "membershipLockSettings">) => void putGroup.run(entry.id, entry.workspace, entry.name, entry.email ?? null, entry.description ?? null, entry.createdAt),
+    putGroup: (entry: Omit<Group, "memberCount" | "membershipLocked" | "membershipLockSettings">) => void putGroup.run(
+      entry.id, entry.workspace, entry.name, entry.email ?? null, entry.description ?? null, entry.createdAt,
+      entry.kind ?? "standard", entry.departmentId ?? null, entry.includeDescendants === false ? 0 : 1,
+    ),
     removeGroup: (workspace, id) => {
       removePrincipalAdminScopes.run(workspace, "group", id);
       removeGroup.run(workspace, id);
@@ -300,6 +309,10 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       .map((row) => ({ kind: row.kind, id: row.id, name: row.name, ...(row.email ? { email: row.email } : {}) })),
     addGroupMember: (workspace, id, kind, memberId) => void addGroupMember.run(workspace, id, kind, memberId),
     removeGroupMember: (workspace, id, kind, memberId) => void removeGroupMember.run(workspace, id, kind, memberId),
+    setGroupUserMembers: (workspace, id, userIds) => {
+      clearGroupMembers.run(workspace, id);
+      for (const userId of userIds) addGroupMember.run(workspace, id, "user", userId);
+    },
     groupsOf: (workspace, userId) => (groupsOf.all(workspace, userId) as { id: string }[]).map((row) => row.id),
     groupsHolding: (workspace, id) => (groupsHolding.all(workspace, id) as { id: string }[]).map((row) => row.id),
     departments: (workspace, options) => ((options?.includeArchived ? allDepartments.all(workspace) : activeDepartments.all(workspace)) as DepartmentRow[]).map(departmentRow),
@@ -310,6 +323,8 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     departmentSubtree: (workspace, path) => (departmentSubtree.all(workspace, path, `${path}/`, `${path}0`) as DepartmentRow[]).map(departmentRow),
     createDepartment: (entry) => void createDepartment.run(entry.id, entry.workspaceId, entry.parentId, entry.name, entry.code ?? null, entry.sortOrder, entry.path, entry.state, entry.createdAt, entry.updatedAt, entry.version),
     updateDepartment: (workspace, id, fields) => void updateDepartment.run(fields.name, fields.code ?? null, fields.sortOrder, fields.state, fields.updatedAt, fields.version, workspace, id),
+    setDepartmentChatSpace: (workspace, id, chatSpaceId, includeDescendants, updatedAt, version) =>
+      void setDepartmentChatSpace.run(chatSpaceId, includeDescendants ? 1 : 0, updatedAt, version, workspace, id),
     moveDepartmentSubtree: (workspace, id, newParentId, newSortOrder, oldPath, newPath, now) => {
       const rows = departmentSubtree.all(workspace, oldPath, `${oldPath}/`, `${oldPath}0`) as DepartmentRow[];
       for (const row of rows) {

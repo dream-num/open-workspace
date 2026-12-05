@@ -1,0 +1,210 @@
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { ancestorIdsOf, formatDepartmentPath, isDescendantPath, type Department } from "@open-workspace/core/departments";
+import type { DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
+import type { OrganizationRepository } from "./repository.ts";
+
+/*
+ * Automatic department groups (DEP-022, DAT-10) and optional linked department Chat spaces (DEP-023, DAT-11).
+ *
+ * Each active department maintains two system-managed read-only groups in `workspace_groups`:
+ * - `dept-group:<id>:subtree` (`includeDescendants: true`, named "<Name> and below")
+ * - `dept-group:<id>:direct` (`includeDescendants: false`, named "<Name> (direct only)")
+ *
+ * Groups are synchronized atomically inside the same database transaction as department/membership changes.
+ * Linked Chat spaces (when enabled and Chat is configured) are synchronized immediately after commit via the
+ * `DEPARTMENT_CHAT_SPACES` port in `platform/server-core` (zero direct import of `modules/chat`).
+ */
+
+export const departmentSubtreeGroupId = (departmentId: string) => `dept-group:${departmentId}:subtree`;
+export const departmentDirectGroupId = (departmentId: string) => `dept-group:${departmentId}:direct`;
+
+export function displayPathsMap(departments: readonly Department[]): Map<string, ReturnType<typeof formatDepartmentPath>> {
+  const byId = new Map(departments.map((department) => [department.id, department]));
+  const result = new Map<string, ReturnType<typeof formatDepartmentPath>>();
+  for (const department of departments) {
+    const names = ancestorIdsOf(department.path).map((id) => byId.get(id)?.name ?? id);
+    result.set(department.id, formatDepartmentPath(names));
+  }
+  return result;
+}
+
+/**
+ * Resolves all active department ids whose automatic group membership or metadata may have changed when any of
+ * `touchedDepartmentIds` changed (those departments plus all of their active ancestors).
+ */
+export function expandAffectedDepartmentIds(
+  allDepartments: readonly Department[],
+  touchedDepartmentIds: Iterable<string>,
+): string[] {
+  const byId = new Map(allDepartments.map((department) => [department.id, department]));
+  const affected = new Set<string>();
+  for (const rawId of touchedDepartmentIds) {
+    const dept = byId.get(rawId);
+    if (!dept) continue;
+    for (const ancestorId of ancestorIdsOf(dept.path)) {
+      affected.add(ancestorId);
+    }
+  }
+  return [...affected];
+}
+
+/**
+ * Synchronizes automatic system-managed department groups (`includeDescendants: true` and `false`) for the given
+ * departments (or all active departments when `departmentIds` is omitted). Must run inside the organization write
+ * transaction so Drive/Calendar/Mail authorization sees updated membership atomically.
+ */
+export async function syncDepartmentGroups(
+  store: OrganizationRepository,
+  workspace: string,
+  departmentIds?: Iterable<string>,
+  now: number = Date.now(),
+): Promise<void> {
+  const [allDepartments, allMembers, memberDeptMap] = await Promise.all([
+    store.departments(workspace, { includeArchived: true }),
+    store.members(workspace),
+    store.allMemberDepartments(workspace),
+  ]);
+  const activeMemberIds = new Set(
+    allMembers.filter((member) => member.state === "active" && member.role !== "guest").map((member) => member.userId),
+  );
+  const displayPaths = displayPathsMap(allDepartments);
+  const byId = new Map(allDepartments.map((department) => [department.id, department]));
+
+  // Map departmentId -> Set of active direct member userIds (both primary and secondary).
+  const directMembers = new Map<string, Set<string>>();
+  for (const [userId, assignment] of memberDeptMap) {
+    if (!activeMemberIds.has(userId)) continue;
+    const assigned = assignment.primaryDepartmentId
+      ? [assignment.primaryDepartmentId, ...assignment.secondaryDepartmentIds]
+      : assignment.secondaryDepartmentIds;
+    for (const deptId of assigned) {
+      let bucket = directMembers.get(deptId);
+      if (!bucket) {
+        bucket = new Set<string>();
+        directMembers.set(deptId, bucket);
+      }
+      bucket.add(userId);
+    }
+  }
+
+  const targets = departmentIds === undefined
+    ? allDepartments
+    : expandAffectedDepartmentIds(allDepartments, departmentIds)
+      .map((id) => byId.get(id))
+      .filter((dept): dept is Department => Boolean(dept));
+
+  for (const dept of targets) {
+    const subtreeId = departmentSubtreeGroupId(dept.id);
+    const directId = departmentDirectGroupId(dept.id);
+    if (dept.state !== "active") {
+      await store.removeGroup(workspace, subtreeId);
+      await store.removeGroup(workspace, directId);
+      continue;
+    }
+
+    const displayPath = displayPaths.get(dept.id) ?? `/${dept.name}`;
+    await store.putGroup({
+      id: subtreeId,
+      workspace,
+      name: `${dept.name} and below`,
+      description: `Automatic department group for ${displayPath} and sub-departments.`,
+      createdAt: dept.createdAt || now,
+      kind: "department",
+      departmentId: dept.id,
+      includeDescendants: true,
+    });
+    await store.putGroup({
+      id: directId,
+      workspace,
+      name: `${dept.name} (direct only)`,
+      description: `Automatic department group for direct members of ${displayPath}.`,
+      createdAt: dept.createdAt || now,
+      kind: "department",
+      departmentId: dept.id,
+      includeDescendants: false,
+    });
+
+    const directUsers = [...(directMembers.get(dept.id) ?? [])].sort();
+    const subtreeUsersSet = new Set<string>(directUsers);
+    for (const candidate of allDepartments) {
+      if (candidate.state !== "active" || candidate.id === dept.id) continue;
+      if (!isDescendantPath(candidate.path, dept.path, true)) continue;
+      const bucket = directMembers.get(candidate.id);
+      if (bucket) for (const userId of bucket) subtreeUsersSet.add(userId);
+    }
+    const subtreeUsers = [...subtreeUsersSet].sort();
+
+    await store.setGroupUserMembers(workspace, directId, directUsers);
+    await store.setGroupUserMembers(workspace, subtreeId, subtreeUsers);
+  }
+}
+
+/** Resolves active non-guest member user ids of a department (primary and secondary), optionally including descendants. */
+export async function activeDepartmentMemberIds(
+  store: OrganizationRepository,
+  workspace: string,
+  departmentId: string,
+  includeDescendants: boolean,
+): Promise<string[]> {
+  const [members, allOrgMembers] = await Promise.all([
+    store.departmentMembers(workspace, departmentId, includeDescendants),
+    store.members(workspace),
+  ]);
+  const activeIds = new Set(
+    allOrgMembers.filter((member) => member.state === "active" && member.role !== "guest").map((member) => member.userId),
+  );
+  return [...new Set(members.map((entry) => entry.memberId).filter((id) => activeIds.has(id)))].sort();
+}
+
+/**
+ * Synchronizes any optional department Chat spaces linked to `touchedDepartmentIds` or their ancestor departments.
+ * Runs after the organization transaction commits; failures are logged rather than breaking organization writes.
+ */
+export async function syncLinkedChatSpaces(options: {
+  repository: OrganizationRepository;
+  chatSpaces?: () => DepartmentChatSpaces | undefined;
+  context: ExecutionContext;
+  touchedDepartmentIds?: Iterable<string>;
+  log?: (error: unknown) => void;
+}): Promise<void> {
+  const port = options.chatSpaces?.();
+  if (!port) return;
+  const workspace = options.context.workspace;
+  if (!await port.available(workspace).catch(() => false)) return;
+
+  const allDepartments = await options.repository.departments(workspace, { includeArchived: true });
+  const linked = allDepartments.filter((dept) => dept.state === "active" && Boolean(dept.chatSpaceId));
+  if (!linked.length) return;
+
+  const touched = options.touchedDepartmentIds ? new Set(options.touchedDepartmentIds) : undefined;
+  const byId = new Map(allDepartments.map((dept) => [dept.id, dept]));
+
+  const toSync = linked.filter((dept) => {
+    if (!touched) return true;
+    if (touched.has(dept.id)) return true;
+    if (dept.chatSpaceIncludeDescendants === false) return false;
+    for (const id of touched) {
+      const candidate = byId.get(id);
+      if (candidate && isDescendantPath(candidate.path, dept.path)) return true;
+    }
+    return false;
+  });
+
+  for (const dept of toSync) {
+    try {
+      const includeDescendants = dept.chatSpaceIncludeDescendants !== false;
+      const [memberIds, heads] = await Promise.all([
+        activeDepartmentMemberIds(options.repository, workspace, dept.id, includeDescendants),
+        options.repository.departmentHeads(workspace, dept.id),
+      ]);
+      await port.syncMembers(options.context, {
+        spaceId: dept.chatSpaceId!,
+        name: dept.name,
+        memberIds,
+        managerIds: heads.map((head) => head.memberId),
+      });
+    } catch (error) {
+      options.log?.(error);
+    }
+  }
+}

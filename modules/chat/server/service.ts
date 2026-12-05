@@ -2356,6 +2356,108 @@ export function createChat(deps: ChatDeps) {
       const connector = await deps.connectors.get(workspace, requester, "chat", input.connector);
       if (connector) return { conversation: entry.conversation, root, connector };
     },
+    async syncDepartmentSpaceMembers(
+      context: ExecutionContext,
+      input: { spaceId: string; name?: string; memberIds: string[]; managerIds?: string[] },
+    ): Promise<{ added: string[]; removed: string[]; invited: string[] }> {
+      const { workspace } = context;
+      const conversation = await repository.conversation(workspace, input.spaceId);
+      if (!conversation || conversation.deletedAt || conversation.kind !== "space") {
+        return { added: [], removed: [], invited: [] };
+      }
+      const nextName = input.name?.trim();
+      if (nextName && nextName !== conversation.name) {
+        const updated = { ...conversation, name: nextName, changedAt: now() };
+        await repository.atomically(workspace, async (store) => {
+          await store.putConversation(updated);
+          await publish(context, "chat.conversation.changed", { conversation: conversation.id, fields: ["name"] }, conversation.id);
+        });
+      }
+      const desired = new Set(input.memberIds);
+      const existing = await repository.members(workspace, conversation.id);
+      const active = existing.filter((member) => member.state === "active");
+      const activeSet = new Set(active.map((member) => member.user));
+      const toAdd = [...desired].filter((user) => !activeSet.has(user));
+      const { added, invited } = toAdd.length
+        ? await addPeople(context, conversation, toAdd, undefined)
+        : { added: [] as { user: string }[], invited: [] as StoredChatInvitation[] };
+
+      // Ensure department heads who are active members of the space hold manager role.
+      const freshAfterAdd = await repository.members(workspace, conversation.id);
+      const freshActive = freshAfterAdd.filter((member) => member.state === "active");
+      for (const managerId of input.managerIds ?? []) {
+        const entry = freshActive.find((member) => member.user === managerId);
+        if (entry && entry.role !== "manager") {
+          await service.setRole(context, { conversation: conversation.id, user: managerId, role: "manager" }, true);
+        }
+      }
+
+      // Decline any pending invitations for people who left the department before accepting.
+      const pendingInvites = await repository.invitationsForConversation(workspace, conversation.id, "pending");
+      for (const inv of pendingInvites) {
+        if (!desired.has(inv.user)) {
+          await repository.putInvitation({ ...inv, state: "declined", respondedAt: now() });
+        }
+      }
+
+      // Remove active members who are no longer in the department.
+      // When auto-accept is off and only the creating admin is active while invitations are pending, keep the creator until others join.
+      const otherActiveDesired = freshActive.some((member) => desired.has(member.user) && member.user !== context.actor.id);
+      const toRemove = freshActive
+        .map((member) => member.user)
+        .filter((user) => {
+          if (desired.has(user)) return false;
+          if (user === context.actor.id && !otherActiveDesired && invited.length > 0) return false;
+          return true;
+        });
+      const removed: string[] = [];
+      for (const user of toRemove) {
+        await removePerson(context, conversation, user, "removed");
+        removed.push(user);
+      }
+      return {
+        added: added.map((entry) => entry.user),
+        removed,
+        invited: invited.map((entry) => entry.user),
+      };
+    },
+
+    async ensureDepartmentSpace(
+      context: ExecutionContext,
+      input: { departmentId: string; name: string; description?: string; existingSpaceId?: string; memberIds: string[]; managerIds?: string[] },
+    ): Promise<{ spaceId: string; added: string[]; removed: string[]; invited: string[] }> {
+      if (input.existingSpaceId) {
+        const existing = await repository.conversation(context.workspace, input.existingSpaceId);
+        if (existing && !existing.deletedAt && existing.kind === "space") {
+          const synced = await service.syncDepartmentSpaceMembers(context, {
+            spaceId: existing.id, name: input.name, memberIds: input.memberIds, managerIds: input.managerIds,
+          });
+          return { spaceId: existing.id, ...synced };
+        }
+      }
+      const created = await service.create(context, {
+        kind: "space",
+        name: input.name,
+        ...(input.description ? { description: input.description } : {}),
+        people: input.memberIds,
+        allowsGuests: false,
+      });
+      const synced = await service.syncDepartmentSpaceMembers(context, {
+        spaceId: created.id, memberIds: input.memberIds, managerIds: input.managerIds,
+      });
+      const active = (await repository.members(context.workspace, created.id))
+        .filter((member) => member.state === "active")
+        .map((member) => member.user);
+      const pending = (await repository.invitationsForConversation(context.workspace, created.id, "pending"))
+        .map((inv) => inv.user);
+      return {
+        spaceId: created.id,
+        added: active,
+        removed: synced.removed,
+        invited: pending,
+      };
+    },
+
     projectSent,
     textOf,
     messageViews,

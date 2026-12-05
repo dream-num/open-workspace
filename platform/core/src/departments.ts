@@ -74,6 +74,12 @@ export const MAX_DEPARTMENT_DEPTH_LIMIT = 50;
 export const DEPARTMENT_NAME_MAX = 120;
 export const DEPARTMENT_CODE_MAX = 64;
 export const PROFILE_FIELD_MAX = 200;
+/** Maximum byte length accepted for a department/member CSV import payload (2 MiB). */
+export const CSV_IMPORT_MAX_BYTES = 2 * 1024 * 1024;
+/** Maximum number of data rows accepted in one department/member CSV import payload. */
+export const CSV_IMPORT_MAX_ROWS = 5_000;
+/** SCIM 2.0 Enterprise User Extension schema URI (RFC 7643; DEP-027). */
+export const SCIM_ENTERPRISE_USER_SCHEMA = "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User";
 
 export const departmentStates = ["active", "archived"] as const;
 export type DepartmentState = (typeof departmentStates)[number];
@@ -109,6 +115,132 @@ export interface Department {
   version: number;
   heads?: DepartmentHead[];
   directMemberCount?: number;
+  /** Automatic system-managed group id for "this department and below" (`includeDescendants: true`, DEP-022). */
+  groupId?: string;
+  /** Automatic system-managed group id for "this department only" (`includeDescendants: false`, DEP-022). */
+  directGroupId?: string;
+  /** Optional linked Chat space conversation id (DEP-023). */
+  chatSpaceId?: string | null;
+  /** Whether the optional linked Chat space includes descendant departments (defaults to true). */
+  chatSpaceIncludeDescendants?: boolean;
+}
+
+/** A department summary shown inside an org chart node. */
+export interface OrgChartDepartmentRef {
+  id: string;
+  name: string;
+  displayPath?: DepartmentPath;
+}
+
+/** One person in the interactive org chart (BP51 Step C; DEP-024). */
+export interface OrgChartPerson {
+  userId: string;
+  name: string;
+  email?: string;
+  picture?: string;
+  title?: string;
+  managerId?: string | null;
+  employeeId?: string;
+  costCenter?: string;
+  directReportCount: number;
+  primaryDepartment?: OrgChartDepartmentRef;
+  secondaryDepartments?: OrgChartDepartmentRef[];
+  isDepartmentHead?: boolean;
+}
+
+/** Reporting chain, peers, direct reports and department heads returned by `organization.orgchart.get` (DEP-024). */
+export interface OrgChartView {
+  focus?: OrgChartPerson;
+  /** Ordered reporting chain from highest manager down to the focus person's direct manager. */
+  managers: OrgChartPerson[];
+  /** Active colleagues who share the same direct manager as the focus person (excluding focus). */
+  peers: OrgChartPerson[];
+  /** Active members who report directly to the focus person. */
+  directReports: OrgChartPerson[];
+  /** Top-level people with no manager (or reporting roots within the filtered department). */
+  roots: OrgChartPerson[];
+  /** Focused or primary department metadata and ordered department heads, when visible to the caller. */
+  department?: {
+    id: string;
+    name: string;
+    displayPath?: DepartmentPath;
+    heads: OrgChartPerson[];
+  };
+  /** True when `organization.directoryVisibility` restricts the caller to a subset of departments/members. */
+  directoryRestricted?: boolean;
+}
+
+/** A single department change planned or applied by `organization.department.import.csv` (DEP-026). */
+export interface CsvImportDepartmentChange {
+  row: number;
+  action: "create" | "update" | "move" | "unchanged";
+  displayPath: DepartmentPath;
+  departmentId?: string;
+  code?: string;
+  previousPath?: DepartmentPath;
+}
+
+/** A single member assignment/profile change planned or applied by `organization.department.import.csv` (DEP-026). */
+export interface CsvImportMemberChange {
+  row: number;
+  action: "update" | "unchanged";
+  userId: string;
+  email?: string;
+  primaryDepartmentPath?: DepartmentPath | null;
+  secondaryDepartmentPaths?: DepartmentPath[];
+  fieldsChanged: string[];
+}
+
+/** A row-level warning or validation error returned by `organization.department.import.csv`. */
+export interface CsvImportIssue {
+  row: number;
+  column?: string;
+  code: string;
+  message: string;
+}
+
+/** Result of dry-run preview or atomic apply for `organization.department.import.csv` (DEP-026, DAT-12). */
+export interface CsvDepartmentImportResult {
+  dryRun: boolean;
+  applied: boolean;
+  summary: {
+    rows: number;
+    departmentsCreated: number;
+    departmentsUpdated: number;
+    departmentsMoved: number;
+    departmentsUnchanged: number;
+    membersUpdated: number;
+    membersUnchanged: number;
+    warningCount: number;
+    errorCount: number;
+  };
+  departments: CsvImportDepartmentChange[];
+  members: CsvImportMemberChange[];
+  warnings: CsvImportIssue[];
+  errors: CsvImportIssue[];
+}
+
+/** Inbound SCIM 2.0 enterprise user attributes accepted by `mapScimEnterpriseUser` (BP51 Step C; DEP-027). */
+export interface ScimEnterpriseUserInput {
+  department?: string | readonly string[] | null;
+  departmentCode?: string | null;
+  division?: string | null;
+  organization?: string | null;
+  employeeNumber?: string | null;
+  costCenter?: string | null;
+  title?: string | null;
+  manager?: string | { value?: string | null; $ref?: string | null; displayName?: string | null } | null;
+}
+
+/** Normalized workspace department & member profile attributes mapped from SCIM 2.0 enterprise fields. */
+export interface MappedScimEnterpriseUser {
+  departmentPath?: DepartmentPath;
+  departmentSegments: string[];
+  departmentCode?: string;
+  employeeId?: string | null;
+  costCenter?: string | null;
+  title?: string | null;
+  managerRef?: string | null;
 }
 
 /** A member assigned to a department (primary or secondary). */
@@ -250,6 +382,91 @@ export function rewriteSubtreePath(nodePath: string, oldPrefix: string, newPrefi
   throw new Error(`Path ${nodePath} is not within subtree ${oldPrefix}`);
 }
 
+/**
+ * Pure SCIM 2.0 department path mapper (BP51 Step C; DEP-027, DAT-12).
+ * Accepts `"Engineering/Backend"`, `"/Engineering/Backend"`, `"Engineering\\Backend"`, or `["Engineering", "Backend"]`,
+ * returning validated segments and a Google-style `DepartmentPath` (`"/Engineering/Backend"`), or `undefined` when empty/invalid.
+ */
+export function mapScimDepartmentPath(
+  input: string | readonly string[] | null | undefined,
+): { segments: string[]; displayPath: DepartmentPath } | undefined {
+  if (input === null || input === undefined) return undefined;
+  let rawSegments: string[];
+  if (Array.isArray(input)) {
+    rawSegments = input.map((item) => (typeof item === "string" ? item.trim() : ""));
+    if (rawSegments.length === 0) return undefined;
+  } else if (typeof input === "string") {
+    const trimmed = input.trim().replaceAll("\\", "/");
+    if (!trimmed || trimmed === "/") return undefined;
+    const withoutLeading = trimmed.startsWith("/") ? trimmed.slice(1) : trimmed;
+    const withoutTrailing = withoutLeading.endsWith("/") ? withoutLeading.slice(0, -1) : withoutLeading;
+    if (!withoutTrailing) return undefined;
+    rawSegments = withoutTrailing.split("/").map((part) => part.trim());
+  } else {
+    return undefined;
+  }
+  const segments: string[] = [];
+  for (const part of rawSegments) {
+    if (!part || !isValidDepartmentSegment(part)) return undefined;
+    segments.push(part);
+  }
+  return { segments, displayPath: formatDepartmentPath(segments) };
+}
+
+/**
+ * Extracts and normalizes SCIM 2.0 Enterprise User Extension attributes (`department`, `manager`, `employeeNumber`,
+ * `costCenter`, `title`) from either a flat `ScimEnterpriseUserInput` or a full SCIM 2.0 User payload carrying
+ * `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User` (BP51 Step C; DEP-027, DAT-12).
+ */
+export function mapScimEnterpriseUser(input: ScimEnterpriseUserInput | Record<string, unknown>): MappedScimEnterpriseUser {
+  const record = input as Record<string, unknown>;
+  const extRaw = record[SCIM_ENTERPRISE_USER_SCHEMA];
+  const ext = extRaw && typeof extRaw === "object" && !Array.isArray(extRaw) ? (extRaw as ScimEnterpriseUserInput) : undefined;
+  const flat = input as ScimEnterpriseUserInput;
+
+  const rawDept = ext?.department !== undefined ? ext.department
+    : flat.department !== undefined ? flat.department
+    : ext?.division !== undefined ? ext.division
+    : flat.division;
+  const mappedDept = mapScimDepartmentPath(rawDept);
+
+  const rawCode = ext?.departmentCode ?? flat.departmentCode;
+  const departmentCode = typeof rawCode === "string" ? normalizeDepartmentCode(rawCode) : undefined;
+
+  const cleanText = (value: unknown): string | null | undefined => {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    if (typeof value !== "string") return undefined;
+    const trimmed = value.trim();
+    return trimmed ? trimmed.slice(0, PROFILE_FIELD_MAX) : null;
+  };
+
+  const title = cleanText(flat.title !== undefined ? flat.title : ext?.title);
+  const employeeId = cleanText(ext?.employeeNumber !== undefined ? ext.employeeNumber : flat.employeeNumber);
+  const costCenter = cleanText(ext?.costCenter !== undefined ? ext.costCenter : flat.costCenter);
+
+  const rawManager = ext?.manager !== undefined ? ext.manager : flat.manager;
+  let managerRef: string | null | undefined;
+  if (rawManager === null) {
+    managerRef = null;
+  } else if (typeof rawManager === "string") {
+    managerRef = rawManager.trim() || null;
+  } else if (rawManager && typeof rawManager === "object") {
+    const val = (rawManager as { value?: unknown }).value;
+    if (val === null) managerRef = null;
+    else if (typeof val === "string") managerRef = val.trim() || null;
+  }
+
+  return {
+    ...(mappedDept ? { departmentPath: mappedDept.displayPath, departmentSegments: mappedDept.segments } : { departmentSegments: [] }),
+    ...(departmentCode ? { departmentCode } : {}),
+    ...(title !== undefined ? { title } : {}),
+    ...(employeeId !== undefined ? { employeeId } : {}),
+    ...(costCenter !== undefined ? { costCenter } : {}),
+    ...(managerRef !== undefined ? { managerRef } : {}),
+  };
+}
+
 // Runtime JSON Schemas
 
 export const departmentHeadSchema: JsonSchema = {
@@ -282,6 +499,125 @@ export const departmentSchema: JsonSchema = {
     version: { type: "integer", minimum: 1, description: "Optimistic concurrency version." },
     heads: { type: "array", items: departmentHeadSchema, description: "Ordered business-role heads of this department." },
     directMemberCount: { type: "integer", minimum: 0, description: "Number of direct primary and secondary members." },
+    groupId: { type: "string", minLength: 1, description: "Automatic department group id covering this department and all descendants (DEP-022)." },
+    directGroupId: { type: "string", minLength: 1, description: "Automatic department group id covering direct members of this department only (DEP-022)." },
+    chatSpaceId: { type: ["string", "null"], description: "Optional linked Chat space conversation id, or null when disabled (DEP-023)." },
+    chatSpaceIncludeDescendants: { type: "boolean", description: "Whether the linked Chat space tracks descendant departments (defaults to true)." },
+  },
+};
+
+export const orgChartDepartmentRefSchema: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["id", "name"],
+  properties: {
+    id: { type: "string", minLength: 1 },
+    name: { type: "string", minLength: 1 },
+    displayPath: { type: "string", minLength: 1 },
+  },
+};
+
+export const orgChartPersonSchema: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["userId", "name", "directReportCount"],
+  properties: {
+    userId: { type: "string", minLength: 1 },
+    name: { type: "string" },
+    email: { type: "string" },
+    picture: { type: "string" },
+    title: { type: "string" },
+    managerId: { type: ["string", "null"] },
+    employeeId: { type: "string" },
+    costCenter: { type: "string" },
+    directReportCount: { type: "integer", minimum: 0 },
+    primaryDepartment: orgChartDepartmentRefSchema,
+    secondaryDepartments: { type: "array", items: orgChartDepartmentRefSchema },
+    isDepartmentHead: { type: "boolean" },
+  },
+};
+
+export const orgChartViewSchema: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["managers", "peers", "directReports", "roots"],
+  properties: {
+    focus: orgChartPersonSchema,
+    managers: { type: "array", items: orgChartPersonSchema },
+    peers: { type: "array", items: orgChartPersonSchema },
+    directReports: { type: "array", items: orgChartPersonSchema },
+    roots: { type: "array", items: orgChartPersonSchema },
+    department: {
+      type: "object", additionalProperties: false, required: ["id", "name", "heads"],
+      properties: {
+        id: { type: "string", minLength: 1 },
+        name: { type: "string", minLength: 1 },
+        displayPath: { type: "string", minLength: 1 },
+        heads: { type: "array", items: orgChartPersonSchema },
+      },
+    },
+    directoryRestricted: { type: "boolean" },
+  },
+};
+
+export const csvDepartmentImportResultSchema: JsonSchema = {
+  type: "object", additionalProperties: false,
+  required: ["dryRun", "applied", "summary", "departments", "members", "warnings", "errors"],
+  properties: {
+    dryRun: { type: "boolean" },
+    applied: { type: "boolean" },
+    summary: {
+      type: "object", additionalProperties: false,
+      required: ["rows", "departmentsCreated", "departmentsUpdated", "departmentsMoved", "departmentsUnchanged", "membersUpdated", "membersUnchanged", "warningCount", "errorCount"],
+      properties: {
+        rows: { type: "integer", minimum: 0 },
+        departmentsCreated: { type: "integer", minimum: 0 },
+        departmentsUpdated: { type: "integer", minimum: 0 },
+        departmentsMoved: { type: "integer", minimum: 0 },
+        departmentsUnchanged: { type: "integer", minimum: 0 },
+        membersUpdated: { type: "integer", minimum: 0 },
+        membersUnchanged: { type: "integer", minimum: 0 },
+        warningCount: { type: "integer", minimum: 0 },
+        errorCount: { type: "integer", minimum: 0 },
+      },
+    },
+    departments: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false, required: ["row", "action", "displayPath"],
+        properties: {
+          row: { type: "integer", minimum: 1 },
+          action: { enum: ["create", "update", "move", "unchanged"] },
+          displayPath: { type: "string", minLength: 1 },
+          departmentId: { type: "string" },
+          code: { type: "string" },
+          previousPath: { type: "string" },
+        },
+      },
+    },
+    members: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false, required: ["row", "action", "userId", "fieldsChanged"],
+        properties: {
+          row: { type: "integer", minimum: 1 },
+          action: { enum: ["update", "unchanged"] },
+          userId: { type: "string" },
+          email: { type: "string" },
+          primaryDepartmentPath: { type: ["string", "null"] },
+          secondaryDepartmentPaths: { type: "array", items: { type: "string" } },
+          fieldsChanged: { type: "array", items: { type: "string" } },
+        },
+      },
+    },
+    warnings: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false, required: ["row", "code", "message"],
+        properties: { row: { type: "integer", minimum: 0 }, column: { type: "string" }, code: { type: "string" }, message: { type: "string" } },
+      },
+    },
+    errors: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false, required: ["row", "code", "message"],
+        properties: { row: { type: "integer", minimum: 0 }, column: { type: "string" }, code: { type: "string" }, message: { type: "string" } },
+      },
+    },
   },
 };
 
@@ -381,6 +717,8 @@ export const isValidDepartmentHead = lazyValidator<DepartmentHead>(departmentHea
 export const isValidMemberProfileFields = lazyValidator<MemberProfileFields>(memberProfileFieldsSchema);
 export const isValidDepartmentAudience = lazyValidator<DepartmentAudience>(departmentAudienceSchema);
 export const isValidAdminScope = lazyValidator<AdminScope>(adminScopeSchema);
+export const isValidOrgChartView = lazyValidator<OrgChartView>(orgChartViewSchema);
+export const isValidCsvDepartmentImportResult = lazyValidator<CsvDepartmentImportResult>(csvDepartmentImportResultSchema);
 
 // Capabilities & Events
 
@@ -570,6 +908,47 @@ export const departmentCapabilities = {
       },
     },
   },
+  orgChart: {
+    ...base, ...directoryChannels, id: "organization.orgchart.get", kind: "query", effect: "none", idempotent: true,
+    acts: [{ act: "read", resource: "organization.directory" }],
+    description: "Returns the interactive organizational chart centered on a person (or filtered by a visible department): manager reporting chain up to root, peers, direct reports, primary and secondary departments, department heads, job title, employee ID and cost center. Strictly enforces organization.directoryVisibility and cross-organization isolation. Guests do not see the directory.",
+    input: {
+      type: "object", additionalProperties: false,
+      properties: {
+        userId: { type: "string", minLength: 1, description: "User id to focus the reporting chain on; defaults to the caller when omitted and no departmentId is supplied." },
+        departmentId: { type: "string", minLength: 1, description: "Optional visible department id to filter the org chart and show its heads and reporting roots." },
+      },
+    },
+    output: orgChartViewSchema,
+  },
+  setChatSpace: {
+    ...base, ...adminChannels, id: "organization.department.space.set", kind: "command", effect: "write", idempotent: true,
+    acts: [{ act: "edit", resource: DEPARTMENT_RESOURCE, target: "id" }],
+    description: "Enables, synchronizes or disables the optional department Chat space linked to an active department (DEP-023). Creating or syncing a space respects organization chat.* policies and automatically adds department members and removes departed members. For organization administrators or department administrators with groups.department over the department.",
+    input: {
+      type: "object", additionalProperties: false, required: ["id", "enabled"],
+      properties: {
+        id: { type: "string", minLength: 1, description: "Active department id." },
+        enabled: { type: "boolean", description: "True to enable or re-sync the department Chat space; false to unlink automatic sync." },
+        includeDescendants: { type: "boolean", description: "When enabled, track members of this department and all sub-departments (defaults to true) or direct members only (false)." },
+        name: { type: "string", minLength: 1, maxLength: DEPARTMENT_NAME_MAX, description: "Optional custom space name when creating the Chat space; defaults to the department name." },
+      },
+    },
+    output: departmentSchema,
+  },
+  importCsv: {
+    ...base, ...adminChannels, id: "organization.department.import.csv", kind: "command", effect: "write", idempotent: true,
+    acts: [{ act: "import", resource: DEPARTMENT_RESOURCE, reaches: ["people"] }],
+    description: "Imports departments and member department/profile fields (primary and secondary Google-style /Sales/East paths, code, title, manager, employeeId, costCenter) from RFC 4180 CSV. With dryRun true (default), previews exact creates, updates, moves, warnings and errors with zero database writes. With dryRun false, applies all changes atomically and idempotently while enforcing depth limits, reporting-cycle checks, CSV formula-injection guards and delegated admin scopes.",
+    input: {
+      type: "object", additionalProperties: false, required: ["csv"],
+      properties: {
+        csv: { type: "string", minLength: 1, maxLength: CSV_IMPORT_MAX_BYTES, description: "RFC 4180 CSV text using Google-style /Sales/East department paths." },
+        dryRun: { type: "boolean", description: "When true (default), validates and previews exact changes without writing to the database. Set to false to apply atomically." },
+      },
+    },
+    output: csvDepartmentImportResultSchema,
+  },
 } satisfies Record<string, CapabilityDefinition>;
 
 export const adminScopeCapabilities = {
@@ -658,11 +1037,12 @@ export const departmentEvents = {
       type: "object", additionalProperties: false, required: ["departmentId", "fields", "version"],
       properties: {
         departmentId: { type: "string", description: "Id of the updated department." },
-        fields: { type: "array", items: { enum: ["name", "code", "sortOrder", "heads"] }, description: "Which fields changed." },
+        fields: { type: "array", items: { enum: ["name", "code", "sortOrder", "heads", "chatSpace"] }, description: "Which fields changed." },
         name: { type: "string", description: "Updated department name." },
         code: { type: ["string", "null"], description: "Updated department code, or null if cleared." },
         sortOrder: { type: "integer", description: "Updated sort order." },
         headIds: { type: "array", items: { type: "string" }, description: "Updated ordered head user ids." },
+        chatSpaceId: { type: ["string", "null"], description: "Linked Chat space conversation id, or null when unlinked." },
         version: { type: "integer", description: "Version number after the change." },
       },
     },

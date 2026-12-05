@@ -21,6 +21,7 @@
     "test:unit": "node --experimental-strip-types --test \"platform/**/*.test.ts\" \"modules/**/*.test.ts\" \"protocols/**/*.test.ts\" \"connectors/**/*.test.ts\" \"apps/**/*.test.ts\" \"scripts/*.test.mjs\"",
     "eval:agent-host": "node --experimental-strip-types tests/perf/agent-host-eval.mts",
     "test:e2e": "playwright test",
+    "test:e2e:browsers": "playwright test --project=chrome --project=msedge --project=firefox --project=webkit tests/browser-compat.spec.ts",
     "serve": "node scripts/modules.mjs --server && node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/main.ts",
     "cli": "node --experimental-strip-types --no-warnings=ExperimentalWarning apps/cli/src/main.ts",
     "license:sync": "node scripts/sync-license.mjs",
@@ -236,6 +237,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@material-symbols/svg-400": "0.49.0",
     "@open-workspace/client-core": "workspace:*",
     "@open-workspace/interface-google": "workspace:*",

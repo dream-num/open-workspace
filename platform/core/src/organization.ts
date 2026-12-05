@@ -33,8 +33,8 @@ export const joinPolicies: readonly JoinPolicy[] = ["invitation", "domain", "any
 
 /**
  * Who sees a group's members (PEO-009): `organization`, everyone who finds the group in the directory; `members`, only
- * the people in the group, directly or through a group it holds. The organization's administrators and the group's own
- * administrators always do. Its name, description and size are seen by everyone who finds the group either way.
+ * the people in the group, directly or through a group it holds. The organization's administrators always do.
+ * Its name, description and size are seen by everyone who finds the group either way.
  */
 export type GroupMembersVisibility = "organization" | "members";
 export const groupMembersVisibilities: readonly GroupMembersVisibility[] = ["organization", "members"];
@@ -212,6 +212,10 @@ export interface Group {
   createdAt: number;
   /** How many members it has directly. */
   memberCount: number;
+  /** True when one or more IT policy exceptions are attached to this group, locking membership to IT administrators (BP51, 7.8a). */
+  membershipLocked?: boolean;
+  /** Setting keys currently locking this group's membership to IT administrators. */
+  membershipLockSettings?: string[];
 }
 
 /** A member of a group: a person, or another group. */

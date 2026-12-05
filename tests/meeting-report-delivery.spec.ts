@@ -121,7 +121,7 @@ for (const database of ["sqlite", "postgres"]) test(database + ": a spoken commi
     expect(revoked.status()).toBe(404);
     const title = "Review delivery of a meeting report";
     await page.goto(site.origin + "/#/flows");
-    await page.getByRole("button", { name: "Use the template " + title }).click();
+    await page.getByRole("button", { name: "Use template " + title }).click();
     await expect(page).toHaveURL(/#\/flows\/f\//);
     const id = page.url().split("/").at(-1)!;
     const toggle = page.getByRole("switch").first();

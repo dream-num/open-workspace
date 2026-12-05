@@ -7,11 +7,11 @@
  */
 
 /** Where a setting can be given a value through Admin. The deployment's own values come from its environment. */
-export type ConfigScope = "organization" | "installation" | "group" | "user";
-export const configScopes: readonly ConfigScope[] = ["organization", "installation", "group", "user"];
+export type ConfigScope = "installation" | "organization" | "department" | "group" | "user";
+export const configScopes: readonly ConfigScope[] = ["installation", "organization", "department", "group", "user"];
 
 /** Where a value can come from, in the order they are looked up: a later one overrides an earlier where allowed. */
-export const configLayers = ["default", "file", "environment", "organization", "installation", "group", "user"] as const;
+export const configLayers = ["default", "file", "environment", "installation", "organization", "department", "group", "user"] as const;
 export type ConfigLayer = (typeof configLayers)[number];
 
 export type ConfigType = "boolean" | "integer" | "number" | "string" | "enum" | "url" | "list" | "secret";
@@ -61,9 +61,15 @@ export interface ConfigDefinition {
   env?: string;
   /**
    * A limit rather than a preference (CFG-04): a lower layer may make it stricter and never looser. A switch may
-   * only be turned off, a number only lowered, a list only shortened. The value in effect is the strictest.
+   * only be turned off, a number only lowered, a list only shortened. Under decision 0074, IT group exceptions
+   * override department values in either direction unless `floor` is set or a layer above locks the setting.
    */
   narrows?: boolean;
+  /**
+   * A safety floor (decision 0074, DEP-016): no layer below may loosen it — department settings and IT group
+   * exceptions included — and across groups the strictest value always wins.
+   */
+  floor?: boolean;
   effect: ConfigEffect;
 }
 
@@ -95,17 +101,34 @@ export interface EffectiveSetting {
   value?: ConfigValue;
   set?: boolean;
   source: ConfigLayer;
-  /** Group IDs contributing to the effective limit when its source is group. */
+  /** Department ID that set the effective value when its source is `department`. */
+  sourceDepartment?: string;
+  /** Group IDs contributing to the effective value when its source is `group`. */
   sourceGroups?: string[];
+  /** 1-based rank in `config.exception.order` when a ranked group exception decided the value. */
+  sourceGroupRank?: number;
   /** Set by a higher layer so that nothing below may change it, with the reason. */
-  locked?: { by: ConfigLayer; reason: string };
+  locked?: { by: ConfigLayer; reason: string; departmentId?: string; groupId?: string };
   /** A setting that takes effect on restart, changed since this server started. */
   pending?: boolean;
 }
 
-/** Identifies the group for a group-scoped setting in the caller's organization. */
+/** Identifies the department for a department-scoped setting in the caller's organization. */
+export interface DepartmentSettingTarget { departmentId: string }
+export const departmentSettingIdSchema = { type: "string", minLength: 1, description: "The department in the current organization whose settings are being administered." } as const;
+
+/** Identifies the group for a group-scoped IT exception in the caller's organization. */
 export interface GroupSettingTarget { groupId: string }
-export const groupSettingIdSchema = { type: "string", minLength: 1, description: "The group in the current organization whose settings are being administered." } as const;
+export const groupSettingIdSchema = { type: "string", minLength: 1, description: "The group in the current organization whose IT policy exceptions are being administered." } as const;
+
+/** Administrator-defined precedence order of group exceptions for one setting in an organization (decision 0074). */
+export interface GroupExceptionOrder {
+  key: string;
+  groupIds: string[];
+  version: number;
+  updatedBy?: string;
+  updatedAt?: number;
+}
 
 /** A value kept at one scope, with the version a change saves against (CFG-07, ADM-05). */
 export interface StoredSettingState {

@@ -37,13 +37,12 @@ for (const engine of engines) test(`${engine}: a group's card follows who may se
   };
   const card = async (who: Headers, id: string) => (await ok<{ people: DirectoryCard[] }>(get.id, { ids: [id] }, who)).people[0];
 
-  // Hedy administers the organization; Bob and Wen are in Sales, Wen through East; Grace administers Sales without being in it.
+  // Hedy administers the organization; Bob and Wen are in Sales, Wen through East.
   const hedy = await person("hedy", "owner");
   const ada = await person("ada", "member");
   const bob = await person("bob", "member");
   const wen = await person("wen", "member");
-  const grace = await person("grace", "member");
-  for (const [id, name] of [["hedy", "Hedy Lamarr"], ["ada", "Ada Lovelace"], ["bob", "Bob Grant"], ["wen", "Wen Li"], ["grace", "Grace Hopper"]]) {
+  for (const [id, name] of [["hedy", "Hedy Lamarr"], ["ada", "Ada Lovelace"], ["bob", "Bob Grant"], ["wen", "Wen Li"]]) {
     await database.accounts.putUser({ id, name, email: `${id}@example.com` }, Date.now(), true);
   }
   const sales = (await ok<{ id: string }>("organization.group.save", { name: "Sales", description: "Closes deals", email: "sales@example.com" }, hedy)).id;
@@ -51,7 +50,6 @@ for (const engine of engines) test(`${engine}: a group's card follows who may se
   await ok("organization.group.add", { id: sales, kind: "user", member: "bob" }, hedy);
   await ok("organization.group.add", { id: east, kind: "user", member: "wen" }, hedy);
   await ok("organization.group.add", { id: sales, kind: "group", member: east }, hedy);
-  await ok("organization.group.admin.add", { groupId: sales, userId: "grace" }, hedy);
 
   const shown = {
     kind: "group", id: sales, name: "Sales", email: "sales@example.com", memberCount: 2, description: "Closes deals", administers: false, membersVisible: true,
@@ -59,14 +57,12 @@ for (const engine of engines) test(`${engine}: a group's card follows who may se
       { kind: "person", id: "bob", name: "Bob Grant", email: "bob@example.com" },
       { kind: "group", id: east, name: "East", memberCount: 1, members: [{ kind: "person", id: "wen", name: "Wen Li", email: "wen@example.com" }] },
     ],
-    administrators: [{ id: "grace", name: "Grace Hopper", email: "grace@example.com" }],
   };
   assert.deepEqual(await card(ada, sales), shown);
   const adasApp = await app("Ada's assistant", ada);
   assert.deepEqual((await tool<{ people: DirectoryCard[] }>(adasApp.headers, get.id, { ids: [sales] })).people, [shown], "the same card over MCP");
   assert.deepEqual((await card(ada, "bob")).groups, [{ id: sales, name: "Sales" }], "Sales on Bob's card");
-  assert.equal((await card(grace, sales)).administers, true, "Grace administers it");
-  assert.equal((await card(hedy, sales)).administers, true, "so does the organization's administrator");
+  assert.equal((await card(hedy, sales)).administers, true, "the organization's administrator administers it");
 
   // The organization shows a group's members only to the people in it; it is a change programs are told of.
   assert.equal((await capability("organization.organization.update", { groupMembers: "members" }, ada)).status, 403, "only its administrators decide");
@@ -85,11 +81,8 @@ for (const engine of engines) test(`${engine}: a group's card follows who may se
   const refused = (await mcp("tools/call", { name: toolName("organization.group.members"), arguments: { id: sales } }, adasApp.headers)).body.result as { isError?: boolean };
   assert.equal(refused.isError, true, "nor over MCP");
 
-  // Wen is in Sales through East; Grace administers it; Hedy administers the organization: each still sees who is in it.
+  // Wen is in Sales through East; Hedy administers the organization: each still sees who is in it.
   assert.deepEqual((await card(wen, sales)).members, shown.members);
-  const graces = await card(grace, sales);
-  assert.deepEqual([graces.membersVisible, graces.administers, graces.administrators], [true, true, shown.administrators]);
-  assert.equal((await ok<unknown[]>("organization.group.members", { id: sales }, grace)).length, 2);
   assert.deepEqual((await card(hedy, sales)).members, shown.members);
 
   // The directory's capabilities only read: nothing about the group changed by reading its card.

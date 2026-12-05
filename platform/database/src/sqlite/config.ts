@@ -1,11 +1,15 @@
 import type { ConfigScope } from "@open-workspace/core/configuration";
-import { placePairs, type ConfigRepository, type StoredSetting } from "@open-workspace/server-core/config/repository";
-import type { SettingRow } from "../schema/config.ts";
+import { placePairs, type ConfigRepository, type StoredExceptionOrder, type StoredSetting } from "@open-workspace/server-core/config/repository";
+import type { ExceptionOrderRow, SettingRow } from "../schema/config.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 const setting = (row: SettingRow): StoredSetting => ({
   scope: row.scope as ConfigScope, scopeId: row.scope_id, key: row.key, value: row.value, lock: row.lock,
   version: row.version, changedBy: row.changed_by, changedAt: row.changed_at,
+});
+const exceptionOrder = (row: ExceptionOrderRow): StoredExceptionOrder => ({
+  workspaceId: row.workspace_id, key: row.key, groupIds: JSON.parse(row.group_ids_json) as string[],
+  updatedBy: row.updated_by, updatedAt: Number(row.updated_at), version: Number(row.version),
 });
 const values = (entry: StoredSetting) => [entry.scope, entry.scopeId, entry.key, entry.value, entry.lock, entry.version, entry.changedBy, entry.changedAt];
 
@@ -29,6 +33,13 @@ export function sqliteConfig(database: SqliteDatabase): ConfigRepository {
     INSERT INTO secrets (id, sealed, version, changed_at) VALUES (?, ?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET sealed = excluded.sealed, version = excluded.version, changed_at = excluded.changed_at
   `);
+  const getExceptionOrder = database.prepare("SELECT * FROM config_exception_orders WHERE workspace_id = ? AND key = ?");
+  const listExceptionOrders = database.prepare("SELECT * FROM config_exception_orders WHERE workspace_id = ? ORDER BY key");
+  const putExceptionOrder = database.prepare(`
+    INSERT INTO config_exception_orders (workspace_id, key, group_ids_json, updated_by, updated_at, version) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, key) DO UPDATE SET group_ids_json = excluded.group_ids_json, updated_by = excluded.updated_by,
+      updated_at = excluded.updated_at, version = excluded.version
+  `);
   return repositoryOf<ConfigRepository>(database, {
     list: (scope, scopeId) => (list.all(scope, scopeId) as SettingRow[]).map(setting),
     listAt: (places) => (listAt.all(JSON.stringify(placePairs(places))) as SettingRow[]).map(setting),
@@ -39,5 +50,11 @@ export function sqliteConfig(database: SqliteDatabase): ConfigRepository {
     history: (scope, scopeId, key) => (history.all(scope, scopeId, key) as SettingRow[]).map(setting),
     secret: (id) => { const row = secret.get(id) as { sealed: string; version: number } | undefined; return row && { sealed: row.sealed, version: row.version }; },
     putSecret: (id, sealed, version, now) => void putSecret.run(id, sealed, version, now),
+    exceptionOrder: (workspaceId, key) => {
+      const row = getExceptionOrder.get(workspaceId, key) as ExceptionOrderRow | undefined;
+      return row && exceptionOrder(row);
+    },
+    listExceptionOrders: (workspaceId) => (listExceptionOrders.all(workspaceId) as ExceptionOrderRow[]).map(exceptionOrder),
+    putExceptionOrder: (order) => void putExceptionOrder.run(order.workspaceId, order.key, JSON.stringify(order.groupIds), order.updatedBy, order.updatedAt, order.version),
   }, { joins: true });
 }

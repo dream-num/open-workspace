@@ -227,3 +227,15 @@ test("a rejected authorize or failed send leaves no Drive grant, and sendAsAgent
   assert.equal(sawGrantDuringSend, true);
   assert.equal(await world.drive.documents.allowed({ workspace: "acme", user: "bob" } as never, "f-agent", "read"), false);
 });
+
+test("sendAsAgent enforces chat.fileSharing policy when posting files (BP33)", async () => {
+  const world = chatFor(homeserver.url, { "chat.fileSharing": "off" });
+  const sales = await world.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Sales", people: ["grace", "bob"] }, as("ada"));
+  world.drive.add("f-agent-blocked", "ada", "Ada Blocked");
+  const personalRun: ExecutionContext = { ...as("ada"), actor: { ...as("ada").actor, agent: { id: "agent-ada", name: "Mochi", onItsOwn: true } }, channel: "automation" };
+  await assert.rejects(
+    world.chat.sendAsAgent(personalRun, { conversation: sales.id, text: "Blocked file", files: ["f-agent-blocked"] },
+      { id: "agent-ada", name: "Mochi", reader: "ada" }, async () => {}),
+    (error: WorkspaceError) => error.code === "forbidden" && /file sharing/i.test(error.message),
+  );
+});

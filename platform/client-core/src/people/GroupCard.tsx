@@ -45,7 +45,6 @@ export function GroupCard({ card, name }: { card: DirectoryCard; name?: (member:
   const t = useT();
   const [copied, setCopied] = useState(false);
   const offered = personActions(card);
-  const administrators = card.administrators ?? [];
   return <div className="pc-card gc-card">
     <div className="pc-head">
       <Avatar entry={card} size={64}/>
@@ -62,7 +61,6 @@ export function GroupCard({ card, name }: { card: DirectoryCard; name?: (member:
         ? <Members members={card.members} label={t("workspace.people.groupMembers")} name={name}/>
         : <p className="pc-line">{t("workspace.people.noMembers")}</p>)}
     {card.membersMore && <p className="pc-line">{t("workspace.people.moreMembers")}</p>}
-    {administrators.length > 0 && <p className="pc-line">{t("workspace.people.administeredBy", { names: administrators.map((person) => person.name).join(", ") })}</p>}
     {(offered.length > 0 || card.email || card.administers) && <div className="pc-actions">
       {offered.map((action) => {
         const Icon = action.icon;

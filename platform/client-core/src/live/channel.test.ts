@@ -12,7 +12,12 @@ const fileChanged = (id: string, workspace = "one"): EventEnvelope => ({
 function browser(context: TestContext) {
   const sockets: TestSocket[] = [];
   class TestSocket {
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSING = 2;
+    static readonly CLOSED = 3;
     readonly sent: unknown[] = [];
+    readyState = TestSocket.OPEN;
     closing = false;
     onopen?: () => void;
     onmessage?: (frame: { data: string }) => void;
@@ -20,7 +25,7 @@ function browser(context: TestContext) {
     constructor() { sockets.push(this); }
     send(frame: string) { this.sent.push(JSON.parse(frame)); }
     frame(message: unknown) { this.onmessage?.({ data: JSON.stringify(message) }); }
-    close() { this.closing = true; }
+    close() { this.closing = true; this.readyState = TestSocket.CLOSING; }
   }
   context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   context.mock.method(Math, "random", () => 0);
@@ -146,5 +151,28 @@ test("an over-limit listener leaves existing subscriptions intact", (context) =>
   assert.deepEqual(socket.sent.slice(1), [
     { type: "unsubscribe", types: held }, { type: "subscribe", types: ["files.file.next"] },
   ]);
+  channel.close();
+});
+
+test("skips sending frames when the WebSocket is already closing or closed", (context) => {
+  const sockets = browser(context);
+  const channel = connectLive(options);
+  const stopFirst = channel.listen(["files.file.changed"], () => {});
+  const stopSecond = channel.listen(["files.file.created"], () => {});
+  const stopThird = channel.listen(["files.file.deleted"], () => {});
+  const [socket] = sockets;
+  socket.onopen?.();
+  assert.equal(socket.sent.length, 1);
+
+  // Browser navigation/unload transitions readyState before onclose fires; unsubscribing must not call send().
+  socket.readyState = 2; // CLOSING
+  stopThird();
+  assert.equal(socket.sent.length, 1);
+
+  socket.readyState = 3; // CLOSED
+  stopSecond();
+  assert.equal(socket.sent.length, 1);
+
+  stopFirst();
   channel.close();
 });

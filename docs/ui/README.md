@@ -14,6 +14,7 @@ What the default suite does for a person and how its interface is built: Drive, 
 | [admin.md](admin.md) | The Admin console against Google's, measured in Business Plus on 2026-11-23 |
 | [notifications.md](notifications.md) | The bell in every header, its panel, desktop notifications, and the Notifications page with its settings |
 | [settings.md](settings.md) | The personal and administrative Language and region settings |
+| [accessibility.md](accessibility.md) | WCAG 2.2 Level AA compliance, keyboard shortcuts, landmarks, focus, contrast, and Univer 1.6.0 canvas limitations |
 | [voice-input.md](voice-input.md) | The shared voice input against Voice typing in Google Docs and the recording menu of Google Chat |
 | [mail.md](mail.md), [calendar.md](calendar.md), [chat.md](chat.md), [meet.md](meet.md), [contacts.md](contacts.md), [sites.md](sites.md), [copilot.md](copilot.md), [media.md](media.md) | Google's measures for products that are not built yet, for whoever builds them |
 | [groups.md](groups.md) | What Google Groups is for and offers, as a reference; nothing of it is planned |
@@ -40,7 +41,20 @@ Out of scope for the default client: Apps Script and add-ons, editing on phones 
 | `#/doc`, `#/smartdoc`, `#/sheet`, `#/slide`, `#/base`, `#/board`, `#/pdf` | A product's home | Search, a drawer, the template strip, recent files as grid or list, owner filter, sort, file picker |
 | `#/file/:id` | An editor, or Drive's viewer | An editor's file loads its editor. An upload opens in the viewer. A link to nothing says so and offers a way back |
 
-The desktop shows the side column, the menu bar and the whole toolbar; Cmd/Ctrl+K focuses search. A narrow screen folds the side column away and keeps search, New and navigation; an editor's menus and toolbar scroll sideways. Editing is verified in Chrome on a desktop, navigation also on a narrow screen.
+The desktop shows the side column, the menu bar and the whole toolbar; Cmd/Ctrl+K focuses search. A narrow screen folds the side column away and keeps search, New and navigation; an editor's menus and toolbar scroll sideways. Editing and core workspace journeys are qualified across the four supported desktop browsers below (BP39, `tests/browser-compat.spec.ts`), and navigation also on a narrow screen.
+
+## Supported desktop browsers
+
+Matches [Google Workspace's supported desktop browsers](https://knowledge.workspace.google.com/admin/support/troubleshooting/supported-browsers-for-google-workspace) (BRW-001 to BRW-002, BRW-AT-01). Run locally with `pnpm test:e2e:browsers` or `pnpm test:e2e --project=<browser>` (or `WORKSPACE_E2E_BROWSER=chrome|msedge|firefox|webkit|all`), and in CI via `.github/workflows/browser-compat.yml`:
+
+| Browser | Engine | Playwright project | CI runner | Notes |
+| --- | --- | --- | --- | --- |
+| Google Chrome | Chromium (Blink) | `chrome` (default) | `ubuntu-latest` | Default `pnpm test:e2e` browser; progressive `appearance: base-select` popups |
+| Microsoft Edge | Chromium (Blink) | `msedge` | `ubuntu-latest` | Full Chromium/Blink parity (`channel: "msedge"`) |
+| Mozilla Firefox | Gecko | `firefox` | `ubuntu-latest` | Uses styled `conic-gradient` `<select>` fallback and standard CSS masks/logical properties |
+| Apple Safari | WebKit | `webkit` | `macos-latest` | Uses styled `conic-gradient` `<select>` fallback and standard CSS masks/logical properties |
+
+Known upstream SDK notes (Univer 1.6.0): `@univerjs/ui` (`DesktopBeforeCloseService`) registers a legacy `window` `unload` listener, and `@univerjs/network` (`univer.network.socket.service`) calls `WebSocket.send` during editor teardown without guarding `readyState`; on Chromium 140+ (Chrome and Edge) these emit console messages without affecting editor functionality or persistence.
 
 ## Files
 

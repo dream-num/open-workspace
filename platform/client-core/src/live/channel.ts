@@ -55,7 +55,11 @@ export function connectLive(options: LiveOptions = {}): LiveChannel {
   let timer: number | undefined;
   let closed = false;
 
-  const send = (message: LiveClientMessage) => socket?.send(JSON.stringify(message));
+  const send = (message: LiveClientMessage) => {
+    // Avoid sending while the browser is tearing down the socket on navigation or server drop (CLOSING/CLOSED).
+    if (!socket || (typeof socket.readyState === "number" && socket.readyState !== (WebSocket.OPEN ?? 1))) return;
+    socket.send(JSON.stringify(message));
+  };
   const wanted = () => new Set([...listeners].flatMap((listener) => listener.types));
   const reset = (listener: Listener, reason: string) => {
     listener.covered = true;

@@ -227,8 +227,9 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
             const message = "The command completed. Its result could not be retained. Read the resource through its authorized read operation.";
             return { content: [text(message)], structuredContent: { completed: true, retained: false } };
           }
-          if (isWorkspaceError(error)) return refusalOf(error);
-          return refusalOf({ code: "internal", message: error instanceof Error ? error.message : String(error) });
+          if (isWorkspaceError(error) && error.code !== "internal") return refusalOf(error);
+          app.log.error(error, "Unhandled MCP tool error.");
+          return refusalOf({ code: "internal", message: "An internal error occurred." });
         }
       });
 

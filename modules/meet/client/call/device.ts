@@ -31,6 +31,8 @@ export interface MediaEngine { Device: { factory(options?: types.DeviceOptions):
 export interface MediaDeviceOptions {
   /** STUN and TURN servers the join answered (RTC-033). */
   iceServers?: IceServer[];
+  /** ICE transport policy (`all` by default, or `relay` behind strict UDP-blocking firewalls / 443-only proxies). */
+  iceTransportPolicy?: RTCIceTransportPolicy;
   /** Loads the engine. A test gives mediasoup-client with its stand-in for a browser. */
   engine?(): Promise<MediaEngine>;
   /** The engine's own options for its device. A test names the handler here. */
@@ -54,6 +56,11 @@ export async function loadMediaDevice(options: MediaDeviceOptions = {}): Promise
     return undefined;
   }
   const { iceServers } = options;
+  let policy: RTCIceTransportPolicy | undefined = options.iceTransportPolicy;
+  const hasRelay = Boolean(iceServers?.some((server) => {
+    const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+    return urls.some((url) => /^turns?:/i.test(url.trim()));
+  }));
 
   /** A transport's connection is asked of the server the first time the transport is used; a failed one is reported once. */
   function wire(transport: types.Transport, handlers: TransportHandlers) {
@@ -78,6 +85,7 @@ export async function loadMediaDevice(options: MediaDeviceOptions = {}): Promise
     iceCandidates: description.iceCandidates as types.IceCandidate[],
     dtlsParameters: description.dtlsParameters as types.DtlsParameters,
     ...(iceServers?.length ? { iceServers } : {}),
+    ...(policy ? { iceTransportPolicy: policy } : {}),
   });
 
   return {
@@ -86,6 +94,12 @@ export async function loadMediaDevice(options: MediaDeviceOptions = {}): Promise
       return device.recvRtpCapabilities as unknown as MediaRtpCapabilities;
     },
     canProduce: (kind) => device.loaded && device.canProduce(kind),
+    setIceTransportPolicy(next) {
+      if (next === "relay" && !hasRelay) return false;
+      if (policy === next) return false;
+      policy = next;
+      return true;
+    },
     sendTransport(description, handlers) {
       const transport = device.createSendTransport(optionsOf(description));
       wire(transport, handlers);

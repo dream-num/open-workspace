@@ -1,5 +1,4 @@
-import type { Department, DepartmentHead, DepartmentMember, DepartmentState, MemberProfileFields } from "@open-workspace/core/departments";
-import type { AdministeredGroup, GroupAdministrator } from "@open-workspace/core/group-administration";
+import type { AdminScope, Department, DepartmentHead, DepartmentMember, DepartmentState, MemberProfileFields } from "@open-workspace/core/departments";
 import type {
   Group, GroupMember, GroupMembersVisibility, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
 } from "@open-workspace/core/organization";
@@ -84,13 +83,8 @@ export interface OrganizationRepository {
 
   groups(workspace: string): Promise<Group[]>;
   group(workspace: string, id: string): Promise<Group | undefined>;
-  putGroup(group: Omit<Group, "memberCount">): Promise<void>;
+  putGroup(group: Omit<Group, "memberCount" | "membershipLocked" | "membershipLockSettings">): Promise<void>;
   removeGroup(workspace: string, id: string): Promise<void>;
-  groupAdministrators(workspace: string, group: string): Promise<GroupAdministrator[]>;
-  /** Effective delegations for an active member. They never inherit through nested groups. */
-  administeredGroups(workspace: string, userId: string): Promise<AdministeredGroup[]>;
-  addGroupAdministrator(workspace: string, group: string, userId: string): Promise<boolean>;
-  removeGroupAdministrator(workspace: string, group: string, userId: string): Promise<boolean>;
   groupMembers(workspace: string, group: string): Promise<GroupMember[]>;
   addGroupMember(workspace: string, group: string, kind: GroupMember["kind"], id: string): Promise<void>;
   removeGroupMember(workspace: string, group: string, kind: GroupMember["kind"], id: string): Promise<void>;
@@ -127,6 +121,15 @@ export interface OrganizationRepository {
   setMemberDepartments(workspace: string, userId: string, primaryDepartmentId: string | null, secondaryDepartmentIds: string[], now: number): Promise<void>;
   /** Updates a member's profile fields (title, managerId, employeeId, costCenter). Returns whether the member exists. */
   updateMemberProfile(workspace: string, userId: string, profile: MemberProfileFields): Promise<boolean>;
+
+  /** Lists all delegated department admin scopes in an organization. */
+  adminScopes(workspace: string): Promise<AdminScope[]>;
+  /** Returns one delegated department admin scope by id within an organization. */
+  adminScope(workspace: string, id: string): Promise<AdminScope | undefined>;
+  /** Creates or updates a delegated department admin scope row. */
+  putAdminScope(scope: Omit<AdminScope, "principalName" | "principalEmail">): Promise<void>;
+  /** Removes a delegated department admin scope by id. Returns whether a row was deleted. */
+  removeAdminScope(workspace: string, id: string): Promise<boolean>;
 
   /**
    * Runs `change` so that either all of what it stores is kept or none of it. `change` reads and writes

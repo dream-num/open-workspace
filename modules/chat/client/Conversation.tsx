@@ -8,14 +8,16 @@ import { deviceTimeZone, displayFormats } from "@open-workspace/client-core/loca
 import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, Bell, BellOff, Bookmark, Check, EllipsisVertical, File, ListChecks, MessageCircleReply, Phone, Search, Star, StarFilled, UserPlus, Users, X,
+  ArrowLeft, Bell, BellOff, Bookmark, Check, EllipsisVertical, File, ListChecks, MessageCircleReply, Phone, Search, Sparkles, Star, StarFilled, UserPlus, Users, X,
 } from "@open-workspace/client-core/ui/icons";
+import type { Availability } from "@open-workspace/core/capability";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
 import { CatchUpOffer } from "./CatchUp";
 import { Composer } from "./Composer";
+import { ConversationSummaryPanel } from "./ConversationSummary";
 import { dayBreaks, dayIn } from "./days";
 import { AddPeopleDialog, ConfirmDialog, Dialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
 import { ConversationRules } from "./ForwardRules";
@@ -174,7 +176,14 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   const [quotePick, setQuotePick] = useState<{ message: ChatMessage; thread?: string }>();
   const [forwarding, setForwarding] = useState<ChatMessage>();
   const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "space" | "agent" | "arrangeMeeting" | "createPoll" | "createSurvey" | "standup">();
-  const [side, setSide] = useState<"threads" | "files" | "tasks" | "pins">();
+  const [side, setSide] = useState<"threads" | "files" | "tasks" | "pins" | "summary">();
+  const [summaryAvail, setSummaryAvail] = useState<Availability | null>();
+  const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
+  useEffect(() => {
+    let live = true;
+    void chatApi.summaryAvailability().then((avail) => { if (live) setSummaryAvail(avail ?? null); }, () => { if (live) setSummaryAvail(null); });
+    return () => { live = false; };
+  }, [id]);
   const askRoute = (address?: string) => { location.hash = "#" + chatRoute({ conversation: id, thread, message, ask: address }); };
   const [error, setError] = useState("");
   const [calling, setCalling] = useState(false);
@@ -341,14 +350,31 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
 
   // Where the reader is looking: the message a link names, or the newest.
   const firstScroll = useRef(true);
-  useEffect(() => { firstScroll.current = true; }, [id, message]);
+  const pinnedBottom = useRef(true);
+  useEffect(() => { firstScroll.current = true; pinnedBottom.current = true; }, [id, message]);
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const onScroll = () => {
+      pinnedBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120;
+    };
+    element.addEventListener("scroll", onScroll, { passive: true });
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => {
+      if (pinnedBottom.current && element.isConnected) element.scrollTop = element.scrollHeight;
+    }) : undefined;
+    observer?.observe(element);
+    return () => {
+      element.removeEventListener("scroll", onScroll);
+      observer?.disconnect();
+    };
+  }, [id, loading, unavailable]);
   useEffect(() => {
     const element = scroller.current;
     if (!element || !messages.length || !firstScroll.current) return;
     firstScroll.current = false;
     const target = message && !openThread ? document.getElementById(`message-${message}`) : undefined;
-    if (target) target.scrollIntoView({ block: "center" });
-    else element.scrollTop = element.scrollHeight;
+    if (target) { pinnedBottom.current = false; target.scrollIntoView({ block: "center" }); }
+    else { pinnedBottom.current = true; element.scrollTop = element.scrollHeight; }
   }, [messages, message, openThread]);
   const firstThreadScroll = useRef(true);
   useEffect(() => { firstThreadScroll.current = true; }, [id, openThread, message]);
@@ -509,12 +535,21 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     applyMessage(sent, true);
     if (!which) requestAnimationFrame(() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; });
   }
-  // What waited while offline goes once the connection is back.
+  // What waited while offline goes once the connection is back (CHAT-010, CAT-04, CHT-BP-011).
   useEffect(() => {
-    const resend = () => { for (const entry of outbox.all().filter((each) => each.conversation === id)) void send(entry, entry.thread, entry).catch(() => {}); };
+    const onOffline = () => setOffline(true);
+    const resend = () => {
+      setOffline(false);
+      for (const entry of outbox.all().filter((each) => each.conversation === id)) void send(entry, entry.thread, entry).catch(() => {});
+    };
+    window.addEventListener("offline", onOffline);
     window.addEventListener("online", resend);
     if (navigator.onLine) resend();
-    return () => window.removeEventListener("online", resend);
+    else setOffline(true);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", resend);
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -574,6 +609,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         <span>{view.kind === "space" ? t("chat.memberCount", { count: view.memberCount }) : view.kind === "group" ? t("chat.groupOf", { count: view.memberCount })
           : view.kind === "self" ? t("chat.self.subtitle") : ""}
           {view.external && <External/>}
+          {view.kind !== "self" && <span className={`ch-chip ch-history-state ${view.historyEnabled ? "on" : "off"}`}>
+            {t(view.historyEnabled ? "chat.history.isOn" : "chat.history.isOff")}
+          </span>}
           {/* The space's agent, its mark, whose it is and its mode, beside the member count (AGH-203). */}
           {view.agent && <SpaceAgentEntry agent={view.agent} onOpen={() => setDialog("agent")}/>}
           {view.kind === "space" && <ConversationRules key={view.id} room={view} open={dialog === "forwardRules"} onOpen={() => setDialog("forwardRules")} onClose={() => setDialog(undefined)}/>}
@@ -584,6 +622,12 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         {(view.may.call.allowed || view.may.call.why === "callsOff") && meetReady && <button type="button" className="ch-icon-button" aria-label={t("chat.call.start")}
           title={refused(view.may.call) ?? t("chat.call.start")} disabled={calling || !view.may.call.allowed} onClick={() => void startCall()}><Phone size={20}/></button>}
         <a className="ch-icon-button" href={`#/chat/search?conversation=${encodeURIComponent(id)}`} aria-label={t("chat.searchConversation")} title={t("chat.searchConversation")}><Search size={20}/></a>
+        {!view.encrypted && (() => {
+          const summaryReady = summaryAvail?.state === "ready";
+          const summaryReason = summaryReady ? undefined : (summaryAvail?.reason ?? t("chat.summary.unavailable"));
+          return <button type="button" className={`ch-icon-button ${side === "summary" ? "on" : ""}`} aria-label={t("chat.summary.action")} title={summaryReason ?? t("chat.summary.action")}
+            aria-pressed={side === "summary"} disabled={!summaryReady} onClick={() => setSide(side === "summary" ? undefined : "summary")}><Sparkles size={20}/></button>;
+        })()}
         <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageCircleReply size={20}/></button>
         <button type="button" className={`ch-icon-button ${side === "files" ? "on" : ""}`} aria-label={t("chat.files")} title={t("chat.files")} aria-pressed={side === "files"} onClick={() => setSide(side === "files" ? undefined : "files")}><File size={20}/></button>
         {view.kind === "space" && !view.encrypted && <button type="button" className={`ch-icon-button ${side === "tasks" ? "on" : ""}`} aria-label={t("chat.tasks.title")} title={t("chat.tasks.title")} aria-pressed={side === "tasks"} onClick={() => setSide(side === "tasks" ? undefined : "tasks")}><ListChecks size={20}/></button>}
@@ -601,6 +645,10 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           {view.mentionableOrganizationAgents?.map(agent => <button type="button" key={agent.id} onClick={() => askRoute(agent.id)}><span aria-hidden><Avatar person={agent} size={20}/></span>{t(view.settings.agentMessageAnswers ? "chat.spaceQuestion.withMessages" : "chat.spaceQuestion", { name: agent.name })}</button>)}
           <button type="button" onClick={() => setDialog("members")}><Users size={18}/>{t("chat.viewMembers")}</button>
           {view.kind === "space" && <button type="button" onClick={() => setDialog("settings")}>{t("chat.spaceSettings")}</button>}
+          {view.kind !== "self" && <button type="button" disabled={!view.may.toggleHistory.allowed} title={refused(view.may.toggleHistory)}
+            onClick={() => void chatApi.setHistory(id, !view.historyEnabled).then((fresh) => { setView(fresh); onChanged(); mainArrivals.current?.changed(); }, (failure) => setError(errorText(failure)))}>
+            {t(view.historyEnabled ? "chat.history.turnOff" : "chat.history.turnOn")}
+          </button>}
           {/* "Agent for this space": offered in a space, disabled with the reason where nobody may appoint and there is none (AGH-200). */}
           {view.kind === "space" && <button type="button" disabled={!view.agent && !view.may.appointAgent.allowed && view.may.appointAgent.why !== "managers" && view.may.appointAgent.why !== "guest"}
             title={view.agent ? undefined : refused(view.may.appointAgent)} onClick={() => setDialog("agent")}>{view.agent ? t("chat.spaceAgent.about") : t("chat.spaceAgent.title")}</button>}
@@ -619,7 +667,11 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         </Popover>
       </div>
     </header>
+    {offline && <p className="ch-banner ch-offline-banner" role="status">
+      {t(main.pending.length + threadPending.pending.length > 0 ? "chat.offline.queued" : "chat.offline.banner", { count: main.pending.length + threadPending.pending.length })}
+    </p>}
     {view.external && <p className="ch-external-banner"><External/> {t("chat.externalConversation")}</p>}
+    {view.kind !== "self" && !view.historyEnabled && <p className="ch-banner ch-history-banner" role="status">{t("chat.history.offBanner")}</p>}
     {translationRefused && <p className="ch-banner" role="status">{t("chat.translationRefused", { reason: translationRefused })}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setTranslationRefused("")}><X size={16}/></button></p>}
     {banner && <p className="ch-banner" role="status">{banner}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setBanner("")}><X size={16}/></button></p>}
     {error && <p className="ch-error" role="alert">{error}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setError("")}><X size={16}/></button></p>}
@@ -665,7 +717,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           label={t("chat.replyField")} placeholder={t("chat.replyPlaceholder")}/>
       </aside>}
       {side === "tasks" && !openThread && <SpaceTasksPanel conversation={view} me={me} onClose={() => setSide(undefined)}/>}
-      {side && side !== "tasks" && !openThread && <SidePanel kind={side} conversation={view} onClose={() => setSide(undefined)}/>}
+      {side === "summary" && !openThread && <ConversationSummaryPanel conversationId={view.id} onClose={() => setSide(undefined)}/>}
+      {side && side !== "tasks" && side !== "summary" && !openThread && <SidePanel kind={side} conversation={view} onClose={() => setSide(undefined)}/>}
     </div>
     {forwarding?.conversation === id && <ForwardDialog key={forwarding.id} message={forwarding} onClose={() => setForwarding(undefined)}/>}
     {view.mentionableOrganizationAgents?.filter(agent => agent.id === ask).map(agent =>

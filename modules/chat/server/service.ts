@@ -1,8 +1,8 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
   CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
-  quoteOf, type MessageQuote, type AnswerKept, type AgentAnswerState, type ChatAuthor, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
-  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type SharedRole, type SpaceSettings, type ThreadState, type TodoReminderCard,
+  quoteOf, type MessageQuote, type AnswerKept, type AgentAnswerState, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
+  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type RetentionSweepResult, type SharedRole, type SpaceSettings, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
 import type { Role } from "@open-workspace/core/access";
@@ -20,6 +20,7 @@ import type { Mentionable } from "@open-workspace/server-core/mentionable";
 import { displayMentions, draftMentions, offersApps, offersGoals, personWriting, referenceNames as directoryNames } from "./mentions.ts";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { RetentionPort } from "@open-workspace/server-core/retention";
 import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { firstFace, type AgentFace } from "@open-workspace/core/agent-face";
@@ -28,8 +29,8 @@ import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMe
 import { meetingViewOf } from "./meetings.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
 import { originalForwardReceipts } from "./forward-origins.ts";
-import type { AnswerFeedback, ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
-import { admitsGuests, directKey, permissionsOf, policyFor, selfKey, type GuestRules } from "./rules.ts";
+import type { AnswerFeedback, ChatRepository, StoredChatInvitation, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
+import { admitsGuests, directKey, permissionsOf, policyFor, selfKey, type GuestRules, type PolicyRules } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
 import { readRecording, recordingName, type Recording, type RecordingInput } from "./voice.ts";
 
@@ -47,6 +48,7 @@ export interface ChatDeps {
   settings: ChatSettings;
   memberships?: Memberships;
   trustedDomains?: TrustedDomains;
+  retention?: RetentionPort;
   serviceAccounts?: ServiceAccounts;
   documents?: Documents;
   authorization?: Authorization;
@@ -242,9 +244,56 @@ export function createChat(deps: ChatDeps) {
     if (!deps.calls) return false;
     return await deps.callsAvailable?.(context) ?? true;
   }
-  async function permissions(context: ExecutionContext, conversation: StoredConversation, member: StoredMember) {
-    return permissionsOf(conversation, member, context.role, await guestRules(context.workspace), await callsFor(context), (await settings.voice(context.workspace)).messages,
-      conversation.kind === "space" ? await deps.spaceAgents?.availability(context) ?? false : false);
+  async function hasExternalMember(workspace: string, conversationId: string): Promise<boolean> {
+    const activeIds = await repository.activeMemberIds(workspace, conversationId);
+    if (!activeIds.length) return false;
+    const roles = await rolesOf(workspace, activeIds);
+    return activeIds.some((user) => roles.get(user) === "guest");
+  }
+  async function permissions(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, knownExternal?: boolean) {
+    const policies = await settings.policies(context.workspace);
+    const needsExternalCheck = knownExternal === undefined && (
+      ((conversation.kind === "direct" || conversation.kind === "group") && policies.externalMessaging === "off")
+      || (!conversation.allowsGuests && (policies.fileSharing === "internal_only" || !policies.externalFileSharing))
+    );
+    const [guests, calls, voice, agentsAvailable, hasExternal] = await Promise.all([
+      guestRules(context.workspace),
+      callsFor(context),
+      settings.voice(context.workspace),
+      conversation.kind === "space" ? (await deps.spaceAgents?.availability(context)) ?? (false as const) : (false as const),
+      knownExternal !== undefined ? Promise.resolve(knownExternal)
+        : needsExternalCheck ? hasExternalMember(context.workspace, conversation.id)
+        : Promise.resolve(false),
+    ]);
+    const policy: PolicyRules = {
+      externalMessaging: policies.externalMessaging,
+      externalSpaces: policies.externalSpaces,
+      fileSharing: policies.fileSharing,
+      externalFileSharing: policies.externalFileSharing,
+      thirdPartyApps: policies.thirdPartyApps,
+      historyDefaultLocked: policies.historyDefaultLocked,
+      hasExternal,
+    };
+    return permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy);
+  }
+  async function checkThirdPartyApp(workspace: string, connectorId: string): Promise<void> {
+    const policies = await settings.policies(workspace);
+    if (policies.thirdPartyApps === "off") {
+      throw new WorkspaceError("forbidden", "Your organization has turned off third-party Chat applications.");
+    }
+    if (policies.thirdPartyApps === "trusted_only" || policies.identityAppAccess === "trusted") {
+      if (!policies.thirdPartyAppsAllowlist.includes(connectorId)) {
+        throw new WorkspaceError("forbidden", "Only administrator-trusted third-party Chat applications are allowed by your organization.");
+      }
+    }
+  }
+  async function filterMentionableConnectors(workspace: string, list: ChatConnector[]): Promise<ChatConnector[]> {
+    const policies = await settings.policies(workspace);
+    if (policies.thirdPartyApps === "off") return [];
+    if (policies.thirdPartyApps === "trusted_only" || policies.identityAppAccess === "trusted") {
+      return list.filter((entry) => policies.thirdPartyAppsAllowlist.includes(entry.id));
+    }
+    return list;
   }
   const room = (conversation: StoredConversation) => {
     if (!conversation.room) throw new WorkspaceError("unavailable", "This conversation is not ready on the message server yet. Try again in a moment.");
@@ -277,7 +326,14 @@ export function createChat(deps: ChatDeps) {
   async function conversationViews(context: ExecutionContext, rows: { conversation: StoredConversation; member: StoredMember }[]): Promise<ConversationView[]> {
     if (!rows.length) return [];
     const { workspace } = context;
-    const [unread, guests, history, voice, calls] = await Promise.all([repository.unread(workspace, context.actor.id), guestRules(workspace), settings.history(workspace), settings.voice(workspace), callsFor(context)]);
+    const [unread, guests, history, voice, calls, policies] = await Promise.all([
+      repository.unread(workspace, context.actor.id),
+      guestRules(workspace),
+      settings.history(workspace),
+      settings.voice(workspace),
+      callsFor(context),
+      settings.policies(workspace),
+    ]);
     // A space shows its agent in its header and its list (AGH-203); other conversations have none.
     const spaces = rows.filter(({ conversation }) => conversation.kind === "space").map(({ conversation }) => conversation);
     const [agents, agentsAvailable] = spaces.length && deps.spaceAgents
@@ -307,15 +363,27 @@ export function createChat(deps: ChatDeps) {
         lastView = { id: last.id, sender: authorOf(people, last, organizations), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
       }
       const reads = await repository.reads(workspace, context.actor.id, conversation.id);
+      const external = members.some(user => roles.get(user) === "guest");
+      const policy: PolicyRules = {
+        externalMessaging: policies.externalMessaging,
+        externalSpaces: policies.externalSpaces,
+        fileSharing: policies.fileSharing,
+        externalFileSharing: policies.externalFileSharing,
+        thirdPartyApps: policies.thirdPartyApps,
+        historyDefaultLocked: policies.historyDefaultLocked,
+        hasExternal: external,
+      };
       views.push({
         id: conversation.id, kind: conversation.kind, name: conversation.name, ...(conversation.description ? { description: conversation.description } : {}),
         people: shown.map((user) => personOf(people, user)), mentionableConnectors: [], memberCount: members.length, role: member.role,
         ...(conversation.encrypted ? { encrypted: true } : {}),
-        external: members.some(user => roles.get(user) === "guest"), allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
+        external, allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
+        historyEnabled: conversation.historyEnabled ?? true,
+        historyLocked: policies.historyDefaultLocked,
         settings: conversation.settings, starred: member.starred, muted: member.muted, notify: member.notify,
         unread: counts?.unread ?? 0, threadUnread: counts?.threadUnread ?? 0, mentions: counts?.mentions ?? 0,
         readPosition: reads.find((entry) => entry.thread === "")?.position ?? 0, createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
-        ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable), history,
+        ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy), history,
         ...(agents.has(conversation.id) ? { agent: agents.get(conversation.id)! } : {}),
         voiceMessageSeconds: voice.maxSeconds,
       });
@@ -515,44 +583,92 @@ export function createChat(deps: ChatDeps) {
     }
   }
 
-  async function checkGuestDomain(workspace: string, user: string) {
-    await deps.trustedDomains?.checkUser(workspace, user, "message");
-    const rules = await guestRules(workspace);
+  async function checkExternalGuest(workspace: string, user: string, kind: "direct" | "group" | "space") {
+    const [policies, rules] = await Promise.all([settings.policies(workspace), guestRules(workspace)]);
+    if (!rules.allowed) throw new WorkspaceError("forbidden", "Your organization doesn't let guests use Chat.");
+    const mode = kind === "space" ? policies.externalSpaces : policies.externalMessaging;
+    if (mode === "off") {
+      throw new WorkspaceError("forbidden", kind === "space"
+        ? "Your organization does not allow spaces with external members."
+        : "Your organization does not allow direct or group messages with external people.");
+    }
+    if (mode === "trusted_domains") {
+      if (deps.trustedDomains) {
+        await deps.trustedDomains.checkUser(workspace, user, "message", { requireTrusted: true });
+      } else if (!rules.domains.length) {
+        throw new WorkspaceError("forbidden", "Your organization limits external Chat to trusted partner domains.");
+      }
+    } else {
+      await deps.trustedDomains?.checkUser(workspace, user, "message");
+    }
     if (!rules.domains.length) return;
     const [person] = await memberships?.people(workspace, [user]) ?? [];
     const domain = domainOf(person?.email);
     if (!domain || !rules.domains.includes(domain)) throw new WorkspaceError("forbidden", `Guests can be added only from ${rules.domains.join(", ")}.`);
   }
 
-  async function addPeople(context: ExecutionContext, conversation: StoredConversation, people: string[], asked: HistoryGrant | undefined, role: ConversationRole = "member") {
+  async function addPeople(context: ExecutionContext, conversation: StoredConversation, people: string[], asked: HistoryGrant | undefined, role: ConversationRole = "member", forceActive = false) {
     const { workspace } = context;
-    const roles = await rolesOf(workspace, people);
-    const history = await settings.history(workspace);
-    const existing = await repository.members(workspace, conversation.id);
-    const added: { user: string; grant: HistoryGrant }[] = [];
+    const [roles, history, policies, existing] = await Promise.all([
+      rolesOf(workspace, people),
+      settings.history(workspace),
+      settings.policies(workspace),
+      repository.members(workspace, conversation.id),
+    ]);
+    const candidates: { user: string; grant: HistoryGrant }[] = [];
     for (const user of [...new Set(people)]) {
       const theirs = roles.get(user);
       if (!theirs) throw new WorkspaceError("invalid_input", "That person is not in this organization. Invite them to the organization first.");
       if (existing.some((member) => member.user === user && member.state === "active")) continue;
       if (theirs === "guest") {
-        if (!admitsGuests(conversation) || conversation.kind !== "space") throw new WorkspaceError("forbidden", "Only a space that allows guests can have guests (CHAT-062).");
-        await checkGuestDomain(workspace, user);
+        if (!admitsGuests(conversation) || (conversation.kind !== "space" && conversation.kind !== "group")) {
+          throw new WorkspaceError("forbidden", "Only a space or external group conversation that allows guests can have guests (CHAT-062).");
+        }
+        await checkExternalGuest(workspace, user, conversation.kind === "space" ? "space" : "group");
       }
       // Direct and new conversations give everything; a member added later gets what the one adding chose.
       const policy = policyFor(history, theirs);
       const chosen = conversation.lastPosition === 0 && !existing.length ? { mode: "all" as const } : chosenHistory(policy, asked);
       if (typeof chosen === "string") throw new WorkspaceError("forbidden", chosen);
-      added.push({ user, grant: chosen });
+      candidates.push({ user, grant: chosen });
     }
-    if (!added.length) return [];
+    if (!candidates.length) return { added: [] as { user: string; grant: HistoryGrant }[], invited: [] as StoredChatInvitation[] };
     const at = now();
-    const next: StoredMember[] = [...existing.filter((member) => !added.some((entry) => entry.user === member.user)), ...added.map(({ user, grant }): StoredMember => ({
+    const shouldInvite = !forceActive && !policies.autoAcceptInvitations;
+    const toJoin = shouldInvite ? candidates.filter(({ user }) => user === context.actor.id) : candidates;
+    const toInvite = shouldInvite ? candidates.filter(({ user }) => user !== context.actor.id) : [];
+
+    const createdInvites: StoredChatInvitation[] = [];
+    if (toInvite.length) {
+      const existingPending = await repository.invitationsForConversation(workspace, conversation.id, "pending");
+      await repository.atomically(workspace, async (store) => {
+        for (const { user, grant } of toInvite) {
+          const already = existingPending.find((entry) => entry.user === user);
+          if (already) {
+            createdInvites.push(already);
+            continue;
+          }
+          const invitation: StoredChatInvitation = {
+            workspace, id: randomUUID(), conversation: conversation.id, user, invitedBy: context.actor.id,
+            role, history: grant, state: "pending", createdAt: at,
+          };
+          await store.putInvitation(invitation);
+          await publish(context, "chat.invitation.created", {
+            invitation: invitation.id, conversation: conversation.id, user, invitedBy: context.actor.id,
+          }, user);
+          createdInvites.push(invitation);
+        }
+      });
+    }
+
+    if (!toJoin.length) return { added: [], invited: createdInvites };
+    const next: StoredMember[] = [...existing.filter((member) => !toJoin.some((entry) => entry.user === member.user)), ...toJoin.map(({ user, grant }): StoredMember => ({
       workspace, conversation: conversation.id, user, role, state: "active", firstPosition: 0, history: grant, addedBy: context.actor.id, addedAt: at,
       notify: "default", muted: false, starred: false, changedAt: at,
     }))];
     await carryMembers(conversation, next);
     await repository.atomically(workspace, async (store) => {
-      for (const { user, grant } of added) {
+      for (const { user, grant } of toJoin) {
         // The first message they may read is found in the transaction that makes them a member: a message is then
         // either before both or after both, which a confirmed message's audience relies on (projection.ts).
         const member = { ...next.find((entry) => entry.user === user)!, firstPosition: await firstPositionFor(store, conversation, grant) };
@@ -562,7 +678,7 @@ export function createChat(deps: ChatDeps) {
       }
       // One notice for the people added together with one grant: "Mei was added and can see the last 50 messages".
       const groups = new Map<string, { grant: HistoryGrant; people: string[] }>();
-      for (const { user, grant } of added) {
+      for (const { user, grant } of toJoin) {
         const key = JSON.stringify(grant);
         groups.set(key, { grant, people: [...groups.get(key)?.people ?? [], user] });
       }
@@ -570,7 +686,7 @@ export function createChat(deps: ChatDeps) {
         for (const { grant, people: users } of groups.values()) await notice(store, context, conversation, { kind: "added", by: context.actor.id, people: users, history: grant });
       }
     });
-    return added;
+    return { added: toJoin, invited: createdInvites };
   }
 
   async function removePerson(context: ExecutionContext, conversation: StoredConversation, user: string, reason: "left" | "removed" | "membership" | "guests_off") {
@@ -724,7 +840,7 @@ export function createChat(deps: ChatDeps) {
   }
 
   interface Draft { text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard }
-  async function checkDraft(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, id: string, draft: Draft) {
+  async function checkDraft(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, id: string, draft: Draft, options?: { checkFiles?: boolean }) {
     const text = draft.text ?? "";
     const files = [...new Set(draft.files ?? [])];
     if (!text.trim() && !files.length && !draft.meeting) throw new WorkspaceError("invalid_input", "A message needs text, a file or a meeting.");
@@ -732,7 +848,13 @@ export function createChat(deps: ChatDeps) {
     if (files.length > 20) throw new WorkspaceError("invalid_input", "A message carries at most 20 files.");
     const mentions = await draftMentions(context, conversation, id, text, draft.mentions ?? [], deps.registry, deps.connectors, () => deps.organizationGoals?.(context.workspace, conversation.id) ?? Promise.resolve([]),
       () => deps.spaceAgents?.named(context.workspace, conversation.id) ?? Promise.resolve(undefined));
-    if (draft.everyone) must((await permissions(context, conversation, member)).mentionEveryone);
+    for (const mention of mentions) {
+      if (mention.ref.kind === "connector") await checkThirdPartyApp(context.workspace, mention.ref.id);
+    }
+    const checkFiles = options?.checkFiles !== false;
+    const may = (draft.everyone || (checkFiles && files.length)) ? await permissions(context, conversation, member) : undefined;
+    if (draft.everyone) must(may!.mentionEveryone);
+    if (checkFiles && files.length) must(may!.shareFiles);
     // A file goes into a message only from someone who may open it; reading the message gives nobody access (CHAT-040).
     for (const file of files) {
       if (!documents || !await documents.allowed(callerOf(context), file, "read")) throw new WorkspaceError("forbidden", "You can only send files you can open.");
@@ -867,12 +989,14 @@ export function createChat(deps: ChatDeps) {
     async conversation(context: ExecutionContext, id: string) {
       const { conversation, member } = await within(context, id);
       const view = (await conversationViews(context, [{ conversation, member }]))[0];
-      if (deps.connectors && offersApps(context, conversation)) view.mentionableConnectors = await deps.connectors.list(context.workspace, context.actor.id, "chat");
+      if (deps.connectors && offersApps(context, conversation)) {
+        view.mentionableConnectors = await filterMentionableConnectors(context.workspace, await deps.connectors.list(context.workspace, context.actor.id, "chat"));
+      }
       if (deps.organizationGoals && offersGoals(context, conversation)) view.mentionableOrganizationAgents = await deps.organizationGoals(context.workspace, id);
       return view;
     },
 
-    async create(context: ExecutionContext, input: { kind: ConversationKind; people: string[]; name?: string; description?: string; allowsGuests?: boolean; discoverable?: boolean; id?: string }) {
+    async create(context: ExecutionContext, input: { kind: ConversationKind; people: string[]; name?: string; description?: string; allowsGuests?: boolean; allowExternal?: boolean; discoverable?: boolean; historyEnabled?: boolean; id?: string }) {
       const { workspace } = context;
       const role = await callerRole(context);
       if (!conversationKinds.includes(input.kind)) throw new WorkspaceError("invalid_input", "A conversation is direct, group or space.");
@@ -881,40 +1005,147 @@ export function createChat(deps: ChatDeps) {
       const roles = await rolesOf(workspace, others);
       const missing = others.filter((user) => !roles.has(user));
       if (missing.length) throw new WorkspaceError("invalid_input", "Everyone in a conversation must be in this organization.");
-      const guests = await guestRules(workspace);
+      const [guests, policies] = await Promise.all([guestRules(workspace), settings.policies(workspace)]);
       const guestsAmong = others.filter((user) => roles.get(user) === "guest");
+      const allowExternal = Boolean(input.allowsGuests || input.allowExternal);
       if (input.kind === "direct") {
         if (others.length !== 1) throw new WorkspaceError("invalid_input", "A direct message is between you and one other person.");
         if (role === "guest" && (!guests.directMessages || guestsAmong.length)) throw new WorkspaceError("forbidden", "Guests can't start direct messages here.");
-        if (guestsAmong.length && !guests.allowed) throw new WorkspaceError("forbidden", "Your organization doesn't let guests use Chat.");
-        if (role === "guest") await deps.trustedDomains?.checkUser(workspace, context.actor.id, "message");
-        for (const guest of guestsAmong) await deps.trustedDomains?.checkUser(workspace, guest, "message");
+        if (role === "guest") await checkExternalGuest(workspace, context.actor.id, "direct");
+        for (const guest of guestsAmong) await checkExternalGuest(workspace, guest, "direct");
         const existing = await repository.direct(workspace, directKey(context.actor.id, others[0]));
-        if (existing && !existing.deletedAt) return service.conversation(context, existing.id);
+        if (existing && !existing.deletedAt) {
+          const existingMembers = await repository.members(workspace, existing.id);
+          const mine = existingMembers.find((entry) => entry.user === context.actor.id);
+          const convInvites = await repository.invitationsForConversation(workspace, existing.id);
+          if (mine?.state !== "active") {
+            const myPending = convInvites.find((inv) => inv.user === context.actor.id && inv.state === "pending");
+            if (myPending) {
+              await service.respondInvitation(context, { invitation: myPending.id, accept: true });
+              return service.conversation(context, existing.id);
+            }
+            const at = now();
+            const joined: StoredMember = {
+              workspace, conversation: existing.id, user: context.actor.id, role: "member", state: "active",
+              firstPosition: mine?.firstPosition ?? 0, history: mine?.history ?? { mode: "all" },
+              addedBy: context.actor.id, addedAt: at, notify: mine?.notify ?? "default",
+              muted: mine?.muted ?? false, starred: mine?.starred ?? false, changedAt: at,
+            };
+            const otherUser = others[0];
+            const otherMember = existingMembers.find((entry) => entry.user === otherUser);
+            const otherPending = convInvites.some((inv) => inv.user === otherUser && inv.state === "pending");
+            const addOtherNow = otherMember?.state !== "active" && !otherPending && policies.autoAcceptInvitations;
+            const inviteOtherNow = otherMember?.state !== "active" && !otherPending && !policies.autoAcceptInvitations;
+            const addedMembers: StoredMember[] = [joined];
+            if (addOtherNow) {
+              addedMembers.push({
+                workspace, conversation: existing.id, user: otherUser, role: "member", state: "active",
+                firstPosition: otherMember?.firstPosition ?? 0, history: otherMember?.history ?? { mode: "all" },
+                addedBy: context.actor.id, addedAt: at, notify: otherMember?.notify ?? "default",
+                muted: otherMember?.muted ?? false, starred: otherMember?.starred ?? false, changedAt: at,
+              });
+            }
+            const nextMembers = [
+              ...existingMembers.filter((entry) => !addedMembers.some((added) => added.user === entry.user)),
+              ...addedMembers,
+            ];
+            await carryMembers(existing, nextMembers);
+            await repository.atomically(workspace, async (store) => {
+              for (const added of addedMembers) {
+                await store.putMember(added);
+                await publish(context, "chat.member.added", { conversation: existing.id, user: added.user, role: "member", history: "all", count: null }, existing.id);
+                await publish(context, "chat.membership.changed", { conversation: existing.id, member: true }, added.user);
+              }
+              if (inviteOtherNow) {
+                const invitation: StoredChatInvitation = {
+                  workspace, id: randomUUID(), conversation: existing.id, user: otherUser, invitedBy: context.actor.id,
+                  role: "member", history: { mode: "all" }, state: "pending", createdAt: at,
+                };
+                await store.putInvitation(invitation);
+                await publish(context, "chat.invitation.created", {
+                  invitation: invitation.id, conversation: existing.id, user: otherUser, invitedBy: context.actor.id,
+                }, otherUser);
+              }
+            });
+            return service.conversation(context, existing.id);
+          }
+          // Caller is already active on this DM; if the other person previously declined and is neither active nor pending, re-add or re-invite them cleanly.
+          const otherUser = others[0];
+          const otherMember = existingMembers.find((entry) => entry.user === otherUser);
+          const otherPending = convInvites.some((inv) => inv.user === otherUser && inv.state === "pending");
+          if (otherMember?.state !== "active" && !otherPending) {
+            const at = now();
+            if (policies.autoAcceptInvitations) {
+              const rejoined: StoredMember = {
+                workspace, conversation: existing.id, user: otherUser, role: "member", state: "active",
+                firstPosition: otherMember?.firstPosition ?? 0, history: otherMember?.history ?? { mode: "all" },
+                addedBy: context.actor.id, addedAt: at, notify: otherMember?.notify ?? "default",
+                muted: otherMember?.muted ?? false, starred: otherMember?.starred ?? false, changedAt: at,
+              };
+              const nextMembers = [...existingMembers.filter((entry) => entry.user !== otherUser), rejoined];
+              await carryMembers(existing, nextMembers);
+              await repository.atomically(workspace, async (store) => {
+                await store.putMember(rejoined);
+                await publish(context, "chat.member.added", { conversation: existing.id, user: otherUser, role: "member", history: "all", count: null }, existing.id);
+                await publish(context, "chat.membership.changed", { conversation: existing.id, member: true }, otherUser);
+              });
+            } else {
+              await repository.atomically(workspace, async (store) => {
+                const invitation: StoredChatInvitation = {
+                  workspace, id: randomUUID(), conversation: existing.id, user: otherUser, invitedBy: context.actor.id,
+                  role: "member", history: { mode: "all" }, state: "pending", createdAt: at,
+                };
+                await store.putInvitation(invitation);
+                await publish(context, "chat.invitation.created", {
+                  invitation: invitation.id, conversation: existing.id, user: otherUser, invitedBy: context.actor.id,
+                }, otherUser);
+              });
+            }
+          }
+          return service.conversation(context, existing.id);
+        }
       }
       if (input.kind === "group") {
         if (others.length < 2) throw new WorkspaceError("invalid_input", "A group conversation has at least three people. For two, send a direct message.");
-        if (role === "guest" || guestsAmong.length) throw new WorkspaceError("forbidden", "A group conversation has no guests: make a space that allows guests (CHAT-062).");
+        if (role === "guest" || guestsAmong.length) {
+          if (!allowExternal) throw new WorkspaceError("forbidden", "A group conversation has no guests unless external members are allowed (CHAT-062).");
+          if (role === "guest") await checkExternalGuest(workspace, context.actor.id, "group");
+          for (const guest of guestsAmong) await checkExternalGuest(workspace, guest, "group");
+        } else if (allowExternal && policies.externalMessaging === "off") {
+          throw new WorkspaceError("forbidden", "Your organization does not allow direct or group messages with external people.");
+        }
       }
       const name = (input.name ?? "").trim();
       if (input.kind === "space") {
         if (!name) throw new WorkspaceError("invalid_input", "A space needs a name.");
         if (name.length > 128) throw new WorkspaceError("invalid_input", "A space's name has at most 128 characters.");
         if (role === "guest" && !guests.createSpaces) throw new WorkspaceError("forbidden", "Guests can't make spaces in this organization.");
-        if (guestsAmong.length && !input.allowsGuests) throw new WorkspaceError("forbidden", "To add guests, make a space that allows guests.");
-        if (input.allowsGuests && !guests.allowed) throw new WorkspaceError("forbidden", "Your organization doesn't let guests use Chat.");
-        for (const guest of guestsAmong) await checkGuestDomain(workspace, guest);
+        if (role === "guest" && !allowExternal) throw new WorkspaceError("forbidden", "Guests can only make spaces that allow external members.");
+        if (guestsAmong.length && !allowExternal) throw new WorkspaceError("forbidden", "To add guests, make a space that allows guests.");
+        if (allowExternal && !guests.allowed) throw new WorkspaceError("forbidden", "Your organization doesn't let guests use Chat.");
+        if (allowExternal && policies.externalSpaces === "off") throw new WorkspaceError("forbidden", "Your organization does not allow spaces with external members.");
+        if (role === "guest") await checkExternalGuest(workspace, context.actor.id, "space");
+        for (const guest of guestsAmong) await checkExternalGuest(workspace, guest, "space");
       }
+      const defaultHistory = policies.historyDefault === "on";
+      if (input.historyEnabled !== undefined && input.historyEnabled !== defaultHistory && policies.historyDefaultLocked) {
+        throw new WorkspaceError("forbidden", "Your organization has locked conversation history.");
+      }
+      const historyEnabled = input.historyEnabled ?? defaultHistory;
       const at = now();
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       if (await repository.conversation(workspace, id)) return service.conversation(context, id);
       const conversation: StoredConversation = {
         workspace, id, kind: input.kind, name: input.kind === "space" ? name : "", ...(input.kind === "space" && input.description?.trim() ? { description: input.description.trim() } : {}),
-        allowsGuests: input.kind === "space" && Boolean(input.allowsGuests), discoverable: input.kind === "space" && Boolean(input.discoverable) && !input.allowsGuests,
+        allowsGuests: (input.kind === "space" || input.kind === "group") && allowExternal,
+        discoverable: input.kind === "space" && Boolean(input.discoverable) && !allowExternal,
+        historyEnabled,
         settings: defaultSpaceSettings, ...(input.kind === "direct" ? { directKey: directKey(context.actor.id, others[0]) } : {}),
         createdBy: context.actor.id, createdAt: at, changedAt: at, lastPosition: 0, lastActivityAt: at, version: 1,
       };
-      const members: StoredMember[] = [context.actor.id, ...others].map((user) => ({
+      const immediateUsers = policies.autoAcceptInvitations ? [context.actor.id, ...others] : [context.actor.id];
+      const invitedUsers = policies.autoAcceptInvitations ? [] : others;
+      const members: StoredMember[] = immediateUsers.map((user) => ({
         workspace, conversation: id, user, role: input.kind === "space" && user === context.actor.id ? "manager" : "member", state: "active", firstPosition: 0,
         history: { mode: "all" }, addedBy: context.actor.id, addedAt: at, notify: "default", muted: false, starred: false, changedAt: at,
       }));
@@ -928,9 +1159,130 @@ export function createChat(deps: ChatDeps) {
           await publish(context, "chat.member.added", { conversation: id, user: member.user, role: member.role, history: "all", count: null }, id);
           await publish(context, "chat.membership.changed", { conversation: id, member: true }, member.user);
         }
+        for (const user of invitedUsers) {
+          const invitation: StoredChatInvitation = {
+            workspace, id: randomUUID(), conversation: id, user, invitedBy: context.actor.id,
+            role: "member", history: { mode: "all" }, state: "pending", createdAt: at,
+          };
+          await store.putInvitation(invitation);
+          await publish(context, "chat.invitation.created", {
+            invitation: invitation.id, conversation: id, user, invitedBy: context.actor.id,
+          }, user);
+        }
         if (input.kind !== "direct") await notice(store, context, conversation, { kind: "created", by: context.actor.id });
       });
       return service.conversation(context, id);
+    },
+
+    /** Toggles per-conversation history on or off, honoring the organization's lock (CHT-BP-002). */
+    async setHistory(context: ExecutionContext, input: { conversation: string; historyEnabled: boolean }) {
+      const { conversation, member } = await within(context, input.conversation);
+      must((await permissions(context, conversation, member)).toggleHistory);
+      const current = conversation.historyEnabled ?? true;
+      if (current === input.historyEnabled) return service.conversation(context, conversation.id);
+      const next: StoredConversation = { ...conversation, historyEnabled: input.historyEnabled, changedAt: now(), version: conversation.version + 1 };
+      await repository.atomically(context.workspace, async (store) => {
+        await store.putConversation(next);
+        await publish(context, "chat.conversation.history.changed", {
+          conversation: conversation.id, historyEnabled: input.historyEnabled, changedBy: context.actor.id,
+        }, conversation.id);
+        await publish(context, "chat.conversation.changed", { conversation: conversation.id, fields: ["historyEnabled"] }, conversation.id);
+        await notice(store, context, next, { kind: "history", by: context.actor.id, enabled: input.historyEnabled });
+      });
+      return service.conversation(context, conversation.id);
+    },
+
+    /** Lists the caller's pending Chat invitations when `chat.autoAcceptInvitations` is off (CHT-BP-004). */
+    async invitations(context: ExecutionContext): Promise<ChatInvitationView[]> {
+      await callerRole(context);
+      const pending = await repository.invitationsForUser(context.workspace, context.actor.id, "pending");
+      if (!pending.length) return [];
+      const inviterIds = pending.map((entry) => entry.invitedBy);
+      const people = await peopleOf(context.workspace, inviterIds);
+      const out: ChatInvitationView[] = [];
+      for (const entry of pending) {
+        const conv = await repository.conversation(context.workspace, entry.conversation);
+        if (!conv || conv.deletedAt) continue;
+        const external = conv.allowsGuests || await hasExternalMember(context.workspace, conv.id);
+        out.push({
+          id: entry.id,
+          conversation: conv.id,
+          conversationKind: conv.kind,
+          conversationName: conv.name,
+          external,
+          invitedBy: personOf(people, entry.invitedBy),
+          role: entry.role,
+          state: entry.state,
+          createdAt: entry.createdAt,
+          ...(entry.respondedAt !== undefined ? { respondedAt: entry.respondedAt } : {}),
+        });
+      }
+      return out;
+    },
+
+    /** Accepts or declines a pending Chat invitation (CHT-BP-004). */
+    async respondInvitation(context: ExecutionContext, input: { invitation: string; accept: boolean }) {
+      const role = await callerRole(context);
+      const entry = await repository.invitation(context.workspace, input.invitation);
+      if (!entry || entry.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such invitation.");
+      if (entry.state !== "pending") throw new WorkspaceError("conflict", "That invitation has already been answered.");
+      const conv = await repository.conversation(context.workspace, entry.conversation);
+      if (!conv || conv.deletedAt) throw notFound();
+      const at = now();
+      if (!input.accept) {
+        await repository.atomically(context.workspace, async (store) => {
+          await store.putInvitation({ ...entry, state: "declined", respondedAt: at });
+          await publish(context, "chat.invitation.responded", {
+            invitation: entry.id, conversation: conv.id, user: context.actor.id, accepted: false,
+          }, context.actor.id);
+        });
+        return { invitation: entry.id, conversation: conv.id, accepted: false };
+      }
+      const existing = await repository.members(context.workspace, conv.id);
+      if (role === "guest") {
+        if (!admitsGuests(conv)) throw new WorkspaceError("forbidden", "This conversation does not allow guests.");
+        await checkExternalGuest(context.workspace, context.actor.id, conv.kind === "space" ? "space" : conv.kind === "group" ? "group" : "direct");
+      }
+      if (conv.kind === "direct" || conv.kind === "group") {
+        const activeIds = existing.filter((member) => member.state === "active").map((member) => member.user);
+        if (activeIds.length) {
+          const memberRoles = await rolesOf(context.workspace, activeIds);
+          for (const memberId of activeIds) {
+            if (memberRoles.get(memberId) === "guest") {
+              await checkExternalGuest(context.workspace, memberId, conv.kind);
+            }
+          }
+        }
+      }
+      const alreadyActive = existing.some((member) => member.user === context.actor.id && member.state === "active");
+      if (!alreadyActive) {
+        const joined: StoredMember = {
+          workspace: context.workspace, conversation: conv.id, user: context.actor.id, role: entry.role, state: "active",
+          firstPosition: 0, history: entry.history, addedBy: entry.invitedBy, addedAt: at, notify: "default", muted: false, starred: false, changedAt: at,
+        };
+        const nextMembers = [...existing.filter((member) => member.user !== context.actor.id), joined];
+        await carryMembers(conv, nextMembers);
+        await repository.atomically(context.workspace, async (store) => {
+          const member = { ...joined, firstPosition: await firstPositionFor(store, conv, entry.history) };
+          await store.putMember(member);
+          await store.putInvitation({ ...entry, state: "accepted", respondedAt: at });
+          await publish(context, "chat.member.added", {
+            conversation: conv.id, user: context.actor.id, role: entry.role, history: entry.history.mode, count: entry.history.count ?? null,
+          }, conv.id);
+          await publish(context, "chat.membership.changed", { conversation: conv.id, member: true }, context.actor.id);
+          await publish(context, "chat.invitation.responded", {
+            invitation: entry.id, conversation: conv.id, user: context.actor.id, accepted: true,
+          }, context.actor.id);
+        });
+      } else {
+        await repository.atomically(context.workspace, async (store) => {
+          await store.putInvitation({ ...entry, state: "accepted", respondedAt: at });
+          await publish(context, "chat.invitation.responded", {
+            invitation: entry.id, conversation: conv.id, user: context.actor.id, accepted: true,
+          }, context.actor.id);
+        });
+      }
+      return { invitation: entry.id, conversation: conv.id, accepted: true };
     },
 
     /**
@@ -992,6 +1344,22 @@ export function createChat(deps: ChatDeps) {
         if (role === "guest") throw new WorkspaceError("forbidden", "Guests can't make a space.");
         const name = (input.name ?? "").trim();
         if (!name) throw new WorkspaceError("invalid_input", "A space needs a name.");
+        const [policies, guests, activeIds] = await Promise.all([
+          settings.policies(context.workspace),
+          guestRules(context.workspace),
+          repository.activeMemberIds(context.workspace, conversation.id),
+        ]);
+        const memberRoles = activeIds.length ? await rolesOf(context.workspace, activeIds) : new Map();
+        const activeGuests = activeIds.filter((user) => memberRoles.get(user) === "guest");
+        if (conversation.allowsGuests || activeGuests.length > 0) {
+          if (!guests.allowed) throw new WorkspaceError("forbidden", "Your organization doesn't let guests use Chat.");
+          if (policies.externalSpaces === "off") {
+            throw new WorkspaceError("forbidden", "Your organization does not allow spaces with external members.");
+          }
+          for (const guestId of activeGuests) {
+            await checkExternalGuest(context.workspace, guestId, "space");
+          }
+        }
         next = { ...next, kind: "space", name };
         fields.push("kind", "name");
         notices = [{ kind: "space", by: context.actor.id, name }];
@@ -1091,7 +1459,7 @@ export function createChat(deps: ChatDeps) {
           hint: "Call chat.join.request for this space.", hintCapabilities: ["chat.join.request"],
         });
       }
-      await addPeople(context, conversation, [context.actor.id], undefined);
+      await addPeople(context, conversation, [context.actor.id], undefined, "member", true);
       return service.conversation(context, id);
     },
 
@@ -1103,7 +1471,7 @@ export function createChat(deps: ChatDeps) {
       if (!role || role === "guest") throw new WorkspaceError("forbidden", "Only active non-guest members of the organization can be admitted on a join request.");
       const existing = await repository.member(context.workspace, id, user);
       if (existing?.state === "active") return { conversation: id, user, admitted: true };
-      await addPeople(context, conversation, [user], undefined);
+      await addPeople(context, conversation, [user], undefined, "member", true);
       return { conversation: id, user, admitted: true };
     },
 
@@ -1167,8 +1535,12 @@ export function createChat(deps: ChatDeps) {
       const roles = await rolesOf(context.workspace, input.people);
       if (input.people.some((user) => roles.get(user) === "guest")) must(may.addGuests);
       if (input.people.some((user) => roles.get(user) !== "guest")) must(may.addMembers);
-      const added = await addPeople(context, conversation, input.people, input.history);
-      return { conversation: conversation.id, added: added.map(({ user, grant }) => ({ user, history: grant, describes: describeHistory(grant) })) };
+      const { added, invited } = await addPeople(context, conversation, input.people, input.history);
+      return {
+        conversation: conversation.id,
+        added: added.map(({ user, grant }) => ({ user, history: grant, describes: describeHistory(grant) })),
+        ...(invited.length ? { invited: invited.map((entry) => ({ id: entry.id, user: entry.user, history: entry.history, describes: describeHistory(entry.history) })) } : {}),
+      };
     },
 
     async removeMember(context: ExecutionContext, input: { conversation: string; user: string }, asAdministrator = false) {
@@ -1356,8 +1728,9 @@ export function createChat(deps: ChatDeps) {
     },
 
     async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string; share?: SharedRole }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
-      // Every active member admitted by within() may post, including a guest in a space that allows them.
+      // Every active member admitted by within() may post unless organization policy blocks external messaging.
       const { conversation, member } = await within(context, input.conversation);
+      must((await permissions(context, conversation, member)).post);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       // Sent before, perhaps while offline (CAT-04): the same message, not a second one.
       if (id.startsWith("daily-report-")) throw new WorkspaceError("invalid_input", "That message id is reserved for a confirmed personal report.");
@@ -1418,6 +1791,7 @@ export function createChat(deps: ChatDeps) {
       if (!text.trim() && !files.length && !input.meeting) throw new WorkspaceError("invalid_input", "A message needs text, a file or a meeting.");
       if (text.length > MESSAGE_LIMIT) throw new WorkspaceError("invalid_input", `A message has at most ${MESSAGE_LIMIT} characters.`);
       if (files.length > 20) throw new WorkspaceError("invalid_input", "A message carries at most 20 files.");
+      if (files.length) must((await permissions(context, conversation, member)).shareFiles);
       if (input.meeting?.link && !/^(https:\/\/|#\/)/.test(input.meeting.link)) throw new WorkspaceError("invalid_input", "A meeting's link is an https address or one of the workspace's.");
       const mentions = await draftMentions(context, conversation, id, text, (input.mentions ?? []).filter(({ ref }) => ref.kind === "person"));
       // A file goes as a card only where the agent may open it, as the run's own context (AGH-001). A public answer
@@ -1474,7 +1848,9 @@ export function createChat(deps: ChatDeps) {
         if (existing.app || existing.conversation !== conversation.id || existing.sender !== context.actor.id) throw new WorkspaceError("conflict", "That message id is taken.");
         return service.message(context, { conversation: conversation.id, message: id });
       }
-      must((await permissions(context, conversation, member)).voiceMessage);
+      const may = await permissions(context, conversation, member);
+      must(may.post);
+      must(may.voiceMessage);
       limitRate(context, await settings.perMinute(context.workspace));
       const recording = readRecording(input, (await settings.voice(context.workspace)).maxSeconds);
       let root: StoredMessage | undefined;
@@ -1525,7 +1901,8 @@ export function createChat(deps: ChatDeps) {
       if (stored.app || stored.sender !== context.actor.id || stored.notice) throw new WorkspaceError("forbidden", "Only its author edits a message.");
       if (stored.removedAt) throw new WorkspaceError("conflict", "That message was removed.");
       if (stored.voice) throw new WorkspaceError("invalid_input", "A voice message's text is its transcript and cannot be edited. Remove it and record again.");
-      const draft = await checkDraft(context, conversation, member, stored.id, { text: input.text, mentions: input.mentions, everyone: input.everyone, files: stored.files, ...(stored.meeting ? { meeting: stored.meeting } : {}) });
+      must((await permissions(context, conversation, member)).post);
+      const draft = await checkDraft(context, conversation, member, stored.id, { text: input.text, mentions: input.mentions, everyone: input.everyone, files: stored.files, ...(stored.meeting ? { meeting: stored.meeting } : {}) }, { checkFiles: false });
       const message: ProviderMessage = { id: stored.id, ...draft };
       const transaction = `edit-${randomUUID()}`;
       await repository.atomically(context.workspace, async (store) => {
@@ -1757,7 +2134,8 @@ export function createChat(deps: ChatDeps) {
 
     /** Grants files through Drive (CHAT-041): to the conversation, so access follows its membership, or to its members who cannot open them. */
     async grantFiles(context: ExecutionContext, input: { conversation: string; files: string[]; to: "conversation" | "members"; role: Role }) {
-      const { conversation } = await within(context, input.conversation);
+      const { conversation, member } = await within(context, input.conversation);
+      must((await permissions(context, conversation, member)).shareFiles);
       if (!authorization) throw new WorkspaceError("unsupported", "Sharing needs the authorization service, which this server does not run.");
       if (!["viewer", "commenter", "editor"].includes(input.role)) throw new WorkspaceError("invalid_input", "Grant viewer, commenter or editor.");
       const checked = await service.checkFiles(context, { conversation: conversation.id, files: input.files });
@@ -1779,7 +2157,8 @@ export function createChat(deps: ChatDeps) {
 
     /** The folder of the caller's Drive a file uploaded to this conversation goes to (CHAT-042), made when first needed. */
     async uploadFolder(context: ExecutionContext, input: { conversation: string }) {
-      const { conversation } = await within(context, input.conversation);
+      const { conversation, member } = await within(context, input.conversation);
+      must((await permissions(context, conversation, member)).shareFiles);
       if (!documents) throw new WorkspaceError("unsupported", "Uploading needs Drive, which this server does not run.");
       const caller = callerOf(context);
       const ensure = async (key: string, name: string, parentId: string | null) => {
@@ -1807,17 +2186,90 @@ export function createChat(deps: ChatDeps) {
       return { conversation: conversation.id, folder: await ensure(conversation.id, name.slice(0, 200), top) };
     },
 
-    /** Applies the retention settings of an organization (CHAT-071): removes for everyone what is older than kept. */
-    async retain(workspace: string) {
-      const { directDays, spaceDays } = await settings.retention(workspace);
+    /**
+     * Applies the retention and message expiry settings of an organization (CHAT-071, CHT-BP-003):
+     * first consumer of BP21 `RETENTION_PORT`. Every candidate message is checked via
+     * `RETENTION_PORT.canDeleteByPolicy` before redaction/deletion; active legal holds and keep rules
+     * always preserve messages, and allowed deletions call `RETENTION_PORT.recordPolicyDeletion`.
+     */
+    async retain(workspace: string, options?: { dryRun?: boolean; context?: ExecutionContext; asOf?: number }): Promise<RetentionSweepResult> {
+      const ctx = options?.context ?? systemContext(workspace);
+      const asOf = options?.asOf ?? now();
+      const dryRun = Boolean(options?.dryRun);
+      const { directDays, spaceDays, messageExpiryDays } = await settings.retention(workspace);
+      const DAY_MS = 24 * 60 * 60 * 1000;
+      const expireRules: { id: string; scope?: string; retentionDays: number }[] = [];
+      if (deps.retention) {
+        const rules = await deps.retention.listRules(ctx, { enabled: true });
+        for (const rule of rules) {
+          if (rule.action === "expire" && (rule.app === "chat" || rule.app === "all") && rule.retentionDays > 0) {
+            expireRules.push({ id: rule.id, scope: rule.scope, retentionDays: rule.retentionDays });
+          }
+        }
+      }
+      const chatSettingDays = (kindDays: number) => {
+        const positive = [kindDays, messageExpiryDays].filter((days) => days > 0);
+        return positive.length ? Math.min(...positive) : 0;
+      };
+      const fetchDays = (kindDays: number) => {
+        const positive = [kindDays, messageExpiryDays, ...expireRules.map((rule) => rule.retentionDays)].filter((days) => days > 0);
+        return positive.length ? Math.min(...positive) : 0;
+      };
+      const matchesAnyExpireRule = (message: StoredMessage) => expireRules.some((rule) =>
+        (!rule.scope || rule.scope === message.conversation || rule.scope === message.id)
+        && message.sentAt < asOf - rule.retentionDays * DAY_MS,
+      );
+      let checked = 0;
       let removed = 0;
-      for (const [kinds, days] of [[["direct", "group", "self"], directDays], [["space"], spaceDays]] as const) {
+      let preservedByHold = 0;
+      let preservedByRule = 0;
+      for (const [kinds, kindDays] of [
+        [["direct", "group", "self"], directDays],
+        [["space"], spaceDays],
+      ] as const) {
+        const settingDays = chatSettingDays(kindDays);
+        const days = fetchDays(kindDays);
         // A sweep already started must finish even if the administrator subsequently extends the retention period.
-        const before = days ? now() - days * 24 * 60 * 60 * 1000 : 0;
+        const before = days ? asOf - days * DAY_MS : 0;
+        let afterPosition = 0;
         for (;;) {
-          const expired = await repository.expired(workspace, [...kinds], before, 200);
+          const expired = await repository.expired(workspace, [...kinds], before, 200, afterPosition);
           if (!expired.length) break;
+          afterPosition = expired[expired.length - 1].position;
           for (const message of expired) {
+            const expiredByChatSetting = settingDays > 0 && message.sentAt < asOf - settingDays * DAY_MS;
+            const alreadyRetaining = !expiredByChatSetting && Boolean((await repository.editState(workspace, message.id))?.retaining);
+            if (!expiredByChatSetting && !alreadyRetaining) {
+              if (message.notice || !deps.retention || !matchesAnyExpireRule(message)) continue;
+            }
+            let ruleId: string | undefined;
+            let deletionReason: string | undefined;
+            if (!message.notice && deps.retention) {
+              const decision = await deps.retention.canDeleteByPolicy(ctx, {
+                app: "chat",
+                resourceId: message.id,
+                containerId: message.conversation,
+                userIds: [message.sender],
+                createdAt: message.sentAt,
+                asOf,
+              });
+              if (!decision.allowed) {
+                checked++;
+                if (decision.blockedBy === "hold") preservedByHold++;
+                else preservedByRule++;
+                continue;
+              }
+              if (!expiredByChatSetting && !alreadyRetaining && decision.ruleId === undefined) {
+                continue;
+              }
+              ruleId = decision.ruleId;
+              deletionReason = decision.reason;
+            }
+            checked++;
+            if (dryRun) {
+              removed++;
+              continue;
+            }
             if (!message.notice) {
               const conversation = await repository.conversation(workspace, message.conversation);
               if (!conversation) throw notFound();
@@ -1840,18 +2292,31 @@ export function createChat(deps: ChatDeps) {
               }
             }
             // A failed provider request leaves the index for the next pass. Overlapping workers report only the rows they removed.
-            removed += await repository.atomically(workspace, async (store) => {
+            const deletedCount = await repository.atomically(workspace, async (store) => {
               const deleted = await store.deleteMessages(workspace, [message.id]);
               for (const entry of deleted) if (!entry.notice && !entry.removedAt) {
-                await events?.publish(systemContext(workspace), "chat.message.removed", { conversation: entry.conversation, message: entry.id, thread: entry.thread || null, by: "retention" }, { subject: entry.conversation });
+                await events?.publish(ctx, "chat.message.removed", { conversation: entry.conversation, message: entry.id, thread: entry.thread || null, by: "retention" }, { subject: entry.conversation });
               }
               return deleted.length;
             });
+            if (deletedCount > 0) {
+              removed += deletedCount;
+              if (!message.notice && deps.retention) {
+                await deps.retention.recordPolicyDeletion(ctx, {
+                  app: "chat",
+                  resourceType: "chat.message",
+                  resourceId: message.id,
+                  ...(ruleId ? { ruleId } : {}),
+                  count: deletedCount,
+                  reason: deletionReason || "Removed by the organization's Chat message expiry policy.",
+                });
+              }
+            }
           }
           if (expired.length < 200) break;
         }
       }
-      return { removed };
+      return { dryRun, checked, removed, preservedByHold, preservedByRule, asOf };
     },
 
     /** Someone who left the organization, or a guest when guests are turned off, is out of every conversation (CHAT-005, CHAT-066). */
@@ -1881,6 +2346,7 @@ export function createChat(deps: ChatDeps) {
     async admitApp(input: ChatPostTarget) {
       if (!deps.connectors || !memberships?.roles) return;
       const { workspace, requester } = input;
+      try { await checkThirdPartyApp(workspace, input.connector); } catch { return; }
       const role = (await memberships.roles(workspace, [requester])).get(requester);
       if (!role || role === "guest") return;
       const entry = await repository.conversationMembership(workspace, input.conversation, requester);

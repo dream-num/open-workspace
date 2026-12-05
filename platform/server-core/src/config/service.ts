@@ -1,26 +1,27 @@
 import { AsyncResource } from "node:async_hooks";
-import type { ConfigDefinition, ConfigLayer, ConfigScope, ConfigValue, EffectiveSetting, StoredSettingState } from "@open-workspace/core/configuration";
+import type { ConfigDefinition, ConfigLayer, ConfigScope, ConfigValue, EffectiveSetting, GroupExceptionOrder, StoredSettingState } from "@open-workspace/core/configuration";
 import { configScopes } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { noticeTopics, settingNotice, type Notices } from "../bus/notices.ts";
 import { token } from "../module.ts";
 import type { DeploymentValues } from "./loader.ts";
-import type { ConfigPlaces, ConfigRepository, SettingChange, StoredSetting } from "./repository.ts";
+import type { ConfigPlaces, ConfigRepository, SettingChange, StoredExceptionOrder, StoredSetting } from "./repository.ts";
 import { isSecretReference, type SecretStore } from "./secrets.ts";
 import { check, narrowable, within, type ServerConfigDefinition } from "./values.ts";
 
 /*
- * The configuration service (CFG-01 to CFG-07). Each setting is resolved on its own, through the layers of the
- * architecture's section 12: the module's default, the deployment file, the environment, then the organization,
- * the installation and the person, each where the setting lets it. A limit only narrows on the way down, and its
- * value in effect is the strictest. A place may lock a setting for the places below it, with a reason. A change
- * names the version it was read at and is refused when someone saved in between. Secrets are written here and
- * never read back through it, except by the server for its own use.
+ * The configuration service (CFG-01 to CFG-07; BP51 Step B, decision 0074). Each setting is resolved on its own,
+ * through the layers: default, deployment file, environment, installation, organization, department (root to the
+ * person's primary department), group (ordered IT exceptions) and person. Locks at any layer stop every layer below
+ * it, departments and groups included. Settings declared with `floor: true` (safety floors) can never be loosened by
+ * any layer below — department settings and group exceptions included — and across groups the strictest value always
+ * wins. Non-floor group exceptions override department values in either direction, ordered per setting by
+ * `config.exception.order`.
  */
 
 /** The places a setting is resolved for. A layer whose place is not given is passed over. */
-export interface ConfigContext { organization?: string; installation?: string; group?: string; user?: string }
+export interface ConfigContext { organization?: string; installation?: string; department?: string; group?: string; user?: string }
 
 export interface ChangeRequest {
   /** The new value; `undefined` removes the place's own value, so that it inherits again. */
@@ -45,6 +46,13 @@ export interface ConfigReader {
 interface ChangedSetting { key: string; state: StoredSettingState }
 type ChangeListener = (scope: ConfigScope, at: ConfigContext, settings: ChangedSetting[], reader: ConfigReader, context?: ExecutionContext) => Promise<void>;
 
+export interface ExceptionOrderRequest {
+  groupIds: string[];
+  expectedVersion?: number;
+  actor: string;
+  afterWrite?: (order: GroupExceptionOrder) => Promise<void>;
+}
+
 export interface ConfigurationService extends ConfigReader {
   definitions(): ConfigDefinition[];
   definition(key: string): ConfigDefinition | undefined;
@@ -60,6 +68,16 @@ export interface ConfigurationService extends ConfigReader {
   /** Validate and publish a module's changes while its configuration transaction is still open. */
   onChange(module: string, listener: ChangeListener): void;
   history(key: string, scope: ConfigScope, at: ConfigContext): Promise<StoredSettingState[]>;
+  /** Reads the administrator-defined group exception precedence order for one setting in an organization. */
+  exceptionOrder(organization: string, key: string): Promise<GroupExceptionOrder>;
+  /** Saves the administrator-defined group exception precedence order for one setting in an organization. */
+  setExceptionOrder(organization: string, key: string, request: ExceptionOrderRequest): Promise<GroupExceptionOrder>;
+  /** Setting keys currently carrying an active value or lock on the named group (BP51, 7.8a). */
+  groupExceptions(organization: string, groupId: string): Promise<string[]>;
+  /** Setting keys that currently have an active value or lock on any of the named departments. */
+  departmentSettingKeys(organization: string, departmentIds: readonly string[]): Promise<string[]>;
+  /** Notifies cluster caches that effective values for the given keys changed (e.g. after a department or member move). */
+  notifyChanged(organization: string | undefined, keys: readonly string[]): void;
   /** The deployment variables no setting reads, as lines for the server to print. */
   unknownVariables(): string[];
 }
@@ -69,16 +87,30 @@ export const CONFIGURATION = token<ConfigurationService>("workspace.configuratio
 /** The places a call is made from: its workspace, which is the organization until W4 brings more, and its person. */
 export const placesOf = (workspace: string, user?: string): ConfigContext => ({ organization: workspace, user });
 
-const layerOf: Record<ConfigScope, ConfigLayer> = { organization: "organization", installation: "installation", group: "group", user: "user" };
-const scopeNames: Record<ConfigScope, string> = { organization: "an organization", installation: "an installation", group: "a group", user: "a person" };
+const layerOf: Record<ConfigScope, ConfigLayer> = {
+  installation: "installation", organization: "organization", department: "department", group: "group", user: "user",
+};
+const scopeNames: Record<ConfigScope, string> = {
+  installation: "an installation", organization: "an organization", department: "a department", group: "a group", user: "a person",
+};
+
+function withDepartmentScope(definition: ServerConfigDefinition): ServerConfigDefinition {
+  if (!definition.scopes.includes("group") || definition.scopes.includes("department")) return definition;
+  const idx = definition.scopes.indexOf("group");
+  const scopes = [...definition.scopes.slice(0, idx), "department" as const, ...definition.scopes.slice(idx)];
+  return { ...definition, scopes };
+}
 
 export function createConfiguration(options: {
   definitions: ServerConfigDefinition[];
   deployment: DeploymentValues;
   repository: ConfigRepository;
   secrets: SecretStore;
-  /** When this server started: a restart setting changed after it is pending. */
+  /** Resolves all groups a user belongs to (directly or nested) in an organization. */
   groupsOf?: (organization: string, user: string, transactional: boolean) => Promise<string[]>;
+  /** Resolves the ordered ancestor department id chain (root to leaf) for a department or a member's primary department. */
+  departmentChainOf?: (organization: string, target: { department?: string; user?: string }, transactional: boolean) => Promise<string[]>;
+  /** When this server started: a restart setting changed after it is pending. */
   startedAt?: number;
   now?: () => number;
   /**
@@ -87,16 +119,15 @@ export function createConfiguration(options: {
    */
   notices?: Notices;
 }): ConfigurationService {
-  const { deployment, repository, secrets } = options;
-  const { notices } = options;
-  const tell = (organization: string | undefined, keys: string[]) => {
+  const { deployment, repository, secrets, notices } = options;
+  const tell = (organization: string | undefined, keys: readonly string[]) => {
     for (const key of keys) notices?.notify(noticeTopics.settings, settingNotice(key, organization));
   };
   /**
    * Bound here, where the service is made, a transaction of its own does not join the caller's but waits its turn
    * behind it, as the events' listeners do (events/bus.ts): once it runs, the change has committed.
    */
-  const tellOnceCommitted = AsyncResource.bind((organization: string | undefined, keys: string[]) => {
+  const tellOnceCommitted = AsyncResource.bind((organization: string | undefined, keys: readonly string[]) => {
     void repository.atomically(async () => undefined).then(() => tell(organization, keys), () => tell(organization, keys));
   });
   const now = options.now ?? Date.now;
@@ -104,11 +135,12 @@ export function createConfiguration(options: {
   const byKey = new Map<string, ServerConfigDefinition>();
   const listeners = new Map<string, ChangeListener>();
   const problems: string[] = [];
-  for (const definition of options.definitions) {
+  for (const raw of options.definitions) {
+    const definition = withDepartmentScope(raw);
     if (byKey.has(definition.key)) problems.push(`${definition.key} is declared twice.`);
-    if (definition.scopes.includes("group") && !definition.narrows) problems.push(`${definition.key} must declare a narrowing limit to support groups.`);
     if (definition.narrows && !narrowable(definition)) problems.push(`${definition.key} cannot be a limit: only switches, numbers, ordered enums and lists narrow.`);
-    if (definition.type === "secret" && definition.narrows) problems.push(`${definition.key} is a secret and cannot be a limit.`);
+    if (definition.floor && !narrowable(definition)) problems.push(`${definition.key} cannot be a safety floor: only switches, numbers, ordered enums and lists narrow.`);
+    if (definition.type === "secret" && (definition.narrows || definition.floor)) problems.push(`${definition.key} is a secret and cannot be a limit.`);
     try {
       byKey.set(definition.key, definition.default === undefined ? definition : { ...definition, default: check(definition, definition.default) });
     } catch (error) { problems.push(`The default of ${(error as Error).message}`); }
@@ -123,8 +155,8 @@ export function createConfiguration(options: {
   const placeOf = (scope: ConfigScope, at: ConfigContext, definition?: ConfigDefinition) => {
     const id = at[scope];
     if (!id) throw new WorkspaceError("invalid_input", `A change for ${scopeNames[scope]} names which one.`);
-    if (scope === "group" || (scope === "user" && definition?.scopes.includes("group"))) {
-      if (!at.organization) throw new WorkspaceError("invalid_input", "A group setting needs its organization.");
+    if (scope === "group" || scope === "department" || (scope === "user" && (definition?.scopes.includes("group") || definition?.scopes.includes("department")))) {
+      if (!at.organization) throw new WorkspaceError("invalid_input", `A ${scope} setting needs its organization.`);
       return JSON.stringify([at.organization, id]);
     }
     return id;
@@ -133,9 +165,30 @@ export function createConfiguration(options: {
     if (at.user && at.organization) return [...new Set(await options.groupsOf?.(at.organization, at.user, transactional) ?? [])].sort();
     return at.group ? [at.group] : [];
   };
-  interface LayerValue { layer: ConfigLayer; value?: ConfigValue; lock?: string; changedAt?: number; groups?: string[] }
+  const departmentsAt = async (at: ConfigContext, transactional: boolean): Promise<string[]> => {
+    if (!at.organization || (!at.department && !at.user)) return [];
+    if (options.departmentChainOf) {
+      const chain = await options.departmentChainOf(at.organization, { department: at.department, user: at.user }, transactional);
+      return [...new Set(chain)];
+    }
+    return at.department ? [at.department] : [];
+  };
+
+  interface LayerValue {
+    layer: ConfigLayer;
+    value?: ConfigValue;
+    lock?: string;
+    changedAt?: number;
+    departmentId?: string;
+    groups?: string[];
+    groupRank?: number;
+    lockGroupId?: string;
+  }
   type Reader = Pick<ConfigRepository, "get">;
   type GroupLookup = (at: ConfigContext, transactional: boolean) => Promise<string[]>;
+  type DepartmentLookup = (at: ConfigContext, transactional: boolean) => Promise<string[]>;
+  type OrderLookup = (organization: string, key: string) => Promise<StoredExceptionOrder | undefined>;
+
   const parse = (definition: ServerConfigDefinition, stored: StoredSetting): ConfigValue | undefined => {
     if (stored.value === null) return undefined;
     const value = JSON.parse(stored.value) as ConfigValue;
@@ -152,43 +205,120 @@ export function createConfiguration(options: {
     };
   };
 
-  // Until a definition opts into groups, its personal overrides apply to that person across organizations.
+  // Until a definition opts into groups or departments, its personal overrides apply across organizations.
   // Keep their previous value and version as a fallback. Every later write, including a reset, is organization-specific.
   async function ownValue(store: Reader, definition: ConfigDefinition, scope: ConfigScope, at: ConfigContext) {
     const stored = await store.get(scope, placeOf(scope, at, definition), definition.key);
-    if (stored || scope !== "user" || !definition.scopes.includes("group")) return stored;
+    if (stored || scope !== "user" || (!definition.scopes.includes("group") && !definition.scopes.includes("department"))) return stored;
     return store.get("user", at.user!, definition.key);
   }
 
   /** The layers that have something to say about `key` at `at`, from the top, as far as `below` (excluded). */
-  async function layers(definition: ServerConfigDefinition, at: ConfigContext, below?: ConfigScope, store: Reader = repository, lookup: GroupLookup = groupsAt, transactional = false) {
+  async function layers(
+    definition: ServerConfigDefinition,
+    at: ConfigContext,
+    below?: ConfigScope,
+    store: Reader = repository,
+    lookup: GroupLookup = groupsAt,
+    deptLookup: DepartmentLookup = departmentsAt,
+    orderLookup: OrderLookup = (org, key) => repository.exceptionOrder(org, key),
+    transactional = false,
+  ) {
     const found: LayerValue[] = [];
     if (definition.default !== undefined) found.push({ layer: "default", value: definition.default });
     const fixed = deployment.values.get(definition.key);
     if (fixed) found.push({ layer: fixed.source, value: fixed.value });
     for (const scope of configScopes) {
+      if (scope === "department") {
+        if (definition.scopes.includes("department")) {
+          const chain = await deptLookup(at, transactional);
+          let walk = chain;
+          if (below === "department") {
+            const idx = at.department ? chain.indexOf(at.department) : -1;
+            walk = idx >= 0 ? chain.slice(0, idx) : [];
+          }
+          for (const id of walk) {
+            const saved = await store.get("department", placeOf("department", { ...at, department: id }), definition.key);
+            if (!saved) continue;
+            const value = parse(definition, saved);
+            if (value !== undefined || saved.lock) {
+              found.push({ layer: "department", departmentId: id, value, lock: saved.lock ?? undefined, changedAt: saved.changedAt });
+            }
+          }
+        }
+        if (below === "department") break;
+        continue;
+      }
       if (scope === below) break;
       if (!definition.scopes.includes(scope)) continue;
       if (scope === "group") {
-        // A lock on one group constrains the person after all their groups have had a say.
-        const group: LayerValue = { layer: "group", groups: [] };
-        for (const id of await lookup(at, transactional)) {
+        const ids = await lookup(at, transactional);
+        const storedGroups: { id: string; value?: ConfigValue; lock?: string; changedAt: number }[] = [];
+        for (const id of ids) {
           const saved = await store.get("group", placeOf("group", { ...at, group: id }), definition.key);
           if (!saved) continue;
           const value = parse(definition, saved);
-          if (value !== undefined) {
-            if (Array.isArray(group.value) && Array.isArray(value)) {
-              group.value = group.value.filter((item) => value.includes(item));
-              group.groups!.push(id);
-            } else if (group.value === undefined || within(definition, group.value, value)) {
-              if (value !== group.value) group.groups = [];
-              group.value = value;
-              group.groups!.push(id);
+          if (value !== undefined || saved.lock) {
+            storedGroups.push({ id, value, lock: saved.lock ?? undefined, changedAt: saved.changedAt });
+          }
+        }
+        if (!storedGroups.length) continue;
+
+        const group: LayerValue = { layer: "group", groups: [] };
+        const withValue = storedGroups.filter((entry): entry is { id: string; value: ConfigValue; lock?: string; changedAt: number } => entry.value !== undefined);
+        const order = !definition.floor && at.organization ? (await orderLookup(at.organization, definition.key))?.groupIds ?? [] : [];
+
+        if (!definition.floor && order.length > 0 && withValue.length > 0) {
+          let winner: { id: string; value: ConfigValue; lock?: string; changedAt: number } | undefined;
+          let bestRank = Number.POSITIVE_INFINITY;
+          for (const entry of withValue) {
+            const idx = order.indexOf(entry.id);
+            if (idx >= 0 && idx < bestRank) {
+              bestRank = idx;
+              winner = entry;
             }
           }
-          group.lock ??= saved.lock ?? undefined;
-          group.changedAt = Math.max(group.changedAt ?? 0, saved.changedAt);
+          if (winner) {
+            group.value = winner.value;
+            group.groups = [winner.id];
+            group.groupRank = bestRank + 1;
+            group.changedAt = winner.changedAt;
+            if (winner.lock) {
+              group.lock = winner.lock;
+              group.lockGroupId = winner.id;
+            }
+          }
         }
+
+        if (group.value === undefined && withValue.length > 0) {
+          if (definition.floor || definition.narrows) {
+            for (const entry of withValue) {
+              if (Array.isArray(group.value) && Array.isArray(entry.value)) {
+                group.value = group.value.filter((item) => (entry.value as string[]).includes(item));
+                group.groups!.push(entry.id);
+              } else if (group.value === undefined || within(definition, group.value, entry.value)) {
+                if (entry.value !== group.value) group.groups = [];
+                group.value = entry.value;
+                group.groups!.push(entry.id);
+              }
+              group.changedAt = Math.max(group.changedAt ?? 0, entry.changedAt);
+            }
+          } else {
+            const first = withValue[0];
+            group.value = first.value;
+            group.groups = [first.id];
+            group.changedAt = first.changedAt;
+          }
+        }
+
+        for (const entry of storedGroups) {
+          if (group.lock === undefined && entry.lock) {
+            group.lock = entry.lock;
+            group.lockGroupId = entry.id;
+          }
+          group.changedAt = Math.max(group.changedAt ?? 0, entry.changedAt);
+        }
+
         if (group.value !== undefined || group.lock) found.push(group);
         continue;
       }
@@ -200,37 +330,89 @@ export function createConfiguration(options: {
     return found;
   }
 
-  function combine(definition: ConfigDefinition, found: Awaited<ReturnType<typeof layers>>): EffectiveSetting {
+  function combine(definition: ConfigDefinition, found: LayerValue[]): { effective: EffectiveSetting; hardDeploymentCeiling?: { layer: ConfigLayer; value: ConfigValue } } {
     let effective: EffectiveSetting = { key: definition.key, source: "default" };
     let current: ConfigValue | undefined;
+    let hardDeploymentCeiling: { layer: ConfigLayer; value: ConfigValue } | undefined;
     let changedAt: number | undefined;
     for (const entry of found) {
       const value = entry.value;
       if (value !== undefined) {
-        // The deployment sets a limit as it likes. Below it, a limit takes a value only where it is stricter;
-        // anything that is not a limit overrides.
-        const deploymentLayer = entry.layer === "default" || entry.layer === "file" || entry.layer === "environment";
+        const deploymentLayer = entry.layer === "default" || entry.layer === "file" || entry.layer === "environment" || entry.layer === "installation";
+        if (entry.layer === "file" || entry.layer === "environment" || entry.layer === "installation") {
+          hardDeploymentCeiling = { layer: entry.layer, value };
+        }
         const upper = current;
-        const intersection = definition.narrows && !deploymentLayer && Array.isArray(upper) && Array.isArray(value)
-          ? value.filter((item) => upper.includes(item)) : undefined;
-        const takes = intersection || !definition.narrows || current === undefined || deploymentLayer || within(definition, current, value);
-        if (takes) {
-          current = intersection ?? value;
+        let nextValue: ConfigValue | undefined;
+        let takes = false;
+
+        if (deploymentLayer || upper === undefined) {
+          nextValue = value;
+          takes = true;
+        } else if (definition.floor) {
+          // Safety floors never loosen at any layer below deployment.
+          if (Array.isArray(upper) && Array.isArray(value)) {
+            nextValue = value.filter((item) => upper.includes(item));
+            takes = true;
+          } else if (within(definition, upper, value)) {
+            nextValue = value;
+            takes = true;
+          }
+        } else if (definition.narrows) {
+          if (entry.layer === "department" || entry.layer === "group") {
+            // Non-floor department overrides and IT group exceptions override in either direction, within any explicit deployment ceiling.
+            const ceiling = hardDeploymentCeiling?.value;
+            if (ceiling !== undefined && Array.isArray(ceiling) && Array.isArray(value)) {
+              nextValue = value.filter((item) => ceiling.includes(item));
+              takes = true;
+            } else if (ceiling === undefined || within(definition, ceiling, value)) {
+              nextValue = value;
+              takes = true;
+            }
+          } else {
+            // Organization (against deployment) and user (against org/dept/group) only narrow.
+            if (Array.isArray(upper) && Array.isArray(value)) {
+              nextValue = value.filter((item) => upper.includes(item));
+              takes = true;
+            } else if (within(definition, upper, value)) {
+              nextValue = value;
+              takes = true;
+            }
+          }
+        } else {
+          nextValue = value;
+          takes = true;
+        }
+
+        if (takes && nextValue !== undefined) {
+          current = nextValue;
           effective = { ...effective, source: entry.layer };
-          if (entry.groups && entry.groups.length) effective.sourceGroups = entry.groups;
+          if (entry.layer === "department" && entry.departmentId) effective.sourceDepartment = entry.departmentId;
+          else delete effective.sourceDepartment;
+          if (entry.layer === "group" && entry.groups?.length) effective.sourceGroups = entry.groups;
           else delete effective.sourceGroups;
+          if (entry.layer === "group" && entry.groupRank !== undefined) effective.sourceGroupRank = entry.groupRank;
+          else delete effective.sourceGroupRank;
           changedAt = entry.changedAt;
         }
       }
       if (entry.lock) {
-        effective = { ...effective, locked: { by: entry.layer, reason: entry.lock } };
+        effective = {
+          ...effective,
+          locked: {
+            by: entry.layer,
+            reason: entry.lock,
+            ...(entry.layer === "department" && entry.departmentId ? { departmentId: entry.departmentId } : {}),
+            ...(entry.layer === "group" && entry.lockGroupId ? { groupId: entry.lockGroupId } : {}),
+          },
+        };
         break;
       }
     }
     if (definition.type === "secret") effective = { ...effective, set: current !== undefined };
     else if (current !== undefined) effective = { ...effective, value: current };
     if (definition.effect === "restart" && changedAt !== undefined && changedAt > startedAt) effective = { ...effective, pending: true };
-    return effective;
+    return { effective, hardDeploymentCeiling };
   }
 
   async function plan(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest, store = repository, transactional = false) {
@@ -241,26 +423,43 @@ export function createConfiguration(options: {
         : `${key} is the deployment's, set in its environment; Admin does not change it.`);
     }
     const id = placeOf(scope, at, definition);
-    const above = combine(definition, await layers(definition, at, scope, store, groupsAt, transactional));
+    const orderLookup: OrderLookup = (org, settingKey) => store.exceptionOrder(org, settingKey);
+    const { effective: above, hardDeploymentCeiling } = combine(definition, await layers(definition, at, scope, store, groupsAt, departmentsAt, orderLookup, transactional));
     if (above.locked) throw new WorkspaceError("forbidden", `${key} is locked by the ${above.locked.by}: ${above.locked.reason}`);
     let value: ConfigValue | undefined;
     if (request.value !== undefined) {
       value = check(definition, request.value);
-      if (definition.narrows && above.value !== undefined && !within(definition, above.value, value)) {
-        throw new WorkspaceError("forbidden", `${key} may only be made stricter here: the ${above.source} allows ${JSON.stringify(above.value)}.`);
+      if (definition.floor) {
+        if (above.value !== undefined && !within(definition, above.value, value)) {
+          throw new WorkspaceError("forbidden", `${key} is a safety floor and may only be made stricter here: the ${above.source} allows ${JSON.stringify(above.value)}.`);
+        }
+      } else if (definition.narrows) {
+        if (scope === "department" || scope === "group") {
+          if (hardDeploymentCeiling && !within(definition, hardDeploymentCeiling.value, value)) {
+            throw new WorkspaceError("forbidden", `${key} may only be made stricter here: the ${hardDeploymentCeiling.layer} allows ${JSON.stringify(hardDeploymentCeiling.value)}.`);
+          }
+        } else if (above.value !== undefined && !within(definition, above.value, value)) {
+          throw new WorkspaceError("forbidden", `${key} may only be made stricter here: the ${above.source} allows ${JSON.stringify(above.value)}.`);
+        }
       }
     }
     if (request.lock !== undefined && request.lock !== null && !request.lock.trim()) throw new WorkspaceError("invalid_input", "A lock says why.");
     return { definition, id, value };
   }
 
-  const readerOf = (store: Reader, lookup: GroupLookup = groupsAt, transactional = false): ConfigReader => ({
+  const readerOf = (
+    store: Reader,
+    lookup: GroupLookup = groupsAt,
+    deptLookup: DepartmentLookup = departmentsAt,
+    orderLookup: OrderLookup = (org, key) => repository.exceptionOrder(org, key),
+    transactional = false,
+  ): ConfigReader => ({
     async resolve(key, at = {}) {
       const definition = known(key);
-      const effective = combine(definition, await layers(definition, at, undefined, store, lookup, transactional));
+      const { effective } = combine(definition, await layers(definition, at, undefined, store, lookup, deptLookup, orderLookup, transactional));
       if (effective.value !== undefined || !definition.repeatInterval) return effective;
       const fallback = known(definition.repeatInterval.fallbackMinutes);
-      const minutes = combine(fallback, await layers(fallback, at, undefined, store, lookup, transactional));
+      const { effective: minutes } = combine(fallback, await layers(fallback, at, undefined, store, lookup, deptLookup, orderLookup, transactional));
       if (typeof minutes.value !== "number") return effective;
       return { ...effective, source: minutes.source, value: `FREQ=MINUTELY;INTERVAL=${minutes.value}` };
     },
@@ -277,15 +476,27 @@ export function createConfiguration(options: {
     definition: (key) => { const definition = byKey.get(key); return definition && publicDefinition(definition); },
     async snapshot(at) {
       return repository.atomically(async (store) => {
-        const groups = [...byKey.values()].some((d) => d.scopes.includes("group")) ? await groupsAt(at, true) : [];
+        const hasGroup = [...byKey.values()].some((d) => d.scopes.includes("group"));
+        const hasDept = [...byKey.values()].some((d) => d.scopes.includes("department"));
+        const groups = hasGroup ? await groupsAt(at, true) : [];
+        const depts = hasDept ? await departmentsAt(at, true) : [];
         const places: ConfigPlaces = { organization: at.organization, installation: at.installation, user: at.user };
+        if (depts.length) places.department = depts.map((id) => placeOf("department", { ...at, department: id }));
         if (groups.length) places.group = groups.map((id) => placeOf("group", { ...at, group: id }));
         if (at.organization && at.user) places.user = [at.user, JSON.stringify([at.organization, at.user])];
-        const stored = await store.listAt(places);
+        const [stored, orders] = await Promise.all([
+          store.listAt(places),
+          at.organization && hasGroup ? store.listExceptionOrders(at.organization) : Promise.resolve([] as StoredExceptionOrder[]),
+        ]);
         const idOf = (scope: ConfigScope, id: string, key: string) => JSON.stringify([scope, id, key]);
         const entries = new Map(stored.map((entry) => [idOf(entry.scope, entry.scopeId, entry.key), entry]));
-        return readerOf({ async get(scope, id, key) { return entries.get(idOf(scope, id, key)); } },
-          async (target) => target.organization === at.organization && target.user === at.user && target.group === at.group ? groups : []);
+        const orderMap = new Map(orders.map((entry) => [entry.key, entry]));
+        return readerOf(
+          { async get(scope, id, key) { return entries.get(idOf(scope, id, key)); } },
+          async (target) => target.organization === at.organization && target.user === at.user && target.group === at.group ? groups : [],
+          async (target) => target.organization === at.organization && target.user === at.user && target.department === at.department ? depts : [],
+          async (org, key) => org === at.organization ? orderMap.get(key) : undefined,
+        );
       });
     },
     async value(key, at = {}) {
@@ -342,16 +553,20 @@ export function createConfiguration(options: {
           }
           const lock = request.lock === undefined ? current?.lock ?? null : request.lock;
           const change: SettingChange = { scope, scopeId: id, key, value: json, lock, version: version + 1, changedBy: request.actor, changedAt: now() };
-          if (json === null && lock === null && !definition.retainResetVersion && !definition.scopes.includes("group")) await store.remove(scope, id, key);
-          else await store.put(change);
+          if (json === null && lock === null && !definition.retainResetVersion && !definition.scopes.includes("group") && !definition.scopes.includes("department")) {
+            await store.remove(scope, id, key);
+          } else {
+            await store.put(change);
+          }
           await store.record(change);
           const saved = state(definition, change);
           await request.afterWrite?.(saved);
           changed.push({ key, state: saved });
         }
+        const orderLookup: OrderLookup = (org, settingKey) => store.exceptionOrder(org, settingKey);
         for (const [module, listener] of listeners) {
           const own = changed.filter(({ key }) => key.startsWith(`${module}.`));
-          if (own.length) await listener(scope, at, own, readerOf(store, groupsAt, true), context);
+          if (own.length) await listener(scope, at, own, readerOf(store, groupsAt, departmentsAt, orderLookup, true), context);
         }
         return changed;
       });
@@ -365,12 +580,84 @@ export function createConfiguration(options: {
     async history(key, scope, at) {
       const definition = known(key);
       const own = await repository.history(scope, placeOf(scope, at, definition), key);
-      if (scope !== "user" || !definition.scopes.includes("group")) return own.map((change) => state(definition, change));
+      if (scope !== "user" || (!definition.scopes.includes("group") && !definition.scopes.includes("department"))) return own.map((change) => state(definition, change));
       // Once this organization has its own override, its history branches from the global user's earlier history.
       const first = own.at(-1);
       const legacy = await repository.history("user", at.user!, key);
       const inherited = first ? legacy.filter((change) => change.changedAt <= first.changedAt) : legacy;
       return [...own, ...inherited].map((change) => state(definition, change));
+    },
+    async exceptionOrder(organization, key) {
+      const definition = known(key);
+      if (!definition.scopes.includes("group")) {
+        throw new WorkspaceError("forbidden", `${key} does not support group exceptions.`);
+      }
+      const stored = await repository.exceptionOrder(organization, key);
+      return stored
+        ? { key, groupIds: [...stored.groupIds], version: stored.version, updatedBy: stored.updatedBy, updatedAt: stored.updatedAt }
+        : { key, groupIds: [], version: 0 };
+    },
+    async setExceptionOrder(organization, key, request) {
+      const definition = known(key);
+      if (!definition.scopes.includes("group")) {
+        throw new WorkspaceError("forbidden", `${key} does not support group exceptions.`);
+      }
+      const cleaned: string[] = [];
+      const seen = new Set<string>();
+      for (const raw of request.groupIds) {
+        const trimmed = raw.trim();
+        if (!trimmed || seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        cleaned.push(trimmed);
+      }
+      const saved = await repository.atomically(async (store) => {
+        const current = await store.exceptionOrder(organization, key);
+        const version = current?.version ?? 0;
+        if (request.expectedVersion !== undefined && version !== request.expectedVersion) {
+          throw new WorkspaceError("conflict", `The exception order for ${key} was changed since it was read (version ${version}, read at ${request.expectedVersion}).`);
+        }
+        const next: StoredExceptionOrder = {
+          workspaceId: organization,
+          key,
+          groupIds: cleaned,
+          updatedBy: request.actor,
+          updatedAt: now(),
+          version: version + 1,
+        };
+        await store.putExceptionOrder(next);
+        const result: GroupExceptionOrder = {
+          key,
+          groupIds: [...next.groupIds],
+          version: next.version,
+          updatedBy: next.updatedBy,
+          updatedAt: next.updatedAt,
+        };
+        await request.afterWrite?.(result);
+        return result;
+      });
+      if (notices) {
+        tell(organization, [key]);
+        tellOnceCommitted(organization, [key]);
+      }
+      return saved;
+    },
+    async groupExceptions(organization, groupId) {
+      const rows = await repository.list("group", JSON.stringify([organization, groupId]));
+      return rows
+        .filter((entry) => entry.value !== null || entry.lock !== null)
+        .map((entry) => entry.key)
+        .sort();
+    },
+    async departmentSettingKeys(organization, departmentIds) {
+      if (!departmentIds.length) return [];
+      const scopeIds = [...new Set(departmentIds)].map((id) => JSON.stringify([organization, id]));
+      const rows = await repository.listAt({ department: scopeIds });
+      return [...new Set(rows.filter((entry) => entry.value !== null || entry.lock !== null).map((entry) => entry.key))].sort();
+    },
+    notifyChanged(organization, keys) {
+      if (!notices || !keys.length) return;
+      tell(organization, keys);
+      tellOnceCommitted(organization, keys);
     },
     unknownVariables: () => deployment.unknown,
   };

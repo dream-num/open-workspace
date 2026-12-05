@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { frequencies, parseRepeatInterval, repeatIntervalLabel, type Frequency } from "@open-workspace/intl/recurrence";
 import { routes } from "@open-workspace/core/api";
-import type { ConfigLayer, ConfigValue, EffectiveSetting, ServiceDisplay, SettingTranslation, StoredSettingState } from "@open-workspace/core/configuration";
-import { administers } from "@open-workspace/core/organization";
-import { useAdministeredGroups } from "@open-workspace/client-core/group-administration";
+import type { ConfigLayer, ConfigValue, EffectiveSetting, GroupExceptionOrder, ServiceDisplay, SettingTranslation, StoredSettingState } from "@open-workspace/core/configuration";
+import { departmentCapabilities, type Department } from "@open-workspace/core/departments";
+import { administers, type Group } from "@open-workspace/core/organization";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
-import { adminPages, adminSections } from "@open-workspace/client-core/admin";
+import { adminPages, adminSections, useDelegatedAdminScopes } from "@open-workspace/client-core/admin";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import { PhoneDrawer } from "@open-workspace/client-core/home/dialogs";
@@ -36,7 +36,7 @@ interface Setting {
   repeatInterval?: { fallbackMinutes: string };
   options?: string[]; optionLabels?: Record<string, string>; translations?: Record<string, SettingTranslation>;
   minimum?: number; maximum?: number; default?: ConfigValue;
-  scopes: string[]; narrows?: boolean; effect: string;
+  scopes: string[]; narrows?: boolean; floor?: boolean; effect: string;
   effective: EffectiveSetting; own?: StoredSettingState;
 }
 
@@ -91,12 +91,12 @@ function shown(setting: Setting, value: ConfigValue | undefined, locale: string,
 /** Where a value in effect comes from, as the row says it. */
 const sources: Record<ConfigLayer, string> = {
   default: "admin.source.default", file: "admin.source.file", environment: "admin.source.environment",
-  group: "admin.source.group", organization: "admin.source.organization", installation: "admin.source.installation", user: "admin.source.user",
+  department: "admin.source.department", group: "admin.source.group", organization: "admin.source.organization", installation: "admin.source.installation", user: "admin.source.user",
 };
 /** Who locked a setting, inside a sentence. */
 const layers: Record<ConfigLayer, string> = {
   default: "admin.layer.default", file: "admin.layer.file", environment: "admin.layer.environment",
-  group: "admin.layer.group", organization: "admin.layer.organization", installation: "admin.layer.installation", user: "admin.layer.user",
+  department: "admin.layer.department", group: "admin.layer.group", organization: "admin.layer.organization", installation: "admin.layer.installation", user: "admin.layer.user",
 };
 
 function RepeatIntervalField({ value, disabled, onChange }: { value: string; disabled?: boolean; onChange: (value: string) => void }) {
@@ -151,7 +151,110 @@ function fromText(setting: Setting, text: string): unknown {
   return text;
 }
 
-function SettingRow({ setting, onSaved, workspace, groupId }: { setting: Setting; onSaved: () => void; workspace?: string; groupId?: string }) {
+function ExceptionOrderEditor({ settingKey, workspace, groups, groupsById, onSaved }: {
+  settingKey: string;
+  workspace?: string;
+  groups: readonly Group[];
+  groupsById: ReadonlyMap<string, string>;
+  onSaved: () => void;
+}) {
+  const t = useT();
+  const [order, setOrder] = useState<GroupExceptionOrder>();
+  const [groupIds, setGroupIds] = useState<string[]>([]);
+  const [picked, setPicked] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let current = true;
+    void capability<GroupExceptionOrder>("admin.setting.exception.order.get", { key: settingKey }).then(
+      (result) => { if (current) { setOrder(result); setGroupIds(result.groupIds); setError(""); } },
+      (failure: unknown) => { if (current) setError(errorText(failure)); },
+    );
+    return () => { current = false; };
+  }, [settingKey]);
+
+  const move = (index: number, delta: -1 | 1) => {
+    const next = [...groupIds];
+    const target = index + delta;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    setGroupIds(next);
+    setStatus("");
+  };
+
+  const add = () => {
+    if (!picked || groupIds.includes(picked)) return;
+    setGroupIds([...groupIds, picked]);
+    setPicked("");
+    setStatus("");
+  };
+
+  const remove = (id: string) => {
+    setGroupIds(groupIds.filter((item) => item !== id));
+    setStatus("");
+  };
+
+  async function saveOrder() {
+    setBusy(true); setError(""); setStatus("");
+    try {
+      const saved = await capability<GroupExceptionOrder>("admin.setting.exception.order.set", {
+        key: settingKey, groupIds, expectedVersion: order?.version, expectedWorkspace: workspace,
+      });
+      setOrder(saved);
+      setGroupIds(saved.groupIds);
+      setStatus(t("admin.exceptionOrderSaved"));
+      onSaved();
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const remaining = groups.filter((group) => !groupIds.includes(group.id));
+
+  return <div className="ad-order-box" role="region" aria-label={t("admin.exceptionOrder")}>
+    <p className="ad-hint">{t("admin.exceptionOrderLead")}</p>
+    {error && <p className="ad-error" role="alert">{error}</p>}
+    {status && <p className="ad-hint" role="status">{status}</p>}
+    {groupIds.length === 0
+      ? <p className="ad-hint">{t("admin.exceptionOrderEmpty")}</p>
+      : <ol className="ad-order-list">
+          {groupIds.map((id, index) => <li key={id} className="ad-order-item">
+            <span className="ad-order-rank">#{index + 1}</span>
+            <span>{groupsById.get(id) ?? id}</span>
+            <div className="ad-actions">
+              <button type="button" className="ad-button" disabled={busy || index === 0} onClick={() => move(index, -1)}>{t("admin.exceptionOrderMoveUp")}</button>
+              <button type="button" className="ad-button" disabled={busy || index === groupIds.length - 1} onClick={() => move(index, 1)}>{t("admin.exceptionOrderMoveDown")}</button>
+              <button type="button" className="ad-button" disabled={busy} onClick={() => remove(id)}>{t("admin.exceptionOrderRemove")}</button>
+            </div>
+          </li>)}
+        </ol>}
+    {remaining.length > 0 && <div className="ad-actions">
+      <select className="ad-input" aria-label={t("admin.exceptionOrderAdd")} value={picked} onChange={(event) => setPicked(event.target.value)}>
+        <option value="">{t("admin.exceptionOrderAdd")}</option>
+        {remaining.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+      </select>
+      <button type="button" className="ad-button" disabled={!picked || busy} onClick={add}>{t("admin.exceptionOrderAdd")}</button>
+    </div>}
+    <div className="ad-actions">
+      <button type="button" className="ad-button primary" disabled={busy} onClick={() => void saveOrder()}>{t("admin.save")}</button>
+    </div>
+  </div>;
+}
+
+function SettingRow({ setting, onSaved, workspace, departmentId, groupId, departmentsById, groupsById, allGroups }: {
+  setting: Setting;
+  onSaved: () => void;
+  workspace?: string;
+  departmentId?: string;
+  groupId?: string;
+  departmentsById?: ReadonlyMap<string, string>;
+  groupsById?: ReadonlyMap<string, string>;
+  allGroups?: readonly Group[];
+}) {
   const t = useT();
   const locale = useLocale();
   const [editing, setEditing] = useState(false);
@@ -161,19 +264,23 @@ function SettingRow({ setting, onSaved, workspace, groupId }: { setting: Setting
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<EffectiveSetting>();
   const [history, setHistory] = useState<StoredSettingState[]>();
+  const [showOrder, setShowOrder] = useState(false);
   const { effective, own } = setting;
   const localization = setting.module === "localization";
-  // A lock from this organization applies to its members. An administrator can still change it.
-  const scope = groupId ? "group" : "organization";
-  const editable = Boolean(own) && setting.scopes.includes(scope) && (!effective.locked || effective.locked.by === scope);
-  const canLock = localization || setting.scopes.includes("group");
+  const scope = departmentId ? "department" : groupId ? "group" : "organization";
+  const lockedHere = Boolean(effective.locked) && effective.locked!.by === scope
+    && (scope !== "department" || !effective.locked!.departmentId || effective.locked!.departmentId === departmentId)
+    && (scope !== "group" || !effective.locked!.groupId || effective.locked!.groupId === groupId);
+  const editable = Boolean(own) && setting.scopes.includes(scope) && (!effective.locked || lockedHere);
+  const canLock = localization || setting.scopes.includes("group") || setting.scopes.includes("department");
   const kept = Boolean(own && (own.value !== undefined || own.set));
+  const targetParams = departmentId ? { departmentId } : groupId ? { groupId } : {};
 
   async function save(change: { value?: unknown; lock?: string | null }) {
     setBusy(true);
     setError(undefined);
     try {
-      await capability("admin.setting.change", { key: setting.key, groupId, ...change, expectedVersion: own?.version ?? 0, expectedWorkspace: workspace });
+      await capability("admin.setting.change", { key: setting.key, ...targetParams, ...change, expectedVersion: own?.version ?? 0, expectedWorkspace: workspace });
       setEditing(false);
       onSaved();
     } catch (failure) {
@@ -190,9 +297,9 @@ function SettingRow({ setting, onSaved, workspace, groupId }: { setting: Setting
     setBusy(true); setError(undefined);
     try {
       if (action === "preview") setPreview(await capability<EffectiveSetting>("admin.setting.preview", {
-        key: setting.key, groupId, expectedVersion: own?.version ?? 0, expectedWorkspace: workspace, ...draft(),
+        key: setting.key, ...targetParams, expectedVersion: own?.version ?? 0, expectedWorkspace: workspace, ...draft(),
       }));
-      else setHistory(await capability<StoredSettingState[]>("admin.setting.history", { key: setting.key, groupId }));
+      else setHistory(await capability<StoredSettingState[]>("admin.setting.history", { key: setting.key, ...targetParams }));
     } catch (failure) {
       setError(failure instanceof Refusal ? failure : { code: "internal", message: errorText(failure) });
     } finally { setBusy(false); }
@@ -204,6 +311,30 @@ function SettingRow({ setting, onSaved, workspace, groupId }: { setting: Setting
     void save(draft());
   };
 
+  const provenanceLabel = () => {
+    if (effective.source === "department" && effective.sourceDepartment) {
+      return t("admin.sourceDepartment", { name: departmentsById?.get(effective.sourceDepartment) ?? effective.sourceDepartment });
+    }
+    if (effective.source === "group" && effective.sourceGroups?.length) {
+      const names = effective.sourceGroups.map((id) => groupsById?.get(id) ?? id).join(", ");
+      return effective.sourceGroupRank !== undefined
+        ? t("admin.sourceGroupRanked", { name: names, rank: effective.sourceGroupRank })
+        : t("admin.sourceGroupNamed", { name: names });
+    }
+    return t(sources[effective.source]);
+  };
+
+  const lockLayerLabel = () => {
+    if (!effective.locked) return "";
+    if (effective.locked.by === "department" && effective.locked.departmentId) {
+      return departmentsById?.get(effective.locked.departmentId) ?? t(layers.department);
+    }
+    if (effective.locked.by === "group" && effective.locked.groupId) {
+      return groupsById?.get(effective.locked.groupId) ?? t(layers.group);
+    }
+    return t(layers[effective.locked.by]);
+  };
+
   return <section className="ad-setting" aria-labelledby={`${setting.key}-label`}>
     <div className="ad-setting-head">
       <h3 id={`${setting.key}-label`}>{label(setting, locale)}</h3>
@@ -213,16 +344,23 @@ function SettingRow({ setting, onSaved, workspace, groupId }: { setting: Setting
       {!editing && <>
         <div className="ad-value">{shown(setting, effective.value, locale, t)}</div>
         <div className="ad-source">
-          <span>{t(sources[effective.source])}</span>
-          {effective.locked && <span className="ad-locked"><Lock size={16}/>{t("admin.lockedBy", { layer: t(layers[effective.locked.by]), reason: effective.locked.reason })}</span>}
-          {setting.narrows && <span>{t("admin.narrows")}</span>}
+          <span>{provenanceLabel()}</span>
+          {effective.locked && <span className="ad-locked"><Lock size={16}/>{t("admin.lockedBy", { layer: lockLayerLabel(), reason: effective.locked.reason })}</span>}
+          {setting.floor && <span className="ad-floor-badge">{t("admin.safetyFloor")}</span>}
+          {setting.narrows && !setting.floor && <span>{t("admin.narrows")}</span>}
           {effective.pending && <span className="ad-pending">{t("admin.pending")}</span>}
           {!setting.scopes.length && <span>{t("admin.deploymentOnly", { variable: setting.variable })}</span>}
           {localization && !own && setting.scopes.length > 0 && <span>{t("admin.deploymentOnly", { variable: setting.variable })}</span>}
           {localization && own && <span>{t("admin.settingVersion", { version: own.version })}</span>}
         </div>
-        {groupId && <div className="ad-actions"><button type="button" className="ad-button" disabled={busy} aria-expanded={Boolean(history)}
-          onClick={() => history ? setHistory(undefined) : void inspect("history")}>{t("admin.groupHistory")}</button></div>}
+        {(departmentId || groupId) && <div className="ad-actions">
+          <button type="button" className="ad-button" disabled={busy} aria-expanded={Boolean(history)}
+            onClick={() => history ? setHistory(undefined) : void inspect("history")}>{t("admin.groupHistory")}</button>
+          {groupId && !setting.floor && allGroups && groupsById && <button type="button" className="ad-button" disabled={busy} aria-expanded={showOrder}
+            onClick={() => setShowOrder((previous) => !previous)}>{t("admin.exceptionOrder")}</button>}
+        </div>}
+        {showOrder && groupId && !setting.floor && allGroups && groupsById && <ExceptionOrderEditor
+          settingKey={setting.key} workspace={workspace} groups={allGroups} groupsById={groupsById} onSaved={onSaved}/>}
         {history && (history.length ? <ol>{history.map((change) => <li key={change.version}>
           {t("admin.settingVersion", { version: change.version })} · {change.value === undefined ? t("admin.inherit") : shown(setting, change.value, locale, t)}
           {change.lock && <span> · {change.lock}</span>}
@@ -240,7 +378,7 @@ function SettingRow({ setting, onSaved, workspace, groupId }: { setting: Setting
         {setting.type === "secret" && <p className="ad-hint">{t("admin.secretHint")}</p>}
         {preview && <p role="status">{t("admin.previewValue", { value: shown(setting, preview.value, locale, t) })}</p>}
         <div className="ad-actions">
-          {groupId && <button type="button" className="ad-button" disabled={busy} onClick={() => void inspect("preview")}>{t("admin.previewGroupPolicy")}</button>}
+          {(departmentId || groupId) && <button type="button" className="ad-button" disabled={busy} onClick={() => void inspect("preview")}>{t("admin.previewGroupPolicy")}</button>}
           <button type="button" className="ad-button" disabled={busy} onClick={() => setEditing(false)}>{t("admin.cancel")}</button>
           <button type="submit" className="ad-button primary" disabled={busy}>{t("admin.save")}</button>
         </div>
@@ -397,6 +535,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       .map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
         setting={setting} onSaved={load} workspace={principal?.workspace?.id}/>)}
     {pageId === groupPageId && groupFromRoute(route) && <GroupPolicy key={route} groupId={groupFromRoute(route)!} workspace={principal?.workspace?.id}/>}
+    {pageId === departmentPageId && departmentFromRoute(route) && <DepartmentPolicy key={route} departmentId={departmentFromRoute(route)!} workspace={principal?.workspace?.id}/>}
     {deploymentLanguages && !words && <DeploymentLanguage/>}
     {settings && !pageId && (!deploymentLanguages || words) && (module || words) && <>
       <h1>{words ? t("admin.searchResults") : moduleName(module)}</h1>
@@ -415,50 +554,145 @@ function OrganizationConsole({ app, route }: AppPageProps) {
 
 const groupPath = "/admin/p/organization.groups";
 const groupPageId = groupPath.slice("/admin/p/".length);
+const departmentPath = "/admin/p/organization.units";
+const departmentPageId = departmentPath.slice("/admin/p/".length);
+const rolesPageId = "console.roles";
+const auditPageId = "console.audit";
 
-function groupFromRoute(route: string) {
-  if (!route.startsWith(groupPath + "/")) return undefined;
-  const encoded = route.slice(groupPath.length + 1);
+function segmentAfter(route: string, prefix: string) {
+  if (!route.startsWith(prefix + "/")) return undefined;
+  const encoded = route.slice(prefix.length + 1);
   if (!encoded || encoded.includes("/")) return undefined;
   try { return decodeURIComponent(encoded); } catch { return undefined; }
+}
+
+const groupFromRoute = (route: string) => segmentAfter(route, groupPath);
+const departmentFromRoute = (route: string) => segmentAfter(route, departmentPath);
+
+function DepartmentPolicy({ departmentId, workspace }: { departmentId: string; workspace?: string }) {
+  const t = useT();
+  const locale = useLocale();
+  const [settings, setSettings] = useState<Setting[]>();
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [filter, setFilter] = useState("");
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let current = true;
+    void Promise.all([
+      capability<Setting[]>("admin.setting.list", { scope: "department", departmentId }),
+      capability<{ departments: Department[] }>(departmentCapabilities.list.id, { includeArchived: true }).catch(() => ({ departments: [] as Department[] })),
+    ]).then(
+      ([result, deptAnswer]) => {
+        if (current) { setSettings(result); setDepartments(deptAnswer.departments); setError(""); }
+      },
+      (failure: unknown) => {
+        if (current) { setSettings(undefined); setError(errorText(failure)); }
+      },
+    );
+    return () => { current = false; };
+  }, [departmentId, revision]);
+
+  const departmentsById = useMemo(
+    () => new Map(departments.map((dept) => [dept.id, dept.displayPath ?? dept.name])),
+    [departments],
+  );
+  const words = filter.trim().toLowerCase();
+  const filtered = (settings ?? []).filter((setting) => !words
+    || `${label(setting, locale)} ${description(setting, locale)} ${setting.key}`.toLowerCase().includes(words));
+
+  return <section className="ad-policy-section" aria-label={t("admin.departmentPolicies")}>
+    <h2>{t("admin.departmentPolicies")}</h2>
+    <p className="ad-lead">{t("admin.departmentPoliciesLead")}</p>
+    {error && <p className="ad-error" role="alert">{error}</p>}
+    {settings && <div className="ad-policy-filter">
+      <input type="search" className="ad-input" aria-label={t("admin.filterPolicies")} placeholder={t("admin.filterPolicies")}
+        value={filter} onChange={(event) => setFilter(event.target.value)}/>
+    </div>}
+    {filtered.map((setting) => <SettingRow key={setting.key}
+      setting={setting} workspace={workspace} departmentId={departmentId} departmentsById={departmentsById}
+      onSaved={() => setRevision((previous) => previous + 1)}/>)}
+  </section>;
 }
 
 function GroupPolicy({ groupId, workspace }: { groupId: string; workspace?: string }) {
   const t = useT();
   const [settings, setSettings] = useState<Setting[]>();
+  const [groups, setGroups] = useState<Group[]>([]);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     let current = true;
-    void capability<Setting[]>("admin.setting.list", { scope: "group", groupId }).then(
-      (result) => { if (current) { setSettings(result); setError(""); } },
+    void Promise.all([
+      capability<Setting[]>("admin.setting.list", { scope: "group", groupId }),
+      capability<Group[]>("organization.group.list", {}).catch(() => [] as Group[]),
+    ]).then(
+      ([result, allGroups]) => { if (current) { setSettings(result); setGroups(allGroups); setError(""); } },
       (failure: unknown) => { if (current) { setSettings(undefined); setError(errorText(failure)); } },
     );
     return () => { current = false; };
   }, [groupId, revision]);
-  return <section aria-label={t("admin.groupPolicies")}><h2>{t("admin.groupPolicies")}</h2>
+
+  const groupsById = useMemo(
+    () => new Map(groups.map((group) => [group.id, group.name])),
+    [groups],
+  );
+
+  return <section className="ad-policy-section" aria-label={t("admin.groupPolicies")}>
+    <h2>{t("admin.groupPolicies")}</h2>
     {error && <p className="ad-error" role="alert">{error}</p>}
-    {settings?.map((setting) => <SettingRow key={setting.key + ":" + setting.own?.version} setting={setting} workspace={workspace}
-      groupId={groupId} onSaved={() => setRevision((previous) => previous + 1)}/>)}
+    {settings?.map((setting) => <SettingRow key={setting.key}
+      setting={setting} workspace={workspace} groupId={groupId} groupsById={groupsById} allGroups={groups}
+      onSaved={() => setRevision((previous) => previous + 1)}/>)}
   </section>;
 }
 
 function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { identity?: string; workspace?: string }) {
   const t = useT();
-  const grants = useAdministeredGroups(identity, route);
-  const directory = adminPages().find((page) => page.id === groupPageId);
+  const grants = useDelegatedAdminScopes(identity, route);
+  const scopes = grants?.scopes ?? [];
+  const privileges = useMemo(() => new Set(scopes.flatMap((scope) => scope.privileges)), [scopes]);
+  const deptPage = adminPages().find((page) => page.id === departmentPageId);
+  const rolesPage = adminPages().find((page) => page.id === rolesPageId);
+  const auditPage = adminPages().find((page) => page.id === auditPageId);
   const normalized = route.replace(/\/$/, "");
-  const group = grants?.groups.find(({ id }) => id === groupFromRoute(normalized));
-  const index = normalized === "/admin" || normalized === groupPath;
-  const title = t("organization.groups.title");
-  const navigation = directory && Boolean(grants?.groups.length) && <div className="ad-nav-section"><h2>{sectionName("directory")}</h2>
-    <a href={`#${groupPath}`} aria-current={index ? "page" : undefined}>{title}</a></div>;
+  const pageId = normalized.startsWith("/admin/p/") ? normalized.split("/")[3] ?? "" : "";
+  const pageRoute = normalized.startsWith("/admin/p/") ? normalized.split("/").slice(4).join("/") : "";
+  const activePageId = pageId || departmentPageId;
+  const selectedDeptId = activePageId === departmentPageId ? departmentFromRoute(normalized) : undefined;
+
+  const canOpenRoles = privileges.has("adminscopes.manage") && Boolean(rolesPage);
+  const canOpenAudit = privileges.has("reports.read") && Boolean(auditPage);
+  const canEditPolicies = privileges.has("settings.department");
+
+  const navigation = Boolean(scopes.length) && <>
+    {deptPage && <div className="ad-nav-section">
+      <h2>{sectionName("directory")}</h2>
+      <a href={`#${departmentPath}`} aria-current={activePageId === departmentPageId ? "page" : undefined}>{t("organization.departments.title")}</a>
+    </div>}
+    {canOpenRoles && <div className="ad-nav-section">
+      <h2>{sectionName("account")}</h2>
+      <a href={`#/admin/p/${rolesPageId}`} aria-current={activePageId === rolesPageId ? "page" : undefined}>{t("organization.roles.title")}</a>
+    </div>}
+    {canOpenAudit && <div className="ad-nav-section">
+      <h2>{sectionName("reporting")}</h2>
+      <a href={`#/admin/p/${auditPageId}`} aria-current={activePageId === auditPageId ? "page" : undefined}>{t("admin.audit.title")}</a>
+    </div>}
+  </>;
+
+  const allowedPage = activePageId === departmentPageId ? deptPage
+    : activePageId === rolesPageId && canOpenRoles ? rolesPage
+    : activePageId === auditPageId && canOpenAudit ? auditPage
+    : undefined;
+
   return <ConsoleShell app={app} navigation={navigation}>
     {identity && !grants ? <p role="status">{t("admin.loading")}</p>
-      : !directory || !grants?.groups.length || (!index && !group) ? <p role="alert">{t("admin.noGroupAccess")}</p>
-      : group ? <><directory.Page key={group.id} route={encodeURIComponent(group.id)} delegatedGroup={group}/>
-          <GroupPolicy key={group.id} groupId={group.id} workspace={workspace}/></>
-      : <><h1>{title}</h1><ul>{grants.groups.map((item) => <li key={item.id}><a href={`#${groupPath}/${encodeURIComponent(item.id)}`}>{item.name}</a></li>)}</ul></>}
+      : !scopes.length || !allowedPage ? <p role="alert">{t("admin.noGroupAccess")}</p>
+      : <>
+          <allowedPage.Page route={pageRoute} delegatedScopes={scopes}/>
+          {activePageId === departmentPageId && selectedDeptId && canEditPolicies
+            && <DepartmentPolicy key={selectedDeptId} departmentId={selectedDeptId} workspace={workspace}/>}
+        </>}
   </ConsoleShell>;
 }
 

@@ -1,4 +1,8 @@
-import type { CatchUp, DigestDelivery, DigestFrequency, DigestView, FaqEntry, FlagView, InactiveMemberView, PinView, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView } from "@open-workspace/chat-contracts";
+import type {
+  CatchUp, ChatInvitationView, ChatPolicyView, ConversationSummary, DigestDelivery, DigestFrequency, DigestView,
+  ExternalPolicy, FaqEntry, FileSharingPolicy, FlagView, HistoryDefault, InactiveMemberView, PinView,
+  RetentionSweepResult, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView, ThirdPartyAppsPolicy,
+} from "@open-workspace/chat-contracts";
 import type { SpaceAgentActRule, SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
 import type { RoleSkillSummary } from "@open-workspace/core/skills";
 import type { SpaceMeetingActionItem, SpaceMeetingView } from "@open-workspace/core/space-meeting";
@@ -92,8 +96,30 @@ export const chatApi = {
   conversation: (conversation: string) => callCapability<ConversationView>("chat.conversation.get", { conversation }),
   /** The caller's conversation with themselves, made the first time it is opened (BRG-012). */
   self: () => callCapability<ConversationView>("chat.conversation.self"),
-  create: (input: { kind: ConversationKind; people: string[]; name?: string; description?: string; allowsGuests?: boolean; discoverable?: boolean }) =>
+  create: (input: { kind: ConversationKind; people: string[]; name?: string; description?: string; allowsGuests?: boolean; allowExternal?: boolean; discoverable?: boolean; historyEnabled?: boolean }) =>
     callCapability<ConversationView>("chat.conversation.create", input),
+  setHistory: (conversation: string, historyEnabled: boolean) =>
+    callCapability<ConversationView>("chat.conversation.history.set", { conversation, historyEnabled }),
+  invitations: () => callCapability<ChatInvitationView[]>("chat.invitation.list", {}),
+  respondInvitation: (invitation: string, accept: boolean) =>
+    callCapability<{ invitation: string; conversation: string; accepted: boolean }>("chat.invitation.respond", { invitation, accept }),
+  policy: () => callCapability<ChatPolicyView>("chat.policy.get", {}),
+  updatePolicy: (input: Partial<{
+    historyDefault: HistoryDefault;
+    historyDefaultLocked: boolean;
+    messageExpiryDays: number;
+    autoAcceptInvitations: boolean;
+    externalMessaging: ExternalPolicy;
+    externalSpaces: ExternalPolicy;
+    fileSharing: FileSharingPolicy;
+    externalFileSharing: boolean;
+    thirdPartyApps: ThirdPartyAppsPolicy;
+    thirdPartyAppsAllowlist: string[];
+  }>) => callCapability<ChatPolicyView>("chat.policy.update", input),
+  retentionSweep: (dryRun = false) => callCapability<RetentionSweepResult>("chat.retention.sweep", { dryRun }),
+  summarize: (conversation: string, options: { thread?: string; limit?: number; includeFiles?: boolean } = {}) =>
+    callCapability<ConversationSummary>("chat.summary.create", { conversation, ...options }),
+  summaryAvailability: () => chatApi.availabilityOf(capability("chat.summary.create")),
   update: (input: { conversation: string; name?: string; description?: string; settings?: Partial<SpaceSettings>; discoverable?: boolean; allowsGuests?: boolean; space?: boolean }) =>
     callCapability<ConversationView>("chat.conversation.update", input),
   remove: (conversation: string) => callCapability("chat.conversation.delete", { conversation }),

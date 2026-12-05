@@ -62,13 +62,6 @@ export interface GroupCardMember {
   members?: GroupCardMember[];
 }
 
-/** Someone a group card names as administering the group: an administrator given to it (W16). */
-export interface GroupCardAdministrator {
-  id: string;
-  name: string;
-  email?: string;
-}
-
 /** What the person card shows (PEO-002) and the group card (PEO-009), under the same rule as the directory. */
 export interface DirectoryCard extends DirectoryEntry {
   /**
@@ -81,19 +74,21 @@ export interface DirectoryCard extends DirectoryEntry {
   /** For a group: what it is for. */
   description?: string;
   /**
-   * For a group: whether the reader may see who is in it and who administers it. The organization decides whether
-   * everyone who finds the group does, or only its members (`Organization.groupMembers`); the organization's
-   * administrators and the group's own always do. A reader who may not sees its name, description and size only.
+   * For a group: whether the reader may see who is in it. The organization decides whether everyone who finds the
+   * group does, or only its members (`Organization.groupMembers`); the organization's administrators always do.
+   * A reader who may not sees its name, description and size only.
    */
   membersVisible?: boolean;
   /** For a group whose members the reader may see: the people and groups in it, at most `GROUP_CARD_MEMBERS` in all. */
   members?: GroupCardMember[];
   /** Whether the group has more members, at any depth, than `members` shows. */
   membersMore?: boolean;
-  /** For a group whose members the reader may see: the people given its administration. */
-  administrators?: GroupCardAdministrator[];
-  /** For a group: whether the reader administers it, as the organization's administrators and the group's own do; its card then links to its page in Admin. */
+  /** For a group: whether the reader administers it, as the organization's administrators do; its card then links to its page in Admin. */
   administers?: boolean;
+  /** For a group: true when one or more IT policy exceptions lock its membership to IT administrators (BP51, 7.8a). */
+  membershipLocked?: boolean;
+  /** For a group: setting keys currently locking its membership to IT administrators. */
+  membershipLockSettings?: string[];
 }
 
 export interface PeopleSearchInput {
@@ -161,14 +156,12 @@ export const directoryCardSchema: JsonSchema = {
     groups: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: text, name: text } }, description: "The person's groups." },
     timeZone: { type: "string", description: "The person's time zone, as an IANA name, for their local time." },
     description: { type: "string", description: "For a group: what it is for." },
-    membersVisible: { type: "boolean", description: "For a group: whether the caller may see who is in it and who administers it, by the organization's rule." },
+    membersVisible: { type: "boolean", description: "For a group: whether the caller may see who is in it, by the organization's rule." },
     members: { type: "array", items: groupCardMemberSchema, description: `For a group whose members the caller may see: the people and the groups in it, each held group with its own members under it; at most ${GROUP_CARD_MEMBERS} in all.` },
     membersMore: { type: "boolean", description: "For a group: whether it has more members than members lists." },
-    administrators: {
-      type: "array", description: "For a group whose members the caller may see: the people given its administration.",
-      items: { type: "object", required: ["id", "name"], properties: { id: text, name: text, email: text } },
-    },
     administers: { type: "boolean", description: "For a group: whether the caller administers it, and may open its page in Admin." },
+    membershipLocked: { type: "boolean", description: "For a group: whether IT policy exceptions lock its membership to IT administrators." },
+    membershipLockSettings: { type: "array", items: text, description: "For a group: setting keys locking its membership to IT administrators." },
   },
 };
 
@@ -196,7 +189,7 @@ export const peopleCapabilities = {
   get: {
     ...base, id: "organization.people.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "organization.directory" }],
-    description: "The cards of people, groups or members' agents by id, as a mention names them: name, address, picture, reading, a person's groups and time zone, a group's description and size, an agent's person. A group's card also says whether the caller administers it and, where the organization lets the caller see them, its members, groups it holds with their members under them, and its administrators. Ids the caller may not find are left out exactly as ids that do not exist, so a name is drawn from an id only for whom the caller may find.",
+    description: "The cards of people, groups or members' agents by id, as a mention names them: name, address, picture, reading, a person's groups and time zone, a group's description and size, an agent's person. A group's card also says whether the caller administers it and, where the organization lets the caller see them, its members and groups it holds with their members under them. Ids the caller may not find are left out exactly as ids that do not exist, so a name is drawn from an id only for whom the caller may find.",
     input: { type: "object", required: ["ids"], additionalProperties: false, properties: { ids: { ...ids("The ids to read.", GET_LIMIT), minItems: 1 } } },
     output: { type: "object", required: ["people"], properties: { people: { type: "array", items: directoryCardSchema } } },
   },

@@ -6,6 +6,7 @@ import { taskStates, type TaskState } from "@open-workspace/core/task";
 import type { AuditRecord, AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 import { taskSchema } from "@open-workspace/server-core/tasks/capabilities";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 
@@ -59,6 +60,10 @@ const auditSchema: JsonSchema = {
         meter: { type: "string", description: "The model spend meter line (AGP-073, AGH-031)." },
         place: { type: "object", properties: { type: { type: "string" }, id: { type: "string" } }, description: "The meeting or space served by an appointed agent." },
         queued: { type: "string", description: "The task the call was answered with." }, undoes: { type: "string", description: "For an undo: the operation it undid." },
+        adminScope: {
+          type: "object", description: "The delegated department admin scope under which the act ran (BP51; DEP-020).",
+          properties: { scopeId: { type: "string" }, role: { type: "string" }, departmentId: { type: "string" }, includeDescendants: { type: "boolean" } },
+        },
       },
     },
     delegation: { type: "object", description: "The app the actor acted through, when an app did it for them, with the grant.", properties: { client: { type: "string" }, name: { type: "string" }, grant: { type: "string" }, task: { type: "string" } } },
@@ -87,6 +92,8 @@ const auditQuery = {
 } as const;
 /** The most records one export holds. Google's Admin console exports a log's search to a sheet by the same tens of thousands. */
 const EXPORT_MOST = 10_000;
+/** Cap on total audit records scanned when filtering for a delegated department admin (matches reports.ts SCAN_LIMIT). */
+const SCOPED_AUDIT_SCAN_LIMIT = 20_000;
 
 const CSV_COLUMNS = ["time", "actor_id", "actor_name", "actor_kind", "app", "channel", "capability", "outcome", "resource_type", "resource_id", "request_id", "correlation_id", "task_id", "task", "operation_id", "grant_id"];
 /**
@@ -108,8 +115,15 @@ export function auditCsv(records: AuditRecord[]) {
   return [CSV_COLUMNS.join(","), ...rows].join("\r\n") + "\r\n";
 }
 
-export function workCapabilities(options: { tasks?: Tasks; audit?: AuditRepository; events?: Events }): Capability[] {
-  const { tasks, audit, events } = options;
+export function workCapabilities(options: { tasks?: Tasks; audit?: AuditRepository; events?: Events; memberships?: Memberships }): Capability[] {
+  const { tasks, audit, events, memberships } = options;
+  /** Returns undefined for full org/deployment admins, or the set of allowed actor ids for a scoped reports.read dept admin. */
+  const auditScope = async (context: ExecutionContext): Promise<Set<string> | undefined> => {
+    if (administers(context.role) || context.scopes.includes("admin")) return undefined;
+    const scoped = await memberships?.scopedMemberIds?.(context.workspace, context.actor.id, "reports.read");
+    if (!scoped) throw new WorkspaceError("forbidden", "Only the organization's administrators or department administrators with reports.read see audit logs.");
+    return new Set([...scoped, context.actor.id]);
+  };
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
   const theirs = async (context: ExecutionContext, id: string) => {
     administering(context);
@@ -124,8 +138,26 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
     input: { type: "object", additionalProperties: false, properties: { ...auditQuery, before: { type: "string" }, limit } },
     output: { type: "array", items: auditSchema },
   }, async (input, context) => {
-    administering(context);
-    return audit.list({ workspace: context.workspace, ...input, limit: input.limit ?? 100 });
+    const allowedActors = await auditScope(context);
+    if (allowedActors && input.actor && !allowedActors.has(input.actor)) return [];
+    const want = input.limit ?? 100;
+    if (!allowedActors) return audit.list({ workspace: context.workspace, ...input, limit: want });
+    const records: AuditRecord[] = [];
+    let before = input.before;
+    let scanned = 0;
+    while (records.length < want && scanned < SCOPED_AUDIT_SCAN_LIMIT) {
+      const page = await audit.list({ workspace: context.workspace, ...input, ...(before ? { before } : {}), limit: 200 });
+      scanned += page.length;
+      for (const entry of page) {
+        if (allowedActors.has(entry.actor.id)) {
+          records.push(entry);
+          if (records.length >= want) break;
+        }
+      }
+      if (page.length < 200) break;
+      before = page[page.length - 1].id;
+    }
+    return records;
   }), capability<AuditQuery & { format: "csv" | "json"; limit?: number }>({
     ...query, id: "admin.audit.export", acts: [{ act: "export", resource: "admin.audit" }], audited: true,
     description: "The organization's audit log as a file to keep: the records a period, a person, a file and a kind of action pick, newest first, as CSV or JSON, with the file's name and media type. At most `limit` records (10,000 unless fewer are asked for); `truncated` says when there were more. For the organization's administrators (ENT-015).",
@@ -145,16 +177,23 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
       },
     },
   }, async ({ format, limit: most = EXPORT_MOST, ...filter }, context) => {
-    administering(context);
+    const allowedActors = await auditScope(context);
     const records: AuditRecord[] = [];
     let before: string | undefined;
     let truncated = false;
-    // Page by page, so that a large export never asks the database for everything at once.
-    while (records.length <= most) {
-      const page = await audit.list({ workspace: context.workspace, ...filter, ...(before ? { before } : {}), limit: 500 });
-      records.push(...page);
-      if (page.length < 500) break;
-      before = page[page.length - 1].id;
+    let scanned = 0;
+    if (!allowedActors || !filter.actor || allowedActors.has(filter.actor)) {
+      // Page by page, so that a large export never asks the database for everything at once.
+      while (records.length <= most) {
+        if (allowedActors && scanned >= SCOPED_AUDIT_SCAN_LIMIT) { truncated = true; break; }
+        const page = await audit.list({ workspace: context.workspace, ...filter, ...(before ? { before } : {}), limit: 500 });
+        scanned += page.length;
+        for (const entry of page) {
+          if (!allowedActors || allowedActors.has(entry.actor.id)) records.push(entry);
+        }
+        if (page.length < 500) break;
+        before = page[page.length - 1].id;
+      }
     }
     if (records.length > most) { records.length = most; truncated = true; }
     const day = (time: number) => new Date(time).toISOString().slice(0, 10);

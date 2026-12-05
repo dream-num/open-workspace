@@ -153,7 +153,7 @@ test("each member sets their own reading; an administrator sets anyone's; nobody
   assert.equal((await directory.update({ reading: "Wei La" }, context("vera", "guest"))).reading, "Wei La", "a guest names their own reading too");
 });
 
-test("PAT-11: a group's card shows its description, size, members with a held group's members under it, and its administrators", async () => {
+test("PAT-11: a group's card shows its description, size, and members with a held group's members under it", async () => {
   const { directory, repository } = await setup();
   await repository.putGroup({ workspace: "default", id: "g-east", name: "East", createdAt: 2 });
   await repository.addGroupMember("default", "g-east", "user", "wen");
@@ -161,7 +161,6 @@ test("PAT-11: a group's card shows its description, size, members with a held gr
   await repository.addGroupMember("default", "g-sales", "group", "g-east");
   await repository.addGroupMember("default", "g-sales", "user", "vera");
   await repository.putGroup({ workspace: "default", id: "g-sales", name: "Growth team", email: "growth@example.com", description: "Finds new customers", createdAt: 1 });
-  assert.ok(await repository.addGroupAdministrator("default", "g-sales", "bob"));
   const card = async (reader: ExecutionContext, id = "g-sales") => (await directory.get({ ids: [id] }, reader)).people[0];
 
   const greta = await card(context("greta", "member"));
@@ -174,9 +173,8 @@ test("PAT-11: a group's card shows its description, size, members with a held gr
       // Wen is in Growth team through East, and shown under it; the suspended Sam is shown nowhere.
       { kind: "group", id: "g-east", name: "East", memberCount: 2, members: [{ kind: "person", id: "wen", name: "Wen Li", email: "wen.li@example.com" }] },
     ],
-    administrators: [{ id: "bob", name: "Bob Grant", email: "bob@example.com" }],
   });
-  assert.equal((await card(context("bob", "member"))).administers, true, "the group's administrator, who is not in it");
+  assert.equal((await card(context("bob", "member"))).administers, false);
   assert.equal((await card(context("ada", "owner"))).administers, true, "the organization's administrator");
   assert.deepEqual((await directory.get({ ids: ["wen"] }, context("greta", "member"))).people[0].groups?.map(({ id }) => id), ["g-east", "g-sales"]);
   assert.deepEqual((await directory.get({ ids: ["g-sales"] }, context("vera", "guest"))).people, [], "a guest sees no group");
@@ -194,9 +192,7 @@ test("PAT-11: a group's card shows its description, size, members with a held gr
   assert.deepEqual((await directory.get({ ids: ["grace"] }, context("wen", "member"))).people[0].groups?.map(({ id }) => id), ["g-sales"]);
   assert.equal((await card(context("wen", "member"), "g-east")).membersVisible, true);
   assert.equal((await card(context("grace", "member"), "g-east")).membersVisible, false, "Grace is in Growth team, not in East");
-  const bob = await card(context("bob", "member"));
-  assert.deepEqual([bob.membersVisible, bob.administers, bob.members?.length], [true, true, 3], "its administrator sees them");
-  assert.equal((await card(context("ada", "admin"))).membersVisible, true, "so does the organization's administrator");
+  assert.equal((await card(context("ada", "admin"))).membersVisible, true, "the organization's administrator sees them");
 });
 
 test("a group card lists at most GROUP_CARD_MEMBERS members and says that there are more", async () => {

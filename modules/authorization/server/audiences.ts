@@ -3,7 +3,7 @@ import { AUDIENCE_DEFAULTS, type Audience, type AudiencePlaceType, type Audience
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import { groupAdminEvents } from "@open-workspace/core/group-administration";
+import { departmentEvents } from "@open-workspace/core/departments";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AudienceReader, Audiences, AudienceSource } from "@open-workspace/server-core/audiences";
@@ -78,7 +78,7 @@ export const audienceChanges = [
   "files.file.changed", "files.file.deleted", "files.file.transferred",
   "drive.drive.changed", "drive.drive.member.removed",
   "chat.message.removed", "chat.member.added", "chat.member.changed", "chat.member.removed", "chat.conversation.changed", "chat.conversation.deleted",
-  "organization.member.changed", ...Object.values(groupAdminEvents).map((event) => event.type),
+  "organization.member.changed", departmentEvents.adminScopeChanged.type, departmentEvents.moved.type,
   "knowledge.indexing.changed",
 ] as const;
 

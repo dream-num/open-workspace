@@ -21,6 +21,7 @@ import { initialContent } from "./initial-content.ts";
 import { queuedTools } from "./queue.ts";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
+import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { checkedDocBlocks, docBlockSchema, MAX_BLOCKS, type DocBlock } from "../generate/doc-draft.ts";
 import { allowedImageTypes, decodeImageInput, MAX_IMAGE_ALT, safeImageFilename, sanitizeAlt, type AllowedImageType } from "../generate/illustration.ts";
@@ -111,7 +112,7 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS], configuration: translateSettings(generationSettings, { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE], configuration: translateSettings(generationSettings, { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
   start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
@@ -428,7 +429,8 @@ export const office: ServerModule = {
     // What a model writes (BP19), where the models module runs: not queued with the tools above, since a call of a
     // model waits on its connection's queue and would hold a place of the headless one meanwhile.
     const models = services.find(MODELS);
-    const generated = models ? generationTools({ models, kit, documents, snapshots: collaboration ?? documents, textOf, license, configuration, repository, events }) : [];
+    const blobs = services.find(BLOB_STORAGE)?.area("blobs");
+    const generated = models ? generationTools({ models, kit, documents, snapshots: collaboration ?? documents, textOf, license, configuration, repository, events, blobs }) : [];
     // A tool that changes a document's content asks `edit` of it, or `write_worktree` where the caller's change is
     // held for review and goes to its worktree (AP5, AGP-025): an app is granted the one or the other.
     if (reviews) {
@@ -448,9 +450,14 @@ export const office: ServerModule = {
     for (const tool of [...tools, ...generated]) {
       if (tool.definition.kind !== "command" || tool.definition.execution === "task") continue;
       tool.authorizeResult = async (input, context, result) => {
-        const id = tool.definition.id === "office.document.create" ? (result as { id: string }).id
-          : tool.definition.id === "office.presentation.generate" ? (result as { file: { id: string } }).file.id : input.id;
-        if (typeof id !== "string" || !await documents.find(callerOf(context), id)) throw new WorkspaceError("not_found", "There is no such file.");
+        const created = result as { id?: string; file?: { id?: string }; applied?: boolean } | undefined;
+        // Preview-only calls (`apply: false`) on generate/canvas make no file when `id` is absent.
+        if ((tool.definition.id === "office.sheet.generate" || tool.definition.id === "office.sheet.canvas") && created?.applied === false && input.id === undefined) return;
+        const targetId = tool.definition.id === "office.document.create" ? created?.id
+          : (tool.definition.id === "office.presentation.generate" || tool.definition.id === "office.sheet.generate" || tool.definition.id === "office.sheet.canvas")
+            ? (created?.file?.id ?? input.id)
+            : input.id;
+        if (typeof targetId !== "string" || !await documents.find(callerOf(context), targetId)) throw new WorkspaceError("not_found", "There is no such file.");
       };
     }
     const registry = services.find(CAPABILITIES);

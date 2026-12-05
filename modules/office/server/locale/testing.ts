@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, SpokenDocumentRecord, WorktreeRecord } from "./repository.ts";
+import type { AiCellProvenanceRecord, DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, SpokenDocumentRecord, WorktreeRecord } from "./repository.ts";
 
 /* What every store of the Office module keeps, run against each: memory here, both databases in platform/database. */
 
@@ -106,5 +106,24 @@ export function officeRepositoryContract(name: string, make: () => OfficeReposit
     assert.deepEqual(await store.spokenDocument("default", "sp-1"), first);
     assert.equal(await store.latestSpokenDocument("other", "doc-1"), undefined);
     assert.equal(await store.spokenDocument("other", "sp-1"), undefined);
+  });
+
+  test(`${name}: AI cell provenance records are idempotent by id and listed newest first per file`, async () => {
+    const store = await make();
+    assert.deepEqual(await store.listAiProvenance("default", "sheet-1"), []);
+    const first: AiCellProvenanceRecord = {
+      workspace: "default", id: "prov-1", file: "sheet-1", sheet: "Sheet1", targetRange: "C2", capability: "office.sheet.ai.cell",
+      sourceRevision: 1, resultRevision: 2,
+      cells: [{ cell: "C2", prompt: "Summarize", contextRange: "A2:B2", value: "Summary" }],
+      createdAt: 100, createdBy: "ada",
+    };
+    assert.deepEqual(await store.saveAiProvenance(first), first);
+    assert.deepEqual(await store.saveAiProvenance({ ...first, targetRange: "D2" }), first);
+    const second: AiCellProvenanceRecord = {
+      ...first, id: "prov-2", targetRange: "C2:C3", sourceRevision: 2, resultRevision: 3, createdAt: 200,
+    };
+    assert.deepEqual(await store.saveAiProvenance(second), second);
+    assert.deepEqual((await store.listAiProvenance("default", "sheet-1")).map((entry) => entry.id), ["prov-2", "prov-1"]);
+    assert.deepEqual(await store.listAiProvenance("other", "sheet-1"), []);
   });
 }

@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { applyProofreadEdits, parsedCondense, parsedProofread, wordCount } from "./docs-ai.ts";
+
+test("wordCount counts English words and CJK characters", () => {
+  assert.equal(wordCount("The bridge opened on June 12."), 6);
+  assert.equal(wordCount("东桥通车计划"), 6);
+  assert.equal(wordCount(""), 0);
+});
+
+test("parsedProofread and applyProofreadEdits handle structured suggestions and selective apply", () => {
+  const original = "The box contain six bolts. Its ready for shiping.";
+  const parsed = parsedProofread({
+    suggestions: [
+      { category: "grammar", original: "box contain", replacement: "box contains", explanation: "Subject-verb agreement." },
+      { category: "spelling", original: "shiping", replacement: "shipping", explanation: "Double p in shipping." },
+    ],
+    correctedText: "The box contains six bolts. Its ready for shipping.",
+  }, original);
+  assert.equal(parsed.changed, true);
+  assert.equal(parsed.suggestions.length, 2);
+  assert.equal(parsed.suggestions[0].id, "s-1");
+  // Selective apply of only the first suggestion leaves the second untouched.
+  assert.equal(
+    applyProofreadEdits(original, [parsed.suggestions[0]]),
+    "The box contains six bolts. Its ready for shiping.",
+  );
+});
+
+test("parsedCondense returns validated heading and paragraph blocks with plain text", () => {
+  const result = parsedCondense({
+    blocks: [
+      { kind: "heading", level: 2, text: "Summary" },
+      { kind: "paragraph", text: "East Bridge passed inspection and reopens Monday." },
+    ],
+  });
+  assert.ok(result);
+  assert.equal(result.blocks.length, 2);
+  assert.equal(result.text, "## Summary\nEast Bridge passed inspection and reopens Monday.");
+});

@@ -200,7 +200,7 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
       await capability<Department>(departmentCapabilities.setChatSpace.id, {
         id: selected.id,
         enabled,
-        includeDescendants: true,
+        includeDescendants: selected.chatSpaceIncludeDescendants ?? true,
       });
       await reloadAll();
     } catch (error) {

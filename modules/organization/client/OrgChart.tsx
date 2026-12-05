@@ -8,7 +8,7 @@ import {
   departmentCapabilities, type Department, type OrgChartPerson, type OrgChartView,
 } from "@open-workspace/core/departments";
 import type { Member } from "@open-workspace/core/organization";
-import { capability, Failure, Heading, useRefusal } from "./shared";
+import { capability, Failure, Heading, useReader, useRefusal } from "./shared";
 
 /*
  * Directory › Org chart (BP51 Step C; DEP-024): interactive organizational chart displaying reporting lines
@@ -26,6 +26,7 @@ function userFromRoute(route: string): string | undefined {
 export default function OrgChart({ route }: AdminPageProps) {
   const t = useT();
   const idPrefix = useId();
+  const reader = useReader();
   const refusal = useRefusal();
   const refusalRef = useRef(refusal);
   refusalRef.current = refusal;
@@ -82,10 +83,17 @@ export default function OrgChart({ route }: AdminPageProps) {
     if (location.hash !== nextHash) location.hash = nextHash;
   }, []);
 
-  const sortedMembers = useMemo(
-    () => [...members].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })),
-    [members],
-  );
+  const visibleDeptIds = useMemo(() => new Set(departments.map((dept) => dept.id)), [departments]);
+  const sortedMembers = useMemo(() => {
+    const allowed = chart?.directoryRestricted && !reader.administers
+      ? members.filter((member) =>
+          member.userId === reader.id
+          || Boolean(member.primaryDepartmentId && visibleDeptIds.has(member.primaryDepartmentId))
+          || Boolean(member.secondaryDepartmentIds?.some((id) => visibleDeptIds.has(id))),
+        )
+      : members;
+    return [...allowed].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  }, [members, chart?.directoryRestricted, reader.administers, reader.id, visibleDeptIds]);
 
   return <>
     <Heading title={t("organization.orgchart.title")} lead={t("organization.orgchart.lead")}>

@@ -14,7 +14,8 @@ import type { DepartmentChatSpaces } from "@open-workspace/server-core/chat-post
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import {
-  isOrgAdmin, matchDepartmentAdmin, matchDepartmentMoveAdmin, matchMemberAdmin,
+  activeAdminScopesFor, isOrgAdmin, matchDepartmentAdmin, matchDepartmentMoveAdmin, matchMemberAdmin,
+  privilegesOnDepartment,
 } from "./admin-scopes.ts";
 import { displayPathsMap, syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
 import type { MemberNews } from "./index.ts";
@@ -270,6 +271,9 @@ export async function runCsvDepartmentImport(options: {
         });
         return undefined;
       }
+      for (const segment of segments) {
+        if (!checkFormula(segment, rowNum, "department_path", errors)) return undefined;
+      }
 
       let parent: WorkingDept | undefined;
       for (let i = 0; i < segments.length; i++) {
@@ -350,7 +354,7 @@ export async function runCsvDepartmentImport(options: {
             }
             const newPath = departmentIdPath(parent?.path, existing.id);
             for (const candidate of working.values()) {
-              if (isDescendantPath(candidate.path, existing.path)) {
+              if (isDescendantPath(candidate.path, previousPath)) {
                 candidate.path = rewriteSubtreePath(candidate.path, previousPath, newPath);
               }
             }
@@ -386,6 +390,18 @@ export async function runCsvDepartmentImport(options: {
           }
 
           if (leafSortOrder !== undefined && existing.sortOrder !== leafSortOrder) {
+            if (!orgAdmin && !existing.isNew) {
+              const matched = await matchDepartmentAdmin(store, context.workspace, context.actor.id, existing.id, "departments.manage");
+              if (!matched) {
+                errors.push({
+                  row: rowNum,
+                  column: "sort_order",
+                  code: "forbidden",
+                  message: `Row ${rowNum}: updating department "${existing.name}" is outside your delegated admin scope.`,
+                });
+                return undefined;
+              }
+            }
             existing.sortOrder = leafSortOrder;
             updated = true;
           }
@@ -495,9 +511,9 @@ export async function runCsvDepartmentImport(options: {
         // Creating a new department node!
         if (!orgAdmin) {
           // Delegated admin may create only under an existing department where they hold descending departments.manage,
-          // or under a newly planned child of such a department.
+          // or under a newly planned child of such a department (resolved from the deepest existing ancestor).
           const ancestorInDb = parent
-            ? ancestorIdsOf(parent.path).find((ancId) => !working.get(ancId)?.isNew)
+            ? [...ancestorIdsOf(parent.path)].reverse().find((ancId) => !working.get(ancId)?.isNew)
             : undefined;
           const matched = ancestorInDb
             ? await matchDepartmentAdmin(store, context.workspace, context.actor.id, ancestorInDb, "departments.manage", { requireDescendants: true })
@@ -817,19 +833,116 @@ export async function runCsvDepartmentImport(options: {
           const curMatch = currentDept.primaryDepartmentId
             ? await matchDepartmentAdmin(store, context.workspace, context.actor.id, currentDept.primaryDepartmentId, "departments.membership")
             : undefined;
-          const targetAncestor = nextPrimary
-            ? ancestorIdsOf(working.get(nextPrimary)?.path ?? "").find((id) => !working.get(id)?.isNew)
-            : undefined;
-          const nextMatch = targetAncestor
-            ? await matchDepartmentAdmin(store, context.workspace, context.actor.id, targetAncestor, "departments.membership")
-            : undefined;
-          if (!curMatch || !nextMatch) {
+          if (!curMatch) {
             errors.push({
               row: pm.row, code: "forbidden",
               message: `Row ${pm.row}: moving member "${pm.member.email ?? pm.member.userId}" is outside your delegated department scope.`,
             });
             continue;
           }
+          if (!nextPrimary) {
+            errors.push({
+              row: pm.row, code: "forbidden",
+              message: `Row ${pm.row}: department administrators cannot remove a member from all departments.`,
+            });
+            continue;
+          }
+          const nextPrimaryWorking = working.get(nextPrimary);
+          const nextPrimaryIsNew = nextPrimaryWorking?.isNew === true;
+          const targetAncestor = [...ancestorIdsOf(nextPrimaryWorking?.path ?? "")].reverse().find((id) => !working.get(id)?.isNew);
+          const nextMatch = targetAncestor
+            ? await matchDepartmentAdmin(
+                store, context.workspace, context.actor.id, targetAncestor, "departments.membership",
+                nextPrimaryIsNew ? { requireDescendants: true } : undefined,
+              )
+            : undefined;
+          if (!nextMatch) {
+            errors.push({
+              row: pm.row, code: "forbidden",
+              message: `Row ${pm.row}: moving member "${pm.member.email ?? pm.member.userId}" is outside your delegated department scope.`,
+            });
+            continue;
+          }
+          // Prevent cross-scope privilege escalation when moving a member to a different primary department (matches departments.ts).
+          if (currentDept.primaryDepartmentId && currentDept.primaryDepartmentId !== nextPrimary) {
+            const [callerScopes, dbDepts] = await Promise.all([
+              activeAdminScopesFor(store, context.workspace, context.actor.id),
+              store.departments(context.workspace, { includeArchived: true }),
+            ]);
+            const dbById = new Map(dbDepts.map((dept) => [dept.id, dept]));
+            const oldDept = dbById.get(currentDept.primaryDepartmentId);
+            const targetAnchorDept = targetAncestor ? dbById.get(targetAncestor) : undefined;
+            if (!oldDept || !targetAnchorDept) {
+              errors.push({
+                row: pm.row, code: "forbidden",
+                message: `Row ${pm.row}: moving member "${pm.member.email ?? pm.member.userId}" is outside your delegated department scope.`,
+              });
+              continue;
+            }
+            const oldPrivs = privilegesOnDepartment(callerScopes, oldDept, dbById);
+            const newPrivs = nextPrimaryIsNew
+              ? new Set(
+                  callerScopes.flatMap((scope) =>
+                    scope.scopes.some((target) => {
+                      if (!target.includeDescendants) return false;
+                      const root = dbById.get(target.departmentId);
+                      return Boolean(root && root.state === "active" && isDescendantPath(targetAnchorDept.path, root.path));
+                    })
+                      ? scope.privileges
+                      : [],
+                  ),
+                )
+              : privilegesOnDepartment(callerScopes, targetAnchorDept, dbById);
+            let escalates = false;
+            for (const priv of newPrivs) {
+              if (!oldPrivs.has(priv)) { escalates = true; break; }
+            }
+            if (escalates) {
+              errors.push({
+                row: pm.row, code: "forbidden",
+                message: `Row ${pm.row}: you cannot move "${pm.member.email ?? pm.member.userId}" to a department where you hold broader administrative privileges than their current department.`,
+              });
+              continue;
+            }
+          }
+          // Check delegated departments.membership scope on every added or removed secondary department.
+          let secondaryForbidden = false;
+          for (const secId of nextSecondary) {
+            if (!currentDept.secondaryDepartmentIds.includes(secId)) {
+              const secWorking = working.get(secId);
+              const secIsNew = secWorking?.isNew === true;
+              const secAnchor = [...ancestorIdsOf(secWorking?.path ?? "")].reverse().find((id) => !working.get(id)?.isNew);
+              const secMatch = secAnchor
+                ? await matchDepartmentAdmin(
+                    store, context.workspace, context.actor.id, secAnchor, "departments.membership",
+                    secIsNew ? { requireDescendants: true } : undefined,
+                  )
+                : undefined;
+              if (!secMatch) {
+                errors.push({
+                  row: pm.row, code: "forbidden",
+                  message: `Row ${pm.row}: adding a secondary department outside your delegated scope is forbidden.`,
+                });
+                secondaryForbidden = true;
+                break;
+              }
+            }
+          }
+          if (secondaryForbidden) continue;
+          for (const oldSecId of currentDept.secondaryDepartmentIds) {
+            if (!nextSecondary.includes(oldSecId)) {
+              const secMatch = await matchDepartmentAdmin(store, context.workspace, context.actor.id, oldSecId, "departments.membership");
+              if (!secMatch) {
+                errors.push({
+                  row: pm.row, code: "forbidden",
+                  message: `Row ${pm.row}: removing a secondary department outside your delegated scope is forbidden.`,
+                });
+                secondaryForbidden = true;
+                break;
+              }
+            }
+          }
+          if (secondaryForbidden) continue;
         }
         if (Object.keys(profilePatch).length > 0) {
           const profMatch = await matchMemberAdmin(store, context.workspace, context.actor.id, pm.member.userId, "people.manage");
@@ -933,6 +1046,10 @@ export async function runCsvDepartmentImport(options: {
             await store.updateDepartment(context.workspace, op.id, {
               name: op.name, code: op.code, sortOrder: op.sortOrder, state: current.state, updatedAt: at, version: nextVersion,
             });
+            if (fields.includes("name")) {
+              const subtree = await store.departmentSubtree(context.workspace, current.path);
+              for (const entry of subtree) touchedDeptIds.add(entry.id);
+            }
             await events?.publish(context, departmentEvents.changed.type, {
               departmentId: op.id, fields,
               ...(fields.includes("name") ? { name: op.name } : {}),
@@ -988,8 +1105,8 @@ export async function runCsvDepartmentImport(options: {
         await syncDepartmentGroups(store, context.workspace, touchedDeptIds, at);
       }
       if (!orgAdmin) {
-        const scopes = await store.adminScopes(context.workspace);
-        const first = scopes.find((entry) => entry.principalKind === "user" && entry.principalId === context.actor.id);
+        const scopes = await activeAdminScopesFor(store, context.workspace, context.actor.id);
+        const first = scopes[0];
         if (first && first.scopes[0]) {
           noteAudit(context, { adminScope: { scopeId: first.id, role: first.role, departmentId: first.scopes[0].departmentId, includeDescendants: first.scopes[0].includeDescendants } });
         }
@@ -1077,7 +1194,11 @@ export async function applyScimEnterpriseUser(options: {
 
         let node: Department | undefined;
         if (isLeaf && mapped.departmentCode) {
-          node = allDepts.find((d) => d.state === "active" && d.code === mapped.departmentCode);
+          const byCode = allDepts.find((d) => d.code === mapped.departmentCode);
+          if (byCode && byCode.state !== "active") {
+            throw new WorkspaceError("conflict", `SCIM department code "${mapped.departmentCode}" belongs to an archived department.`);
+          }
+          node = byCode;
         }
         node ??= activeByParentAndName(parentId, segment);
         if (!node) {
@@ -1164,9 +1285,19 @@ export async function applyScimEnterpriseUser(options: {
     }
 
     const updated = (await store.member(context.workspace, userId))!;
-    const notifyKeys = currentDepts.primaryDepartmentId !== nextPrimary && configuration
-      ? await configuration.departmentSettingKeys(context.workspace, [...touchedDeptIds])
-      : [];
+    let notifyKeys: string[] = [];
+    if (currentDepts.primaryDepartmentId !== nextPrimary && configuration) {
+      const policyDeptIds = new Set<string>();
+      if (currentDepts.primaryDepartmentId) {
+        const oldDept = await store.department(context.workspace, currentDepts.primaryDepartmentId);
+        if (oldDept) for (const id of ancestorIdsOf(oldDept.path)) policyDeptIds.add(id);
+      }
+      if (nextPrimary) {
+        const newDept = await store.department(context.workspace, nextPrimary);
+        if (newDept) for (const id of ancestorIdsOf(newDept.path)) policyDeptIds.add(id);
+      }
+      notifyKeys = await configuration.departmentSettingKeys(context.workspace, [...policyDeptIds]);
+    }
 
     return {
       result: {

@@ -119,11 +119,17 @@ function csvCell(value: string | number | undefined | null): string {
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
-function displayPathsOf(departments: readonly Department[]): Map<string, ReturnType<typeof formatDepartmentPath>> {
+function displayPathsOf(
+  departments: readonly Department[],
+  visible?: ReadonlySet<string>,
+): Map<string, ReturnType<typeof formatDepartmentPath>> {
   const byId = new Map(departments.map((department) => [department.id, department]));
   const result = new Map<string, ReturnType<typeof formatDepartmentPath>>();
   for (const department of departments) {
-    const names = ancestorIdsOf(department.path).map((id) => byId.get(id)?.name ?? id);
+    if (visible && !visible.has(department.id)) continue;
+    const names = ancestorIdsOf(department.path)
+      .filter((id) => !visible || visible.has(id))
+      .map((id) => byId.get(id)?.name ?? id);
     result.set(department.id, formatDepartmentPath(names));
   }
   return result;
@@ -594,6 +600,9 @@ export function createDepartments(options: {
           await store.updateDepartment(context.workspace, target.id, {
             name: target.name, code: target.code, sortOrder: target.sortOrder, state: "archived", updatedAt: now, version: nextVersion,
           });
+          if (target.chatSpaceId) {
+            await store.setDepartmentChatSpace(context.workspace, target.id, null, target.chatSpaceIncludeDescendants ?? true, now, nextVersion);
+          }
           await syncDepartmentGroups(store, context.workspace, [target.id], now);
           await events?.publish(context, departmentEvents.archived.type, {
             departmentId: target.id, parentId: target.parentId, path: target.path, version: nextVersion,
@@ -901,7 +910,7 @@ export function createDepartments(options: {
           repository.allMemberDepartments(context.workspace),
         ]);
         const visible = await visibleDepartmentIdsFor(repository, configuration, context, allDepts);
-        const displayPaths = displayPathsOf(allDepts);
+        const displayPaths = displayPathsOf(allDepts, visible);
         const deptById = new Map(allDepts.map((dept) => [dept.id, dept]));
 
         if (input.departmentId) {
@@ -911,10 +920,30 @@ export function createDepartments(options: {
           }
         }
 
-        const activeMembers = allMembers.filter((member) => member.state === "active" && member.role !== "guest");
+        const allActiveMembers = allMembers.filter((member) => member.state === "active" && member.role !== "guest");
+        // Under restricted directoryVisibility, restrict the org chart population strictly to members belonging
+        // (primary or secondary) to at least one visible department plus the caller themselves (DEP-021, DEP-024).
+        let visibleMemberIds: Set<string> | undefined;
+        if (visible !== undefined) {
+          visibleMemberIds = new Set<string>();
+          if (allActiveMembers.some((member) => member.userId === context.actor.id)) {
+            visibleMemberIds.add(context.actor.id);
+          }
+          for (const member of allActiveMembers) {
+            const dm = memberDeptMap.get(member.userId);
+            if (!dm) continue;
+            const inVisible = (dm.primaryDepartmentId !== null && visible.has(dm.primaryDepartmentId))
+              || dm.secondaryDepartmentIds.some((deptId) => visible.has(deptId));
+            if (inVisible) visibleMemberIds.add(member.userId);
+          }
+        }
+
+        const activeMembers = visibleMemberIds
+          ? allActiveMembers.filter((member) => visibleMemberIds.has(member.userId))
+          : allActiveMembers;
         const memberById = new Map(activeMembers.map((member) => [member.userId, member]));
 
-        // Compute direct reports map across active members of this workspace.
+        // Compute direct reports map strictly across visible active members of this workspace.
         const directReportsByManager = new Map<string, Member[]>();
         for (const member of activeMembers) {
           if (member.managerId && memberById.has(member.managerId)) {
@@ -931,6 +960,7 @@ export function createDepartments(options: {
         const headsByDept = new Map<string, DepartmentHead[]>();
         for (const head of allHeads) {
           if (visible && !visible.has(head.departmentId)) continue;
+          if (!memberById.has(head.memberId)) continue;
           headUserIds.add(head.memberId);
           const list = headsByDept.get(head.departmentId);
           if (list) list.push(head);
@@ -973,11 +1003,11 @@ export function createDepartments(options: {
         let scopedMemberIds: Set<string> | undefined;
         if (input.departmentId) {
           const deptMembers = (await repository.departmentMembers(context.workspace, input.departmentId, true))
-            .filter((entry) => !visible || visible.has(entry.departmentId));
+            .filter((entry) => (!visible || visible.has(entry.departmentId)) && memberById.has(entry.memberId));
           scopedMemberIds = new Set(deptMembers.map((entry) => entry.memberId));
         }
 
-        // Determine focus person: explicit userId, or department's first head / root member, or caller.
+        // Determine focus person: explicit userId (must be in visibleMemberIds -> else 404), or department head/root, or caller.
         let focusMember: Member | undefined;
         if (input.userId) {
           focusMember = memberById.get(input.userId);
@@ -993,6 +1023,7 @@ export function createDepartments(options: {
           focusMember = memberById.get(context.actor.id) ?? activeMembers[0];
         }
 
+        // Walk upward strictly within visibleMemberIds; stop immediately at any hidden manager.
         const managers: OrgChartPerson[] = [];
         if (focusMember) {
           const seen = new Set<string>([focusMember.userId]);
@@ -1044,6 +1075,7 @@ export function createDepartments(options: {
           directReports,
           roots,
           ...(department ? { department } : {}),
+          ...(visible !== undefined ? { directoryRestricted: true } : {}),
         };
       },
     },
@@ -1054,12 +1086,12 @@ export function createDepartments(options: {
         const includeDescendants = input.includeDescendants ?? true;
         const now = clock();
 
-        const target = await repository.department(context.workspace, input.id);
-        if (!target) throw new WorkspaceError("not_found", "There is no such department in this organization.");
         await requireOrgOrDepartmentAdmin(
           repository, context, input.id, "groups.department",
           "Only organization administrators or department administrators with groups.department over this department can manage its Chat space.",
         );
+        const target = await repository.department(context.workspace, input.id);
+        if (!target) throw new WorkspaceError("not_found", "There is no such department in this organization.");
         if (target.state !== "active") {
           throw new WorkspaceError("conflict", "Archived departments cannot have an active Chat space.");
         }

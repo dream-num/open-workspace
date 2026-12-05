@@ -272,28 +272,41 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     let directReportCounts: Map<string, number> | undefined;
     let memberDeptsMap: Map<string, { primaryDepartmentId: string | null; secondaryDepartmentIds: string[] }> | undefined;
     let deptDisplayPaths: Map<string, string> | undefined;
+    let inVisibleDept: (userId: string) => boolean = () => true;
     if (seen.organization && members.length > 0) {
       const [allOrgMembers, allDepts, allMemberDepts] = await Promise.all([
         repository.members(context.workspace),
         repository.departments(context.workspace, { includeArchived: true }),
-        repository.allMemberDepartments(context.workspace, members.map((m) => m.userId)),
+        repository.allMemberDepartments(context.workspace, visibleDepts ? undefined : members.map((m) => m.userId)),
       ]);
       activeOrgMembers = new Map(
         allOrgMembers.filter((m) => m.state === "active" && m.role !== "guest").map((m) => [m.userId, m]),
       );
+      memberDeptsMap = allMemberDepts;
+      if (visibleDepts !== undefined) {
+        inVisibleDept = (userId: string): boolean => {
+          if (userId === context.actor.id) return true;
+          const dm = allMemberDepts.get(userId);
+          if (!dm) return false;
+          return (dm.primaryDepartmentId !== null && visibleDepts.has(dm.primaryDepartmentId))
+            || dm.secondaryDepartmentIds.some((deptId) => visibleDepts.has(deptId));
+        };
+      }
       directReportCounts = new Map<string, number>();
       for (const m of activeOrgMembers.values()) {
+        if (!inVisibleDept(m.userId)) continue;
         if (m.managerId && activeOrgMembers.has(m.managerId)) {
           directReportCounts.set(m.managerId, (directReportCounts.get(m.managerId) ?? 0) + 1);
         }
       }
-      memberDeptsMap = allMemberDepts;
       const byDeptId = new Map(allDepts.map((d) => [d.id, d]));
       deptDisplayPaths = new Map();
       for (const d of allDepts) {
         if (d.state !== "active") continue;
         if (visibleDepts && !visibleDepts.has(d.id)) continue;
-        const names = ancestorIdsOf(d.path).map((id) => byDeptId.get(id)?.name ?? id);
+        const names = ancestorIdsOf(d.path)
+          .filter((id) => !visibleDepts || visibleDepts.has(id))
+          .map((id) => byDeptId.get(id)?.name ?? id);
         deptDisplayPaths.set(d.id, formatDepartmentPath(names));
       }
     }
@@ -314,10 +327,12 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
           card.departmentId = primaryDeptId;
           card.departmentPath = deptDisplayPaths.get(primaryDeptId);
         }
-        const manager = member.managerId ? activeOrgMembers?.get(member.managerId) : undefined;
-        if (manager) card.manager = { id: manager.userId, name: manager.name };
-        const reports = directReportCounts?.get(member.userId) ?? 0;
-        if (reports > 0) card.directReportCount = reports;
+        if (inVisibleDept(member.userId)) {
+          const manager = member.managerId ? activeOrgMembers?.get(member.managerId) : undefined;
+          if (manager && inVisibleDept(manager.userId)) card.manager = { id: manager.userId, name: manager.name };
+          const reports = directReportCounts?.get(member.userId) ?? 0;
+          if (reports > 0) card.directReportCount = reports;
+        }
       }
       const zone = await sources.timeZone?.(context.workspace, member.userId).catch(() => undefined);
       if (zone) card.timeZone = zone;

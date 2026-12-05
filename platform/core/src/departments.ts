@@ -166,6 +166,8 @@ export interface OrgChartView {
     displayPath?: DepartmentPath;
     heads: OrgChartPerson[];
   };
+  /** True when `organization.directoryVisibility` restricts the caller to a subset of departments/members. */
+  directoryRestricted?: boolean;
 }
 
 /** A single department change planned or applied by `organization.department.import.csv` (DEP-026). */
@@ -548,6 +550,7 @@ export const orgChartViewSchema: JsonSchema = {
         heads: { type: "array", items: orgChartPersonSchema },
       },
     },
+    directoryRestricted: { type: "boolean" },
   },
 };
 

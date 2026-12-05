@@ -2367,7 +2367,7 @@ export function createChat(deps: ChatDeps) {
       }
       const nextName = input.name?.trim();
       if (nextName && nextName !== conversation.name) {
-        const updated = { ...conversation, name: nextName, updatedAt: now() };
+        const updated = { ...conversation, name: nextName, changedAt: now() };
         await repository.atomically(workspace, async (store) => {
           await store.putConversation(updated);
           await publish(context, "chat.conversation.changed", { conversation: conversation.id, fields: ["name"] }, conversation.id);

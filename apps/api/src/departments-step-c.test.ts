@@ -219,17 +219,38 @@ for (const engine of engines) {
     // Guests are refused orgchart and do NOT see departmentPath/directReportCount on people.get!
     assert.equal((await capability(departmentCapabilities.orgChart.id, {}, guest)).status, 403);
 
-    // Enforce organization.directoryVisibility = own_and_descendants on orgchart & people.get!
+    // Enforce organization.directoryVisibility = own_and_descendants on orgchart & people.get (Findings #1 & #2)!
     await ok("admin.setting.change", { key: "organization.directoryVisibility", value: "own_and_descendants", expectedVersion: 0 }, ada);
     // Carol is in /Sales/East -> cannot filter by Engineering (/Engineering is hidden!)
     assert.equal((await capability(departmentCapabilities.orgChart.id, { departmentId: eng.id }, carol)).status, 404);
+    // Bob is in /Sales (hidden parent of /Sales/East) -> Carol CANNOT query Bob's org chart (404)!
+    assert.equal((await capability(departmentCapabilities.orgChart.id, { userId: "bob" }, carol)).status, 404);
+    // Carol's own org chart must NOT leak hidden parent manager Bob or Ada, hidden ancestor "Sales", or hidden roots!
+    const carolRestrictedChart = await ok<OrgChartView>(departmentCapabilities.orgChart.id, { userId: "carol" }, carol);
+    assert.equal(carolRestrictedChart.directoryRestricted, true);
+    assert.equal(carolRestrictedChart.focus?.managerId, null, "Hidden managerId must be nulled under directoryVisibility");
+    assert.equal(carolRestrictedChart.focus?.primaryDepartment?.displayPath, "/East", "Hidden ancestor name 'Sales' must be omitted from displayPath");
+    assert.deepEqual(carolRestrictedChart.managers, [], "Hidden ancestor managers must not appear in managers chain");
+    assert.deepEqual(carolRestrictedChart.peers, [], "Peers under a hidden manager must not be leaked");
+    assert.deepEqual(carolRestrictedChart.roots.map((r) => r.userId).sort(), ["carol", "dave"], "Only visible-department members may appear in roots");
     // Dave's primary dept is /Engineering (hidden from Carol), secondary is /Sales/East (visible to Carol):
-    // In Carol's view of Dave's org chart & PersonCard, /Engineering is stripped!
+    // In Carol's view of Dave's org chart & PersonCard, /Engineering and hidden manager Bob are stripped!
     const daveChartAsCarol = await ok<OrgChartView>(departmentCapabilities.orgChart.id, { userId: "dave" }, carol);
     assert.equal(daveChartAsCarol.focus?.primaryDepartment, undefined, "Hidden primary department must be omitted from orgchart");
-    assert.deepEqual(daveChartAsCarol.focus?.secondaryDepartments?.map((d) => d.id), [east.id]);
-    const daveCardAsCarol = (await ok<{ people: DirectoryCard[] }>("organization.people.get", { ids: ["dave"] }, carol)).people[0];
-    assert.equal(daveCardAsCarol.departmentPath, undefined, "Hidden primary department must be omitted from PersonCard");
+    assert.equal(daveChartAsCarol.focus?.managerId, null, "Hidden manager must be omitted on visible colleague");
+    assert.deepEqual(daveChartAsCarol.focus?.secondaryDepartments?.map((d) => d.displayPath), ["/East"]);
+    // PersonCard (`organization.people.get`) under directoryVisibility (Finding #2):
+    const restrictedCards = (await ok<{ people: DirectoryCard[] }>("organization.people.get", { ids: ["carol", "bob", "dave"] }, carol)).people;
+    const carolCardRestricted = restrictedCards.find((c) => c.id === "carol")!;
+    const bobCardRestricted = restrictedCards.find((c) => c.id === "bob")!;
+    const daveCardRestricted = restrictedCards.find((c) => c.id === "dave")!;
+    assert.equal(carolCardRestricted.departmentPath, "/East", "Hidden ancestor 'Sales' must be omitted from PersonCard departmentPath");
+    assert.equal(carolCardRestricted.manager, undefined, "Hidden manager Bob must not leak on Carol's PersonCard");
+    assert.equal(bobCardRestricted.departmentPath, undefined, "Hidden department must be omitted from Bob's PersonCard");
+    assert.equal(bobCardRestricted.manager, undefined, "Hidden manager must not leak on hidden Bob's PersonCard");
+    assert.equal(bobCardRestricted.directReportCount, undefined, "directReportCount must not leak for hidden Bob");
+    assert.equal(daveCardRestricted.departmentPath, undefined, "Hidden primary department must be omitted from PersonCard");
+    assert.equal(daveCardRestricted.manager, undefined, "Hidden manager Bob must not leak on Dave's PersonCard");
     // Hidden Engineering department groups must not appear in Carol's group list!
     const carolGroups = await ok<Group[]>("organization.group.list", {}, carol);
     assert.equal(carolGroups.some((g) => g.departmentId === eng.id), false, "Hidden department groups must be filtered from group.list");
@@ -279,7 +300,7 @@ for (const engine of engines) {
     assert.equal(secondImport.summary.departmentsMoved, 0);
     assert.equal(secondImport.summary.membersUpdated, 0);
 
-    // Verify formula injection guard blocks `=CMD|...` in dry run and refuses apply!
+    // Verify formula injection guard blocks `=CMD|...` in BOTH text fields AND department_path segments (Finding #5)!
     const formulaCsv = [
       "department_path,department_code,email,title",
       "/Revenue/Safe,REV-SAFE,bob@example.com,=HYPERLINK(\"http://evil\",\"click\")",
@@ -288,11 +309,21 @@ for (const engine of engines) {
     assert.ok(formulaDry.errors.some((e) => e.code === "formula_injection"), "Formula injection must be flagged in dry run");
     assert.equal((await capability(departmentCapabilities.importCsv.id, { csv: formulaCsv, dryRun: false }, ada)).status, 400);
 
+    const segmentFormulaCsv = [
+      "department_path",
+      "/Sales/=CMD|calc!A0",
+      "/Sales/+1+1",
+      "/Sales/-2+3",
+    ].join("\n");
+    const segmentFormulaDry = await ok<CsvDepartmentImportResult>(departmentCapabilities.importCsv.id, { csv: segmentFormulaCsv, dryRun: true }, ada);
+    assert.equal(segmentFormulaDry.errors.filter((e) => e.code === "formula_injection").length, 3, "Every injected path segment must be rejected");
+    assert.equal((await capability(departmentCapabilities.importCsv.id, { csv: segmentFormulaCsv, dryRun: false }, ada)).status, 400);
+
     // Oversized CSV upload is rejected cleanly!
     const oversized = "department_path\n" + "a".repeat(CSV_IMPORT_MAX_BYTES + 100);
     assert.equal((await capability(departmentCapabilities.importCsv.id, { csv: oversized, dryRun: true }, ada)).status, 400);
 
-    // Delegated admin scope enforcement on CSV import:
+    // Delegated admin scope enforcement on CSV import (Finding #3):
     // Grant Dave delegated admin over /Engineering only; Dave can import under /Engineering, NOT under /Sales!
     await ok("organization.adminscope.assign", {
       principalKind: "user",
@@ -305,10 +336,110 @@ for (const engine of engines) {
     assert.ok(daveOutOfScope.errors.some((e) => e.code === "forbidden"), "Delegated admin cannot import outside their scope");
     assert.equal((await capability(departmentCapabilities.importCsv.id, { csv: outOfScopeCsv, dryRun: false }, dave)).status, 400);
 
+    // Delegated admin CANNOT mutate sort_order on an out-of-scope department matched by code!
+    const sortOrderHijackCsv = "department_path,department_code,sort_order\n/Sales,SLS,99\n";
+    const sortHijackDry = await ok<CsvDepartmentImportResult>(departmentCapabilities.importCsv.id, { csv: sortOrderHijackCsv, dryRun: true }, dave);
+    assert.ok(sortHijackDry.errors.some((e) => e.code === "forbidden"), "sort_order-only update outside scope must be refused");
+    assert.equal((await capability(departmentCapabilities.importCsv.id, { csv: sortOrderHijackCsv, dryRun: false }, dave)).status, 400);
+
     const inScopeCsv = "department_path,department_code\n/Engineering/Platform,ENG-PLAT\n";
     const daveInScope = await ok<CsvDepartmentImportResult>(departmentCapabilities.importCsv.id, { csv: inScopeCsv, dryRun: false }, dave);
     assert.equal(daveInScope.applied, true);
     assert.equal(daveInScope.summary.departmentsCreated, 1);
+    const platformDept = (await ok<{ departments: Department[] }>(departmentCapabilities.list.id, { search: "Platform" }, ada)).departments[0]!;
+
+    // Non-root delegated admin (scoped to /Engineering/Platform ONLY, not /Engineering) CAN create /Engineering/Platform/Infra!
+    const eve = await person("eve", "member");
+    await ok(departmentCapabilities.setMemberDepartments.id, { userId: "eve", primaryDepartmentId: platformDept.id }, ada);
+    await ok("organization.adminscope.assign", {
+      principalKind: "user",
+      principalId: "eve",
+      scopes: [{ departmentId: platformDept.id, includeDescendants: true }],
+      privileges: ["departments.manage", "departments.membership"],
+    }, ada);
+    const nonRootCreateCsv = "department_path,department_code\n/Engineering/Platform/Infra,ENG-INFRA\n";
+    const eveCreateRes = await ok<CsvDepartmentImportResult>(departmentCapabilities.importCsv.id, { csv: nonRootCreateCsv, dryRun: false }, eve);
+    assert.equal(eveCreateRes.applied, true);
+    assert.equal(eveCreateRes.summary.departmentsCreated, 1);
+
+    // Delegated admin CANNOT escalate privileges by moving a member from a dept with fewer privs to one with broader privs,
+    // nor add a secondary department outside their scope!
+    const frank = await person("frank", "member");
+    await ok(departmentCapabilities.setMemberDepartments.id, { userId: "frank", primaryDepartmentId: platformDept.id }, ada);
+    // Give eve broader privileges (including people.manage) on /Sales/East, while she only has departments.manage+membership on Platform:
+    await ok("organization.adminscope.assign", {
+      principalKind: "user",
+      principalId: "eve",
+      scopes: [{ departmentId: east.id, includeDescendants: true }],
+      privileges: ["departments.membership", "people.manage"],
+    }, ada);
+    const escalateCsv = `department_path,email\n/Sales/East,frank@example.com\n`;
+    const escalateDry = await ok<CsvDepartmentImportResult>(departmentCapabilities.importCsv.id, { csv: escalateCsv, dryRun: true }, eve);
+    assert.ok(escalateDry.errors.some((e) => e.code === "forbidden"), "Cross-scope privilege escalation via CSV move must be blocked");
+    // Adding an out-of-scope secondary department (/Sales) via CSV must be blocked!
+    const secOutOfScopeCsv = `department_path,email,secondary_departments\n/Engineering/Platform,frank@example.com,/Sales\n`;
+    const secDry = await ok<CsvDepartmentImportResult>(departmentCapabilities.importCsv.id, { csv: secOutOfScopeCsv, dryRun: true }, eve);
+    assert.ok(secDry.errors.some((e) => e.code === "forbidden"), "Adding out-of-scope secondary department via CSV must be blocked");
+
+    // Finding #4: Subtree move in CSV rewrites BOTH parent AND descendant paths cleanly!
+    const moveSubtreeCsv = "department_path,department_code\n/Revenue/EMEA/Platform,ENG-PLAT\n";
+    const movedSubtree = await ok<CsvDepartmentImportResult>(departmentCapabilities.importCsv.id, { csv: moveSubtreeCsv, dryRun: false }, ada);
+    assert.equal(movedSubtree.applied, true);
+    assert.equal(movedSubtree.summary.departmentsMoved, 1);
+    const infraAfterMove = (await ok<{ departments: Department[] }>(departmentCapabilities.list.id, { search: "Infra" }, ada)).departments[0]!;
+    assert.equal(infraAfterMove.displayPath, "/Revenue/EMEA/Platform/Infra", "CSV subtree move must rewrite descendant paths cleanly");
+
+    // -------------------------------------------------------------------------
+    // 5. Additional regression coverage: subtree move group resync, member
+    //    suspend/reactivate/remove syncing groups & Chat spaces, delegated
+    //    `groups.department` boundary on `space.set`, and archive clearing chatSpaceId.
+    // -------------------------------------------------------------------------
+    // Subtree move (`organization.department.move`) updates old and new ancestor automatic department groups!
+    const revenueDept = (await ok<{ departments: Department[] }>(departmentCapabilities.list.id, { search: "Revenue" }, ada)).departments.find((d) => d.name === "Revenue")!;
+    const revGroupBeforeMove = await ok<{ id: string }[]>("organization.group.members", { id: revenueDept.groupId }, ada);
+    assert.ok(revGroupBeforeMove.some((m) => m.id === "frank"), "Frank (in Platform under Revenue/EMEA) must be in Revenue and below");
+    await ok(departmentCapabilities.move.id, { id: platformDept.id, parentId: eng.id }, ada);
+    const revGroupAfterMove = await ok<{ id: string }[]>("organization.group.members", { id: revenueDept.groupId }, ada);
+    assert.equal(revGroupAfterMove.some((m) => m.id === "frank"), false, "Moving Platform back to Engineering removes Frank from Revenue and below");
+    const engGroupAfterMove = await ok<{ id: string }[]>("organization.group.members", { id: eng.groupId }, ada);
+    assert.ok(engGroupAfterMove.some((m) => m.id === "frank"), "Moving Platform back to Engineering adds Frank to Engineering and below");
+
+    // Delegated admin `groups.department` boundary on `organization.department.space.set`:
+    // Unauthorized non-admin probing a non-existent department receives 403 (not 404), and out-of-scope gets 403!
+    assert.equal((await capability(departmentCapabilities.setChatSpace.id, { id: "no-such-dept", enabled: true }, bob)).status, 403);
+    assert.equal((await capability(departmentCapabilities.setChatSpace.id, { id: sales.id, enabled: true }, dave)).status, 403);
+    // Grant Dave `groups.department` on Engineering -> Dave CAN enable Chat space on Engineering!
+    await ok("organization.adminscope.assign", {
+      principalKind: "user",
+      principalId: "dave",
+      scopes: [{ departmentId: eng.id, includeDescendants: true }],
+      privileges: ["groups.department"],
+    }, ada);
+    const engWithSpace = await ok<Department>(departmentCapabilities.setChatSpace.id, { id: eng.id, enabled: true, includeDescendants: true }, dave);
+    assert.ok(engWithSpace.chatSpaceId, "Delegated admin with groups.department can enable department Chat space");
+    const engSpaceId = engWithSpace.chatSpaceId!;
+
+    // Suspending Frank removes him from Engineering department group AND Engineering Chat space;
+    // reactivating restores him; removing him removes him from both!
+    await ok("organization.member.update", { userId: "frank", state: "suspended" }, ada);
+    assert.equal((await ok<{ id: string }[]>("organization.group.members", { id: eng.groupId }, ada)).some((m) => m.id === "frank"), false, "Suspended member removed from dept group");
+    assert.equal((await ok<{ id: string }[]>("chat.member.list", { conversation: engSpaceId }, dave)).some((m) => m.id === "frank"), false, "Suspended member removed from dept Chat space");
+
+    await ok("organization.member.update", { userId: "frank", state: "active" }, ada);
+    assert.ok((await ok<{ id: string }[]>("organization.group.members", { id: eng.groupId }, ada)).some((m) => m.id === "frank"), "Reactivated member restored to dept group");
+    assert.ok((await ok<{ id: string }[]>("chat.member.list", { conversation: engSpaceId }, dave)).some((m) => m.id === "frank"), "Reactivated member restored to dept Chat space");
+
+    await ok("organization.member.remove", { userId: "frank" }, ada);
+    assert.equal((await ok<{ id: string }[]>("organization.group.members", { id: eng.groupId }, ada)).some((m) => m.id === "frank"), false, "Removed member removed from dept group");
+    assert.equal((await ok<{ id: string }[]>("chat.member.list", { conversation: engSpaceId }, dave)).some((m) => m.id === "frank"), false, "Removed member removed from dept Chat space");
+
+    // Archiving an empty department with a linked Chat space clears `chatSpaceId` to null!
+    const tempDept = await ok<Department>(departmentCapabilities.create.id, { name: "TempLab" }, ada);
+    const tempWithSpace = await ok<Department>(departmentCapabilities.setChatSpace.id, { id: tempDept.id, enabled: true }, ada);
+    assert.ok(tempWithSpace.chatSpaceId);
+    const tempArchived = await ok<Department>(departmentCapabilities.archive.id, { id: tempDept.id }, ada);
+    assert.equal(tempArchived.state, "archived");
+    assert.equal(tempArchived.chatSpaceId, null, "Archiving a department must clear its linked chatSpaceId");
 
     // SCIM 2.0 enterprise mapping (DEP-027, DAT-12): pure mapper + MEMBERSHIPS.applyScimEnterpriseUser!
     assert.deepEqual(mapScimDepartmentPath("Engineering/Backend"), {

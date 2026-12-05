@@ -23,6 +23,7 @@ import {
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AUTHORIZATION, type AudienceGain } from "@open-workspace/server-core/authorization";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { CAPABILITIES, callOf, ConfirmedActChanged, confirmedActOf, contextFor, holdToConfirmed, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { AUDIT_LOG, recordedFirst, Unrecorded } from "@open-workspace/server-core/audit";
@@ -136,7 +137,7 @@ const settings: ServerConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS], provides: [DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, REGION_POLICY], provides: [DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -145,6 +146,16 @@ export const files: ServerModule = {
   },
   async start({ app, config, allow }, services) {
     const blobs = services.get(BLOB_STORAGE).area("blobs");
+    const region = services.find(REGION_POLICY);
+    region?.declareProviders("files", async () => [{
+      id: "files.storage",
+      name: "Drive catalog and object storage",
+      kind: "storage",
+      region: region.homeRegion?.() ?? "local-primary",
+      stores: true,
+      processes: false,
+      private: true,
+    }]);
     // Bytes a change stops naming go once it has committed. One that cannot be removed now is left to the sweep.
     const filesRepository = services.get(FILES_REPOSITORY);
     const release = async (keys: string[]) => {

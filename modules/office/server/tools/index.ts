@@ -24,6 +24,7 @@ import { queuedTools } from "./queue.ts";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { checkedDocBlocks, docBlockSchema, MAX_BLOCKS, type DocBlock } from "../generate/doc-draft.ts";
 import { allowedImageTypes, decodeImageInput, MAX_IMAGE_ALT, safeImageFilename, sanitizeAlt, type AllowedImageType } from "../generate/illustration.ts";
@@ -119,8 +120,18 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE], configuration: translateSettings([...generationSettings, ...brandingSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)] },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY], configuration: translateSettings([...generationSettings, ...brandingSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)] },
   start({ config }, services) {
+    const region = services.find(REGION_POLICY);
+    region?.declareProviders("office", async () => [{
+      id: "office.documents",
+      name: "Office collaboration snapshots and headless engine",
+      kind: "database",
+      region: region.homeRegion?.() ?? "local-primary",
+      stores: true,
+      processes: true,
+      private: true,
+    }]);
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
     const main = services.find(COLLABORATION);

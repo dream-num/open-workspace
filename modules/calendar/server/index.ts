@@ -23,6 +23,7 @@ import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { schedulingUse } from "./scheduling.ts";
 import { IDENTITY, LOCAL_USER } from "@open-workspace/server-core/identity";
 import { ACCOUNT_ADDRESSES, MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
@@ -380,7 +381,7 @@ export const calendarSettings: ServerConfigDefinition[] = [
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS], provides: [BUSY_TIME, CALL_EVENTS],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS, REGION_POLICY], provides: [BUSY_TIME, CALL_EVENTS],
     configuration: translateSettings(calendarSettings, { "zh-CN": settingsZhCN }),
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
       description: "Chooses a time inside two members' joint openings using the caller's timing preference." }],
@@ -391,6 +392,16 @@ export const calendar: ServerModule = {
   start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("calendar", new URL("../skills/", import.meta.url));
+    const region = services.find(REGION_POLICY);
+    region?.declareProviders("calendar", async () => [{
+      id: "calendar.events",
+      name: "Calendar events and booking store",
+      kind: "database",
+      region: region.homeRegion?.() ?? "local-primary",
+      stores: true,
+      processes: false,
+      private: true,
+    }]);
     const time = services.find(TIME) ?? createTimeService();
     const repository = services.get(CALENDAR_REPOSITORY);
     const registry = services.find(CAPABILITIES);

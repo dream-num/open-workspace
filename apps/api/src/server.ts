@@ -115,6 +115,7 @@ import { parseTrustedProxies, requestTransport } from "@open-workspace/server-co
 import { administers, type Member } from "@open-workspace/core/organization";
 import { createContext, SERVICE_LABELS, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { MONITORING_HEALTH } from "@open-workspace/server-core/monitoring";
+import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { installationSignIn } from "./installation.ts";
 import { serveLive } from "./live.ts";
 import { errorFields, fastifyLogger, observeRequests, REQUEST_ID, ROUTE, silent, type Logger, type Routed } from "./logs.ts";
@@ -440,7 +441,13 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
     // Each audit record also goes to the journal, which keeps those of calls that took access away.
     audit: journal ? { ...database.work.audit, add: async (record, options) => { await database.work.audit.add(record, options); journal!.audited(record); } } : database.work.audit,
-    gate: (id, definition) => holdGate(hold, id, definition.kind),
+    gate: async (id, definition, context) => {
+      await holdGate(hold, id, definition.kind);
+      if (definition.effect !== "none" && definition.module !== "region" && definition.module !== "regionfixture" && definition.module !== "regiontarget") {
+        const region = started?.find(REGION_POLICY);
+        if (region) await region.check(context, "store", { service: definition.module });
+      }
+    },
     // Administration reaches apps over MCP only where the organization opened it (ADM-06, AT-50).
     administrationOverMcp: async (workspace) => await configuration.value<boolean>("workspace.mcpAdministration", { organization: workspace }) ?? false,
     // Long work runs in the worker as whoever asked, checked again when it runs (decision 0021).
@@ -726,7 +733,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   app.addHook("onRequest", async (request, reply) => {
     if (!isContentHost(request.headers.host)) return;
     const path = request.url.split("?", 1)[0];
-    if (loaded.some(({ manifest }) => manifest.id === "sites") && request.method === "GET" && (path.startsWith("/t/") || path === "/_workspace/bridge.js")) return;
+    if (loaded.some(({ manifest }) => manifest.id === "sites") && request.method === "GET" && (path.startsWith("/t/") || path.startsWith("/p/") || path === "/_workspace/bridge.js")) return;
     return reply.code(404).header("Cache-Control", "no-store").send({ message: "Not found." });
   });
   // Collects the schema of every route declared from here on into one description of the interface.

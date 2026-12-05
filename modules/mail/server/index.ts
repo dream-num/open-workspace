@@ -84,7 +84,18 @@ export const mail = {
     // G7: where each provider keeps the organization's mail, asked of its residency policy where the region module is (G9).
     const region = services.find(REGION_POLICY);
     const regions = mailRegions(settings, region);
-    region?.declareProviders("mail", (workspace) => regions.placements(workspace));
+    region?.declareProviders("mail", async (workspace) => {
+      const external = await regions.placements(workspace);
+      return [{
+        id: "mail.workspace",
+        name: "Workspace mailbox store",
+        kind: "database",
+        region: region.homeRegion?.() ?? "local-primary",
+        stores: true,
+        processes: false,
+        private: true,
+      }, ...external];
+    });
     const accounts = createAccounts({
       settings, repository, secrets: services.find(SECRETS), events, audit, origin, regions,
       checkImap: (server, secret) => imap!.check(server, secret),

@@ -72,8 +72,29 @@ export function isScheduledAssistantFlow(definition: FlowDocument): boolean {
 const IMPORT_BLOCKING_CODES = new Set([
   "document_field", "document_version", "document_schema", "task_shape", "task_name", "task_name_taken", "task_kind",
   "function_name", "function_missing", "function_version", "module_blocked", "starter_unknown", "starter_blocked",
+  "expression_invalid", "listen_unknown", "listen_blocked", "listen_calendar", "listen_private",
   "too_many_steps", "too_many_ai_steps", "too_many_branches", "nesting_too_deep",
 ]);
+
+const MAX_IMPORT_DEPTH = 32;
+const FORBIDDEN_IMPORT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function assertSafeImportedTree(value: unknown, depth = 0): void {
+  if (depth > MAX_IMPORT_DEPTH) {
+    throw new WorkspaceError("invalid_input", `The imported Open Workflow document exceeds the maximum nesting depth of ${MAX_IMPORT_DEPTH}.`);
+  }
+  if (!value || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    for (const item of value) assertSafeImportedTree(item, depth + 1);
+    return;
+  }
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (FORBIDDEN_IMPORT_KEYS.has(key)) {
+      throw new WorkspaceError("invalid_input", `The imported Open Workflow document contains a forbidden property name (${key}).`);
+    }
+    assertSafeImportedTree((value as Record<string, unknown>)[key], depth + 1);
+  }
+}
 
 export interface DocumentOptions {
   owners?: TaskOwners;
@@ -581,24 +602,39 @@ export function documentCapabilities(options: DocumentOptions) {
     const format = input.format ?? "auto";
     let parsed: unknown;
     try {
-      parsed = format === "json" ? JSON.parse(input.content) : parseYaml(input.content);
+      parsed = format === "json" ? JSON.parse(input.content) : parseYaml(input.content, { maxAliasCount: 25 });
     } catch (problem) {
       throw new WorkspaceError("invalid_input", `The imported Open Workflow document could not be parsed as ${format === "auto" ? "YAML or JSON" : format.toUpperCase()}: ${problem instanceof Error ? problem.message : String(problem)}`);
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new WorkspaceError("invalid_input", "The imported Open Workflow document must be a YAML or JSON object.");
     }
+    assertSafeImportedTree(parsed);
     const raw = parsed as FlowDocument;
-    const title = (input.name ?? raw.document?.title ?? raw.document?.name ?? "").trim() || "Imported flow";
+    if (raw.document !== undefined && (!raw.document || typeof raw.document !== "object" || Array.isArray(raw.document))) {
+      throw new WorkspaceError("invalid_input", "The imported Open Workflow document header (document) must be an object.");
+    }
+    const rawDoc = raw.document as Record<string, unknown> | undefined;
+    for (const field of ["title", "name", "namespace", "version"] as const) {
+      if (rawDoc && rawDoc[field] !== undefined && typeof rawDoc[field] !== "string") {
+        throw new WorkspaceError("invalid_input", `The imported Open Workflow document field document.${field} must be a string.`);
+      }
+    }
+    const docTitle = typeof rawDoc?.title === "string" ? rawDoc.title : undefined;
+    const docName = typeof rawDoc?.name === "string" ? rawDoc.name : undefined;
+    const docNamespace = typeof rawDoc?.namespace === "string" ? rawDoc.namespace : undefined;
+    const docVersion = typeof rawDoc?.version === "string" ? rawDoc.version : undefined;
+    const inputName = typeof input.name === "string" ? input.name.trim() : "";
+    const title = (inputName || docTitle || docName || "").trim() || "Imported flow";
     const candidate: FlowDocument = {
       ...raw,
       document: {
-        ...(raw.document && typeof raw.document === "object" ? raw.document : {} as FlowDocument["document"]),
-        namespace: raw.document?.namespace || context.workspace,
-        name: raw.document?.name || title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "flow",
-        version: raw.document?.version || "1.0.0",
-        title: input.name?.trim() || raw.document?.title || title,
-      },
+        ...(rawDoc ?? {} as FlowDocument["document"]),
+        namespace: docNamespace?.trim() || context.workspace,
+        name: docName?.trim() || title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "flow",
+        version: docVersion?.trim() || "1.0.0",
+        title: inputName || docTitle || title,
+      } as FlowDocument["document"],
     };
     const { findings } = await verify(context, candidate);
     const blocking = findings.filter((finding) => finding.severity === "error" && IMPORT_BLOCKING_CODES.has(finding.code));

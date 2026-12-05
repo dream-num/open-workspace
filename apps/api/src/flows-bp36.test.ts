@@ -200,6 +200,55 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(badMcp.isError, true);
     assert.match(badMcp.text, /nonexistent\.capability\.run/);
 
+    // 3b. Import hardening: non-string header fields, prototype pollution keys, excessive raw depth, malformed expression, unknown listen event.
+    const nonStringTitle = await at.capability("automation.flow.import", {
+      content: JSON.stringify({ document: { dsl: "1.0.0", namespace: "default", name: "num-title", version: "1.0.0", title: 123 }, do: [] }),
+      format: "json",
+    }, at.ada);
+    assert.equal(nonStringTitle.status, 400);
+    assert.match(String(nonStringTitle.body.message), /document\.title must be a string/i);
+
+    const protoKey = await at.capability("automation.flow.import", {
+      content: '{"__proto__":{"polluted":true},"document":{"dsl":"1.0.0","namespace":"default","name":"p","version":"1.0.0"},"do":[]}',
+      format: "json",
+    }, at.ada);
+    assert.equal(protoKey.status, 400);
+    assert.match(String(protoKey.body.message), /forbidden property name \(__proto__\)/i);
+
+    let deepObj: Record<string, unknown> = { leaf: true };
+    for (let i = 0; i < 35; i++) deepObj = { nested: deepObj };
+    const tooDeepRaw = await at.capability("automation.flow.import", {
+      content: JSON.stringify({ document: { dsl: "1.0.0", namespace: "default", name: "raw-deep", version: "1.0.0", metadata: deepObj }, do: [] }),
+      format: "json",
+    }, at.ada);
+    assert.equal(tooDeepRaw.status, 400);
+    assert.match(String(tooDeepRaw.body.message), /maximum nesting depth of 32/i);
+
+    const badExpr = await at.capability("automation.flow.import", {
+      content: JSON.stringify({
+        document: { dsl: "1.0.0", namespace: "default", name: "bad-expr", version: "1.0.0" },
+        do: [{ check: { set: { x: "${ 1 + }" } } }],
+      }),
+      format: "json",
+    }, at.ada);
+    assert.equal(badExpr.status, 400);
+    assert.match(String(badExpr.body.message), /cannot be imported/i);
+
+    const badListen = await at.capability("automation.flow.import", {
+      content: JSON.stringify({
+        document: { dsl: "1.0.0", namespace: "default", name: "bad-listen", version: "1.0.0" },
+        do: [{ waitFor: { listen: { to: { one: { with: { type: "nonexistent.event.happened" } } } } } }],
+      }),
+      format: "json",
+    }, at.ada);
+    assert.equal(badListen.status, 400);
+    assert.match(String(badListen.body.message), /nonexistent\.event\.happened/);
+
+    // 3c. Cross-user isolation: another member cannot export Ada's private flow.
+    const grace = await at.server.person("grace", "member");
+    const graceExport = await at.capability("automation.flow.export", { id: created.id, format: "yaml" }, grace);
+    assert.ok([403, 404].includes(graceExport.status), `${graceExport.status}: ${JSON.stringify(graceExport.body)}`);
+
     // 4. Enforce Studio-equivalent branch & nesting limits cleanly with clear messages.
     await at.setOrgSetting("automation.branchesPerFlow", 2);
     const tooManyBranches: FlowDocument = {
@@ -273,6 +322,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(listedMcp.value.limit, 10);
     assert.equal(listedMcp.value.availability.state, "ready");
     assert.ok(listedMcp.value.actions.some((entry) => entry.id === morning.id && entry.enabled));
+
+    // Cross-user isolation: another member cannot see Ada's personal scheduled assistant actions.
+    const grace = await at.server.person("grace", "member");
+    const graceScheduleList = await at.ok<ScheduledActionList>("copilot.schedule.list", {}, grace);
+    assert.equal(graceScheduleList.actions.length, 0);
+    assert.equal(graceScheduleList.activeCount, 0);
 
     // 5. Advance injectable clock to 09:00 EST (14:00Z) on March 6: scheduled assistant action fires and records output!
     await script(answer({ summary: "Roadmap Q1 is ready for review.", items: ["Review BP36", "Check schedule"] }));

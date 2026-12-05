@@ -44,6 +44,16 @@ function presented(platform: ChatPlatformConnector, bearer: string): Record<stri
   return platform.bearerHeader === undefined ? { authorization: `${platform.authorizationScheme ?? "Bearer"} ${bearer}` } : { [platform.bearerHeader]: bearer };
 }
 
+/** Attaches the bearer either as the platform's query parameter (WeCom's `access_token`) or as a request header. */
+function withBearer(platform: ChatPlatformConnector, request: { url: string; headers: Record<string, string> }, bearer: string): { url: string; headers: Record<string, string> } {
+  if (platform.bearerQueryParam !== undefined) {
+    const url = new URL(request.url);
+    url.searchParams.set(platform.bearerQueryParam, bearer);
+    return { url: url.href, headers: { ...request.headers } };
+  }
+  return { url: request.url, headers: { ...request.headers, ...presented(platform, bearer) } };
+}
+
 interface QueuedIdentification {
   id: string;
   /** The mark of what requests were sent with when this was queued. It names references, never a secret. */
@@ -100,8 +110,9 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     }
     if (authorize) await authorize();
     try {
-      response = await transport({ method: request.method, url: request.url, body: request.body,
-        headers: { ...request.headers, ...presented(platform, bearer) }, timeoutMs: ATTEMPT_TIMEOUT });
+      const authorized = withBearer(platform, request, bearer);
+      response = await transport({ method: request.method, url: authorized.url, body: request.body,
+        headers: authorized.headers, timeoutMs: ATTEMPT_TIMEOUT });
       result = interpret(response);
     } catch {
       // A transport or parser error may contain the authorization header or the platform's raw response.
@@ -154,8 +165,9 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     const bearer = await bearerFor(platform, credentials);
     if (typeof bearer !== "string") throw new WorkspaceError(bearer.failed === "rate_limited" ? "rate_limited" : "unavailable", "The chat platform did not issue a bearer.");
     try {
-      const { status, body } = await transport({ method: request.method, url: request.url, body: request.body,
-        headers: { ...request.headers, ...presented(platform, bearer) }, timeoutMs: ATTEMPT_TIMEOUT });
+      const authorized = withBearer(platform, request, bearer);
+      const { status, body } = await transport({ method: request.method, url: authorized.url, body: request.body,
+        headers: authorized.headers, timeoutMs: ATTEMPT_TIMEOUT });
       return { status, body };
     } catch {
       // A transport error may contain the authorization header.

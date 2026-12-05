@@ -5,6 +5,10 @@ import { taskStates, type TaskState } from "./task.ts";
 export interface PlatformDelivery {
   headers: Readonly<Record<string, string | readonly string[] | undefined>>;
   rawBody: string;
+  /** Query parameters as received by the HTTP server, for platforms whose signature or verification lives in the URL (WeCom). */
+  query?: Readonly<Record<string, string | readonly string[] | undefined>>;
+  /** HTTP method when relevant (for example GET for WeCom callback URL verification). Absent defaults to POST. */
+  method?: string;
 }
 
 /** The platform's statement of who spoke, never a workspace identity. It only selects a link established
@@ -189,6 +193,14 @@ export interface ChatPlatformConnector {
    * scheme (DingTalk's `x-acs-dingtalk-access-token`). Absent, the caller sends Authorization with
    * `authorizationScheme`. A request the connector builds names neither header. */
   readonly bearerHeader?: string;
+  /** Where a platform carries the bearer in a URL query parameter instead of a header (WeCom's `access_token`).
+   * Absent, the caller sends it in `bearerHeader` or `Authorization`. A request the connector builds never names this parameter. */
+  readonly bearerQueryParam?: string;
+  /** HTTP method used for setup verification challenges: `"POST"` by default, or `"GET"` for platforms such as WeCom. */
+  readonly challengeMethod?: "GET" | "POST";
+  /** How a setup verification challenge is answered over HTTP: JSON `{"challenge": …}` by default, or `"text"` for
+   * plain text (WeCom's decrypted `echostr`). */
+  readonly challengeFormat?: "json" | "text";
   /** Present where the platform signs what it delivers with keys it publishes, not with a credential (Bot
    * Framework's OpenID metadata, then the key set it names). Given the answers read so far, in order, it names the
    * next address to read or returns the keys. The caller reads them outside any transaction, keeps them for the
@@ -272,7 +284,8 @@ function object(properties: Record<string, JsonSchema>, required = Object.keys(p
 
 export const platformDeliverySchema = object({
   headers: { type: "object", additionalProperties: { anyOf: [text, { type: "array", items: text }] } }, rawBody: text,
-});
+  query: { type: "object", additionalProperties: { anyOf: [text, { type: "array", items: text }] } }, method: text,
+}, ["headers", "rawBody"]);
 export const platformSpeakerSchema = object({ platform: id, workspace: id, user: id });
 export const platformLinkSchema = object({
   organization: id, speaker: platformSpeakerSchema, account: id, linkedAt: { type: "integer" }, lastUsedAt: { type: "integer" }, revokedAt: { type: "integer" },

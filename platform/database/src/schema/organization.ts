@@ -1,4 +1,8 @@
 import type { AdminScope, AdminScopeTarget, DelegatableAdminPrivilege, Department, DepartmentHead, DepartmentMember, DepartmentState } from "@open-workspace/core/departments";
+import type {
+  GroupArchiveVisibility, GroupJoinPolicy, GroupJoinRequest, GroupJoinRequestState, GroupModerationPolicy, GroupModerationState,
+  GroupPost, GroupPostPolicy, GroupRole, GroupSettings, GroupTopic, GroupTopicStatus, TargetAudience, TargetAudienceDepartmentTarget,
+} from "@open-workspace/core/groups";
 import type { Group, GroupKind, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import type { Migration } from "./migration.ts";
@@ -182,6 +186,91 @@ const departmentGroupsAndSpaces = `
   ALTER TABLE workspace_departments ADD COLUMN chat_space_include_descendants INTEGER NOT NULL DEFAULT 1;
 `;
 
+const groupsForBusinessTables = (time: "INTEGER" | "BIGINT") => `
+  ALTER TABLE workspace_group_members ADD COLUMN role TEXT NOT NULL DEFAULT 'member';
+  CREATE TABLE workspace_group_settings (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL,
+    join_policy TEXT NOT NULL DEFAULT 'invited_only',
+    post_policy TEXT NOT NULL DEFAULT 'members',
+    archive_visibility TEXT NOT NULL DEFAULT 'members',
+    discoverable INTEGER NOT NULL DEFAULT 1,
+    collaborative_inbox INTEGER NOT NULL DEFAULT 0,
+    moderation_policy TEXT NOT NULL DEFAULT 'none',
+    distribution_enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at ${time} NOT NULL,
+    updated_by TEXT,
+    PRIMARY KEY (workspace_id, group_id),
+    FOREIGN KEY (workspace_id, group_id) REFERENCES workspace_groups (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE TABLE workspace_group_topics (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    author_id TEXT NOT NULL,
+    moderation_state TEXT NOT NULL DEFAULT 'approved',
+    moderated_by TEXT,
+    moderated_at ${time},
+    rejection_reason TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    assignee_id TEXT,
+    resolution_note TEXT,
+    created_at ${time} NOT NULL,
+    updated_at ${time} NOT NULL,
+    last_post_at ${time} NOT NULL,
+    UNIQUE (workspace_id, id),
+    FOREIGN KEY (workspace_id, group_id) REFERENCES workspace_groups (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX workspace_group_topics_group ON workspace_group_topics (workspace_id, group_id, last_post_at DESC);
+  CREATE TABLE workspace_group_posts (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL,
+    topic_id TEXT NOT NULL,
+    author_id TEXT NOT NULL,
+    body TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'web',
+    moderation_state TEXT NOT NULL DEFAULT 'approved',
+    moderated_by TEXT,
+    moderated_at ${time},
+    rejection_reason TEXT,
+    created_at ${time} NOT NULL,
+    FOREIGN KEY (workspace_id, group_id) REFERENCES workspace_groups (workspace_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, topic_id) REFERENCES workspace_group_topics (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX workspace_group_posts_topic ON workspace_group_posts (workspace_id, topic_id, created_at ASC);
+  CREATE TABLE workspace_group_join_requests (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    message TEXT,
+    state TEXT NOT NULL DEFAULT 'pending',
+    reviewed_by TEXT,
+    reviewed_at ${time},
+    created_at ${time} NOT NULL,
+    FOREIGN KEY (workspace_id, group_id) REFERENCES workspace_groups (workspace_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, user_id) REFERENCES memberships (workspace_id, user_id) ON DELETE CASCADE
+  );
+  CREATE INDEX workspace_group_join_requests_group ON workspace_group_join_requests (workspace_id, group_id, state, created_at DESC);
+  CREATE TABLE workspace_target_audiences (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT,
+    group_ids_json TEXT NOT NULL DEFAULT '[]',
+    department_targets_json TEXT NOT NULL DEFAULT '[]',
+    entire_organization INTEGER NOT NULL DEFAULT 0,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL,
+    created_at ${time} NOT NULL,
+    updated_at ${time} NOT NULL,
+    UNIQUE (workspace_id, id)
+  );
+  CREATE UNIQUE INDEX workspace_target_audiences_name ON workspace_target_audiences (workspace_id, lower(name));
+`;
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
@@ -202,7 +291,9 @@ export const organizationMigrations: Migration[] = [{
 // Delegated department admin scopes and removal of W16 group administrators (BP51 Step B, decision 0074).
 { id: 476, name: "delegated department admin scopes and drop W16 group administrators", sqlite: adminScopesTable("INTEGER"), postgres: adminScopesTable("BIGINT"), removes: { since: "0.1.0" } },
 // Automatic department groups and optional department Chat spaces (BP51 Step C, decision 0074; DEP-022, DEP-023).
-{ id: 480, name: "automatic department groups and department chat spaces", sqlite: departmentGroupsAndSpaces, postgres: departmentGroupsAndSpaces }];
+{ id: 480, name: "automatic department groups and department chat spaces", sqlite: departmentGroupsAndSpaces, postgres: departmentGroupsAndSpaces },
+// Groups for Business: group roles, settings, discussion topics & posts, collaborative inbox, join requests and target audiences (BP25).
+{ id: 495, name: "groups for business settings, discussions, collaborative inbox, join requests and target audiences", sqlite: groupsForBusinessTables("INTEGER"), postgres: groupsForBusinessTables("BIGINT") }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
 export interface OrganizationRow { id: string; name: string; join_policy: string; created_at: number; created_by: string; group_members?: string }
@@ -314,3 +405,95 @@ export const departmentMemberRow = (row: DepartmentMemberRow): DepartmentMember 
   ...(row.title ? { title: row.title } : {}), ...(row.manager_id ? { managerId: row.manager_id } : {}),
   ...(row.employee_id ? { employeeId: row.employee_id } : {}), ...(row.cost_center ? { costCenter: row.cost_center } : {}),
 });
+
+export interface GroupSettingsRow {
+  workspace_id: string; group_id: string; join_policy: string; post_policy: string; archive_visibility: string;
+  discoverable: number; collaborative_inbox: number; moderation_policy: string; distribution_enabled: number;
+  updated_at: number; updated_by: string | null;
+}
+export const groupSettingsRow = (row: GroupSettingsRow): GroupSettings => ({
+  workspace: row.workspace_id,
+  groupId: row.group_id,
+  joinPolicy: row.join_policy as GroupJoinPolicy,
+  postPolicy: row.post_policy as GroupPostPolicy,
+  archiveVisibility: row.archive_visibility as GroupArchiveVisibility,
+  discoverable: Number(row.discoverable) === 1,
+  collaborativeInbox: Number(row.collaborative_inbox) === 1,
+  moderationPolicy: row.moderation_policy as GroupModerationPolicy,
+  distributionEnabled: Number(row.distribution_enabled) === 1,
+  updatedAt: Number(row.updated_at),
+  ...(row.updated_by ? { updatedBy: row.updated_by } : {}),
+});
+
+export interface GroupTopicRow {
+  id: string; workspace_id: string; group_id: string; subject: string; author_id: string;
+  author_name: string | null; author_email: string | null;
+  moderation_state: string; moderated_by: string | null; moderated_at: number | null; rejection_reason: string | null;
+  status: string; assignee_id: string | null; assignee_name: string | null; resolution_note: string | null;
+  post_count: number; created_at: number; updated_at: number; last_post_at: number;
+}
+export const groupTopicRow = (row: GroupTopicRow): GroupTopic => ({
+  id: row.id, workspace: row.workspace_id, groupId: row.group_id, subject: row.subject,
+  authorId: row.author_id, authorName: row.author_name ?? row.author_id, ...(row.author_email ? { authorEmail: row.author_email } : {}),
+  moderationState: row.moderation_state as GroupModerationState,
+  ...(row.moderated_by ? { moderatedBy: row.moderated_by } : {}),
+  ...(row.moderated_at === null ? {} : { moderatedAt: Number(row.moderated_at) }),
+  ...(row.rejection_reason ? { rejectionReason: row.rejection_reason } : {}),
+  status: row.status as GroupTopicStatus,
+  ...(row.assignee_id ? { assigneeId: row.assignee_id } : {}),
+  ...(row.assignee_name ? { assigneeName: row.assignee_name } : {}),
+  ...(row.resolution_note ? { resolutionNote: row.resolution_note } : {}),
+  postCount: Number(row.post_count),
+  createdAt: Number(row.created_at), updatedAt: Number(row.updated_at), lastPostAt: Number(row.last_post_at),
+});
+
+export interface GroupPostRow {
+  id: string; workspace_id: string; group_id: string; topic_id: string; author_id: string;
+  author_name: string | null; author_email: string | null;
+  body: string; source: string; moderation_state: string;
+  moderated_by: string | null; moderated_at: number | null; rejection_reason: string | null; created_at: number;
+}
+export const groupPostRow = (row: GroupPostRow): GroupPost => ({
+  id: row.id, workspace: row.workspace_id, groupId: row.group_id, topicId: row.topic_id,
+  authorId: row.author_id, authorName: row.author_name ?? row.author_id, ...(row.author_email ? { authorEmail: row.author_email } : {}),
+  body: row.body, source: row.source === "email" ? "email" : "web",
+  moderationState: row.moderation_state as GroupModerationState,
+  ...(row.moderated_by ? { moderatedBy: row.moderated_by } : {}),
+  ...(row.moderated_at === null ? {} : { moderatedAt: Number(row.moderated_at) }),
+  ...(row.rejection_reason ? { rejectionReason: row.rejection_reason } : {}),
+  createdAt: Number(row.created_at),
+});
+
+export interface GroupJoinRequestRow {
+  id: string; workspace_id: string; group_id: string; user_id: string;
+  user_name: string | null; user_email: string | null;
+  message: string | null; state: string; reviewed_by: string | null; reviewed_at: number | null; created_at: number;
+}
+export const groupJoinRequestRow = (row: GroupJoinRequestRow): GroupJoinRequest => ({
+  id: row.id, workspace: row.workspace_id, groupId: row.group_id, userId: row.user_id,
+  userName: row.user_name ?? row.user_id, ...(row.user_email ? { userEmail: row.user_email } : {}),
+  ...(row.message ? { message: row.message } : {}),
+  state: row.state as GroupJoinRequestState,
+  ...(row.reviewed_by ? { reviewedBy: row.reviewed_by } : {}),
+  ...(row.reviewed_at === null ? {} : { reviewedAt: Number(row.reviewed_at) }),
+  createdAt: Number(row.created_at),
+});
+
+export interface TargetAudienceRow {
+  id: string; workspace_id: string; name: string; description: string | null;
+  group_ids_json: string; department_targets_json: string;
+  entire_organization: number; is_default: number;
+  created_by: string; created_at: number; updated_at: number;
+}
+export const targetAudienceRow = (row: TargetAudienceRow): TargetAudience => ({
+  id: row.id, workspace: row.workspace_id, name: row.name,
+  ...(row.description ? { description: row.description } : {}),
+  groupIds: JSON.parse(row.group_ids_json) as string[],
+  departmentTargets: JSON.parse(row.department_targets_json) as TargetAudienceDepartmentTarget[],
+  entireOrganization: Number(row.entire_organization) === 1,
+  isDefault: Number(row.is_default) === 1,
+  createdBy: row.created_by, createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+});
+
+export const groupMemberRoleOf = (role: string | null | undefined): GroupRole | undefined =>
+  role === "owner" || role === "manager" ? role : undefined;

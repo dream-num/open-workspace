@@ -423,6 +423,7 @@ export default {
   "workspace.share.aFolder": "某个文件夹",
   "workspace.share.access": "访问权限",
   "workspace.share.addPeopleAndGroups": "添加用户和群组",
+  "workspace.share.anyoneInAudience": "{name} 中的任何人",
   "workspace.share.anyoneInOrganization.commenter": "此组织中获得链接的任何人都可以评论",
   "workspace.share.anyoneInOrganization.editor": "此组织中获得链接的任何人都可以编辑",
   "workspace.share.anyoneInOrganization.manager": "此组织中获得链接的任何人都可以管理",

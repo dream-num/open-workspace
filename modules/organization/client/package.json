@@ -5,7 +5,8 @@
   "type": "module",
   "description": "The organization's pages in Admin: users, groups, roles, domains, the organization's settings and, for the deployment, its organizations",
   "exports": {
-    ".": "./admin.tsx"
+    ".": "./admin.tsx",
+    "./groups": "./manifest.tsx"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
@@ -13,6 +14,13 @@
     "@open-workspace/intl": "workspace:*"
   },
   "openWorkspace": {
+    "client": [
+      {
+        "export": "groups",
+        "from": "./groups",
+        "order": 9
+      }
+    ],
     "admin": [
       {
         "export": "organizationPages",

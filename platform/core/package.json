@@ -39,6 +39,7 @@
     "./extensions": "./src/extensions.ts",
     "./files": "./src/files.ts",
     "./glossaries": "./src/glossaries.ts",
+    "./groups": "./src/groups.ts",
     "./html-text": "./src/html-text.ts",
     "./knowledge": "./src/knowledge.ts",
     "./language-packs": "./src/language-packs.ts",

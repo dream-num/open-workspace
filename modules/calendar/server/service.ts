@@ -231,13 +231,31 @@ export function eventCapabilities(options: {
     parseRecurrence(text, kind);
     return text;
   }
-  async function checkedAttendees(workspace: string, ids: string[]): Promise<string[]> {
+  async function checkedAttendees(context: ExecutionContext, ids: string[]): Promise<string[]> {
     const unique = [...new Set(ids)];
     if (!memberships) return unique;
-    const found = await names(workspace, unique);
-    const missing = unique.filter((id) => !found.has(id));
-    if (missing.length) invalid(`${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not in this organization: only its members are invited here.`);
-    return unique;
+    const found = await names(context.workspace, unique);
+    const expanded: string[] = [];
+    const missing: string[] = [];
+    for (const id of unique) {
+      if (found.has(id)) { expanded.push(id); continue; }
+      const rawGroupId = id.startsWith("group:") ? id.slice("group:".length) : id;
+      if (
+        context.role !== "guest"
+        && memberships.groupExists
+        && memberships.groupMemberUsers
+        && await memberships.groupExists(context.workspace, rawGroupId)
+      ) {
+        if (memberships.canSeeGroupMembers && !await memberships.canSeeGroupMembers(context, rawGroupId)) {
+          throw new WorkspaceError("forbidden", "This organization shows a group's members only to the people in it and to organization administrators.");
+        }
+        for (const memberId of await memberships.groupMemberUsers(context.workspace, rawGroupId)) expanded.push(memberId);
+        continue;
+      }
+      missing.push(id);
+    }
+    if (missing.length) invalid(`${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not in this organization: only its members or groups are invited here.`);
+    return [...new Set(expanded)];
   }
 
   /* ---- Events as they are shown. ---- */
@@ -410,21 +428,32 @@ export function eventCapabilities(options: {
     if (!authorization) throw new WorkspaceError("unavailable", "Sharing calendars needs the authorization module, which this server does not run.");
     const ref = (type: string) => ({ workspace: context.workspace, type, id: record.id });
     const [onCalendar, onFreeBusy] = await Promise.all([authorization.access(context, ref(CALENDAR)), authorization.access(context, ref(FREE_BUSY))]);
-    const entries: { subject: { kind: "user" | "group"; id: string }; level: AccessLevel; name?: string }[] = [];
+    const entries: { subject: { kind: "user" | "group" | "organization.audience"; id: string }; level: AccessLevel; name?: string }[] = [];
+    const isCalendarSubject = (kind: string): kind is "user" | "group" | "organization.audience" =>
+      kind === "user" || kind === "group" || kind === "organization.audience";
     const key = (subject: { kind: string; id?: string }) => `${subject.kind}:${subject.id ?? ""}`;
     for (const grant of onCalendar.grants) {
       const level = levelOfRole(grant.role);
-      if (level && !grant.inherited && (grant.subject.kind === "user" || grant.subject.kind === "group")) entries.push({ subject: { kind: grant.subject.kind, id: grant.subject.id }, level });
+      if (level && !grant.inherited && isCalendarSubject(grant.subject.kind) && "id" in grant.subject) entries.push({ subject: { kind: grant.subject.kind, id: grant.subject.id }, level });
     }
     const listed = new Set(entries.map((entry) => key(entry.subject)));
     for (const grant of onFreeBusy.grants) {
-      if (grant.inherited || (grant.subject.kind !== "user" && grant.subject.kind !== "group") || listed.has(key(grant.subject))) continue;
+      if (grant.inherited || !isCalendarSubject(grant.subject.kind) || !("id" in grant.subject) || listed.has(key(grant.subject))) continue;
       entries.push({ subject: { kind: grant.subject.kind, id: grant.subject.id }, level: "freeBusy" });
     }
-    const known = await names(context.workspace, [record.owner, ...entries.filter((entry) => entry.subject.kind === "user").map((entry) => entry.subject.id)]);
+    const [known, groupNames, audienceNames] = await Promise.all([
+      names(context.workspace, [record.owner, ...entries.filter((entry) => entry.subject.kind === "user").map((entry) => entry.subject.id)]),
+      memberships?.groupNames ? memberships.groupNames(context.workspace, entries.filter((entry) => entry.subject.kind === "group").map((entry) => entry.subject.id)) : Promise.resolve(new Map<string, string>()),
+      memberships?.audienceNames ? memberships.audienceNames(context.workspace, entries.filter((entry) => entry.subject.kind === "organization.audience").map((entry) => entry.subject.id)) : Promise.resolve(new Map<string, string>()),
+    ]);
+    const labelOf = (subject: { kind: "user" | "group" | "organization.audience"; id: string }) =>
+      subject.kind === "user" ? known.get(subject.id) : subject.kind === "group" ? groupNames.get(subject.id) : audienceNames.get(subject.id);
     return {
       calendar: record.id, owner: { id: record.owner, ...(known.get(record.owner) ? { name: known.get(record.owner) } : {}) }, organization: record.organization,
-      entries: entries.map((entry) => ({ ...entry, ...(entry.subject.kind === "user" && known.get(entry.subject.id) ? { name: known.get(entry.subject.id) } : {}) })),
+      entries: entries.map((entry) => {
+        const label = labelOf(entry.subject);
+        return { ...entry, ...(label ? { name: label } : {}) };
+      }),
     };
   }
 
@@ -487,7 +516,7 @@ export function eventCapabilities(options: {
     const { calendar } = await access.require(context, input.calendar ?? primaryId(context.actor.id), "write");
     const { time: when, defaults } = eventTime(input.time, context);
     const recurrence = input.recurrence ? checkedRule(input.recurrence, when.kind) : undefined;
-    const attendees = await checkedAttendees(context.workspace, input.attendees ?? []);
+    const attendees = await checkedAttendees(context, input.attendees ?? []);
     const id = randomUUID();
     const series: EventSeries = { uid: `${id}@open-workspace`, time: when, ...(recurrence ? { recurrence } : {}) };
     const at = now();
@@ -647,7 +676,7 @@ export function eventCapabilities(options: {
       const target = input.calendar && input.calendar !== before.calendar ? (await access.require(context, input.calendar, "write")).calendar : undefined;
       const changedTime = input.time ? eventTime(input.time, context) : undefined;
       const recurrence = input.recurrence === undefined ? undefined : input.recurrence === null ? null : checkedRule(input.recurrence, (changedTime?.time ?? before.series.time).kind);
-      const attendees = input.attendees ? await checkedAttendees(context.workspace, input.attendees) : undefined;
+      const attendees = input.attendees ? await checkedAttendees(context, input.attendees) : undefined;
       const series = before.series;
       const repeats = Boolean(series.recurrence || series.rdates?.length);
       let scope = repeats ? input.scope ?? "all" : "all";
@@ -994,7 +1023,7 @@ export function eventCapabilities(options: {
       const { calendar } = await access.require(context, input.calendar, "manage");
       return accessList(context, calendar);
     }),
-    capability<{ calendar: string; subject: { kind: "user" | "group"; id: string }; level: AccessLevel }>(ops.share, async (input, context) => {
+    capability<{ calendar: string; subject: { kind: "user" | "group" | "organization.audience"; id: string }; level: AccessLevel }>(ops.share, async (input, context) => {
       const { calendar } = await access.require(context, input.calendar, "manage");
       const authorization = access.authorization;
       if (!authorization) throw new WorkspaceError("unavailable", "Sharing calendars needs the authorization module, which this server does not run.");
@@ -1013,7 +1042,7 @@ export function eventCapabilities(options: {
       await publish(context, calendarEvents.accessChanged.type, { calendar: calendar.id }, { subject: input.subject, level: input.level });
       return accessList(context, stored);
     }),
-    capability<{ calendar: string; subject: { kind: "user" | "group"; id: string } }>(ops.unshare, async (input, context) => {
+    capability<{ calendar: string; subject: { kind: "user" | "group" | "organization.audience"; id: string } }>(ops.unshare, async (input, context) => {
       const own = input.subject.kind === "user" && input.subject.id === context.actor.id;
       const calendar = own ? await access.calendar(context.workspace, input.calendar) : (await access.require(context, input.calendar, "manage")).calendar;
       const authorization = access.authorization;

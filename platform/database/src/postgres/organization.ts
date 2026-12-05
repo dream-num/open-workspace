@@ -1,9 +1,12 @@
 import { rewriteSubtreePath } from "@open-workspace/core/departments";
+import type { GroupRole } from "@open-workspace/core/groups";
 import type { GroupMember } from "@open-workspace/core/organization";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
+  adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, domainRow,
+  groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
+  invitationRow, memberRow, organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase, type Queryable } from "./database.ts";
 
@@ -149,6 +152,10 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       const [row] = (await on.query<GroupRow>(`SELECT ${groupColumns} WHERE workspace_id = $1 AND id = $2`, [workspace, id])).rows;
       return row && groupRow(row);
     },
+    groupByEmail: async (on, workspace, email) => {
+      const [row] = (await on.query<GroupRow>(`SELECT ${groupColumns} WHERE workspace_id = $1 AND lower(email) = lower($2)`, [workspace, email.trim().toLowerCase()])).rows;
+      return row && groupRow(row);
+    },
     async putGroup(on, entry) {
       await on.query(`
         INSERT INTO workspace_groups (id, workspace_id, name, email, description, created_at, kind, department_id, include_descendants) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -161,18 +168,40 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       await on.query("DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND principal_kind = 'group' AND principal_id = $2", [workspace, id]);
       await on.query("DELETE FROM workspace_groups WHERE workspace_id = $1 AND id = $2", [workspace, id]);
     },
-    groupMembers: async (on, workspace, id) => (await on.query<{ kind: GroupMember["kind"]; id: string; name: string; email: string | null }>(`
-      SELECT member_kind AS kind, member_id AS id, COALESCE(users.name, inner_group.name, member_id) AS name, COALESCE(users.email, inner_group.email) AS email
+    groupMembers: async (on, workspace, id) => (await on.query<{ kind: GroupMember["kind"]; id: string; role: string | null; name: string; email: string | null }>(`
+      SELECT member_kind AS kind, member_id AS id, workspace_group_members.role AS role, COALESCE(users.name, inner_group.name, member_id) AS name, COALESCE(users.email, inner_group.email) AS email
       FROM workspace_group_members
       LEFT JOIN users ON member_kind = 'user' AND users.id = member_id
       LEFT JOIN workspace_groups AS inner_group ON member_kind = 'group' AND inner_group.id = member_id
       WHERE workspace_group_members.workspace_id = $1 AND group_id = $2 ORDER BY member_kind DESC, lower(COALESCE(users.name, inner_group.name, member_id))
-    `, [workspace, id])).rows.map((row) => ({ kind: row.kind, id: row.id, name: row.name, ...(row.email ? { email: row.email } : {}) })),
-    async addGroupMember(on, workspace, id, kind, memberId) {
-      await on.query(`
-        INSERT INTO workspace_group_members (workspace_id, group_id, member_kind, member_id) VALUES ($1, $2, $3, $4)
-        ON CONFLICT (group_id, member_kind, member_id) DO NOTHING
-      `, [workspace, id, kind, memberId]);
+    `, [workspace, id])).rows.map((row) => {
+      const role = row.kind === "user" ? groupMemberRoleOf(row.role) : undefined;
+      return { kind: row.kind, id: row.id, name: row.name, ...(row.email ? { email: row.email } : {}), ...(role ? { role } : {}) };
+    }),
+    async addGroupMember(on, workspace, id, kind, memberId, role) {
+      if (role !== undefined && kind === "user") {
+        await on.query(`
+          INSERT INTO workspace_group_members (workspace_id, group_id, member_kind, member_id, role) VALUES ($1, $2, $3, $4, $5)
+          ON CONFLICT (group_id, member_kind, member_id) DO UPDATE SET role = excluded.role
+          WHERE workspace_group_members.workspace_id = excluded.workspace_id
+        `, [workspace, id, kind, memberId, role]);
+      } else {
+        await on.query(`
+          INSERT INTO workspace_group_members (workspace_id, group_id, member_kind, member_id, role) VALUES ($1, $2, $3, $4, 'member')
+          ON CONFLICT (group_id, member_kind, member_id) DO NOTHING
+        `, [workspace, id, kind, memberId]);
+      }
+    },
+    setGroupMemberRole: async (on, workspace, id, userId, role) => ((await on.query(
+      "UPDATE workspace_group_members SET role = $1 WHERE workspace_id = $2 AND group_id = $3 AND member_kind = 'user' AND member_id = $4",
+      [role, workspace, id, userId],
+    )).rowCount ?? 0) > 0,
+    groupMemberRole: async (on, workspace, id, userId) => {
+      const [row] = (await on.query<{ role: string }>(
+        "SELECT role FROM workspace_group_members WHERE workspace_id = $1 AND group_id = $2 AND member_kind = 'user' AND member_id = $3",
+        [workspace, id, userId],
+      )).rows;
+      return row ? (row.role as GroupRole) : undefined;
     },
     async removeGroupMember(on, workspace, id, kind, memberId) {
       await on.query("DELETE FROM workspace_group_members WHERE workspace_id = $1 AND group_id = $2 AND member_kind = $3 AND member_id = $4", [workspace, id, kind, memberId]);
@@ -188,6 +217,163 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     groupsOf: async (on, workspace, userId) => (await on.query<{ id: string }>(holding("member_kind = 'user'"), [workspace, userId])).rows.map((row) => row.id),
     groupsHolding: async (on, workspace, id) => (await on.query<{ id: string }>(holding("member_kind = 'group'"), [workspace, id])).rows.map((row) => row.id),
+    groupSettings: async (on, workspace, groupId) => {
+      const [row] = (await on.query<GroupSettingsRow>("SELECT * FROM workspace_group_settings WHERE workspace_id = $1 AND group_id = $2", [workspace, groupId])).rows;
+      return row && groupSettingsRow(row);
+    },
+    allGroupSettings: async (on, workspace) => new Map(
+      (await on.query<GroupSettingsRow>("SELECT * FROM workspace_group_settings WHERE workspace_id = $1", [workspace])).rows
+        .map((row) => [row.group_id, groupSettingsRow(row)]),
+    ),
+    async putGroupSettings(on, entry) {
+      await on.query(`
+        INSERT INTO workspace_group_settings (workspace_id, group_id, join_policy, post_policy, archive_visibility, discoverable, collaborative_inbox, moderation_policy, distribution_enabled, updated_at, updated_by)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        ON CONFLICT (workspace_id, group_id) DO UPDATE SET
+          join_policy = excluded.join_policy, post_policy = excluded.post_policy, archive_visibility = excluded.archive_visibility,
+          discoverable = excluded.discoverable, collaborative_inbox = excluded.collaborative_inbox,
+          moderation_policy = excluded.moderation_policy, distribution_enabled = excluded.distribution_enabled,
+          updated_at = excluded.updated_at, updated_by = excluded.updated_by
+      `, [
+        entry.workspace, entry.groupId, entry.joinPolicy, entry.postPolicy, entry.archiveVisibility,
+        entry.discoverable ? 1 : 0, entry.collaborativeInbox ? 1 : 0, entry.moderationPolicy, entry.distributionEnabled ? 1 : 0,
+        entry.updatedAt, entry.updatedBy ?? null,
+      ]);
+    },
+    groupTopics: async (on, workspace, groupId) => (await on.query<GroupTopicRow>(`
+      SELECT t.*, u.name AS author_name, u.email AS author_email, a.name AS assignee_name,
+        (SELECT COUNT(*)::integer FROM workspace_group_posts AS p WHERE p.workspace_id = t.workspace_id AND p.topic_id = t.id AND p.moderation_state = 'approved') AS post_count
+      FROM workspace_group_topics AS t
+      LEFT JOIN users AS u ON u.id = t.author_id
+      LEFT JOIN users AS a ON a.id = t.assignee_id
+      WHERE t.workspace_id = $1 AND t.group_id = $2 ORDER BY t.last_post_at DESC, t.id
+    `, [workspace, groupId])).rows.map(groupTopicRow),
+    groupTopic: async (on, workspace, groupId, topicId) => {
+      const [row] = (await on.query<GroupTopicRow>(`
+        SELECT t.*, u.name AS author_name, u.email AS author_email, a.name AS assignee_name,
+          (SELECT COUNT(*)::integer FROM workspace_group_posts AS p WHERE p.workspace_id = t.workspace_id AND p.topic_id = t.id AND p.moderation_state = 'approved') AS post_count
+        FROM workspace_group_topics AS t
+        LEFT JOIN users AS u ON u.id = t.author_id
+        LEFT JOIN users AS a ON a.id = t.assignee_id
+        WHERE t.workspace_id = $1 AND t.group_id = $2 AND t.id = $3
+      `, [workspace, groupId, topicId])).rows;
+      return row && groupTopicRow(row);
+    },
+    async putGroupTopic(on, entry) {
+      await on.query(`
+        INSERT INTO workspace_group_topics (id, workspace_id, group_id, subject, author_id, moderation_state, moderated_by, moderated_at, rejection_reason, status, assignee_id, resolution_note, created_at, updated_at, last_post_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+        ON CONFLICT (id) DO UPDATE SET
+          subject = excluded.subject, moderation_state = excluded.moderation_state, moderated_by = excluded.moderated_by,
+          moderated_at = excluded.moderated_at, rejection_reason = excluded.rejection_reason,
+          status = excluded.status, assignee_id = excluded.assignee_id, resolution_note = excluded.resolution_note,
+          updated_at = excluded.updated_at, last_post_at = excluded.last_post_at
+        WHERE workspace_group_topics.workspace_id = excluded.workspace_id
+      `, [
+        entry.id, entry.workspace, entry.groupId, entry.subject, entry.authorId, entry.moderationState,
+        entry.moderatedBy ?? null, entry.moderatedAt ?? null, entry.rejectionReason ?? null,
+        entry.status, entry.assigneeId ?? null, entry.resolutionNote ?? null,
+        entry.createdAt, entry.updatedAt, entry.lastPostAt,
+      ]);
+    },
+    groupPosts: async (on, workspace, groupId, topicId) => (await on.query<GroupPostRow>(`
+      SELECT p.*, u.name AS author_name, u.email AS author_email
+      FROM workspace_group_posts AS p LEFT JOIN users AS u ON u.id = p.author_id
+      WHERE p.workspace_id = $1 AND p.group_id = $2 AND p.topic_id = $3 ORDER BY p.created_at ASC, p.id
+    `, [workspace, groupId, topicId])).rows.map(groupPostRow),
+    groupPost: async (on, workspace, groupId, postId) => {
+      const [row] = (await on.query<GroupPostRow>(`
+        SELECT p.*, u.name AS author_name, u.email AS author_email
+        FROM workspace_group_posts AS p LEFT JOIN users AS u ON u.id = p.author_id
+        WHERE p.workspace_id = $1 AND p.group_id = $2 AND p.id = $3
+      `, [workspace, groupId, postId])).rows;
+      return row && groupPostRow(row);
+    },
+    async putGroupPost(on, entry) {
+      await on.query(`
+        INSERT INTO workspace_group_posts (id, workspace_id, group_id, topic_id, author_id, body, source, moderation_state, moderated_by, moderated_at, rejection_reason, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        ON CONFLICT (id) DO UPDATE SET
+          moderation_state = excluded.moderation_state, moderated_by = excluded.moderated_by,
+          moderated_at = excluded.moderated_at, rejection_reason = excluded.rejection_reason
+        WHERE workspace_group_posts.workspace_id = excluded.workspace_id
+      `, [
+        entry.id, entry.workspace, entry.groupId, entry.topicId, entry.authorId, entry.body, entry.source,
+        entry.moderationState, entry.moderatedBy ?? null, entry.moderatedAt ?? null, entry.rejectionReason ?? null, entry.createdAt,
+      ]);
+    },
+    hasApprovedGroupPost: async (on, workspace, groupId, userId) => (await on.query(
+      "SELECT 1 FROM workspace_group_posts WHERE workspace_id = $1 AND group_id = $2 AND author_id = $3 AND moderation_state = 'approved' LIMIT 1",
+      [workspace, groupId, userId],
+    )).rows.length > 0,
+    groupJoinRequests: async (on, workspace, groupId, state) => (await (state
+      ? on.query<GroupJoinRequestRow>(`
+          SELECT r.*, u.name AS user_name, u.email AS user_email
+          FROM workspace_group_join_requests AS r LEFT JOIN users AS u ON u.id = r.user_id
+          WHERE r.workspace_id = $1 AND r.group_id = $2 AND r.state = $3 ORDER BY r.created_at DESC, r.id
+        `, [workspace, groupId, state])
+      : on.query<GroupJoinRequestRow>(`
+          SELECT r.*, u.name AS user_name, u.email AS user_email
+          FROM workspace_group_join_requests AS r LEFT JOIN users AS u ON u.id = r.user_id
+          WHERE r.workspace_id = $1 AND r.group_id = $2 ORDER BY r.created_at DESC, r.id
+        `, [workspace, groupId]))).rows.map(groupJoinRequestRow),
+    groupJoinRequest: async (on, workspace, groupId, requestId) => {
+      const [row] = (await on.query<GroupJoinRequestRow>(`
+        SELECT r.*, u.name AS user_name, u.email AS user_email
+        FROM workspace_group_join_requests AS r LEFT JOIN users AS u ON u.id = r.user_id
+        WHERE r.workspace_id = $1 AND r.group_id = $2 AND r.id = $3
+      `, [workspace, groupId, requestId])).rows;
+      return row && groupJoinRequestRow(row);
+    },
+    pendingGroupJoinRequestFor: async (on, workspace, groupId, userId) => {
+      const [row] = (await on.query<GroupJoinRequestRow>(`
+        SELECT r.*, u.name AS user_name, u.email AS user_email
+        FROM workspace_group_join_requests AS r LEFT JOIN users AS u ON u.id = r.user_id
+        WHERE r.workspace_id = $1 AND r.group_id = $2 AND r.user_id = $3 AND r.state = 'pending' LIMIT 1
+      `, [workspace, groupId, userId])).rows;
+      return row && groupJoinRequestRow(row);
+    },
+    async putGroupJoinRequest(on, entry) {
+      await on.query(`
+        INSERT INTO workspace_group_join_requests (id, workspace_id, group_id, user_id, message, state, reviewed_by, reviewed_at, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        ON CONFLICT (id) DO UPDATE SET
+          message = excluded.message, state = excluded.state, reviewed_by = excluded.reviewed_by, reviewed_at = excluded.reviewed_at
+        WHERE workspace_group_join_requests.workspace_id = excluded.workspace_id
+      `, [
+        entry.id, entry.workspace, entry.groupId, entry.userId, entry.message ?? null, entry.state,
+        entry.reviewedBy ?? null, entry.reviewedAt ?? null, entry.createdAt,
+      ]);
+    },
+    targetAudiences: async (on, workspace) => (await on.query<TargetAudienceRow>(
+      "SELECT * FROM workspace_target_audiences WHERE workspace_id = $1 ORDER BY is_default DESC, lower(name), id",
+      [workspace],
+    )).rows.map(targetAudienceRow),
+    targetAudience: async (on, workspace, id) => {
+      const [row] = (await on.query<TargetAudienceRow>(
+        "SELECT * FROM workspace_target_audiences WHERE workspace_id = $1 AND id = $2",
+        [workspace, id],
+      )).rows;
+      return row && targetAudienceRow(row);
+    },
+    async putTargetAudience(on, entry) {
+      await on.query(`
+        INSERT INTO workspace_target_audiences (id, workspace_id, name, description, group_ids_json, department_targets_json, entire_organization, is_default, created_by, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        ON CONFLICT (id) DO UPDATE SET
+          name = excluded.name, description = excluded.description, group_ids_json = excluded.group_ids_json,
+          department_targets_json = excluded.department_targets_json, entire_organization = excluded.entire_organization,
+          is_default = excluded.is_default, updated_at = excluded.updated_at
+        WHERE workspace_target_audiences.workspace_id = excluded.workspace_id
+      `, [
+        entry.id, entry.workspace, entry.name, entry.description ?? null,
+        JSON.stringify(entry.groupIds), JSON.stringify(entry.departmentTargets),
+        entry.entireOrganization ? 1 : 0, entry.isDefault ? 1 : 0, entry.createdBy, entry.createdAt, entry.updatedAt,
+      ]);
+    },
+    removeTargetAudience: async (on, workspace, id) => ((await on.query(
+      "DELETE FROM workspace_target_audiences WHERE workspace_id = $1 AND id = $2", [workspace, id],
+    )).rowCount ?? 0) > 0,
     departments: async (on, workspace, options) => {
       const stateFilter = options?.includeArchived ? "" : " AND state = 'active'";
       return (await on.query<DepartmentRow>(`SELECT ${departmentColumns} WHERE workspace_id = $1${stateFilter} ORDER BY length(path), sort_order, lower(name), id`, [workspace])).rows.map(departmentRow);
@@ -407,6 +593,6 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     removeAdminScope: async (on, workspace, id) => ((await on.query(
       "DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND id = $2", [workspace, id],
     )).rowCount ?? 0) > 0,
-  }, { lock: "organization", readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "adminScopes", "departments", "department", "memberDepartments", "allMemberDepartments"] });
+  }, { lock: "organization", readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "departments", "department", "memberDepartments", "allMemberDepartments"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

@@ -215,7 +215,7 @@ export function createMail(deps: {
   providers?: Partial<Record<Exclude<MailProviderKind, "stalwart">, MailProvider>>;
   accounts?: MailAccounts;
   serviceAccounts?: ServiceAccounts;
-  memberships?: Pick<Memberships, "of" | "withTransactionReads" | "domainOwner">;
+  memberships?: Pick<Memberships, "of" | "withTransactionReads" | "domainOwner" | "expandGroupAddresses" | "deliverToGroup">;
   trustedDomains?: TrustedDomains;
   reviewers?: () => FlowTaskReviewers | undefined;
   repository: MailRepository;
@@ -563,10 +563,77 @@ export function createMail(deps: {
     // BP22: append mandatory organization legal signature (idempotent, cannot be removed by sender).
     const effectiveText = policy.legalSignature.trim() ? appendLegalSignatureText(message.text, policy.legalSignature) : message.text;
     const effectiveHtml = message.html && policy.legalSignature.trim() ? appendLegalSignatureHtml(message.html, policy.legalSignature) : message.html;
+    // BP25: preflight and expand workspace distribution-group addresses BEFORE any DB write or archiving.
+    // Enforces guest refusal, postPolicy, moderation hold (excluding pending groups from outbound SMTP), loop stripping and recipient caps.
+    let expandedTo = message.to;
+    let expandedCc = message.cc;
+    let expandedBcc = effectiveBcc;
+    const matchedGroupEmails: string[] = [];
+    if (deps.memberships?.expandGroupAddresses) {
+      const combinedGroupRecipients = new Set<string>();
+      const toRes = await deps.memberships.expandGroupAddresses(context, message.to);
+      if (toRes.matchedGroups.length) {
+        expandedTo = toRes.expanded;
+        for (const g of toRes.matchedGroups) {
+          matchedGroupEmails.push(g.email);
+          for (const r of g.recipients) combinedGroupRecipients.add(r);
+        }
+      }
+      if (message.cc?.length) {
+        const ccRes = await deps.memberships.expandGroupAddresses(context, message.cc);
+        if (ccRes.matchedGroups.length) {
+          expandedCc = ccRes.expanded;
+          for (const g of ccRes.matchedGroups) {
+            matchedGroupEmails.push(g.email);
+            for (const r of g.recipients) combinedGroupRecipients.add(r);
+          }
+        }
+      }
+      if (effectiveBcc?.length) {
+        const bccRes = await deps.memberships.expandGroupAddresses(context, effectiveBcc);
+        if (bccRes.matchedGroups.length) {
+          expandedBcc = bccRes.expanded;
+          for (const g of bccRes.matchedGroups) {
+            matchedGroupEmails.push(g.email);
+            for (const r of g.recipients) combinedGroupRecipients.add(r);
+          }
+        }
+      }
+      if (combinedGroupRecipients.size > 500) {
+        throw new WorkspaceError("invalid_input", "Group distribution exceeds the maximum of 500 recipients.");
+      }
+      // Re-check trusted domains and organization outbound rules against the expanded recipient addresses.
+      if (matchedGroupEmails.length) {
+        const expandedAll = [...new Set([...expandedTo, ...(expandedCc ?? []), ...(expandedBcc ?? [])])];
+        if (expandedAll.length) {
+          await deps.trustedDomains?.checkAddresses(context.workspace, expandedAll, "message");
+          const expandedRuleEval = evaluateOrgRules(orgRules, "outbound", {
+            from, to: expandedAll, subject: effectiveSubject,
+            attachments: (message.attachments ?? []).map((file) => ({ name: file.name })),
+          });
+          if (expandedRuleEval.terminal?.action.type === "reject" || expandedRuleEval.terminal?.action.type === "quarantine") {
+            const reasonCode = expandedRuleEval.terminal.action.type === "quarantine" ? "ORG_RULE_QUARANTINED" : "ORG_RULE_REJECTED";
+            await deps.events?.publish(context, "mail.security.blocked", { mailbox: from, direction: "outbound", reason: reasonCode, ruleId: expandedRuleEval.terminal.id }, { subject: from });
+            await auditSecurityEvent(context, capability, from, "forbidden");
+            throw new WorkspaceError("forbidden", expandedRuleEval.terminal.action.reason || `Blocked by organization mail rule "${expandedRuleEval.terminal.name}".`, {
+              detail: { reason: reasonCode, ruleId: expandedRuleEval.terminal.id, ruleName: expandedRuleEval.terminal.name },
+            });
+          }
+          for (const tag of expandedRuleEval.tags) {
+            const prefix = tag.startsWith("[") && tag.endsWith("]") ? tag : `[${tag}]`;
+            if (!effectiveSubject.toLowerCase().includes(prefix.toLowerCase())) effectiveSubject = `${prefix} ${effectiveSubject}`.trim();
+          }
+          if (expandedRuleEval.routeTo) {
+            expandedBcc = [...new Set([...(expandedBcc ?? []), expandedRuleEval.routeTo])];
+          }
+        }
+      }
+    }
     const effectiveMessage: Omit<OutgoingMessage, "send" | "messageId" | "from"> = {
-      ...message, subject: effectiveSubject, text: effectiveText,
+      ...message, to: expandedTo, subject: effectiveSubject, text: effectiveText,
+      ...(expandedCc ? { cc: expandedCc } : {}),
       ...(effectiveHtml ? { html: effectiveHtml } : {}),
-      ...(effectiveBcc ? { bcc: effectiveBcc } : {}),
+      ...(expandedBcc ? { bcc: expandedBcc } : {}),
     };
     const fingerprint = createHash("sha256").update(JSON.stringify([kind, from, message.to, message.cc ?? [], message.bcc ?? [], message.subject, message.text, message.inReplyTo ?? "",
       (message.attachments ?? []).map((file) => "bytes" in file ? createHash("sha256").update(file.bytes).digest("hex") : file.blobId)])).digest("hex");
@@ -585,6 +652,13 @@ export function createMail(deps: {
     try {
       // A copy of what is sent is kept at the provider: its region must be one the organization's policy allows (GLB-054).
       await deps.regions?.check(context, target.mailbox.provider);
+      // BP25: archive email-to-group messages ONLY after the send idempotency check (never duplicate on retries).
+      const uniqueMatchedGroups = [...new Set(matchedGroupEmails)];
+      if (!kept && uniqueMatchedGroups.length && deps.memberships?.deliverToGroup) {
+        for (const groupEmail of uniqueMatchedGroups) {
+          await deps.memberships.deliverToGroup(context, { groupEmail, subject: effectiveSubject, body: effectiveText });
+        }
+      }
       // Mail may have lost its grant while the message or its attachments were being prepared.
       const authorize = context.actor.kind === "service" ? async () => {
         const current = await newSender(context, input);
@@ -593,45 +667,50 @@ export function createMail(deps: {
       // BP22: organization-wide outgoing SMTP gateway for external recipients when enabled on Stalwart.
       const gateway = target.mailbox.provider === "stalwart" ? await settings.gateway(context.workspace) : undefined;
       const allRecipients = [...new Set([...effectiveMessage.to, ...effectiveMessage.cc ?? [], ...effectiveMessage.bcc ?? []])];
-      let routedExternal: string[] = [];
-      let localRecipients: string[] = allRecipients;
-      if (gateway?.enabled && gateway.host) {
-        const heldDomains = new Set((await (await provider.client(context.workspace)).domains()).map((d) => d.name));
-        routedExternal = allRecipients.filter((addr) => !heldDomains.has(domainOf(addr)));
-        localRecipients = allRecipients.filter((addr) => heldDomains.has(domainOf(addr)));
-      }
-      if (gateway?.enabled && gateway.host && routedExternal.length > 0 && localRecipients.length === 0) {
-        const pinned = await resolveGatewayHost(gateway.host, { allowLoopback: await settings.mode(context.workspace) === "test" });
-        const raw = writeMessage({ ...effectiveMessage, messageId: record.messageId, from }, await loadAttachments());
-        const creds = gateway.user && gateway.secret ? { user: gateway.user, secret: gateway.secret } : undefined;
-        const gwOutcomes = await smtpGatewaySend({ host: pinned.host, port: gateway.port, security: gateway.security, lookup: pinned.lookup }, creds, from, routedExternal, raw);
-        const accepted = gwOutcomes.filter((r) => r.state === "accepted").length;
-        outcome = {
-          send: id, messageId: record.messageId,
-          state: accepted === gwOutcomes.length ? "submitted" : accepted ? "partial" : "refused",
-          recipients: gwOutcomes,
-        };
-      } else if (gateway?.enabled && gateway.host && routedExternal.length > 0 && localRecipients.length > 0) {
-        // Mixed send: deliver only local recipients via Stalwart and external recipients once via the pinned SMTP gateway.
-        const pinned = await resolveGatewayHost(gateway.host, { allowLoopback: await settings.mode(context.workspace) === "test" });
-        const localSet = new Set(localRecipients.map((addr) => addr.toLowerCase()));
-        const localTo = effectiveMessage.to.filter((addr) => localSet.has(addr.toLowerCase()));
-        const localCc = (effectiveMessage.cc ?? []).filter((addr) => localSet.has(addr.toLowerCase()));
-        const localBcc = (effectiveMessage.bcc ?? []).filter((addr) => localSet.has(addr.toLowerCase()));
-        const localOutcome = await providerFor(target.mailbox.provider).send(
-          context.workspace,
-          target.access,
-          { ...effectiveMessage, to: localTo, cc: localCc, bcc: localBcc, send: id, messageId: record.messageId, from },
-          { retry: Boolean(kept), authorize },
-        );
-        const raw = writeMessage({ ...effectiveMessage, messageId: record.messageId, from }, await loadAttachments());
-        const creds = gateway.user && gateway.secret ? { user: gateway.user, secret: gateway.secret } : undefined;
-        const gwOutcomes = await smtpGatewaySend({ host: pinned.host, port: gateway.port, security: gateway.security, lookup: pinned.lookup }, creds, from, routedExternal, raw);
-        const merged = [...localOutcome.recipients, ...gwOutcomes];
-        const accepted = merged.filter((r) => r.state === "accepted").length;
-        outcome = { ...localOutcome, recipients: merged, state: accepted === merged.length ? "submitted" : accepted ? "partial" : "refused" };
+      if (uniqueMatchedGroups.length > 0 && allRecipients.length === 0) {
+        // All matched groups were held for moderation, archive-only, or had no deliverable member addresses.
+        outcome = { send: id, messageId: record.messageId, state: "submitted", recipients: [] };
       } else {
-        outcome = await providerFor(target.mailbox.provider).send(context.workspace, target.access, { ...effectiveMessage, send: id, messageId: record.messageId, from }, { retry: Boolean(kept), authorize });
+        let routedExternal: string[] = [];
+        let localRecipients: string[] = allRecipients;
+        if (gateway?.enabled && gateway.host) {
+          const heldDomains = new Set((await (await provider.client(context.workspace)).domains()).map((d) => d.name));
+          routedExternal = allRecipients.filter((addr) => !heldDomains.has(domainOf(addr)));
+          localRecipients = allRecipients.filter((addr) => heldDomains.has(domainOf(addr)));
+        }
+        if (gateway?.enabled && gateway.host && routedExternal.length > 0 && localRecipients.length === 0) {
+          const pinned = await resolveGatewayHost(gateway.host, { allowLoopback: await settings.mode(context.workspace) === "test" });
+          const raw = writeMessage({ ...effectiveMessage, messageId: record.messageId, from }, await loadAttachments());
+          const creds = gateway.user && gateway.secret ? { user: gateway.user, secret: gateway.secret } : undefined;
+          const gwOutcomes = await smtpGatewaySend({ host: pinned.host, port: gateway.port, security: gateway.security, lookup: pinned.lookup }, creds, from, routedExternal, raw);
+          const accepted = gwOutcomes.filter((r) => r.state === "accepted").length;
+          outcome = {
+            send: id, messageId: record.messageId,
+            state: accepted === gwOutcomes.length ? "submitted" : accepted ? "partial" : "refused",
+            recipients: gwOutcomes,
+          };
+        } else if (gateway?.enabled && gateway.host && routedExternal.length > 0 && localRecipients.length > 0) {
+          // Mixed send: deliver only local recipients via Stalwart and external recipients once via the pinned SMTP gateway.
+          const pinned = await resolveGatewayHost(gateway.host, { allowLoopback: await settings.mode(context.workspace) === "test" });
+          const localSet = new Set(localRecipients.map((addr) => addr.toLowerCase()));
+          const localTo = effectiveMessage.to.filter((addr) => localSet.has(addr.toLowerCase()));
+          const localCc = (effectiveMessage.cc ?? []).filter((addr) => localSet.has(addr.toLowerCase()));
+          const localBcc = (effectiveMessage.bcc ?? []).filter((addr) => localSet.has(addr.toLowerCase()));
+          const localOutcome = await providerFor(target.mailbox.provider).send(
+            context.workspace,
+            target.access,
+            { ...effectiveMessage, to: localTo, cc: localCc, bcc: localBcc, send: id, messageId: record.messageId, from },
+            { retry: Boolean(kept), authorize },
+          );
+          const raw = writeMessage({ ...effectiveMessage, messageId: record.messageId, from }, await loadAttachments());
+          const creds = gateway.user && gateway.secret ? { user: gateway.user, secret: gateway.secret } : undefined;
+          const gwOutcomes = await smtpGatewaySend({ host: pinned.host, port: gateway.port, security: gateway.security, lookup: pinned.lookup }, creds, from, routedExternal, raw);
+          const merged = [...localOutcome.recipients, ...gwOutcomes];
+          const accepted = merged.filter((r) => r.state === "accepted").length;
+          outcome = { ...localOutcome, recipients: merged, state: accepted === merged.length ? "submitted" : accepted ? "partial" : "refused" };
+        } else {
+          outcome = await providerFor(target.mailbox.provider).send(context.workspace, target.access, { ...effectiveMessage, send: id, messageId: record.messageId, from }, { retry: Boolean(kept), authorize });
+        }
       }
     } catch (error) {
       // Not answered in time, the message may have gone: the send stays, and trying it again looks for it first.

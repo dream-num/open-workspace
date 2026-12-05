@@ -628,7 +628,8 @@ export const chat: ServerModule = {
           for (const workspace of workspaces) {
             await service.retain(workspace).catch(log);
             const { spaceDays, messageExpiryDays } = await settings.retention(workspace).catch(() => ({ spaceDays: 0, messageExpiryDays: 0 }));
-            const effectiveSpaceDays = spaceDays > 0 ? spaceDays : messageExpiryDays;
+            const positiveDays = [spaceDays, messageExpiryDays].filter((days) => days > 0);
+            const effectiveSpaceDays = positiveDays.length ? Math.min(...positiveDays) : 0;
             const before = effectiveSpaceDays > 0 ? Date.parse(time.now()) - effectiveSpaceDays * 24 * 60 * 60 * 1000 : undefined;
             await services.find(PLACE_MEMORY)?.purge(workspace, "space", undefined, before).catch(log);
           }

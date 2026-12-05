@@ -436,7 +436,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   }
   .ch-conversation-head .ch-conversation-title { flex-basis: 12ch; }
   .ch-conversation-head .ch-conversation-tools { margin-inline-start: auto; max-width: 100%; flex-wrap: wrap; }
-  .ch-conversation-head .ch-conversation-tools .icon-button { width: 32px; height: 32px; }
+  .ch-conversation-head .ch-conversation-tools .ch-icon-button { width: 32px; height: 32px; }
 }
 
 /* Translation (A5; docs/ui/chat.md, "Translate"): the text button under a translated message, as Google Chat's. */

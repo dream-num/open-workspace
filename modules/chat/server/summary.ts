@@ -15,7 +15,7 @@ import type { Chat } from "./service.ts";
  *
  * - Works on any unencrypted conversation (direct message, group conversation, space or thread) the caller reads.
  * - Reads messages strictly as the caller from their history start (`firstPosition`), without modifying read positions.
- * - Reads attached Drive files strictly as the caller (`DOCUMENTS.allowed(..., "read")` and `protect(..., "model")`),
+ * - Reads attached Drive files strictly as the caller (`DOCUMENTS.allowed(..., "read")` and `protect(..., "open")`),
  *   supporting native Docs/Sheets/Slides snapshots and readable text uploads; unreadable or protected files are never
  *   disclosed (neither content nor title) and are counted only in `skippedFiles`.
  * - Re-checks conversation standing and file access before and after the model call (`authorize`).
@@ -159,7 +159,7 @@ async function readStreamText(stream: AsyncIterable<Uint8Array>): Promise<string
 
 /**
  * Resolves readable attached Drive files for `context` from a set of visible messages.
- * Every file is checked with `DOCUMENTS.allowed(..., "read")` and `protect(..., "model")`; unreadable or protected
+ * Every file is checked with `DOCUMENTS.allowed(..., "read")` and `protect(..., "open")`; unreadable or protected
  * files are counted in `skipped` without disclosing titles or content.
  */
 export async function readableAttachedFiles(

@@ -869,6 +869,8 @@ export default {
   "chat.policy.identityTrustedAppsActive": "组织应用访问控制已设为仅限受信任应用（安全 › 应用访问控制）。",
   "chat.policy.previewSweep": "预览过期清理",
   "chat.policy.runSweep": "立即执行过期清理",
+  "chat.policy.confirmSweepPrompt": "永久清除不受法律保全保护的已过期消息？",
+  "chat.policy.confirmSweep": "确认执行过期清理",
   "chat.policy.openRetention": "管理保留规则与法律保全",
   "chat.policy.sweepPreviewResult": "预览：检查了 {checked} 条候选消息；将过期 {removed} 条，法律保全保留 {holds} 条，保留规则保留 {rules} 条。",
   "chat.policy.sweepResult": "清理完成：检查了 {checked} 条候选消息；已过期 {removed} 条，法律保全保留 {holds} 条，保留规则保留 {rules} 条。",

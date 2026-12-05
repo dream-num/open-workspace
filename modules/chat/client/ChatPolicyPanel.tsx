@@ -27,6 +27,7 @@ export function ChatPolicyPanel() {
   const [allowlistText, setAllowlistText] = useState("");
   const [saving, setSaving] = useState(false);
   const [sweeping, setSweeping] = useState(false);
+  const [confirmingSweep, setConfirmingSweep] = useState(false);
   const [saved, setSaved] = useState("");
   const [sweepResult, setSweepResult] = useState<RetentionSweepResult>();
   const [error, setError] = useState("");
@@ -78,6 +79,7 @@ export function ChatPolicyPanel() {
 
   async function runSweep(dryRun: boolean) {
     setSweeping(true);
+    setConfirmingSweep(false);
     setError("");
     try {
       setSweepResult(await chatApi.retentionSweep(dryRun));
@@ -160,7 +162,11 @@ export function ChatPolicyPanel() {
       <div className="ch-policy-actions">
         <button type="submit" className="ad-button primary" disabled={saving || !policy}>{saving ? t("chat.policy.saving") : t("chat.policy.save")}</button>
         <button type="button" className="ad-button" disabled={sweeping} onClick={() => void runSweep(true)}>{t("chat.policy.previewSweep")}</button>
-        <button type="button" className="ad-button" disabled={sweeping} onClick={() => void runSweep(false)}>{t("chat.policy.runSweep")}</button>
+        {confirmingSweep ? <>
+          <span className="ch-policy-note">{t("chat.policy.confirmSweepPrompt")}</span>
+          <button type="button" className="ad-button primary" disabled={sweeping} onClick={() => void runSweep(false)}>{t("chat.policy.confirmSweep")}</button>
+          <button type="button" className="ad-button" disabled={sweeping} onClick={() => setConfirmingSweep(false)}>{t("chat.cancel")}</button>
+        </> : <button type="button" className="ad-button" disabled={sweeping} onClick={() => setConfirmingSweep(true)}>{t("chat.policy.runSweep")}</button>}
         <a className="ad-link" href="#/admin/p/console.retention">{t("chat.policy.openRetention")}</a>
       </div>
     </form>

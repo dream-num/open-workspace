@@ -866,6 +866,8 @@ export default {
   "chat.policy.identityTrustedAppsActive": "Organization app access is set to trusted apps only in Security › App access control.",
   "chat.policy.previewSweep": "Preview expiry sweep",
   "chat.policy.runSweep": "Run expiry sweep now",
+  "chat.policy.confirmSweepPrompt": "Permanently expire eligible messages not under a legal hold?",
+  "chat.policy.confirmSweep": "Confirm expiry sweep",
   "chat.policy.openRetention": "Manage retention rules & legal holds",
   "chat.policy.sweepPreviewResult": "Preview: checked {checked} candidate(s); {removed} would expire, {holds} preserved by legal holds, {rules} preserved by retention rules.",
   "chat.policy.sweepResult": "Sweep complete: checked {checked} candidate(s); {removed} expired, {holds} preserved by legal holds, {rules} preserved by retention rules.",

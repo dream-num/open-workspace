@@ -105,3 +105,44 @@ test("a catch-up refuses once the space agent's appointment ran out and settles 
   assert.equal(stored?.delegation, undefined);
   assert.equal(stored?.ended?.reason, "expired");
 });
+
+test("catch-up filters protected/unreadable file names and re-checks live file access in authorize (BP33)", async () => {
+  const world = await space();
+  world.drive.add("f-readable", "ada", "Visible Launch Spec", ["bob"]);
+  world.drive.add("f-protected", "ada", "Protected Secret Memo", ["bob"]);
+  world.drive.add("f-private", "ada", "Private Executive File");
+
+  let revokeReadable = false;
+  let blockProtected = true;
+  const baseAllowed = world.drive.documents.allowed;
+  world.drive.documents.allowed = async (caller, id, act) => {
+    if (id === "f-readable" && caller.user === "bob" && revokeReadable) return false;
+    return baseAllowed(caller, id, act);
+  };
+  world.drive.documents.protect = async (_caller, id) => {
+    if (id === "f-protected" && blockProtected) throw new WorkspaceError("forbidden", "File is protected.");
+  };
+
+  await world.call("chat.message.send", {
+    conversation: world.sales.id,
+    text: "Please check these three attached files.",
+    files: ["f-readable", "f-protected", "f-private"],
+  }, as("ada"));
+
+  await world.catchUp("bob");
+  const prompt = world.models.calls.at(-1)!.prompt;
+  assert.ok(prompt.includes("Visible Launch Spec"), "readable non-protected file name included");
+  assert.ok(!prompt.includes("Protected Secret Memo"), "protected file name MUST NOT leak into model input");
+  assert.ok(!prompt.includes("Private Executive File"), "unreadable file name MUST NOT leak into model input");
+
+  // Revoking access to a readable attached file mid-flight during models.generate causes authorize() to reject.
+  blockProtected = false;
+  world.models.state.answer = (_use, _given) => {
+    revokeReadable = true;
+    return { points: [{ text: "Summary", messages: [1] }] };
+  };
+  await assert.rejects(
+    world.catchUp("bob"),
+    (error: WorkspaceError) => error.code === "forbidden" && /attached file/i.test(error.message),
+  );
+});

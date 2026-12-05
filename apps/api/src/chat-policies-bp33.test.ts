@@ -52,6 +52,7 @@ interface ConversationView {
   historyLocked: boolean;
   mentionableConnectors: { id: string; name: string }[];
   may: {
+    post: { allowed: boolean };
     toggleHistory: { allowed: boolean };
     shareFiles: { allowed: boolean };
     enableApps: { allowed: boolean };
@@ -139,9 +140,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const ada = await server.person("ada", "owner", "default", 3_600_000);
     const grace = await server.person("grace", "member", "default", 3_600_000);
     const bob = await server.person("bob", "member", "default", 3_600_000);
-    await server.person("partner", "guest", "default", 3_600_000);
+    const guestPartner = await server.person("partner", "guest", "default", 3_600_000);
     await database.accounts.putUser({ id: "partner", name: "Partner Guest", email: "partner@partner.example" }, clockMs);
-    await server.person("outsider", "guest", "default", 3_600_000);
+    const guestOutsider = await server.person("outsider", "guest", "default", 3_600_000);
     await database.accounts.putUser({ id: "outsider", name: "Outsider Guest", email: "outsider@other.example" }, clockMs);
 
     // Enable MCP administration so admin capabilities can be exercised over both HTTP and MCP.
@@ -455,5 +456,108 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const disabledRes = await callHttp("chat.summary.create", { conversation: internalSpace.id }, bob);
     assert.equal(disabledRes.status, 403);
     delete models.state.available["chat.catchUp"];
+
+    // -------------------------------------------------------------------------
+    // Regression 1: Scoped RETENTION_PORT expire rule only deletes in-scope messages
+    // -------------------------------------------------------------------------
+    await okHttp<ChatPolicyView>("chat.policy.update", { messageExpiryDays: 0, autoAcceptInvitations: true, externalMessaging: "anyone", externalSpaces: "anyone", fileSharing: "all" }, ada);
+    const tempSpace = await okHttp<ConversationView>("chat.conversation.create", { kind: "space", name: "Scoped Temp Space", people: ["grace"] }, ada);
+    const keepSpace = await okHttp<ConversationView>("chat.conversation.create", { kind: "space", name: "Unrelated Keep Space", people: ["grace"] }, ada);
+    const keepDm = await okHttp<ConversationView>("chat.conversation.create", { kind: "direct", people: ["grace"] }, ada);
+    const tempMsg = await okHttp<{ id: string }>("chat.message.send", { conversation: tempSpace.id, text: "Expires only via scoped rule" }, ada);
+    const keepSpaceMsg = await okHttp<{ id: string }>("chat.message.send", { conversation: keepSpace.id, text: "Unrelated space message MUST survive" }, ada);
+    const keepDmMsg = await okHttp<{ id: string }>("chat.message.send", { conversation: keepDm.id, text: "Unrelated DM message MUST survive" }, ada);
+
+    const scopedRule = await okHttp<{ id: string }>(retentionCapabilities.ruleSave.id, {
+      name: "Temp Space 7-day expire",
+      app: "chat",
+      scope: tempSpace.id,
+      action: "expire",
+      retentionDays: 7,
+      enabled: true,
+    }, ada);
+    clockMs += 10 * DAY_MS;
+    const scopedSweep = await okHttp<RetentionSweepResult>("chat.retention.sweep", { dryRun: false }, ada);
+    assert.equal(scopedSweep.checked, 1, `scoped expire rule must only check in-scope message, got ${JSON.stringify(scopedSweep)}`);
+    assert.equal(scopedSweep.removed, 1, `scoped expire rule must only remove in-scope message, got ${JSON.stringify(scopedSweep)}`);
+    assert.equal((await okHttp<{ messages: { id: string }[] }>("chat.message.list", { conversation: tempSpace.id }, grace)).messages.some((m) => m.id === tempMsg.id), false, "in-scope message must expire");
+    assert.equal((await okHttp<{ messages: { id: string }[] }>("chat.message.list", { conversation: keepSpace.id }, grace)).messages.some((m) => m.id === keepSpaceMsg.id), true, "unrelated space message MUST be preserved");
+    assert.equal((await okHttp<{ messages: { id: string }[] }>("chat.message.list", { conversation: keepDm.id }, grace)).messages.some((m) => m.id === keepDmMsg.id), true, "unrelated DM message MUST be preserved");
+    await okHttp(retentionCapabilities.ruleDelete.id, { id: scopedRule.id }, ada);
+
+    // -------------------------------------------------------------------------
+    // Regression 2: chat.externalMessaging = "off" blocks text, voice & edit in external groups
+    // -------------------------------------------------------------------------
+    const extGroupMsg = await okHttp<{ id: string }>("chat.message.send", { conversation: extGroup.id, text: "Before external off" }, ada);
+    await okHttp<ChatPolicyView>("chat.policy.update", { externalMessaging: "off" }, ada);
+    const extGroupViewOff = await okHttp<ConversationView>("chat.conversation.get", { conversation: extGroup.id }, ada);
+    assert.equal(extGroupViewOff.may.post.allowed, false, "external group must disallow posting when externalMessaging=off");
+    assert.equal((await callHttp("chat.message.send", { conversation: extGroup.id, text: "Blocked text" }, ada)).status, 403);
+    assert.equal((await callHttp("chat.message.edit", { conversation: extGroup.id, message: extGroupMsg.id, text: "Blocked edit" }, ada)).status, 403);
+    // Minimal 44-byte valid WAV header for voice message check
+    const wav = Buffer.alloc(44);
+    wav.write("RIFF", 0); wav.writeUInt32LE(36, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28);
+    wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(0, 40);
+    assert.equal((await callHttp("chat.voice.send", {
+      conversation: extGroup.id, audio: wav.toString("base64"), mediaType: "audio/wav", seconds: 1, waveform: [10],
+    }, ada)).status, 403, "voice message in external group must be blocked when externalMessaging=off");
+
+    // -------------------------------------------------------------------------
+    // Regression 3: chat.externalSpaces = "off"/"trusted_domains" blocks group->space promotion & guest space creation
+    // -------------------------------------------------------------------------
+    await okHttp<ChatPolicyView>("chat.policy.update", { externalMessaging: "anyone", externalSpaces: "off" }, ada);
+    assert.equal((await callHttp("chat.conversation.update", { conversation: extGroup.id, space: true, name: "Promoted Blocked" }, ada)).status, 403, "group->space promotion refused when externalSpaces=off");
+    const outsiderGroup = await okHttp<ConversationView>("chat.conversation.create", {
+      kind: "group", people: ["grace", "outsider"], allowsGuests: true,
+    }, ada);
+    await okHttp<ChatPolicyView>("chat.policy.update", { externalSpaces: "trusted_domains" }, ada);
+    assert.equal((await callHttp("chat.conversation.update", { conversation: outsiderGroup.id, space: true, name: "Promoted Untrusted" }, ada)).status, 403, "group->space promotion refused for untrusted guest");
+
+    // Enable chat.guests.createSpaces to verify guest cannot bypass externalSpaces or create non-external space
+    const csList = (await server.capability("admin.setting.list", { scope: "organization" }, ada)).body as { key: string; own?: { version: number } }[];
+    const csVer = csList.find((entry) => entry.key === "chat.guests.createSpaces")?.own?.version ?? 0;
+    assert.equal((await server.capability("admin.setting.change", { key: "chat.guests.createSpaces", value: true, expectedVersion: csVer }, ada)).status, 200);
+    assert.equal((await callHttp("chat.conversation.create", { kind: "space", name: "Guest Sneak", people: ["ada"] }, guestPartner)).status, 403, "guest must set allowsGuests to create space");
+    assert.equal((await callHttp("chat.conversation.create", { kind: "space", name: "Outsider Space", people: ["ada"], allowsGuests: true }, guestOutsider)).status, 403, "untrusted guest refused under externalSpaces=trusted_domains");
+    await okHttp<ChatPolicyView>("chat.policy.update", { externalSpaces: "off" }, ada);
+    assert.equal((await callHttp("chat.conversation.create", { kind: "space", name: "Partner Space Off", people: ["ada"], allowsGuests: true }, guestPartner)).status, 403, "guest space creation refused when externalSpaces=off");
+    assert.equal((await server.capability("admin.setting.change", { key: "chat.guests.createSpaces", value: false, expectedVersion: csVer + 1 }, ada)).status, 200);
+
+    // -------------------------------------------------------------------------
+    // Regression 4 & 6: Stale pending invitations after tightening policy + DM creation without UNIQUE 500
+    // -------------------------------------------------------------------------
+    await okHttp<ChatPolicyView>("chat.policy.update", { externalMessaging: "anyone", externalSpaces: "anyone", autoAcceptInvitations: false }, ada);
+    // Guest initiates external group with bob -> queues pending invite for bob
+    const guestInitGroup = await okHttp<ConversationView>("chat.conversation.create", {
+      kind: "group", people: ["ada", "bob"], allowsGuests: true,
+    }, guestOutsider);
+    const bobInvitesBefore = await okHttp<ChatInvitationView[]>("chat.invitation.list", {}, bob);
+    const staleInvite = bobInvitesBefore.find((inv) => inv.conversation === guestInitGroup.id);
+    assert.ok(staleInvite, "bob should have pending invitation to guest-initiated group");
+    // Admin tightens externalMessaging to trusted_domains -> bob accepting stale invite MUST be refused!
+    await okHttp<ChatPolicyView>("chat.policy.update", { externalMessaging: "trusted_domains" }, ada);
+    assert.equal((await callHttp("chat.invitation.respond", { invitation: staleInvite!.id, accept: true }, bob)).status, 403, "stale pending invitation to external group must be refused after policy tightened");
+
+    // Regression 6: DM creation when autoAcceptInvitations=false does not crash with UNIQUE 500
+    const dmWithBob = await okHttp<ConversationView>("chat.conversation.create", { kind: "direct", people: ["bob"] }, ada);
+    // Bob also calls chat.conversation.create({ kind: "direct", people: ["ada"] }) while his invite is pending -> accepts cleanly and returns same DM!
+    const bobCreatesSameDm = await okHttp<ConversationView>("chat.conversation.create", { kind: "direct", people: ["ada"] }, bob);
+    assert.equal(bobCreatesSameDm.id, dmWithBob.id, "DM creation by invitee accepts pending invite cleanly without UNIQUE 500");
+
+    // Declined DM invite + re-create by decliner re-activates cleanly without UNIQUE 500
+    const dmWithPartner = await okHttp<ConversationView>("chat.conversation.create", { kind: "direct", people: ["partner"] }, bob);
+    const partnerInv = (await okHttp<ChatInvitationView[]>("chat.invitation.list", {}, guestPartner)).find((i) => i.conversation === dmWithPartner.id);
+    assert.ok(partnerInv, "partner has pending DM invite");
+    await okHttp("chat.invitation.respond", { invitation: partnerInv!.id, accept: false }, guestPartner);
+    const partnerRecreatesDm = await okHttp<ConversationView>("chat.conversation.create", { kind: "direct", people: ["bob"] }, guestPartner);
+    assert.equal(partnerRecreatesDm.id, dmWithPartner.id, "re-creating previously declined DM succeeds cleanly without UNIQUE 500");
+
+    // Polish: text-only edit of an older message carrying a file succeeds even when chat.fileSharing = "off"
+    await okHttp<ChatPolicyView>("chat.policy.update", { autoAcceptInvitations: true, fileSharing: "all" }, ada);
+    const msgWithFile = await okHttp<{ id: string }>("chat.message.send", { conversation: internalSpace.id, text: "Original caption", files: [sharedDocId] }, ada);
+    await okHttp<ChatPolicyView>("chat.policy.update", { fileSharing: "off" }, ada);
+    const editedWithFile = await okHttp<{ text: string }>("chat.message.edit", { conversation: internalSpace.id, message: msgWithFile.id, text: "Updated caption" }, ada);
+    assert.equal(editedWithFile.text, "Updated caption");
   });
 }

@@ -324,7 +324,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
     registry.register(management.capabilities(chatAvailability(settings)));
   }
   // A reader's catch-up (CA5), against the models a test gives.
-  if (agents) registry.register([catchUp({ chat, repository, agents, models: () => options.models, served: chatAvailability(settings) }).capability]);
+  if (agents) registry.register([catchUp({ chat, repository, agents, models: () => options.models, documents: drive.documents, served: chatAvailability(settings) }).capability]);
   /** Managed mode's waits, as the task queue would keep them; a test runs them when it says they are due. */
   const waiting: { task: ManagedTask; runAfter: number; key: string }[] = [];
   const managed = agents && managedWake({

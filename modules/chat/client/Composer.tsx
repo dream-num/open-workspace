@@ -292,13 +292,15 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   // its last word, "ready to review", does not outlive the text it was about.
   const [typedSends, setTypedSends] = useState(0);
   const reviewing = useRef(false);
-  const voiceMessages = conversation.encrypted ? t("chat.voice.encrypted")
+  const voiceMessages = !postPermission.allowed ? (postReason ?? postPermission.reason)
+    : conversation.encrypted ? t("chat.voice.encrypted")
     : conversation.may.voiceMessage && !conversation.may.voiceMessage.allowed ? t(`chat.why.${conversation.may.voiceMessage.why}`) : undefined;
   const records = sends === "message" && !voiceMessages;
   // Names likely to be said, for engines that take hints: the conversation's people (VOI-009).
   const hints = people.map((person) => person.name.slice(0, VOICE_LIMITS.hintLength)).filter(Boolean).slice(0, VOICE_LIMITS.hints);
   /** What the voice input hands back: the composer's whole text, to send now or to keep for review. */
   function heard(next: string, ending: VoiceEnding) {
+    if (!postPermission.allowed) return;
     const said = spokenInto(writing, next.slice(0, MESSAGE_LIMIT));
     if (ending === "send") { void submit(draftOf(said), false, said, true); return; }
     reviewing.current = true;
@@ -460,7 +462,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
         </span>
         <button type="button" aria-label={t("chat.uploadFromDevice")} title={shareFilesReason ?? t("chat.uploadFromDevice")} disabled={!shareFiles.allowed} onClick={() => upload.current?.click()}><Upload size={20}/></button>
         <button type="button" aria-label={t("chat.addFromDrive")} title={shareFilesReason ?? t("chat.addFromDrive")} disabled={!shareFiles.allowed} onClick={() => setPicking(true)}><HardDrive size={20}/></button>
-        {!editing && <Suspense fallback={null}>
+        {!editing && postPermission.allowed && <Suspense fallback={null}>
           {records
             ? <VoiceRecorder maxSeconds={conversation.voiceMessageSeconds ?? VOICE_MESSAGE_SECONDS} onSend={async clip => { await onVoice({ ...clip, ...(quoteId && { quote: quoteId }) }); setQuoteId(current => current === quoteId ? undefined : current); }}>{choice}</VoiceRecorder>
             : <VoiceInput key={typedSends} use={CHAT_VOICE_USE} editor={field} onText={heard} {...(hints.length ? { hints } : {})} {...(conversation.encrypted ? { encrypted: true } : {})}>{choice}</VoiceInput>}

@@ -16,6 +16,7 @@ import { noteAudit, type AuditRecord, type AuditRepository } from "@open-workspa
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { Mentionable } from "@open-workspace/server-core/mentionable";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import { inverseCall, reversibleAct } from "@open-workspace/server-core/undo";
@@ -69,6 +70,8 @@ export interface MyAgentsOptions {
   events?: Events;
   /** Looked up at each call: the module that runs the inside agent starts after this one, and may be absent. */
   feed(): InsideAgentFeed | undefined;
+  /** Admitted outside agents, so a task-only connector shows its reviewed name rather than its id (AGP-087). */
+  mentionable?(): Mentionable | undefined;
   /** The settings, for the organization's longest trust in a terminal, which cuts the trust shown (trust.ts). */
   configuration?: ConfigReader;
   /** Appointments to places (AX1, AX6): attribution, place activity filtering, and authorized undo. */
@@ -148,6 +151,11 @@ export function myAgents(options: MyAgentsOptions) {
     return profile?.id === id ? profile.face : undefined;
   }
 
+  /** Reviewed display name for a task-only outside agent connector when still admitted in Chat (AGP-087). */
+  async function connectorName(workspace: string, person: string, id: string) {
+    return (await options.mentionable?.()?.get(workspace, person, "chat", id).catch(() => undefined))?.name;
+  }
+
   async function insideView(account: AgentAccount, workspaceName: string | undefined): Promise<AgentView> {
     const face = await faceOf(account.workspace, account.person, account.id);
     return {
@@ -188,8 +196,9 @@ export function myAgents(options: MyAgentsOptions) {
     for (const { grant, client, workspaceName, trust } of granted) {
       const signIn = Boolean(await apps!.ssoApp(client.id));
       const organizationName = workspaceName ?? organizations.find((entry) => entry.id === grant.workspace)?.name;
+      const displayName = client.taskOnly ? (await connectorName(grant.workspace, person, client.id)) ?? client.name : client.name;
       found.push({
-        kind: "app", id: client.id, name: client.name, workspace: grant.workspace, ...(organizationName ? { workspaceName: organizationName } : {}), ...(client.uri ? { uri: client.uri } : {}),
+        kind: "app", id: client.id, name: displayName, workspace: grant.workspace, ...(organizationName ? { workspaceName: organizationName } : {}), ...(client.uri ? { uri: client.uri } : {}),
         grant: grant.id, scopes: grant.scopes, ...(signIn ? { signIn } : {}), grantedAt: grant.createdAt, ...(grant.usedAt ? { usedAt: grant.usedAt } : {}),
         ...await trustShown(client, trust, grant.workspace), state: "active",
         items: await Promise.all(items.get(grant.id)!.map(async (item) => {
@@ -227,11 +236,12 @@ export function myAgents(options: MyAgentsOptions) {
   }
 
   const fromNote: Record<string, ActivitySourceKind> = { schedule: "schedule", event: "event", routine: "routine", flow: "flow", person: "copilot", conversation: "copilot" };
-  function sourceOf(first: AuditRecord | undefined, agent: AgentRef, note: AgentWorkNote | undefined): ActivitySource {
+  function sourceOf(ordered: AuditRecord[], agent: AgentRef, note: AgentWorkNote | undefined): ActivitySource {
     if (note) return { kind: fromNote[note.source.kind] ?? "copilot", ...(note.source.name ? { name: note.source.name } : {}) };
-    if (first?.delegation?.task) return { kind: "mention" };
+    if (ordered.some((record) => record.delegation?.task || record.capability === "automation.mentiontask.dispatch"
+      || (record.taskId !== undefined && record.correlationId === `copilot.run:${record.taskId}`))) return { kind: "mention" };
     if (agent.kind === "inside") return { kind: "copilot" };
-    return { kind: first?.channel ?? "http" };
+    return { kind: ordered[0]?.channel ?? "http" };
   }
 
   /** The step a note is, when it is about no call the audit recorded. */
@@ -249,7 +259,11 @@ export function myAgents(options: MyAgentsOptions) {
   async function taskOf(context: ExecutionContext, task: string, records: AuditRecord[], notes: AgentWorkNote[], undone: Map<string, number>, definitions: Map<string, CapabilityDefinition>): Promise<ActivityTask> {
     const ordered = [...records].reverse();
     const first = ordered[0];
-    const agent: AgentRef = first ? agentOf(first) : { kind: "inside", id: "", name: "" };
+    const rawAgent: AgentRef = first ? agentOf(first) : { kind: "inside", id: "", name: "" };
+    const resolvedName = rawAgent.kind === "app" && rawAgent.name === rawAgent.id
+      ? await connectorName(context.workspace, context.actor.id, rawAgent.id)
+      : undefined;
+    const agent: AgentRef = resolvedName ? { ...rawAgent, name: resolvedName } : rawAgent;
     const byRequest = new Map(notes.flatMap((note) => note.requestId ? [[note.requestId, note] as const] : []));
     const operations = new Map<string, AuditRecord[]>();
     for (const record of ordered) {
@@ -328,7 +342,7 @@ export function myAgents(options: MyAgentsOptions) {
     }
     return {
       id: task, workspace: context.workspace, agent, startedBy: { id: starter.id, name: starter.name, kind: starter.kind },
-      for: starter.kind === "service" ? "organization" : "person", from: sourceOf(first, agent, notes[notes.length - 1]),
+      for: starter.kind === "service" ? "organization" : "person", from: sourceOf(ordered, agent, notes[notes.length - 1]),
       ...(place ? { place } : {}),
       startedAt: steps[0]?.at ?? 0, endedAt: steps[steps.length - 1]?.at ?? 0, state: activityStateOf(steps),
       ...(skill ? { skill } : {}), steps,

@@ -85,6 +85,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const meetAvailable = Boolean(meetApp && meetApp.state !== "planned" && !turnedOff(meetApp, session?.servicesOff));
   const isGuest = session?.principal?.workspace?.role === "guest";
   const canAddMeet = meetAvailable && !isGuest;
+  const defaultConferencing = !event && canAddMeet && calendars.some((entry) => entry.defaultConferencing);
   const initialMeeting = event?.attachments.find((item) => item.type === appointmentMeetingType);
   const otherAttachments = useMemo(
     () => (event?.attachments ?? []).filter((item) => item.type !== appointmentMeetingType),
@@ -120,9 +121,16 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [meetingState, setMeetingState] = useState<"none" | "pending" | "attached">(initialMeeting ? "attached" : "none");
+  const meetingDismissed = useRef(false);
   const [meetingCode, setMeetingCode] = useState<string | null>();
   const createdMeeting = useRef<string | undefined>(undefined);
   useEffect(() => { void members().then(setDirectory); }, []);
+  // Apply the organization's default conferencing policy once guests are added to a new event, unless the person removed it.
+  useEffect(() => {
+    if (defaultConferencing && guests.length > 0 && meetingState === "none" && !meetingDismissed.current) {
+      setMeetingState("pending");
+    }
+  }, [defaultConferencing, guests.length, meetingState]);
   useEffect(() => {
     if (meetingState !== "attached" || !initialMeeting?.id || !meetAvailable) { setMeetingCode(undefined); return; }
     let active = true;
@@ -330,17 +338,17 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
       </div>
       {(meetingState !== "none" || canAddMeet) && <div className="cal-row"><Video size={20} aria-hidden/>
         <div className="cal-fields cal-meet-row">
-          {meetingState === "none" && <button type="button" className="cal-meet-add" onClick={() => setMeetingState("pending")}>{t("calendar.meet.add")}</button>}
+          {meetingState === "none" && <button type="button" className="cal-meet-add" onClick={() => { meetingDismissed.current = false; setMeetingState("pending"); }}>{t("calendar.meet.add")}</button>}
           {meetingState === "pending" && <div className="cal-meet-attached">
             <span>{t("calendar.meet.pending")}</span>
-            <button type="button" className="cal-round small" aria-label={t("calendar.meet.remove")} title={t("calendar.meet.remove")} onClick={() => setMeetingState("none")}><X size={16}/></button>
+            <button type="button" className="cal-round small" aria-label={t("calendar.meet.remove")} title={t("calendar.meet.remove")} onClick={() => { meetingDismissed.current = true; setMeetingState("none"); }}><X size={16}/></button>
           </div>}
           {meetingState === "attached" && <div className="cal-meet-attached">
             <div className="cal-meet-info">
               <span>{t("calendar.meet.conferencing")}</span>
               {meetingCode && <span className="cal-muted">{meetingCode}</span>}
             </div>
-            <button type="button" className="cal-round small" aria-label={t("calendar.meet.remove")} title={t("calendar.meet.remove")} onClick={() => setMeetingState("none")}><X size={16}/></button>
+            <button type="button" className="cal-round small" aria-label={t("calendar.meet.remove")} title={t("calendar.meet.remove")} onClick={() => { meetingDismissed.current = true; setMeetingState("none"); }}><X size={16}/></button>
           </div>}
         </div>
       </div>}

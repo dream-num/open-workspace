@@ -42,6 +42,7 @@ import { createInvitations, invitationTexts } from "./invitations.ts";
 import { eventCapabilities } from "./service.ts";
 import { DEFAULT_MEETING_REMINDER_MINUTES } from "@open-workspace/core/space-meeting";
 import { translateSettings, type ConfigScope } from "@open-workspace/core/configuration";
+import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import settingsZhCN from "./settings.zh-CN.ts";
 import featuresZhCN from "./features.zh-CN.ts";
@@ -370,11 +371,16 @@ export const calendarSettings: ServerConfigDefinition[] = [
     scopes: ["organization"] as ConfigScope[], version: 1, effect: "live", label: "Default event notification",
     description: "Minutes before an event for default notifications, including a space agent's reminder in a thread (Google Calendar's default is 10 minutes).",
   },
+  {
+    key: "calendar.defaultConferencing", type: "boolean", default: false,
+    scopes: ["organization"] as ConfigScope[], version: 1, effect: "live", label: "Default video conferencing",
+    description: "Automatically add Open Meet video conferencing to new events with guests.",
+  },
 ];
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS], provides: [BUSY_TIME, CALL_EVENTS],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS], provides: [BUSY_TIME, CALL_EVENTS],
     configuration: translateSettings(calendarSettings, { "zh-CN": settingsZhCN }),
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
       description: "Chooses a time inside two members' joint openings using the caller's timing preference." }],
@@ -472,12 +478,15 @@ export const calendar: ServerModule = {
         });
       },
     });
+    const configuration = services.find(CONFIGURATION);
+    const defaultConferencing = async (workspace: string) =>
+      await configuration?.value<boolean>("calendar.defaultConferencing", placesOf(workspace)) === true;
     return {
       capabilities: [
         ...visitorBookingCapabilities(publishedBookings),
         ...appointmentCapabilities(repository, access, time, services.get(EVENTS)),
         ...calendarCapabilities(repository, services.get(EVENTS), time),
-        ...eventCapabilities({ repository, access, reminders, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), agentAccounts: () => services.find(AGENT_ACCOUNTS), delegations: () => services.find(AGENT_DELEGATIONS), meetAttendeeSync: () => services.find(MEET_ATTENDEE_SYNC), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
+        ...eventCapabilities({ repository, access, reminders, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), defaultConferencing, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), agentAccounts: () => services.find(AGENT_ACCOUNTS), delegations: () => services.find(AGENT_DELEGATIONS), meetAttendeeSync: () => services.find(MEET_ATTENDEE_SYNC), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
       ],
     };
   },

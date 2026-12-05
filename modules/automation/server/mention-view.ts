@@ -90,7 +90,7 @@ export async function taskReads(task: StoredMentionTask, audit?: AuditRepository
     if (!task.grant || !audit) return { resources: [] };
     report = await auditedReads(task, audit);
   }
-  // Until #459 makes delegated audit writes mandatory, a missing row cannot prove that a named file went unread.
+  // Conservatively count any named file without a read row as possibly read, keeping the answer private (DESIGN.md#open).
   if (task.grant && !report.incomplete && task.files.some(id => !report.resources.some(ref =>
     ref.workspace === task.workspace && ref.type === "drive.file" && !ref.source && ref.id === id))) return { ...report, incomplete: true };
   return report;

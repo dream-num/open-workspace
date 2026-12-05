@@ -239,6 +239,23 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(grace.getByRole("group", { name: "Task status" }).getByRole("status")).toHaveText("Completed");
       await expect(grace.getByText(salesAnswer)).toHaveCount(0);
       expect((await command("calls")).calls).toEqual([["ada", "list_opportunities"], ["ada", "create_task"]]);
+
+      // My agents lists the granted outside agent and shows both Chat mention tasks with their source (AGP-087).
+      await page.goto(origin + "/#/agents");
+      await expect(page.getByRole("heading", { name: "My agents", level: 1 })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Poll", exact: true })).toBeVisible();
+      await page.getByRole("tab", { name: "Activity", exact: true }).click();
+      const activity = page.getByRole("list", { name: "Activity", exact: true });
+      const pollEntry = activity.locator(".ma-task").filter({ has: page.locator(".ma-facts code", { hasText: task }) });
+      await expect(pollEntry).toHaveCount(1);
+      await pollEntry.locator("summary").click();
+      await expect(pollEntry.locator(".ma-facts")).toContainText("Poll");
+      await expect(pollEntry.locator(".ma-facts")).toContainText("A mention in a chat");
+      const toolEntry = activity.locator(".ma-task").filter({ has: page.locator(".ma-facts code", { hasText: `copilot.run:${toolTask}` }) });
+      await expect(toolEntry).toHaveCount(1);
+      await toolEntry.locator("summary").click();
+      await expect(toolEntry.locator(".ma-facts")).toContainText("A mention in a chat");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width + 1);
     } finally { await grace.close(); }
   });
 }

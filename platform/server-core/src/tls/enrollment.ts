@@ -4,8 +4,19 @@ import { extname, join } from "node:path";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { renderSVG } from "uqr";
+import { isPrivateIpv4 } from "./lan.ts";
 
 export type EnrollmentFormat = "cer" | "crt" | "mobileconfig" | "ps1" | "sh" | "command";
+
+const SHA256_FINGERPRINT = /^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31}$/;
+
+function assertPrivateIpv4(ip: string) {
+  if (!isPrivateIpv4(ip)) throw new Error("Supply a single private IPv4 address from 10/8, 172.16/12 or 192.168/16.");
+}
+
+function xmlEscape(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
+}
 
 function shortFingerprint(fingerprint: string) {
   return fingerprint.replaceAll(":", "").toLowerCase().slice(0, 12);
@@ -72,8 +83,9 @@ function macosTrustScript(ip: string, root: X509Certificate): string {
     '  echo "Removed Open Workspace local HTTPS root from System Keychain."',
     "  exit 0",
     "fi",
-    'TMP_CERT="$(mktemp /tmp/open-workspace-root.XXXXXX.pem)"',
-    'trap \'rm -f "$TMP_CERT"\' EXIT',
+    'TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/open-workspace-root.XXXXXX")"',
+    'TMP_CERT="$TMP_DIR/root.pem"',
+    'trap \'rm -rf "$TMP_DIR"\' EXIT',
     "cat <<'EOF' > \"$TMP_CERT\"",
     pem,
     "EOF",
@@ -139,6 +151,8 @@ function linuxTrustScript(ip: string, root: X509Certificate): string {
 
 /** Concise per-OS trust commands for CLI output and documentation. */
 export function lanTrustCommands(ip: string, fingerprint: string) {
+  assertPrivateIpv4(ip);
+  if (!SHA256_FINGERPRINT.test(fingerprint)) throw new Error("Supply a valid colon-separated SHA-256 fingerprint.");
   const slug = `open-workspace-${shortFingerprint(fingerprint)}`;
   return {
     ip,
@@ -157,6 +171,7 @@ export function renderEnrollmentQrSvg(url: string): string {
 
 /** Export the installation's public anchor or OS trust script for review in the device's native enrollment UI. */
 export async function publicLanEnrollment(data: string, ip: string, suffix: string) {
+  assertPrivateIpv4(ip);
   const root = new X509Certificate(await readFile(join(data, "lan-https", "root.pem")));
   const issuer = new X509Certificate(await readFile(join(data, "lan-https", "issuer.pem")));
   if (!root.ca || root.subject !== "O=Open Workspace local HTTPS\nCN=OWS local HTTPS " + ip ||
@@ -168,8 +183,9 @@ export async function publicLanEnrollment(data: string, ip: string, suffix: stri
   if (suffix === ".cer") bytes = root.raw;
   else if (suffix === ".crt") bytes = root.toString();
   else if (suffix === ".mobileconfig") {
-    const id = "org.open-workspace.lan." + fingerprint.replaceAll(":", "").toLowerCase();
-    const title = "Open Workspace at " + ip;
+    const id = xmlEscape("org.open-workspace.lan." + fingerprint.replaceAll(":", "").toLowerCase());
+    const title = xmlEscape("Open Workspace at " + ip);
+    const description = xmlEscape(`Compare this public certificate with the installation. SHA-256 ${fingerprint}`);
     bytes = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>PayloadType</key><string>Configuration</string>
@@ -178,7 +194,7 @@ export async function publicLanEnrollment(data: string, ip: string, suffix: stri
 <key>PayloadIdentifier</key><string>${id}</string>
 <key>PayloadUUID</key><string>${randomUUID()}</string>
 <key>PayloadDisplayName</key><string>${title}</string>
-<key>PayloadDescription</key><string>Compare this public certificate with the installation. SHA-256 ${fingerprint}</string>
+<key>PayloadDescription</key><string>${description}</string>
 <key>PayloadContent</key><array><dict>
 <key>PayloadType</key><string>com.apple.security.root</string>
 <key>PayloadVersion</key><integer>1</integer>

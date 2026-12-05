@@ -124,10 +124,12 @@ export function certificate(issue: Issue): string {
 function nameConstraints(ips: string[], dnsNames: string[]) {
   const permitted: Buffer[] = [];
   const excluded: Buffer[] = [];
+  let hasIpv4 = false;
   let hasIpv6 = false;
   for (const ip of ips) {
     const kind = isIP(ip);
     if (kind === 4) {
+      hasIpv4 = true;
       permitted.push(sequence(tlv(0x87, Buffer.from(ip.split(".").map(Number)), Buffer.alloc(4, 0xff))));
     } else if (kind === 6) {
       hasIpv6 = true;
@@ -137,22 +139,38 @@ function nameConstraints(ips: string[], dnsNames: string[]) {
     }
   }
   if (dnsNames.length) {
-    for (const host of dnsNames) permitted.push(sequence(tlv(0x82, Buffer.from(host, "ascii"))));
+    for (const host of dnsNames) {
+      if (!host || host.length > 253 || isIP(host) !== 0 ||
+          !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(host)) {
+        throw new Error("A valid ASCII DNS name is required for NameConstraints.");
+      }
+      permitted.push(sequence(tlv(0x82, Buffer.from(host, "ascii"))));
+    }
   } else {
     // An empty DNS intersection prevents an issuer from certifying any DNS name.
     const dns = sequence(tlv(0x82, Buffer.from("invalid", "ascii")));
     permitted.push(dns);
     excluded.push(dns);
   }
+  if (!hasIpv4) excluded.push(sequence(tlv(0x87, Buffer.alloc(8))));
   if (!hasIpv6) excluded.push(sequence(tlv(0x87, Buffer.alloc(32))));
   return extension("2.5.29.30", sequence(tlv(0xa0, ...permitted), ...(excluded.length ? [tlv(0xa1, ...excluded)] : [])), true);
 }
 
 function ipv6(address: string): Buffer {
-  const [head, tail = ""] = address.split("::");
+  if (address.includes(".") || isIP(address) !== 6) {
+    throw new Error("A standard hex IPv6 address without dotted-quad notation is required.");
+  }
+  const halves = address.split("::");
+  if (halves.length > 2) throw new Error("Invalid IPv6 address.");
   const parts = (text: string) => text ? text.split(":") : [];
-  const before = parts(head);
-  const after = parts(tail);
-  const groups = address.includes("::") ? [...before, ...Array(8 - before.length - after.length).fill("0"), ...after] : before;
+  const before = parts(halves[0]!);
+  const after = halves.length === 2 ? parts(halves[1]!) : [];
+  const missing = halves.length === 2 ? 8 - before.length - after.length : 0;
+  if (missing < 0) throw new Error("Invalid IPv6 address.");
+  const groups = halves.length === 2 ? [...before, ...Array(missing).fill("0"), ...after] : before;
+  if (groups.length !== 8 || groups.some(group => !/^[0-9a-fA-F]{1,4}$/.test(group))) {
+    throw new Error("Invalid IPv6 address.");
+  }
   return Buffer.from(groups.flatMap((group) => { const value = parseInt(group, 16); return [value >> 8, value & 0xff]; }));
 }

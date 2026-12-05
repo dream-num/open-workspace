@@ -22,7 +22,7 @@ export type TlsModeSelection =
   | { mode: "local-ca"; ip: string }
   | { mode: "http" };
 
-function isPrivateIpv4(ip: string): boolean {
+export function isPrivateIpv4(ip: string): boolean {
   if (isIP(ip) !== 4) return false;
   const [first, second] = ip.split(".").map(Number);
   return first === 10 || (first === 192 && second === 168) || (first === 172 && second >= 16 && second <= 31);
@@ -30,20 +30,30 @@ function isPrivateIpv4(ip: string): boolean {
 
 function isLocalExtraIp(ip: string): boolean {
   if (isPrivateIpv4(ip) || ip === "127.0.0.1" || ip === "::1") return true;
-  if (isIP(ip) !== 6) return false;
-  const first = ip.split(":")[0]?.toLowerCase() ?? "";
-  if (!first || first.length > 4) return false;
-  const value = parseInt(first, 16);
+  if (ip.includes(".") || isIP(ip) !== 6) return false;
+  const halves = ip.split("::");
+  if (halves.length > 2) return false;
+  const parts = (text: string) => text ? text.split(":") : [];
+  const before = parts(halves[0]!);
+  const after = halves.length === 2 ? parts(halves[1]!) : [];
+  const missing = halves.length === 2 ? 8 - before.length - after.length : 0;
+  if (missing < 0) return false;
+  const groups = halves.length === 2 ? [...before, ...Array(missing).fill("0"), ...after] : before;
+  if (groups.length !== 8 || groups.some(group => !/^[0-9a-fA-F]{1,4}$/.test(group))) return false;
+  const value = parseInt(groups[0]!, 16);
   // RFC 4193 Unique Local IPv6 Unicast Addresses (fc00::/7).
   return (value & 0xfe00) === 0xfc00;
 }
 
+const LOCAL_HOSTNAME_SUFFIXES = [".local", ".internal", ".lan", ".home.arpa", ".localdomain"] as const;
+
 function validateHostname(host: string): string {
   const normalized = host.trim().toLowerCase();
   const labels = normalized.split(".");
-  if (!normalized || isIP(normalized) || normalized.length > 253 ||
-      labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {
-    throw new Error("Supply a valid local DNS hostname.");
+  if (!normalized || isIP(normalized) || normalized.length > 253 || labels.length < 2 ||
+      labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) ||
+      !LOCAL_HOSTNAME_SUFFIXES.some(suffix => normalized.endsWith(suffix) && normalized.length > suffix.length)) {
+    throw new Error("Supply a multi-label local DNS hostname ending in .local, .internal, .lan, .home.arpa or .localdomain.");
   }
   return normalized;
 }
@@ -106,13 +116,23 @@ function normalizeOptions(ip: string, options?: LanHttpsOptions): { extraIps: st
   return { extraIps, hostnames };
 }
 
-async function readLanSan(dir: string): Promise<{ extraIps: string[]; hostnames: string[] }> {
-  try {
-    const parsed = JSON.parse(await readFile(join(dir, "san.json"), "utf8")) as { extraIps?: string[]; hostnames?: string[] };
-    return { extraIps: Array.isArray(parsed.extraIps) ? parsed.extraIps : [], hostnames: Array.isArray(parsed.hostnames) ? parsed.hostnames : [] };
-  } catch {
-    return { extraIps: [], hostnames: [] };
+async function readLanSan(dir: string, ip: string): Promise<{ extraIps: string[]; hostnames: string[] }> {
+  let text: string;
+  try { text = await readFile(join(dir, "san.json"), "utf8"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { extraIps: [], hostnames: [] };
+    throw error;
   }
+  const parsed = JSON.parse(text) as { extraIps?: unknown; hostnames?: unknown };
+  if (!parsed || typeof parsed !== "object" ||
+      (parsed.extraIps !== undefined && (!Array.isArray(parsed.extraIps) || parsed.extraIps.some(v => typeof v !== "string"))) ||
+      (parsed.hostnames !== undefined && (!Array.isArray(parsed.hostnames) || parsed.hostnames.some(v => typeof v !== "string")))) {
+    throw new Error("Invalid LAN SAN configuration in san.json.");
+  }
+  return normalizeOptions(ip, {
+    extraIps: parsed.extraIps as string[] | undefined,
+    hostnames: parsed.hostnames as string[] | undefined,
+  });
 }
 
 function serverPem(ip: string, issuer: string, signer: KeyObject, now: number, extra: { extraIps: string[]; hostnames: string[] } = { extraIps: [], hostnames: [] }) {
@@ -183,7 +203,7 @@ export async function renewLanHttps(data: string, now = Date.now(), expectedIssu
     throw new Error("The local HTTPS issuer does not match the enrolled authority.");
   }
   const signer = createPrivateKey(await readFile(join(dir, "issuer-key.pem")));
-  const extra = await readLanSan(dir);
+  const extra = await readLanSan(dir, ip);
   const updated = serverPem(ip, issuer, signer, now, extra);
   const next = join(dir, `.server-${randomUUID()}`);
   try {

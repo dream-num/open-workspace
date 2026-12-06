@@ -61,7 +61,8 @@ export function memoryModels(options: { pending?: string[]; pendingRoleMoves?: s
         const next = { ...binding };
         if (next.model?.connection === id) delete next.model;
         if (next.fallback?.connection === id) delete next.fallback;
-        state.roles.set(key, next);
+        if (!next.model && !next.fallback) state.roles.delete(key);
+        else state.roles.set(key, next);
       }
     },
     async models(connection) {
@@ -87,7 +88,8 @@ export function memoryModels(options: { pending?: string[]; pendingRoleMoves?: s
         const next = { ...binding };
         if (matchesPrimary) delete next.model;
         if (matchesFallback) delete next.fallback;
-        state.roles.set(key, next);
+        if (!next.model && !next.fallback) state.roles.delete(key);
+        else state.roles.set(key, next);
       }
     },
     async defaults() { return [...state.defaults.values()].sort((left, right) => left.kind.localeCompare(right.kind)).map(copy); },

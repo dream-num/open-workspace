@@ -319,8 +319,8 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
     assert.deepEqual((await store.roles("default")).map((entry) => entry.role), ["chat"]);
     assert.deepEqual((await store.roles("other")).map((entry) => entry.model?.model), ["fallback-b"]);
 
-    // Removing c1 clears primary on default's chat role while preserving c2 fallback; intentionally unset roles in
-    // another workspace remain intact instead of being deleted by unrelated connection/model removals.
+    // Removing c1 clears primary on default's chat role while preserving c2 fallback; removing c2/fallback-b deletes
+    // only the role rows emptied by that removal, while intentionally unset roles in another workspace stay intact.
     await store.putRole({ workspace: "other", role: "fast", version: 2, updatedBy: "bob", updatedAt: 610 });
     await store.removeConnection("c1");
     assert.deepEqual(await store.role("default", "chat"), {
@@ -331,12 +331,8 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
       workspace: "other", role: "fast", version: 2, updatedBy: "bob", updatedAt: 610,
     });
     await store.removeModel("c2", "fallback-b");
-    assert.deepEqual(await store.role("default", "chat"), {
-      workspace: "default", role: "chat", version: 1, updatedBy: "ada", updatedAt: 500,
-    });
-    assert.deepEqual(await store.role("other", "chat"), {
-      workspace: "other", role: "chat", version: 1, updatedBy: "bob", updatedAt: 600,
-    });
+    assert.equal(await store.role("default", "chat"), undefined);
+    assert.equal(await store.role("other", "chat"), undefined);
     assert.deepEqual(await store.role("other", "fast"), {
       workspace: "other", role: "fast", version: 2, updatedBy: "bob", updatedAt: 610,
     });

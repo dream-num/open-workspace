@@ -17,8 +17,14 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
       private = excluded.private, limits = excluded.limits, enabled = excluded.enabled, health = excluded.health, version = excluded.version,
       changed_at = excluded.changed_at, changed_by = excluded.changed_by`);
   const removeConnection = sql("DELETE FROM models_connections WHERE id = ?");
+  const deleteEmptiedRolesByConn = sql(`DELETE FROM models_role_bindings
+    WHERE (connection_id = ? AND (fallback_connection_id IS NULL OR fallback_connection_id = ?))
+       OR (connection_id IS NULL AND fallback_connection_id = ?)`);
   const clearRolePrimaryByConn = sql("UPDATE models_role_bindings SET connection_id = NULL, model_id = NULL WHERE connection_id = ?");
   const clearRoleFallbackByConn = sql("UPDATE models_role_bindings SET fallback_connection_id = NULL, fallback_model_id = NULL WHERE fallback_connection_id = ?");
+  const deleteEmptiedRolesByModel = sql(`DELETE FROM models_role_bindings
+    WHERE (connection_id = ? AND model_id = ? AND (fallback_connection_id IS NULL OR (fallback_connection_id = ? AND fallback_model_id = ?)))
+       OR (connection_id IS NULL AND fallback_connection_id = ? AND fallback_model_id = ?)`);
   const clearRolePrimaryByModel = sql("UPDATE models_role_bindings SET connection_id = NULL, model_id = NULL WHERE connection_id = ? AND model_id = ?");
   const clearRoleFallbackByModel = sql("UPDATE models_role_bindings SET fallback_connection_id = NULL, fallback_model_id = NULL WHERE fallback_connection_id = ? AND fallback_model_id = ?");
   const allModels = sql("SELECT * FROM models_models ORDER BY connection_id, model");
@@ -92,6 +98,7 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     putConnection: (entry) => void putConnection.run(...connectionValues(entry)),
     removeConnection: (id) => {
       removeConnection.run(id);
+      deleteEmptiedRolesByConn.run(id, id, id);
       clearRolePrimaryByConn.run(id);
       clearRoleFallbackByConn.run(id);
     },
@@ -101,6 +108,7 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     putModel: (entry) => void putModel.run(...modelValues(entry)),
     removeModel: (connectionId, model) => {
       removeModel.run(connectionId, model);
+      deleteEmptiedRolesByModel.run(connectionId, model, connectionId, model, connectionId, model);
       clearRolePrimaryByModel.run(connectionId, model);
       clearRoleFallbackByModel.run(connectionId, model);
     },

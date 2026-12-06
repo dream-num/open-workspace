@@ -255,7 +255,7 @@ test("the organization's policy: a person's own model falls back when no longer 
   await openAiModels(page);
   await connect(page);
   const connection = ((await capability(request, "models.connection.list")).body as { id: string }[])[0].id;
-  await capability(request, "models.role.update", { role: "chat", model: { connection, model: "gpt-4.1-mini" } });
+  await capability(request, "models.default.set", { kind: "chat", model: { connection, model: "gpt-4.1-mini" } });
   // The default is proposed and confirmed as each feature is turned on (decision 0054, A6).
   const { features } = (await capability(request, "models.feature.list")).body as { features: { id: string; version: number }[] };
   for (const feature of features.filter((entry) => ["modelsfixture.summaries", "modelsfixture.documents"].includes(entry.id))) {

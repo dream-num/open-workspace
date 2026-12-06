@@ -39,6 +39,12 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
     },
     async removeConnection(on, id) {
       await on.query("DELETE FROM models_connections WHERE id = $1", [id]);
+      await on.query(
+        `DELETE FROM models_role_bindings
+         WHERE (connection_id = $1 AND (fallback_connection_id IS NULL OR fallback_connection_id = $1))
+            OR (connection_id IS NULL AND fallback_connection_id = $1)`,
+        [id],
+      );
       await on.query("UPDATE models_role_bindings SET connection_id = NULL, model_id = NULL WHERE connection_id = $1", [id]);
       await on.query("UPDATE models_role_bindings SET fallback_connection_id = NULL, fallback_model_id = NULL WHERE fallback_connection_id = $1", [id]);
     },
@@ -59,6 +65,12 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
     },
     async removeModel(on, connectionId, model) {
       await on.query("DELETE FROM models_models WHERE connection_id = $1 AND model = $2", [connectionId, model]);
+      await on.query(
+        `DELETE FROM models_role_bindings
+         WHERE (connection_id = $1 AND model_id = $2 AND (fallback_connection_id IS NULL OR (fallback_connection_id = $1 AND fallback_model_id = $2)))
+            OR (connection_id IS NULL AND fallback_connection_id = $1 AND fallback_model_id = $2)`,
+        [connectionId, model],
+      );
       await on.query("UPDATE models_role_bindings SET connection_id = NULL, model_id = NULL WHERE connection_id = $1 AND model_id = $2", [connectionId, model]);
       await on.query("UPDATE models_role_bindings SET fallback_connection_id = NULL, fallback_model_id = NULL WHERE fallback_connection_id = $1 AND fallback_model_id = $2", [connectionId, model]);
     },

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { CapabilityRefusal, callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -8,6 +8,8 @@ import { Pencil, Plus, RotateCw, Trash2, X } from "@open-workspace/client-core/u
 import { administers } from "@open-workspace/core/organization";
 import LearningDataTab from "./LearningData";
 import "./models.css";
+
+const ReleasesTab = lazy(() => import("./ReleasesTab"));
 
 /*
  * Admin › Apps › AI models (docs/design/models.md, section 6), where Google's Admin console keeps its generative AI
@@ -73,7 +75,7 @@ interface Usage {
 const meters = ["conversation", "onItsOwn", "meetingHost", "spaceAgent", "organizationAgent", "service"] as const;
 type Meter = (typeof meters)[number];
 
-const tabs = ["roles", "connections", "models", "features", "policies", "usage", "learning"] as const;
+const tabs = ["roles", "connections", "models", "features", "policies", "usage", "learning", "releases"] as const;
 type Tab = (typeof tabs)[number];
 const FOLLOW_ROLE = "__role__";
 const capabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "speech", "translation", "image"];
@@ -185,6 +187,7 @@ export default function AiModels({ route }: AdminPageProps) {
     {reader.administers && tab === "policies" && <PoliciesTab/>}
     {reader.administers && tab === "usage" && <UsageTab/>}
     {reader.administers && tab === "learning" && <LearningDataTab/>}
+    {reader.administers && tab === "releases" && <Suspense fallback={<p className="ad-message" role="status">{t("models.loading")}</p>}><ReleasesTab/></Suspense>}
   </>;
 }
 

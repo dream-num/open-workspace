@@ -19,4 +19,7 @@ export const modelsPages: AdminPage[] = [
       { step: platformSteps.features, Step: lazy(() => import("./Setup").then((module) => ({ default: module.Features }))) },
     ],
   },
+  {
+    id: "models.processes", section: "reporting", name: "Processes", messages: "models", order: 25, Page: lazy(() => import("./ProcessesPage")),
+  },
 ];

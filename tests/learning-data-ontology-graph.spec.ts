@@ -111,6 +111,7 @@ test("Admin manages learning capture policy, de-identified release review, TRL e
     // 1. Enable org-wide content capture via the Capture policies form so the capture records editable pairs.
     const policyCard = root.getByRole("region", { name: "Capture policies" });
     await policyCard.getByLabel("Opt in to content capture for this scope and app (respects employee opt-out)").check();
+    await policyCard.getByLabel("Confirm EU employee-representative consultation and Japan APPI employee notice duties").check();
     await policyCard.getByRole("button", { name: "Save capture policy" }).click();
     await expect(root.getByRole("status")).toContainText("Capture policy saved.");
 

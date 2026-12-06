@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import {
   LEARNING_DATASET_KINDS, LEARNING_EXPORT_FORMATS, LEARNING_EXPORT_TARGETS,
@@ -9,14 +9,40 @@ import {
   type LearningExportTarget, type LearningRelease, type LearningReleaseSample,
   type ModelEvaluationRecord, type ModelRolloutRule,
 } from "@open-workspace/core/learning";
+import type {
+  AiReleaseRecord, LearningConsentAckRecord, LearningProposalRecord, ReleaseReplayRecord, TaskReadinessCard,
+} from "@open-workspace/core/process-ops";
 
 interface DeptSummary { id: string; name: string; displayPath?: string }
 interface ConnectionEntry { id: string; name: string; preset: string; enabled: boolean }
 interface ModelEntry { connection: string; connectionName: string; model: string; name: string; enabled: boolean }
 interface UseEntry { id: string; label: string; model?: { connection: string; model: string } }
+interface DeptStatRow {
+  departmentId: string;
+  departmentName: string;
+  headcount: number;
+  suppressed: boolean;
+  minimumGroupSize: number;
+  message?: string;
+  totalCaptures?: number;
+  acceptanceRate?: number;
+  editRate?: number;
+}
+interface LearningStatsResponse {
+  headcount: number;
+  suppressed: boolean;
+  minimumGroupSize: number;
+  message?: string;
+  totalCaptures?: number;
+  acceptanceRate?: number;
+  editRate?: number;
+  rejectionRate?: number;
+  byDepartment?: DeptStatRow[];
+}
 
 export default function LearningDataTab() {
   const t = useT();
+  const locale = useLocale();
   const [policies, setPolicies] = useState<LearningCapturePolicy[]>([]);
   const [defaultNotice, setDefaultNotice] = useState("");
   const [datasets, setDatasets] = useState<LearningDatasetDefinition[]>([]);
@@ -29,6 +55,12 @@ export default function LearningDataTab() {
   const [connections, setConnections] = useState<ConnectionEntry[]>([]);
   const [models, setModels] = useState<ModelEntry[]>([]);
   const [uses, setUses] = useState<UseEntry[]>([]);
+  const [stats, setStats] = useState<LearningStatsResponse>();
+  const [proposals, setProposals] = useState<LearningProposalRecord[]>([]);
+  const [readiness, setReadiness] = useState<TaskReadinessCard[]>([]);
+  const [aiReleases, setAiReleases] = useState<AiReleaseRecord[]>([]);
+  const [aiReplays, setAiReplays] = useState<ReleaseReplayRecord[]>([]);
+  const [consentAcks, setConsentAcks] = useState<LearningConsentAckRecord[]>([]);
 
   const [selectedReleaseId, setSelectedReleaseId] = useState("");
   const [samples, setSamples] = useState<LearningReleaseSample[]>([]);
@@ -42,6 +74,7 @@ export default function LearningDataTab() {
   const [policyApp, setPolicyApp] = useState("*");
   const [policyStructure, setPolicyStructure] = useState(true);
   const [policyContent, setPolicyContent] = useState(false);
+  const [regionalDutiesConfirmed, setRegionalDutiesConfirmed] = useState(false);
   const [policyNotice, setPolicyNotice] = useState("");
 
   // Dataset definition form state
@@ -69,7 +102,10 @@ export default function LearningDataTab() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [polRes, dsRes, relRes, expRes, eraRes, evalRes, rollRes, deptRes, connRes, modRes, useRes] = await Promise.all([
+      const [
+        polRes, dsRes, relRes, expRes, eraRes, evalRes, rollRes, deptRes, connRes, modRes, useRes,
+        statsRes, propRes, readyRes, aiRelRes, ackRes,
+      ] = await Promise.all([
         capability<{ policies: LearningCapturePolicy[]; defaultNotice: string }>("models.learning.policy.list", {}),
         capability<{ datasets: LearningDatasetDefinition[] }>("models.learning.dataset.list", {}),
         capability<{ releases: LearningRelease[] }>("models.learning.release.list", {}),
@@ -81,6 +117,11 @@ export default function LearningDataTab() {
         capability<ConnectionEntry[]>("models.connection.list", {}).catch(() => [] as ConnectionEntry[]),
         capability<ModelEntry[]>("models.model.list", {}).catch(() => [] as ModelEntry[]),
         capability<{ uses: UseEntry[] }>("models.use.list", {}).catch(() => ({ uses: [] as UseEntry[] })),
+        capability<LearningStatsResponse>("models.learning.stats", { byDepartment: true }).catch(() => undefined),
+        capability<{ proposals: LearningProposalRecord[] }>("models.learning.proposals.list", { targetScope: "organization" }).catch(() => ({ proposals: [] as LearningProposalRecord[] })),
+        capability<{ cards: TaskReadinessCard[] }>("models.learning.readiness.list", {}).catch(() => ({ cards: [] as TaskReadinessCard[] })),
+        capability<{ releases: AiReleaseRecord[]; replays: ReleaseReplayRecord[] }>("models.release.list", {}).catch(() => ({ releases: [] as AiReleaseRecord[], replays: [] as ReleaseReplayRecord[] })),
+        capability<{ acknowledgments: LearningConsentAckRecord[] }>("models.learning.consent.list", {}).catch(() => ({ acknowledgments: [] as LearningConsentAckRecord[] })),
       ]);
       setPolicies(polRes.policies);
       setDefaultNotice(polRes.defaultNotice);
@@ -94,6 +135,12 @@ export default function LearningDataTab() {
       setConnections(Array.isArray(connRes) ? connRes.filter((c) => c.enabled) : []);
       setModels(Array.isArray(modRes) ? modRes.filter((m) => m.enabled) : []);
       setUses(Array.isArray(useRes?.uses) ? useRes.uses : []);
+      setStats(statsRes);
+      setProposals(propRes.proposals ?? []);
+      setReadiness(readyRes.cards ?? []);
+      setAiReleases(aiRelRes.releases ?? []);
+      setAiReplays(aiRelRes.replays ?? []);
+      setConsentAcks(ackRes.acknowledgments ?? []);
       setFailure("");
     } catch (err) {
       setFailure(errorText(err));
@@ -126,9 +173,30 @@ export default function LearningDataTab() {
         app: policyApp.trim() || "*",
         structureCapture: policyStructure,
         contentCapture: policyContent,
+        ...(policyContent ? { regionalDutiesConfirmed, euWorksCouncilConfirmed: regionalDutiesConfirmed, jpAppiNoticeConfirmed: regionalDutiesConfirmed } : {}),
         ...(policyNotice.trim() ? { employeeNotice: policyNotice.trim() } : {}),
       });
       setStatusNote(t("models.learning.policySaved"));
+      await loadAll();
+    } catch (err) { setFailure(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function scanOrgProposals() {
+    setBusy(true); setFailure(""); setStatusNote("");
+    try {
+      const res = await capability<{ created: LearningProposalRecord[] }>("models.learning.proposals.scan", { targetScope: "organization" });
+      setStatusNote(t("models.learning.proposalsScanned", { count: res.created.length }));
+      await loadAll();
+    } catch (err) { setFailure(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function decideProposal(id: string, decision: "accept" | "decline") {
+    setBusy(true); setFailure(""); setStatusNote("");
+    try {
+      await capability("models.learning.proposals.decide", { id, decision });
+      setStatusNote(decision === "accept" ? t("models.learning.proposalAccepted") : t("models.learning.proposalDeclined"));
       await loadAll();
     } catch (err) { setFailure(errorText(err)); }
     finally { setBusy(false); }
@@ -261,12 +329,57 @@ export default function LearningDataTab() {
 
   const deptLabel = (id?: string) => !id ? t("models.learning.allDepartments") : (departments.find((d) => d.id === id)?.displayPath ?? id);
 
+  const formatUsd = (amount: number) =>
+    new Intl.NumberFormat(locale, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount);
+  const formatPct = (rate?: number) => `${Math.round((rate ?? 0) * 100)}%`;
+
   return <div className="md-learning" role="region" aria-label={t("models.tab.learning")}>
     <p className="ad-message">{t("models.learning.lead")}</p>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {statusNote && <p className="md-notice" role="status">{statusNote}</p>}
 
-    {/* 1. Capture Policy Section */}
+    {/* 0. Unified R.4 Learning Loop Overview (Aggregate Rates strictly gated by Part S.1 minimumGroupSize) */}
+    <section className="ad-card md-learning-card" aria-label={t("models.learning.overviewTitle")}>
+      <h2>{t("models.learning.overviewTitle")}</h2>
+      <p className="md-hint">{t("models.learning.overviewLead")}</p>
+      {stats && (stats.suppressed ? (
+        <div className="md-suppressed-box" data-suppressed="true">
+          <strong>{t("models.learning.fewerThanPeople", { count: stats.minimumGroupSize })}</strong>
+        </div>
+      ) : (
+        <div className="md-kpi-grid">
+          <div className="md-kpi"><span className="md-kpi-label">{t("models.learning.headcount")}</span><span className="md-kpi-value">{stats.headcount}</span></div>
+          <div className="md-kpi"><span className="md-kpi-label">{t("models.learning.totalCaptures")}</span><span className="md-kpi-value">{stats.totalCaptures ?? 0}</span></div>
+          <div className="md-kpi"><span className="md-kpi-label">{t("models.learning.confirmRate")}</span><span className="md-kpi-value">{formatPct(stats.acceptanceRate)}</span></div>
+          <div className="md-kpi"><span className="md-kpi-label">{t("models.learning.editRate")}</span><span className="md-kpi-value">{formatPct(stats.editRate)}</span></div>
+          <div className="md-kpi"><span className="md-kpi-label">{t("models.learning.discardRate")}</span><span className="md-kpi-value">{formatPct(stats.rejectionRate)}</span></div>
+        </div>
+      ))}
+      {stats?.byDepartment && stats.byDepartment.length > 0 && (
+        <table className="ad-table md-table">
+          <thead><tr>
+            <th>{t("models.learning.department")}</th>
+            <th>{t("models.learning.totalCaptures")}</th>
+            <th>{t("models.learning.confirmRate")}</th>
+            <th>{t("models.learning.editRate")}</th>
+          </tr></thead>
+          <tbody>{stats.byDepartment.map((dept) => <tr key={dept.departmentId} data-dept-suppressed={dept.suppressed ? "true" : "false"}>
+            <td>{t("models.learning.cohortPeople", { name: dept.departmentName, count: dept.headcount })}</td>
+            {dept.suppressed ? (
+              <td colSpan={3}>{t("models.learning.fewerThanPeople", { count: dept.minimumGroupSize })}</td>
+            ) : (
+              <>
+                <td>{dept.totalCaptures ?? 0}</td>
+                <td>{formatPct(dept.acceptanceRate)}</td>
+                <td>{formatPct(dept.editRate)}</td>
+              </>
+            )}
+          </tr>)}</tbody>
+        </table>
+      )}
+    </section>
+
+    {/* 1. Capture Policy Section (with L.6 Regional Duty Confirmation Gate) */}
     <section className="ad-card md-learning-card" aria-label={t("models.learning.policyTitle")}>
       <h2>{t("models.learning.policyTitle")}</h2>
       <p className="md-hint">{defaultNotice || t("models.learning.policyLead")}</p>
@@ -298,15 +411,25 @@ export default function LearningDataTab() {
           <span>{t("models.learning.structureCapture")}</span>
         </label>
         <label className="md-check">
-          <input type="checkbox" checked={policyContent} onChange={(e) => setPolicyContent(e.target.checked)}/>
+          <input type="checkbox" checked={policyContent} onChange={(e) => { setPolicyContent(e.target.checked); if (!e.target.checked) setRegionalDutiesConfirmed(false); }}/>
           <span>{t("models.learning.contentCapture")}</span>
         </label>
+        {policyContent && (
+          <div className="md-regional-box" role="group" aria-label={t("models.learning.regionalDutiesTitle")}>
+            <strong>{t("models.learning.regionalDutiesTitle")}</strong>
+            <p className="md-hint">{t("models.learning.regionalDutiesLead")}</p>
+            <label className="md-check">
+              <input type="checkbox" checked={regionalDutiesConfirmed} onChange={(e) => setRegionalDutiesConfirmed(e.target.checked)}/>
+              <span>{t("models.learning.regionalDutiesConfirm")}</span>
+            </label>
+          </div>
+        )}
         <label className="md-field">
           <span>{t("models.learning.customNotice")}</span>
           <input value={policyNotice} onChange={(e) => setPolicyNotice(e.target.value)} placeholder={t("models.learning.customNoticeHint")}/>
         </label>
         <div className="ad-actions">
-          <button type="submit" className="ad-button primary" disabled={busy || (policyScopeType === "department" && !policyDeptId)}>
+          <button type="submit" className="ad-button primary" disabled={busy || (policyScopeType === "department" && !policyDeptId) || (policyContent && !regionalDutiesConfirmed)}>
             {t("models.learning.savePolicy")}
           </button>
         </div>
@@ -322,6 +445,82 @@ export default function LearningDataTab() {
           <td>{p.contentCapture ? t("models.learning.on") : t("models.learning.off")}</td>
         </tr>)}</tbody>
       </table>}
+      {consentAcks.length > 0 && <>
+        <h3>{t("models.learning.consentAcksTitle")}</h3>
+        <div className="md-chips">{consentAcks.map((ack) => (
+          <span key={ack.departmentId} className="md-chip">{deptLabel(ack.departmentId === "*" ? undefined : ack.departmentId)} · EU/APPI</span>
+        ))}</div>
+      </>}
+    </section>
+
+    {/* 1b. Fast-Loop Skill & Flow Proposals (L.2) */}
+    <section className="ad-card md-learning-card" aria-label={t("models.learning.proposalsTitle")}>
+      <div className="md-heading">
+        <h2>{t("models.learning.proposalsTitle")}</h2>
+        <button type="button" className="ad-button" disabled={busy} onClick={() => void scanOrgProposals()}>{t("models.learning.proposalsScan")}</button>
+      </div>
+      {proposals.length === 0 ? <p className="ad-message">{t("models.learning.noProposals")}</p> : (
+        <ul className="md-sample-list">{proposals.map((prop) => <li key={prop.id} className="ad-card">
+          <div className="md-heading">
+            <div>
+              <strong>{prop.title}</strong>
+              <span className="md-sub">{prop.description}</span>
+            </div>
+            <div className="ad-actions">
+              <span className="ad-status">{prop.status}</span>
+              {prop.status === "proposed" && <>
+                <button type="button" className="ad-button primary" disabled={busy} onClick={() => void decideProposal(prop.id, "accept")}>{t("models.learning.proposalAccept")}</button>
+                <button type="button" className="ad-button" disabled={busy} onClick={() => void decideProposal(prop.id, "decline")}>{t("models.learning.proposalDecline")}</button>
+              </>}
+            </div>
+          </div>
+        </li>)}</ul>
+      )}
+    </section>
+
+    {/* 1c. Per-Task Specialist Readiness Cards (L.4) */}
+    <section className="ad-card md-learning-card" aria-label={t("models.learning.readinessTitle")}>
+      <h2>{t("models.learning.readinessTitle")}</h2>
+      <p className="md-hint">{t("models.learning.readinessLead")}</p>
+      <div className="md-readiness-grid">{readiness.map((card) => (
+        <div key={card.taskId} className="md-readiness-card" data-task-id={card.taskId}>
+          <div className="md-heading">
+            <strong>{card.taskName}</strong>
+            <span className={card.recommendation === "ready_to_train" ? "md-badge-role" : "md-badge-override"}>
+              {card.recommendation === "ready_to_train" ? t("models.learning.readinessReady") : t("models.learning.readinessKeepFast")}
+            </span>
+          </div>
+          <span className="md-sub"><code>{card.useId}</code></span>
+          <p>{t("models.learning.readinessSamples", { confirmed: card.confirmedSamples, pairs: card.preferencePairs })}</p>
+          <p>{t("models.learning.readinessCost", { cost: formatUsd(card.monthlyModelCostUsd), saving: formatUsd(card.estimatedMonthlySavingUsd) })}</p>
+          <p>{t("models.learning.readinessQuality", { current: Math.round(card.currentQuality * 100), est: Math.round(card.estimatedSpecialistQuality * 100) })}</p>
+          <span className="md-sub">{card.rationale}</span>
+        </div>
+      ))}</div>
+    </section>
+
+    {/* 1d. Recent AI Configuration Releases summary linking to Releases tab (R.4) */}
+    <section className="ad-card md-learning-card" aria-label={t("models.learning.recentReleasesTitle")}>
+      <div className="md-heading">
+        <h2>{t("models.learning.recentReleasesTitle")}</h2>
+        <a className="ad-button" href="#/admin/p/models.ai/releases">{t("models.learning.manageReleases")}</a>
+      </div>
+      {aiReleases.length === 0 ? <p className="ad-message">{t("models.releases.none")}</p> : (
+        <table className="ad-table md-table">
+          <thead><tr>
+            <th>{t("models.releases.version")}</th><th>{t("models.name")}</th><th>{t("models.releases.status")}</th><th>{t("models.releases.replayScore")}</th>
+          </tr></thead>
+          <tbody>{aiReleases.slice(0, 5).map((rel) => {
+            const latestReplay = aiReplays.find((rp) => rp.releaseId === rel.id);
+            return <tr key={rel.id}>
+              <td>v{rel.versionNumber}</td>
+              <td><strong>{rel.name}</strong></td>
+              <td><span className="ad-status">{rel.status}</span></td>
+              <td>{latestReplay ? `${Math.round(latestReplay.scores.overallCandidateAccuracy * 100)}% (${latestReplay.passed ? "pass" : "fail"})` : "—"}</td>
+            </tr>;
+          })}</tbody>
+        </table>
+      )}
     </section>
 
     {/* 2. Dataset Definitions & Releases + Review Queue */}

@@ -63,6 +63,17 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
           departmentScopable: false,
           deploymentOnly: true,
         },
+      ],
+      resourceRoles: [
+        {
+          resourceKind: "rtc.call",
+          label: "Live voice or video call",
+          roles: [
+            { role: "host", coreRole: "manager", description: "Moderates the call, admits participants, and ends the call." },
+            { role: "participant", coreRole: "editor", description: "Joins and participates in the call." },
+            { role: "viewer", coreRole: "viewer", description: "Views call metadata and status." },
+          ],
+        },
       ] },
     async start(server, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

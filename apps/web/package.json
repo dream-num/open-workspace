@@ -6,6 +6,7 @@
   "description": "The page: the default client, put together from the client packages",
   "dependencies": {
     "@open-workspace/admin-client": "workspace:*",
+    "@open-workspace/approvals-client": "workspace:*",
     "@open-workspace/automation-client": "workspace:*",
     "@open-workspace/calendar-client": "workspace:*",
     "@open-workspace/chat-client": "workspace:*",
@@ -13,6 +14,7 @@
     "@open-workspace/contacts-client": "workspace:*",
     "@open-workspace/copilot-client": "workspace:*",
     "@open-workspace/drive-client": "workspace:*",
+    "@open-workspace/forms-client": "workspace:*",
     "@open-workspace/identity-client": "workspace:*",
     "@open-workspace/interface-google": "workspace:*",
     "@open-workspace/localization-client": "workspace:*",

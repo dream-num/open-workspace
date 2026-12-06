@@ -40,6 +40,8 @@ export interface StorageCleanupContribution {
   trashedCount: number;
   draftsBytes: number;
   draftsCount: number;
+  worktreesBytes?: number;
+  worktreesCount?: number;
   byUserTrashedBytes?: Record<string, number>;
   largestFiles: StorageCleanupItem[];
 }
@@ -180,7 +182,7 @@ interface MeasuredWorkspace {
 export function createStorageQuotaService(options: StorageQuotaServiceOptions): StorageQuotaPort {
   const { repository, events } = options;
   const now = options.now ?? Date.now;
-  const contributors = new Map<StorageApp, StorageUsageContributor>();
+  const contributors = new Map<StorageApp, StorageUsageContributor[]>();
 
   async function measureWorkspace(workspace: string): Promise<MeasuredWorkspace> {
     const [storedConfig, userLimitList, driveLimitList, allSnapshots, memberList] = await Promise.all([
@@ -215,6 +217,8 @@ export function createStorageQuotaService(options: StorageQuotaServiceOptions): 
     let trashedCount = 0;
     let draftsBytes = 0;
     let draftsCount = 0;
+    let worktreesBytes = 0;
+    let worktreesCount = 0;
     const largestFiles: StorageCleanupItem[] = [];
 
     const ensureUser = (userId: string) => {
@@ -228,45 +232,51 @@ export function createStorageQuotaService(options: StorageQuotaServiceOptions): 
 
     const reports = await Promise.all(storageApps.map(async (app) => {
       const snaps = snapshotsByApp.get(app) ?? [];
-      const contributor = contributors.get(app);
-      const report = contributor
-        ? await contributor.measure(workspace, snaps)
-        : aggregateFromSnapshots(snaps);
-      return { app, report };
+      const appContributors = contributors.get(app);
+      if (!appContributors || appContributors.length === 0) {
+        return { app, reports: [aggregateFromSnapshots(snaps)] };
+      }
+      const measuredList = await Promise.all(appContributors.map((c) => c.measure(workspace, snaps)));
+      return { app, reports: measuredList };
     }));
 
-    for (const { app, report } of reports) {
-      byApp[app] = Math.max(0, Math.round(report.totalBytes));
-      for (const [userId, bytes] of Object.entries(report.byUser)) {
-        const clean = Math.max(0, Math.round(bytes));
-        ensureUser(userId)[app] += clean;
-      }
-      if (report.byDrive) {
-        for (const [driveId, info] of Object.entries(report.byDrive)) {
-          drives.set(driveId, {
-            name: info.name,
-            bytes: Math.max(0, Math.round(info.bytes)),
-            fileCount: Math.max(0, Math.round(info.fileCount)),
-            trashedBytes: Math.max(0, Math.round(info.trashedBytes)),
-          });
+    for (const { app, reports: appReports } of reports) {
+      for (const report of appReports) {
+        byApp[app] += Math.max(0, Math.round(report.totalBytes));
+        for (const [userId, bytes] of Object.entries(report.byUser)) {
+          const clean = Math.max(0, Math.round(bytes));
+          ensureUser(userId)[app] += clean;
         }
-      }
-      if (report.cleanup) {
-        trashedBytes += Math.max(0, Math.round(report.cleanup.trashedBytes));
-        trashedCount += Math.max(0, Math.round(report.cleanup.trashedCount));
-        draftsBytes += Math.max(0, Math.round(report.cleanup.draftsBytes));
-        draftsCount += Math.max(0, Math.round(report.cleanup.draftsCount));
-        if (report.cleanup.byUserTrashedBytes) {
-          for (const [userId, bytes] of Object.entries(report.cleanup.byUserTrashedBytes)) {
-            userTrashedBytes.set(userId, (userTrashedBytes.get(userId) ?? 0) + Math.max(0, Math.round(bytes)));
+        if (report.byDrive) {
+          for (const [driveId, info] of Object.entries(report.byDrive)) {
+            const existing = drives.get(driveId);
+            drives.set(driveId, {
+              name: existing?.name || info.name,
+              bytes: (existing?.bytes ?? 0) + Math.max(0, Math.round(info.bytes)),
+              fileCount: (existing?.fileCount ?? 0) + Math.max(0, Math.round(info.fileCount)),
+              trashedBytes: (existing?.trashedBytes ?? 0) + Math.max(0, Math.round(info.trashedBytes)),
+            });
           }
         }
-        for (const item of report.cleanup.largestFiles) {
-          const owner = item.ownerId ? members.get(item.ownerId) : undefined;
-          largestFiles.push({
-            ...item,
-            ...(owner && !item.ownerName ? { ownerName: owner.name } : {}),
-          });
+        if (report.cleanup) {
+          trashedBytes += Math.max(0, Math.round(report.cleanup.trashedBytes));
+          trashedCount += Math.max(0, Math.round(report.cleanup.trashedCount));
+          draftsBytes += Math.max(0, Math.round(report.cleanup.draftsBytes));
+          draftsCount += Math.max(0, Math.round(report.cleanup.draftsCount));
+          worktreesBytes += Math.max(0, Math.round(report.cleanup.worktreesBytes ?? 0));
+          worktreesCount += Math.max(0, Math.round(report.cleanup.worktreesCount ?? 0));
+          if (report.cleanup.byUserTrashedBytes) {
+            for (const [userId, bytes] of Object.entries(report.cleanup.byUserTrashedBytes)) {
+              userTrashedBytes.set(userId, (userTrashedBytes.get(userId) ?? 0) + Math.max(0, Math.round(bytes)));
+            }
+          }
+          for (const item of report.cleanup.largestFiles) {
+            const owner = item.ownerId ? members.get(item.ownerId) : undefined;
+            largestFiles.push({
+              ...item,
+              ...(owner && !item.ownerName ? { ownerName: owner.name } : {}),
+            });
+          }
         }
       }
     }
@@ -294,11 +304,12 @@ export function createStorageQuotaService(options: StorageQuotaServiceOptions): 
       userTrashedBytes,
       drives,
       cleanup: {
-        totalReclaimableBytes: trashedBytes + draftsBytes,
+        totalReclaimableBytes: trashedBytes + draftsBytes + worktreesBytes,
         trashedBytes,
         trashedCount,
         draftsBytes,
         draftsCount,
+        ...(worktreesBytes > 0 || worktreesCount > 0 ? { worktreesBytes, worktreesCount } : {}),
         largestFiles: largestFiles.slice(0, 10),
       },
       userLimits,
@@ -558,7 +569,9 @@ export function createStorageQuotaService(options: StorageQuotaServiceOptions): 
 
   return {
     registerContributor(contributor) {
-      contributors.set(contributor.app, contributor);
+      const list = contributors.get(contributor.app) ?? [];
+      list.push(contributor);
+      contributors.set(contributor.app, list);
     },
 
     async reportUsage(workspace, app, subjectKind, subjectId, bytes, itemCount = 0) {
@@ -659,10 +672,11 @@ export function createStorageQuotaService(options: StorageQuotaServiceOptions): 
           validatedDriveLimit = { driveId, limitBytes: null };
         } else {
           const limitBytes = validatePositiveBytes(input.driveLimit.limitBytes, "driveLimit.limitBytes", true);
-          const driveContributor = contributors.get("drive");
-          if (driveContributor) {
-            const driveReport = await driveContributor.measure(workspace, []);
-            if (!driveReport.byDrive || !(driveId in driveReport.byDrive)) {
+          const driveContributors = contributors.get("drive") ?? [];
+          if (driveContributors.length > 0) {
+            const driveReports = await Promise.all(driveContributors.map((c) => c.measure(workspace, [])));
+            const knownDrive = driveReports.some((r) => Boolean(r.byDrive && driveId in r.byDrive));
+            if (!knownDrive) {
               throw new WorkspaceError("not_found", `Shared drive "${driveId}" was not found in this organization.`);
             }
           }

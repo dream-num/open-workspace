@@ -9,7 +9,7 @@ test("an administrator reloads an edited or removed model connection after a con
   expect(made.ok()).toBe(true);
   const { id, version } = await made.json() as { id: string; version: number };
   try {
-    await page.goto("/#/admin/p/models.ai");
+    await page.goto("/#/admin/p/models.ai/connections");
     await page.getByRole("button", { name: "Edit " + name, exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Name", { exact: true }).fill("Old draft");

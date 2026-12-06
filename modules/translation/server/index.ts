@@ -52,6 +52,9 @@ export const translation: ServerModule = {
     requires: [CAPABILITIES, EVENTS, TASKS], provides: [TEXT_TRANSLATOR], optional: [DOCUMENTS, EDITOR_SNAPSHOTS, MODELS, GLOSSARIES, CONFIGURATION, TRANSLATION_REPOSITORY, SERVER_SKILLS],
     events: [translatedDocumentCreated, automaticTranslationChanged],
     configuration: translateSettings(automaticSettings, { "zh-CN": settingsZhCN }),
+    resourceRoles: [
+      { resourceKind: "translation.preference", label: "Translation preference", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+    ],
     models: [
       { id: translationUses.document, kind: "translation", label: "Document translation", description: "Translates the text of a document, spreadsheet or presentation.", priority: "batch", sends: ["documents"] },
       { id: translationUses.message, kind: "translation", label: "Message translation", description: "Translates Chat messages for the person reading them: those they ask for, and with automatic translation on, those in another language as they are shown.", sends: ["messages"] },

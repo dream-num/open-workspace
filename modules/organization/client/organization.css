@@ -164,3 +164,22 @@
 .og-attr-form { display: grid; gap: 12px; padding: 16px; margin-block-start: 14px; }
 .og-attr-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .og-table-wrap { width: 100%; overflow-x: auto; }
+/* Dynamic groups rule editor & Cross-app Access Review (BP57 Steps C & D). */
+.og-dynamic-group-badge { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.app-dialog.og-dynamic-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow-y: auto; }
+.og-dynamic-mode-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-block: 12px 8px; }
+.og-dynamic-section-label { font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
+.og-dynamic-builder { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); margin-bottom: 12px; }
+.og-dynamic-combinator { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; }
+.og-dynamic-combinator .og-field { margin-bottom: 0; min-width: 220px; }
+.og-dynamic-negate { margin-bottom: 6px; }
+.og-dynamic-rows { display: grid; gap: 8px; }
+.og-dynamic-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(120px, 0.8fr) minmax(160px, 1.3fr) auto; gap: 8px; align-items: center; }
+@media (max-width: 680px) {
+  .og-dynamic-row { grid-template-columns: 1fr; }
+}
+.og-dynamic-expr { display: grid; gap: 4px; padding-top: 4px; }
+.og-dynamic-preview-actions { display: flex; justify-content: flex-start; margin-block: 8px 12px; }
+.og-review-controls { padding: 12px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); margin-block: 12px; }
+.og-review-run { display: flex; align-items: flex-end; }
+.og-review-reasons { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--ow-font-size-13); }

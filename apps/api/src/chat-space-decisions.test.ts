@@ -34,6 +34,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const { database } = server;
     const owner = await server.person("olive", "owner", "default", 3_600_000);
     assert.equal((await server.capability("admin.setting.change", { key: WORKTREES_OFFERED, value: true, expectedVersion: 0 }, owner)).status, 200);
+    // Isolate the per-document strict setting (AGP-050) from the Part N autonomous-pending default tested in pending-changes-bp60.test.ts.
+    assert.equal((await server.capability("admin.setting.change", { key: "copilot.pendingChanges.autonomous", value: "direct", expectedVersion: 0 }, owner)).status, 200);
     const until = async <T>(read: () => Promise<T | undefined | false>, what: string): Promise<T> => {
       for (let tries = 0; tries < 400; tries++) {
         const found = await read().catch(() => undefined);

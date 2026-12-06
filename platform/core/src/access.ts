@@ -110,3 +110,28 @@ export interface SettingInEffect {
   version: number;
   choices: { value: Role; available: boolean; excludedBy?: "folder" | "drive" | "policy" }[];
 }
+
+/** One app-specific role mapped onto the four core workspace roles (`viewer`, `commenter`, `editor`, `manager`) (BP57 Step D, A.3.4). */
+export interface ResourceRoleEntry {
+  /** App-specific role name, e.g. `owner`, `manager`, `member`, `host`, `participant`, `free_busy`, `details`, `edit`, `manage`. */
+  role: string;
+  /** The core workspace role (`viewer`, `commenter`, `editor`, `manager`) this app role maps onto. */
+  coreRole: Role;
+  /** Optional explanation of what this app role grants or restricts. */
+  description?: string;
+}
+
+/**
+ * Mandatory declaration of how a module's resource kind and its app-specific roles map onto the four core roles
+ * (`viewer`, `commenter`, `editor`, `manager`). Checked by `scripts/capabilities.mjs` in `pnpm check` (BP57 Step D, A.3.4).
+ */
+export interface ResourceRoleMapping {
+  /** Grant resource kind declared in `platform/core/src/grant.ts`, such as `chat.conversation`, `meet.meeting`, `calendar.calendar`, `drive.file`. */
+  resourceKind: string;
+  /** Human-readable display label for Access Review and documentation. */
+  label?: string;
+  /** App-specific roles mapped onto the four core roles. */
+  roles: readonly ResourceRoleEntry[];
+  /** Optional note on app-specific constraints (for example, smart-table record/field permissions restrict editing only, or Sites publication audience). */
+  notes?: string;
+}

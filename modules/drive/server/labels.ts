@@ -478,6 +478,20 @@ export function fileLabelsPort(options: {
         ...(def.rules ? { rules: def.rules } : {}),
       }));
     },
+    async fileLabels(workspace, fileId) {
+      const [defs, attached] = await Promise.all([
+        repository.labelDefinitions(workspace, true),
+        repository.fileLabels(workspace, fileId),
+      ]);
+      const byId = new Map(defs.map((d) => [d.id, d]));
+      const out: { labelId: string; labelName: string; rules?: LabelPolicyRules }[] = [];
+      for (const item of attached) {
+        const def = byId.get(item.labelId);
+        if (!def) continue;
+        out.push({ labelId: def.id, labelName: def.name, ...(def.rules ? { rules: def.rules } : {}) });
+      }
+      return out;
+    },
     async attachLabel(caller, fileId, labelId, values) {
       await access.check(caller, fileId, "edit");
       await assertUnlocked?.(caller.workspace, fileId);

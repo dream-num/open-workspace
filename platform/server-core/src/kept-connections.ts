@@ -318,7 +318,12 @@ export function keptConnections(options: {
     try {
       const prefix = only?.length === 1 ? leaseName(only[0].name, "") : connectionPrefix;
       for (const lease of await leases.leases(prefix)) {
-        if (lease.holder === holder) continue;
+        if (lease.holder === holder) {
+          // A self-owned lease that is not held locally (after a late acquisition past its safety deadline or a local
+          // expiry) must still be treated as urgent for short-lease sources so it is not stranded once `share` is full.
+          if (!held.has(lease.name)) lapsed.add(lease.name);
+          continue;
+        }
         (lease.expiresAt > at ? others : lapsed).add(lease.name);
       }
     } catch (error) { fail(error); }

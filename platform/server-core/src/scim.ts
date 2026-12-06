@@ -17,6 +17,7 @@ export interface ScimUserRecord {
   managerId?: string;
   employeeId?: string;
   costCenter?: string;
+  employeeType?: string;
   primaryDepartmentId?: string;
   primaryDepartmentPath?: string;
   joinedAt: number;
@@ -27,6 +28,7 @@ export interface ScimGroupRecord {
   name: string;
   email?: string;
   description?: string;
+  kind?: Group["kind"];
   createdAt: number;
   members: { id: string; name: string; email?: string; kind: "user" | "group" }[];
 }
@@ -50,6 +52,7 @@ export interface ScimDirectory {
       managerId?: string | null;
       employeeId?: string | null;
       costCenter?: string | null;
+      employeeType?: string | null;
       departmentPath?: string | null;
       createDepartments?: boolean;
     },

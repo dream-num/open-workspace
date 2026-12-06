@@ -1,0 +1,168 @@
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { token } from "./module.ts";
+
+/*
+ * Cross-module ports for BP55 Step 2 (`modules/approvals`):
+ * - APPROVAL_CHAT_CARDS / APPROVAL_CARD_ACTIONS: interactive Chat approval cards (Approve/Decline right in Chat).
+ * - APPROVAL_FLOW_PORT: unified access to Flow approval decisions (`automation.decision.*`) & backing template flows.
+ * - BASE_REPORTING_PORT: optional read-only reporting sync into an admin-owned Univer Bases smart table.
+ * - CALENDAR_OOO_PORT: live out-of-office checks from Calendar for away-delegate routing.
+ * - APPROVAL_TODOS_PORT: creates/completes To-dos reminders for assigned approvers.
+ */
+
+export interface ApprovalChatCardPayload {
+  workspace: string;
+  recipients: string[];
+  requestId: string;
+  stepId: string;
+  title: string;
+  requesterId: string;
+  requesterName: string;
+  summary: string;
+  link: string;
+  dueAt?: number;
+  ap3RequestId?: string;
+}
+
+export interface ApprovalChatCardDelivery {
+  userId: string;
+  conversationId: string;
+  messageId: string;
+}
+
+export interface ApprovalChatCardView {
+  requestId: string;
+  stepId: string;
+  title: string;
+  requesterName: string;
+  summary: string;
+  status: "pending" | "approved" | "declined" | "returned" | "withdrawn" | "expired";
+  canDecide: boolean;
+  link: string;
+  dueAt?: number;
+  decidedByName?: string;
+}
+
+/** Provided by `modules/chat/server` so `modules/approvals` can deliver interactive approval cards into Chat. */
+export interface ApprovalChatCardsPort {
+  available(workspace: string): Promise<boolean>;
+  postApprovalCard(input: ApprovalChatCardPayload): Promise<{ deliveries: ApprovalChatCardDelivery[] }>;
+}
+
+export const APPROVAL_CHAT_CARDS = token<ApprovalChatCardsPort>(
+  "chat.approval-cards",
+  "delivers interactive approval cards into Chat conversations",
+  "on-use",
+);
+
+/** Provided by `modules/approvals/server` so `modules/chat` can hydrate live card state and dispatch verified card actions. */
+export interface ApprovalCardActionsPort {
+  cardState(
+    context: ExecutionContext,
+    input: { requestId: string; messageId: string; conversationId?: string },
+  ): Promise<ApprovalChatCardView | undefined>;
+  decideFromCard(
+    context: ExecutionContext,
+    input: { requestId: string; messageId: string; conversationId: string; decision: "approved" | "declined"; comment?: string },
+  ): Promise<ApprovalChatCardView>;
+}
+
+export const APPROVAL_CARD_ACTIONS = token<ApprovalCardActionsPort>(
+  "approvals.card-actions",
+  "hydrates approval Chat cards and validates/executes Approve/Decline clicks from Chat",
+  "on-use",
+);
+
+export interface FlowDecisionSummary {
+  id: string;
+  run: string;
+  flow: string;
+  name?: string;
+  step: string;
+  message: string;
+  approvers: { id: string; name?: string }[];
+  asker: { id: string; name: string };
+  state: "pending" | "approved" | "declined" | "expired" | "cancelled";
+  askedAt: number;
+  until: number;
+  answeredBy?: { id: string; name: string };
+  answeredAt?: number;
+  note?: string;
+}
+
+/** Provided by `modules/automation/server` so `modules/approvals` integrates Flow approval steps & backing flows. */
+export interface ApprovalFlowPort {
+  listDecisions(
+    context: ExecutionContext,
+    filter?: { state?: "pending" | "approved" | "declined" | "expired" | "cancelled"; limit?: number },
+  ): Promise<FlowDecisionSummary[]>;
+  answerDecision(
+    context: ExecutionContext,
+    input: { id: string; approved: boolean; note?: string },
+  ): Promise<FlowDecisionSummary>;
+  syncTemplateFlow(
+    context: ExecutionContext,
+    input: { templateId: string; slug: string; name: string; version: number; existingFlowId?: string | null; stepLabels: string[] },
+  ): Promise<{ flowId: string }>;
+}
+
+export const APPROVAL_FLOW_PORT = token<ApprovalFlowPort>(
+  "automation.approval-flows",
+  "unified flow approval queries, decisions, and backing template flow bindings",
+  "on-use",
+);
+
+export interface BaseReportingSyncInput {
+  fileId: string;
+  tableId?: string;
+  tableName?: string;
+  fields: { name: string; type: "text" | "number" | "currency" | "date" | "singleSelect" }[];
+  records: { externalKey: string; values: Record<string, unknown> }[];
+  lockReadOnly: boolean;
+}
+
+export interface BaseReportingSyncResult {
+  fileId: string;
+  tableId: string;
+  tableName: string;
+  syncedCount: number;
+  readOnlyLocked: boolean;
+  lockedRecordIds: string[];
+}
+
+/** Provided by `modules/office/server` so `modules/approvals` can sync submissions to a read-only smart table (B.4). */
+export interface BaseReportingPort {
+  syncApprovalRecords(context: ExecutionContext, input: BaseReportingSyncInput): Promise<BaseReportingSyncResult>;
+}
+
+export const BASE_REPORTING_PORT = token<BaseReportingPort>(
+  "office.base-reporting",
+  "syncs read-only approval reporting rows into a smart table with Univer Bases record permissions",
+  "on-use",
+);
+
+/** Provided by `modules/calendar/server` so `modules/approvals` can detect live out-of-office status for away delegates. */
+export interface CalendarOooPort {
+  isOutOfOffice(workspace: string, userId: string, at: number): Promise<{ outOfOffice: boolean; until?: number; summary?: string }>;
+}
+
+export const CALENDAR_OOO_PORT = token<CalendarOooPort>(
+  "calendar.ooo",
+  "checks whether a member currently has an active out-of-office event in Calendar",
+  "on-use",
+);
+
+/** Provided by `modules/todos/server` so `modules/approvals` can push and close To-do reminders for active approvers. */
+export interface ApprovalTodosPort {
+  upsertApprovalTodo(
+    context: ExecutionContext,
+    input: { assigneeId: string; approvalId: string; title: string; notes?: string; dueAt?: number },
+  ): Promise<{ todoId: string } | undefined>;
+  completeApprovalTodo(workspace: string, assigneeId: string, approvalId: string): Promise<void>;
+}
+
+export const APPROVAL_TODOS_PORT = token<ApprovalTodosPort>(
+  "todos.approvals",
+  "creates and completes To-do reminders for pending approval assignments",
+  "on-use",
+);

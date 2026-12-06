@@ -86,6 +86,22 @@ export const sites: ServerModule = {
         departmentScopable: false,
       },
     ],
+    resourceRoles: [
+      {
+        resourceKind: "sites.site",
+        label: "Site",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "Views published releases (governed by publication audience) or shared drafts." },
+          { role: "commenter", coreRole: "commenter", description: "Reviews and proposes changes on a Site draft." },
+          { role: "editor", coreRole: "editor", description: "Edits drafts, previews changes, and publishes releases." },
+          { role: "manager", coreRole: "manager", description: "Manages Site access, publication audience, settings, and ownership." },
+        ],
+        notes: "Publication audience controls who may view published Site releases separately from draft editing grants.",
+      },
+      { resourceKind: "sites.binding", label: "Site spreadsheet binding", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "sites.proposal", label: "Site change proposal", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "commenter", coreRole: "commenter" }, { role: "editor", coreRole: "editor" }] },
+      { resourceKind: "sites.home", label: "Company Home site", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+    ],
   },
   async start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

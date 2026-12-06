@@ -38,6 +38,9 @@ import { postgresFiles } from "../postgres/files.ts";
 import type { ModelBudgetReservation } from "@open-workspace/models-server/repository";
 import { postgresModels } from "../postgres/models.ts";
 import { postgresLearning } from "../postgres/learning.ts";
+import { postgresPendingChanges } from "../postgres/pending-changes.ts";
+import { sqlitePendingChanges } from "../sqlite/pending-changes.ts";
+import { postgresApprovals } from "../postgres/approvals.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -64,6 +67,7 @@ import { postgresKnowledge } from "../postgres/knowledge.ts";
 import { sqliteKnowledge } from "../sqlite/knowledge.ts";
 import { sqliteModels } from "../sqlite/models.ts";
 import { sqliteLearning } from "../sqlite/learning.ts";
+import { sqliteApprovals } from "../sqlite/approvals.ts";
 import { sqliteSites } from "../sqlite/sites.ts";
 import { sqliteNotifications } from "../sqlite/notifications.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
@@ -74,6 +78,7 @@ import { postgresDataExports } from "../postgres/data-export.ts";
 import { sqliteExportImports } from "../sqlite/export-import.ts";
 import { postgresExportImports } from "../postgres/export-import.ts";
 import { emptyExportImportCounts } from "@open-workspace/core/export-import";
+import { defaultSpecialCases, defaultTimeoutConfig } from "@open-workspace/core/approvals";
 import { sqliteOffice } from "../sqlite/office.ts";
 import { sqliteSecurityAlerts } from "../sqlite/security-alerts.ts";
 import { postgresSecurityAlerts } from "../postgres/security-alerts.ts";
@@ -85,6 +90,9 @@ import { sqliteTodos } from "../sqlite/todos.ts";
 import { postgresTodos } from "../postgres/todos.ts";
 import { sqliteMail } from "../sqlite/mail.ts";
 import { postgresMail } from "../postgres/mail.ts";
+import { sqliteForms } from "../sqlite/forms.ts";
+import { postgresForms } from "../postgres/forms.ts";
+import { defaultPostSubmit, defaultPublishing, defaultQuizConfig, defaultTheme } from "@open-workspace/forms-contracts";
 import { databaseHolds, moveToPostgres } from "./move.ts";
 
 /* Moving an installation from SQLite to PostgreSQL (move.ts): what was kept is there afterwards, read the same way. */
@@ -194,6 +202,17 @@ async function seeded() {
   });
   await organization.putGroup({ workspace: "default", id: "dept-group:dept-eng:subtree", name: "Engineering and below", createdAt: now, kind: "department", departmentId: "dept-eng", includeDescendants: true });
   await organization.setGroupUserMembers("default", "dept-group:dept-eng:subtree", ["u-ada"]);
+  await organization.putGroup({ workspace: "default", id: "dyn-vp-eng", name: "VP Engineering Dynamic", createdAt: now, kind: "dynamic" });
+  await organization.putDynamicGroupRule({
+    workspaceId: "default", groupId: "dyn-vp-eng",
+    rule: { op: "eq", attribute: "title", value: "VP Engineering" },
+    expression: 'title == "VP Engineering"',
+    lastEvaluatedAt: now, memberCount: 1, updatedAt: now, updatedBy: "u-ada",
+  });
+  await organization.setGroupUserMembers("default", "dyn-vp-eng", ["u-ada"]);
+  await organization.putMemberCustomAttribute({
+    workspaceId: "default", userId: "u-ada", key: "clearance", value: "L3", updatedAt: now, updatedBy: "u-ada",
+  });
   await organization.putTrustedDomain("default", { domain: "partner.example", note: "Trusted partner", addedBy: "u-ada", addedAt: now });
   await organization.createDepartment({ id: "dept-eng", workspaceId: "default", parentId: null, name: "Engineering", code: "ENG", sortOrder: 0, path: "/dept-eng", state: "active", createdAt: now, updatedAt: now, version: 1 });
   await organization.setDepartmentChatSpace("default", "dept-eng", "space-eng-1", true, now + 1, 2);
@@ -318,6 +337,27 @@ async function seeded() {
     enabled: true, createdBy: "u-ada", createdAt: now, updatedAt: now, rotatedAt: now + 5, lastTriggeredAt: now + 10,
   });
   await auto.claimIncomingWebhookReplay("default", "wh-move-1", "msg_move_1", now, now + 900_000);
+  // BP60 Part N pending changes tables (migrations 645-647): pending_changes, prompt_injection_flags, office_direct_secretary_edits.
+  const pending = sqlitePendingChanges(database);
+  await pending.savePendingChange({
+    id: "pc-move-1", workspaceId: "default", ownerUserId: "u-ada", worktreeId: "wt-move-1",
+    targetKind: "drive.file", targetId: "sheet", targetLabel: "Budget", summary: "Updated Q4 totals",
+    priority: "P1", computedFactsJson: JSON.stringify({ kind: "document", documentKind: "sheet", cellsChanged: 3, summaryLines: ["3 cells changed"] }),
+    provenanceJson: JSON.stringify({ triggerKind: "schedule", outsideOrg: false, suggestedByContent: false }),
+    requiresDetailReview: false, requireDetailReasonsJson: "[]", canUndo: true, status: "pending",
+    shownSnapshotJson: JSON.stringify({ summary: "Updated Q4 totals", computedFacts: { kind: "document", summaryLines: ["3 cells changed"] }, provenance: { triggerKind: "schedule", outsideOrg: false, suggestedByContent: false }, requiresDetailReview: false, requireDetailReasons: [], canUndo: true, capturedAt: now }),
+    fingerprint: "fp-move-1", storageBytes: 4096, changesRequestedCount: 0, editedBeforeConfirm: false, createdAt: now, updatedAt: now,
+  });
+  await pending.saveInjectionFlag({
+    id: "inj-move-1", workspaceId: "default", sourceKind: "mail.message", sourceId: "msg-ext-1",
+    outsideOrg: true, matchedRulesJson: JSON.stringify(["override_instructions"]),
+    excerptRedacted: "[override_instructions] ignore previous instructions", contentHash: "sha256-move-1", status: "flagged", flaggedAt: now,
+  });
+  await pending.saveDirectSecretaryEdit({
+    id: "dse-move-1", workspaceId: "default", fileId: "sheet", fileKind: "sheet", fileName: "Budget",
+    userId: "u-ada", agentId: "agent-ada", agentName: "Mochi", capability: "office.sheet.write",
+    beforeRevision: 1, afterRevision: 2, beforeSnapshotJson: JSON.stringify({ id: "sheet", sheets: {} }), createdAt: now,
+  });
   // The organization has a service account, with a credential kept as a hash and a token made with it (K6).
   await apps.atomically(async (store) => {
     await store.createServiceAccount({
@@ -397,7 +437,9 @@ async function seeded() {
   await models.putModel({ connection: "c1", model: "small", name: "Small", capabilities: ["chat"], corrected: false, enabled: true });
   await models.rest({ connection: "c1", model: "small" }, now + 60_000);
   await models.putDefault({ kind: "chat", model: { connection: "c1", model: "small" }, changedAt: now, changedBy: "u-ada" });
-  await models.putUse({ workspace: "default", use: "minutes.summary", enabled: false, fallbacks: [], version: 1, changedAt: now, changedBy: "u-ada" });
+  await models.putRole({ workspace: "default", role: "chat", model: { connection: "c1", model: "small" }, version: 1, updatedBy: "u-ada", updatedAt: now });
+  await models.putUse({ workspace: "default", use: "minutes.summary", enabled: false, followsRole: true, fallbacks: [], version: 1, changedAt: now, changedBy: "u-ada" });
+  await models.putUse({ workspace: "default", use: "copilot.chat", enabled: true, followsRole: false, model: { connection: "c1", model: "small" }, fallbacks: [], overrideReason: "Pinned for move test", overrideBy: "u-ada", overrideAt: now, version: 1, changedAt: now, changedBy: "u-ada" });
   await models.putFeature({ workspace: "default", feature: "minutes.notes", enabled: true, noticed: true, version: 1, changedAt: now, changedBy: "u-ada" });
   await models.putArrival({ feature: "minutes.notes", arrivedAt: now, announced: false });
   await models.reserveBudget(budgetHold("paid", now), {});
@@ -459,6 +501,55 @@ async function seeded() {
     id: "roll-move-1", workspace: "default", useId: "minutes.summary", departmentId: "dept-eng",
     baselineModel: { connection: "c1", model: "small" }, candidateModel: { connection: "c1", model: "small" },
     evaluationId: "eval-move-1", percentage: 50, status: "active", version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
+  });
+  // BP55 Step 2 approvals tables (migrations 635-639): templates, versions, requests, steps, comments, chat cards, away delegates, agent delegations.
+  const approvals = sqliteApprovals(database);
+  await approvals.putTemplate({
+    id: "tmpl-move-1", workspaceId: "default", slug: "expense-move", name: "Expense Move", description: "Expense claim",
+    category: "finance", status: "published", activeVersion: 1, scopeDepartmentId: null,
+    departmentOverrides: [], submitterAudience: { kind: "everyone" },
+    formSchema: { amountFieldId: "total", defaultCurrency: "USD", fields: [{ id: "total", label: "Total", type: "currency", required: true }] },
+    chainSpec: { nodes: [{ id: "s1", kind: "step", label: "Manager", mode: "any_one", target: { kind: "manager", level: 1 } }] },
+    specialCases: defaultSpecialCases(), timeoutConfig: defaultTimeoutConfig(),
+    reportingBaseFileId: null, reportingBaseTableId: null, templateAdminIds: ["u-ada"], flowId: null,
+    createdBy: "u-ada", createdAt: now, updatedAt: now, publishedAt: now,
+  });
+  await approvals.putTemplateVersion({
+    id: "tmplv-move-1", workspaceId: "default", templateId: "tmpl-move-1", versionNumber: 1, name: "Expense Move",
+    description: "Expense claim",
+    formSchema: { amountFieldId: "total", defaultCurrency: "USD", fields: [{ id: "total", label: "Total", type: "currency", required: true }] },
+    chainSpec: { nodes: [{ id: "s1", kind: "step", label: "Manager", mode: "any_one", target: { kind: "manager", level: 1 } }] },
+    specialCases: defaultSpecialCases(), timeoutConfig: defaultTimeoutConfig(),
+    departmentOverrides: [], submitterAudience: { kind: "everyone" }, flowId: null, createdBy: "u-ada", createdAt: now,
+  });
+  await approvals.putRequest({
+    id: "areq-move-1", workspaceId: "default", templateId: "tmpl-move-1", templateVersion: 1, subjectKind: "template",
+    subjectRefId: null, title: "Q4 Travel", requesterId: "u-ada", requesterDepartmentId: "dept-core", status: "pending",
+    formValues: { total: 12000 }, attachments: [], copyToUserIds: [], currentStepIndex: 0, resolvedChain: {},
+    resubmissionCount: 0, createdAt: now, updatedAt: now, completedAt: null,
+  });
+  await approvals.putStep({
+    id: "astep-move-1", workspaceId: "default", requestId: "areq-move-1", stepOrder: 0, label: "Manager",
+    mode: "any_one", status: "active", targetSpec: { kind: "users", userIds: ["u-grace"] },
+    assignedUserIds: ["u-grace"], assignedMeta: [{ userId: "u-grace" }], activeAt: now, dueAt: now + 86_400_000,
+    remindedAt: null, escalatedAt: null, decisions: [], ap3RequestId: null, notes: [],
+  });
+  await approvals.addComment({
+    id: "acom-move-1", workspaceId: "default", requestId: "areq-move-1", authorId: "u-ada",
+    body: "Please review Q4 travel", kind: "comment", createdAt: now + 1,
+  });
+  await approvals.putChatCard({
+    workspaceId: "default", messageId: "acard-msg-1", conversationId: "studio", requestId: "areq-move-1",
+    stepId: "astep-move-1", recipientUserId: "u-grace", createdAt: now + 2,
+  });
+  await approvals.putAwayDelegate({
+    workspaceId: "default", userId: "u-grace", delegateUserId: "u-ada", startsAt: now, endsAt: now + 86_400_000,
+    reason: "Annual leave", active: true, updatedAt: now,
+  });
+  await approvals.putAgentDelegation({
+    id: "adel-move-1", workspaceId: "default", userId: "u-grace", templateId: "tmpl-move-1", agentId: null,
+    allowApprove: true, allowDecline: false, maxAmount: 500, currency: "USD", expiresAt: now + 86_400_000,
+    active: true, createdAt: now, updatedAt: now,
   });
   const chat = sqliteChat(database);
   await chat.putConversation({
@@ -741,18 +832,53 @@ async function seeded() {
     importedKeys: ["k-1", "k-2"], messagesCopied: 4, messagesSkipped: 1, messagesFailed: 0, errors: [], attempts: 1,
     createdAt: now, updatedAt: now + 5,
   });
+  // BP56 Forms bound to smart table (migrations 630–634).
+  await files.put("default", "u-ada", { id: "form-move", name: "Feedback", kind: "form", parentId: null, createdAt: now + 6, modifiedAt: now + 6 });
+  await files.put("default", "u-ada", { id: "base-move", name: "Feedback (Responses)", kind: "base", parentId: null, createdAt: now + 7, modifiedAt: now + 7 });
+  const formsRepo = sqliteForms(database);
+  await formsRepo.createForm({
+    id: "form-move", workspaceId: "default", fileId: "form-move", baseFileId: "base-move", tableId: "tbl-move",
+    tableName: "Responses", linkedSheetFileId: "sheet", uploadFolderId: "folder", publicToken: "pub-move-tok",
+    status: "published", title: "Feedback", description: "Share feedback", theme: defaultTheme(),
+    sections: [{ id: "s1", title: "Main", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{ id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Comment", required: true, baseFieldId: "f1" }],
+    quizConfig: defaultQuizConfig(), publishing: defaultPublishing(), postSubmit: defaultPostSubmit(),
+    templateId: null, version: 1, createdBy: "u-ada", createdAt: now + 6, updatedAt: now + 6, publishedAt: now + 6, closedAt: null,
+  });
+  await formsRepo.putDedupKey({ workspaceId: "default", formId: "form-move", sealedKey: "sealed-key-move", createdAt: now + 6 });
+  await formsRepo.createResponse({
+    id: "resp-move", workspaceId: "default", formId: "form-move", baseRecordId: "rec-move", respondentUserId: "u-ada",
+    dedupHash: "dedup-move", respondentInputEmail: null, scoreEarned: null, scorePossible: null, gradeStatus: "none",
+    gradeReleasedAt: null, manualGrades: {}, answers: { q1: "Great!" }, recordLocked: false, version: 1,
+    createdAt: now + 7, updatedAt: now + 7,
+  });
+  await formsRepo.incrementRateLimit("default", "form-move", "ip:move", 1000, now + 7);
+  await formsRepo.createChallenge({
+    workspaceId: "default", nonce: "nonce-move", formId: "form-move", clientHash: "ip:move",
+    expectedAnswer: "9", expiresAt: now + 60_000, usedAt: null,
+  });
+  await formsRepo.createUpload({
+    id: "fup-move", workspaceId: "default", formId: "form-move", responseId: "resp-move", questionId: "q1",
+    driveFileId: "upload", fileName: "notes.txt", mediaType: "text/plain", sizeBytes: 12,
+    scanStatus: "clean", uploadedBy: "u-ada", createdAt: now + 7,
+  });
+  await formsRepo.putSheetSyncState({
+    workspaceId: "default", formId: "form-move", sheetFileId: "sheet",
+    lastSyncedAt: now + 8, syncedCount: 1, rowMap: { "resp-move": 2 },
+  });
   database.close();
   return { directory, now };
 }
 
 function expectedTables() {
   return [
-    { table: "workspaces", rows: 1 }, { table: "files", rows: 6 }, { table: "file_contents", rows: 3 }, { table: "users", rows: 2 },
+    { table: "workspaces", rows: 1 }, { table: "files", rows: 8 }, { table: "file_contents", rows: 3 }, { table: "users", rows: 2 },
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 },
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
     { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "sso_providers", rows: 1 }, { table: "saml_assertions", rows: 1 }, { table: "identity_scim_tokens", rows: 1 }, { table: "identity_scim_mappings", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 }, { table: "workspace_trusted_domains", rows: 1 },
-    { table: "workspace_groups", rows: 2 }, { table: "workspace_group_members", rows: 2 },
+    { table: "workspace_groups", rows: 3 }, { table: "workspace_group_members", rows: 3 },
+    { table: "workspace_dynamic_group_rules", rows: 1 }, { table: "workspace_member_custom_attributes", rows: 1 },
     { table: "workspace_group_settings", rows: 1 }, { table: "workspace_group_topics", rows: 1 }, { table: "workspace_group_posts", rows: 1 },
     { table: "workspace_group_join_requests", rows: 1 }, { table: "workspace_target_audiences", rows: 1 },
     { table: "workspace_departments", rows: 2 }, { table: "workspace_department_members", rows: 2 }, { table: "workspace_department_heads", rows: 1 }, { table: "workspace_admin_scopes", rows: 1 }, { table: "workspace_directory_attributes", rows: 0 },
@@ -767,7 +893,7 @@ function expectedTables() {
     { table: "automation_mention_tasks", rows: 1 }, { table: "oauth_clients", rows: 3 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 3 }, { table: "oauth_grant_items", rows: 2 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 2 }, { table: "oauth_task_decisions", rows: 1 }, { table: "agent_delegations", rows: 1 }, { table: "agent_delegation_bindings", rows: 1 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
     { table: "sso_apps", rows: 0 }, { table: "signing_keys", rows: 0 },
-    { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
+    { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_role_bindings", rows: 1 }, { table: "models_role_moves", rows: 0 }, { table: "models_uses", rows: 2 },
     { table: "models_usage", rows: 2 }, { table: "models_budget_reservations", rows: 1 }, { table: "models_features", rows: 1 }, { table: "models_feature_arrivals", rows: 1 }, { table: "models_feature_moves", rows: 0 },
     { table: "models_learning_policies", rows: 1 }, { table: "models_learning_opt_outs", rows: 1 }, { table: "models_learning_captures", rows: 1 },
     { table: "models_learning_datasets", rows: 1 }, { table: "models_learning_releases", rows: 1 }, { table: "models_learning_release_samples", rows: 1 },
@@ -859,6 +985,24 @@ function expectedTables() {
     { table: "automation_file_sync_freshness", rows: 1 },
     { table: "automation_incoming_webhooks", rows: 1 },
     { table: "automation_incoming_webhook_replays", rows: 1 },
+    { table: "pending_changes", rows: 1 },
+    { table: "prompt_injection_flags", rows: 1 },
+    { table: "office_direct_secretary_edits", rows: 1 },
+    { table: "forms_definitions", rows: 1 },
+    { table: "forms_dedup_keys", rows: 1 },
+    { table: "forms_responses", rows: 1 },
+    { table: "forms_public_rate_limits", rows: 1 },
+    { table: "forms_public_challenges", rows: 1 },
+    { table: "forms_response_uploads", rows: 1 },
+    { table: "forms_sheet_sync_state", rows: 1 },
+    { table: "approvals_templates", rows: 1 },
+    { table: "approvals_template_versions", rows: 1 },
+    { table: "approvals_requests", rows: 1 },
+    { table: "approvals_steps", rows: 1 },
+    { table: "approvals_comments", rows: 1 },
+    { table: "approvals_chat_cards", rows: 1 },
+    { table: "approvals_away_delegates", rows: 1 },
+    { table: "approvals_agent_delegations", rows: 1 },
   ];
 }
 
@@ -898,6 +1042,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   // The targets read the same, with their references into the secrets, which moved beside them.
   const movedTargets = await postgresChatTargets(target).list("default");
   assert.deepEqual(movedTargets, await sqliteChatTargets(source).list("default"));
+  assert.deepEqual(await postgresForms(target).getForm("default", "form-move"), await sqliteForms(source).getForm("default", "form-move"));
+  assert.deepEqual(await postgresForms(target).listResponses("default", "form-move"), await sqliteForms(source).listResponses("default", "form-move"));
   assert.deepEqual(movedTargets.find(row => row.id === "target-hook")?.secrets, { address: { ref: "secret:00000000-0000-4000-8000-000000000004" }, signingSecret: { ref: "secret:00000000-0000-4000-8000-000000000005" } });
   assert.equal(movedTargets.find(row => row.id === "target-hook")?.addressKey, "a".repeat(64));
   assert.equal(movedTargets.find(row => row.id === "target-channel")?.write, undefined);
@@ -1010,6 +1156,15 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await learningMoved.listErasures("default"), await learningBefore.listErasures("default"));
   assert.deepEqual(await learningMoved.listEvaluations("default"), await learningBefore.listEvaluations("default"));
   assert.deepEqual(await learningMoved.listRollouts("default"), await learningBefore.listRollouts("default"));
+  const [approvalsBefore, approvalsMoved] = [sqliteApprovals(source), postgresApprovals(target)];
+  assert.deepEqual(await approvalsMoved.listTemplates("default"), await approvalsBefore.listTemplates("default"));
+  assert.deepEqual(await approvalsMoved.listTemplateVersions("default", "tmpl-move-1"), await approvalsBefore.listTemplateVersions("default", "tmpl-move-1"));
+  assert.deepEqual(await approvalsMoved.listRequests("default"), await approvalsBefore.listRequests("default"));
+  assert.deepEqual(await approvalsMoved.listSteps("default", "areq-move-1"), await approvalsBefore.listSteps("default", "areq-move-1"));
+  assert.deepEqual(await approvalsMoved.listComments("default", "areq-move-1"), await approvalsBefore.listComments("default", "areq-move-1"));
+  assert.deepEqual(await approvalsMoved.listChatCardsForRequest("default", "areq-move-1"), await approvalsBefore.listChatCardsForRequest("default", "areq-move-1"));
+  assert.deepEqual(await approvalsMoved.listAwayDelegates("default"), await approvalsBefore.listAwayDelegates("default"));
+  assert.deepEqual(await approvalsMoved.listAgentDelegations("default"), await approvalsBefore.listAgentDelegations("default"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));
@@ -1102,7 +1257,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await modelsMoved.connections(), await modelsBefore.connections());
   assert.deepEqual(await modelsMoved.models(), await modelsBefore.models());
   assert.deepEqual(await modelsMoved.defaults(), await modelsBefore.defaults());
+  assert.deepEqual(await modelsMoved.roles("default"), await modelsBefore.roles("default"));
   assert.deepEqual(await modelsMoved.uses("default"), await modelsBefore.uses("default"));
+  assert.deepEqual(await modelsMoved.usageSummaryByUse("default", now), await modelsBefore.usageSummaryByUse("default", now));
   const movedUsage = await modelsMoved.usage("default", { limit: 10 });
   assert.deepEqual(movedUsage, await modelsBefore.usage("default", { limit: 10 }));
   assert.deepEqual(movedUsage.map(row => [row.id, row.audioSeconds]), [["u1", undefined], ["speech", 12.75]]);
@@ -1146,6 +1303,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await autoMoved.fileSyncFreshness("default", "sheet"), await autoBefore.fileSyncFreshness("default", "sheet"));
   assert.deepEqual(await autoMoved.incomingWebhooks("default"), await autoBefore.incomingWebhooks("default"));
   assert.equal(await autoMoved.claimIncomingWebhookReplay("default", "wh-move-1", "msg_move_1", now + 1, now + 900_001), false, "moved replay row still rejects replayed webhook-id");
+  const [pcBefore, pcMoved] = [sqlitePendingChanges(source), postgresPendingChanges(target)];
+  assert.deepEqual(await pcMoved.getPendingChange("default", "pc-move-1"), await pcBefore.getPendingChange("default", "pc-move-1"));
+  assert.deepEqual(await pcMoved.getInjectionFlag("default", "inj-move-1"), await pcBefore.getInjectionFlag("default", "inj-move-1"));
+  assert.deepEqual(await pcMoved.getDirectSecretaryEdit("default", "dse-move-1"), await pcBefore.getDirectSecretaryEdit("default", "dse-move-1"));
   assert.deepEqual((await postgresFiles(target).labelDefinition("default", "lbl-move-1"))?.rules, { noExternalSharing: true, noDownload: true });
 });
 

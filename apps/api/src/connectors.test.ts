@@ -513,6 +513,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const asked = await tool("automation_connector_add", own, assistant.headers);
     const request = /Request ([0-9a-f-]{36}) waits for a decision/.exec(asked.text)?.[1];
     assert.ok(asked.isError && request, asked.text);
+    await ok("workspace.request.get", { id: request }, ada);
     await ok("workspace.request.decide", { id: request, decision: "approve" }, ada);
     const refused = await tool("automation_connector_add", own, assistant.headers);
     assert.equal(refused.isError, true);
@@ -523,6 +524,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const reasked = await tool("automation_connector_add", own, assistant.headers);
     const second = /Request ([0-9a-f-]{36}) waits for a decision/.exec(reasked.text)?.[1];
     assert.ok(reasked.isError && second && second !== request, reasked.text);
+    await ok("workspace.request.get", { id: second }, ada);
     await ok("workspace.request.decide", { id: second, decision: "approve" }, ada);
     const hers = await done<Connector>("automation_connector_add", own, assistant.headers);
     assert.deepEqual([hers.addedBy?.id, hers.operations.find((operation) => operation.name === "list_opportunities")?.state], ["ada", "allowed"]);

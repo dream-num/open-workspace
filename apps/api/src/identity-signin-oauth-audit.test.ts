@@ -425,6 +425,10 @@ for (const engine of engines) {
       "invalid client_secret at /oauth/token is audited");
 
       // 8. Admin Reports (`admin.report.trends`) picks up workspace sign-ins and failed sign-ins automatically.
+      // Populate Org A to 10 active non-guest members so Part S.1 minimum group size (default 10) permits aggregate trends.
+      for (let i = 1; i <= 8; i++) {
+        await server.person(`alpha-member-${i}`, "member");
+      }
       const trendsRes = await server.capability("admin.report.trends", { days: 7 }, ada);
       assert.equal(trendsRes.status, 200, JSON.stringify(trendsRes.body));
       assert.ok(trendsRes.body.totals.signIns >= 3, `expected >= 3 sign-ins in trends, got ${trendsRes.body.totals.signIns}`);

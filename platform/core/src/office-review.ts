@@ -16,6 +16,8 @@ export const officeReviewCapabilities = {
   review: "office.worktree.review",
   merge: "office.worktree.merge",
   discard: "office.worktree.discard",
+  sweepStale: "office.worktree.sweepstale",
+  storage: "office.worktree.storage",
 } as const;
 
 /** The organization's setting: whether it offers worktrees at all (AGP-050, control 1). */
@@ -92,6 +94,20 @@ export interface DocumentWorktree {
   reviewed?: WorktreeStep & { decision: "approved" | "changes_requested"; note?: string };
   merged?: WorktreeStep & { revision: number };
   discarded?: WorktreeStep;
+  /** Unified pending-change id linked to this worktree, when Copilot tracks it (BP60, Part N). */
+  pendingChangeId?: string;
+  /** Measured serialized draft size in bytes for BP26 storage quota accounting. */
+  storageBytes?: number;
+  /** Timestamp (ms) of the last automatic re-sync check (7-day staleness). */
+  lastSyncedAt?: number;
+  /** Timestamp (ms) when the owner was reminded of a stale worktree. */
+  remindedAt?: number;
+  /** True when another worktree on the same document merged and this branch now conflicts with main. */
+  siblingConflict?: boolean;
+  /** Reason reported when a sibling merge caused a conflict on this branch. */
+  siblingConflictMessage?: string;
+  /** True when a person edited this worktree directly before confirming it (preference pair signal). */
+  editedByPerson?: boolean;
   /**
    * Answered by office.worktree.open: the address, after the workspace's own, of the page a browser agent opens to work
    * in this worktree (`agentPage`), to which it adds `?token=` and its access token.

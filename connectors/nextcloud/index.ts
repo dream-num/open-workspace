@@ -68,6 +68,9 @@ export const nextcloud: ServerModule = {
   manifest: {
     id: "nextcloud", version: "0.1.0", platform: 1, requires: [DRIVE_SOURCES, CONFIGURATION, SECRETS], optional: [EVENTS, SERVER_SKILLS],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events,
+    resourceRoles: [
+      { resourceKind: "nextcloud.account", label: "Nextcloud connection", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+    ],
   },
   start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

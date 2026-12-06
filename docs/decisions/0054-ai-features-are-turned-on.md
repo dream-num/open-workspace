@@ -1,6 +1,6 @@
 # 0054 An AI feature works once an administrator turned it on
 
-Date: 2026-11-23. Status: accepted. Supersedes point 2 of [decision 0018](0018-models.md) where it lets a default model for each kind make every use work.
+Date: 2026-11-23. Status: accepted (point 2 superseded on 2026-12-06 by [decision 0078](0078-ai-features-follow-role-models.md); point 1 stands). Supersedes point 2 of [decision 0018](0018-models.md) where it lets a default model for each kind make every use work.
 
 ## Context
 

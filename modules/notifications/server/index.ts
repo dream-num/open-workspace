@@ -55,6 +55,12 @@ export const notifications: ServerModule = {
         deploymentOnly: true,
       },
     ],
+    resourceRoles: [
+      { resourceKind: "notifications.device", label: "Push notification device", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "notifications.notification", label: "Workspace notification", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }] },
+      { resourceKind: "notifications.preference", label: "Notification preference", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "notifications.notice", label: "Organization announcement", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+    ],
   },
   async start({ config, app, isOn, modules = [] }, services) {
     const configuration = services.get(CONFIGURATION);

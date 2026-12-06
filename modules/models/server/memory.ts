@@ -1,13 +1,14 @@
 import { checkedAudioSeconds, linePoolMeters, modelsWithBudgets } from "./repository.ts";
-import type { FeatureArrival, FeatureSetting, KindDefault, ModelBudgetReservation, ModelConnection, ModelEntry, ModelsRepository, ModelStore, UsageRecord, UseSetting } from "./repository.ts";
+import type { FeatureArrival, FeatureSetting, KindDefault, ModelBudgetReservation, ModelConnection, ModelEntry, ModelRoleBinding, ModelsRepository, ModelStore, UsageRecord, UseSetting, UseUsageSummary } from "./repository.ts";
 
 /*
  * Connections, models, uses and usage in memory: the repository's second implementation, for tests. `pending` stands
- * for the organizations a database's migration found when features were introduced.
+ * for the organizations a database's migration found when features were introduced; `pendingRoleMoves` for migration 652.
  */
-export function memoryModels(options: { pending?: string[] } = {}): ModelsRepository {
+export function memoryModels(options: { pending?: string[]; pendingRoleMoves?: string[] } = {}): ModelsRepository {
   let state = {
     connections: new Map<string, ModelConnection>(), models: [] as ModelEntry[], defaults: new Map<string, KindDefault>(),
+    roles: new Map<string, ModelRoleBinding>(), pendingRoleMoves: new Set(options.pendingRoleMoves ?? []),
     uses: new Map<string, UseSetting>(), usage: [] as UsageRecord[], features: new Map<string, FeatureSetting>(),
     arrivals: new Map<string, FeatureArrival>(), pending: new Set(options.pending ?? []),
     holds: new Map<string, ModelBudgetReservation>(), receipts: new Map<string, string>(),
@@ -55,6 +56,13 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
       state.connections.delete(id);
       state.models = state.models.filter((model) => model.connection !== id);
       for (const [kind, entry] of state.defaults) if (entry.model.connection === id) state.defaults.delete(kind);
+      for (const [key, binding] of state.roles) {
+        const next = { ...binding };
+        if (next.model?.connection === id) delete next.model;
+        if (next.fallback?.connection === id) delete next.fallback;
+        if (!next.model && !next.fallback) state.roles.delete(key);
+        else state.roles.set(key, next);
+      }
     },
     async models(connection) {
       return state.models.filter((model) => !connection || model.connection === connection)
@@ -72,13 +80,45 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
     async removeModel(connection, model) {
       state.models = state.models.filter((entry) => entry.connection !== connection || entry.model !== model);
       for (const [kind, entry] of state.defaults) if (entry.model.connection === connection && entry.model.model === model) state.defaults.delete(kind);
+      for (const [key, binding] of state.roles) {
+        const next = { ...binding };
+        if (next.model?.connection === connection && next.model.model === model) delete next.model;
+        if (next.fallback?.connection === connection && next.fallback.model === model) delete next.fallback;
+        if (!next.model && !next.fallback) state.roles.delete(key);
+        else state.roles.set(key, next);
+      }
     },
     async defaults() { return [...state.defaults.values()].sort((left, right) => left.kind.localeCompare(right.kind)).map(copy); },
     async putDefault(entry) { state.defaults.set(entry.kind, copy(entry)); },
     async removeDefault(kind) { state.defaults.delete(kind); },
+    async roles(workspace) {
+      return [...state.roles.values()].filter((entry) => entry.workspace === workspace)
+        .sort((left, right) => left.role.localeCompare(right.role)).map(copy);
+    },
+    async role(workspace, role) { const found = state.roles.get(`${workspace}\u0000${role}`); return found && copy(found); },
+    async putRole(binding) { state.roles.set(`${binding.workspace}\u0000${binding.role}`, copy(binding)); },
+    async removeRole(workspace, role) { state.roles.delete(`${workspace}\u0000${role}`); },
+    async pendingRoleMoves() { return [...state.pendingRoleMoves].sort(); },
+    async roleMoved(workspace) { state.pendingRoleMoves.delete(workspace); },
     async uses(workspace) { return [...state.uses.values()].filter((use) => use.workspace === workspace).sort((left, right) => left.use.localeCompare(right.use)).map(copy); },
     async use(workspace, use) { const found = state.uses.get(`${workspace}\u0000${use}`); return found && copy(found); },
-    async putUse(setting) { state.uses.set(`${setting.workspace}\u0000${setting.use}`, copy(setting)); },
+    async putUse(setting) {
+      const normalized: UseSetting = {
+        workspace: setting.workspace,
+        use: setting.use,
+        enabled: setting.enabled,
+        ...(setting.followsRole ? { followsRole: true } : {}),
+        ...(setting.model ? { model: copy(setting.model) } : {}),
+        fallbacks: copy(setting.fallbacks),
+        ...(setting.overrideReason !== undefined ? { overrideReason: setting.overrideReason } : {}),
+        ...(setting.overrideBy !== undefined ? { overrideBy: setting.overrideBy } : {}),
+        ...(setting.overrideAt !== undefined ? { overrideAt: setting.overrideAt } : {}),
+        version: setting.version,
+        changedAt: setting.changedAt,
+        changedBy: setting.changedBy,
+      };
+      state.uses.set(`${setting.workspace}\u0000${setting.use}`, normalized);
+    },
     async addUsage(record) {
       checkedAudioSeconds(record.audioSeconds);
       if (state.usage.some(entry => entry.id === record.id)) throw new Error("Model usage already exists.");
@@ -102,6 +142,18 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
       const counts: Record<string, number> = {};
       for (const record of state.usage) if (record.workspace === workspace && record.at >= since) counts[record.use] = (counts[record.use] ?? 0) + 1;
       return counts;
+    },
+    async usageSummaryByUse(workspace, since) {
+      const summary: Record<string, UseUsageSummary> = {};
+      for (const record of state.usage) {
+        if (record.workspace !== workspace || record.at < since) continue;
+        const entry = summary[record.use] ??= { calls: 0, costMicros: 0, inputTokens: 0, outputTokens: 0 };
+        entry.calls += 1;
+        entry.costMicros += record.costMicros ?? 0;
+        entry.inputTokens += record.inputTokens ?? 0;
+        entry.outputTokens += record.outputTokens ?? 0;
+      }
+      return summary;
     },
     async features(workspace) {
       return [...state.features.values()].filter((entry) => entry.workspace === workspace).sort((left, right) => left.feature.localeCompare(right.feature)).map(copy);

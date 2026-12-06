@@ -1,8 +1,8 @@
 import { modelsWithBudgets, type ModelsRepository, type ModelStore } from "@open-workspace/models-server/repository";
 import {
   allowanceUsedArguments, allowanceUsedSql, budgetColumns, budgetOfRow, budgetTotalsSql, budgetUsageColumns, budgetValues, totalsArguments, totalsOfRow, type BudgetRow, type TotalsRow,
-  arrivalRow, arrivalValues, connectionRow, connectionValues, defaultRow, defaultValues, featureRow, featureValues, modelRow, modelValues, usageRow, usageValues, useRow, useValues,
-  type ArrivalRow, type ConnectionRow, type DefaultRow, type FeatureRow, type ModelRow, type UsageRow, type UseRow,
+  arrivalRow, arrivalValues, connectionRow, connectionValues, defaultRow, defaultValues, featureRow, featureValues, modelRow, modelValues, roleBindingRow, roleBindingValues, usageRow, usageSummaryOfRows, usageValues, useRow, useValues,
+  type ArrivalRow, type ConnectionRow, type DefaultRow, type FeatureRow, type ModelRow, type RoleBindingRow, type UsageRow, type UseRow, type UseUsageSummaryRow,
 } from "../schema/models.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -17,6 +17,11 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
       private = excluded.private, limits = excluded.limits, enabled = excluded.enabled, health = excluded.health, version = excluded.version,
       changed_at = excluded.changed_at, changed_by = excluded.changed_by`);
   const removeConnection = sql("DELETE FROM models_connections WHERE id = ?");
+  const clearRolePrimaryByConn = sql("UPDATE models_role_bindings SET connection_id = NULL, model_id = NULL WHERE connection_id = ?");
+  const clearRoleFallbackByConn = sql("UPDATE models_role_bindings SET fallback_connection_id = NULL, fallback_model_id = NULL WHERE fallback_connection_id = ?");
+  const clearRolePrimaryByModel = sql("UPDATE models_role_bindings SET connection_id = NULL, model_id = NULL WHERE connection_id = ? AND model_id = ?");
+  const clearRoleFallbackByModel = sql("UPDATE models_role_bindings SET fallback_connection_id = NULL, fallback_model_id = NULL WHERE fallback_connection_id = ? AND fallback_model_id = ?");
+  const pruneEmptyRoles = sql("DELETE FROM models_role_bindings WHERE connection_id IS NULL AND fallback_connection_id IS NULL");
   const allModels = sql("SELECT * FROM models_models ORDER BY connection_id, model");
   const modelsOf = sql("SELECT * FROM models_models WHERE connection_id = ? ORDER BY model");
   const putModel = sql(`INSERT INTO models_models (connection_id, model, name, capabilities, corrected, context_length, price, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -29,11 +34,23 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
   const putDefault = sql(`INSERT INTO models_defaults (kind, connection_id, model, changed_at, changed_by) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (kind) DO UPDATE SET connection_id = excluded.connection_id, model = excluded.model, changed_at = excluded.changed_at, changed_by = excluded.changed_by`);
   const removeDefault = sql("DELETE FROM models_defaults WHERE kind = ?");
+  const roles = sql("SELECT * FROM models_role_bindings WHERE workspace_id = ? ORDER BY role_kind");
+  const role = sql("SELECT * FROM models_role_bindings WHERE workspace_id = ? AND role_kind = ?");
+  const putRole = sql(`INSERT INTO models_role_bindings (workspace_id, role_kind, connection_id, model_id, fallback_connection_id, fallback_model_id, version, updated_by, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, role_kind) DO UPDATE SET connection_id = excluded.connection_id, model_id = excluded.model_id,
+      fallback_connection_id = excluded.fallback_connection_id, fallback_model_id = excluded.fallback_model_id,
+      version = excluded.version, updated_by = excluded.updated_by, updated_at = excluded.updated_at`);
+  const removeRole = sql("DELETE FROM models_role_bindings WHERE workspace_id = ? AND role_kind = ?");
+  const pendingRoleMoves = sql("SELECT workspace_id FROM models_role_moves ORDER BY workspace_id");
+  const roleMoved = sql("DELETE FROM models_role_moves WHERE workspace_id = ?");
   const uses = sql("SELECT * FROM models_uses WHERE workspace_id = ? ORDER BY use_id");
   const use = sql("SELECT * FROM models_uses WHERE workspace_id = ? AND use_id = ?");
-  const putUse = sql(`INSERT INTO models_uses (workspace_id, use_id, enabled, model, fallbacks, version, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (workspace_id, use_id) DO UPDATE SET enabled = excluded.enabled, model = excluded.model, fallbacks = excluded.fallbacks, version = excluded.version,
-      changed_at = excluded.changed_at, changed_by = excluded.changed_by`);
+  const putUse = sql(`INSERT INTO models_uses (workspace_id, use_id, enabled, model, fallbacks, follows_role, override_reason, override_by, override_at, version, changed_at, changed_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, use_id) DO UPDATE SET enabled = excluded.enabled, model = excluded.model, fallbacks = excluded.fallbacks,
+      follows_role = excluded.follows_role, override_reason = excluded.override_reason, override_by = excluded.override_by, override_at = excluded.override_at,
+      version = excluded.version, changed_at = excluded.changed_at, changed_by = excluded.changed_by`);
   const addUsage = sql(`INSERT INTO models_usage (${budgetUsageColumns}) VALUES (${Array(23).fill("?").join(", ")})`);
   const charge = sql(`INSERT INTO models_usage (${budgetUsageColumns}, budget_reservation_id) VALUES (${Array(24).fill("?").join(", ")})`);
   const totals = sql(budgetTotalsSql("sqlite"));
@@ -44,6 +61,9 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
   const removeHold = sql("DELETE FROM models_budget_reservations WHERE id = ?");
   const audioSeconds = sql("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = ? AND at >= ?");
   const calls = sql("SELECT use_id, COUNT(*) AS calls FROM models_usage WHERE workspace_id = ? AND at >= ? GROUP BY use_id");
+  const usageSummaryByUse = sql(`SELECT use_id, COUNT(*) AS calls, COALESCE(SUM(cost_micros), 0) AS cost_micros,
+    COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(output_tokens), 0) AS output_tokens
+    FROM models_usage WHERE workspace_id = ? AND at >= ? GROUP BY use_id`);
   const features = sql("SELECT * FROM models_features WHERE workspace_id = ? ORDER BY feature_id");
   const feature = sql("SELECT * FROM models_features WHERE workspace_id = ? AND feature_id = ?");
   const putFeature = sql(`INSERT INTO models_features (workspace_id, feature_id, enabled, noticed, version, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -71,15 +91,31 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     connections: () => (connections.all() as ConnectionRow[]).map(connectionRow),
     connection: (id) => { const row = connection.get(id) as ConnectionRow | undefined; return row && connectionRow(row); },
     putConnection: (entry) => void putConnection.run(...connectionValues(entry)),
-    removeConnection: (id) => void removeConnection.run(id),
+    removeConnection: (id) => {
+      removeConnection.run(id);
+      clearRolePrimaryByConn.run(id);
+      clearRoleFallbackByConn.run(id);
+      pruneEmptyRoles.run();
+    },
     models: (connectionId) => ((connectionId ? modelsOf.all(connectionId) : allModels.all()) as ModelRow[]).map(modelRow),
     rest: (ref, until) => void rest.run(until, ref.connection, ref.model),
     resting: ref => (resting.get(ref.connection, ref.model) as { retry_at: number | null } | undefined)?.retry_at ?? undefined,
     putModel: (entry) => void putModel.run(...modelValues(entry)),
-    removeModel: (connectionId, model) => void removeModel.run(connectionId, model),
+    removeModel: (connectionId, model) => {
+      removeModel.run(connectionId, model);
+      clearRolePrimaryByModel.run(connectionId, model);
+      clearRoleFallbackByModel.run(connectionId, model);
+      pruneEmptyRoles.run();
+    },
     defaults: () => (defaults.all() as DefaultRow[]).map(defaultRow),
     putDefault: (entry) => void putDefault.run(...defaultValues(entry)),
     removeDefault: (kind) => void removeDefault.run(kind),
+    roles: (workspace) => (roles.all(workspace) as RoleBindingRow[]).map(roleBindingRow),
+    role: (workspace, kind) => { const row = role.get(workspace, kind) as RoleBindingRow | undefined; return row && roleBindingRow(row); },
+    putRole: (entry) => void putRole.run(...roleBindingValues(entry)),
+    removeRole: (workspace, kind) => void removeRole.run(workspace, kind),
+    pendingRoleMoves: () => (pendingRoleMoves.all() as { workspace_id: string }[]).map((row) => row.workspace_id),
+    roleMoved: (workspace) => void roleMoved.run(workspace),
     uses: (workspace) => (uses.all(workspace) as UseRow[]).map(useRow),
     use: (workspace, id) => { const row = use.get(workspace, id) as UseRow | undefined; return row && useRow(row); },
     putUse: (entry) => void putUse.run(...useValues(entry)),
@@ -101,6 +137,7 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
       Number((allowanceUsed.get(...allowanceUsedArguments(workspace, actor, allowance, periodStart, periodEnd, now)) as { used: number }).used),
     addUsage: (entry) => void addUsage.run(...usageValues(entry)),
     calls: (workspace, since) => Object.fromEntries((calls.all(workspace, since) as { use_id: string; calls: number }[]).map((row) => [row.use_id, Number(row.calls)])),
+    usageSummaryByUse: (workspace, since) => usageSummaryOfRows(usageSummaryByUse.all(workspace, since) as UseUsageSummaryRow[]),
     features: (workspace) => (features.all(workspace) as FeatureRow[]).map(featureRow),
     feature: (workspace, id) => { const row = feature.get(workspace, id) as FeatureRow | undefined; return row && featureRow(row); },
     putFeature: (entry) => void putFeature.run(...featureValues(entry)),

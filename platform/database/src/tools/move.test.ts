@@ -397,7 +397,9 @@ async function seeded() {
   await models.putModel({ connection: "c1", model: "small", name: "Small", capabilities: ["chat"], corrected: false, enabled: true });
   await models.rest({ connection: "c1", model: "small" }, now + 60_000);
   await models.putDefault({ kind: "chat", model: { connection: "c1", model: "small" }, changedAt: now, changedBy: "u-ada" });
-  await models.putUse({ workspace: "default", use: "minutes.summary", enabled: false, fallbacks: [], version: 1, changedAt: now, changedBy: "u-ada" });
+  await models.putRole({ workspace: "default", role: "chat", model: { connection: "c1", model: "small" }, version: 1, updatedBy: "u-ada", updatedAt: now });
+  await models.putUse({ workspace: "default", use: "minutes.summary", enabled: false, followsRole: true, fallbacks: [], version: 1, changedAt: now, changedBy: "u-ada" });
+  await models.putUse({ workspace: "default", use: "copilot.chat", enabled: true, followsRole: false, model: { connection: "c1", model: "small" }, fallbacks: [], overrideReason: "Pinned for move test", overrideBy: "u-ada", overrideAt: now, version: 1, changedAt: now, changedBy: "u-ada" });
   await models.putFeature({ workspace: "default", feature: "minutes.notes", enabled: true, noticed: true, version: 1, changedAt: now, changedBy: "u-ada" });
   await models.putArrival({ feature: "minutes.notes", arrivedAt: now, announced: false });
   await models.reserveBudget(budgetHold("paid", now), {});
@@ -767,7 +769,7 @@ function expectedTables() {
     { table: "automation_mention_tasks", rows: 1 }, { table: "oauth_clients", rows: 3 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 3 }, { table: "oauth_grant_items", rows: 2 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 2 }, { table: "oauth_task_decisions", rows: 1 }, { table: "agent_delegations", rows: 1 }, { table: "agent_delegation_bindings", rows: 1 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
     { table: "sso_apps", rows: 0 }, { table: "signing_keys", rows: 0 },
-    { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
+    { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_role_bindings", rows: 1 }, { table: "models_role_moves", rows: 0 }, { table: "models_uses", rows: 2 },
     { table: "models_usage", rows: 2 }, { table: "models_budget_reservations", rows: 1 }, { table: "models_features", rows: 1 }, { table: "models_feature_arrivals", rows: 1 }, { table: "models_feature_moves", rows: 0 },
     { table: "models_learning_policies", rows: 1 }, { table: "models_learning_opt_outs", rows: 1 }, { table: "models_learning_captures", rows: 1 },
     { table: "models_learning_datasets", rows: 1 }, { table: "models_learning_releases", rows: 1 }, { table: "models_learning_release_samples", rows: 1 },
@@ -1102,7 +1104,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await modelsMoved.connections(), await modelsBefore.connections());
   assert.deepEqual(await modelsMoved.models(), await modelsBefore.models());
   assert.deepEqual(await modelsMoved.defaults(), await modelsBefore.defaults());
+  assert.deepEqual(await modelsMoved.roles("default"), await modelsBefore.roles("default"));
   assert.deepEqual(await modelsMoved.uses("default"), await modelsBefore.uses("default"));
+  assert.deepEqual(await modelsMoved.usageSummaryByUse("default", now), await modelsBefore.usageSummaryByUse("default", now));
   const movedUsage = await modelsMoved.usage("default", { limit: 10 });
   assert.deepEqual(movedUsage, await modelsBefore.usage("default", { limit: 10 }));
   assert.deepEqual(movedUsage.map(row => [row.id, row.audioSeconds]), [["u1", undefined], ["speech", 12.75]]);

@@ -62,6 +62,7 @@ const tab = (page: Page, name: string) => page.getByRole("tab", { name, exact: t
 
 /** Adds the stand-in as a connection and tests it, from the Connections tab. */
 async function connect(page: Page) {
+  await tab(page, "Connections").click();
   await page.getByRole("button", { name: "Add connection" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Address").fill("https://hosted-provider.example/v1");
@@ -108,15 +109,18 @@ test("one connection is added and tested and the defaults are chosen: nothing is
   await expect(models.getByRole("row").filter({ hasText: "whisper-1" })).toContainText("Transcription");
   await expect(models.getByRole("row").filter({ hasText: /^gpt-4\.1Stand-in/ })).toContainText("ChatToolsStructured outputReads images");
 
-  // The defaults, at the top of Features, are proposals: with all five chosen, no feature is on and none is offered.
-  await tab(page, "Features").click();
-  for (const [kind, model] of [["Chat", "gpt-4.1"], ["Fast", "gpt-4.1-mini"], ["Vision", "gpt-4.1"], ["Embeddings", "text-embedding-3-small"], ["Transcription", "whisper-1"]]) {
-    const select = page.getByRole("combobox", { name: `Default ${kind} model` });
-    await select.selectOption({ label: `${model} · Stand-in` });
-    await expect(select).toHaveValue(new RegExp(`/${model.replaceAll(".", "\\.")}$`));
+  // The roles, on the first tab, assign models without turning any feature on (decision 0054 point 1, decision 0078).
+  await tab(page, "Roles").click();
+  for (const [roleName, model] of [["Main model", "gpt-4.1"], ["Fast model", "gpt-4.1-mini"], ["Embeddings", "text-embedding-3-small"], ["Voice input", "whisper-1"]]) {
+    await page.getByRole("button", { name: `Change ${roleName}` }).click();
+    const editRole = page.getByRole("dialog", { name: `Change ${roleName}` });
+    await editRole.getByLabel("Primary model").selectOption({ label: `${model} · Stand-in` });
+    await editRole.getByRole("button", { name: "Confirm and save" }).click();
+    await expect(editRole).toBeHidden();
   }
+  await tab(page, "Features").click();
   const summaries = fixtureRow(page, "Test summaries");
-  await expect(summaries).toContainText("Proposed: gpt-4.1 · Stand-in");
+  await expect(summaries).toContainText("Proposed: Follows Main model (gpt-4.1 · Stand-in)");
   await expect(summaries).toContainText("When asked");
   await expect(summaries).toContainText("Sends what a person types or says");
   await expect(summaries.getByRole("switch", { name: "Turn on Test summaries" })).not.toBeChecked();
@@ -124,14 +128,15 @@ test("one connection is added and tested and the defaults are chosen: nothing is
   expect((await summarize(request)).status).toBe(403);
   expect(await toolNames(request)).not.toContain("modelsfixture_text_summarize");
 
-  // The quick set-up: ticked where the module proposes it and it runs when asked, never what runs by itself.
+  // The quick set-up: step 1 confirms roles, step 2 ticks what modules propose and runs when asked, never what runs by itself.
   await page.getByRole("button", { name: "Quick set-up" }).click();
   const setUp = page.getByRole("dialog", { name: "Quick set-up" });
+  await setUp.getByRole("button", { name: "Save roles and continue" }).click();
   await expect(setUp.getByRole("checkbox", { name: /^Test summaries/ })).toBeChecked();
   await expect(setUp.getByRole("checkbox", { name: /^Test indexing/ })).not.toBeChecked();
   await expect(setUp.getByRole("checkbox", { name: /^Test voice input/ })).not.toBeChecked();
   await expect(setUp.getByRole("checkbox", { name: /^Transcripts of voice messages/ })).not.toBeChecked();
-  await expect(setUp.getByRole("listitem").filter({ hasText: "Test summaries" })).toContainText("Proposed: gpt-4.1 · Stand-in");
+  await expect(setUp.getByRole("listitem").filter({ hasText: "Test summaries" })).toContainText("Follows Main model (gpt-4.1 · Stand-in)");
   await setUp.getByRole("button", { name: "Turn on the ticked features" }).click();
   await expect(setUp).toBeHidden();
 
@@ -176,9 +181,9 @@ test("the model of a use fails, then rate-limits: the fallback answers, Retry-Af
   await turnOn.getByRole("button", { name: "Turn on", exact: true }).click();
   await expect(turnOn).toBeHidden();
   await page.getByRole("button", { name: "Details of Test summaries" }).click();
-  await expect(page.getByRole("combobox", { name: "Model for Test summaries" })).toHaveValue(/\/gpt-4\.1$/);
-  await page.getByRole("combobox", { name: "Add a fallback for Test summaries" }).selectOption({ label: "gpt-4.1-mini · Stand-in" });
   const use = page.getByRole("table", { name: "AI features of modelsfixture" }).locator("tr.md-use-row").filter({ hasText: "modelsfixture.summary" });
+  await expect(use).toContainText("gpt-4.1 · Stand-in");
+  await page.getByRole("combobox", { name: "Add a fallback for Test summaries" }).selectOption({ label: "gpt-4.1-mini · Stand-in" });
   await expect(use.getByRole("listitem")).toHaveText(["gpt-4.1-mini · Stand-in"]);
 
   await script("gpt-4.1", [{ status: 500 }]);
@@ -207,16 +212,21 @@ test("the model of a use fails, then rate-limits: the fallback answers, Retry-Af
 test("a feature turned off is shown off with the reason, and its capability is not offered; on again with the model proposed (AI-03)", async ({ page, request }) => {
   await openAiModels(page);
   await connect(page);
+  await tab(page, "Roles").click();
+  await page.getByRole("button", { name: "Change Main model" }).click();
+  const editMain = page.getByRole("dialog", { name: "Change Main model" });
+  await editMain.getByLabel("Primary model").selectOption({ label: "gpt-4.1 · Stand-in" });
+  await editMain.getByRole("button", { name: "Confirm and save" }).click();
+  await expect(editMain).toBeHidden();
   await tab(page, "Features").click();
-  await page.getByRole("combobox", { name: "Default Chat model" }).selectOption({ label: "gpt-4.1 · Stand-in" });
   const summaries = fixtureRow(page, "Test summaries");
   const toggle = summaries.getByRole("switch", { name: "Turn on Test summaries" });
-  await expect(summaries).toContainText("Proposed: gpt-4.1 · Stand-in");
-  // Turning it on opens its uses with the model proposed, which is confirmed.
+  await expect(summaries).toContainText("Proposed: Follows Main model (gpt-4.1 · Stand-in)");
+  // Turning it on opens its uses with "Follows Main model" proposed, which is confirmed.
   // The switch opens the uses to confirm: it shows on once they are, so it is pressed rather than checked.
   await toggle.click();
   const turnOn = page.getByRole("dialog", { name: "Turn on Test summaries" });
-  await expect(turnOn.getByLabel("Model for Test summaries")).toHaveValue(/\/gpt-4\.1$/);
+  await expect(turnOn.getByLabel("Model for Test summaries")).toHaveValue("__role__");
   await expect(turnOn).toContainText("It runs when a person or a program asks.");
   await turnOn.getByRole("button", { name: "Turn on", exact: true }).click();
   await expect(toggle).toBeChecked();

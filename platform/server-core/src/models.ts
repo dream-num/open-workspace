@@ -20,6 +20,69 @@ import { token } from "./module.ts";
 export const modelKinds = ["chat", "fast", "vision", "embedding", "speech", "transcription", "translation", "image"] as const;
 export type ModelKind = (typeof modelKinds)[number];
 
+/** The eight administrator-facing model roles in display order (Part R, R.2). */
+export const modelRoleOrder = ["chat", "fast", "vision", "embedding", "transcription", "speech", "image", "translation"] as const satisfies readonly ModelKind[];
+
+/** Display metadata for one named model role (Part R, R.2). */
+export interface ModelRoleMetadata {
+  role: ModelKind;
+  name: string;
+  zhCN: string;
+  description: string;
+}
+
+/** Named metadata for the eight model roles (Part R, R.2). */
+export const MODEL_ROLE_META: Readonly<Record<ModelKind, ModelRoleMetadata>> = {
+  chat: {
+    role: "chat",
+    name: "Main model",
+    zhCN: "主模型",
+    description: "The secretary's model: Copilot conversations, autonomous work, writing help, minutes, flows, and knowledge answers.",
+  },
+  fast: {
+    role: "fast",
+    name: "Fast model",
+    zhCN: "快速模型",
+    description: "Quick, lower-cost model for triage, turn decisions in calls, and tidying speech.",
+  },
+  vision: {
+    role: "vision",
+    name: "Images in",
+    zhCN: "图像理解",
+    description: "Reads images when the main model cannot. Hidden when the main model already reads images.",
+  },
+  embedding: {
+    role: "embedding",
+    name: "Embeddings",
+    zhCN: "向量嵌入",
+    description: "Turns text into vectors for knowledge search.",
+  },
+  transcription: {
+    role: "transcription",
+    name: "Voice input",
+    zhCN: "语音输入",
+    description: "Dictation, voice messages, meeting transcripts, and live captions.",
+  },
+  speech: {
+    role: "speech",
+    name: "Reading aloud",
+    zhCN: "语音朗读",
+    description: "Answers read aloud, spoken summaries, meeting agent voice, and interpretation.",
+  },
+  image: {
+    role: "image",
+    name: "Images out",
+    zhCN: "图像生成",
+    description: "Generates images and illustrations.",
+  },
+  translation: {
+    role: "translation",
+    name: "Translation",
+    zhCN: "翻译",
+    description: "Chat and document translation.",
+  },
+};
+
 /** What a use needs beyond its kind; Admin offers it only the models that can. */
 export const modelNeeds = ["tools", "structured-output", "images-in"] as const;
 export type ModelNeed = (typeof modelNeeds)[number];
@@ -408,3 +471,77 @@ export interface ModelService {
 }
 
 export const MODELS = token<ModelService>("workspace.models", "the models, called by use");
+
+/** Reference to one provider model on a configured connection. */
+export interface ModelReference {
+  connection: string;
+  model: string;
+}
+
+/** One role's primary model and optional fallback inside an AI configuration release (Part M / Part R). */
+export interface ReleaseRoleBinding {
+  model: ModelReference;
+  fallback?: ModelReference;
+}
+
+/**
+ * Per-role and/or per-use overrides supplied by an active AI configuration release (Part R, R.2 owner condition;
+ * Wave 3 Part M / BP59). Department rollouts, sandbox replays, and A/B arms resolve roles per caller without
+ * maintaining a second hand-edited set of roles.
+ */
+export interface ReleaseModelOverride {
+  releaseId?: string;
+  arm?: string;
+  /** Role-level bindings for this release: applies to every use following that role. */
+  roles?: Partial<Record<ModelKind, ReleaseRoleBinding>>;
+  /** Narrow use-level overrides (single-use experiments or specialist models). */
+  uses?: Record<string, { model: ModelReference; fallbacks?: ModelReference[] }>;
+}
+
+/**
+ * Release resolver hook registered on `MODEL_ROLES_PORT` by an AI release manager (Part M / BP59).
+ * Return `undefined` when no release overrides apply to the caller.
+ */
+export type ReleaseModelResolver = (input: {
+  workspace: string;
+  useId: string;
+  roleKind: ModelKind;
+  context: ExecutionContext;
+}) => Promise<ReleaseModelOverride | undefined> | ReleaseModelOverride | undefined;
+
+/** Effective binding resolved for one model call, including provenance. */
+export interface ResolvedModelBinding {
+  source: "personal" | "release_use" | "rollout" | "use_override" | "release_role" | "role" | "none";
+  roleKind: ModelKind;
+  followsRole: boolean;
+  primary?: ModelReference;
+  fallbacks: ModelReference[];
+  releaseId?: string;
+  arm?: string;
+}
+
+/**
+ * Port provided by `modules/models` for role-based model bindings and release-aware resolution (Part R, R.2).
+ */
+export interface ModelRolesPort {
+  /** Registers a release-aware model resolver hook and returns an unregister function. */
+  registerReleaseResolver(resolver: ReleaseModelResolver): () => void;
+  /** Resolves the effective primary model and fallback chain for `(workspace, useId, callContext)`. */
+  resolveBindingForCall(
+    workspace: string,
+    useId: string,
+    callContext?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>,
+  ): Promise<ResolvedModelBinding>;
+  /** Lists the workspace's effective role bindings across all 8 roles. */
+  listRoles(workspace: string): Promise<Array<{
+    role: ModelKind;
+    model?: ModelReference;
+    fallback?: ModelReference;
+    source: "organization" | "deployment_default" | "main_model" | "unset";
+  }>>;
+}
+
+export const MODEL_ROLES_PORT = token<ModelRolesPort>(
+  "workspace.models.roles",
+  "role-based model bindings and release-aware resolution hook (Part R)",
+);

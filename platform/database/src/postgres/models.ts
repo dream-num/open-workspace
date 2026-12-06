@@ -1,8 +1,8 @@
 import { modelBudgetPart, modelsWithBudgets, type ModelsRepository, type ModelStore } from "@open-workspace/models-server/repository";
 import {
   allowanceUsedArguments, allowanceUsedSql, budgetColumns, budgetOfRow, budgetTotalsSql, budgetUsageColumns, budgetValues, totalsArguments, totalsOfRow, type BudgetRow, type TotalsRow,
-  arrivalRow, arrivalValues, connectionRow, connectionValues, defaultRow, defaultValues, featureRow, featureValues, modelRow, modelValues, usageRow, usageValues, useRow, useValues,
-  type ArrivalRow, type ConnectionRow, type DefaultRow, type FeatureRow, type ModelRow, type UsageRow, type UseRow,
+  arrivalRow, arrivalValues, connectionRow, connectionValues, defaultRow, defaultValues, featureRow, featureValues, modelRow, modelValues, roleBindingRow, roleBindingValues, usageRow, usageSummaryOfRows, usageValues, useRow, useValues,
+  type ArrivalRow, type ConnectionRow, type DefaultRow, type FeatureRow, type ModelRow, type RoleBindingRow, type UsageRow, type UseRow, type UseUsageSummaryRow,
 } from "../schema/models.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -37,7 +37,17 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
           private = excluded.private, limits = excluded.limits, enabled = excluded.enabled, health = excluded.health, version = excluded.version,
           changed_at = excluded.changed_at, changed_by = excluded.changed_by`, connectionValues(entry));
     },
-    async removeConnection(on, id) { await on.query("DELETE FROM models_connections WHERE id = $1", [id]); },
+    async removeConnection(on, id) {
+      await on.query("DELETE FROM models_connections WHERE id = $1", [id]);
+      await on.query(
+        `DELETE FROM models_role_bindings
+         WHERE (connection_id = $1 AND (fallback_connection_id IS NULL OR fallback_connection_id = $1))
+            OR (connection_id IS NULL AND fallback_connection_id = $1)`,
+        [id],
+      );
+      await on.query("UPDATE models_role_bindings SET connection_id = NULL, model_id = NULL WHERE connection_id = $1", [id]);
+      await on.query("UPDATE models_role_bindings SET fallback_connection_id = NULL, fallback_model_id = NULL WHERE fallback_connection_id = $1", [id]);
+    },
     models: async (on, connectionId) => (connectionId
       ? await on.query<ModelRow>("SELECT * FROM models_models WHERE connection_id = $1 ORDER BY model", [connectionId])
       : await on.query<ModelRow>("SELECT * FROM models_models ORDER BY connection_id, model")).rows.map(modelRow),
@@ -53,7 +63,17 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
         ON CONFLICT (connection_id, model) DO UPDATE SET name = excluded.name, capabilities = excluded.capabilities, corrected = excluded.corrected,
           context_length = excluded.context_length, price = excluded.price, enabled = excluded.enabled`, modelValues(entry));
     },
-    async removeModel(on, connectionId, model) { await on.query("DELETE FROM models_models WHERE connection_id = $1 AND model = $2", [connectionId, model]); },
+    async removeModel(on, connectionId, model) {
+      await on.query("DELETE FROM models_models WHERE connection_id = $1 AND model = $2", [connectionId, model]);
+      await on.query(
+        `DELETE FROM models_role_bindings
+         WHERE (connection_id = $1 AND model_id = $2 AND (fallback_connection_id IS NULL OR (fallback_connection_id = $1 AND fallback_model_id = $2)))
+            OR (connection_id IS NULL AND fallback_connection_id = $1 AND fallback_model_id = $2)`,
+        [connectionId, model],
+      );
+      await on.query("UPDATE models_role_bindings SET connection_id = NULL, model_id = NULL WHERE connection_id = $1 AND model_id = $2", [connectionId, model]);
+      await on.query("UPDATE models_role_bindings SET fallback_connection_id = NULL, fallback_model_id = NULL WHERE fallback_connection_id = $1 AND fallback_model_id = $2", [connectionId, model]);
+    },
     defaults: async (on) => (await on.query<DefaultRow>("SELECT * FROM models_defaults ORDER BY kind")).rows.map(defaultRow),
     async putDefault(on, entry) {
       await on.query(`INSERT INTO models_defaults (kind, connection_id, model, changed_at, changed_by) VALUES ($1, $2, $3, $4, $5)
@@ -61,12 +81,30 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       defaultValues(entry));
     },
     async removeDefault(on, kind) { await on.query("DELETE FROM models_defaults WHERE kind = $1", [kind]); },
+    roles: async (on, workspace) => (await on.query<RoleBindingRow>('SELECT * FROM models_role_bindings WHERE workspace_id = $1 ORDER BY role_kind COLLATE "C"', [workspace])).rows.map(roleBindingRow),
+    role: async (on, workspace, kind) => {
+      const row = (await on.query<RoleBindingRow>("SELECT * FROM models_role_bindings WHERE workspace_id = $1 AND role_kind = $2", [workspace, kind])).rows[0];
+      return row && roleBindingRow(row);
+    },
+    async putRole(on, entry) {
+      await on.query(`INSERT INTO models_role_bindings (workspace_id, role_kind, connection_id, model_id, fallback_connection_id, fallback_model_id, version, updated_by, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        ON CONFLICT (workspace_id, role_kind) DO UPDATE SET connection_id = excluded.connection_id, model_id = excluded.model_id,
+          fallback_connection_id = excluded.fallback_connection_id, fallback_model_id = excluded.fallback_model_id,
+          version = excluded.version, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      roleBindingValues(entry));
+    },
+    async removeRole(on, workspace, kind) { await on.query("DELETE FROM models_role_bindings WHERE workspace_id = $1 AND role_kind = $2", [workspace, kind]); },
+    pendingRoleMoves: async (on) => (await on.query<{ workspace_id: string }>('SELECT workspace_id FROM models_role_moves ORDER BY workspace_id COLLATE "C"')).rows.map((row) => row.workspace_id),
+    async roleMoved(on, workspace) { await on.query("DELETE FROM models_role_moves WHERE workspace_id = $1", [workspace]); },
     uses: async (on, workspace) => (await on.query<UseRow>("SELECT * FROM models_uses WHERE workspace_id = $1 ORDER BY use_id", [workspace])).rows.map(useRow),
     use: async (on, workspace, id) => { const row = (await on.query<UseRow>("SELECT * FROM models_uses WHERE workspace_id = $1 AND use_id = $2", [workspace, id])).rows[0]; return row && useRow(row); },
     async putUse(on, entry) {
-      await on.query(`INSERT INTO models_uses (workspace_id, use_id, enabled, model, fallbacks, version, changed_at, changed_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        ON CONFLICT (workspace_id, use_id) DO UPDATE SET enabled = excluded.enabled, model = excluded.model, fallbacks = excluded.fallbacks, version = excluded.version,
-          changed_at = excluded.changed_at, changed_by = excluded.changed_by`, useValues(entry));
+      await on.query(`INSERT INTO models_uses (workspace_id, use_id, enabled, model, fallbacks, follows_role, override_reason, override_by, override_at, version, changed_at, changed_by)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        ON CONFLICT (workspace_id, use_id) DO UPDATE SET enabled = excluded.enabled, model = excluded.model, fallbacks = excluded.fallbacks,
+          follows_role = excluded.follows_role, override_reason = excluded.override_reason, override_by = excluded.override_by, override_at = excluded.override_at,
+          version = excluded.version, changed_at = excluded.changed_at, changed_by = excluded.changed_by`, useValues(entry));
     },
     async addUsage(on, entry) {
       await on.query(`INSERT INTO models_usage (${budgetUsageColumns}) VALUES (${placeholders(23)})`, usageValues(entry));
@@ -90,6 +128,10 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
     },
     calls: async (on, workspace, since) => Object.fromEntries((await on.query<{ use_id: string; calls: number | string }>(
       "SELECT use_id, COUNT(*) AS calls FROM models_usage WHERE workspace_id = $1 AND at >= $2 GROUP BY use_id", [workspace, since])).rows.map((row) => [row.use_id, Number(row.calls)])),
+    usageSummaryByUse: async (on, workspace, since) => usageSummaryOfRows((await on.query<UseUsageSummaryRow>(
+      `SELECT use_id, COUNT(*) AS calls, COALESCE(SUM(cost_micros), 0) AS cost_micros,
+        COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(output_tokens), 0) AS output_tokens
+       FROM models_usage WHERE workspace_id = $1 AND at >= $2 GROUP BY use_id`, [workspace, since])).rows),
     features: async (on, workspace) => (await on.query<FeatureRow>("SELECT * FROM models_features WHERE workspace_id = $1 ORDER BY feature_id", [workspace])).rows.map(featureRow),
     feature: async (on, workspace, id) => {
       const row = (await on.query<FeatureRow>("SELECT * FROM models_features WHERE workspace_id = $1 AND feature_id = $2", [workspace, id])).rows[0];
@@ -128,6 +170,6 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       Number((await on.query<{ used: number | string }>(allowanceUsed, allowanceUsedArguments(workspace, actor, allowance, periodStart, periodEnd, now))).rows[0].used),
     audioSeconds: async (on, workspace, since) =>
       Number((await on.query<{ seconds: number | string }>("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = $1 AND at >= $2", [workspace, since])).rows[0].seconds),
-  }, { lock: "models", partOf: modelBudgetPart, late: ["usage"], readJoins: ["defaults"] });
+  }, { lock: "models", partOf: modelBudgetPart, late: ["usage"], readJoins: ["defaults", "role"] });
   return modelsWithBudgets(store);
 }

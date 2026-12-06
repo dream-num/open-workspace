@@ -2,7 +2,7 @@ import { checkedAudioSeconds, linePoolMeters } from "@open-workspace/models-serv
 import type { Actor } from "@open-workspace/core/context";
 import type { ModelAllowance, ModelKind } from "@open-workspace/server-core/models";
 import type {
-  ConnectionHealth, FeatureArrival, FeatureSetting, KindDefault, ModelBudgetReservation, ModelBudgetTotals, ModelCapability, ModelConnection, ModelEntry, ModelMeter, ModelRef, UsageOutcome, UsagePlace, UsageRecord, UseSetting,
+  ConnectionHealth, FeatureArrival, FeatureSetting, KindDefault, ModelBudgetReservation, ModelBudgetTotals, ModelCapability, ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelRoleBinding, UsageOutcome, UsagePlace, UsageRecord, UseSetting, UseUsageSummary,
 } from "@open-workspace/models-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -150,6 +150,54 @@ const placeColumns = `
   ALTER TABLE models_budget_reservations ADD COLUMN place_id TEXT;
 `;
 
+/*
+ * Part R (BP61): Models by Role (migrations 650-652, strictly additive).
+ * - 650: Per-organization role bindings (`models_role_bindings`) with primary model and fallback model,
+ *        carrying transitive ON DELETE CASCADE from `workspaces(id)`.
+ * - 651: Additive role-following and override audit metadata columns on `models_uses`.
+ * - 652: Data-preserving role seeding from existing `models_defaults` and one-time upgrade reconciliation
+ *        queue (`models_role_moves`) so existing uses matching their kind default transition to `follows_role = 1`
+ *        while custom-bound uses stay explicit overrides (`follows_role = 0`) with zero model change on upgrade.
+ */
+const roleBindingsTable = (big: string) => `
+  CREATE TABLE models_role_bindings (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    role_kind TEXT NOT NULL CHECK (role_kind IN ('chat', 'fast', 'vision', 'embedding', 'speech', 'transcription', 'translation', 'image')),
+    connection_id TEXT,
+    model_id TEXT,
+    fallback_connection_id TEXT,
+    fallback_model_id TEXT,
+    version INTEGER NOT NULL DEFAULT 1,
+    updated_by TEXT NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, role_kind)
+  );
+  CREATE INDEX models_role_bindings_model ON models_role_bindings (connection_id, model_id);
+`;
+
+const useRoleColumns = (big: string) => `
+  ALTER TABLE models_uses ADD COLUMN follows_role INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE models_uses ADD COLUMN override_reason TEXT;
+  ALTER TABLE models_uses ADD COLUMN override_by TEXT;
+  ALTER TABLE models_uses ADD COLUMN override_at ${big};
+`;
+
+const roleMovesSeed = `
+  CREATE TABLE models_role_moves (
+    workspace_id TEXT PRIMARY KEY REFERENCES workspaces (id) ON DELETE CASCADE
+  );
+  INSERT INTO models_role_bindings (workspace_id, role_kind, connection_id, model_id, fallback_connection_id, fallback_model_id, version, updated_by, updated_at)
+  SELECT w.id, d.kind, d.connection_id, d.model, NULL, NULL, 1, 'upgrade', d.changed_at
+  FROM workspaces w
+  CROSS JOIN models_defaults d
+  WHERE d.kind IN ('chat', 'fast', 'vision', 'embedding', 'speech', 'transcription', 'translation', 'image')
+  ON CONFLICT (workspace_id, role_kind) DO NOTHING;
+  INSERT INTO models_role_moves (workspace_id)
+  SELECT DISTINCT workspace_id FROM models_uses
+  WHERE workspace_id IS NOT NULL
+  ON CONFLICT (workspace_id) DO NOTHING;
+`;
+
 export const modelsMigrations: Migration[] = [
   { id: 14, name: "connections, models, uses and usage of models", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   // Speech is counted in seconds of audio (V1; docs/design/voice-input.md, section 4).
@@ -163,6 +211,10 @@ export const modelsMigrations: Migration[] = [
   { id: 349, name: "per-person AI usage allowance tracking on usage and reservations", sqlite: allowanceColumns, postgres: allowanceColumns },
   // Per-meeting and per-space model metering and budget caps (AX6, AGH-031).
   { id: 425, name: "per-meeting and per-space metering and budget caps", sqlite: placeColumns, postgres: placeColumns },
+  // Part R (BP61): per-organization model role bindings, use role-following metadata, and data-preserving upgrade seed.
+  { id: 650, name: "per-organization model role bindings (Part R, BP61)", sqlite: roleBindingsTable("INTEGER"), postgres: roleBindingsTable("BIGINT") },
+  { id: 651, name: "use role-following and override metadata columns (Part R, BP61)", sqlite: useRoleColumns("INTEGER"), postgres: useRoleColumns("BIGINT") },
+  { id: 652, name: "seed model role bindings from defaults and queue upgrade reconciliation (Part R, BP61)", sqlite: roleMovesSeed, postgres: roleMovesSeed },
 ];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
@@ -204,13 +256,72 @@ export const defaultRow = (row: DefaultRow): KindDefault => ({
   kind: row.kind as ModelKind, model: { connection: row.connection_id, model: row.model }, changedAt: Number(row.changed_at), changedBy: row.changed_by,
 });
 
-export interface UseRow { workspace_id: string; use_id: string; enabled: number | boolean; model: string | null; fallbacks: string; version: number; changed_at: number; changed_by: string }
+export interface RoleBindingRow {
+  workspace_id: string;
+  role_kind: string;
+  connection_id: string | null;
+  model_id: string | null;
+  fallback_connection_id: string | null;
+  fallback_model_id: string | null;
+  version: number;
+  updated_by: string;
+  updated_at: number | string;
+}
+export const roleBindingValues = (entry: ModelRoleBinding) => [
+  entry.workspace,
+  entry.role,
+  entry.model?.connection ?? null,
+  entry.model?.model ?? null,
+  entry.fallback?.connection ?? null,
+  entry.fallback?.model ?? null,
+  entry.version,
+  entry.updatedBy,
+  entry.updatedAt,
+];
+export const roleBindingRow = (row: RoleBindingRow): ModelRoleBinding => ({
+  workspace: row.workspace_id,
+  role: row.role_kind as ModelKind,
+  ...(row.connection_id !== null && row.model_id !== null ? { model: { connection: row.connection_id, model: row.model_id } } : {}),
+  ...(row.fallback_connection_id !== null && row.fallback_model_id !== null ? { fallback: { connection: row.fallback_connection_id, model: row.fallback_model_id } } : {}),
+  version: Number(row.version),
+  updatedBy: row.updated_by,
+  updatedAt: Number(row.updated_at),
+});
+
+export interface UseUsageSummaryRow {
+  use_id: string;
+  calls: number | string;
+  cost_micros: number | string;
+  input_tokens: number | string;
+  output_tokens: number | string;
+}
+export const usageSummaryOfRows = (rows: UseUsageSummaryRow[]): Record<string, UseUsageSummary> =>
+  Object.fromEntries(rows.map((row) => [row.use_id, {
+    calls: Number(row.calls),
+    costMicros: Number(row.cost_micros),
+    inputTokens: Number(row.input_tokens),
+    outputTokens: Number(row.output_tokens),
+  }]));
+
+export interface UseRow {
+  workspace_id: string; use_id: string; enabled: number | boolean; model: string | null; fallbacks: string;
+  follows_role?: number | boolean; override_reason?: string | null; override_by?: string | null; override_at?: number | string | null;
+  version: number; changed_at: number | string; changed_by: string;
+}
 export const useValues = (entry: UseSetting) => [
-  entry.workspace, entry.use, entry.enabled ? 1 : 0, json(entry.model), JSON.stringify(entry.fallbacks), entry.version, entry.changedAt, entry.changedBy,
+  entry.workspace, entry.use, entry.enabled ? 1 : 0, json(entry.model), JSON.stringify(entry.fallbacks),
+  entry.followsRole ? 1 : 0, entry.overrideReason ?? null, entry.overrideBy ?? null, entry.overrideAt ?? null,
+  entry.version, entry.changedAt, entry.changedBy,
 ];
 export const useRow = (row: UseRow): UseSetting => ({
-  workspace: row.workspace_id, use: row.use_id, enabled: Boolean(row.enabled), ...(row.model !== null ? { model: parsed<ModelRef>(row.model)! } : {}),
-  fallbacks: JSON.parse(row.fallbacks) as ModelRef[], version: Number(row.version), changedAt: Number(row.changed_at), changedBy: row.changed_by,
+  workspace: row.workspace_id, use: row.use_id, enabled: Boolean(row.enabled),
+  ...(Boolean(row.follows_role) ? { followsRole: true } : {}),
+  ...(row.model !== null ? { model: parsed<ModelRef>(row.model)! } : {}),
+  fallbacks: JSON.parse(row.fallbacks) as ModelRef[],
+  ...(row.override_reason !== null && row.override_reason !== undefined ? { overrideReason: row.override_reason } : {}),
+  ...(row.override_by !== null && row.override_by !== undefined ? { overrideBy: row.override_by } : {}),
+  ...(row.override_at !== null && row.override_at !== undefined ? { overrideAt: Number(row.override_at) } : {}),
+  version: Number(row.version), changedAt: Number(row.changed_at), changedBy: row.changed_by,
 });
 
 export interface UsageRow {

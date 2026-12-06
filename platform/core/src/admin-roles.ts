@@ -16,6 +16,16 @@ import type { EventDefinition } from "./event.ts";
 export const ADMIN_ROLE_RESOURCE = "admin.role";
 export const ADMIN_ROLE_ASSIGNMENT_RESOURCE = "admin.role.assignment";
 
+/** Well-known privilege IDs referenced by client Admin navigation guards. */
+export const adminPrivilegeIds = {
+  adminRolesManage: "admin.roles.manage",
+  adminReportsRead: "admin.reports.read",
+  adminSettingsManage: "admin.settings.manage",
+  auditRead: "audit.read",
+  chatPolicyManage: "chat.policy.manage",
+  organizationRolesManage: "organization.roles.manage",
+} as const;
+
 export const PRIVILEGE_ID_PATTERN = /^[a-z][a-z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/;
 
 export const ADMIN_ROLE_NAME_MAX = 80;

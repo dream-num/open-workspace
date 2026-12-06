@@ -6,6 +6,7 @@ import { departmentCapabilities, type Department } from "@open-workspace/core/de
 import { administers, type Group } from "@open-workspace/core/organization";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { adminPages, adminSections, useDelegatedAdminScopes } from "@open-workspace/client-core/admin";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-roles";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import { PhoneDrawer } from "@open-workspace/client-core/home/dialogs";
@@ -653,9 +654,19 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const t = useT();
   const grants = useDelegatedAdminScopes(identity, route);
   const scopes = grants?.scopes ?? [];
-  const privileges = useMemo(() => new Set(scopes.flatMap((scope) => scope.privileges)), [scopes]);
+  const roleAssignments = grants?.roleAssignments ?? [];
+  const privileges = useMemo(
+    () => new Set([
+      ...scopes.flatMap((scope) => scope.privileges),
+      ...roleAssignments.flatMap((assignment) => assignment.effectivePrivileges ?? []),
+    ]),
+    [scopes, roleAssignments],
+  );
   const deptPage = adminPages().find((page) => page.id === departmentPageId);
   const orgChartPage = adminPages().find((page) => page.id === orgChartPageId);
+  const orgRolesPath = "/admin/p/organization.orgRoles";
+  const orgRolesPageId = orgRolesPath.slice("/admin/p/".length);
+  const orgRolesPage = adminPages().find((page) => page.id === orgRolesPageId);
   const rolesPage = adminPages().find((page) => page.id === rolesPageId);
   const auditPage = adminPages().find((page) => page.id === auditPageId);
   const dataSyncPageId = "automation.datasync";
@@ -663,19 +674,30 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const normalized = route.replace(/\/$/, "");
   const pageId = normalized.startsWith("/admin/p/") ? normalized.split("/")[3] ?? "" : "";
   const pageRoute = normalized.startsWith("/admin/p/") ? normalized.split("/").slice(4).join("/") : "";
-  const activePageId = pageId || departmentPageId;
+
+  const canOpenRoles = (privileges.has("adminscopes.manage") || privileges.has(adminPrivilegeIds.adminRolesManage)) && Boolean(rolesPage);
+  const canOpenOrgRoles = privileges.has(adminPrivilegeIds.organizationRolesManage) && Boolean(orgRolesPage);
+  const canOpenAudit = (privileges.has("reports.read") || privileges.has(adminPrivilegeIds.auditRead) || privileges.has(adminPrivilegeIds.adminReportsRead)) && Boolean(auditPage);
+  const canOpenDataSync = (privileges.has("departments.connections") || privileges.has("departments.nodeGrants") || privileges.has("automation.connections.manage")) && Boolean(dataSyncPage);
+  const canEditPolicies = privileges.has("settings.department") || privileges.has(adminPrivilegeIds.chatPolicyManage) || privileges.has(adminPrivilegeIds.adminSettingsManage);
+  const hasAnyGrant = scopes.length > 0 || roleAssignments.length > 0;
+
+  const defaultPageId = scopes.length > 0 || privileges.has("departments.manage") || privileges.has("people.manage") || canEditPolicies
+    ? departmentPageId
+    : canOpenAudit ? auditPageId
+    : canOpenRoles ? rolesPageId
+    : canOpenOrgRoles ? orgRolesPageId
+    : canOpenDataSync ? dataSyncPageId
+    : departmentPageId;
+  const activePageId = pageId || defaultPageId;
   const selectedDeptId = activePageId === departmentPageId ? departmentFromRoute(normalized) : undefined;
 
-  const canOpenRoles = privileges.has("adminscopes.manage") && Boolean(rolesPage);
-  const canOpenAudit = privileges.has("reports.read") && Boolean(auditPage);
-  const canOpenDataSync = (privileges.has("departments.connections") || privileges.has("departments.nodeGrants")) && Boolean(dataSyncPage);
-  const canEditPolicies = privileges.has("settings.department");
-
-  const navigation = Boolean(scopes.length) && <>
+  const navigation = hasAnyGrant && <>
     {deptPage && <div className="ad-nav-section">
       <h2>{sectionName("directory")}</h2>
       <a href={`#${departmentPath}`} aria-current={activePageId === departmentPageId ? "page" : undefined}>{t("organization.departments.title")}</a>
       {orgChartPage && <a href={`#${orgChartPath}`} aria-current={activePageId === orgChartPageId ? "page" : undefined}>{t("organization.orgchart.title")}</a>}
+      {canOpenOrgRoles && <a href={`#/admin/p/${orgRolesPageId}`} aria-current={activePageId === orgRolesPageId ? "page" : undefined}>{t("organization.orgRoles.title")}</a>}
     </div>}
     {canOpenDataSync && <div className="ad-nav-section">
       <h2>{sectionName("apps")}</h2>
@@ -693,6 +715,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
 
   const allowedPage = activePageId === departmentPageId ? deptPage
     : activePageId === orgChartPageId ? orgChartPage
+    : activePageId === orgRolesPageId && canOpenOrgRoles ? orgRolesPage
     : activePageId === dataSyncPageId && canOpenDataSync ? dataSyncPage
     : activePageId === rolesPageId && canOpenRoles ? rolesPage
     : activePageId === auditPageId && canOpenAudit ? auditPage
@@ -700,9 +723,9 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
 
   return <ConsoleShell app={app} navigation={navigation}>
     {identity && !grants ? <p role="status">{t("admin.loading")}</p>
-      : !scopes.length || !allowedPage ? <p role="alert">{t("admin.noGroupAccess")}</p>
+      : !hasAnyGrant || !allowedPage ? <p role="alert">{t("admin.noGroupAccess")}</p>
       : <>
-          <allowedPage.Page route={pageRoute} delegatedScopes={scopes}/>
+          <allowedPage.Page route={pageRoute} delegatedScopes={scopes} roleAssignments={roleAssignments}/>
           {activePageId === departmentPageId && selectedDeptId && canEditPolicies
             && <DepartmentPolicy key={selectedDeptId} departmentId={selectedDeptId} workspace={workspace}/>}
         </>}

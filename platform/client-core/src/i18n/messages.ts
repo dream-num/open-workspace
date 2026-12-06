@@ -639,6 +639,7 @@ export default {
   "workspace.people.source.other": "Other",
   "workspace.people.source.external": "External",
   "workspace.people.source.label": "Label",
+  "workspace.people.source.role": "Organization role",
   "workspace.people.labelContacts": "{count, plural, one {# contact} other {# contacts}}",
   "workspace.people.company": "Company: {company}",
   "workspace.people.phone": "Phone: {phone}",

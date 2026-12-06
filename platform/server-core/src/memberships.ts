@@ -73,6 +73,20 @@ export interface Memberships {
   managerOf?(workspace: string, userId: string): Promise<string | undefined>;
   /** Returns the ordered active department head user ids for `departmentId` in `workspace` (BP51/BP55). */
   departmentHeadsOf?(workspace: string, departmentId: string): Promise<string[]>;
+  /** Directory profile attributes (title, manager, primary department, cost center) for active members (BP55). */
+  memberProfiles?(
+    workspace: string,
+    userIds?: string[],
+  ): Promise<Map<string, {
+    userId: string;
+    name: string;
+    email?: string;
+    title?: string;
+    managerId?: string | null;
+    primaryDepartmentId?: string | null;
+    costCenter?: string;
+    employeeId?: string;
+  }>>;
   /** Active delegated department admin scopes held by a user (directly or via groups). */
   adminScopesFor?(workspace: string, userId: string): Promise<AdminScope[]>;
   /** Checks whether `userId` has delegated `privilege` over `departmentId`; returns the matching scope for audit, or undefined. */

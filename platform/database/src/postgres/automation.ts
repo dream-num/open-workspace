@@ -19,6 +19,9 @@ import {
   fileSyncFreshnessColumns, fileSyncFreshnessFromRow, fileSyncFreshnessValues,
   type DataConnectionRow, type DataNodeGrantRow, type DataNodeRow, type DataNodeVersionRow, type DataSyncSchemaRow, type FileSyncFreshnessRow,
 } from "../schema/data-sync.ts";
+import {
+  incomingWebhookColumns, incomingWebhookFromRow, incomingWebhookValues, type IncomingWebhookRow,
+} from "../schema/incoming-webhooks.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
 const places = (columns: string) => columns.split(", ").map((_column, index) => `$${index + 1}`).join(", ");
@@ -397,6 +400,43 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
     },
     async workspacesWithDocumentRuns(on) {
       return (await on.query<{ workspace_id: string }>("SELECT DISTINCT workspace_id FROM automation_document_runs")).rows.map((row) => row.workspace_id);
+    },
+    async incomingWebhooks(on, workspace, filter = {}) {
+      if (filter.flowId) {
+        return (await on.query<IncomingWebhookRow>('SELECT * FROM automation_incoming_webhooks WHERE workspace_id = $1 AND flow_id = $2 ORDER BY created_at, id COLLATE "C"', [workspace, filter.flowId])).rows.map(incomingWebhookFromRow);
+      }
+      return (await on.query<IncomingWebhookRow>('SELECT * FROM automation_incoming_webhooks WHERE workspace_id = $1 ORDER BY created_at, id COLLATE "C"', [workspace])).rows.map(incomingWebhookFromRow);
+    },
+    async incomingWebhook(on, workspace, id) {
+      const row = (await on.query<IncomingWebhookRow>("SELECT * FROM automation_incoming_webhooks WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && incomingWebhookFromRow(row);
+    },
+    async incomingWebhookByTokenHash(on, tokenHash) {
+      const row = (await on.query<IncomingWebhookRow>("SELECT * FROM automation_incoming_webhooks WHERE token_hash = $1", [tokenHash])).rows[0];
+      return row && incomingWebhookFromRow(row);
+    },
+    async putIncomingWebhook(on, entry) {
+      await on.query(`INSERT INTO automation_incoming_webhooks (${incomingWebhookColumns}) VALUES (${places(incomingWebhookColumns)})
+        ON CONFLICT (workspace_id, id) DO UPDATE SET ${updates(incomingWebhookColumns, ["workspace_id", "id"])}`, incomingWebhookValues(entry));
+    },
+    async recordIncomingWebhookTriggered(on, workspace, id, at) {
+      await on.query("UPDATE automation_incoming_webhooks SET last_triggered_at = $1 WHERE workspace_id = $2 AND id = $3", [at, workspace, id]);
+    },
+    async removeIncomingWebhook(on, workspace, id) {
+      return ((await on.query("DELETE FROM automation_incoming_webhooks WHERE workspace_id = $1 AND id = $2", [workspace, id])).rowCount ?? 0) > 0;
+    },
+    async removeIncomingWebhooksForFlow(on, workspace, flowId) {
+      const rows = (await on.query<IncomingWebhookRow>('SELECT * FROM automation_incoming_webhooks WHERE workspace_id = $1 AND flow_id = $2 ORDER BY created_at, id COLLATE "C"', [workspace, flowId])).rows.map(incomingWebhookFromRow);
+      if (rows.length) await on.query("DELETE FROM automation_incoming_webhooks WHERE workspace_id = $1 AND flow_id = $2", [workspace, flowId]);
+      return rows;
+    },
+    async claimIncomingWebhookReplay(on, workspace, webhookId, replayId, receivedAt, expiresAt) {
+      await on.query("DELETE FROM automation_incoming_webhook_replays WHERE expires_at <= $1", [receivedAt]);
+      return ((await on.query("INSERT INTO automation_incoming_webhook_replays (workspace_id, webhook_id, replay_id, received_at, expires_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+        [workspace, webhookId, replayId, receivedAt, expiresAt])).rowCount ?? 0) > 0;
+    },
+    async pruneIncomingWebhookReplays(on, cutoffAt) {
+      return (await on.query("DELETE FROM automation_incoming_webhook_replays WHERE expires_at <= $1", [cutoffAt])).rowCount ?? 0;
     },
   }, { lock: "automation", readJoins: ["documentFlow", "documentRun"] });
   return { ...store, withTransactionReads: read => withTransactionReads(database, read) };

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { atLeast, roles, type AccessSetting, type Role, type SettingInEffect, type Subject } from "@open-workspace/core/access";
+import { atLeast, ORGANIZATION_ROLE_SUBJECT, roles, type AccessSetting, type Role, type SettingInEffect, type Subject } from "@open-workspace/core/access";
 import { TARGET_AUDIENCE_SUBJECT, type TargetAudience } from "@open-workspace/core/groups";
+import type { OrganizationRole } from "@open-workspace/core/org-roles";
 import type { AddressBookEntry } from "@open-workspace/core/address-book";
 import { useSession } from "../account";
 import { callCapability, CapabilityRefusal } from "../capabilities";
@@ -11,7 +12,7 @@ import { filesChanged } from "../storage";
 import { PersonName } from "../people/PersonCard";
 import { searchAddressBook } from "../people/directory";
 import { composing, embedded } from "../text";
-import { ArrowLeft, Building, CircleHelp, Link, Lock, Settings, Tag, Users, X } from "../ui/icons";
+import { ArrowLeft, Building, CircleHelp, Link, Lock, Settings, ShieldCheck, Tag, Users, X } from "../ui/icons";
 import { loadSkinPart } from "../interface";
 
 void loadSkinPart("sharing");
@@ -30,7 +31,10 @@ interface AccessList {
 }
 interface Member { userId: string; name: string; email?: string; picture?: string; state: string; role: string }
 interface Group { id: string; name: string; email?: string }
-type Person = { kind: "user"; id: string; name: string; email?: string } | { kind: "group"; id: string; name: string; email?: string };
+type Person =
+  | { kind: "user"; id: string; name: string; email?: string }
+  | { kind: "group"; id: string; name: string; email?: string }
+  | { kind: typeof ORGANIZATION_ROLE_SUBJECT; id: string; name: string; email?: string };
 
 const keyOf = (subject: Subject) => subject.kind === "members" ? "members" : `${subject.kind}:${subject.id}`;
 const initial = (name: string) => (name.trim()[0] ?? "?").toUpperCase();
@@ -48,6 +52,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
   const [members, setMembers] = useState<Member[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [audiences, setAudiences] = useState<TargetAudience[]>([]);
+  const [orgRoles, setOrgRoles] = useState<OrganizationRole[]>([]);
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<"people" | "adding" | "settings">("people");
@@ -78,6 +83,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     void callCapability<Member[]>("organization.member.list").then(setMembers, () => undefined);
     void callCapability<Group[]>("organization.group.list").then(setGroups, () => undefined);
     void callCapability<TargetAudience[]>("organization.audience.list").then(setAudiences, () => undefined);
+    void callCapability<{ roles: OrganizationRole[] }>("organization.role.list", {}).then((res) => setOrgRoles(res.roles ?? []), () => undefined);
   }, []);
   useEffect(() => { if (offered(mine).length && !offered(mine).includes(role)) setRole(offered(mine).at(-1)!); }, [mine, role]);
 
@@ -93,6 +99,10 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     if (subject.kind === TARGET_AUDIENCE_SUBJECT) {
       const audience = audiences.find((entry) => entry.id === subject.id);
       return { name: audience ? t("workspace.share.anyoneInAudience", { name: audience.name }) : subject.id, group: true };
+    }
+    if (subject.kind === ORGANIZATION_ROLE_SUBJECT) {
+      const orgRole = orgRoles.find((entry) => entry.id === subject.id);
+      return { name: orgRole ? orgRole.name : subject.id, email: t("workspace.people.source.role"), group: true, orgRole: true };
     }
     // A set of people a module keeps, such as a Chat conversation the file was granted to (decision 0026).
     if (subject.kind !== "members") return { name: t("workspace.share.moduleSubject"), group: true };
@@ -159,11 +169,19 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     }, 100);
     return () => { live = false; window.clearTimeout(timer); };
   }, [needle, canShare]);
-  type ShareSuggestion = Person & { source?: AddressBookEntry["source"]; memberUserIds?: string[]; memberCount?: number };
+  type ShareSuggestion = Person & { source?: AddressBookEntry["source"] | "role"; memberUserIds?: string[]; memberCount?: number };
+  const matchingOrgRoles: ShareSuggestion[] = needle
+    ? orgRoles
+        .filter((entry) => !granted.has(`${ORGANIZATION_ROLE_SUBJECT}:${entry.id}`) && !picked.some((chosen) => chosen.kind === ORGANIZATION_ROLE_SUBJECT && chosen.id === entry.id))
+        .filter((entry) => entry.name.toLowerCase().includes(needle) || entry.description.toLowerCase().includes(needle))
+        .map((entry): ShareSuggestion => ({ kind: ORGANIZATION_ROLE_SUBJECT, id: entry.id, name: entry.name, source: "role" }))
+        .slice(0, 4)
+    : [];
   const fallbackSuggestions: ShareSuggestion[] = needle ? [
     ...members.filter((member) => member.state === "active" && member.userId !== access?.owner)
       .map((member): ShareSuggestion => ({ kind: "user", id: member.userId, name: member.name, email: member.email, source: "directory" })),
     ...groups.map((group): ShareSuggestion => ({ kind: "group", id: group.id, name: group.name, email: group.email, source: "group" })),
+    ...matchingOrgRoles,
   ].filter((entry) => !granted.has(keyOf(entry)) && !picked.some((chosen) => chosen.kind === entry.kind && chosen.id === entry.id))
     .filter((entry) => entry.name.toLowerCase().includes(needle) || entry.email?.toLowerCase().includes(needle)).slice(0, 8) : [];
   const addressMapped: ShareSuggestion[] = (addressSuggestions ?? []).flatMap((entry): ShareSuggestion[] => {
@@ -182,7 +200,11 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     }
     return [];
   });
-  const suggestions: ShareSuggestion[] = addressFallback ? fallbackSuggestions : addressSuggestions !== null ? addressMapped.slice(0, 10) : [];
+  const suggestions: ShareSuggestion[] = addressFallback
+    ? fallbackSuggestions
+    : addressSuggestions !== null
+      ? [...addressMapped, ...matchingOrgRoles].slice(0, 10)
+      : matchingOrgRoles;
   const add = (entry: ShareSuggestion) => {
     if (entry.source === "label" && entry.memberUserIds?.length) {
       const additions: Person[] = entry.memberUserIds.map((uid) => {
@@ -257,7 +279,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     {view !== "settings" && <div className={`sh-add ${view === "adding" ? "adding" : ""}`}>
       <div className="sh-field">
         {picked.map((entry) => <span key={keyOf(entry)} className="sh-chip">
-          <span className="sh-avatar small" aria-hidden>{entry.kind === "group" ? <Users size={14}/> : initial(entry.name)}</span>{entry.name}
+          <span className="sh-avatar small" aria-hidden>{entry.kind === ORGANIZATION_ROLE_SUBJECT ? <ShieldCheck size={14}/> : entry.kind === "group" ? <Users size={14}/> : initial(entry.name)}</span>{entry.name}
           <button type="button" aria-label={t("workspace.share.removeName", { name: entry.name })} onClick={() => setPicked(picked.filter((other) => other !== entry))}><X size={16}/></button>
         </span>)}
         <input ref={field} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={keys} disabled={!canShare}
@@ -267,7 +289,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
       {view === "adding" && roleSelect(role, (next) => setRole(next as Role), t("workspace.share.roleForNew"))}
       {suggestions.length > 0 && <ul className="sh-suggestions" role="listbox">
         {suggestions.map((entry) => <li key={`${entry.source ?? entry.kind}:${entry.id}`} role="option" aria-selected={false} onMouseDown={(event) => { event.preventDefault(); add(entry); }}>
-          <span className="sh-avatar" aria-hidden>{entry.source === "label" ? <Tag size={16}/> : entry.kind === "group" ? <Users size={18}/> : initial(entry.name)}</span>
+          <span className="sh-avatar" aria-hidden>{entry.source === "label" ? <Tag size={16}/> : entry.kind === ORGANIZATION_ROLE_SUBJECT ? <ShieldCheck size={18}/> : entry.kind === "group" ? <Users size={18}/> : initial(entry.name)}</span>
           <span className="sh-who">
             <span className="pp-name-row"><strong>{entry.name}</strong>{entry.source && <span className={`pp-badge source-${entry.source}`}>{t(`workspace.people.source.${entry.source}`)}</span>}</span>
             {entry.email && <small>{entry.email}</small>}
@@ -348,7 +370,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
         {people.map((entry) => {
           const shown = person(entry.subject);
           const self = entry.subject.kind === "user" && entry.subject.id === me;
-          return <li key={keyOf(entry.subject)}><span className="sh-avatar" aria-hidden>{shown.group ? <Users size={18}/> : initial(shown.name)}</span>
+          return <li key={keyOf(entry.subject)}><span className="sh-avatar" aria-hidden>{entry.subject.kind === ORGANIZATION_ROLE_SUBJECT ? <ShieldCheck size={18}/> : shown.group ? <Users size={18}/> : initial(shown.name)}</span>
             {/* A person's or a group's name shows their card, as everywhere one is named (PEO-002, PEO-009). */}
             <span className="sh-who"><strong>{entry.subject.kind === "group" || entry.subject.kind === "user"
               ? <PersonName id={entry.subject.id} entry={shown}>{shown.name}</PersonName> : shown.name}{self ? ` ${t("workspace.share.you")}` : ""}</strong>

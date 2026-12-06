@@ -15,6 +15,7 @@
     "./data-sync": "./data-sync.ts",
     "./durable": "./durable.ts",
     "./expression": "./expression.ts",
+    "./incoming-webhooks": "./incoming-webhooks.ts",
     "./judgment": "./judgment.ts",
     "./sheet-ranges": "./sheet-ranges.ts",
     "./tables": "./tables.ts",

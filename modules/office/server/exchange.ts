@@ -24,6 +24,7 @@ import "@univerjs-pro/exchange-node/pdf";
 import { routes, type ModuleStatus } from "@open-workspace/core/api";
 import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { BUS } from "@open-workspace/server-core/bus";
@@ -88,6 +89,27 @@ export const exchange: ServerModule = {
   manifest: {
     id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }],
     provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
+    privileges: [
+      {
+        id: "exchange.collaboration.read",
+        name: "Collaboration runtime status",
+        description: "Inspects document collaboration service health and runtime status.",
+        acts: ["read"],
+        resourceKinds: ["workspace.cluster"],
+        capabilities: ["exchange.collaboration.get"],
+        departmentScopable: false,
+      },
+      {
+        id: "exchange.license.manage",
+        name: "Deployment office license",
+        description: "Inspects and configures the deployment-level Univer Pro collaboration license.",
+        acts: ["read", "change"],
+        resourceKinds: ["workspace.cluster"],
+        capabilities: ["exchange.license.configure", "exchange.license.status"],
+        departmentScopable: false,
+        deploymentOnly: true,
+      },
+    ],
   },
   async start({ app, http, config, identify, allow, isOn }, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -241,6 +263,10 @@ export const exchange: ServerModule = {
       const allowed = await documents.allowed(callerOf(context), unitId, action)
         || (action === "read" && !agentCall(context) && Boolean(await services.find(CALL_PRESENTATIONS)?.mayViewPresented(context, unitId)));
       if (!allowed) throw new FileError("PERMISSION_DENIED", "You do not have access to this file.");
+      if (action === "edit" && documents.lockState) {
+        const lock = await documents.lockState(context.workspace, unitId);
+        if (lock?.locked) throw new FileError("PERMISSION_DENIED", fileLockRefusalMessage(lock));
+      }
       if (agentCall(context)) {
         if (!pipeline) throw new FileError("PERMISSION_DENIED", "You do not have access to this file.");
         await pipeline.admit(context, action === "read" ? "drive.file.read" : "drive.file.update", { id: unitId }).catch((error: unknown) => {

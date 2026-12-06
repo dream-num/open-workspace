@@ -1,3 +1,4 @@
+import { PRIVILEGE_ID_PATTERN } from "@open-workspace/core/admin-roles";
 import { EVENT_TYPE } from "@open-workspace/core/event";
 import { declarationProblems } from "@open-workspace/core/ontology";
 import { dataKinds } from "./data-policy.ts";
@@ -14,6 +15,7 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
   const problems: string[] = [];
   const types = new Set<string>();
   const uses = new Set<string>();
+  const privileges = new Map<string, string>();
   for (const { manifest } of modules) {
     const own = (name: string) => name.startsWith(`${manifest.id}.`);
     if (!/^[a-z][a-z0-9]*$/.test(manifest.id)) problems.push(`${manifest.id}: a module's id is lower-case letters and digits.`);
@@ -106,6 +108,20 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
         if (!(modelKinds as readonly string[]).includes(kind)) problems.push(`${manifest.id}: the set-up step ${step.id} is shown for uses of the kind ${kind}, which is not one of ${modelKinds.join(", ")}.`);
       }
       if (step.required && step.after?.length) problems.push(`${manifest.id}: the set-up step ${step.id} is required, so it waits for no other step.`);
+    }
+    // Administrative privileges declared by this module (BP57; ROL-BP-001).
+    for (const privilege of manifest.privileges ?? []) {
+      if (!PRIVILEGE_ID_PATTERN.test(privilege.id)) {
+        problems.push(`${manifest.id} declares the privilege ${privilege.id}, which is not a valid dotted identifier.`);
+      } else if (privileges.has(privilege.id)) {
+        problems.push(`${manifest.id} declares the privilege ${privilege.id}, which is already declared by ${privileges.get(privilege.id)}.`);
+      } else {
+        privileges.set(privilege.id, manifest.id);
+      }
+      if (!privilege.description?.trim()) problems.push(`${manifest.id}: the privilege ${privilege.id} needs a description.`);
+      if (!Array.isArray(privilege.acts) || !privilege.acts.length) problems.push(`${manifest.id}: the privilege ${privilege.id} names at least one act.`);
+      if (!Array.isArray(privilege.resourceKinds) || !privilege.resourceKinds.length) problems.push(`${manifest.id}: the privilege ${privilege.id} names at least one resource kind.`);
+      if (typeof privilege.departmentScopable !== "boolean") problems.push(`${manifest.id}: the privilege ${privilege.id} declares whether it is departmentScopable.`);
     }
     // What a module declares for the knowledge graph (KNO-011), by the ontology's own rules.
     if (manifest.knowledge) problems.push(...declarationProblems(manifest.id, manifest.knowledge, manifest.events ?? []).map(problem => problem + "."));

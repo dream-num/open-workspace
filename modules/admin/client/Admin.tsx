@@ -6,6 +6,7 @@ import { departmentCapabilities, type Department } from "@open-workspace/core/de
 import { administers, type Group } from "@open-workspace/core/organization";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { adminPages, adminSections, useDelegatedAdminScopes } from "@open-workspace/client-core/admin";
+import { adminPrivilegeIds } from "@open-workspace/core/admin-roles";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import { PhoneDrawer } from "@open-workspace/client-core/home/dialogs";
@@ -15,7 +16,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft, House, Lock, Menu } from "@open-workspace/client-core/ui/icons";
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf } from "./console";
 import { SetupList } from "./setup-list";
-import OntologyMappings from "./ontology-mappings";
+import OntologyMappings, { type OntologyFocusRequest } from "./ontology-mappings";
 import { knowledgeOcrSettings, ontologySuggestionSetting, searchBackendSettings } from "@open-workspace/core/knowledge";
 import Indexing from "./indexing";
 import Ontology from "./ontology";
@@ -436,6 +437,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const locale = useLocale();
   const phone = useFormFactor() === "mobile";
   const [ontologyRevision, setOntologyRevision] = useState(0);
+  const [ontologyFocus, setOntologyFocus] = useState<OntologyFocusRequest>();
   const [settings, setSettings] = useState<Setting[]>();
   const [failure, setFailure] = useState<string>();
   const [query, setQuery] = useState("");
@@ -464,10 +466,15 @@ function OrganizationConsole({ app, route }: AppPageProps) {
     return pickLocalized(english, display?.translations, locale, `admin.module.${id}`);
   }, [displayByModule, locale]);
 
+  const hasFilesModule = useMemo(() => (settings ?? []).some((setting) => setting.module === "files"), [settings]);
+  // The files and drive server modules both belong to Drive in Admin (matching Overview in console.tsx),
+  // so group `drive.*` settings under `#/admin/files` instead of rendering two identical "Drive" links.
+  const settingGroup = useCallback((id: string) => (id === "drive" && hasFilesModule ? "files" : id), [hasFilesModule]);
+
   const modules = useMemo(() => {
-    const ids = [...new Set((settings ?? []).map((setting) => setting.module))];
+    const ids = [...new Set((settings ?? []).map((setting) => settingGroup(setting.module)))];
     return ids.sort((left, right) => moduleName(left).localeCompare(moduleName(right), locale));
-  }, [settings, locale, moduleName]);
+  }, [settings, locale, moduleName, settingGroup]);
   // A page for the deployment's administrators is not offered to an organization's.
   const principal = useSession()?.principal;
   const deployment = Boolean(principal?.scopes.includes("admin"));
@@ -480,7 +487,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const searchVersion = settings?.filter(setting => searchSettings.includes(setting.key)).map(setting => setting.own?.version).join(",");
   const listed = (settings ?? []).filter(setting => deployment || organizationSearchSettings.includes(setting.key) || !searchSettings.includes(setting.key)).filter((setting) => words
     ? `${label(setting, locale)} ${description(setting, locale)} ${setting.key}`.toLowerCase().includes(words)
-    : setting.module === module && !minuteFallbacks.has(setting.key));
+    : settingGroup(setting.module) === settingGroup(module) && !minuteFallbacks.has(setting.key));
   // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.
   const pageId = module === "p" ? route.split("/")[3] ?? "" : "";
   const page = pageId ? pages.find((entry) => entry.id === pageId) : undefined;
@@ -521,7 +528,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
           <h2>{sectionName(section)}</h2>
           <ul>{pages.filter((entry) => entry.section === section).map((entry) => <li key={entry.id}>
             <a href={entry.href} className={entry.planned !== undefined ? "planned" : undefined}>{name(entry)}</a>
-            {entry.href.startsWith("#/admin/p/") ? null : <span>{t("admin.settingCount", { count: (settings ?? []).filter((setting) => setting.module === entry.href.split("/")[2]).length })}</span>}
+            {entry.href.startsWith("#/admin/p/") ? null : <span>{t("admin.settingCount", { count: (settings ?? []).filter((setting) => settingGroup(setting.module) === entry.href.split("/")[2]).length })}</span>}
           </li>)}</ul>
         </section>)}
       </div>
@@ -531,7 +538,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       : page ? <Planned entry={page}/>
       : <p className="ad-message">{t("admin.noPage")}</p>)}
     {/* A module's own settings page: what it contributes, then its settings as the console draws any module's. */}
-    {contributed && settings && settingsModuleOf(contributed.id) && settings.filter((setting) => setting.module === settingsModuleOf(contributed.id) && !contributed.managedSettings?.includes(setting.key) && !minuteFallbacks.has(setting.key))
+    {contributed && settings && settingsModuleOf(contributed.id) && settings.filter((setting) => settingGroup(setting.module) === settingsModuleOf(contributed.id) && !contributed.managedSettings?.includes(setting.key) && !minuteFallbacks.has(setting.key))
       .map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
         setting={setting} onSaved={load} workspace={principal?.workspace?.id}/>)}
     {pageId === groupPageId && groupFromRoute(route) && <GroupPolicy key={route} groupId={groupFromRoute(route)!} workspace={principal?.workspace?.id}/>}
@@ -541,8 +548,20 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       <h1>{words ? t("admin.searchResults") : moduleName(module)}</h1>
       {module === "localization" && !words && deployment && <a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a>}
       {module === "knowledge" && !words && principal?.workspace && listed.length > 0 && <div key={principal.workspace.id}>
-        <Indexing workspace={principal.workspace.id}/><SearchBackend deployment={deployment} revision={searchVersion}/><Ontology revision={ontologyRevision}/>
-        <OntologyMappings workspace={principal.workspace.id} onPublished={setOntologyRevision} suggestions={settings.some(setting => setting.key === ontologySuggestionSetting && setting.effective.value === true)}/>
+        <Indexing workspace={principal.workspace.id}/><SearchBackend deployment={deployment} revision={searchVersion}/>
+        <Ontology
+          workspace={principal.workspace.id}
+          revision={ontologyRevision}
+          onOpenMapping={(termId, kind, createFromSource) => setOntologyFocus((prev) => ({ termId, kind, ...(createFromSource ? { createFromSource } : {}), seq: (prev?.seq ?? 0) + 1 }))}
+          onDraftCreated={(rev) => setOntologyRevision(rev)}
+        />
+        <OntologyMappings
+          workspace={principal.workspace.id}
+          onPublished={setOntologyRevision}
+          suggestions={settings.some(setting => setting.key === ontologySuggestionSetting && setting.effective.value === true)}
+          focusRequest={ontologyFocus}
+          externalRevision={ontologyRevision}
+        />
       </div>}
       {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}
       {listed.length ? listed.map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
@@ -653,9 +672,19 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const t = useT();
   const grants = useDelegatedAdminScopes(identity, route);
   const scopes = grants?.scopes ?? [];
-  const privileges = useMemo(() => new Set(scopes.flatMap((scope) => scope.privileges)), [scopes]);
+  const roleAssignments = grants?.roleAssignments ?? [];
+  const privileges = useMemo(
+    () => new Set([
+      ...scopes.flatMap((scope) => scope.privileges),
+      ...roleAssignments.flatMap((assignment) => assignment.effectivePrivileges ?? []),
+    ]),
+    [scopes, roleAssignments],
+  );
   const deptPage = adminPages().find((page) => page.id === departmentPageId);
   const orgChartPage = adminPages().find((page) => page.id === orgChartPageId);
+  const orgRolesPath = "/admin/p/organization.orgRoles";
+  const orgRolesPageId = orgRolesPath.slice("/admin/p/".length);
+  const orgRolesPage = adminPages().find((page) => page.id === orgRolesPageId);
   const rolesPage = adminPages().find((page) => page.id === rolesPageId);
   const auditPage = adminPages().find((page) => page.id === auditPageId);
   const dataSyncPageId = "automation.datasync";
@@ -663,19 +692,30 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const normalized = route.replace(/\/$/, "");
   const pageId = normalized.startsWith("/admin/p/") ? normalized.split("/")[3] ?? "" : "";
   const pageRoute = normalized.startsWith("/admin/p/") ? normalized.split("/").slice(4).join("/") : "";
-  const activePageId = pageId || departmentPageId;
+
+  const canOpenRoles = (privileges.has("adminscopes.manage") || privileges.has(adminPrivilegeIds.adminRolesManage)) && Boolean(rolesPage);
+  const canOpenOrgRoles = privileges.has(adminPrivilegeIds.organizationRolesManage) && Boolean(orgRolesPage);
+  const canOpenAudit = (privileges.has("reports.read") || privileges.has(adminPrivilegeIds.auditRead) || privileges.has(adminPrivilegeIds.adminReportsRead)) && Boolean(auditPage);
+  const canOpenDataSync = (privileges.has("departments.connections") || privileges.has("departments.nodeGrants") || privileges.has("automation.connections.manage")) && Boolean(dataSyncPage);
+  const canEditPolicies = privileges.has("settings.department") || privileges.has(adminPrivilegeIds.chatPolicyManage) || privileges.has(adminPrivilegeIds.adminSettingsManage);
+  const hasAnyGrant = scopes.length > 0 || roleAssignments.length > 0;
+
+  const defaultPageId = scopes.length > 0 || privileges.has("departments.manage") || privileges.has("people.manage") || canEditPolicies
+    ? departmentPageId
+    : canOpenAudit ? auditPageId
+    : canOpenRoles ? rolesPageId
+    : canOpenOrgRoles ? orgRolesPageId
+    : canOpenDataSync ? dataSyncPageId
+    : departmentPageId;
+  const activePageId = pageId || defaultPageId;
   const selectedDeptId = activePageId === departmentPageId ? departmentFromRoute(normalized) : undefined;
 
-  const canOpenRoles = privileges.has("adminscopes.manage") && Boolean(rolesPage);
-  const canOpenAudit = privileges.has("reports.read") && Boolean(auditPage);
-  const canOpenDataSync = (privileges.has("departments.connections") || privileges.has("departments.nodeGrants")) && Boolean(dataSyncPage);
-  const canEditPolicies = privileges.has("settings.department");
-
-  const navigation = Boolean(scopes.length) && <>
+  const navigation = hasAnyGrant && <>
     {deptPage && <div className="ad-nav-section">
       <h2>{sectionName("directory")}</h2>
       <a href={`#${departmentPath}`} aria-current={activePageId === departmentPageId ? "page" : undefined}>{t("organization.departments.title")}</a>
       {orgChartPage && <a href={`#${orgChartPath}`} aria-current={activePageId === orgChartPageId ? "page" : undefined}>{t("organization.orgchart.title")}</a>}
+      {canOpenOrgRoles && <a href={`#/admin/p/${orgRolesPageId}`} aria-current={activePageId === orgRolesPageId ? "page" : undefined}>{t("organization.orgRoles.title")}</a>}
     </div>}
     {canOpenDataSync && <div className="ad-nav-section">
       <h2>{sectionName("apps")}</h2>
@@ -693,6 +733,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
 
   const allowedPage = activePageId === departmentPageId ? deptPage
     : activePageId === orgChartPageId ? orgChartPage
+    : activePageId === orgRolesPageId && canOpenOrgRoles ? orgRolesPage
     : activePageId === dataSyncPageId && canOpenDataSync ? dataSyncPage
     : activePageId === rolesPageId && canOpenRoles ? rolesPage
     : activePageId === auditPageId && canOpenAudit ? auditPage
@@ -700,9 +741,9 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
 
   return <ConsoleShell app={app} navigation={navigation}>
     {identity && !grants ? <p role="status">{t("admin.loading")}</p>
-      : !scopes.length || !allowedPage ? <p role="alert">{t("admin.noGroupAccess")}</p>
+      : !hasAnyGrant || !allowedPage ? <p role="alert">{t("admin.noGroupAccess")}</p>
       : <>
-          <allowedPage.Page route={pageRoute} delegatedScopes={scopes}/>
+          <allowedPage.Page route={pageRoute} delegatedScopes={scopes} roleAssignments={roleAssignments}/>
           {activePageId === departmentPageId && selectedDeptId && canEditPolicies
             && <DepartmentPolicy key={selectedDeptId} departmentId={selectedDeptId} workspace={workspace}/>}
         </>}

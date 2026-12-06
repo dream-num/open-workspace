@@ -191,6 +191,8 @@ export interface GenerateResult {
   toolCalls: ToolCall[];
   finish: "stop" | "length" | "tool-calls" | "content-filter" | "other";
   usage: ModelUsage;
+  /** The actual connection, model, and provider preset that produced this answer (BP54). */
+  source?: { connection: string; model: string; provider: string };
   /**
    * What the caller should tell the person beside the answer, in their words (A2): the organization's budget nearly
    * or fully used, or their own choice of model no longer allowed and the organization's answering instead.

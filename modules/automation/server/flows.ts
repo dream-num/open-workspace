@@ -9,6 +9,13 @@ export { durableEvents } from "@open-workspace/automation-contracts/durable";
 export type {
   DataConnectionView, DataNodeAdminView, DataNodeGrantView, DataSyncStepSummary, UsableDataNode,
 } from "@open-workspace/automation-contracts/data-sync";
+export {
+  INCOMING_WEBHOOK_ROUTE, INCOMING_WEBHOOK_STARTER_KEY, INCOMING_WEBHOOKS_ENABLED_SETTING,
+  incomingWebhookEvents, incomingWebhookOperations, startsOnIncomingWebhook,
+} from "@open-workspace/automation-contracts/incoming-webhooks";
+export type {
+  IncomingWebhookListView, IncomingWebhookView, IncomingWebhookWithSecret, ProviderHmacConfig,
+} from "@open-workspace/automation-contracts/incoming-webhooks";
 export type { FlowDocument, FlowFunction, FlowRunView, FlowSchedule, FlowScheduleOccurrence, FlowScheduleSettings, FlowView } from "@open-workspace/automation-contracts";
 export { checkIfTask, exportAs, insertTask } from "@open-workspace/automation-contracts/tree";
 // The clock a test of schedules moves, and the time zones' rules it changes (platform/intl).

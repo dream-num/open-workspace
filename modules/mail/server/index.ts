@@ -67,6 +67,33 @@ export const mail = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS],
     requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [ADDRESS_BOOK, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, DATA_EXPORTERS, { ...WORKSPACE_CONNECTOR_PORT, lookup: "on-use" }],
+    privileges: [
+      {
+        id: "mail.policy.manage",
+        name: "Mail policies, routing & deliverability",
+        description: "Manages mail gateways, organization mail rules, deliverability checks, access/security/external policies, delivery search, and inbound mail settings.",
+        acts: ["read", "set_policy", "delete", "test_connection", "create"],
+        resourceKinds: ["mail.server", "mail.delivery", "mail.message", "workspace.module"],
+        settingPrefixes: ["mail."],
+        departmentScopable: false,
+      },
+      {
+        id: "mail.mailboxes.manage",
+        name: "Mailboxes, aliases & shared mailboxes",
+        description: "Creates mailboxes, manages aliases, shared mailboxes, account bindings, retention, and ends connected accounts.",
+        acts: ["create", "edit", "delete", "disconnect", "manage_access"],
+        resourceKinds: ["mail.mailbox", "mail.account", "mail.binding"],
+        departmentScopable: false,
+      },
+      {
+        id: "mail.import.manage",
+        name: "Mail migration & imports",
+        description: "Creates, monitors, retries, stops, and cancels organization mail import jobs and external sync sources.",
+        acts: ["read", "create", "edit", "disconnect"],
+        resourceKinds: ["mail.import"],
+        departmentScopable: false,
+      },
+    ],
     models: [
       { id: MAIL_WRITING_USE, kind: "chat", sends: ["typed"], personal: true, label: "Email writing",
         description: "Proposes email wording from the writer’s instructions, refines tone or length, or proofreads the draft body they submit." },

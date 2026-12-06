@@ -107,3 +107,12 @@ The phone scenarios use the same file and folder APIs as the desktop. They exerc
 - [x] Shared-drive governance: department/group overrides on `files.allowSharedDriveCreation` and `files.allowPersonalMoveToSharedDrive`, `drive.policy.shareddrive.get`, `drive.drive.storage.get`, `drive.file.move.batch`, per-shared-drive quotas wired into `STORAGE_QUOTA_PORT` strictly before `atomically`, `RETENTION_PORT` legal holds on deletions/cross-drive exits, and configurable item/depth/member limits (`files.sharedDriveMaxItems`, `files.sharedDriveMaxDepth`, `files.sharedDriveMaxMembers`) (`DRV-BP-005` to `DRV-BP-007`).
 
 Proves: `DRV-BP-AT-01` to `DRV-BP-AT-07` in `modules/drive/server/pdf.test.ts`, `apps/api/src/drive-bp32.test.ts` (HTTP and MCP on SQLite and PostgreSQL), and `tests/drive-bp32.spec.ts` (desktop 1440×900, phone 390×844, `zh-CN`).
+
+## BP55 Step 1: Drive file approvals
+
+- [x] Additive migration `600` (`platform/database/src/schema/drive-approvals.ts`) for `drive_file_versions`, `drive_file_locks`, `drive_file_approvals`, `drive_file_approval_steps`, and `drive_file_approval_history` with transitive `ON DELETE CASCADE` from `workspaces(id)`, SQLite & PostgreSQL repositories, schema snapshots, and move/upgrade-drill coverage.
+- [x] Version-bound approval engine (`server/approvals.ts`) working on any Drive file (Docs, Sheets, Slides, Smart Tables, PDFs, uploads), supporting `parallel` and `sequential` modes, directory targets (`user`, `group`, `manager`, `department_head`, extensible `role`, `external`), automatic reset on edit (`drive.approval.reset`), auto-lock on approval (`drive.file.locked`), audited editor unlock (`drive.file.unlock`, `drive.file.unlocked`), and permanent approval stamps on approved versions (`drive.file.versions`).
+- [x] Per-org/department/group settings (`drive.approvals.requestAllowed`, `drive.approvals.allowExternalApprovers`), AP3 phone/link decision integration (`workspace.request.decide`), `DRIVE_APPROVALS_PORT` cross-module port, 6 declared `drive.*` events, and HTTP/MCP/CLI/Flows capability parity.
+- [x] Drive UI (`client/FileApprovalModal.tsx`, `client/FileApprovalsPanel.tsx`, context menu actions, lock badges, EN + `zh-CN` catalogs).
+
+Proves: `modules/drive/server/testing.ts`, `apps/api/src/drive-approvals.test.ts` (HTTP, MCP, AP3, outbox events on SQLite and PostgreSQL), and `tests/drive-approvals.spec.ts` in Chrome.

@@ -330,4 +330,124 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     await store.remove(one, ["labeled-1"]);
     assert.deepEqual(await store.fileLabels(one, "labeled-1"), []);
   });
+
+  test(`${name}: file versions, locks, approvals, steps and history are isolated and cascade on file delete (BP55)`, async () => {
+    const store = await make();
+    await store.put(one, "ada", entry("ap-file-1", { kind: "sheet" }));
+    await store.put(one, "ada", entry("ap-file-2", { kind: "doc" }));
+
+    await store.putFileVersion(one, {
+      id: "ver-1", fileId: "ap-file-1", versionNumber: 1, contentRevision: 100,
+      contentHash: "h1", size: 42, createdBy: "ada", createdAt: 100, note: "initial",
+    });
+    await store.putFileVersion(one, {
+      id: "ver-2", fileId: "ap-file-1", versionNumber: 2, contentRevision: 200,
+      contentHash: "h2", size: 84, createdBy: "ada", createdAt: 200,
+    });
+    assert.equal((await store.latestFileVersion(one, "ap-file-1"))?.versionNumber, 2);
+    assert.deepEqual((await store.fileVersions(one, "ap-file-1")).map((v) => v.versionNumber), [1, 2]);
+    assert.deepEqual(await store.fileVersions(two, "ap-file-1"), []);
+
+    await store.putFileLock(one, {
+      fileId: "ap-file-1", locked: true, lockedBy: "ada", lockedAt: 210,
+      lockReason: "approved", lockedForApprovalId: "ap-1", note: "Approved",
+    });
+    assert.equal((await store.fileLock(one, "ap-file-1"))?.locked, true);
+    assert.equal(await store.fileLock(two, "ap-file-1"), undefined);
+    assert.deepEqual((await store.allLockedFiles(one)).map((l) => l.fileId), ["ap-file-1"]);
+
+    await store.putFileApproval(one, {
+      id: "ap-1", fileId: "ap-file-1", status: "pending", mode: "sequential",
+      versionNumber: 2, versionId: "ver-2", contentRevision: 200, contentHash: "h2",
+      requestedBy: "ada", message: "Please sign off", dueAt: 999,
+      lockOnRequest: false, resetCount: 0, createdAt: 205, updatedAt: 205,
+    });
+    await store.putFileApprovalStep(one, {
+      id: "st-1", approvalId: "ap-1", stepOrder: 0, targetKind: "user", targetId: "grace",
+      targetLabel: "Grace", requireAll: false, resolvedUserIds: ["grace"],
+      decision: "pending", requestId: "req-1", memberDecisions: [],
+    });
+    await store.putFileApprovalStep(one, {
+      id: "st-2", approvalId: "ap-1", stepOrder: 1, targetKind: "user", targetId: "linus",
+      targetLabel: "Linus", requireAll: false, resolvedUserIds: ["linus"],
+      decision: "pending", memberDecisions: [],
+    });
+    await store.addFileApprovalHistory(one, {
+      id: "hist-1", approvalId: "ap-1", fileId: "ap-file-1", versionNumber: 2,
+      eventKind: "requested", actorId: "ada", detail: { mode: "sequential" }, createdAt: 205,
+    });
+
+    assert.equal((await store.fileApproval(one, "ap-1"))?.versionNumber, 2);
+    assert.equal(await store.fileApproval(two, "ap-1"), undefined);
+    assert.equal((await store.fileApprovals(one, { fileId: "ap-file-1", status: "pending" })).length, 1);
+    assert.deepEqual((await store.fileApprovalSteps(one, "ap-1")).map((s) => s.id), ["st-1", "st-2"]);
+    assert.equal((await store.allFileApprovalSteps(one, ["ap-1"])).length, 2);
+    assert.deepEqual(await store.allFileApprovalSteps(two, ["ap-1"]), []);
+    assert.equal((await store.fileApprovalHistory(one, { fileId: "ap-file-1" })).length, 1);
+    assert.equal((await store.fileApprovalHistory(one, { approvalId: "ap-1" })).length, 1);
+
+    // Updating approval & step persists and stays isolated to workspace `one`.
+    await store.putFileApproval(one, {
+      id: "ap-1", fileId: "ap-file-1", status: "approved", mode: "sequential",
+      versionNumber: 2, versionId: "ver-2", contentRevision: 200,
+      requestedBy: "ada", lockOnRequest: false, resetCount: 1,
+      approvalSummary: "Approved by Grace, Linus on 2026-12-06, version 2",
+      createdAt: 205, updatedAt: 250, completedAt: 250,
+    });
+    await store.putFileApprovalStep(one, {
+      id: "st-1", approvalId: "ap-1", stepOrder: 0, targetKind: "user", targetId: "grace",
+      targetLabel: "Grace", requireAll: false, resolvedUserIds: ["grace"],
+      decision: "approved", comment: "LGTM", decidedBy: "grace", decidedAt: 220,
+      memberDecisions: [{ userId: "grace", decision: "approved", comment: "LGTM", decidedAt: 220 }],
+    });
+    assert.equal((await store.fileApproval(one, "ap-1"))?.status, "approved");
+    assert.equal((await store.fileApprovalSteps(one, "ap-1"))[0].memberDecisions[0].comment, "LGTM");
+
+    // Collation parity across memory, SQLite, and PostgreSQL (C / binary codepoint ordering: "A" < "B" < "a").
+    await store.put(one, "ada", entry("ap-file-A", { kind: "doc" }));
+    await store.put(one, "ada", entry("ap-file-a", { kind: "doc" }));
+    await store.put(one, "ada", entry("ap-file-B", { kind: "doc" }));
+    for (const fid of ["ap-file-a", "ap-file-B", "ap-file-A"]) {
+      await store.putFileLock(one, { fileId: fid, locked: true, lockedBy: "ada", lockedAt: 300, lockReason: "manual" });
+    }
+    assert.deepEqual(
+      (await store.allLockedFiles(one)).map((l) => l.fileId),
+      ["ap-file-1", "ap-file-A", "ap-file-B", "ap-file-a"],
+    );
+    for (const aid of ["ap-a", "ap-B", "ap-A"]) {
+      await store.putFileApproval(one, {
+        id: aid, fileId: "ap-file-2", status: "pending", mode: "parallel",
+        versionNumber: 1, versionId: "ver-x", contentRevision: 10,
+        requestedBy: "ada", lockOnRequest: false, resetCount: 0, createdAt: 500, updatedAt: 500,
+      });
+      await store.putFileApprovalStep(one, {
+        id: `step-${aid}`, approvalId: aid, stepOrder: 0, targetKind: "user", targetId: "grace",
+        requireAll: false, resolvedUserIds: ["grace"], decision: "pending", memberDecisions: [],
+      });
+      await store.addFileApprovalHistory(one, {
+        id: `hist-${aid}`, approvalId: aid, fileId: "ap-file-2", versionNumber: 1,
+        eventKind: "requested", actorId: "ada", createdAt: 500,
+      });
+    }
+    assert.deepEqual(
+      (await store.fileApprovals(one, { fileId: "ap-file-2" })).map((a) => a.id),
+      ["ap-a", "ap-B", "ap-A"],
+    );
+    assert.deepEqual(
+      (await store.allFileApprovalSteps(one, ["ap-a", "ap-B", "ap-A"])).map((s) => s.approvalId),
+      ["ap-A", "ap-B", "ap-a"],
+    );
+    assert.deepEqual(
+      (await store.fileApprovalHistory(one, { fileId: "ap-file-2" })).map((h) => h.id),
+      ["hist-ap-A", "hist-ap-B", "hist-ap-a"],
+    );
+
+    // Removing the file cascades versions, locks, approvals, steps, and history.
+    await store.remove(one, ["ap-file-1"]);
+    assert.deepEqual(await store.fileVersions(one, "ap-file-1"), []);
+    assert.equal(await store.fileLock(one, "ap-file-1"), undefined);
+    assert.equal(await store.fileApproval(one, "ap-1"), undefined);
+    assert.deepEqual(await store.fileApprovalSteps(one, "ap-1"), []);
+    assert.deepEqual(await store.fileApprovalHistory(one, { fileId: "ap-file-1" }), []);
+  });
 }

@@ -133,7 +133,7 @@ function LauncherApps({ current }: { current: string }) {
     return () => { live = false; };
   }, []);
   const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.offered || offered.has(app.id)) && (!app.scope || principal?.scopes.includes(app.scope)
-    || (app.scope === "admin" && (fullAdmin || (app.id === "admin" && delegated?.scopes.length)))));
+    || (app.scope === "admin" && (fullAdmin || (app.id === "admin" && Boolean(delegated?.scopes.length || delegated?.roleAssignments.length))))));
   // The organization's links are offered beside the apps; the pack decides where they stand.
   const brand = useBrand();
   const links = brand?.navigation ?? [];

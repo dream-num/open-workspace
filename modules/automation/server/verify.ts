@@ -15,6 +15,7 @@ import type { ITimeService } from "@open-workspace/intl/time";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { durationParts, longestMs } from "@open-workspace/automation-contracts/durable";
 import { AGENT_STARTER_KEY, CONDITION_LIMIT, startsOnAgent, watchedFilters, WINDOW_HOURS_LIMIT } from "@open-workspace/automation-contracts/judgment";
+import { startsOnIncomingWebhook } from "@open-workspace/automation-contracts/incoming-webhooks";
 import { scheduleFindings } from "./schedule.ts";
 
 /*
@@ -248,7 +249,7 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
   const offer = definition.document?.metadata?.agent as { offered?: unknown; description?: unknown; examples?: unknown } | undefined;
   if (offer !== undefined) {
     if (typeof offer !== "object" || offer === null || typeof offer.offered !== "boolean") error("agent_offer", "document.metadata.agent does not say whether the flow is offered to agents.", "Give offered: true or false.", "/document/metadata/agent");
-    else if (offer.offered && schedule) error("agent_starter", "Only a flow a person starts can be offered to other agents: an agent's message is what starts it.", "Make it start by a person, or stop offering it to agents.", "/document/metadata/agent");
+    else if (offer.offered && (schedule || startsOnIncomingWebhook(definition))) error("agent_starter", "Only a flow a person starts can be offered to other agents: an agent's message is what starts it.", "Make it start by a person, or stop offering it to agents.", "/document/metadata/agent");
     if (offer && typeof offer === "object" && offer.description !== undefined && (typeof offer.description !== "string" || offer.description.length > 1000)) {
       error("agent_description", "What the flow does for agents is text of at most 1,000 characters.", "Shorten the description.", "/document/metadata/agent/description");
     }

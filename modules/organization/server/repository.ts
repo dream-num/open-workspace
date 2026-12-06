@@ -1,10 +1,12 @@
 import type { AdminScope, Department, DepartmentHead, DepartmentMember, DepartmentState, MemberProfileFields } from "@open-workspace/core/departments";
 import type { DirectoryAttributeDefinition, DirectoryAttributeValue } from "@open-workspace/core/directory-admin";
 import type { GroupJoinRequest, GroupJoinRequestState, GroupPost, GroupRole, GroupSettings, GroupTopic, TargetAudience } from "@open-workspace/core/groups";
+import type { OrganizationRole, OrganizationRoleConflict, OrganizationRoleHolder } from "@open-workspace/core/org-roles";
 import type {
   Group, GroupMember, GroupMembersVisibility, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
 } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
+import type { AdminRoleRepository } from "@open-workspace/server-core/admin-roles";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -26,7 +28,7 @@ export const publicDestination = (accepted?: AcceptedDestination): InvitationDes
 
 export type ActiveMemberRole = Pick<Member, "userId" | "role">;
 
-export interface OrganizationRepository {
+export interface OrganizationRepository extends AdminRoleRepository {
   /** Lets designated reads join the active database transaction. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
   organization(id: string): Promise<Organization | undefined>;
@@ -180,6 +182,35 @@ export interface OrganizationRepository {
   putAdminScope(scope: Omit<AdminScope, "principalName" | "principalEmail">): Promise<void>;
   /** Removes a delegated department admin scope by id. Returns whether a row was deleted. */
   removeAdminScope(workspace: string, id: string): Promise<boolean>;
+
+  /** Lists all functional organization roles in an organization with active holder counts (BP57 Step B). */
+  orgRoles(workspace: string): Promise<OrganizationRole[]>;
+  /** Returns one functional organization role by id within an organization. */
+  orgRole(workspace: string, id: string): Promise<OrganizationRole | undefined>;
+  /** Returns one functional organization role by case-insensitive name within an organization. */
+  orgRoleByName(workspace: string, name: string): Promise<OrganizationRole | undefined>;
+  /** Creates a functional organization role definition. */
+  createOrgRole(role: OrganizationRole): Promise<OrganizationRole>;
+  /** Updates a functional organization role definition, checking expectedVersion when supplied. */
+  updateOrgRole(role: OrganizationRole, expectedVersion?: number): Promise<OrganizationRole>;
+  /** Deletes a functional organization role (cascades holders and SoD conflicts). */
+  deleteOrgRole(workspace: string, id: string): Promise<boolean>;
+  /** Lists functional organization role holders, optionally filtered by roleId, departmentId, or userId. */
+  orgRoleHolders(workspace: string, filter?: { roleId?: string; departmentId?: string | null; userId?: string }): Promise<OrganizationRoleHolder[]>;
+  /** Returns one organization role holder assignment by id. */
+  orgRoleHolder(workspace: string, id: string): Promise<OrganizationRoleHolder | undefined>;
+  /** Creates or updates a holder assignment for (workspace, roleId, departmentId, userId). */
+  putOrgRoleHolder(holder: Omit<OrganizationRoleHolder, "roleName" | "departmentName" | "departmentPath" | "userName" | "userEmail">): Promise<OrganizationRoleHolder>;
+  /** Removes an organization role holder assignment by id. */
+  removeOrgRoleHolder(workspace: string, id: string): Promise<boolean>;
+  /** Lists all Separation of Duties conflict pairs configured in an organization. */
+  orgRoleConflicts(workspace: string): Promise<OrganizationRoleConflict[]>;
+  /** Returns one Separation of Duties conflict pair by id. */
+  orgRoleConflict(workspace: string, id: string): Promise<OrganizationRoleConflict | undefined>;
+  /** Creates or updates a Separation of Duties conflict pair (roleAId < roleBId). */
+  putOrgRoleConflict(conflict: Omit<OrganizationRoleConflict, "roleAName" | "roleBName">): Promise<OrganizationRoleConflict>;
+  /** Removes a Separation of Duties conflict pair by id. */
+  removeOrgRoleConflict(workspace: string, id: string): Promise<boolean>;
 
   /**
    * Runs `change` so that either all of what it stores is kept or none of it. `change` reads and writes

@@ -98,7 +98,21 @@ test("a page that lost its connection resumes after the last event it received, 
   await expect(entry(page, "Notes")).toBeVisible();
   await subscribed(request, hook, before);
   // Lazy header components register their topics after the initial Drive subscription.
-  const topics = ["admin.brand.*", "copilot.agent.changed", "copilot.agent.conversation.changed", "files.file.*", "localization.catalog.published", "notifications.notification.created", "notifications.notification.read"];
+  const topics = [
+    "admin.brand.*",
+    "copilot.agent.changed",
+    "copilot.agent.conversation.changed",
+    "drive.approval.completed",
+    "drive.approval.decided",
+    "drive.approval.requested",
+    "drive.approval.reset",
+    "drive.file.locked",
+    "drive.file.unlocked",
+    "files.file.*",
+    "localization.catalog.published",
+    "notifications.notification.created",
+    "notifications.notification.read",
+  ];
   await expect.poll(() => fromPage[0].flatMap(message => message.types).sort()).toEqual(topics);
   await mark(page);
   const rename = async (name: string) => expect((await request.patch(`${SERVER}/workspace-api/files/${id}`, { data: { name } })).ok()).toBe(true);

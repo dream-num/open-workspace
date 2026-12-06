@@ -33,6 +33,8 @@ export interface Memberships {
    * address nobody proved is never taken for a member's. For a grant limited to the organization (AGP-020, AGP-025).
    */
   membersByAddress?(workspace: string, addresses: string[]): Promise<Map<string, WorkspaceRole>>;
+  /** Active member role for a profile email in `workspace` (case-insensitive, including link-joined members). */
+  memberRoleByEmail?(workspace: string, email: string): Promise<WorkspaceRole | undefined>;
   /**
    * Called each time someone signs in, once their account is stored. Accepts what the organizations' rules accept
    * for them: invitations to their verified address, a verified domain of theirs, an organization open to everyone
@@ -59,12 +61,18 @@ export interface Memberships {
   local(): Promise<WorkspaceSummary>;
   /** Whether a group belongs to this organization. */
   groupExists?(workspace: string, groupId: string): Promise<boolean>;
+  /** Whether a group or any nested child group inside it allows self-joining or join requests (`joinPolicy !== "invited_only"`). */
+  groupAllowsSelfJoin?(workspace: string, groupId: string): Promise<boolean>;
   /** Whether an active department belongs to this organization. */
   departmentExists?(workspace: string, departmentId: string): Promise<boolean>;
   /** Ordered ancestor department ids (root to leaf) for a department or a member's primary department. */
   departmentChain?(workspace: string, target: { department?: string; user?: string }): Promise<string[]>;
   /** Lists active departments with parent references and display paths for cross-module policies such as data regions (BP38). */
   listDepartments?(workspace: string): Promise<{ id: string; parentId: string | null; name: string; displayPath: string }[]>;
+  /** Returns the active manager's user id for `userId` in `workspace`, or undefined when none is assigned or active (BP51/BP55). */
+  managerOf?(workspace: string, userId: string): Promise<string | undefined>;
+  /** Returns the ordered active department head user ids for `departmentId` in `workspace` (BP51/BP55). */
+  departmentHeadsOf?(workspace: string, departmentId: string): Promise<string[]>;
   /** Active delegated department admin scopes held by a user (directly or via groups). */
   adminScopesFor?(workspace: string, userId: string): Promise<AdminScope[]>;
   /** Checks whether `userId` has delegated `privilege` over `departmentId`; returns the matching scope for audit, or undefined. */

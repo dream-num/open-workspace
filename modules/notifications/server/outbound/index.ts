@@ -117,6 +117,17 @@ export const outbound: ServerModule = {
     id: MODULE, version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [CONFIGURATION, TASKS, NOTIFICATIONS_REPOSITORY], optional: [SECRETS, EVENTS, AUDIT_LOG, SERVER_SKILLS],
     provides: [OUTBOUND_MAIL], configuration: translateSettings(outboundSettings, { "zh-CN": settingsZhCN }), events: outboundEvents,
+    privileges: [
+      {
+        id: "outbound.mail.manage",
+        name: "Outbound mail sender",
+        description: "Inspects outbound transactional mail sender settings and sends diagnostic test messages.",
+        acts: ["read", "notify"],
+        resourceKinds: ["outbound.sender"],
+        settingPrefixes: ["outbound."],
+        departmentScopable: false,
+      },
+    ],
   },
   async start({ app }, services) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

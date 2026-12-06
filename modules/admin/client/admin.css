@@ -164,3 +164,46 @@ select.ad-input { padding-inline-end: 36px; }
 .ad-detail-list dt { color: var(--ow-color-on-surface-variant); font-weight: var(--ow-font-weight-medium); }
 .ad-detail-list dd { margin: 0; color: var(--ow-color-on-surface); word-break: break-word; }
 @media (max-width: 600px) { .ad-setup { border-radius: var(--ow-radius-12); } .ad-setup li { align-items: flex-start; } }
+
+/* Ontology Graph View (BP54, D.5; docs/ui/ontology-graph.md). */
+.ad-onto-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; max-width: 1040px; margin-bottom: 12px; }
+.ad-onto-head h2 { margin: 0; }
+.ad-onto-head .ad-family-tabs { margin-bottom: 0; }
+.ad-onto-graph { display: flex; flex-direction: column; gap: 12px; max-width: 1040px; margin-bottom: 16px; padding: 16px; background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); }
+.ad-onto-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.ad-onto-filter { display: flex; flex-direction: column; gap: 4px; font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface-variant); }
+.ad-onto-zoom { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.ad-onto-zoom-label { min-width: 44px; text-align: center; font-size: var(--ow-font-size-12); font-variant-numeric: tabular-nums; color: var(--ow-color-on-surface-variant); }
+.ad-onto-legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.ad-onto-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.ad-onto-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid var(--ow-color-outline); }
+.ad-onto-swatch.core { background: var(--ow-color-primary); border-color: var(--ow-color-primary); }
+.ad-onto-swatch.module { background: var(--ow-color-success); border-color: var(--ow-color-success); }
+.ad-onto-swatch.org { background: var(--ow-color-tertiary); border-color: var(--ow-color-tertiary); }
+.ad-onto-swatch.draft { background: color-mix(in srgb, var(--ow-color-tertiary) 12%, var(--ow-color-surface)); border: 1.5px dashed var(--ow-color-tertiary); }
+.ad-onto-viewport { overflow: auto; max-height: 520px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-page); cursor: grab; }
+.ad-onto-viewport:active { cursor: grabbing; }
+.ad-onto-svg { display: block; min-width: 100%; user-select: none; }
+.ad-onto-lane rect { fill: var(--ow-color-surface-container-low); stroke: var(--ow-color-outline-variant); stroke-width: 1; }
+.ad-onto-lane-organization rect { fill: color-mix(in srgb, var(--ow-color-tertiary) 6%, var(--ow-color-surface-container-low)); stroke: color-mix(in srgb, var(--ow-color-tertiary) 32%, var(--ow-color-outline-variant)); }
+.ad-onto-lane-title { font: var(--ow-font-weight-medium) 12px/16px var(--ow-font-family-display); fill: var(--ow-color-on-surface-variant); text-transform: uppercase; letter-spacing: .3px; }
+.ad-onto-node { cursor: pointer; }
+.ad-onto-node-bg { fill: var(--ow-color-surface); stroke: var(--ow-color-outline-variant); stroke-width: 1.5; }
+.ad-onto-node-core .ad-onto-node-accent { fill: var(--ow-color-primary); }
+.ad-onto-node-module .ad-onto-node-accent { fill: var(--ow-color-success); }
+.ad-onto-node-organization .ad-onto-node-accent { fill: var(--ow-color-tertiary); }
+.ad-onto-node.is-draft .ad-onto-node-bg { fill: color-mix(in srgb, var(--ow-color-tertiary) 10%, var(--ow-color-surface)); stroke: var(--ow-color-tertiary); stroke-dasharray: 6 4; }
+.ad-onto-node.is-selected .ad-onto-node-bg { stroke: var(--ow-color-primary); stroke-width: 2.5; }
+.ad-onto-node-title { font: var(--ow-font-weight-medium) 13px/18px var(--ow-font-family-display); fill: var(--ow-color-on-surface); }
+.ad-onto-node-sub { font: 400 11px/15px var(--ow-font-family-body); fill: var(--ow-color-on-surface-variant); }
+.ad-onto-node-badge { font: var(--ow-font-weight-medium) 10px/14px var(--ow-font-family-mono); fill: var(--ow-color-on-surface-muted); }
+.ad-onto-node.is-draft .ad-onto-node-badge { fill: var(--ow-color-tertiary); }
+.ad-onto-edge { cursor: pointer; color: var(--ow-color-outline); }
+.ad-onto-edge path { fill: none; stroke: currentColor; stroke-width: 1.5; opacity: .72; }
+.ad-onto-edge-organization { color: var(--ow-color-tertiary); }
+.ad-onto-edge.is-draft path { stroke-dasharray: 5 4; }
+.ad-onto-edge.is-selected { color: var(--ow-color-primary); }
+.ad-onto-edge.is-selected path { stroke-width: 2.25; opacity: 1; }
+.ad-onto-edge-label { font: 500 10px/14px var(--ow-font-family-mono); fill: var(--ow-color-on-surface-variant); paint-order: stroke; stroke: var(--ow-color-page); stroke-width: 4px; stroke-linejoin: round; }
+.ad-onto-selection { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); border: 1px solid var(--ow-color-outline-variant); }
+.ad-onto-focused { border-color: var(--ow-color-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ow-color-primary) 22%, transparent); }

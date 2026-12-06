@@ -15,12 +15,15 @@ import {
 } from "@open-workspace/core/groups";
 import type { Group } from "@open-workspace/core/organization";
 import type { AuditGroupChangeOperation } from "@open-workspace/core/audit-families";
+import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
-import { isOrgAdmin } from "./admin-scopes.ts";
+import {
+  assertCanModifyRoleAssignedGroup, groupTreeAdminRoleIneligibility, isOrgAdmin, transitiveAdminAssignmentsForGroup,
+} from "./admin-scopes.ts";
 import { groupSight } from "./people.ts";
 import type { OrganizationRepository } from "./repository.ts";
 
@@ -274,10 +277,11 @@ export interface GroupsBusinessOptions {
   configuration?: ConfigurationService;
   events?: Events;
   mail?: OutboundMail;
+  adminPrivileges?: AdminPrivilegeService;
 }
 
 export function createGroupsBusiness(options: GroupsBusinessOptions) {
-  const { repository, configuration, events, mail } = options;
+  const { repository, configuration, events, mail, adminPrivileges } = options;
   const sightOfGroups = groupSight(repository);
 
   const requireMember = (context: ExecutionContext) => {
@@ -308,12 +312,14 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
   };
   /**
    * Shared guard for all manual group membership mutations (add, remove, join, leave, join-request approval).
-   * Enforces both automatic department-group immutability (BP51 Step C; DEP-022) and transitive IT policy locks (BP51 Step B; DEP-017).
+   * Enforces automatic department-group immutability (BP51 Step C; DEP-022), transitive IT policy locks
+   * (BP51 Step B; DEP-017), and administrator role-assignment locks (BP57 Step A).
    */
   const requireMembershipMutable = async (store: OrganizationRepository, workspace: string, groupId: string, context: ExecutionContext) => {
     const found = await store.group(workspace, groupId);
     if (found) requireNotDepartmentGroup(found);
     await requireNotItLocked(store, workspace, groupId, context);
+    await assertCanModifyRoleAssignedGroup(store, context, groupId, adminPrivileges);
   };
   const roleRank = (role: GroupRole | undefined) => role === "owner" ? 3 : role === "manager" ? 2 : role === "member" ? 1 : 0;
 
@@ -758,6 +764,12 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       if (!standing.orgAdmin && locks.length > 0 && input.settings?.joinPolicy === "open") {
         throw new WorkspaceError("forbidden", `Cannot set open self-joining while this group's membership is locked by IT policy exceptions (${locks.join(", ")}).`);
       }
+      if (input.settings?.joinPolicy !== undefined && input.settings.joinPolicy !== "invited_only") {
+        const roleLocks = await transitiveAdminAssignmentsForGroup(repository, context.workspace, found.id);
+        if (roleLocks.length > 0) {
+          throw new WorkspaceError("forbidden", "Cannot enable self-joining or join requests on a group holding administrator role assignments.");
+        }
+      }
       const nextEmail = input.email === undefined ? found.email : (input.email === null || !input.email.trim() ? undefined : input.email.trim().toLowerCase());
       if (nextEmail && !EMAIL.test(nextEmail)) throw new WorkspaceError("invalid_input", "A group's address has to be an email address.");
       const nextName = input.name === undefined ? found.name : named(input.name);
@@ -780,6 +792,12 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           ...(found.includeDescendants !== undefined ? { includeDescendants: found.includeDescendants } : {}),
         });
         if (input.settings) {
+          if (input.settings.joinPolicy !== undefined && input.settings.joinPolicy !== "invited_only") {
+            const liveRoleLocks = await transitiveAdminAssignmentsForGroup(store, context.workspace, found.id);
+            if (liveRoleLocks.length > 0) {
+              throw new WorkspaceError("forbidden", "Cannot enable self-joining or join requests on a group holding administrator role assignments.");
+            }
+          }
           const current = effectiveSettingsOf(await store.groupSettings(context.workspace, found.id));
           const updated: GroupSettings = {
             workspace: context.workspace, groupId: found.id,
@@ -848,12 +866,25 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           if (member === id || (await store.groupsHolding(context.workspace, id)).includes(member)) {
             throw new WorkspaceError("conflict", "A group cannot hold a group that holds it.");
           }
+          const roleLocked = await transitiveAdminAssignmentsForGroup(store, context.workspace, id);
+          if (roleLocked.length > 0) {
+            const ineligible = await groupTreeAdminRoleIneligibility(store, context.workspace, member);
+            if (ineligible === "automatic_group") {
+              throw new WorkspaceError("conflict", "Cannot nest an automatic or non-standard group (such as a department group) inside a group holding administrator role assignments.");
+            }
+            if (ineligible === "self_join") {
+              throw new WorkspaceError("conflict", "Cannot nest a group that allows self-joining or join requests inside a group holding administrator role assignments.");
+            }
+          }
         }
         await store.addGroupMember(context.workspace, id, kind, member, kind === "user" ? (role ?? "member") : undefined);
         await events?.publish(context, groupBusinessEvents.groupMemberChanged.type, {
           groupId: id, action: "added", kind, memberId: member, ...(kind === "user" ? { role: role ?? "member" } : {}),
         }, { subject: id });
         return store.groupMembers(context.workspace, id);
+      }).then((members) => {
+        adminPrivileges?.invalidate(context.workspace);
+        return members;
       });
     }),
 
@@ -899,6 +930,9 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           groupId: id, action: "removed", kind, memberId: member,
         }, { subject: id });
         return store.groupMembers(context.workspace, id);
+      }).then((members) => {
+        adminPrivileges?.invalidate(context.workspace);
+        return members;
       });
     }),
 
@@ -986,6 +1020,9 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       requireNotDepartmentGroup(found);
       const standing = await callerGroupStanding(repository, context, id);
       if (standing.directRole) return { joined: true, status: "already_member" as const };
+      if ((await transitiveAdminAssignmentsForGroup(repository, context.workspace, id)).length > 0) {
+        throw new WorkspaceError("forbidden", "Self-joining and join requests are disabled for groups holding administrator role assignments.");
+      }
       // IT-locked / immutable groups never allow self-join or join requests (even if an org admin somehow left joinPolicy open).
       await requireMembershipMutable(repository, context.workspace, id, context);
       const settings = effectiveSettingsOf(await repository.groupSettings(context.workspace, id));
@@ -994,6 +1031,9 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       }
       if (settings.joinPolicy === "open") {
         await repository.atomically(async (store) => {
+          if ((await transitiveAdminAssignmentsForGroup(store, context.workspace, id)).length > 0) {
+            throw new WorkspaceError("forbidden", "Self-joining and join requests are disabled for groups holding administrator role assignments.");
+          }
           await requireMembershipMutable(store, context.workspace, id, context);
           if (!(await store.groupMemberRole(context.workspace, id, context.actor.id))) {
             await store.addGroupMember(context.workspace, id, "user", context.actor.id, "member");
@@ -1082,7 +1122,12 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
         requireNotDepartmentGroup(found);
         const standing = await callerGroupStanding(store, context, groupId);
         if (!standing.manages) throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can decide join requests.");
-        if (decision === "approve") await requireMembershipMutable(store, context.workspace, groupId, context);
+        if (decision === "approve") {
+          if ((await transitiveAdminAssignmentsForGroup(store, context.workspace, groupId)).length > 0) {
+            throw new WorkspaceError("forbidden", "Join requests cannot be approved for groups holding administrator role assignments.");
+          }
+          await requireMembershipMutable(store, context.workspace, groupId, context);
+        }
         const req = await store.groupJoinRequest(context.workspace, groupId, requestId);
         if (!req) throw new WorkspaceError("not_found", "There is no such join request.");
         if (req.state !== "pending") throw new WorkspaceError("conflict", "That join request has already been decided.");

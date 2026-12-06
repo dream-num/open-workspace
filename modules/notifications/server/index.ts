@@ -44,6 +44,17 @@ export const notifications: ServerModule = {
     id: "notifications", version: "0.1.0", platform: PLATFORM_API,
     requires: [NOTIFICATIONS_REPOSITORY, CONFIGURATION, TASKS], optional: [EVENTS, LOCALIZATION, MEMBERSHIPS, IDENTITY, AUTHORIZATION, OUTBOUND_MAIL, CAPABILITIES, REQUESTS, INSIDE_AGENT_FEED],
     provides: [NOTIFICATIONS], configuration: translateSettings(notificationSettings, { "zh-CN": settingsZhCN }), events: [...notificationEvents, ...noticeEvents],
+    privileges: [
+      {
+        id: "notifications.gateway.read",
+        name: "Push gateway diagnostics",
+        description: "Checks deployment-level mobile push notification gateway connectivity.",
+        acts: ["read"],
+        resourceKinds: ["workspace.deployment"],
+        departmentScopable: false,
+        deploymentOnly: true,
+      },
+    ],
   },
   async start({ config, app, isOn, modules = [] }, services) {
     const configuration = services.get(CONFIGURATION);

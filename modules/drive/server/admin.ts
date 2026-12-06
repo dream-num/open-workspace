@@ -56,7 +56,10 @@ const fileSchema: JsonSchema = {
 };
 const subjectSchema: JsonSchema = {
   type: "object", required: ["kind"], additionalProperties: false,
-  properties: { kind: { enum: ["user", "group", "members"] }, id: { type: "string", description: "The user's or the group's id; none for members." } },
+  properties: {
+    kind: { type: "string", pattern: "^(user|group|members|[a-z][a-z0-9]*\\.[a-z][a-z0-9]*)$", description: "user, group, members, or a set of people a module keeps, such as organization.role or chat.conversation (decision 0026)." },
+    id: { type: "string", description: "The user's, the group's or the set's id; none for members." },
+  },
 };
 const accessSchema: JsonSchema = {
   type: "object", required: ["owner", "grants", "settings"],
@@ -73,8 +76,8 @@ const administering = (context: ExecutionContext) => {
 };
 const subjectOf = (value: { kind: string; id?: string }): Subject => {
   if (value.kind === "members") return { kind: "members" };
-  if (!value.id) throw new WorkspaceError("invalid_input", "A user or a group is named by its id.");
-  return { kind: value.kind as "user" | "group", id: value.id };
+  if (!value.id) throw new WorkspaceError("invalid_input", "A user, group or subject set is named by its id.");
+  return { kind: value.kind as "user" | "group" | `${string}.${string}`, id: value.id };
 };
 
 function shown(file: OwnedFile, catalog: OwnedFile[]): AdministeredFile {

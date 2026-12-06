@@ -129,6 +129,7 @@ A piece of work is done when all of these hold:
 - **The first script carries manifests only.** Heavy things (editors, the SDK, large libraries) load with `import()`. The size check stops what breaks this.
 - **Univer SDK.** All `@univerjs/*`, `@univerjs-pro/*` and `@univer-cli/*` packages are pinned to one exact version. Use the installed type declarations and [dream-num/skills](https://github.com/dream-num/skills) for the API; do not write it from memory. The SDK appears only in `modules/office/client` and in the server modules that need it.
 - **Every way into the server asks who is calling.** Routes use `allow("read")` or `allow("write")`; tools declare a `scope`. Do not write a route around identity.
+- **One authorization service.** New subjects, admin privileges and resource roles join the one authorization service. A module never keeps a permission model of its own. Approvals' record visibility, forms' respondents, data nodes and departments are registered there ([decision 0076](docs/decisions/0076-roles-approvals-forms-learning-data.md)).
 - **A module serves the page and programs from one implementation.** The page calls routes, programs call tools, both run the same code under the same rules.
 - **A module owns its data.** It declares a repository interface; SQL lives in `platform/database/src`. Another module reaches the data through a port in the core, never through the database.
 - **The server runs no code a client sends** ([decision 0002](docs/decisions/0002-document-tools.md)).

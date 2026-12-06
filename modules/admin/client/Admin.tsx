@@ -419,7 +419,9 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
             {explanation.layers.map((layer, index) => (
               <li key={`${layer.layer}-${index}`}>
                 <strong>{layer.layer}</strong>{layer.scopeId ? ` (${layer.scopeId})` : ""}:{" "}
-                {layer.value === undefined ? t("admin.notSet") : String(layer.value)}
+                {setting.type === "secret"
+                  ? (layer.set ? t("admin.secretSet") : t("admin.secretNotSet"))
+                  : layer.value === undefined ? t("admin.notSet") : String(layer.value)}
                 {layer.lock ? ` · ${t("admin.access.locked")} (${layer.lock})` : ""}
               </li>
             ))}

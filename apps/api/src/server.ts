@@ -1060,7 +1060,11 @@ export async function compose(config: Config, available: ServerModule[] = instal
       delegation: async (grant, user, since) => await identity?.delegation?.(grant, user, undefined, since) ?? null, modulesOff, apps: Boolean(identity?.delegation),
       enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],
     });
-    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...requestCapabilities(requests), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), enableCapability(config, keys, () => events), ...certificateCapabilities(certificates), ...skillCapabilities(skills, version), ...resultCapabilities(() => registry, results)]);
+    const hasSpecialistAdminAccess = async (ctx: ExecutionContext) => {
+      const standing = await adminPrivileges.myStanding(ctx);
+      return standing.orgWidePrivileges.length > 0;
+    };
+    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...requestCapabilities(requests), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), enableCapability(config, keys, () => events), ...certificateCapabilities(certificates), ...skillCapabilities(skills, version, hasSpecialistAdminAccess), ...resultCapabilities(() => registry, results)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
@@ -1168,6 +1172,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   serveCapabilities(context, registry, taskBearer);
   serveTools(context, registry, {
     version, ...guidance, results, taskBearer,
+    hasAdminAccess: async (ctx) => (await adminPrivileges.myStanding(ctx)).orgWidePrivileges.length > 0,
     responseHeaders: async (raw, workspace) => {
       const hsts = await hstsFor(raw, workspace);
       const headers: Record<string, string> = { ...apiSecurityHeaders };

@@ -57,6 +57,9 @@ export interface AdminSurfaceContext {
   selectedRows?: string[];
 }
 
+export const ADMIN_SETTING_KEY_PATTERN = "^[a-z][a-zA-Z0-9_.-]{0,199}$";
+const ADMIN_SINGLE_LINE_PATTERN = "^[^\\r\\n\\u0000-\\u001f]{1,200}$";
+
 export const adminSurfaceContextSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
@@ -64,17 +67,17 @@ export const adminSurfaceContextSchema: JsonSchema = {
   description: "Structured Admin console context describing the active page, selected principal/setting/incident/alert, and selected rows (Part O.5).",
   properties: {
     app: { const: "admin" },
-    page: { type: "string", minLength: 1, maxLength: 200 },
-    selectedUserId: { type: "string", maxLength: 200 },
-    selectedGroupId: { type: "string", maxLength: 200 },
-    selectedDepartmentId: { type: "string", maxLength: 200 },
-    selectedRoleId: { type: "string", maxLength: 200 },
-    selectedSettingKey: { type: "string", maxLength: 200 },
-    settingSource: { type: "string", maxLength: 200 },
+    page: { type: "string", minLength: 1, maxLength: 200, pattern: ADMIN_SINGLE_LINE_PATTERN },
+    selectedUserId: { type: "string", minLength: 1, maxLength: 200, pattern: ADMIN_SINGLE_LINE_PATTERN },
+    selectedGroupId: { type: "string", minLength: 1, maxLength: 200, pattern: ADMIN_SINGLE_LINE_PATTERN },
+    selectedDepartmentId: { type: "string", minLength: 1, maxLength: 200, pattern: ADMIN_SINGLE_LINE_PATTERN },
+    selectedRoleId: { type: "string", minLength: 1, maxLength: 200, pattern: ADMIN_SINGLE_LINE_PATTERN },
+    selectedSettingKey: { type: "string", minLength: 1, maxLength: 200, pattern: ADMIN_SETTING_KEY_PATTERN },
+    settingSource: { type: "string", minLength: 1, maxLength: 200, pattern: ADMIN_SINGLE_LINE_PATTERN },
     settingLocked: { type: "boolean" },
-    openIncidentId: { type: "string", maxLength: 200 },
-    openAlertId: { type: "string", maxLength: 200 },
-    selectedRows: { type: "array", maxItems: 100, items: { type: "string", maxLength: 200 } },
+    openIncidentId: { type: "string", minLength: 1, maxLength: 200, pattern: ADMIN_SINGLE_LINE_PATTERN },
+    openAlertId: { type: "string", minLength: 1, maxLength: 200, pattern: ADMIN_SINGLE_LINE_PATTERN },
+    selectedRows: { type: "array", maxItems: 100, items: { type: "string", minLength: 1, maxLength: 200, pattern: ADMIN_SINGLE_LINE_PATTERN } },
   },
 };
 

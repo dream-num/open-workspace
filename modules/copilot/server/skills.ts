@@ -548,7 +548,7 @@ const GENERIC_NAME = new Set(["admin", "works", "files"]);
 /** A server skill as a run is given it: in full, with its capabilities named as the run's tools. */
 export interface ServerSkillForRun { name: string; description: string; audience: ServerSkill["audience"]; text?: string; how?: "named" | "fits" }
 
-export function serverSkillsForRun(registry: Pick<ServerSkills, "for"> | undefined, context: ExecutionContext, prompt: string): ServerSkillForRun[] {
+export function serverSkillsForRun(registry: Pick<ServerSkills, "for"> | undefined, context: ExecutionContext & { adminAccess?: boolean }, prompt: string): ServerSkillForRun[] {
   if (!registry) return [];
   const told = registry.for({ scopes: context.scopes, ...(context.role ? { role: context.role } : {}) });
   const named = new Set(mentionedSkills(prompt, told.map((skill) => ({ id: skill.name, name: skill.name, slug: skill.name }))).map((skill) => skill.id));

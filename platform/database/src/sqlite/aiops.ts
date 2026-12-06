@@ -101,12 +101,17 @@ export function sqliteAiops(database: SqliteDatabase): AiopsRepository {
       return row ? incidentFromRow(row) : undefined;
     },
     listIncidents(workspaceId, filter = {}) {
+      if (filter.requiredPrivileges !== undefined && filter.requiredPrivileges.length === 0) return [];
       const where = ["workspace_id = ?"];
       const params: unknown[] = [workspaceId];
       if (filter.state) { where.push("state = ?"); params.push(filter.state); }
       if (filter.severity) { where.push("severity = ?"); params.push(filter.severity); }
       if (filter.component) { where.push("component = ?"); params.push(filter.component); }
       if (filter.ownerUserId) { where.push("owner_user_id = ?"); params.push(filter.ownerUserId); }
+      if (filter.requiredPrivileges && filter.requiredPrivileges.length > 0) {
+        where.push(`required_privilege IN (${filter.requiredPrivileges.map(() => "?").join(", ")})`);
+        params.push(...filter.requiredPrivileges);
+      }
       const limit = Math.max(1, Math.min(200, filter.limit ?? 50));
       params.push(limit);
       const rows = database.prepare(

@@ -23,6 +23,8 @@ export interface IncidentFilter {
   severity?: IncidentSeverity;
   component?: string;
   ownerUserId?: string;
+  /** Restricts results in SQL (before LIMIT) to incidents matching one of these required privileges. */
+  requiredPrivileges?: readonly string[];
   limit?: number;
 }
 

@@ -383,6 +383,7 @@ const DEPARTMENT_REQUIRED_FOR_SCOPED = new Set([
   "admin.setting.preview",
   "admin.setting.change",
   "admin.setting.history",
+  "admin.context.explainSetting",
   "chat.policy.get",
   "chat.policy.update",
 ]);
@@ -743,6 +744,15 @@ export function createAdminPrivilegeService(options: {
             const requestedScope = typeof inputRecord.scope === "string" ? inputRecord.scope : "";
             if (requestedScope !== "department") {
               return { mode: "denied", reason: "Your administrative privilege is scoped to specific departments and cannot read organization-wide settings." };
+            }
+          }
+          if (definition.id === "admin.context.explainSetting") {
+            const requestedScope = typeof inputRecord.scope === "string" ? inputRecord.scope : "";
+            if (requestedScope && requestedScope !== "department") {
+              return { mode: "denied", reason: "Your administrative privilege is scoped to specific departments and cannot inspect organization, group, or user settings." };
+            }
+            if (typeof inputRecord.userId === "string" && inputRecord.userId.trim()) {
+              return { mode: "denied", reason: "Your administrative privilege is scoped to specific departments and cannot inspect individual user settings." };
             }
           }
           if (SETTING_CAPABILITIES.has(definition.id) && typeof inputRecord.groupId === "string" && inputRecord.groupId.trim()) {

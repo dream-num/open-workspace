@@ -95,12 +95,17 @@ export function postgresAiops(database: PostgresDatabase): AiopsRepository {
       return row ? incidentFromRow(row) : undefined;
     },
     async listIncidents(on, workspaceId, filter = {}) {
+      if (filter.requiredPrivileges !== undefined && filter.requiredPrivileges.length === 0) return [];
       const where = ["workspace_id = $1"];
       const params: unknown[] = [workspaceId];
       if (filter.state) { params.push(filter.state); where.push(`state = $${params.length}`); }
       if (filter.severity) { params.push(filter.severity); where.push(`severity = $${params.length}`); }
       if (filter.component) { params.push(filter.component); where.push(`component = $${params.length}`); }
       if (filter.ownerUserId) { params.push(filter.ownerUserId); where.push(`owner_user_id = $${params.length}`); }
+      if (filter.requiredPrivileges && filter.requiredPrivileges.length > 0) {
+        params.push([...filter.requiredPrivileges]);
+        where.push(`required_privilege = ANY($${params.length}::text[])`);
+      }
       const limit = Math.max(1, Math.min(200, filter.limit ?? 50));
       params.push(limit);
       const { rows } = await on.query<IncidentRow>(

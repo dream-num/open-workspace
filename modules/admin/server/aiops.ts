@@ -42,7 +42,8 @@ import {
 } from "@open-workspace/server-core/admin-roles";
 import type { AiopsRepository, EmergencyStopPort } from "@open-workspace/server-core/aiops";
 import { noteAudit, recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { agentCall } from "@open-workspace/server-core/agents";
+import { verifiedConfirmationOf, type Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigContext, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -61,6 +62,23 @@ import { classifySignal, higherSeverity, runbookRegistry } from "./aiops-runbook
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_SIGNAL_PAYLOAD_BYTES = 8 * 1024;
+const MAX_PROJECTION_DAYS = 3650;
+
+function assertBoundedSignalPayload(signal: IncidentSignalInput): void {
+  if (signal.metrics !== undefined) {
+    const bytes = Buffer.byteLength(JSON.stringify(signal.metrics), "utf8");
+    if (bytes > MAX_SIGNAL_PAYLOAD_BYTES) {
+      throw new WorkspaceError("invalid_input", `Signal metrics exceed the ${MAX_SIGNAL_PAYLOAD_BYTES}-byte limit.`);
+    }
+  }
+  if (signal.details !== undefined) {
+    const bytes = Buffer.byteLength(JSON.stringify(signal.details), "utf8");
+    if (bytes > MAX_SIGNAL_PAYLOAD_BYTES) {
+      throw new WorkspaceError("invalid_input", `Signal details exceed the ${MAX_SIGNAL_PAYLOAD_BYTES}-byte limit.`);
+    }
+  }
+}
 
 const aiopsNotificationCatalog = {
   "en-US": {
@@ -150,9 +168,11 @@ export function aiopsService(options: AiopsServiceOptions): {
     }
     try {
       const result = await adminPrivileges.whoCan(workspace, effectivePrivilege);
-      const holderIds = [...new Set(result.holders.map((h) => h.userId))];
+      // Strictly route org-wide incidents ONLY to holders with organization-wide standing (never department-scoped admins).
+      const orgHolders = result.holders.filter((h) => h.scopeKind === "organization");
+      const holderIds = [...new Set(orgHolders.map((h) => h.userId))];
       // Prefer a specialist holder assigned via direct/group role when present, else first holder.
-      const specialist = result.holders.find((h) =>
+      const specialist = orgHolders.find((h) =>
         h.via.some((v) => v.source === "direct" || v.source === "group"),
       );
       const ownerUserId = specialist?.userId ?? holderIds[0];
@@ -168,17 +188,23 @@ export function aiopsService(options: AiopsServiceOptions): {
     return administers(context.role) || context.scopes.includes("admin");
   }
 
+  async function callerOrgWidePrivileges(context: ExecutionContext): Promise<Set<string>> {
+    if (!adminPrivileges) return new Set();
+    const standing = await adminPrivileges.myStanding(context);
+    return new Set(standing.orgWidePrivileges);
+  }
+
   /**
-   * Checks whether the caller holds the required privilege for `incident` (or is an unrestricted org admin).
-   * Enforces Part O.6 strict privilege isolation so unrelated admins cannot inspect or mutate other teams' incidents.
+   * Checks whether the caller holds the required privilege for `incident` at organization scope
+   * (or is an unrestricted org admin). Enforces Part O.6 strict privilege isolation so unrelated
+   * or department-only admins cannot inspect or mutate org-wide incidents.
    */
   async function canAccessIncident(context: ExecutionContext, incident: Incident): Promise<boolean> {
     if (context.delegation && !context.delegation.administer) return false;
     if (await isCallerUnrestricted(context)) return true;
     if (!adminPrivileges) return false;
     const standing = await adminPrivileges.myStanding(context);
-    return standing.orgWidePrivileges.includes(incident.requiredPrivilege)
-      || standing.privileges.includes(incident.requiredPrivilege);
+    return standing.orgWidePrivileges.includes(incident.requiredPrivilege);
   }
 
   async function assertCanAccessIncident(context: ExecutionContext, incident: Incident): Promise<void> {
@@ -237,18 +263,40 @@ export function aiopsService(options: AiopsServiceOptions): {
     context: ExecutionContext,
     signals: readonly IncidentSignalInput[],
     windowMinutes = 30,
+    options?: { systemBypass?: boolean },
   ): Promise<CorrelateSignalsResult> {
     const repo = requireRepo();
     const at = now();
     const windowMs = Math.max(1, windowMinutes) * 60_000;
     const sinceMs = at - windowMs;
+    const systemBypass = options?.systemBypass === true;
+    const unrestricted = systemBypass || await isCallerUnrestricted(context);
+    const orgPrivs = unrestricted ? undefined : await callerOrgWidePrivileges(context);
+
+    for (const signal of signals) {
+      assertBoundedSignalPayload(signal);
+      if (!systemBypass) {
+        if (!unrestricted && (signal.requiredPrivilege !== undefined || signal.correlationKey !== undefined)) {
+          throw new WorkspaceError(
+            "forbidden",
+            "Only unrestricted organization administrators may specify requiredPrivilege or correlationKey overrides.",
+          );
+        }
+        if (signal.requiredPrivilege !== undefined && adminPrivileges && !adminPrivileges.privilege(signal.requiredPrivilege)) {
+          throw new WorkspaceError("invalid_input", `Unknown administrative privilege "${signal.requiredPrivilege}".`);
+        }
+      }
+    }
 
     const batchHasMailSignal = signals.some((s) => {
       const k = s.kind.trim().toLowerCase();
       const c = (s.component ?? "").trim().toLowerCase();
       return k.startsWith("mail.") || c.includes("mail") || /\b(mail|bounce|dkim|spf|dmarc|smtp)\b/i.test(`${s.title} ${s.summary ?? ""}`);
     });
-    const activeMailIncident = Boolean(await repo.findCorrelatableIncident(context.workspace, "mail.delivery", sinceMs));
+    const canPeekMail = unrestricted || Boolean(orgPrivs?.has("mail.policy.manage") || orgPrivs?.has("outbound.mail.manage"));
+    const activeMailIncident = canPeekMail
+      ? Boolean(await repo.findCorrelatableIncident(context.workspace, "mail.delivery", sinceMs))
+      : false;
 
     const first = signals[0];
     const primaryClass = classifySignal(first, { batchHasMailSignal, activeMailIncident });
@@ -261,6 +309,24 @@ export function aiopsService(options: AiopsServiceOptions): {
       unified.requiredPrivilege,
       unified.fallbackPrivileges,
     );
+
+    if (!unrestricted) {
+      if (!orgPrivs?.has(routing.privilege)) {
+        throw new WorkspaceError(
+          "forbidden",
+          `Correlating ${unified.component} signals requires the organization-wide "${routing.privilege}" privilege.`,
+        );
+      }
+      for (const cls of classifications) {
+        const sigRoute = await resolvePrivilegeRouting(context.workspace, cls.requiredPrivilege, cls.fallbackPrivileges);
+        if (!orgPrivs?.has(sigRoute.privilege)) {
+          throw new WorkspaceError(
+            "forbidden",
+            `Correlating ${cls.component} signals requires the organization-wide "${sigRoute.privilege}" privilege.`,
+          );
+        }
+      }
+    }
 
     const evidenceItems: IncidentEvidenceItem[] = signals.map((s) => ({
       id: randomUUID(),
@@ -283,6 +349,9 @@ export function aiopsService(options: AiopsServiceOptions): {
     const result = await repo.atomically(async (store) => {
       const existing = await store.findCorrelatableIncident(context.workspace, unified.correlationKey, sinceMs);
       if (existing) {
+        if (!systemBypass) {
+          await assertCanAccessIncident(context, existing);
+        }
         const mergedEvidence = [...existing.evidence];
         let addedCount = 0;
         for (const item of evidenceItems) {
@@ -437,7 +506,7 @@ export function aiopsService(options: AiopsServiceOptions): {
           alertId: data.id,
           source: "alert_center",
           occurredAt: Number.isFinite(Date.parse(event.time)) ? Date.parse(event.time) : now(),
-        }]);
+        }], undefined, { systemBypass: true });
       },
     });
   }
@@ -445,8 +514,10 @@ export function aiopsService(options: AiopsServiceOptions): {
   const make = <Input,>(
     definition: CapabilityDefinition,
     run: (input: Input, context: ExecutionContext) => unknown,
+    extra?: Pick<Capability, "alwaysRequireConfirmation">,
   ): Capability => ({
     definition,
+    ...(extra ?? {}),
     run: run as Capability["run"],
   });
 
@@ -456,11 +527,13 @@ export function aiopsService(options: AiopsServiceOptions): {
       async (input, context) => {
         await requireAnyAdminStanding(context);
         const repo = requireRepo();
-        const all = await repo.listIncidents(context.workspace, input);
-        if (await isCallerUnrestricted(context)) return all;
+        if (await isCallerUnrestricted(context)) {
+          return repo.listIncidents(context.workspace, input);
+        }
         const standing = adminPrivileges ? await adminPrivileges.myStanding(context) : undefined;
-        const held = new Set([...(standing?.orgWidePrivileges ?? []), ...(standing?.privileges ?? [])]);
-        return all.filter((inc) => held.has(inc.requiredPrivilege));
+        const orgWidePrivileges = standing?.orgWidePrivileges ?? [];
+        if (orgWidePrivileges.length === 0) return [];
+        return repo.listIncidents(context.workspace, { ...input, requiredPrivileges: orgWidePrivileges });
       },
     ),
 
@@ -535,12 +608,18 @@ export function aiopsService(options: AiopsServiceOptions): {
             throw new WorkspaceError("invalid_input", "The incident owner must be an active member of this organization.");
           }
         }
-        if (adminPrivileges && adminPrivileges.privilege(existing.requiredPrivilege)) {
-          const who = await adminPrivileges.whoCan(context.workspace, existing.requiredPrivilege);
-          if (!who.holders.some((h) => h.userId === targetUser)) {
+        if (adminPrivileges) {
+          if (!adminPrivileges.privilege(existing.requiredPrivilege)) {
             throw new WorkspaceError(
               "forbidden",
-              `Cannot assign this incident to ${targetUser}: they do not hold the required "${existing.requiredPrivilege}" privilege.`,
+              `Cannot assign this incident: required privilege "${existing.requiredPrivilege}" is not registered.`,
+            );
+          }
+          const who = await adminPrivileges.whoCan(context.workspace, existing.requiredPrivilege);
+          if (!who.holders.some((h) => h.scopeKind === "organization" && h.userId === targetUser)) {
+            throw new WorkspaceError(
+              "forbidden",
+              `Cannot assign this incident to ${targetUser}: they do not hold the organization-wide "${existing.requiredPrivilege}" privilege.`,
             );
           }
         }
@@ -660,47 +739,12 @@ export function aiopsService(options: AiopsServiceOptions): {
         const snapshot = monitoring ? await monitoring.snapshot().catch(() => undefined) : undefined;
         const { readOnlyChecks, likelyCauses, proposedPlan } = descriptor.diagnose(existing, snapshot);
         const diagnosisSummary = `Runbook ${existing.runbookSkill}: ${likelyCauses.join(" ")} (${readOnlyChecks.filter((c) => c.status === "fail").length} failed check(s); ${proposedPlan.length} confirmed remediation step(s) proposed).`;
-        const at = now();
-
-        const updated = await repo.atomically(async (store) => {
-          const current = await store.getIncident(context.workspace, id);
-          if (!current) throw new WorkspaceError("not_found", "There is no such operational incident in this organization.");
-          const nextState: IncidentState = current.state === "open" ? "investigating" : current.state;
-          const saved = await store.saveIncident({
-            ...current,
-            state: nextState,
-            diagnosisSummary,
-            timeline: [...current.timeline, {
-              id: randomUUID(),
-              at,
-              kind: "diagnosed",
-              actorId: context.actor.id,
-              summary: diagnosisSummary,
-              detail: {
-                runbookSkill: existing.runbookSkill,
-                failedChecks: readOnlyChecks.filter((c) => c.status === "fail").map((c) => c.id),
-                proposedSteps: proposedPlan.map((p) => p.stepId),
-              },
-            }],
-            updatedAt: at,
-          });
-          await events?.publish(context, aiopsEvents.changed.type, {
-            id: saved.id,
-            change: "diagnosed",
-            state: saved.state,
-            severity: saved.severity,
-            ...(saved.ownerUserId ? { ownerUserId: saved.ownerUserId } : {}),
-            actorId: context.actor.id,
-            summary: diagnosisSummary,
-          }, { subject: saved.id });
-          return saved;
-        });
-
-        const runbookStats = await repo.getRunbookStat(context.workspace, updated.runbookSkill);
+        // Strictly read-only query: never mutates incident state, timeline, updatedAt, or emits outbox events.
+        const runbookStats = await repo.getRunbookStat(context.workspace, existing.runbookSkill);
         return {
-          incident: updated,
-          runbookSkill: updated.runbookSkill,
-          requiredPrivilege: updated.requiredPrivilege,
+          incident: { ...existing, diagnosisSummary },
+          runbookSkill: existing.runbookSkill,
+          requiredPrivilege: existing.requiredPrivilege,
           readOnlyChecks,
           likelyCauses,
           proposedPlan,
@@ -712,6 +756,13 @@ export function aiopsService(options: AiopsServiceOptions): {
     make<{ id: string; stepId: string; confirmed: boolean; note?: string; verificationOutcome?: "auto" | "pass" | "fail" }>(
       aiopsCapabilities.incidentRemediate,
       async (input, context): Promise<IncidentRemediationResult> => {
+        // Autonomous agents, background agent wakes, and service accounts may NEVER execute mutating remediations.
+        if (context.actor.kind === "agent" || context.actor.kind === "service" || context.actor.agent?.onItsOwn === true) {
+          throw new WorkspaceError(
+            "forbidden",
+            "Autonomous agents and service accounts cannot execute mutating incident remediations without interactive human confirmation.",
+          );
+        }
         const repo = requireRepo();
         const existing = await repo.getIncident(context.workspace, input.id);
         if (!existing) throw new WorkspaceError("not_found", "There is no such operational incident in this organization.");
@@ -731,6 +782,20 @@ export function aiopsService(options: AiopsServiceOptions): {
             "precondition_failed",
             "Mutating remediation steps must be proposed via ask_for_plan and executed only after explicit human confirmation (confirmed: true).",
           );
+        }
+
+        // For any agent or delegated-app call, require server-verified human confirmation attached by the capability
+        // pipeline (approved confirmation request or approved ask_for_plan step) — never trust caller input alone.
+        let confirmedBy = context.actor.id;
+        if (agentCall(context)) {
+          const verified = verifiedConfirmationOf(context);
+          if (!verified) {
+            throw new WorkspaceError(
+              "precondition_failed",
+              "Agent or delegated remediation calls require server-verified human confirmation (confirmation request or approved ask_for_plan).",
+            );
+          }
+          confirmedBy = verified.confirmedBy ?? context.actor.id;
         }
 
         const descriptor = runbookRegistry[existing.runbookSkill];
@@ -757,7 +822,7 @@ export function aiopsService(options: AiopsServiceOptions): {
           runbookSkill: existing.runbookSkill,
           stepId: step.stepId,
           title: step.title,
-          confirmedBy: context.actor.id,
+          confirmedBy,
           status: verified ? "verified" : "failed",
           effectPreview: step.effectPreview,
           verified,
@@ -855,6 +920,7 @@ export function aiopsService(options: AiopsServiceOptions): {
           revisionProposed: outcome.revisionProposed,
         };
       },
+      { alwaysRequireConfirmation: true },
     ),
 
     make<{
@@ -889,92 +955,128 @@ export function aiopsService(options: AiopsServiceOptions): {
         }
 
         const snapshot = monitoring ? await monitoring.snapshot().catch(() => undefined) : undefined;
+        const unrestricted = await isCallerUnrestricted(context);
+        const orgPrivs = unrestricted ? undefined : await callerOrgWidePrivileges(context);
+        const canDomain = (priv: string) => unrestricted || Boolean(orgPrivs?.has(priv));
         const checks: PatrolCheckResult[] = [];
         const predictions: PatrolPrediction[] = [];
-        const patrolSignals: IncidentSignalInput[] = [];
+        const patrolSignals: { signal: IncidentSignalInput; requiredPrivilege: string }[] = [];
+
+        // Resolve privilege routing per patrol domain up front so synthetic overrides can be authorized strictly.
+        const backupRoute = await resolvePrivilegeRouting(context.workspace, "admin.retention.manage", ["admin.security.manage"]);
+        const certRoute = await resolvePrivilegeRouting(context.workspace, "admin.security.manage", ["identity.transport.read"]);
+        const storageRoute = await resolvePrivilegeRouting(context.workspace, "admin.storage.manage", ["admin.settings.manage"]);
+        const queueRoute = await resolvePrivilegeRouting(context.workspace, "admin.tasks.manage", ["admin.events.read"]);
+        const syncRoute = await resolvePrivilegeRouting(context.workspace, "automation.connections.manage", ["automation.flows.manage", "admin.tasks.manage"]);
+        const modelRoute = await resolvePrivilegeRouting(context.workspace, "models.connections.manage", ["models.budget.manage", "admin.settings.manage"]);
+
+        if (!unrestricted) {
+          const overrideChecks: [boolean, string, string][] = [
+            [input.backupAgeHours !== undefined, backupRoute.privilege, "backupAgeHours"],
+            [input.certificateDaysRemaining !== undefined, certRoute.privilege, "certificateDaysRemaining"],
+            [input.diskSamples !== undefined, storageRoute.privilege, "diskSamples"],
+            [input.failedFlows !== undefined || input.syncErrors !== undefined, syncRoute.privilege, "failedFlows/syncErrors"],
+            [input.budgetUsageRatio !== undefined, modelRoute.privilege, "budgetUsageRatio"],
+          ];
+          for (const [supplied, neededPriv, field] of overrideChecks) {
+            if (supplied && !canDomain(neededPriv)) {
+              throw new WorkspaceError(
+                "forbidden",
+                `Supplying synthetic patrol override "${field}" requires the organization-wide "${neededPriv}" privilege.`,
+              );
+            }
+          }
+        }
 
         // 1. Backups check (BP44)
-        const backupRoute = await resolvePrivilegeRouting(context.workspace, "admin.retention.manage", ["admin.security.manage"]);
         const backupAge = input.backupAgeHours ?? 6;
         const backupStatus = backupAge > 48 ? "critical" : backupAge > 24 ? "warning" : "ok";
-        checks.push({
-          id: "patrol.backups",
-          area: "backups",
-          status: backupStatus,
-          title: "Recent verified backups",
-          summary: backupStatus === "ok"
-            ? `Last verified backup completed ${backupAge}h ago.`
-            : `Last verified backup is ${backupAge}h old (exceeds 24h target).`,
-          requiredPrivilege: backupRoute.privilege,
-          runbookSkill: "ops-backups",
-          routedUserIds: backupRoute.holderIds,
-          detail: { backupAgeHours: backupAge },
-        });
-        if (backupStatus !== "ok") {
-          patrolSignals.push({
-            kind: "backup.stale",
-            component: "backups",
-            title: `Backup verification overdue (${backupAge}h)`,
-            summary: `Last verified backup completed ${backupAge} hours ago.`,
-            severity: backupStatus === "critical" ? "p0" : "p1",
-            source: "patrol",
+        if (canDomain(backupRoute.privilege)) {
+          checks.push({
+            id: "patrol.backups",
+            area: "backups",
+            status: backupStatus,
+            title: "Recent verified backups",
+            summary: backupStatus === "ok"
+              ? `Last verified backup completed ${backupAge}h ago.`
+              : `Last verified backup is ${backupAge}h old (exceeds 24h target).`,
+            requiredPrivilege: backupRoute.privilege,
+            runbookSkill: "ops-backups",
+            routedUserIds: backupRoute.holderIds,
+            detail: { backupAgeHours: backupAge },
           });
+          if (backupStatus !== "ok") {
+            patrolSignals.push({
+              requiredPrivilege: backupRoute.privilege,
+              signal: {
+                kind: "backup.stale",
+                component: "backups",
+                title: `Backup verification overdue (${backupAge}h)`,
+                summary: `Last verified backup completed ${backupAge} hours ago.`,
+                severity: backupStatus === "critical" ? "p0" : "p1",
+                source: "patrol",
+              },
+            });
+          }
         }
 
         // 2. TLS certificates > 14 days from expiry
-        const certRoute = await resolvePrivilegeRouting(context.workspace, "admin.security.manage", ["identity.transport.read"]);
         const snapshotMinCertDays = snapshot?.tls.certificates.length
           ? Math.min(...snapshot.tls.certificates.map((c) => c.expiresInSeconds / 86_400))
           : undefined;
         const certDays = input.certificateDaysRemaining ?? snapshotMinCertDays ?? 60;
         const certStatus = certDays <= 3 ? "critical" : certDays <= 14 ? "warning" : "ok";
-        checks.push({
-          id: "patrol.certificates",
-          area: "certificates",
-          status: certStatus,
-          title: "TLS certificate expiry (> 14 days)",
-          summary: certStatus === "ok"
-            ? `Nearest TLS certificate expires in ${Math.round(certDays)} days.`
-            : `TLS certificate expires in ${Math.round(certDays)} days (under 14-day threshold).`,
-          requiredPrivilege: certRoute.privilege,
-          runbookSkill: "ops-certificates",
-          routedUserIds: certRoute.holderIds,
-          detail: { daysRemaining: Math.round(certDays) },
-        });
-        if (certStatus !== "ok") {
-          const days = Math.max(1, Math.round(certDays));
-          const projectedAt = new Date(ranAt + days * DAY_MS).toISOString();
-          predictions.push({
-            id: randomUUID(),
-            kind: "certificate_expiry",
-            title: "TLS certificate expiry approaching",
-            summary: `TLS certificate expires in about ${days} days (${projectedAt.slice(0, 10)}).`,
-            daysRemaining: days,
-            projectedAt,
+        if (canDomain(certRoute.privilege)) {
+          checks.push({
+            id: "patrol.certificates",
+            area: "certificates",
+            status: certStatus,
+            title: "TLS certificate expiry (> 14 days)",
+            summary: certStatus === "ok"
+              ? `Nearest TLS certificate expires in ${Math.round(certDays)} days.`
+              : `TLS certificate expires in ${Math.round(certDays)} days (under 14-day threshold).`,
             requiredPrivilege: certRoute.privilege,
             runbookSkill: "ops-certificates",
             routedUserIds: certRoute.holderIds,
-            severity: certStatus === "critical" ? "p0" : "p1",
+            detail: { daysRemaining: Math.round(certDays) },
           });
-          patrolSignals.push({
-            kind: "certificate.expiring",
-            component: "certificates",
-            title: `TLS certificate expires in ${days} days`,
-            summary: `Certificate expires on ${projectedAt.slice(0, 10)}.`,
-            severity: certStatus === "critical" ? "p0" : "p1",
-            source: "patrol",
-          });
+          if (certStatus !== "ok") {
+            const days = Math.max(0, Math.min(MAX_PROJECTION_DAYS, Math.round(certDays)));
+            const projectedAt = new Date(ranAt + days * DAY_MS).toISOString();
+            predictions.push({
+              id: randomUUID(),
+              kind: "certificate_expiry",
+              title: "TLS certificate expiry approaching",
+              summary: `TLS certificate expires in about ${days} days (${projectedAt.slice(0, 10)}).`,
+              daysRemaining: days,
+              projectedAt,
+              requiredPrivilege: certRoute.privilege,
+              runbookSkill: "ops-certificates",
+              routedUserIds: certRoute.holderIds,
+              severity: certStatus === "critical" ? "p0" : "p1",
+            });
+            patrolSignals.push({
+              requiredPrivilege: certRoute.privilege,
+              signal: {
+                kind: "certificate.expiring",
+                component: "certificates",
+                title: `TLS certificate expires in ${days} days`,
+                summary: `Certificate expires on ${projectedAt.slice(0, 10)}.`,
+                severity: certStatus === "critical" ? "p0" : "p1",
+                source: "patrol",
+              },
+            });
+          }
         }
 
         // 3. Free disk & linear growth rate prediction (`"Disk full in about N days at this rate"`)
-        const storageRoute = await resolvePrivilegeRouting(context.workspace, "admin.storage.manage", ["admin.settings.manage"]);
         const samples = [...(input.diskSamples ?? [])].sort((a, b) => a.at - b.at);
         const latestDisk = samples.at(-1)
           ? {
               totalBytes: samples.at(-1)!.totalBytes,
               usedBytes: samples.at(-1)!.usedBytes,
               availableBytes: Math.max(0, samples.at(-1)!.totalBytes - samples.at(-1)!.usedBytes),
-              usageRatio: samples.at(-1)!.usedBytes / samples.at(-1)!.totalBytes,
+              usageRatio: samples.at(-1)!.totalBytes > 0 ? samples.at(-1)!.usedBytes / samples.at(-1)!.totalBytes : 1,
             }
           : snapshot?.storage.disk;
         let diskDaysRemaining: number | undefined;
@@ -984,11 +1086,19 @@ export function aiopsService(options: AiopsServiceOptions): {
           const lastSample = samples[samples.length - 1];
           const elapsedDays = (lastSample.at - firstSample.at) / DAY_MS;
           const growthBytes = lastSample.usedBytes - firstSample.usedBytes;
-          if (elapsedDays > 0 && growthBytes > 0) {
+          const available = Math.max(0, lastSample.totalBytes - lastSample.usedBytes);
+          if (available === 0) {
+            diskDaysRemaining = 0;
+            diskProjectedAt = new Date(ranAt).toISOString();
+          } else if (elapsedDays > 0 && growthBytes > 0) {
             const bytesPerDay = growthBytes / elapsedDays;
-            const available = Math.max(0, lastSample.totalBytes - lastSample.usedBytes);
-            diskDaysRemaining = Math.max(1, Math.round(available / bytesPerDay));
-            diskProjectedAt = new Date(ranAt + diskDaysRemaining * DAY_MS).toISOString();
+            const rawDays = available / bytesPerDay;
+            if (Number.isFinite(rawDays)) {
+              diskDaysRemaining = Math.max(1, Math.round(rawDays));
+              if (diskDaysRemaining <= MAX_PROJECTION_DAYS) {
+                diskProjectedAt = new Date(ranAt + diskDaysRemaining * DAY_MS).toISOString();
+              }
+            }
           }
         }
         const diskRatio = latestDisk?.usageRatio ?? 0.2;
@@ -997,155 +1107,174 @@ export function aiopsService(options: AiopsServiceOptions): {
           : diskRatio >= 0.8 || (diskDaysRemaining !== undefined && diskDaysRemaining <= 30)
             ? "warning"
             : "ok";
-        checks.push({
-          id: "patrol.disk",
-          area: "disk",
-          status: diskStatus,
-          title: "Free disk capacity & growth projection",
-          summary: diskDaysRemaining !== undefined
-            ? `Disk usage at ${Math.round(diskRatio * 100)}%. Disk full in about ${diskDaysRemaining} days at this rate.`
-            : `Disk usage at ${Math.round(diskRatio * 100)}%.`,
-          requiredPrivilege: storageRoute.privilege,
-          runbookSkill: "ops-disk-and-storage",
-          routedUserIds: storageRoute.holderIds,
-          detail: {
-            usageRatio: Number(diskRatio.toFixed(4)),
-            ...(diskDaysRemaining !== undefined ? { daysRemaining: diskDaysRemaining, projectedAt: diskProjectedAt } : {}),
-          },
-        });
-        if (diskDaysRemaining !== undefined && diskProjectedAt && diskDaysRemaining <= 60) {
-          const predSeverity: IncidentSeverity = diskDaysRemaining <= 7 ? "p0" : diskDaysRemaining <= 30 ? "p1" : "p2";
-          const predSummary = `Disk full in about ${diskDaysRemaining} days at this rate (projected ${diskProjectedAt.slice(0, 10)}).`;
-          predictions.push({
-            id: randomUUID(),
-            kind: "disk_full",
-            title: `Disk full in about ${diskDaysRemaining} days at this rate`,
-            summary: predSummary,
-            daysRemaining: diskDaysRemaining,
-            projectedAt: diskProjectedAt,
+        if (canDomain(storageRoute.privilege)) {
+          checks.push({
+            id: "patrol.disk",
+            area: "disk",
+            status: diskStatus,
+            title: "Free disk capacity & growth projection",
+            summary: diskDaysRemaining !== undefined
+              ? `Disk usage at ${Math.round(diskRatio * 100)}%. Disk full in about ${diskDaysRemaining} days at this rate.`
+              : `Disk usage at ${Math.round(diskRatio * 100)}%.`,
             requiredPrivilege: storageRoute.privilege,
             runbookSkill: "ops-disk-and-storage",
             routedUserIds: storageRoute.holderIds,
-            severity: predSeverity,
-            detail: { usageRatio: Number(diskRatio.toFixed(4)) },
+            detail: {
+              usageRatio: Number(diskRatio.toFixed(4)),
+              ...(diskDaysRemaining !== undefined ? { daysRemaining: diskDaysRemaining } : {}),
+              ...(diskProjectedAt !== undefined ? { projectedAt: diskProjectedAt } : {}),
+            },
           });
-          patrolSignals.push({
-            kind: "disk.exhaustion_predicted",
-            component: "storage",
-            title: `Disk full in about ${diskDaysRemaining} days at this rate`,
-            summary: predSummary,
-            severity: predSeverity,
-            source: "patrol",
-            metrics: { daysRemaining: diskDaysRemaining, usageRatio: diskRatio },
-          });
+          if (diskDaysRemaining !== undefined && diskProjectedAt && diskDaysRemaining <= 60) {
+            const predSeverity: IncidentSeverity = diskDaysRemaining <= 7 ? "p0" : diskDaysRemaining <= 30 ? "p1" : "p2";
+            const predSummary = `Disk full in about ${diskDaysRemaining} days at this rate (projected ${diskProjectedAt.slice(0, 10)}).`;
+            predictions.push({
+              id: randomUUID(),
+              kind: "disk_full",
+              title: `Disk full in about ${diskDaysRemaining} days at this rate`,
+              summary: predSummary,
+              daysRemaining: diskDaysRemaining,
+              projectedAt: diskProjectedAt,
+              requiredPrivilege: storageRoute.privilege,
+              runbookSkill: "ops-disk-and-storage",
+              routedUserIds: storageRoute.holderIds,
+              severity: predSeverity,
+              detail: { usageRatio: Number(diskRatio.toFixed(4)) },
+            });
+            patrolSignals.push({
+              requiredPrivilege: storageRoute.privilege,
+              signal: {
+                kind: "disk.exhaustion_predicted",
+                component: "storage",
+                title: `Disk full in about ${diskDaysRemaining} days at this rate`,
+                summary: predSummary,
+                severity: predSeverity,
+                source: "patrol",
+                metrics: { daysRemaining: diskDaysRemaining, usageRatio: diskRatio },
+              },
+            });
+          }
         }
 
         // 4. Queue depth & outbox lag
-        const queueRoute = await resolvePrivilegeRouting(context.workspace, "admin.tasks.manage", ["admin.events.read"]);
         const failedTasks = snapshot?.queues.totalFailed ?? 0;
         const queuedTasks = snapshot?.queues.totalQueued ?? 0;
         const queueStatus = failedTasks >= 10 || queuedTasks >= 500 ? "critical" : failedTasks > 0 || queuedTasks >= 100 ? "warning" : "ok";
-        checks.push({
-          id: "patrol.queues",
-          area: "queues",
-          status: queueStatus,
-          title: "Task queue depth & worker health",
-          summary: `Queues: ${queuedTasks} queued, ${failedTasks} failed.`,
-          requiredPrivilege: queueRoute.privilege,
-          runbookSkill: "ops-queues-and-workers",
-          routedUserIds: queueRoute.holderIds,
-          detail: { queuedTasks, failedTasks },
-        });
-        if (queueStatus !== "ok") {
-          patrolSignals.push({
-            kind: "queue.depth_high",
-            component: "queues",
-            title: `Queue backlog detected (${queuedTasks} queued, ${failedTasks} failed)`,
-            severity: queueStatus === "critical" ? "p0" : "p1",
-            source: "patrol",
+        if (canDomain(queueRoute.privilege)) {
+          checks.push({
+            id: "patrol.queues",
+            area: "queues",
+            status: queueStatus,
+            title: "Task queue depth & worker health",
+            summary: `Queues: ${queuedTasks} queued, ${failedTasks} failed.`,
+            requiredPrivilege: queueRoute.privilege,
+            runbookSkill: "ops-queues-and-workers",
+            routedUserIds: queueRoute.holderIds,
+            detail: { queuedTasks, failedTasks },
           });
+          if (queueStatus !== "ok") {
+            patrolSignals.push({
+              requiredPrivilege: queueRoute.privilege,
+              signal: {
+                kind: "queue.depth_high",
+                component: "queues",
+                title: `Queue backlog detected (${queuedTasks} queued, ${failedTasks} failed)`,
+                severity: queueStatus === "critical" ? "p0" : "p1",
+                source: "patrol",
+              },
+            });
+          }
         }
 
         // 5. Failed flows & 6. Data sync errors (BP52)
-        const syncRoute = await resolvePrivilegeRouting(context.workspace, "automation.connections.manage", ["automation.flows.manage", "admin.tasks.manage"]);
         const failedFlows = input.failedFlows ?? 0;
         const syncErrors = input.syncErrors ?? 0;
         const flowStatus = failedFlows >= 10 ? "critical" : failedFlows > 0 ? "warning" : "ok";
-        checks.push({
-          id: "patrol.flows",
-          area: "flows",
-          status: flowStatus,
-          title: "Automation flow runs",
-          summary: failedFlows === 0 ? "No failed flow runs detected." : `${failedFlows} failed flow run(s) detected.`,
-          requiredPrivilege: syncRoute.privilege,
-          runbookSkill: "ops-data-sync",
-          routedUserIds: syncRoute.holderIds,
-          detail: { failedFlows },
-        });
         const syncStatus = syncErrors >= 5 ? "critical" : syncErrors > 0 ? "warning" : "ok";
-        checks.push({
-          id: "patrol.data_sync",
-          area: "data_sync",
-          status: syncStatus,
-          title: "Data sync & import pipelines",
-          summary: syncErrors === 0 ? "All data sync pipelines healthy." : `${syncErrors} data sync error(s) detected.`,
-          requiredPrivilege: syncRoute.privilege,
-          runbookSkill: "ops-data-sync",
-          routedUserIds: syncRoute.holderIds,
-          detail: { syncErrors },
-        });
-        if (failedFlows > 0 || syncErrors > 0) {
-          patrolSignals.push({
-            kind: "data_sync.error",
-            component: "data.sync",
-            title: `Data sync / flow failures (${failedFlows} failed flows, ${syncErrors} sync errors)`,
-            severity: flowStatus === "critical" || syncStatus === "critical" ? "p0" : "p1",
-            source: "patrol",
+        if (canDomain(syncRoute.privilege)) {
+          checks.push({
+            id: "patrol.flows",
+            area: "flows",
+            status: flowStatus,
+            title: "Automation flow runs",
+            summary: failedFlows === 0 ? "No failed flow runs detected." : `${failedFlows} failed flow run(s) detected.`,
+            requiredPrivilege: syncRoute.privilege,
+            runbookSkill: "ops-data-sync",
+            routedUserIds: syncRoute.holderIds,
+            detail: { failedFlows },
           });
+          checks.push({
+            id: "patrol.data_sync",
+            area: "data_sync",
+            status: syncStatus,
+            title: "Data sync & import pipelines",
+            summary: syncErrors === 0 ? "All data sync pipelines healthy." : `${syncErrors} data sync error(s) detected.`,
+            requiredPrivilege: syncRoute.privilege,
+            runbookSkill: "ops-data-sync",
+            routedUserIds: syncRoute.holderIds,
+            detail: { syncErrors },
+          });
+          if (failedFlows > 0 || syncErrors > 0) {
+            patrolSignals.push({
+              requiredPrivilege: syncRoute.privilege,
+              signal: {
+                kind: "data_sync.error",
+                component: "data.sync",
+                title: `Data sync / flow failures (${failedFlows} failed flows, ${syncErrors} sync errors)`,
+                severity: flowStatus === "critical" || syncStatus === "critical" ? "p0" : "p1",
+                source: "patrol",
+              },
+            });
+          }
         }
 
         // 7. Model spend vs budgets
-        const modelRoute = await resolvePrivilegeRouting(context.workspace, "models.connections.manage", ["models.budget.manage", "admin.settings.manage"]);
         const budgetRatio = input.budgetUsageRatio ?? 0.25;
         const modelStatus = budgetRatio >= 1.0 ? "critical" : budgetRatio >= 0.85 ? "warning" : "ok";
-        checks.push({
-          id: "patrol.models_budget",
-          area: "models",
-          status: modelStatus,
-          title: "Model provider spend vs monthly budget",
-          summary: `Current model spend is ${Math.round(budgetRatio * 100)}% of monthly budget.`,
-          requiredPrivilege: modelRoute.privilege,
-          runbookSkill: "ops-model-providers",
-          routedUserIds: modelRoute.holderIds,
-          detail: { budgetUsageRatio: budgetRatio },
-        });
-        if (modelStatus !== "ok") {
-          const daysLeft = budgetRatio >= 1 ? 0 : Math.max(1, Math.round((1 - budgetRatio) * 30));
-          const projectedAt = new Date(ranAt + daysLeft * DAY_MS).toISOString();
-          predictions.push({
-            id: randomUUID(),
-            kind: "budget_exhaustion",
-            title: "Model monthly budget nearing exhaustion",
-            summary: `Model spend at ${Math.round(budgetRatio * 100)}% of budget; exhaustion projected in about ${daysLeft} days.`,
-            daysRemaining: daysLeft,
-            projectedAt,
+        if (canDomain(modelRoute.privilege)) {
+          checks.push({
+            id: "patrol.models_budget",
+            area: "models",
+            status: modelStatus,
+            title: "Model provider spend vs monthly budget",
+            summary: `Current model spend is ${Math.round(budgetRatio * 100)}% of monthly budget.`,
             requiredPrivilege: modelRoute.privilege,
             runbookSkill: "ops-model-providers",
             routedUserIds: modelRoute.holderIds,
-            severity: modelStatus === "critical" ? "p0" : "p1",
+            detail: { budgetUsageRatio: budgetRatio },
           });
-          patrolSignals.push({
-            kind: "model.budget_threshold",
-            component: "models",
-            title: `Model spend reached ${Math.round(budgetRatio * 100)}% of budget`,
-            severity: modelStatus === "critical" ? "p0" : "p1",
-            source: "patrol",
-          });
+          if (modelStatus !== "ok") {
+            const daysLeft = budgetRatio >= 1 ? 0 : Math.max(1, Math.min(MAX_PROJECTION_DAYS, Math.round((1 - budgetRatio) * 30)));
+            const projectedAt = new Date(ranAt + daysLeft * DAY_MS).toISOString();
+            predictions.push({
+              id: randomUUID(),
+              kind: "budget_exhaustion",
+              title: "Model monthly budget nearing exhaustion",
+              summary: `Model spend at ${Math.round(budgetRatio * 100)}% of budget; exhaustion projected in about ${daysLeft} days.`,
+              daysRemaining: daysLeft,
+              projectedAt,
+              requiredPrivilege: modelRoute.privilege,
+              runbookSkill: "ops-model-providers",
+              routedUserIds: modelRoute.holderIds,
+              severity: modelStatus === "critical" ? "p0" : "p1",
+            });
+            patrolSignals.push({
+              requiredPrivilege: modelRoute.privilege,
+              signal: {
+                kind: "model.budget_threshold",
+                component: "models",
+                title: `Model spend reached ${Math.round(budgetRatio * 100)}% of budget`,
+                severity: modelStatus === "critical" ? "p0" : "p1",
+                source: "patrol",
+              },
+            });
+          }
         }
 
         let incidentsOpened = 0;
         if (input.openIncidents !== false) {
-          for (const signal of patrolSignals) {
+          for (const { signal, requiredPrivilege } of patrolSignals) {
+            if (!canDomain(requiredPrivilege)) continue;
             const corr = await ingestAndCorrelateSignals(context, [signal]);
             if (corr.created) incidentsOpened++;
           }
@@ -1171,7 +1300,14 @@ export function aiopsService(options: AiopsServiceOptions): {
       aiopsCapabilities.patrolList,
       async ({ limit }, context) => {
         await requireAnyAdminStanding(context);
-        return requireRepo().listPatrolRuns(context.workspace, limit ?? 20);
+        const runs = await requireRepo().listPatrolRuns(context.workspace, limit ?? 20);
+        if (await isCallerUnrestricted(context)) return runs;
+        const orgPrivs = await callerOrgWidePrivileges(context);
+        return runs.map((run) => ({
+          ...run,
+          checks: run.checks.filter((c) => orgPrivs.has(c.requiredPrivilege)),
+          predictions: run.predictions.filter((p) => orgPrivs.has(p.requiredPrivilege)),
+        }));
       },
     ),
 
@@ -1190,6 +1326,9 @@ export function aiopsService(options: AiopsServiceOptions): {
         const trimmed = reason.trim();
         if (!trimmed) {
           throw new WorkspaceError("invalid_input", "Provide a clear reason for activating Emergency Stop.");
+        }
+        if (recordedFirst(context) && !audit) {
+          throw new Unrecorded();
         }
         const at = now();
         const repo = requireRepo();
@@ -1215,9 +1354,6 @@ export function aiopsService(options: AiopsServiceOptions): {
             outcome: "done",
           },
         });
-        if (recordedFirst(context) && !audit) {
-          throw new Unrecorded();
-        }
         return saved;
       },
     ),
@@ -1226,6 +1362,9 @@ export function aiopsService(options: AiopsServiceOptions): {
       aiopsCapabilities.emergencyStopLift,
       async ({ note }, context): Promise<EmergencyStopState> => {
         await assertCanControlEmergencyStop(context);
+        if (recordedFirst(context) && !audit) {
+          throw new Unrecorded();
+        }
         const at = now();
         const repo = requireRepo();
         const prev = await readEmergencyStop(context.workspace);
@@ -1253,9 +1392,6 @@ export function aiopsService(options: AiopsServiceOptions): {
             outcome: "done",
           },
         });
-        if (recordedFirst(context) && !audit) {
-          throw new Unrecorded();
-        }
         return saved;
       },
     ),
@@ -1275,19 +1411,67 @@ export function aiopsService(options: AiopsServiceOptions): {
         if (!definition) {
           throw new WorkspaceError("not_found", `${key} is not a setting of this server.`);
         }
-        // Check scoped setting prefix if caller is not an unrestricted org admin.
-        const grant = grantedAdminPrivilege(context);
-        if (!await isCallerUnrestricted(context) && grant?.settingPrefixes && !privilegeCoversSettingKey({ settingPrefixes: grant.settingPrefixes }, key)) {
-          throw new WorkspaceError("forbidden", `Your administrative privileges do not cover setting "${key}".`);
+        // Deployment-only settings (environment/file only) are strictly restricted to deployment administrators.
+        if (!definition.scopes.length && !context.scopes.includes("admin")) {
+          throw new WorkspaceError("forbidden", `Deployment-only setting "${key}" can only be inspected by deployment administrators.`);
         }
 
+        const deptId = input.departmentId?.trim() || undefined;
+        const groupId = input.groupId?.trim() || undefined;
+        const userId = input.userId?.trim() || undefined;
         const targetScope: "organization" | "department" | "group" | "user" = input.scope
-          ?? (input.departmentId ? "department" : input.groupId ? "group" : input.userId ? "user" : "organization");
+          ?? (deptId ? "department" : groupId ? "group" : userId ? "user" : "organization");
+
+        const unrestricted = await isCallerUnrestricted(context);
+        const grant = grantedAdminPrivilege(context);
+        if (!unrestricted) {
+          if (!grant) {
+            throw new WorkspaceError("forbidden", `Your administrative privileges do not cover setting "${key}".`);
+          }
+          if (grant.mode === "department") {
+            if (!deptId || targetScope !== "department" || groupId || userId) {
+              throw new WorkspaceError(
+                "forbidden",
+                "Department-scoped administrators may only inspect department-scoped settings for their assigned departments.",
+              );
+            }
+            if (memberships?.departmentExists && !await memberships.departmentExists(context.workspace, deptId)) {
+              throw new WorkspaceError("not_found", "There is no such department in this organization.");
+            }
+            const deptPrefixes = adminPrivileges
+              ? await adminPrivileges.settingPrefixesFor(context, { scope: "department", departmentId: deptId })
+              : grant.settingPrefixes;
+            if (!deptPrefixes || !privilegeCoversSettingKey({ settingPrefixes: deptPrefixes }, key)) {
+              throw new WorkspaceError("forbidden", `Your department administrative privileges do not cover setting "${key}".`);
+            }
+          } else {
+            const orgPrefixes = adminPrivileges
+              ? await adminPrivileges.settingPrefixesFor(context, { scope: "organization" })
+              : grant.settingPrefixes;
+            if (!orgPrefixes || !privilegeCoversSettingKey({ settingPrefixes: orgPrefixes }, key)) {
+              throw new WorkspaceError("forbidden", `Your administrative privileges do not cover setting "${key}".`);
+            }
+          }
+        }
+
+        if (deptId && memberships?.departmentExists && !await memberships.departmentExists(context.workspace, deptId)) {
+          throw new WorkspaceError("not_found", "There is no such department in this organization.");
+        }
+        if (groupId && memberships?.groupExists && !await memberships.groupExists(context.workspace, groupId)) {
+          throw new WorkspaceError("not_found", "There is no such group in this organization.");
+        }
+        if (userId && memberships?.memberIds) {
+          const members = await memberships.memberIds(context.workspace);
+          if (!members.includes(userId)) {
+            throw new WorkspaceError("not_found", "There is no such member in this organization.");
+          }
+        }
+
         const at: ConfigContext = {
           organization: context.workspace,
-          ...(input.departmentId ? { department: input.departmentId } : {}),
-          ...(input.groupId ? { group: input.groupId } : {}),
-          ...(input.userId ? { user: input.userId } : targetScope === "user" ? { user: context.actor.id } : {}),
+          ...(deptId ? { department: deptId } : {}),
+          ...(groupId ? { group: groupId } : {}),
+          ...(userId ? { user: userId } : targetScope === "user" ? { user: context.actor.id } : {}),
         };
         const effective = await configuration.resolve(key, at);
         const isSecret = definition.type === "secret";
@@ -1325,44 +1509,44 @@ export function aiopsService(options: AiopsServiceOptions): {
           });
         }
         let own = orgStored;
-        if (input.departmentId && definition.scopes.includes("department")) {
-          const deptStored = await configuration.stored(key, "department", { organization: context.workspace, department: input.departmentId });
+        if (deptId && definition.scopes.includes("department")) {
+          const deptStored = await configuration.stored(key, "department", { organization: context.workspace, department: deptId });
           if (targetScope === "department") own = deptStored;
           if (deptStored.value !== undefined || deptStored.set || deptStored.lock) {
             layers.push({
               layer: "department",
-              scopeId: input.departmentId,
+              scopeId: deptId,
               ...(isSecret ? { set: deptStored.set } : deptStored.value !== undefined ? { value: deptStored.value } : {}),
               ...(deptStored.lock ? { lock: deptStored.lock } : {}),
-              active: effective.source === "department" && effective.sourceDepartment === input.departmentId,
+              active: effective.source === "department" && effective.sourceDepartment === deptId,
               note: deptStored.lock
-                ? `Locked at department ${input.departmentId}: ${deptStored.lock}`
-                : effective.source === "department" && effective.sourceDepartment === input.departmentId
+                ? `Locked at department ${deptId}: ${deptStored.lock}`
+                : effective.source === "department" && effective.sourceDepartment === deptId
                   ? "Active department policy value."
                   : "Configured at department layer.",
             });
           }
         }
-        if (input.groupId && definition.scopes.includes("group")) {
-          const groupStored = await configuration.stored(key, "group", { organization: context.workspace, group: input.groupId });
+        if (groupId && definition.scopes.includes("group")) {
+          const groupStored = await configuration.stored(key, "group", { organization: context.workspace, group: groupId });
           if (targetScope === "group") own = groupStored;
           if (groupStored.value !== undefined || groupStored.set || groupStored.lock) {
             layers.push({
               layer: "group",
-              scopeId: input.groupId,
+              scopeId: groupId,
               ...(isSecret ? { set: groupStored.set } : groupStored.value !== undefined ? { value: groupStored.value } : {}),
               ...(groupStored.lock ? { lock: groupStored.lock } : {}),
-              active: effective.source === "group" && Boolean(effective.sourceGroups?.includes(input.groupId)),
+              active: effective.source === "group" && Boolean(effective.sourceGroups?.includes(groupId)),
               note: groupStored.lock
-                ? `Locked at group ${input.groupId}: ${groupStored.lock}`
-                : effective.source === "group" && effective.sourceGroups?.includes(input.groupId)
+                ? `Locked at group ${groupId}: ${groupStored.lock}`
+                : effective.source === "group" && effective.sourceGroups?.includes(groupId)
                   ? "Active group exception value."
                   : "Configured at group layer.",
             });
           }
         }
-        if ((input.userId || targetScope === "user") && definition.scopes.includes("user")) {
-          const targetUserId = input.userId ?? context.actor.id;
+        if ((userId || targetScope === "user") && definition.scopes.includes("user")) {
+          const targetUserId = userId ?? context.actor.id;
           const userStored = await configuration.stored(key, "user", { organization: context.workspace, user: targetUserId });
           if (targetScope === "user") own = userStored;
           if (userStored.value !== undefined || userStored.set) {
@@ -1440,8 +1624,21 @@ export function aiopsService(options: AiopsServiceOptions): {
           tags: ["admin"],
         },
       }, async (request) => {
-        const workspaceId = request.principal?.workspace?.id ?? "default";
-        return readEmergencyStop(workspaceId);
+        const workspace = request.principal?.workspace;
+        if (!workspace?.id) {
+          throw new WorkspaceError("forbidden", "An active organization is required.");
+        }
+        if (workspace.role === "guest") {
+          return { workspaceId: workspace.id, active: false, updatedAt: 0 };
+        }
+        const state = await readEmergencyStop(workspace.id);
+        // Minimize disclosure on the workspace-wide banner route: never expose actor IDs or historical post-lift reasons.
+        return {
+          workspaceId: workspace.id,
+          active: state.active,
+          ...(state.active && state.reason ? { reason: state.reason } : {}),
+          updatedAt: state.updatedAt,
+        };
       });
     },
   };

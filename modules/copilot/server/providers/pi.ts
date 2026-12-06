@@ -68,7 +68,7 @@ export function modelMessages(transcript: PiMessage[]): Message[] {
  * The stream function pi calls for every model request: one `ModelService.generate` with the run's use, its text
  * streamed to pi as it arrives and its tool calls handed over at the end. A failure is told in the stream, as pi asks.
  */
-export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns">): StreamFn {
+export function streamOver(models: Pick<ModelService, "generate">, task: Pick<AgentTask, "use" | "context" | "sourceRead" | "authorizeSources" | "maxTurns" | "onModelSource">): StreamFn {
   let requestedSource = false;
   let requestedAttachments = false;
   let requestedDraft = false;
@@ -180,6 +180,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
             ...(proposal && { output: proposal === "slideTitle" ? slideTitle : proposal === "slideText" ? slideText : replyBody }),
             ...(!needsSource && !compose && !proposal && !conversationSummary && !documents && { onText: add }),
           }, task.context);
+          if (answer.source) task.onModelSource?.(answer.source);
         }
         if (proposal && answer.finish !== "stop") throw new Error("The model did not complete the proposed wording.");
         if (conversationSummary) {

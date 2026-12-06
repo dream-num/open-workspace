@@ -34,7 +34,7 @@ export interface LearningRolloutFilter {
   status?: LearningRolloutStatus;
 }
 
-export interface LearningRepository {
+export interface LearningStore {
   listPolicies(workspace: string): Promise<LearningCapturePolicy[]>;
   getPolicy(workspace: string, scopeType: LearningPolicyScope, scopeId: string, app: string): Promise<LearningCapturePolicy | undefined>;
   putPolicy(policy: LearningCapturePolicy): Promise<void>;
@@ -85,6 +85,10 @@ export interface LearningRepository {
   listRollouts(workspace: string, filter?: LearningRolloutFilter): Promise<ModelRolloutRule[]>;
 }
 
+export interface LearningRepository extends LearningStore {
+  atomically<T>(work: (store: LearningStore) => Promise<T>): Promise<T>;
+}
+
 export const LEARNING_REPOSITORY = token<LearningRepository>(
   "models.learning.repository",
   "where learning capture policies, captures, datasets, releases, exports, erasures, evaluations and rollouts are kept",
@@ -112,7 +116,7 @@ export function memoryLearning(): LearningRepository {
   const sampleKey = (w: string, r: string, id: string) => `${w}\0${r}\0${id}`;
   const contribKey = (w: string, r: string, u: string) => `${w}\0${r}\0${u}`;
 
-  return {
+  const store: LearningStore = {
     async listPolicies(workspace) {
       return [...policies.values()].filter((p) => p.workspace === workspace).sort((a, b) =>
         a.scopeType.localeCompare(b.scopeType) || a.scopeId.localeCompare(b.scopeId) || a.app.localeCompare(b.app)).map(clone);
@@ -321,5 +325,10 @@ export function memoryLearning(): LearningRepository {
         .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
         .map(clone);
     },
+  };
+
+  return {
+    ...store,
+    atomically: async (work) => work(store),
   };
 }

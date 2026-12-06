@@ -23,7 +23,7 @@ import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { AUDIENCE_ANSWERS, INDEXING_CONTROLS, PASSAGE_SOURCES, PDF_PASSAGES, SHARED_FILE_ANSWERS, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
-import { ONTOLOGY_INFO } from "@open-workspace/server-core/learning";
+import { LEARNING_GOVERNANCE, ONTOLOGY_INFO, type CitedQaCandidate } from "@open-workspace/server-core/learning";
 import { PLATFORM_API, SERVICE_LABELS, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
@@ -53,7 +53,7 @@ const extractionSources = [
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS, ONTOLOGY_INFO],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS, LEARNING_GOVERNANCE], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS, ONTOLOGY_INFO],
     events: [{ type: "knowledge.expertise.changed", version: 1, resource: knowledgeProfile, audience: "actor", flowSubjectRead: true, description: "An employee changed their own expertise suggestions. No names or source text travel in the event.",
       data: { type: "object", required: ["hidden"], properties: { hidden: { type: "boolean" } } } }, { type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
       type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },
@@ -187,6 +187,68 @@ export const knowledge: ServerModule = {
           version: state.published,
           types: [...new Set([...described.types.map((t) => t.id), ...published.filter((m) => m.kind === "type").map((m) => m.id)])],
         };
+      },
+      async citedQaCandidates(context, options) {
+        const governance = services.find(LEARNING_GOVERNANCE);
+        if (!governance?.isFileOrgWide) return [];
+        const limit = Math.min(Math.max(options?.limit ?? 100, 1), 250);
+        const deptFilter = options?.departments?.length ? new Set(options.departments) : undefined;
+        const changes = await store.searchChanges(context.workspace, { version: 0, key: "" }, Math.min(limit * 3, 500));
+        const passageIds: string[] = [];
+        for (const change of changes) {
+          if (passageIds.length >= limit * 4) break;
+          const exported = await store.searchExport(context.workspace, change.key, "", 4);
+          for (const entry of exported) {
+            if (entry.type === "drive.file" || entry.type === "file") passageIds.push(entry.id);
+          }
+        }
+        if (!passageIds.length) return [];
+        const rows = await store.searchPassages(context.workspace, passageIds);
+        const passages = rows.map((r) => r.passage);
+        const visibleIds = await index.visible(context, passages);
+        const orgWideCache = new Map<string, boolean>();
+        const results: CitedQaCandidate[] = [];
+        for (const passage of passages) {
+          if (results.length >= limit) break;
+          if (!visibleIds.has(passage.id)) continue;
+          const resType = passage.resource.type;
+          const resId = passage.resource.id;
+          if (resType !== "drive.file" && resType !== "file") continue;
+          let isOrgWide = orgWideCache.get(resId);
+          if (isOrgWide === undefined) {
+            isOrgWide = await governance.isFileOrgWide(context.workspace, resId);
+            orgWideCache.set(resId, isOrgWide);
+          }
+          if (!isOrgWide) continue;
+          const text = passage.text.trim();
+          if (text.length < 24) continue;
+          let departmentId: string | undefined;
+          if (passage.people?.length && memberships?.departmentChain) {
+            for (const personId of passage.people) {
+              const chain = await memberships.departmentChain(context.workspace, { user: personId }).catch(() => []);
+              const primary = chain.at(-1);
+              if (primary) {
+                departmentId = primary;
+                if (!deptFilter || deptFilter.has(primary)) break;
+              }
+            }
+          }
+          if (deptFilter && (!departmentId || !deptFilter.has(departmentId))) continue;
+          const firstLine = text.split(/\r?\n/, 1)[0]?.trim() ?? "";
+          const title = firstLine.length > 0 && firstLine.length <= 80 ? firstLine : `Document ${resId}`;
+          results.push({
+            id: `kg-qa-${passage.id}`,
+            question: `What does "${title}" state regarding this organization topic?`,
+            answer: text.slice(0, 1200),
+            ...(departmentId ? { departmentId } : {}),
+            audience: "org_wide",
+            citations: [{ resourceType: resType, resourceId: resId, quote: text.slice(0, 320) }],
+            sourceResourceType: resType,
+            sourceResourceId: resId,
+            createdAt: passage.updatedAt,
+          });
+        }
+        return results;
       },
     });
     const searchSources = workspaceSearch(index, queries, key, off, (workspace, module, places) => store.enabled(workspace, module, places),

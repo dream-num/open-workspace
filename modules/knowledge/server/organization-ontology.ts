@@ -46,6 +46,14 @@ function fieldsOf(entity: KnowledgeEntity, mapping: OntologyMapping): Record<str
   });
   return Object.fromEntries(values);
 }
+/** Shared deterministic `org.*` term id generator used by both `propose` and the ontology graph view. */
+function suggestedTermId(label: string, taken: ReadonlySet<string>): string {
+  const digest = createHash("sha256").update(label).digest("hex").slice(0, 8);
+  const ascii = label.normalize("NFKD").match(/[A-Za-z][A-Za-z0-9]*/g)?.map((word) => word[0].toUpperCase() + word.slice(1)).join("");
+  const stem = (ascii || "Topic" + digest).slice(0, 38);
+  return "org." + (taken.has("org." + stem) ? stem + digest : stem);
+}
+
 export function organizationOntology(store: KnowledgeRepository, graph: Graph, memberships: Memberships | undefined, events: Events, registry?: CapabilityRegistry, suggestionsEnabled: (workspace: string) => Promise<boolean> = async () => false) {
   async function reviewEditor(context: ExecutionContext) {
     if (!context.scopes.includes("admin") && memberships) {
@@ -144,10 +152,7 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
       }
       if (state.revision !== state.published && (await active(context)).some(mapping => mapping.topic === input.label)) throw noSuggestion();
       if (state.revision !== input.expectedRevision || state.mappings.length >= 100) throw new WorkspaceError("conflict", "Review the current mapping draft before adding another type.");
-      const digest = createHash("sha256").update(input.label).digest("hex").slice(0, 8);
-      const ascii = input.label.normalize("NFKD").match(/[A-Za-z][A-Za-z0-9]*/g)?.map(word => word[0].toUpperCase() + word.slice(1)).join("");
-      const stem = (ascii || "Topic" + digest).slice(0, 38);
-      const id = "org." + (state.mappings.some(mapping => mapping.id === "org." + stem) ? stem + digest : stem);
+      const id = suggestedTermId(input.label, new Set(state.mappings.map((mapping) => mapping.id)));
       const mapping: OntologyMapping = { id, source: "Topic", kind: "type", topic: input.label, description: input.label, fields: [{ name: "name", source: "name" }] };
       const mappings = [...state.mappings, mapping];
       validate(mappings, await graph.describe(context));
@@ -358,10 +363,7 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
         const page = await graph.recurring(context, { excluded });
         for (const suggestion of page.suggestions) {
           registerSource("organization");
-          const digest = createHash("sha256").update(suggestion.label).digest("hex").slice(0, 6);
-          const ascii = suggestion.label.normalize("NFKD").match(/[A-Za-z][A-Za-z0-9]*/g)?.map((w) => w[0].toUpperCase() + w.slice(1)).join("");
-          const stem = (ascii || `Topic${digest}`).slice(0, 38);
-          const id = `org.${nodeIds.has(`org.${stem}`) ? stem + digest : stem}`;
+          const id = suggestedTermId(suggestion.label, nodeIds);
           nodeIds.add(id);
           nodes.push({
             id,
@@ -395,12 +397,12 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
         }
       }
 
-      // Apply optional source filter
+      // Apply optional source filter — include only edges whose both endpoints remain in the filtered graph.
       const sourceFilter = input.source?.trim();
       const filteredNodes = sourceFilter ? nodes.filter((n) => n.sourceGroup === sourceFilter) : nodes;
       const filteredNodeIds = new Set(filteredNodes.map((n) => n.id));
       const filteredEdges = sourceFilter
-        ? edges.filter((e) => e.sourceGroup === sourceFilter || (filteredNodeIds.has(e.from) && filteredNodeIds.has(e.to)))
+        ? edges.filter((e) => filteredNodeIds.has(e.from) && filteredNodeIds.has(e.to))
         : edges;
 
       const result: OntologyGraphView = {

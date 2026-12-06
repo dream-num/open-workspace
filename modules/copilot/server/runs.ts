@@ -180,6 +180,7 @@ interface Live {
   events: RunEvent[];
   listeners: Set<() => void>;
   agent?: AgentRun;
+  modelSource?: { connection: string; model: string; provider: string };
   asks: Map<string, { ask: RunAsk; settle: (allow: boolean) => void }>;
   gates: Map<string, GateAnswer>;
   texts: Map<string, string>;
@@ -1206,8 +1207,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       ...(record.state === "done" && live.slideParagraphs && { slideParagraphs: live.slideParagraphs }), ...(live.record.error ? { error: live.record.error } : {}) });
     const key = runKey(record.workspace, record.id);
     setTimeout(() => { if (lives.get(key) === live) lives.delete(key); }, KEEP_MS).unref?.();
-    // BP54: push structure-only (or opt-in department content) trajectory capture without blocking the run.
-    if (options.learningCapture && record.state === "done" && live.base.actor.kind === "person") {
+    // BP54: push structure-only (or opt-in department content) trajectory capture without blocking the run; never capture guests.
+    if (options.learningCapture && record.state === "done" && live.base.actor.kind === "person" && live.base.role !== "guest") {
       const doneSteps = record.steps.filter((s) => s.capability !== ANSWER_TOOL);
       const capabilityIds = [...new Set(doneSteps.filter((s) => s.outcome === "done").map((s) => s.capability))];
       const approvals = doneSteps.map((s) => ({
@@ -1224,6 +1225,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       void options.learningCapture.recordTrajectory(live.base, {
         app: "copilot",
         outcome: hasApproved ? "approved" : hasDeclined ? "declined" : "accepted",
+        ...(live.modelSource ? { modelId: live.modelSource.model, provider: live.modelSource.provider } : {}),
         capabilityIds,
         objectTypes,
         approvals,
@@ -1529,7 +1531,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           await requireKeptRun(live);
           await currentCitations(sources, registry, await sourceCaller(record, context));
         });
-        live.agent = provider.start({ system, ...(sourceRead && { sourceRead }), ...(authorizeSources && { authorizeSources }), history: bounded ? [] : earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })), prompt, use: CHAT_USE, maxTurns, context }, tools, hooks(live));
+        live.agent = provider.start({
+          system, ...(sourceRead && { sourceRead }), ...(authorizeSources && { authorizeSources }),
+          history: bounded ? [] : earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })),
+          prompt, use: CHAT_USE, maxTurns, context,
+          onModelSource: (src) => { live.modelSource = src; },
+        }, tools, hooks(live));
         const abort = () => stop(live);
         signal?.addEventListener("abort", abort, { once: true });
         void live.agent.done.then((result) => finish(live, result), () => finish(live, { answer: "", state: "failed", error: "The agent run failed." }))

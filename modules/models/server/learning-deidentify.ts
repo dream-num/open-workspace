@@ -15,12 +15,20 @@ const PREFIXED_ID_RE = /\b(?:SSN|EIN|TIN|ID|EMP|TAX|INV|ACCT|ACC|PASSPORT|CUST|C
 const CODE_ID_RE = /\b[A-Z]{2,4}-\d{4,}(?:-[A-Z0-9]+)?\b/g;
 const PHONE_RE = /(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\b\d{3})[\s.-]\d{3,4}[\s.-]\d{4}\b/g;
 
-const MONEY_PREFIX_RE = /(?:[$€£¥₹]|(?:USD|EUR|GBP|CNY|RMB|JPY|CAD|AUD)\s?)\s?\d[\d,]*(?:\.\d{1,2})?(?:\s?(?:k|K|M|B|million|billion|thousand))?\b/g;
-const MONEY_SUFFIX_RE = /\b\d[\d,]*(?:\.\d{1,2})?\s?(?:USD|EUR|GBP|CNY|RMB|JPY|dollars?|euros?|yuan|pounds?)\b/gi;
+const MONEY_PREFIX_RE = /(?:[$€£¥₹\uFFE5]|(?:USD|EUR|GBP|CNY|RMB|JPY|CAD|AUD)\s?)\s?\d[\d,]*(?:\.\d{1,2})?(?:\s?(?:k|K|M|B|million|billion|thousand))?(?![A-Za-z0-9_])/g;
+const MONEY_SUFFIX_RE = /(?<![A-Za-z0-9_])\d[\d,]*(?:\.\d{1,2})?\s?(?:(?:USD|EUR|GBP|CNY|RMB|JPY|dollars?|euros?|yuan|pounds?)(?![A-Za-z0-9_])|\u5143)/gi;
 
-const HONORIFIC_PERSON_RE = /\b(?:Mr\.|Mrs\.|Ms\.|Dr\.|Prof\.)\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\b/g;
-const CONTEXT_PERSON_RE = /\b(Dear|Hi|Hello|From|To|Signed|Approver|Author|Owner|Manager|Reviewer|Prepared by|Approved by|Contact)(:?\s+)([A-Z][a-z]{1,24}\s+[A-Z][a-z]{1,24})\b/g;
-const FULL_NAME_RE = /\b([A-Z][a-z]{1,20})\s+([A-Z][a-z]{1,20})\b/g;
+const HONORIFIC_PERSON_RE = /\b(?:Mr\.|Mrs\.|Ms\.|Dr\.|Prof\.)\s+\p{Lu}\p{Ll}+(?:\s+\p{Lu}\p{Ll}+)?\b/gu;
+const CONTEXT_PERSON_RE = /\b(Dear|Hi|Hello|From|To|Signed|Approver|Author|Owner|Manager|Reviewer|Prepared by|Approved by|Contact)(:?\s+)(\p{Lu}\p{Ll}{1,24}\s+\p{Lu}\p{Ll}{1,24})(?![\p{L}\p{N}_])/gu;
+const FULL_NAME_RE = /(?<![\p{L}\p{N}_])(\p{Lu}\p{Ll}{1,20})\s+(\p{Lu}\p{Ll}{1,20})(?![\p{L}\p{N}_])/gu;
+
+const CJK_SCRIPT_RE = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
+
+/** Keys inside `payload.metadata` carrying opaque identifiers or structural metadata rather than free text. */
+const OPAQUE_METADATA_KEYS = new Set([
+  "captureId", "resourceId", "sourceResourceId", "sourceResourceType", "resourceType",
+  "templateId", "id", "userId", "departmentId", "capabilityIds", "objectTypes", "kind", "outcome",
+]);
 
 /** Common two-word capitalized phrases, product terms and ontology types that are NOT person names. */
 const NON_PERSON_WORDS = new Set([
@@ -60,6 +68,7 @@ class SampleReplacer {
   private readonly knownNames: string[];
   private readonly knownEmails: string[];
   private readonly ontologyWords: Set<string>;
+  private readonly customKeyMap: Map<string, { category: string; prefix: string }>;
   private readonly maps = new Map<string, Map<string, string>>();
   private readonly counts = new Map<string, number>();
 
@@ -77,6 +86,14 @@ class SampleReplacer {
     this.knownNames = [...names].sort((a, b) => b.length - a.length);
     this.knownEmails = [...emails].sort((a, b) => b.length - a.length);
     this.ontologyWords = new Set((context.ontologyTypes ?? []).flatMap((t) => t.replace(/^org\./, "").split(/(?=[A-Z])/)));
+    this.customKeyMap = new Map();
+    for (const custom of context.rules.customTypes ?? []) {
+      const short = custom.replace(/^org\./, "");
+      if (!short) continue;
+      const prefix = short.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+      this.customKeyMap.set(custom.toLowerCase(), { category: custom, prefix });
+      this.customKeyMap.set(short.toLowerCase(), { category: custom, prefix });
+    }
   }
 
   private token(category: string, prefix: string, raw: string): string {
@@ -118,7 +135,7 @@ class SampleReplacer {
       out = out.replace(PHONE_RE, (m) => this.token("Identifier", "ID", m));
     }
 
-    // 2. Money / currency amounts
+    // 2. Money / currency amounts (including fullwidth yen and Chinese yuan)
     if (this.rules.replaceMoney) {
       out = out.replace(MONEY_PREFIX_RE, (m) => this.token("Money", "MONEY", m));
       out = out.replace(MONEY_SUFFIX_RE, (m) => this.token("Money", "MONEY", m));
@@ -130,19 +147,21 @@ class SampleReplacer {
       const short = custom.replace(/^org\./, "");
       if (!short) continue;
       const prefix = short.toUpperCase().replace(/[^A-Z0-9]/g, "_");
-      const tagged = new RegExp(`\\b(?:${escapeRegExp(custom)}|${escapeRegExp(short)})\\s*:\\s*([^\\n,.;]{2,60})`, "g");
-      out = out.replace(tagged, (match, val: string) => {
+      const tagged = new RegExp(`(\\b(?:${escapeRegExp(custom)}|${escapeRegExp(short)})\\s*:\\s*)([^\\n,.;"\\}\\]]{2,60})`, "g");
+      out = out.replace(tagged, (match, lead: string, val: string) => {
         const trimmed = val.trim();
         if (!trimmed || /^\[[A-Z0-9_]+\]$/.test(trimmed)) return match;
-        return match.replace(val, ` ${this.token(custom, prefix, trimmed)}`);
+        return `${lead}${this.token(custom, prefix, trimmed)}`;
       });
     }
 
-    // 4. People (known directory names first, then honorifics, contextual person mentions, and full names)
+    // 4. People (known directory names with Unicode-aware boundaries, then honorifics, contextual mentions, and full names)
     if (this.rules.replacePerson) {
       for (const name of this.knownNames) {
         if (!name.includes(" ") && NON_PERSON_WORDS.has(name)) continue;
-        const re = new RegExp(`\\b${escapeRegExp(name)}\\b`, "gi");
+        const re = CJK_SCRIPT_RE.test(name)
+          ? new RegExp(escapeRegExp(name), "gu")
+          : new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(name)}(?![\\p{L}\\p{N}_])`, "giu");
         out = out.replace(re, (m) => this.token("Person", "PERSON", m));
       }
       out = out.replace(HONORIFIC_PERSON_RE, (m) => this.token("Person", "PERSON", m));
@@ -153,6 +172,46 @@ class SampleReplacer {
     }
 
     return out;
+  }
+
+  /** Recursively de-identifies JSON values while preserving valid JSON syntax and masking custom-type keyed values. */
+  private deidentifyJsonValue(value: unknown, preserveOpaqueIds: boolean, parentKey?: string): unknown {
+    if (typeof value === "string") {
+      if (parentKey) {
+        const custom = this.customKeyMap.get(parentKey.toLowerCase());
+        if (custom && value.trim() && !/^\[[A-Z0-9_]+\]$/.test(value.trim())) {
+          return this.token(custom.category, custom.prefix, value);
+        }
+        if (preserveOpaqueIds && OPAQUE_METADATA_KEYS.has(parentKey)) return value;
+      }
+      return this.text(value);
+    }
+    if (Array.isArray(value)) {
+      if (preserveOpaqueIds && parentKey && OPAQUE_METADATA_KEYS.has(parentKey)) return value;
+      return value.map((item) => this.deidentifyJsonValue(item, preserveOpaqueIds));
+    }
+    if (value && typeof value === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        out[k] = this.deidentifyJsonValue(v, preserveOpaqueIds, k);
+      }
+      return out;
+    }
+    return value;
+  }
+
+  toolArguments(raw: string): string {
+    if (!raw) return raw;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return JSON.stringify(this.deidentifyJsonValue(parsed, false));
+    } catch {
+      return this.text(raw);
+    }
+  }
+
+  metadata(meta: Record<string, unknown>): Record<string, unknown> {
+    return this.deidentifyJsonValue(meta, true) as Record<string, unknown>;
   }
 
   message(msg: TrlMessage): TrlMessage {
@@ -166,7 +225,7 @@ class SampleReplacer {
               type: call.type,
               function: {
                 name: call.function.name,
-                arguments: this.text(call.function.arguments),
+                arguments: this.toolArguments(call.function.arguments),
               },
             })),
           }
@@ -199,7 +258,7 @@ export function deidentifySamplePayload(payload: LearningSamplePayload, context:
         prompt: payload.prompt.map((m) => replacer.message(m)),
         chosen: payload.chosen.map((m) => replacer.message(m)),
         rejected: payload.rejected.map((m) => replacer.message(m)),
-        ...(payload.metadata ? { metadata: payload.metadata } : {}),
+        ...(payload.metadata ? { metadata: replacer.metadata(payload.metadata) } : {}),
       },
       placeholders: replacer.summary(),
     };
@@ -209,7 +268,7 @@ export function deidentifySamplePayload(payload: LearningSamplePayload, context:
       format: "trl_sft",
       messages: payload.messages.map((m) => replacer.message(m)),
       ...(payload.expected !== undefined ? { expected: replacer.text(payload.expected) } : {}),
-      ...(payload.metadata ? { metadata: payload.metadata } : {}),
+      ...(payload.metadata ? { metadata: replacer.metadata(payload.metadata) } : {}),
     },
     placeholders: replacer.summary(),
   };

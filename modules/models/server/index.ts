@@ -11,6 +11,7 @@ import { LEARNING_CAPTURE, LEARNING_GOVERNANCE, LEARNING_S3_UPLOADER, ONTOLOGY_I
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
@@ -45,7 +46,7 @@ export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG],
-    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, LEARNING_REPOSITORY, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
+    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, LEARNING_REPOSITORY, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
     provides: [MODELS, LEARNING_CAPTURE],
     events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents],
     configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings], { "zh-CN": settingsZhCN }),
@@ -72,6 +73,18 @@ export const models: ServerModule = {
     const region = services.find(REGION_POLICY);
     const audit = services.get(AUDIT_LOG);
     const events = services.find(EVENTS);
+    const notifications = services.find(NOTIFICATIONS);
+    notifications?.catalog("models", {
+      "en-US": {
+        "models.learning.erasure.notify.title": "Learning data erasure affects exported dataset releases",
+        "models.learning.erasure.notify.body": "A contributor requested erasure of learning data included in {count, plural, one {# exported release} other {# exported releases}} ({releases}). Future releases exclude them; external trained models require retraining.",
+      },
+      "zh-CN": {
+        "models.learning.erasure.notify.title": "学习数据删除请求涉及已导出的数据集版本",
+        "models.learning.erasure.notify.body": "一位贡献者请求删除其学习数据，涉及 {count} 个已导出发布版本（{releases}）。后续构建将自动排除该用户；已训练的外部模型需重新训练。",
+      },
+    });
+    let evaluateModelRef: ((ref: { connection: string; model: string }, input: Parameters<typeof calls.evaluateModel>[1], caller: Parameters<typeof calls.evaluateModel>[2]) => ReturnType<typeof calls.evaluateModel>) | undefined;
     const learning = createLearningService({
       repository: services.find(LEARNING_REPOSITORY) ?? memoryLearning(),
       modelsRepository: repository,
@@ -79,12 +92,15 @@ export const models: ServerModule = {
       tasks,
       audit,
       events,
+      notifications,
       memberships: services.find(MEMBERSHIPS),
       retention: services.find(RETENTION_PORT),
       ontology: () => services.find(ONTOLOGY_INFO),
       governance: services.find(LEARNING_GOVERNANCE),
       blobs: services.find(BLOB_STORAGE),
       s3Uploader: services.find(LEARNING_S3_UPLOADER),
+      declaredUses: uses,
+      evaluateModel: (ref, input, caller) => evaluateModelRef!(ref, input, caller),
       runsQueues: config.worker !== "off",
       testing: Boolean(config.testing),
       ...(now ? { now } : {}),
@@ -109,6 +125,7 @@ export const models: ServerModule = {
         return { ref, ...(may === false ? { refused: "is set aside: your organization no longer lets people choose their own model." } : {}) };
       },
     });
+    evaluateModelRef = calls.evaluateModel;
     // Where the deployment's connections compute an organization's data, for the region module's view of providers.
     region?.declareProviders("models", async () => (await repository.connections()).map((connection) => ({
       id: `models.${connection.id}`, name: connection.name, kind: "model", ...(connection.region ? { region: connection.region } : {}),

@@ -7,7 +7,7 @@ import {
 
 /*
  * Standard Learning Dataset Export Packaging (BP54, D.4):
- * - Hugging Face TRL JSONL (`train.jsonl` and/or `eval.jsonl`):
+ * - Hugging Face TRL JSONL (`train.jsonl` / `eval.jsonl`, or homogeneous `train_sft.jsonl` + `train_preferences.jsonl` when mixed):
  *     * SFT / trajectories: `{ messages: [{ role, content, tool_calls? }] }`
  *     * Preference pairs (TRL DPO): `{ prompt, chosen, rejected }`
  * - Lossless OpenAI-style DPO format (`{ input: { messages }, preferred_output, non_preferred_output }`)
@@ -29,6 +29,10 @@ export interface BuiltExportPackage {
   croissant: Record<string, unknown>;
   datasetCard: string;
 }
+
+const CROISSANT_SPEC = "http://mlcommons.org/croissant/1.0";
+const CROISSANT_RAI_SPEC = "http://mlcommons.org/croissant/RAI/1.0";
+const JSONL_MIME = "application/jsonlines";
 
 const sha256Hex = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const utf8 = (text: string) => Buffer.from(text, "utf8");
@@ -55,7 +59,6 @@ function serializeSample(sample: LearningReleaseSample, format: LearningExportFo
     return trl as unknown as Record<string, unknown>;
   }
   if (format === "openai_dpo") {
-    // When exporting mixed or non-preference samples under openai_dpo, convert SFT pairs cleanly into preferred_output.
     const prompt = sample.payload.messages.filter((m) => m.role !== "assistant");
     const assistant = sample.payload.messages.filter((m) => m.role === "assistant");
     const fallbackPrompt = prompt.length ? prompt : [{ role: "user" as const, content: "Follow workspace workflow." }];
@@ -72,24 +75,35 @@ function serializeSample(sample: LearningReleaseSample, format: LearningExportFo
   return sft as unknown as Record<string, unknown>;
 }
 
-function buildRecordSetFields(fileId: string, sampleShape: "trl_sft" | "trl_dpo" | "openai_dpo") {
+type SampleShape = "trl_sft" | "trl_dpo" | "openai_dpo";
+
+function buildRecordSetFields(fileId: string, sampleShape: SampleShape) {
   if (sampleShape === "trl_dpo") {
     return [
-      { "@type": "cr:Field", "@id": `${fileId}/prompt`, name: "prompt", description: "Explicit conversational prompt messages", dataType: "sc:Text", source: { fileObject: { "@id": fileId }, extract: { column: "prompt" } } },
-      { "@type": "cr:Field", "@id": `${fileId}/chosen`, name: "chosen", description: "Preferred conversational completion messages", dataType: "sc:Text", source: { fileObject: { "@id": fileId }, extract: { column: "chosen" } } },
-      { "@type": "cr:Field", "@id": `${fileId}/rejected`, name: "rejected", description: "Non-preferred conversational completion messages", dataType: "sc:Text", source: { fileObject: { "@id": fileId }, extract: { column: "rejected" } } },
+      { "@type": "cr:Field", "@id": `${fileId}/prompt`, name: "prompt", description: "Explicit conversational prompt messages", dataType: "sc:Text", source: { fileObject: { "@id": fileId }, extract: { jsonPath: "$.prompt" } } },
+      { "@type": "cr:Field", "@id": `${fileId}/chosen`, name: "chosen", description: "Preferred conversational completion messages", dataType: "sc:Text", source: { fileObject: { "@id": fileId }, extract: { jsonPath: "$.chosen" } } },
+      { "@type": "cr:Field", "@id": `${fileId}/rejected`, name: "rejected", description: "Non-preferred conversational completion messages", dataType: "sc:Text", source: { fileObject: { "@id": fileId }, extract: { jsonPath: "$.rejected" } } },
     ];
   }
   if (sampleShape === "openai_dpo") {
     return [
-      { "@type": "cr:Field", "@id": `${fileId}/input`, name: "input", description: "Input conversation object containing messages", dataType: "sc:Text", source: { fileObject: { "@id": fileId }, extract: { column: "input" } } },
-      { "@type": "cr:Field", "@id": `${fileId}/preferred_output`, name: "preferred_output", description: "Preferred assistant output messages", dataType: "sc:Text", source: { fileObject: { "@id": fileId }, extract: { column: "preferred_output" } } },
-      { "@type": "cr:Field", "@id": `${fileId}/non_preferred_output`, name: "non_preferred_output", description: "Non-preferred assistant output messages", dataType: "sc:Text", source: { fileObject: { "@id": fileId }, extract: { column: "non_preferred_output" } } },
+      { "@type": "cr:Field", "@id": `${fileId}/input`, name: "input", description: "Input conversation object containing messages", dataType: "sc:Text", source: { fileObject: { "@id": fileId }, extract: { jsonPath: "$.input" } } },
+      { "@type": "cr:Field", "@id": `${fileId}/preferred_output`, name: "preferred_output", description: "Preferred assistant output messages", dataType: "sc:Text", source: { fileObject: { "@id": fileId }, extract: { jsonPath: "$.preferred_output" } } },
+      { "@type": "cr:Field", "@id": `${fileId}/non_preferred_output`, name: "non_preferred_output", description: "Non-preferred assistant output messages", dataType: "sc:Text", source: { fileObject: { "@id": fileId }, extract: { jsonPath: "$.non_preferred_output" } } },
     ];
   }
   return [
-    { "@type": "cr:Field", "@id": `${fileId}/messages`, name: "messages", description: "TRL conversational messages array including roles and optional tool_calls", dataType: "sc:Text", source: { fileObject: { "@id": fileId }, extract: { column: "messages" } } },
+    { "@type": "cr:Field", "@id": `${fileId}/messages`, name: "messages", description: "TRL conversational messages array including roles and optional tool_calls", dataType: "sc:Text", source: { fileObject: { "@id": fileId }, extract: { jsonPath: "$.messages" } } },
   ];
+}
+
+interface DataFileSpec {
+  path: string;
+  id: string;
+  configName: string;
+  split: "train" | "eval";
+  samples: readonly LearningReleaseSample[];
+  shape: SampleShape;
 }
 
 export function buildLearningExportPackage(
@@ -101,26 +115,41 @@ export function buildLearningExportPackage(
   const trainSamples = approvedSamples.filter((s) => s.sampleKind !== "eval_set");
   const evalSamples = approvedSamples.filter((s) => s.sampleKind === "eval_set");
 
-  const dataFiles: { path: string; id: string; split: "train" | "eval"; samples: readonly LearningReleaseSample[]; shape: "trl_sft" | "trl_dpo" | "openai_dpo" }[] = [];
-  const detectShape = (list: readonly LearningReleaseSample[]): "trl_sft" | "trl_dpo" | "openai_dpo" => {
-    if (format === "openai_dpo") return "openai_dpo";
-    if (list.length > 0 && list.every((s) => s.payload.format === "trl_dpo")) return "trl_dpo";
-    return "trl_sft";
+  const dataFiles: DataFileSpec[] = [];
+  const hasAnySft = approvedSamples.some((s) => s.payload.format === "trl_sft");
+  const hasAnyDpo = approvedSamples.some((s) => s.payload.format === "trl_dpo");
+  const mixedTrl = format === "trl_jsonl" && hasAnySft && hasAnyDpo;
+
+  const pushSplit = (split: "train" | "eval", list: readonly LearningReleaseSample[], forceWhenEmpty: boolean) => {
+    if (!list.length && !forceWhenEmpty) return;
+    if (format === "openai_dpo") {
+      dataFiles.push({ path: `${split}.jsonl`, id: `${split}-jsonl`, configName: "default", split, samples: list, shape: "openai_dpo" });
+      return;
+    }
+    if (mixedTrl) {
+      const sft = list.filter((s) => s.payload.format === "trl_sft");
+      const dpo = list.filter((s) => s.payload.format === "trl_dpo");
+      if (sft.length) {
+        dataFiles.push({ path: `${split}_sft.jsonl`, id: `${split}-sft-jsonl`, configName: "sft", split, samples: sft, shape: "trl_sft" });
+      }
+      if (dpo.length) {
+        dataFiles.push({ path: `${split}_preferences.jsonl`, id: `${split}-preferences-jsonl`, configName: "preferences", split, samples: dpo, shape: "trl_dpo" });
+      }
+      return;
+    }
+    const shape: SampleShape = list.length > 0 && list.every((s) => s.payload.format === "trl_dpo") ? "trl_dpo" : "trl_sft";
+    dataFiles.push({ path: `${split}.jsonl`, id: `${split}-jsonl`, configName: "default", split, samples: list, shape });
   };
 
-  if (trainSamples.length > 0 || evalSamples.length === 0) {
-    dataFiles.push({ path: "train.jsonl", id: "train-jsonl", split: "train", samples: trainSamples, shape: detectShape(trainSamples) });
-  }
-  if (evalSamples.length > 0) {
-    dataFiles.push({ path: "eval.jsonl", id: "eval-jsonl", split: "eval", samples: evalSamples, shape: detectShape(evalSamples) });
-  }
+  pushSplit("train", trainSamples, evalSamples.length === 0);
+  pushSplit("eval", evalSamples, false);
 
   const packaged: PackagedExportFile[] = [];
   for (const df of dataFiles) {
     const lines = df.samples.map((sample) => JSON.stringify(serializeSample(sample, format)));
     const text = lines.length ? `${lines.join("\n")}\n` : "";
     const bytes = utf8(text);
-    packaged.push({ path: df.path, contentType: "application/jsonl", bytes, sha256: sha256Hex(bytes) });
+    packaged.push({ path: df.path, contentType: JSONL_MIME, bytes, sha256: sha256Hex(bytes) });
   }
 
   const deidRules = release.deidentificationRules;
@@ -138,9 +167,9 @@ export function buildLearningExportPackage(
       "@type": "cr:FileObject",
       "@id": df.id,
       name: df.path,
-      description: `${df.split} split in ${format === "openai_dpo" ? "OpenAI DPO" : "Hugging Face TRL"} JSONL format`,
+      description: `${df.split} split (${df.shape}) in ${format === "openai_dpo" ? "OpenAI DPO" : "Hugging Face TRL"} JSONL format`,
       contentUrl: df.path,
-      encodingFormat: "application/jsonl",
+      encodingFormat: JSONL_MIME,
       sha256: file.sha256,
       contentSize: `${file.bytes.byteLength} B`,
     };
@@ -148,9 +177,9 @@ export function buildLearningExportPackage(
 
   const recordSet = dataFiles.map((df) => ({
     "@type": "cr:RecordSet",
-    "@id": `${df.split}-records`,
-    name: `${df.split}_records`,
-    description: `${df.split} records (${df.samples.length} human-reviewed samples)`,
+    "@id": `${df.id}-records`,
+    name: `${df.id.replace(/-/g, "_")}_records`,
+    description: `${df.split} ${df.shape} records (${df.samples.length} human-reviewed samples)`,
     field: buildRecordSetFields(df.id, df.shape),
   }));
 
@@ -193,7 +222,7 @@ export function buildLearningExportPackage(
       wd: "https://www.wikidata.org/wiki/",
     },
     "@type": "sc:Dataset",
-    conformsTo: "http://mlcommons.org/croissant/1.0",
+    conformsTo: [CROISSANT_SPEC, CROISSANT_RAI_SPEC],
     name: release.definitionSnapshot.name,
     description: release.definitionSnapshot.description || `Organization learning dataset release #${release.releaseNumber} (${release.definitionSnapshot.kinds.join(", ")})`,
     version: `${release.releaseNumber}.0.0`,
@@ -235,8 +264,18 @@ export function buildLearningExportPackage(
   const croissantBytes = utf8(`${JSON.stringify(croissant, null, 2)}\n`);
   packaged.push({ path: "croissant.json", contentType: "application/ld+json", bytes: croissantBytes, sha256: sha256Hex(croissantBytes) });
 
-  const configFilesYaml = dataFiles
-    .map((df) => `      - split: ${df.split}\n        path: ${df.path}`)
+  // Group YAML configs by configName so Hugging Face `datasets.load_dataset` loads each homogeneous schema cleanly.
+  const configMap = new Map<string, DataFileSpec[]>();
+  for (const df of dataFiles) {
+    const arr = configMap.get(df.configName) ?? [];
+    arr.push(df);
+    configMap.set(df.configName, arr);
+  }
+  const configsYaml = [...configMap.entries()]
+    .map(([configName, entries]) => {
+      const filesYaml = entries.map((df) => `      - split: ${df.split}\n        path: ${df.path}`).join("\n");
+      return `  - config_name: ${configName}\n    data_files:\n${filesYaml}`;
+    })
     .join("\n");
   const tagsYaml = ["open-workspace", "croissant", "trl", format, ...release.definitionSnapshot.kinds]
     .map((tag) => `  - ${tag}`)
@@ -251,9 +290,7 @@ size_categories:
 tags:
 ${tagsYaml}
 configs:
-  - config_name: default
-    data_files:
-${configFilesYaml}
+${configsYaml}
 ---
 
 # ${release.definitionSnapshot.name} (Release v${release.releaseNumber})
@@ -300,7 +337,7 @@ export interface CroissantValidationResult {
 
 /**
  * Strict structural validator for MLCommons Croissant 1.0 + Croissant-RAI 1.0 metadata
- * and accompanying TRL/OpenAI JSONL data files + SHA256SUMS manifest.
+ * and accompanying homogeneous TRL/OpenAI JSONL data files + SHA256SUMS manifest.
  */
 export function validateLearningExportPackage(
   files: ReadonlyMap<string, Uint8Array>,
@@ -358,7 +395,10 @@ export function validateLearningExportPackage(
         errors.push("croissant.json @context must define schema.org @vocab, cr, and rai namespaces.");
       }
       if (doc["@type"] !== "sc:Dataset") errors.push("croissant.json @type must be sc:Dataset.");
-      if (doc.conformsTo !== "http://mlcommons.org/croissant/1.0") errors.push("croissant.json conformsTo must be http://mlcommons.org/croissant/1.0.");
+      const conforms = Array.isArray(doc.conformsTo) ? doc.conformsTo : [doc.conformsTo];
+      if (!conforms.includes(CROISSANT_SPEC) || !conforms.includes(CROISSANT_RAI_SPEC)) {
+        errors.push("croissant.json conformsTo must include both Croissant 1.0 and Croissant-RAI 1.0.");
+      }
       if (typeof doc.name !== "string" || !doc.name.trim()) errors.push("croissant.json missing dataset name.");
       if (typeof doc.description !== "string" || !doc.description.trim()) errors.push("croissant.json missing description.");
 
@@ -376,8 +416,10 @@ export function validateLearningExportPackage(
       const dist = Array.isArray(doc.distribution) ? doc.distribution as Record<string, unknown>[] : [];
       if (!dist.length) errors.push("croissant.json distribution must contain at least one cr:FileObject.");
       const distIds = new Set<string>();
+      const fileShapes = new Map<string, SampleShape>();
       for (const item of dist) {
-        if (item["@type"] !== "cr:FileObject") errors.push(`distribution entry missing @type cr:FileObject.`);
+        if (item["@type"] !== "cr:FileObject") errors.push("distribution entry missing @type cr:FileObject.");
+        if (item.encodingFormat !== JSONL_MIME) errors.push(`distribution FileObject "${String(item["@id"])}" must use encodingFormat "${JSONL_MIME}".`);
         const id = String(item["@id"] ?? "");
         const contentUrl = String(item.contentUrl ?? "");
         const hash = String(item.sha256 ?? "");
@@ -388,27 +430,38 @@ export function validateLearningExportPackage(
           errors.push(`distribution FileObject "${id}" points to missing contentUrl "${contentUrl}".`);
         } else {
           if (sha256Hex(bytes) !== hash) errors.push(`distribution FileObject "${id}" sha256 mismatch.`);
-          // Validate JSONL lines
+          // Validate JSONL lines AND verify every file is strictly homogeneous so `datasets.load_dataset` parses cleanly.
           const lines = Buffer.from(bytes).toString("utf8").split("\n").filter((l) => l.trim().length > 0);
+          let observedShape: SampleShape | undefined;
           for (let i = 0; i < lines.length; i++) {
             try {
               const row = JSON.parse(lines[i]) as Record<string, unknown>;
+              let lineShape: SampleShape | undefined;
               if (expectedFormat === "openai_dpo") {
                 const inp = row.input as { messages?: unknown } | undefined;
-                if (!inp || !Array.isArray(inp.messages) || !Array.isArray(row.preferred_output) || !Array.isArray(row.non_preferred_output)) {
+                if (inp && Array.isArray(inp.messages) && Array.isArray(row.preferred_output) && Array.isArray(row.non_preferred_output)) {
+                  lineShape = "openai_dpo";
+                } else {
                   errors.push(`${contentUrl}:${i + 1} is not a valid OpenAI DPO record.`);
                 }
               } else {
                 const isSft = Array.isArray(row.messages);
                 const isDpo = Array.isArray(row.prompt) && Array.isArray(row.chosen) && Array.isArray(row.rejected);
-                if (!isSft && !isDpo) {
-                  errors.push(`${contentUrl}:${i + 1} does not match TRL SFT (messages) or TRL DPO (prompt/chosen/rejected) schema.`);
+                if (isSft && !isDpo) lineShape = "trl_sft";
+                else if (isDpo && !isSft) lineShape = "trl_dpo";
+                else errors.push(`${contentUrl}:${i + 1} does not match TRL SFT (messages) or TRL DPO (prompt/chosen/rejected) schema.`);
+              }
+              if (lineShape) {
+                if (observedShape && observedShape !== lineShape) {
+                  errors.push(`${contentUrl}:${i + 1} mixes schemas (${observedShape} vs ${lineShape}) in one JSONL file.`);
                 }
+                observedShape = lineShape;
               }
             } catch {
               errors.push(`${contentUrl}:${i + 1} is not valid JSON.`);
             }
           }
+          if (observedShape) fileShapes.set(id, observedShape);
         }
       }
 
@@ -419,10 +472,13 @@ export function validateLearningExportPackage(
         const fields = Array.isArray(rs.field) ? rs.field as Record<string, unknown>[] : [];
         if (!fields.length) errors.push(`recordSet "${String(rs["@id"])}" has no fields.`);
         for (const field of fields) {
-          const source = field.source as { fileObject?: { "@id"?: string } } | undefined;
+          const source = field.source as { fileObject?: { "@id"?: string }; extract?: { jsonPath?: string } } | undefined;
           const refId = source?.fileObject?.["@id"];
           if (!refId || !distIds.has(refId)) {
             errors.push(`recordSet field "${String(field["@id"])}" references unknown distribution FileObject "${String(refId)}".`);
+          }
+          if (typeof source?.extract?.jsonPath !== "string" || !source.extract.jsonPath.startsWith("$.")) {
+            errors.push(`recordSet field "${String(field["@id"])}" must use extract.jsonPath for JSONL.`);
           }
         }
       }

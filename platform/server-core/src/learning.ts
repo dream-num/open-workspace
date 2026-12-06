@@ -100,10 +100,14 @@ export interface OrgStyleTemplateCandidate {
   updatedAt: number;
 }
 
-/** Bound by the server entry to check BP30 sensitivity labels, resource deletions, and org templates without cross-module imports. */
+/** Bound by the server entry to check BP30 sensitivity labels, resource deletions, folder ancestry, org-wide access, and org templates without cross-module imports. */
 export interface LearningGovernancePort {
-  /** Returns true when the referenced source resource has been deleted or trashed since capture. */
+  /** Returns true when the referenced source resource (or any Drive ancestor folder) has been deleted or trashed since capture. */
   isSourceDeleted(workspace: string, resourceType: string, resourceId: string): Promise<boolean>;
+  /** Returns `[fileId, ...ancestorFolderIds]` for a Drive file so BP21 folder-level legal holds are enforced. */
+  fileAncestors?(workspace: string, fileId: string): Promise<string[]>;
+  /** Returns true only when a Drive file (or an ancestor folder) has an active org-wide (`members`) read grant. */
+  isFileOrgWide?(workspace: string, fileId: string): Promise<boolean>;
   /** Returns BP30 sensitivity labels attached to a Drive file, marking restricted labels (noDownload / noExternalSharing / Confidential). */
   fileSensitivityLabels(workspace: string, fileId: string): Promise<LearningSensitivityTag[]>;
   /** Returns published organization-wide templates for `org_style` datasets. */
@@ -123,6 +127,10 @@ export interface S3ExportUploadInput {
   prefix: string;
   accessKeyId?: string;
   secretAccessKey?: string;
+  /** True only when using the deployment's own S3 bucket & server-derived prefix; false for any custom endpoint or bucket. */
+  useDeploymentCredentials?: boolean;
+  /** Allows loopback endpoints only in testing mode. */
+  testing?: boolean;
   files: { path: string; bytes: Uint8Array; contentType: string }[];
 }
 

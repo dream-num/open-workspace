@@ -10,7 +10,7 @@ import {
   type LearningEvaluationRow, type LearningExportRow, type LearningOptOutRow, type LearningPolicyRow,
   type LearningReleaseRow, type LearningRolloutRow, type LearningSampleRow,
 } from "../schema/learning.ts";
-import type { SqliteDatabase } from "./database.ts";
+import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 const marks = (n: number) => Array(n).fill("?").join(", ");
 
@@ -135,27 +135,27 @@ export function sqliteLearning(database: SqliteDatabase): LearningRepository {
       rolled_back_at = excluded.rolled_back_at, rolled_back_by = excluded.rolled_back_by`);
   const getRollout = sql("SELECT * FROM models_learning_rollouts WHERE workspace_id = ? AND id = ?");
 
-  return {
-    listPolicies: async (workspace) => (listPolicies.all(workspace) as LearningPolicyRow[]).map(learningPolicyFromRow),
-    getPolicy: async (workspace, scopeType, scopeId, app) => {
+  return repositoryOf<LearningRepository>(database, {
+    listPolicies: (workspace) => (listPolicies.all(workspace) as LearningPolicyRow[]).map(learningPolicyFromRow),
+    getPolicy: (workspace, scopeType, scopeId, app) => {
       const row = getPolicy.get(workspace, scopeType, scopeId, app) as LearningPolicyRow | undefined;
       return row ? learningPolicyFromRow(row) : undefined;
     },
-    putPolicy: async (policy) => { putPolicy.run(...learningPolicyValues(policy)); },
+    putPolicy: (policy) => { putPolicy.run(...learningPolicyValues(policy)); },
 
-    getOptOut: async (workspace, userId) => {
+    getOptOut: (workspace, userId) => {
       const row = getOptOut.get(workspace, userId) as LearningOptOutRow | undefined;
       return row ? learningOptOutFromRow(row) : undefined;
     },
-    listOptOuts: async (workspace) => (listOptOuts.all(workspace) as LearningOptOutRow[]).map(learningOptOutFromRow),
-    putOptOut: async (optOut) => { putOptOut.run(...learningOptOutValues(optOut)); },
+    listOptOuts: (workspace) => (listOptOuts.all(workspace) as LearningOptOutRow[]).map(learningOptOutFromRow),
+    putOptOut: (optOut) => { putOptOut.run(...learningOptOutValues(optOut)); },
 
-    addCapture: async (capture) => { addCapture.run(...learningCaptureValues(capture)); },
-    getCapture: async (workspace, id) => {
+    addCapture: (capture) => { addCapture.run(...learningCaptureValues(capture)); },
+    getCapture: (workspace, id) => {
       const row = getCapture.get(workspace, id) as LearningCaptureRow | undefined;
       return row ? learningCaptureFromRow(row) : undefined;
     },
-    listCaptures: async (workspace, filter = {}) => {
+    listCaptures: (workspace, filter = {}) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (filter.app) { where.push("app = ?"); values.push(filter.app); }
@@ -169,31 +169,31 @@ export function sqliteLearning(database: SqliteDatabase): LearningRepository {
       const limit = filter.limit ?? 500;
       return (database.prepare(`SELECT * FROM models_learning_captures WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id ASC LIMIT ?`).all(...values, limit) as LearningCaptureRow[]).map(learningCaptureFromRow);
     },
-    markSourceDeleted: async (workspace, resourceType, resourceId) => Number(markSourceDeleted.run(workspace, resourceType, resourceId).changes),
-    deleteCapturesByUser: async (workspace, userId) => Number(deleteCapturesByUser.run(workspace, userId).changes),
+    markSourceDeleted: (workspace, resourceType, resourceId) => Number(markSourceDeleted.run(workspace, resourceType, resourceId).changes),
+    deleteCapturesByUser: (workspace, userId) => Number(deleteCapturesByUser.run(workspace, userId).changes),
 
-    listDatasets: async (workspace) => (listDatasets.all(workspace) as LearningDatasetRow[]).map(learningDatasetFromRow),
-    getDataset: async (workspace, id) => {
+    listDatasets: (workspace) => (listDatasets.all(workspace) as LearningDatasetRow[]).map(learningDatasetFromRow),
+    getDataset: (workspace, id) => {
       const row = getDataset.get(workspace, id) as LearningDatasetRow | undefined;
       return row ? learningDatasetFromRow(row) : undefined;
     },
-    putDataset: async (dataset) => { putDataset.run(...learningDatasetValues(dataset)); },
-    deleteDataset: async (workspace, id) => Number(deleteDataset.run(workspace, id).changes) > 0,
+    putDataset: (dataset) => { putDataset.run(...learningDatasetValues(dataset)); },
+    deleteDataset: (workspace, id) => Number(deleteDataset.run(workspace, id).changes) > 0,
 
-    listReleases: async (workspace, datasetId) => ((datasetId ? listDatasetReleases.all(workspace, datasetId) : listAllReleases.all(workspace)) as LearningReleaseRow[]).map(learningReleaseFromRow),
-    getRelease: async (workspace, id) => {
+    listReleases: (workspace, datasetId) => ((datasetId ? listDatasetReleases.all(workspace, datasetId) : listAllReleases.all(workspace)) as LearningReleaseRow[]).map(learningReleaseFromRow),
+    getRelease: (workspace, id) => {
       const row = getRelease.get(workspace, id) as LearningReleaseRow | undefined;
       return row ? learningReleaseFromRow(row) : undefined;
     },
-    nextReleaseNumber: async (workspace, datasetId) => Number((nextReleaseNumber.get(workspace, datasetId) as { max_num: number }).max_num) + 1,
-    putRelease: async (release) => { putRelease.run(...learningReleaseValues(release)); },
+    nextReleaseNumber: (workspace, datasetId) => Number((nextReleaseNumber.get(workspace, datasetId) as { max_num: number }).max_num) + 1,
+    putRelease: (release) => { putRelease.run(...learningReleaseValues(release)); },
 
-    putSample: async (sample) => { putSample.run(...learningSampleValues(sample)); },
-    getSample: async (workspace, releaseId, sampleId) => {
+    putSample: (sample) => { putSample.run(...learningSampleValues(sample)); },
+    getSample: (workspace, releaseId, sampleId) => {
       const row = getSample.get(workspace, releaseId, sampleId) as LearningSampleRow | undefined;
       return row ? learningSampleFromRow(row) : undefined;
     },
-    listSamples: async (workspace, releaseId, filter = {}) => {
+    listSamples: (workspace, releaseId, filter = {}) => {
       const where = ["workspace_id = ?", "release_id = ?"];
       const values: unknown[] = [workspace, releaseId];
       if (filter.reviewStatus) { where.push("review_status = ?"); values.push(filter.reviewStatus); }
@@ -202,42 +202,42 @@ export function sqliteLearning(database: SqliteDatabase): LearningRepository {
       return (database.prepare(`SELECT * FROM models_learning_release_samples WHERE ${where.join(" AND ")} ORDER BY created_at ASC, id ASC LIMIT ?`).all(...values, limit) as LearningSampleRow[]).map(learningSampleFromRow);
     },
 
-    putContributor: async (contributor) => { putContributor.run(...learningContributorValues(contributor)); },
-    listContributors: async (workspace, releaseId) => (listContributors.all(workspace, releaseId) as LearningContributorRow[]).map(learningContributorFromRow),
-    releasesForUser: async (workspace, userId) => (releasesForUser.all(workspace, userId) as (LearningReleaseRow & { sample_count: number })[]).map((row) => ({
+    putContributor: (contributor) => { putContributor.run(...learningContributorValues(contributor)); },
+    listContributors: (workspace, releaseId) => (listContributors.all(workspace, releaseId) as LearningContributorRow[]).map(learningContributorFromRow),
+    releasesForUser: (workspace, userId) => (releasesForUser.all(workspace, userId) as (LearningReleaseRow & { sample_count: number })[]).map((row) => ({
       release: learningReleaseFromRow(row), sampleCount: Number(row.sample_count),
     })),
 
-    putExport: async (job) => { putExport.run(...learningExportValues(job)); },
-    getExport: async (workspace, id) => {
+    putExport: (job) => { putExport.run(...learningExportValues(job)); },
+    getExport: (workspace, id) => {
       const row = getExport.get(workspace, id) as LearningExportRow | undefined;
       return row ? learningExportFromRow(row) : undefined;
     },
-    listExports: async (workspace, releaseId) => ((releaseId ? listReleaseExports.all(workspace, releaseId) : listAllExports.all(workspace)) as LearningExportRow[]).map(learningExportFromRow),
+    listExports: (workspace, releaseId) => ((releaseId ? listReleaseExports.all(workspace, releaseId) : listAllExports.all(workspace)) as LearningExportRow[]).map(learningExportFromRow),
 
-    addErasure: async (record) => { addErasure.run(...learningErasureValues(record)); },
-    listErasures: async (workspace, userId) => ((userId ? listUserErasures.all(workspace, userId) : listAllErasures.all(workspace)) as LearningErasureRow[]).map(learningErasureFromRow),
-    isUserErased: async (workspace, userId) => Boolean(isUserErased.get(workspace, userId)),
-    erasedUserIds: async (workspace) => (erasedUserIds.all(workspace) as { user_id: string }[]).map((r) => r.user_id),
+    addErasure: (record) => { addErasure.run(...learningErasureValues(record)); },
+    listErasures: (workspace, userId) => ((userId ? listUserErasures.all(workspace, userId) : listAllErasures.all(workspace)) as LearningErasureRow[]).map(learningErasureFromRow),
+    isUserErased: (workspace, userId) => Boolean(isUserErased.get(workspace, userId)),
+    erasedUserIds: (workspace) => (erasedUserIds.all(workspace) as { user_id: string }[]).map((r) => r.user_id),
 
-    putEvaluation: async (evaluation) => { putEvaluation.run(...learningEvaluationValues(evaluation)); },
-    getEvaluation: async (workspace, id) => {
+    putEvaluation: (evaluation) => { putEvaluation.run(...learningEvaluationValues(evaluation)); },
+    getEvaluation: (workspace, id) => {
       const row = getEvaluation.get(workspace, id) as LearningEvaluationRow | undefined;
       return row ? learningEvaluationFromRow(row) : undefined;
     },
-    listEvaluations: async (workspace, useId) => ((useId ? listUseEvaluations.all(workspace, useId) : listAllEvaluations.all(workspace)) as LearningEvaluationRow[]).map(learningEvaluationFromRow),
+    listEvaluations: (workspace, useId) => ((useId ? listUseEvaluations.all(workspace, useId) : listAllEvaluations.all(workspace)) as LearningEvaluationRow[]).map(learningEvaluationFromRow),
 
-    putRollout: async (rollout) => { putRollout.run(...learningRolloutValues(rollout)); },
-    getRollout: async (workspace, id) => {
+    putRollout: (rollout) => { putRollout.run(...learningRolloutValues(rollout)); },
+    getRollout: (workspace, id) => {
       const row = getRollout.get(workspace, id) as LearningRolloutRow | undefined;
       return row ? learningRolloutFromRow(row) : undefined;
     },
-    listRollouts: async (workspace, filter = {}) => {
+    listRollouts: (workspace, filter = {}) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (filter.useId) { where.push("use_id = ?"); values.push(filter.useId); }
       if (filter.status) { where.push("status = ?"); values.push(filter.status); }
       return (database.prepare(`SELECT * FROM models_learning_rollouts WHERE ${where.join(" AND ")} ORDER BY updated_at DESC, id ASC`).all(...values) as LearningRolloutRow[]).map(learningRolloutFromRow);
     },
-  };
+  });
 }

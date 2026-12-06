@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { request as httpRequest, type IncomingMessage } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -10,16 +10,17 @@ import {
   LEARNING_EXPORT_STATUSES, LEARNING_EXPORT_TARGETS, LEARNING_OUTCOMES, LEARNING_POLICY_SCOPES,
   LEARNING_RELEASE_STATUSES, LEARNING_ROLLOUT_STATUSES, LEARNING_SAMPLE_REVIEW_STATUSES,
   learningExportRoutes,
-  type DeidentificationRules, type LearningAffectedRelease, type LearningCapture, type LearningCaptureContent,
-  type LearningCaptureMode, type LearningCapturePolicy, type LearningDatasetDefinition, type LearningDatasetKind,
-  type LearningEmployeeNotice, type LearningErasureRecord, type LearningExportFormat, type LearningExportJob,
-  type LearningExportTarget, type LearningExportTargetConfig, type LearningModelRef, type LearningOutcome,
-  type LearningPolicyScope, type LearningRelease, type LearningReleaseSample, type LearningReleaseStats,
-  type LearningSamplePayload, type LearningSensitivityTag, type ModelEvaluationItem, type ModelEvaluationMetrics,
-  type ModelEvaluationRecord, type ModelRolloutRule, type TrlMessage,
+  type DeidentificationRules, type LearningAffectedRelease, type LearningApprovalStep, type LearningCapture,
+  type LearningCaptureContent, type LearningCaptureMode, type LearningCapturePolicy, type LearningDatasetDefinition,
+  type LearningDatasetKind, type LearningEmployeeNotice, type LearningErasureRecord, type LearningExportFormat,
+  type LearningExportJob, type LearningExportTarget, type LearningExportTargetConfig, type LearningModelRef,
+  type LearningOutcome, type LearningPolicyScope, type LearningRelease, type LearningReleaseSample,
+  type LearningReleaseStats, type LearningSamplePayload, type LearningSensitivityTag, type ModelEvaluationItem,
+  type ModelEvaluationMetrics, type ModelEvaluationRecord, type ModelRolloutRule, type TrlMessage,
 } from "@open-workspace/core/learning";
 import { administers } from "@open-workspace/core/organization";
-import type { AuditRepository } from "@open-workspace/server-core/audit";
+import { agentCall } from "@open-workspace/server-core/agents";
+import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
 import { contextFor, type Capability } from "@open-workspace/server-core/capabilities";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import { createZipArchive } from "@open-workspace/server-core/data-export";
@@ -29,16 +30,19 @@ import type {
   RecordAiOutcomeInput, RecordCaptureResult, RecordTrajectoryInput,
 } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { GenerateInput, GenerateResult } from "@open-workspace/server-core/models";
 import type { ServerContext } from "@open-workspace/server-core/module";
+import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { RetentionPort } from "@open-workspace/server-core/retention";
 import type { BlobStores } from "@open-workspace/server-core/storage";
-import { addressKind } from "@open-workspace/server-core/subscriptions/webhooks";
+import { checkAddress, guardedLookup } from "@open-workspace/server-core/subscriptions/webhooks";
 import type { Tasks } from "@open-workspace/server-core/tasks";
+import type { DeclaredUse } from "./calls.ts";
 import { deidentifySamplePayload, type DeidentificationContext } from "./learning-deidentify.ts";
 import { buildLearningExportPackage } from "./learning-export-format.ts";
 import type { LearningRepository } from "./learning-repository.ts";
 import { presetOf } from "./presets.ts";
-import { providerFor as sdkProvider, type Endpoint, type Provider } from "./providers/index.ts";
+import { failureOf, providerFor as sdkProvider, type Endpoint, type Provider } from "./providers/index.ts";
 import type { ModelRef, ModelsRepository } from "./repository.ts";
 
 /*
@@ -62,6 +66,11 @@ const EXPORT_QUEUE = "models.learning.export";
 const EXPORT_TASK = "models.learning.export.run";
 const RESTRICTED_LABEL_RE = /\b(confidential|restricted|secret|private|internal[_\s-]?only|do[_\s-]?not[_\s-]?train|no[_\s-]?train|non[_\s-]?trainable|pii)\b/i;
 const ID_SAFE = /^[A-Za-z0-9_-]{1,128}$/;
+const S3_BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+const S3_PREFIX_RE = /^[A-Za-z0-9._/-]{1,200}$/;
+const MAX_UPLOAD_RESPONSE_BYTES = 64 * 1024;
+const EXTERNAL_UPLOAD_TIMEOUT_MS = 60_000;
+const MAX_INLINE_EVAL_SAMPLES = 25;
 
 export interface LearningServiceOptions {
   repository: LearningRepository;
@@ -70,12 +79,15 @@ export interface LearningServiceOptions {
   tasks: Tasks;
   audit: AuditRepository;
   events?: Events;
+  notifications?: Notifications;
   memberships?: Memberships;
   retention?: RetentionPort;
   ontology?: () => OntologyInfoPort | undefined;
   governance?: LearningGovernancePort;
   blobs?: BlobStores;
   s3Uploader?: LearningS3Uploader;
+  declaredUses?: ReadonlyMap<string, DeclaredUse>;
+  evaluateModel?(ref: ModelRef, input: GenerateInput, context: ExecutionContext): Promise<GenerateResult>;
   runsQueues: boolean;
   testing: boolean;
   providerFor?(endpoint: Endpoint): Provider;
@@ -99,11 +111,80 @@ const requireAdmin = (context: ExecutionContext) => {
   }
 };
 
+const requireMemberPerson = (context: ExecutionContext) => {
+  if (context.actor.kind !== "person" || context.role === "guest") {
+    throw forbidden("Learning data self-service controls are available only to active organization members.");
+  }
+};
+
+const memberAvailability = (context: ExecutionContext) => (
+  context.actor.kind !== "person" || context.role === "guest"
+    ? { state: "not_enabled" as const, reason: "Learning data self-service controls are available only to active organization members." }
+    : { state: "ready" as const }
+);
+
 function isRestrictedLabel(tag: LearningSensitivityTag): boolean {
   if (tag.restricted) return true;
   if (tag.name && RESTRICTED_LABEL_RE.test(tag.name)) return true;
   if (RESTRICTED_LABEL_RE.test(tag.labelId)) return true;
   return false;
+}
+
+function retentionAppForResource(resourceType?: string): string | undefined {
+  if (!resourceType) return undefined;
+  if (resourceType === "drive.file" || resourceType === "file" || resourceType.startsWith("drive.")) return "drive";
+  if (resourceType.startsWith("chat.")) return "chat";
+  if (resourceType.startsWith("mail.")) return "mail";
+  if (resourceType.startsWith("calendar.")) return "calendar";
+  if (resourceType.startsWith("meet.")) return "meet";
+  if (resourceType.startsWith("office.")) return "drive";
+  return undefined;
+}
+
+function validateS3Bucket(raw: string): string {
+  const bucket = raw.trim();
+  if (!S3_BUCKET_RE.test(bucket) || bucket.includes("..") || /^\d+\.\d+\.\d+\.\d+$/.test(bucket)) {
+    throw invalid("S3 bucket must be 3-63 lowercase letters, digits, dots, or hyphens without '..' or IP literals.");
+  }
+  return bucket;
+}
+
+function validateS3Prefix(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/g, "");
+  if (!trimmed || trimmed.startsWith("/") || trimmed.includes("..") || trimmed.includes("\\") || /[\u0000-\u001f\u007f]/.test(trimmed) || !S3_PREFIX_RE.test(trimmed)) {
+    throw invalid("S3 prefix must not start with '/', contain '..', backslashes, or control characters.");
+  }
+  return trimmed;
+}
+
+function validateHfRepoId(raw?: string): string {
+  const repoId = raw?.trim() ?? "";
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoId)) {
+    throw invalid("Hugging Face target requires repoId in owner/dataset format.");
+  }
+  const [owner, dataset] = repoId.split("/");
+  if (owner === "." || owner === ".." || dataset === "." || dataset === "..") {
+    throw invalid("Hugging Face repoId segments cannot be '.' or '..'.");
+  }
+  return repoId;
+}
+
+function validateUploadPath(rawPath: string | undefined, baseUrl: URL): URL {
+  const path = (rawPath?.trim() || "/files");
+  if (/[?#\\@]/.test(path) || /%2e|%2f/i.test(path) || /[\u0000-\u001f\u007f]/.test(path)) {
+    throw invalid("Provider uploadPath must be a clean relative path without query, fragment, '@', or encoded traversal.");
+  }
+  const segments = path.split("/").filter((s) => s.length > 0);
+  if (segments.some((s) => s === "." || s === "..")) {
+    throw invalid("Provider uploadPath must not contain '.' or '..' traversal segments.");
+  }
+  const normalizedBase = baseUrl.pathname.replace(/\/+$/g, "");
+  const fullPath = `${normalizedBase}/${segments.join("/")}`;
+  const resolved = new URL(fullPath, baseUrl.origin);
+  if (resolved.origin !== baseUrl.origin) {
+    throw invalid("Provider uploadPath resolved outside the connection's origin.");
+  }
+  return resolved;
 }
 
 async function assertSafeUploadUrl(rawUrl: string, testing: boolean): Promise<URL> {
@@ -116,32 +197,78 @@ async function assertSafeUploadUrl(rawUrl: string, testing: boolean): Promise<UR
   if (url.username || url.password) {
     throw invalid("Upload endpoint URL must not contain embedded credentials.");
   }
-  const host = url.hostname.toLowerCase();
-  const isLoopbackHost = host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
-  if (testing && isLoopbackHost && (url.protocol === "http:" || url.protocol === "https:")) {
-    return url;
+  if (url.search || url.hash) {
+    throw invalid("Upload endpoint URL must not contain query parameters or fragments.");
   }
-  if (url.protocol !== "https:") {
-    throw invalid("External dataset upload endpoints must use HTTPS.");
-  }
-  const ipTarget = host.replace(/^\[|\]$/g, "");
-  if (isIP(ipTarget)) {
-    const kind = addressKind(ipTarget);
-    if (kind !== "public") throw invalid(`Refused upload to non-public address (${kind}).`);
-    return url;
-  }
-  let resolved: { address: string }[];
   try {
-    resolved = await lookup(host, { all: true });
-  } catch {
-    throw invalid(`Could not resolve upload hostname "${host}".`);
-  }
-  if (!resolved.length) throw invalid(`Upload hostname "${host}" resolved to no addresses.`);
-  for (const entry of resolved) {
-    const kind = addressKind(entry.address);
-    if (kind !== "public") throw invalid(`Refused upload to ${host}: resolved to non-public address (${kind}).`);
+    await checkAddress(url.toString(), { privateNetworks: false, loopback: testing });
+  } catch (error) {
+    throw invalid(error instanceof Error ? error.message : "Upload endpoint URL is not permitted.");
   }
   return url;
+}
+
+/**
+ * Executes an external HTTP(S) POST with connect-time DNS rebinding protection (`guardedLookup`),
+ * isolated socket (`agent: false`), zero redirect following, bounded 60s timeout, and 64 KB response cap.
+ */
+async function guardedExternalPost(
+  url: URL,
+  headers: Record<string, string>,
+  body: string,
+  testing: boolean,
+  timeoutMs = EXTERNAL_UPLOAD_TIMEOUT_MS,
+): Promise<{ status: number; body: string }> {
+  const rules = { privateNetworks: false, loopback: testing };
+  const payload = Buffer.from(body, "utf8");
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(limit);
+      fn();
+    };
+    const req = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
+      method: "POST",
+      lookup: guardedLookup(rules),
+      agent: false,
+      timeout: timeoutMs,
+      headers: {
+        ...headers,
+        "content-length": String(payload.byteLength),
+        "user-agent": "OpenWorkspace-LearningExport/1.0",
+      },
+    }, (res: IncomingMessage) => {
+      const status = res.statusCode ?? 0;
+      if (status >= 300 && status < 400) {
+        res.resume();
+        done(() => reject(new WorkspaceError("unavailable", `External upload endpoint attempted an unpermitted redirect (${status}).`)));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      res.on("data", (chunk: Buffer) => {
+        total += chunk.length;
+        if (total > MAX_UPLOAD_RESPONSE_BYTES) {
+          res.destroy();
+          done(() => reject(new WorkspaceError("unavailable", "External upload endpoint response exceeded 64 KB limit.")));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on("end", () => done(() => resolve({ status, body: Buffer.concat(chunks).toString("utf8") })));
+      res.on("error", () => done(() => reject(new WorkspaceError("unavailable", "External upload response stream was interrupted."))));
+    });
+    const limit = setTimeout(() => {
+      req.destroy(new Error(`External upload timed out after ${Math.round(timeoutMs / 1000)} seconds.`));
+    }, timeoutMs);
+    req.on("timeout", () => req.destroy(new Error(`External upload timed out after ${Math.round(timeoutMs / 1000)} seconds.`)));
+    req.on("error", (err: NodeJS.ErrnoException) => {
+      done(() => reject(new WorkspaceError("unavailable", err.code === "EREFUSEDADDRESS" ? err.message : `External upload failed: ${err.message}`)));
+    });
+    req.end(payload);
+  });
 }
 
 function tokenize(text: string): string[] {
@@ -329,9 +456,20 @@ function buildSampleFromCapture(capture: LearningCapture, targetKind: LearningDa
 }
 
 export function createLearningService(options: LearningServiceOptions): LearningService {
-  const { repository, modelsRepository, secrets, tasks, audit, events, memberships, retention, ontology, governance, blobs, s3Uploader, runsQueues, testing } = options;
+  const { repository, modelsRepository, secrets, tasks, audit, events, notifications, memberships, retention, ontology, governance, blobs, s3Uploader, declaredUses, evaluateModel, runsQueues, testing } = options;
   const now = options.now ?? Date.now;
   const providerFor = options.providerFor ?? sdkProvider;
+
+  const assertNoErasedContributors = async (workspace: string, releaseId: string) => {
+    const [contributors, erasedIds] = await Promise.all([
+      repository.listContributors(workspace, releaseId),
+      repository.erasedUserIds(workspace),
+    ]);
+    const erasedSet = new Set(erasedIds);
+    if (contributors.some((c) => erasedSet.has(c.userId))) {
+      throw new WorkspaceError("conflict", "This release contains samples from a contributor who requested erasure. Build a new release before exporting or evaluating.");
+    }
+  };
 
   const recordAudit = async (context: ExecutionContext, capability: string, outcome: "done" | "internal" | "forbidden", detail: Record<string, unknown>) => {
     const resourceId = String(detail.exportId ?? detail.releaseId ?? detail.datasetId ?? detail.erasureId ?? detail.evaluationId ?? detail.rolloutId ?? detail.userId ?? detail.scopeId ?? "learning");
@@ -410,6 +548,9 @@ export function createLearningService(options: LearningServiceOptions): Learning
   ): Promise<RecordCaptureResult> {
     const workspace = context.workspace;
     const userId = context.actor.id;
+    if (context.actor.kind !== "person" || context.role === "guest") {
+      return { captured: false, reason: "disabled" };
+    }
     const app = input.app.trim();
     if (!app) throw invalid("Capture app identifier is required.");
 
@@ -427,23 +568,97 @@ export function createLearningService(options: LearningServiceOptions): Learning
       return { captured: false, reason: "disabled" };
     }
 
-    // Content is captured ONLY when policy turns content capture ON for this department/app AND user has NOT opted out of content.
-    const allowContent = effective.contentCapture && !(optOut?.contentOptOut) && input.content !== undefined;
+    // Verify actual org-wide sharing for Drive files before permitting audience === "org_wide" (prevent audience spoofing).
+    let audience: LearningCapture["audience"] = input.audience ?? "private";
+    const sourceResourceType = input.sourceResourceType?.trim() || undefined;
+    const sourceResourceId = input.sourceResourceId?.trim() || undefined;
+    if (audience === "org_wide" && sourceResourceId && (sourceResourceType === "drive.file" || sourceResourceType === "file") && governance?.isFileOrgWide) {
+      const verifiedOrgWide = await governance.isFileOrgWide(workspace, sourceResourceId);
+      if (!verifiedOrgWide) audience = "private";
+    }
+
+    // Content is captured ONLY when policy turns content capture ON for this department/app, user has NOT opted out,
+    // AND audience is genuinely org_wide (never persist raw private/group content!).
+    const allowContent = effective.contentCapture && !(optOut?.contentOptOut) && audience === "org_wide" && input.content !== undefined;
+    if (!allowContent && !effective.structureCapture) {
+      return { captured: false, reason: optOut?.contentOptOut ? "opted_out" : "disabled" };
+    }
     const captureMode: LearningCaptureMode = allowContent ? "content" : "structure_only";
 
     const timestamp = now();
-    const startedAt = input.timings?.startedAt ?? timestamp;
-    const endedAt = input.timings?.endedAt ?? timestamp;
-    const durationMs = input.timings?.durationMs ?? Math.max(0, endedAt - startedAt);
+    const startedAt = typeof input.timings?.startedAt === "number" && Number.isFinite(input.timings.startedAt) ? Math.max(0, Math.round(input.timings.startedAt)) : timestamp;
+    const endedAt = typeof input.timings?.endedAt === "number" && Number.isFinite(input.timings.endedAt) ? Math.max(0, Math.round(input.timings.endedAt)) : timestamp;
+    const durationMs = typeof input.timings?.durationMs === "number" && Number.isFinite(input.timings.durationMs) ? Math.max(0, Math.round(input.timings.durationMs)) : Math.max(0, endedAt - startedAt);
+    const stepTimingsMs: number[] | undefined = Array.isArray(input.timings?.stepTimingsMs)
+      ? input.timings.stepTimingsMs
+        .slice(0, 50)
+        .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0)
+        .map((v) => Math.round(v))
+      : undefined;
 
-    // Enrich live BP30 sensitivity labels if source is a Drive file.
-    const labels: LearningSensitivityTag[] = [...(input.sensitivityLabels ?? [])];
-    if (input.sourceResourceId && (input.sourceResourceType === "drive.file" || input.sourceResourceType === "file") && governance) {
-      const fileLabels = await governance.fileSensitivityLabels(workspace, input.sourceResourceId).catch(() => []);
+    // Whitelist approvals & sensitivity labels (prevent smuggling free text through structure_only captures).
+    const approvals: LearningApprovalStep[] = (input.approvals ?? []).slice(0, 50).map((a) => ({
+      capability: String(a.capability).trim().slice(0, 120),
+      decision: a.decision === "declined" ? "declined" : a.decision === "auto" ? "auto" : "approved",
+      at: typeof a.at === "number" && Number.isFinite(a.at) ? Math.round(a.at) : timestamp,
+    }));
+
+    const labels: LearningSensitivityTag[] = (input.sensitivityLabels ?? []).slice(0, 30).map((tag) => ({
+      labelId: String(tag.labelId).trim().slice(0, 120),
+      ...(tag.name ? { name: String(tag.name).trim().slice(0, 120) } : {}),
+      restricted: Boolean(tag.restricted),
+    }));
+    if (sourceResourceId && (sourceResourceType === "drive.file" || sourceResourceType === "file") && governance) {
+      const fileLabels = await governance.fileSensitivityLabels(workspace, sourceResourceId);
       for (const fl of fileLabels) {
         if (!labels.some((existing) => existing.labelId === fl.labelId)) labels.push(fl);
       }
     }
+
+    // Construct strictly whitelisted content object when content capture is allowed.
+    const sanitizedContent: LearningCaptureContent | undefined = allowContent && input.content ? {
+      ...(typeof input.content.prompt === "string" ? { prompt: input.content.prompt.slice(0, 20_000) } : {}),
+      ...(typeof input.content.draft === "string" ? { draft: input.content.draft.slice(0, 20_000) } : {}),
+      ...(typeof input.content.edited === "string" ? { edited: input.content.edited.slice(0, 20_000) } : {}),
+      ...(typeof input.content.approvedCapability === "string" ? { approvedCapability: input.content.approvedCapability.slice(0, 120) } : {}),
+      ...(typeof input.content.rejectedCapability === "string" ? { rejectedCapability: input.content.rejectedCapability.slice(0, 120) } : {}),
+      ...(typeof input.content.question === "string" ? { question: input.content.question.slice(0, 4_000) } : {}),
+      ...(typeof input.content.answer === "string" ? { answer: input.content.answer.slice(0, 20_000) } : {}),
+      ...(Array.isArray(input.content.citations)
+        ? {
+            citations: input.content.citations.slice(0, 30).map((c) => ({
+              resourceType: String(c.resourceType).trim().slice(0, 80),
+              resourceId: String(c.resourceId).trim().slice(0, 128),
+              ...(typeof c.quote === "string" ? { quote: c.quote.slice(0, 2_000) } : {}),
+            })),
+          }
+        : {}),
+      ...(Array.isArray(input.content.toolCalls)
+        ? {
+            toolCalls: input.content.toolCalls.slice(0, 20).map((tc) => ({
+              id: String(tc.id).trim().slice(0, 120),
+              capability: String(tc.capability).trim().slice(0, 120),
+              ...(typeof tc.objectType === "string" ? { objectType: tc.objectType.trim().slice(0, 120) } : {}),
+              ...(tc.arguments && typeof tc.arguments === "object" && !Array.isArray(tc.arguments)
+                ? {
+                    arguments: Object.fromEntries(
+                      Object.entries(tc.arguments)
+                        .slice(0, 20)
+                        .filter(([k]) => k.length <= 120)
+                        .map(([k, v]) => [k, typeof v === "string" ? v.slice(0, 2_000) : v]),
+                    ),
+                  }
+                : {}),
+              ...(typeof tc.resultSummary === "string" ? { resultSummary: tc.resultSummary.slice(0, 2_000) } : {}),
+            })),
+          }
+        : {}),
+      ...(typeof input.content.templateTitle === "string" ? { templateTitle: input.content.templateTitle.slice(0, 240) } : {}),
+      ...(typeof input.content.documentText === "string" ? { documentText: input.content.documentText.slice(0, 20_000) } : {}),
+      ...(typeof input.content.systemPrompt === "string" ? { systemPrompt: input.content.systemPrompt.slice(0, 4_000) } : {}),
+    } : undefined;
+
+    const normalizedProvider = input.provider?.trim().toLowerCase() || undefined;
 
     const capture: LearningCapture = {
       id: randomUUID(),
@@ -454,19 +669,19 @@ export function createLearningService(options: LearningServiceOptions): Learning
       userId,
       captureMode,
       outcome: input.outcome,
-      ...(input.modelId ? { modelId: input.modelId } : {}),
-      ...(input.provider ? { provider: input.provider } : {}),
-      capabilityIds: [...new Set(input.capabilityIds ?? [])],
-      objectTypes: [...new Set(input.objectTypes ?? [])],
-      approvals: input.approvals ?? [],
-      timings: { startedAt, endedAt, durationMs, ...(input.timings?.stepTimingsMs ? { stepTimingsMs: input.timings.stepTimingsMs } : {}) },
-      audience: input.audience ?? "private",
-      ...(input.sourceResourceType ? { sourceResourceType: input.sourceResourceType } : {}),
-      ...(input.sourceResourceId ? { sourceResourceId: input.sourceResourceId } : {}),
+      ...(input.modelId?.trim() ? { modelId: input.modelId.trim().slice(0, 160) } : {}),
+      ...(normalizedProvider ? { provider: normalizedProvider.slice(0, 120) } : {}),
+      capabilityIds: [...new Set((input.capabilityIds ?? []).slice(0, 50).map((c) => c.trim().slice(0, 120)).filter(Boolean))],
+      objectTypes: [...new Set((input.objectTypes ?? []).slice(0, 50).map((o) => o.trim().slice(0, 120)).filter(Boolean))],
+      approvals,
+      timings: { startedAt, endedAt, durationMs, ...(stepTimingsMs && stepTimingsMs.length ? { stepTimingsMs } : {}) },
+      audience,
+      ...(sourceResourceType ? { sourceResourceType } : {}),
+      ...(sourceResourceId ? { sourceResourceId } : {}),
       sensitivityLabels: labels,
       deletedSinceCapture: false,
-      // Strict structure-only invariant: NEVER store content when captureMode !== "content".
-      ...(allowContent ? { content: input.content } : {}),
+      // Strict invariant: NEVER store content unless captureMode === "content" && audience === "org_wide".
+      ...(sanitizedContent ? { content: sanitizedContent } : {}),
       createdAt: timestamp,
     };
 
@@ -533,6 +748,11 @@ export function createLearningService(options: LearningServiceOptions): Learning
     await repository.putExport(running);
 
     try {
+      if (release.status !== "approved" && release.status !== "exported") {
+        throw new WorkspaceError("conflict", "A human reviewer must approve this release before exporting.");
+      }
+      await assertNoErasedContributors(workspace, release.id);
+
       const approvedSamples = await repository.listSamples(workspace, release.id, { reviewStatus: "approved", limit: 10_000 });
       if (approvedSamples.length === 0) {
         throw new WorkspaceError("conflict", "A human reviewer must approve at least one sample before exporting this release.");
@@ -560,8 +780,14 @@ export function createLearningService(options: LearningServiceOptions): Learning
       }
 
       if (job.target === "s3") {
-        const prefix = (job.targetConfig.prefix?.trim() || `learning-exports/${workspace}/${release.id}/${job.id}`).replace(/^\/+|\/+$/g, "");
-        if (job.targetConfig.bucket && s3Uploader) {
+        const hasCustomExternalS3 = Boolean(job.targetConfig.bucket || job.targetConfig.endpoint);
+        if (hasCustomExternalS3 && s3Uploader) {
+          if (!job.targetConfig.bucket) throw invalid("External S3 export requires a valid bucket name.");
+          const bucket = validateS3Bucket(job.targetConfig.bucket);
+          const prefix = validateS3Prefix(job.targetConfig.prefix?.trim() || `${EXPORT_S3_AREA}/${workspace}/${release.id}/${job.id}`);
+          if (job.targetConfig.endpoint) {
+            await assertSafeUploadUrl(job.targetConfig.endpoint, testing);
+          }
           const accessKey = job.targetConfig.tokenSecretRef ? await secrets.read(job.targetConfig.tokenSecretRef) : undefined;
           let accessKeyId: string | undefined;
           let secretAccessKey: string | undefined;
@@ -570,13 +796,18 @@ export function createLearningService(options: LearningServiceOptions): Learning
             accessKeyId = accessKey.slice(0, sep);
             secretAccessKey = accessKey.slice(sep + 1);
           }
+          if (!accessKeyId || !secretAccessKey) {
+            throw invalid("External S3 bucket or endpoint requires sealed credentials (token formatted as accessKeyId:secretAccessKey).");
+          }
           const uploaded = await s3Uploader.upload({
-            bucket: job.targetConfig.bucket,
+            bucket,
             ...(job.targetConfig.endpoint ? { endpoint: job.targetConfig.endpoint } : {}),
             ...(job.targetConfig.region ? { region: job.targetConfig.region } : {}),
             prefix,
-            ...(accessKeyId ? { accessKeyId } : {}),
-            ...(secretAccessKey ? { secretAccessKey } : {}),
+            accessKeyId,
+            secretAccessKey,
+            useDeploymentCredentials: false,
+            testing,
             files: [
               ...pkg.files.map((f) => ({ path: f.path, bytes: f.bytes, contentType: f.contentType })),
               { path: "package.zip", bytes: zipBytes, contentType: "application/zip" },
@@ -584,24 +815,22 @@ export function createLearningService(options: LearningServiceOptions): Learning
           });
           deliveryLocation = uploaded.location;
         } else if (blobs) {
+          // Deployment-managed storage: use server-derived keys only and never leak host paths (`blobs.where`).
           const s3Area = blobs.area(EXPORT_S3_AREA);
           for (const f of pkg.files) {
-            const key = `${job.id}_${f.path.replaceAll("/", "_")}`;
+            const key = `${workspace}_${job.id}_${f.path.replaceAll("/", "_")}`;
             const p = await s3Area.begin(key);
             await p.write([f.bytes], { final: true });
             await p.commit({ size: f.bytes.byteLength, sha256: f.sha256 });
           }
-          deliveryLocation = `s3://${blobs.where}/${EXPORT_S3_AREA}/${prefix}`;
+          deliveryLocation = `storage://${EXPORT_S3_AREA}/${workspace}/${job.id}`;
         } else {
           throw new WorkspaceError("not_configured", "Object storage is not configured for S3 dataset export.");
         }
       } else if (job.target === "huggingface") {
-        const repoId = job.targetConfig.repoId?.trim();
-        if (!repoId || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoId)) {
-          throw invalid("Hugging Face target requires repoId in owner/dataset format.");
-        }
-        const hubBase = (job.targetConfig.hubUrl?.trim() || "https://huggingface.co").replace(/\/+$/, "");
-        const commitUrl = await assertSafeUploadUrl(`${hubBase}/api/datasets/${repoId}/commit/main`, testing);
+        const repoId = validateHfRepoId(job.targetConfig.repoId);
+        const hubBase = await assertSafeUploadUrl((job.targetConfig.hubUrl?.trim() || "https://huggingface.co").replace(/\/+$/, ""), testing);
+        const commitUrl = await assertSafeUploadUrl(`${hubBase.origin}${hubBase.pathname.replace(/\/+$/, "")}/api/datasets/${repoId}/commit/main`, testing);
         const token = job.targetConfig.tokenSecretRef ? await secrets.read(job.targetConfig.tokenSecretRef) : undefined;
 
         const ndjsonLines = [
@@ -616,56 +845,47 @@ export function createLearningService(options: LearningServiceOptions): Learning
           })),
         ].join("\n");
 
-        const response = await fetch(commitUrl.toString(), {
-          method: "POST",
-          redirect: "error",
-          headers: {
-            "content-type": "application/x-ndjson",
-            ...(token ? { authorization: `Bearer ${token}` } : {}),
-          },
-          body: ndjsonLines,
-        });
-        if (!response.ok) {
+        const response = await guardedExternalPost(commitUrl, {
+          "content-type": "application/x-ndjson",
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        }, ndjsonLines, testing);
+        if (response.status < 200 || response.status >= 300) {
           throw new WorkspaceError("unavailable", `Hugging Face Hub rejected the upload (${response.status}).`);
         }
-        deliveryLocation = `${hubBase}/datasets/${repoId}`;
+        deliveryLocation = `${hubBase.origin}${hubBase.pathname.replace(/\/+$/, "")}/datasets/${repoId}`;
       } else if (job.target === "provider_api") {
         const connectionId = job.targetConfig.connectionId?.trim();
         if (!connectionId) throw invalid("Provider API export requires connectionId.");
         const connection = await modelsRepository.connection(connectionId);
         if (!connection || !connection.enabled) throw notFound(`Model connection ${connectionId} is unavailable.`);
         const preset = presetOf(connection.preset);
-        const base = (connection.address ?? preset?.address ?? "").replace(/\/+$/, "");
-        if (!base) throw invalid(`Model connection ${connection.name} has no endpoint address.`);
-        const uploadPath = (job.targetConfig.uploadPath?.trim() || "/files").replace(/^\/?/, "/");
-        const uploadUrl = await assertSafeUploadUrl(`${base}${uploadPath}`, testing);
+        const baseRaw = (connection.address ?? preset?.address ?? "").replace(/\/+$/, "");
+        if (!baseRaw) throw invalid(`Model connection ${connection.name} has no endpoint address.`);
+        const baseUrl = await assertSafeUploadUrl(baseRaw, testing);
+        const uploadUrl = validateUploadPath(job.targetConfig.uploadPath, baseUrl);
+        await assertSafeUploadUrl(uploadUrl.toString(), testing);
         const apiKey = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
 
         const primaryJsonl = pkg.files.find((f) => f.path.endsWith(".jsonl")) ?? pkg.files[0];
-        const response = await fetch(uploadUrl.toString(), {
-          method: "POST",
-          redirect: "error",
-          headers: {
-            "content-type": "application/json",
-            ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
-          },
-          body: JSON.stringify({
-            purpose: "fine-tune",
-            filename: primaryJsonl.path,
-            format: job.format,
-            sha256: primaryJsonl.sha256,
-            contentBase64: Buffer.from(primaryJsonl.bytes).toString("base64"),
-            croissant: pkg.croissant,
-          }),
-        });
-        if (!response.ok) {
+        const response = await guardedExternalPost(uploadUrl, {
+          "content-type": "application/json",
+          ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+        }, JSON.stringify({
+          purpose: "fine-tune",
+          filename: primaryJsonl.path,
+          format: job.format,
+          sha256: primaryJsonl.sha256,
+          contentBase64: Buffer.from(primaryJsonl.bytes).toString("base64"),
+          croissant: pkg.croissant,
+        }), testing);
+        if (response.status < 200 || response.status >= 300) {
           throw new WorkspaceError("unavailable", `Provider upload endpoint rejected the dataset (${response.status}).`);
         }
         let remoteId = uploadUrl.toString();
         try {
-          const parsed = await response.json() as { id?: string; url?: string };
-          if (parsed.url) remoteId = parsed.url;
-          else if (parsed.id) remoteId = `${uploadUrl.toString()}/${parsed.id}`;
+          const parsed = JSON.parse(response.body) as { id?: string; url?: string };
+          if (typeof parsed.url === "string" && parsed.url.startsWith(baseUrl.origin)) remoteId = parsed.url;
+          else if (typeof parsed.id === "string" && ID_SAFE.test(parsed.id)) remoteId = `${uploadUrl.toString()}/${parsed.id}`;
         } catch { /* keep URL */ }
         deliveryLocation = remoteId;
       }
@@ -681,11 +901,13 @@ export function createLearningService(options: LearningServiceOptions): Learning
         ...(job.target === "download" ? { downloadUrl: learningExportRoutes.download(job.id) } : {}),
         completedAt,
       };
-      await repository.putExport(finished);
-
-      if (release.status !== "exported") {
-        await repository.putRelease({ ...release, status: "exported", exportedAt: completedAt });
-      }
+      await repository.atomically(async (store) => {
+        await store.putExport(finished);
+        const latestRelease = await store.getRelease(workspace, release.id);
+        if (latestRelease && latestRelease.status === "approved") {
+          await store.putRelease({ ...latestRelease, status: "exported", exportedAt: completedAt });
+        }
+      });
 
       await recordAudit(context, "models.learning.export.complete", "done", {
         exportId: job.id, releaseId: release.id, target: job.target, format: job.format, archiveSha256, deliveryLocation,
@@ -861,8 +1083,76 @@ export function createLearningService(options: LearningServiceOptions): Learning
   const memberBase = { version: 1, module: "models", execution: "inline", channels: ["http", "mcp", "cli", "automation"], openWorld: false } as const;
   const adminBase = { version: 1, module: "models", execution: "inline", channels: ["http", "cli", "automation"], leftOut: { mcp: administrationLeftOut.mcp }, openWorld: false, administrative: true } as const;
 
-  const cap = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability =>
-    ({ definition, run: run as Capability["run"] });
+  const cap = <Input,>(
+    definition: CapabilityDefinition,
+    run: (input: Input, context: ExecutionContext) => unknown,
+    availability?: Capability["availability"],
+  ): Capability => ({ definition, run: run as Capability["run"], ...(availability ? { availability } : {}) });
+
+  const approvalStepSchema: JsonSchema = {
+    type: "object", additionalProperties: false, required: ["capability", "decision", "at"],
+    properties: {
+      capability: { type: "string", minLength: 1, maxLength: 120 },
+      decision: { enum: ["approved", "declined", "auto"] },
+      at: { type: "integer", minimum: 0 },
+    },
+  };
+  const timingsSchema: JsonSchema = {
+    type: "object", additionalProperties: false,
+    properties: {
+      startedAt: { type: "integer", minimum: 0 },
+      endedAt: { type: "integer", minimum: 0 },
+      durationMs: { type: "integer", minimum: 0 },
+      stepTimingsMs: { type: "array", maxItems: 50, items: { type: "integer", minimum: 0 } },
+    },
+  };
+  const sensitivityTagSchema: JsonSchema = {
+    type: "object", additionalProperties: false, required: ["labelId"],
+    properties: {
+      labelId: { type: "string", minLength: 1, maxLength: 120 },
+      name: { type: "string", maxLength: 120 },
+      restricted: { type: "boolean" },
+    },
+  };
+  const captureContentSchema: JsonSchema = {
+    type: "object", additionalProperties: false,
+    properties: {
+      prompt: { type: "string", maxLength: 20_000 },
+      draft: { type: "string", maxLength: 20_000 },
+      edited: { type: "string", maxLength: 20_000 },
+      approvedCapability: { type: "string", maxLength: 120 },
+      rejectedCapability: { type: "string", maxLength: 120 },
+      question: { type: "string", maxLength: 4_000 },
+      answer: { type: "string", maxLength: 20_000 },
+      citations: {
+        type: "array", maxItems: 30,
+        items: {
+          type: "object", additionalProperties: false, required: ["resourceType", "resourceId"],
+          properties: {
+            resourceType: { type: "string", minLength: 1, maxLength: 80 },
+            resourceId: { type: "string", minLength: 1, maxLength: 128 },
+            quote: { type: "string", maxLength: 2_000 },
+          },
+        },
+      },
+      toolCalls: {
+        type: "array", maxItems: 20,
+        items: {
+          type: "object", additionalProperties: false, required: ["id", "capability"],
+          properties: {
+            id: { type: "string", minLength: 1, maxLength: 120 },
+            capability: { type: "string", minLength: 1, maxLength: 120 },
+            objectType: { type: "string", maxLength: 120 },
+            arguments: { type: "object", maxProperties: 20, additionalProperties: { type: ["string", "number", "boolean", "null"] } },
+            resultSummary: { type: "string", maxLength: 2_000 },
+          },
+        },
+      },
+      templateTitle: { type: "string", maxLength: 240 },
+      documentText: { type: "string", maxLength: 20_000 },
+      systemPrompt: { type: "string", maxLength: 4_000 },
+    },
+  };
 
   const capabilities: Capability[] = [
     // ---- 1. Employee self-service notice, opt-out, capture & erasure ----
@@ -881,7 +1171,10 @@ export function createLearningService(options: LearningServiceOptions): Learning
           erased: { type: "boolean" },
         },
       },
-    }, async (_input, context) => buildEmployeeNotice(context)),
+    }, async (_input, context) => {
+      requireMemberPerson(context);
+      return buildEmployeeNotice(context);
+    }, memberAvailability),
 
     cap<{ structureOptOut?: boolean; contentOptOut?: boolean; reason?: string }>({
       ...memberBase, id: "models.learning.optout.set", kind: "command", effect: "write", idempotent: true,
@@ -904,12 +1197,13 @@ export function createLearningService(options: LearningServiceOptions): Learning
         },
       },
     }, async (input, context) => {
+      requireMemberPerson(context);
       const existing = await repository.getOptOut(context.workspace, context.actor.id);
       const next = {
         workspace: context.workspace,
         userId: context.actor.id,
         structureOptOut: input.structureOptOut ?? existing?.structureOptOut ?? false,
-        contentOptOut: input.contentOptOut ?? existing?.contentOptOut ?? true,
+        contentOptOut: input.contentOptOut ?? existing?.contentOptOut ?? false,
         ...(input.reason !== undefined ? { reason: input.reason } : existing?.reason ? { reason: existing.reason } : {}),
         updatedAt: now(),
       };
@@ -917,7 +1211,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       await recordAudit(context, "models.learning.optout.set", "done", { userId: context.actor.id, structureOptOut: next.structureOptOut, contentOptOut: next.contentOptOut });
       await announce(context, "models.learning.optout.changed", { userId: context.actor.id, structureOptOut: next.structureOptOut, contentOptOut: next.contentOptOut }, context.actor.id);
       return buildEmployeeNotice(context);
-    }),
+    }, memberAvailability),
 
     cap<{
       kind: LearningCapture["kind"]; app: string; outcome: LearningOutcome; modelId?: string; provider?: string;
@@ -928,97 +1222,141 @@ export function createLearningService(options: LearningServiceOptions): Learning
     }>({
       ...memberBase, id: "models.learning.capture.record", kind: "command", effect: "write", idempotent: false,
       requires: { scopes: ["write"] }, acts: [{ act: "create", resource: "models.learning" }],
-      description: "Records an AI draft outcome (accepted, edited, rejected, retried) or confirmed agent trajectory. Enforces structure-only default by stripping content unless content capture is enabled for the caller's department and app and the caller has not opted out.",
+      description: "Records an AI draft outcome (accepted, edited, rejected, retried) or confirmed agent trajectory. Enforces structure-only default by stripping content unless content capture is enabled for the caller's department and app, the caller has not opted out, and the source audience is org_wide.",
       input: {
         type: "object", required: ["kind", "app", "outcome"], additionalProperties: false,
         properties: {
           kind: { enum: [...LEARNING_CAPTURE_KINDS], description: "Capture kind: ai_outcome, trajectory, cited_qa, or org_style." },
           app: { type: "string", minLength: 1, maxLength: 80, description: "Source application such as copilot, office, knowledge, or approvals." },
           outcome: { enum: [...LEARNING_OUTCOMES], description: "Outcome of the AI output or confirmed trajectory." },
-          modelId: { type: "string", description: "Model ID that produced the output." },
-          provider: { type: "string", description: "Model provider preset or connection name that produced the output." },
-          capabilityIds: { type: "array", items: { type: "string" }, description: "Capability IDs invoked in the workflow." },
-          objectTypes: { type: "array", items: { type: "string" }, description: "Ontology object types operated on." },
-          approvals: { type: "array", items: { type: "object" }, description: "Approval decisions along the trajectory." },
-          timings: { type: "object", description: "Start, end, and duration timings in milliseconds." },
+          modelId: { type: "string", maxLength: 160, description: "Model ID that produced the output." },
+          provider: { type: "string", maxLength: 120, description: "Model provider preset or connection name that produced the output." },
+          capabilityIds: { type: "array", maxItems: 50, items: { type: "string", minLength: 1, maxLength: 120 }, description: "Capability IDs invoked in the workflow." },
+          objectTypes: { type: "array", maxItems: 50, items: { type: "string", minLength: 1, maxLength: 120 }, description: "Ontology object types operated on." },
+          approvals: { type: "array", maxItems: 50, items: approvalStepSchema, description: "Approval decisions along the trajectory." },
+          timings: timingsSchema,
           audience: { enum: [...LEARNING_AUDIENCES], description: "Audience of the underlying source material (org_wide, department, group, or private)." },
-          sourceResourceType: { type: "string", description: "Optional source resource type for deletion and hold checks." },
-          sourceResourceId: { type: "string", description: "Optional source resource ID for deletion, hold, and sensitivity label checks." },
-          sensitivityLabels: { type: "array", items: { type: "object" }, description: "Sensitivity labels attached to the source material." },
-          content: { type: "object", description: "Optional content payload; strictly dropped whenever content capture is off or opted out." },
+          sourceResourceType: { type: "string", maxLength: 80, description: "Optional source resource type for deletion and hold checks." },
+          sourceResourceId: { type: "string", maxLength: 128, description: "Optional source resource ID for deletion, hold, and sensitivity label checks." },
+          sensitivityLabels: { type: "array", maxItems: 30, items: sensitivityTagSchema, description: "Sensitivity labels attached to the source material." },
+          content: captureContentSchema,
         },
       },
       output: {
         type: "object", required: ["captured"],
         properties: { captured: { type: "boolean" }, id: { type: "string" }, captureMode: { enum: [...LEARNING_CAPTURE_MODES] }, reason: { type: "string" } },
       },
-    }, async (input, context) => recordCaptureInternal(context, input.kind, input)),
+    }, async (input, context) => {
+      requireMemberPerson(context);
+      if (input.kind === "cited_qa" || input.kind === "org_style") requireAdmin(context);
+      return recordCaptureInternal(context, input.kind, input);
+    }, memberAvailability),
 
     cap<{ userId?: string; reason?: string }>({
       ...memberBase, id: "models.learning.erasure.request", kind: "command", effect: "destructive", idempotent: false,
       requires: { scopes: ["write"] }, acts: [{ act: "delete", resource: "models.learning" }],
-      description: "Requests erasure of a person's learning data (own data for any member, or any member for an organization administrator). Purges raw captures, excludes the person from all future dataset builds, lists all affected and already-exported releases, and generates an administrator notice.",
+      description: "Requests erasure of a person's learning data (own data for any member, or any member for an organization administrator). Purges raw captures, supersedes unexported releases, excludes the person from all future dataset builds and exports, lists all affected and already-exported releases, and notifies administrators.",
       input: {
         type: "object", additionalProperties: false,
         properties: {
-          userId: { type: "string", minLength: 1, description: "Optional target user ID; defaults to the signed-in caller. Erasure for another person requires organization administrator." },
+          userId: { type: "string", minLength: 1, maxLength: 128, description: "Optional target user ID; defaults to the signed-in caller. Erasure for another person requires organization administrator." },
           reason: { type: "string", maxLength: 500, description: "Optional erasure request reason." },
         },
       },
       output: erasureSchema,
     }, async (input, context) => {
       const targetUser = input.userId?.trim() || context.actor.id;
-      if (targetUser !== context.actor.id) requireAdmin(context);
+      if (targetUser !== context.actor.id) {
+        requireAdmin(context);
+      } else {
+        requireMemberPerson(context);
+      }
 
-      const priorReleases = await repository.releasesForUser(context.workspace, targetUser);
-      const affectedReleases: LearningAffectedRelease[] = priorReleases.map(({ release, sampleCount }) => ({
-        releaseId: release.id,
-        datasetId: release.datasetId,
-        datasetName: release.definitionSnapshot.name,
-        releaseNumber: release.releaseNumber,
-        status: release.status,
-        ...(release.exportedAt ? { exportedAt: release.exportedAt } : {}),
-        sampleCount,
-      }));
-      const exportedReleases = affectedReleases.filter((r) => r.status === "exported" || r.exportedAt !== undefined);
-      const capturesPurged = await repository.deleteCapturesByUser(context.workspace, targetUser);
-
-      // Mark user opted out of both structure and content capture permanently.
       const timestamp = now();
-      await repository.putOptOut({
-        workspace: context.workspace,
-        userId: targetUser,
-        structureOptOut: true,
-        contentOptOut: true,
-        reason: input.reason ?? "Erasure request",
-        updatedAt: timestamp,
+      const record = await repository.atomically(async (store) => {
+        const priorReleases = await store.releasesForUser(context.workspace, targetUser);
+        const affectedReleases: LearningAffectedRelease[] = priorReleases.map(({ release, sampleCount }) => ({
+          releaseId: release.id,
+          datasetId: release.datasetId,
+          datasetName: release.definitionSnapshot.name,
+          releaseNumber: release.releaseNumber,
+          status: release.status,
+          ...(release.exportedAt ? { exportedAt: release.exportedAt } : {}),
+          sampleCount,
+        }));
+        const exportedReleases = affectedReleases.filter((r) => r.status === "exported" || r.exportedAt !== undefined);
+
+        // Immediately supersede every unexported release holding samples from this contributor so it can never be exported.
+        for (const { release } of priorReleases) {
+          if (release.status === "building" || release.status === "in_review" || release.status === "approved") {
+            await store.putRelease({ ...release, status: "superseded", approvedAt: undefined });
+          }
+        }
+
+        const capturesPurged = await store.deleteCapturesByUser(context.workspace, targetUser);
+        await store.putOptOut({
+          workspace: context.workspace,
+          userId: targetUser,
+          structureOptOut: true,
+          contentOptOut: true,
+          reason: input.reason ?? "Erasure request",
+          updatedAt: timestamp,
+        });
+
+        const adminNotice = exportedReleases.length > 0
+          ? `User ${targetUser} requested learning data erasure. Future dataset builds will exclude this user (${capturesPurged} raw captures purged). Notice: ${exportedReleases.length} already-exported release(s) contained samples from this user (${exportedReleases.map((r) => `${r.datasetName} v${r.releaseNumber} [${r.releaseId}]`).join(", ")}). External models trained on exported packages cannot be untrained by Open Workspace.`
+          : `User ${targetUser} requested learning data erasure. Future dataset builds will exclude this user (${capturesPurged} raw captures purged). No already-exported releases contained samples from this user.`;
+
+        const erasure: LearningErasureRecord = {
+          id: randomUUID(),
+          workspace: context.workspace,
+          userId: targetUser,
+          requestedBy: context.actor.id,
+          ...(input.reason ? { reason: input.reason } : {}),
+          affectedReleases,
+          exportedReleases,
+          adminNotice,
+          capturesPurged,
+          createdAt: timestamp,
+        };
+        await store.addErasure(erasure);
+        return erasure;
       });
 
-      const adminNotice = exportedReleases.length > 0
-        ? `User ${targetUser} requested learning data erasure. Future dataset builds will exclude this user (${capturesPurged} raw captures purged). Notice: ${exportedReleases.length} already-exported release(s) contained samples from this user (${exportedReleases.map((r) => `${r.datasetName} v${r.releaseNumber} [${r.releaseId}]`).join(", ")}). External models trained on exported packages cannot be untrained by Open Workspace.`
-        : `User ${targetUser} requested learning data erasure. Future dataset builds will exclude this user (${capturesPurged} raw captures purged). No already-exported releases contained samples from this user.`;
+      if (record.exportedReleases.length > 0 && notifications && memberships?.administrators) {
+        const admins = await memberships.administrators(context.workspace).catch(() => []);
+        if (admins.length > 0) {
+          await notifications.notify(context, {
+            recipients: admins,
+            app: "models",
+            category: "alert",
+            key: `models.learning.erasure:${record.id}`,
+            title: { id: "models.learning.erasure.notify.title" },
+            body: {
+              id: "models.learning.erasure.notify.body",
+              params: {
+                count: record.exportedReleases.length,
+                releases: record.exportedReleases.map((r) => `${r.datasetName} v${r.releaseNumber}`).join(", "),
+              },
+            },
+            link: "/#/admin/p/models.ai/learning",
+            resource: { type: "models.learning", id: record.id },
+            actor: context.actor.id,
+            includeActor: true,
+            urgency: "high",
+          }).catch(() => undefined);
+        }
+      }
 
-      const record: LearningErasureRecord = {
-        id: randomUUID(),
-        workspace: context.workspace,
-        userId: targetUser,
-        requestedBy: context.actor.id,
-        ...(input.reason ? { reason: input.reason } : {}),
-        affectedReleases,
-        exportedReleases,
-        adminNotice,
-        capturesPurged,
-        createdAt: timestamp,
-      };
-      await repository.addErasure(record);
       await recordAudit(context, "models.learning.erasure.request", "done", {
-        erasureId: record.id, userId: targetUser, capturesPurged, affectedCount: affectedReleases.length, exportedCount: exportedReleases.length,
+        erasureId: record.id, userId: targetUser, capturesPurged: record.capturesPurged,
+        affectedCount: record.affectedReleases.length, exportedCount: record.exportedReleases.length,
       });
       await announce(context, "models.learning.erasure.recorded", {
-        erasureId: record.id, userId: targetUser, capturesPurged, exportedReleaseCount: exportedReleases.length,
+        erasureId: record.id, userId: targetUser, capturesPurged: record.capturesPurged, exportedReleaseCount: record.exportedReleases.length,
       }, record.id);
       return record;
-    }),
+    }, memberAvailability),
 
     // ---- 2. Admin capture policy management ----
     cap({
@@ -1051,7 +1389,12 @@ export function createLearningService(options: LearningServiceOptions): Learning
     }, async (input, context) => {
       requireAdmin(context);
       const scopeId = input.scopeType === "organization" ? "" : (input.scopeId?.trim() ?? "");
-      if (input.scopeType === "department" && !scopeId) throw invalid("Department policy scope requires scopeId.");
+      if (input.scopeType === "department") {
+        if (!scopeId) throw invalid("Department policy scope requires scopeId.");
+        if (memberships?.departmentExists && !(await memberships.departmentExists(context.workspace, scopeId))) {
+          throw notFound(`There is no active department ${scopeId} in this organization.`);
+        }
+      }
       const app = input.app?.trim() || "*";
       const existing = await repository.getPolicy(context.workspace, input.scopeType, scopeId, app);
       const next: LearningCapturePolicy = {
@@ -1079,7 +1422,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
     cap<{ app?: string; departmentId?: string; captureMode?: LearningCaptureMode; outcome?: LearningOutcome; provider?: string; limit?: number }>({
       ...adminBase, id: "models.learning.capture.list", kind: "query", effect: "none", idempotent: true, audited: true,
       requires: { scopes: ["read"] }, acts: [{ act: "read", resource: "models.learning" }],
-      description: "Lists recorded learning captures for the organization with optional filters for app, department, capture mode (structure_only or content), outcome, and producing provider.",
+      description: "Lists recorded learning capture metadata for the organization (with raw content redacted; inspect de-identified samples via dataset release review queues).",
       input: {
         type: "object", additionalProperties: false,
         properties: {
@@ -1091,7 +1434,13 @@ export function createLearningService(options: LearningServiceOptions): Learning
       output: { type: "object", required: ["captures"], properties: { captures: { type: "array", items: { type: "object" } } } },
     }, async (input, context) => {
       requireAdmin(context);
-      return { captures: await repository.listCaptures(context.workspace, input) };
+      const list = await repository.listCaptures(context.workspace, {
+        ...input,
+        ...(input.provider ? { provider: input.provider.trim().toLowerCase() } : {}),
+      });
+      return {
+        captures: list.map(({ content, ...metadata }) => ({ ...metadata, hasContent: Boolean(content) })),
+      };
     }),
 
     // ---- 3. Dataset definitions CRUD ----
@@ -1191,15 +1540,22 @@ export function createLearningService(options: LearningServiceOptions): Learning
       requireAdmin(context);
       const existing = await repository.getDataset(context.workspace, input.id);
       if (!existing) throw notFound(`There is no dataset definition ${input.id}.`);
+      const nextName = input.name !== undefined ? input.name.trim() : existing.name;
+      if (!nextName) throw invalid("Dataset name cannot be empty.");
+      const nextPeriodStart = input.periodStart !== undefined ? input.periodStart : existing.periodStart;
+      const nextPeriodEnd = input.periodEnd !== undefined ? input.periodEnd : existing.periodEnd;
+      if (nextPeriodStart !== undefined && nextPeriodEnd !== undefined && nextPeriodStart > nextPeriodEnd) {
+        throw invalid("periodStart must be less than or equal to periodEnd.");
+      }
       const next: LearningDatasetDefinition = {
         ...existing,
-        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        name: nextName,
         ...(input.description !== undefined ? { description: input.description.trim() } : {}),
         ...(input.kinds ? { kinds: [...new Set(input.kinds)] } : {}),
         ...(input.apps ? { apps: [...new Set(input.apps.map((a) => a.trim()).filter(Boolean))] } : {}),
         ...(input.departments ? { departments: [...new Set(input.departments.map((d) => d.trim()).filter(Boolean))] } : {}),
-        ...(input.periodStart !== undefined ? { periodStart: input.periodStart } : {}),
-        ...(input.periodEnd !== undefined ? { periodEnd: input.periodEnd } : {}),
+        ...(nextPeriodStart !== undefined ? { periodStart: nextPeriodStart } : {}),
+        ...(nextPeriodEnd !== undefined ? { periodEnd: nextPeriodEnd } : {}),
         ...(input.excludedProviders ? { excludedProviders: [...new Set(input.excludedProviders.map((p) => p.trim().toLowerCase()).filter(Boolean))] } : {}),
         ...(input.deidentificationRules ? { deidentificationRules: { ...existing.deidentificationRules, ...input.deidentificationRules } } : {}),
         version: existing.version + 1,
@@ -1240,14 +1596,38 @@ export function createLearningService(options: LearningServiceOptions): Learning
       const dataset = await repository.getDataset(workspace, input.datasetId);
       if (!dataset) throw notFound(`There is no dataset definition ${input.datasetId}.`);
 
+      // Fail closed on retention holds (BP21): never swallow hold lookup errors during dataset builds.
       const [captures, optOuts, erasedIds, policies, holds, onto] = await Promise.all([
         repository.listCaptures(workspace, { from: dataset.periodStart, to: dataset.periodEnd, limit: 10_000 }),
         repository.listOptOuts(workspace),
         repository.erasedUserIds(workspace),
         repository.listPolicies(workspace),
-        retention?.listHolds(context, { state: "active" }).catch(() => []) ?? Promise.resolve([]),
+        retention ? retention.listHolds(context, { state: "active" }) : Promise.resolve([]),
         ontology?.()?.activeVersion(workspace).catch(() => ({ version: dataset.ontologyVersion, types: [] })) ?? Promise.resolve({ version: dataset.ontologyVersion, types: [] }),
       ]);
+
+      // Expand configured dataset departments to include all active descendant sub-departments.
+      const allowedDepartmentIds = new Set<string>(dataset.departments);
+      if (dataset.departments.length > 0 && memberships?.listDepartments) {
+        const allDepts = await memberships.listDepartments(workspace);
+        const byParent = new Map<string, string[]>();
+        for (const dept of allDepts) {
+          if (!dept.parentId) continue;
+          const children = byParent.get(dept.parentId) ?? [];
+          children.push(dept.id);
+          byParent.set(dept.parentId, children);
+        }
+        const queue = [...dataset.departments];
+        while (queue.length) {
+          const cur = queue.shift()!;
+          for (const childId of byParent.get(cur) ?? []) {
+            if (!allowedDepartmentIds.has(childId)) {
+              allowedDepartmentIds.add(childId);
+              queue.push(childId);
+            }
+          }
+        }
+      }
 
       // Fetch known people from directory so ontology Person/Identifier de-identification catches every member name/email.
       const memberIds = (await memberships?.memberIds?.(workspace).catch(() => [])) ?? [];
@@ -1262,7 +1642,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
 
       const erasedSet = new Set(erasedIds);
       const optOutMap = new Map(optOuts.map((o) => [o.userId, o]));
-      const excludedProviders = new Set(dataset.excludedProviders.map((p) => p.toLowerCase()));
+      const excludedProviders = new Set(dataset.excludedProviders.map((p) => p.trim().toLowerCase()));
 
       const stats: LearningReleaseStats = {
         totalCandidates: 0, includedCount: 0, excludedByProvider: 0, excludedByAudience: 0,
@@ -1270,18 +1650,79 @@ export function createLearningService(options: LearningServiceOptions): Learning
         approvedSamples: 0, rejectedSamples: 0, pendingSamples: 0,
       };
 
-      const matchesHold = (capture: LearningCapture) => holds.some((hold) => {
-        if (hold.app !== "all" && hold.app !== capture.app) return false;
-        const hasUsers = Boolean(hold.targetUsers?.length);
-        const hasResources = Boolean(hold.targetResources?.length);
-        if (!hasUsers && !hasResources) return true;
-        if (hasUsers && hold.targetUsers!.includes(capture.userId)) return true;
-        if (hasResources && capture.sourceResourceId && hold.targetResources!.includes(capture.sourceResourceId)) return true;
-        return false;
-      });
+      const deletedCache = new Map<string, boolean>();
+      const ancestorsCache = new Map<string, string[]>();
+      const labelsCache = new Map<string, LearningSensitivityTag[]>();
+
+      const checkDeleted = async (resourceType: string, resourceId: string): Promise<boolean> => {
+        if (!governance) return false;
+        const key = `${resourceType}:${resourceId}`;
+        const cached = deletedCache.get(key);
+        if (cached !== undefined) return cached;
+        // Fail closed: do NOT catch errors from governance.isSourceDeleted.
+        const deleted = await governance.isSourceDeleted(workspace, resourceType, resourceId);
+        deletedCache.set(key, deleted);
+        return deleted;
+      };
+
+      const resolveAncestors = async (resourceType: string | undefined, resourceId: string | undefined): Promise<string[]> => {
+        if (!resourceId) return [];
+        if ((resourceType === "drive.file" || resourceType === "file") && governance?.fileAncestors) {
+          const cached = ancestorsCache.get(resourceId);
+          if (cached) return cached;
+          const chain = await governance.fileAncestors(workspace, resourceId);
+          ancestorsCache.set(resourceId, chain);
+          return chain;
+        }
+        return [resourceId];
+      };
+
+      const checkDriveLabels = async (fileId: string): Promise<LearningSensitivityTag[]> => {
+        if (!governance) return [];
+        const cached = labelsCache.get(fileId);
+        if (cached) return cached;
+        // Fail closed: do NOT catch errors from governance.fileSensitivityLabels.
+        const tags = await governance.fileSensitivityLabels(workspace, fileId);
+        labelsCache.set(fileId, tags);
+        return tags;
+      };
+
+      const matchesHold = async (sourceApp: string, userId: string | undefined, resourceType: string | undefined, resourceId: string | undefined): Promise<boolean> => {
+        if (!holds.length) return false;
+        const mappedApp = retentionAppForResource(resourceType);
+        const resourceChain = await resolveAncestors(resourceType, resourceId);
+        return holds.some((hold) => {
+          const appMatches = hold.app === "all" || hold.app === sourceApp || (mappedApp !== undefined && hold.app === mappedApp);
+          const hasUsers = Boolean(hold.targetUsers?.length);
+          const hasResources = Boolean(hold.targetResources?.length);
+          if (hasResources && resourceChain.some((id) => hold.targetResources!.includes(id))) {
+            if (appMatches || mappedApp === undefined) return true;
+          }
+          if (!appMatches) return false;
+          if (!hasUsers && !hasResources) return true;
+          if (hasUsers && userId && hold.targetUsers!.includes(userId)) return true;
+          return false;
+        });
+      };
+
+      const checkResourceGovernance = async (
+        sourceApp: string,
+        userId: string | undefined,
+        resourceType: string | undefined,
+        resourceId: string | undefined,
+      ): Promise<"ok" | "hold_or_deleted" | "sensitivity"> => {
+        if (resourceType && resourceId) {
+          if (await checkDeleted(resourceType, resourceId)) return "hold_or_deleted";
+        }
+        if (await matchesHold(sourceApp, userId, resourceType, resourceId)) return "hold_or_deleted";
+        if (resourceId && (resourceType === "drive.file" || resourceType === "file")) {
+          const liveLabels = await checkDriveLabels(resourceId);
+          if (liveLabels.some(isRestrictedLabel)) return "sensitivity";
+        }
+        return "ok";
+      };
 
       const releaseId = randomUUID();
-      const releaseNumber = await repository.nextReleaseNumber(workspace, dataset.id);
       const createdAt = now();
       const builtSamples: LearningReleaseSample[] = [];
       const contributorCounts = new Map<string, number>();
@@ -1289,11 +1730,11 @@ export function createLearningService(options: LearningServiceOptions): Learning
       // 1. Evaluate all captures
       for (const capture of captures) {
         if (dataset.apps.length && !dataset.apps.includes(capture.app)) continue;
-        if (dataset.departments.length && (!capture.departmentId || !dataset.departments.includes(capture.departmentId))) continue;
+        if (allowedDepartmentIds.size && (!capture.departmentId || !allowedDepartmentIds.has(capture.departmentId))) continue;
         stats.totalCandidates++;
 
         // Provider terms filter
-        if (capture.provider && excludedProviders.has(capture.provider.toLowerCase())) {
+        if (capture.provider && excludedProviders.has(capture.provider.trim().toLowerCase())) {
           stats.excludedByProvider++;
           continue;
         }
@@ -1308,23 +1749,34 @@ export function createLearningService(options: LearningServiceOptions): Learning
           stats.excludedByAudience++;
           continue;
         }
-        // BP21 Legal holds & deletions
-        const liveDeleted = capture.deletedSinceCapture || (
-          capture.sourceResourceType && capture.sourceResourceId && governance
-            ? await governance.isSourceDeleted(workspace, capture.sourceResourceType, capture.sourceResourceId).catch(() => false)
-            : false
-        );
-        if (liveDeleted || matchesHold(capture)) {
+        // BP21 Legal holds & deletions + BP30 sensitivity labels on source resource (fail closed)
+        if (capture.deletedSinceCapture) {
           stats.excludedByHoldOrDeletion++;
           continue;
         }
-        // BP30 Sensitivity labels (capture tags + live Drive file labels)
-        const allLabels: LearningSensitivityTag[] = [...capture.sensitivityLabels];
-        if (capture.sourceResourceId && (capture.sourceResourceType === "drive.file" || capture.sourceResourceType === "file") && governance) {
-          const liveLabels = await governance.fileSensitivityLabels(workspace, capture.sourceResourceId).catch(() => []);
-          allLabels.push(...liveLabels);
+        const sourceCheck = await checkResourceGovernance(capture.app, capture.userId, capture.sourceResourceType, capture.sourceResourceId);
+        if (sourceCheck === "hold_or_deleted") {
+          stats.excludedByHoldOrDeletion++;
+          continue;
         }
-        if (allLabels.some(isRestrictedLabel)) {
+        if (sourceCheck === "sensitivity" || capture.sensitivityLabels.some(isRestrictedLabel)) {
+          stats.excludedBySensitivity++;
+          continue;
+        }
+        // Also check BP21 holds/deletions and BP30 sensitivity labels on every cited resource in capture content!
+        let citationBlocked: "ok" | "hold_or_deleted" | "sensitivity" = "ok";
+        for (const citation of capture.content?.citations ?? []) {
+          const citCheck = await checkResourceGovernance(capture.app, capture.userId, citation.resourceType, citation.resourceId);
+          if (citCheck !== "ok") {
+            citationBlocked = citCheck;
+            break;
+          }
+        }
+        if (citationBlocked === "hold_or_deleted") {
+          stats.excludedByHoldOrDeletion++;
+          continue;
+        }
+        if (citationBlocked === "sensitivity") {
           stats.excludedBySensitivity++;
           continue;
         }
@@ -1359,10 +1811,21 @@ export function createLearningService(options: LearningServiceOptions): Learning
       // 2. Pull live cited Q&A candidates from Knowledge Graph if `cited_qa` or `eval_set` requested
       const ontologyPort = ontology?.();
       if ((dataset.kinds.includes("cited_qa") || dataset.kinds.includes("eval_set")) && ontologyPort?.citedQaCandidates) {
-        const candidates = await ontologyPort.citedQaCandidates(context, { departments: dataset.departments, limit: 100 }).catch(() => []);
+        const candidates = await ontologyPort.citedQaCandidates(context, { departments: [...allowedDepartmentIds], limit: 100 });
         for (const qa of candidates) {
           stats.totalCandidates++;
           if (qa.audience !== "org_wide") { stats.excludedByAudience++; continue; }
+          const qaCheck = await checkResourceGovernance("knowledge", undefined, qa.sourceResourceType, qa.sourceResourceId);
+          if (qaCheck === "hold_or_deleted") { stats.excludedByHoldOrDeletion++; continue; }
+          if (qaCheck === "sensitivity") { stats.excludedBySensitivity++; continue; }
+          let qaCitBlocked: "ok" | "hold_or_deleted" | "sensitivity" = "ok";
+          for (const cit of qa.citations) {
+            const citCheck = await checkResourceGovernance("knowledge", undefined, cit.resourceType, cit.resourceId);
+            if (citCheck !== "ok") { qaCitBlocked = citCheck; break; }
+          }
+          if (qaCitBlocked === "hold_or_deleted") { stats.excludedByHoldOrDeletion++; continue; }
+          if (qaCitBlocked === "sensitivity") { stats.excludedBySensitivity++; continue; }
+
           const targetKind: LearningDatasetKind = dataset.kinds.includes("cited_qa") ? "cited_qa" : "eval_set";
           const rawPayload: LearningSamplePayload = {
             format: "trl_sft",
@@ -1384,15 +1847,16 @@ export function createLearningService(options: LearningServiceOptions): Learning
         }
       }
 
-      // 3. Pull published org-wide templates if `org_style` requested
+      // 3. Pull published org-wide templates if `org_style` requested (enforcing BP21 holds/deletions + BP30 sensitivity on sourceFileId)
       if (dataset.kinds.includes("org_style") && governance) {
-        const templates = await governance.listOrgTemplates(workspace).catch(() => []);
+        const templates = await governance.listOrgTemplates(workspace);
         for (const tpl of templates) {
           if (!tpl.preview.trim()) continue;
           stats.totalCandidates++;
           if (tpl.sourceFileId) {
-            const labels = await governance.fileSensitivityLabels(workspace, tpl.sourceFileId).catch(() => []);
-            if (labels.some(isRestrictedLabel)) { stats.excludedBySensitivity++; continue; }
+            const tplCheck = await checkResourceGovernance("office", undefined, "drive.file", tpl.sourceFileId);
+            if (tplCheck === "hold_or_deleted") { stats.excludedByHoldOrDeletion++; continue; }
+            if (tplCheck === "sensitivity") { stats.excludedBySensitivity++; continue; }
           }
           const rawPayload: LearningSamplePayload = {
             format: "trl_sft",
@@ -1417,40 +1881,43 @@ export function createLearningService(options: LearningServiceOptions): Learning
       stats.pendingSamples = builtSamples.length;
 
       const orgDefault = policies.find((p) => p.scopeType === "organization" && p.scopeId === "" && p.app === "*");
-      const release: LearningRelease = {
-        id: releaseId,
-        workspace,
-        datasetId: dataset.id,
-        releaseNumber,
-        status: "in_review",
-        definitionSnapshot: dataset,
-        ...(dataset.periodStart !== undefined ? { periodStart: dataset.periodStart } : {}),
-        ...(dataset.periodEnd !== undefined ? { periodEnd: dataset.periodEnd } : {}),
-        ontologyVersion: onto.version,
-        deidentificationRules: dataset.deidentificationRules,
-        consentState: {
-          structureCaptureDefault: orgDefault?.structureCapture ?? true,
-          contentCaptureEnabledScopes: policies.filter((p) => p.contentCapture).map((p) => ({ scopeType: p.scopeType, scopeId: p.scopeId, app: p.app })),
-          optedOutUsersExcluded: optOuts.filter((o) => o.structureOptOut || o.contentOptOut).length,
-          erasedUsersExcluded: erasedIds.length,
-        },
-        stats,
-        reviewers: [],
-        createdAt,
-        createdBy: context.actor.id,
-      };
-
-      await repository.putRelease(release);
-      for (const sample of builtSamples) await repository.putSample(sample);
-      for (const [userId, sampleCount] of contributorCounts) {
-        await repository.putContributor({ workspace, releaseId, userId, sampleCount });
-      }
+      const release = await repository.atomically(async (store) => {
+        const releaseNumber = await store.nextReleaseNumber(workspace, dataset.id);
+        const built: LearningRelease = {
+          id: releaseId,
+          workspace,
+          datasetId: dataset.id,
+          releaseNumber,
+          status: "in_review",
+          definitionSnapshot: dataset,
+          ...(dataset.periodStart !== undefined ? { periodStart: dataset.periodStart } : {}),
+          ...(dataset.periodEnd !== undefined ? { periodEnd: dataset.periodEnd } : {}),
+          ontologyVersion: onto.version,
+          deidentificationRules: dataset.deidentificationRules,
+          consentState: {
+            structureCaptureDefault: orgDefault?.structureCapture ?? true,
+            contentCaptureEnabledScopes: policies.filter((p) => p.contentCapture).map((p) => ({ scopeType: p.scopeType, scopeId: p.scopeId, app: p.app })),
+            optedOutUsersExcluded: optOuts.filter((o) => o.structureOptOut || o.contentOptOut).length,
+            erasedUsersExcluded: erasedIds.length,
+          },
+          stats,
+          reviewers: [],
+          createdAt,
+          createdBy: context.actor.id,
+        };
+        await store.putRelease(built);
+        for (const sample of builtSamples) await store.putSample(sample);
+        for (const [userId, sampleCount] of contributorCounts) {
+          await store.putContributor({ workspace, releaseId, userId, sampleCount });
+        }
+        return built;
+      });
 
       await recordAudit(context, "models.learning.release.build", "done", {
-        releaseId, datasetId: dataset.id, releaseNumber, ontologyVersion: onto.version, stats,
+        releaseId, datasetId: dataset.id, releaseNumber: release.releaseNumber, ontologyVersion: onto.version, stats,
       });
       await announce(context, "models.learning.release.built", {
-        releaseId, datasetId: dataset.id, releaseNumber, includedCount: stats.includedCount, ontologyVersion: onto.version,
+        releaseId, datasetId: dataset.id, releaseNumber: release.releaseNumber, includedCount: stats.includedCount, ontologyVersion: onto.version,
       }, releaseId);
       return release;
     }),
@@ -1517,36 +1984,45 @@ export function createLearningService(options: LearningServiceOptions): Learning
     }, async (input, context) => {
       requireAdmin(context);
       const workspace = context.workspace;
-      const release = await repository.getRelease(workspace, input.releaseId);
-      if (!release) throw notFound(`There is no dataset release ${input.releaseId}.`);
-      const sample = await repository.getSample(workspace, input.releaseId, input.sampleId);
-      if (!sample) throw notFound(`There is no sample ${input.sampleId} in release ${input.releaseId}.`);
-
       const reviewedAt = now();
-      const updatedSample: LearningReleaseSample = {
-        ...sample,
-        reviewStatus: input.decision,
-        reviewedBy: context.actor.id,
-        reviewedAt,
-        ...(input.note !== undefined ? { reviewNote: input.note } : {}),
-      };
-      await repository.putSample(updatedSample);
+      const { updatedSample, updatedRelease } = await repository.atomically(async (store) => {
+        const release = await store.getRelease(workspace, input.releaseId);
+        if (!release) throw notFound(`There is no dataset release ${input.releaseId}.`);
+        if (release.status === "exported" || release.status === "superseded") {
+          throw new WorkspaceError("conflict", `Cannot modify sample reviews on a release in "${release.status}" state.`);
+        }
+        const sample = await store.getSample(workspace, input.releaseId, input.sampleId);
+        if (!sample) throw notFound(`There is no sample ${input.sampleId} in release ${input.releaseId}.`);
 
-      const allSamples = await repository.listSamples(workspace, input.releaseId, { limit: 10_000 });
-      const approvedSamples = allSamples.filter((s) => s.reviewStatus === "approved").length;
-      const rejectedSamples = allSamples.filter((s) => s.reviewStatus === "rejected").length;
-      const pendingSamples = allSamples.filter((s) => s.reviewStatus === "pending").length;
+        const nextSample: LearningReleaseSample = {
+          ...sample,
+          reviewStatus: input.decision,
+          reviewedBy: context.actor.id,
+          reviewedAt,
+          ...(input.note !== undefined ? { reviewNote: input.note } : {}),
+        };
+        await store.putSample(nextSample);
 
-      const reviewers = release.reviewers.some((r) => r.userId === context.actor.id)
-        ? release.reviewers.map((r) => r.userId === context.actor.id ? { ...r, reviewedAt } : r)
-        : [...release.reviewers, { userId: context.actor.id, name: context.actor.name, reviewedAt }];
+        const allSamples = await store.listSamples(workspace, input.releaseId, { limit: 10_000 });
+        const approvedSamples = allSamples.filter((s) => s.reviewStatus === "approved").length;
+        const rejectedSamples = allSamples.filter((s) => s.reviewStatus === "rejected").length;
+        const pendingSamples = allSamples.filter((s) => s.reviewStatus === "pending").length;
 
-      const updatedRelease: LearningRelease = {
-        ...release,
-        reviewers,
-        stats: { ...release.stats, approvedSamples, rejectedSamples, pendingSamples },
-      };
-      await repository.putRelease(updatedRelease);
+        const reviewers = release.reviewers.some((r) => r.userId === context.actor.id)
+          ? release.reviewers.map((r) => r.userId === context.actor.id ? { ...r, reviewedAt } : r)
+          : [...release.reviewers, { userId: context.actor.id, name: context.actor.name, reviewedAt }];
+
+        // Changing sample reviews on an already-approved release reverts it to `in_review` so re-approval is explicit.
+        const nextRelease: LearningRelease = {
+          ...release,
+          status: "in_review",
+          approvedAt: undefined,
+          reviewers,
+          stats: { ...release.stats, approvedSamples, rejectedSamples, pendingSamples },
+        };
+        await store.putRelease(nextRelease);
+        return { updatedSample: nextSample, updatedRelease: nextRelease };
+      });
       await recordAudit(context, "models.learning.sample.review", "done", {
         releaseId: input.releaseId, sampleId: input.sampleId, decision: input.decision,
       });
@@ -1629,31 +2105,51 @@ export function createLearningService(options: LearningServiceOptions): Learning
       if (release.status !== "approved" && release.status !== "exported") {
         throw new WorkspaceError("conflict", "A human reviewer must review and approve this release before it can be exported.");
       }
+      await assertNoErasedContributors(workspace, release.id);
 
-      // Validate target parameters upfront (including SSRF checks before enqueuing).
-      if (input.target === "huggingface") {
-        const repoId = input.repoId?.trim();
-        if (!repoId || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoId)) {
-          throw invalid("Hugging Face export requires repoId in owner/dataset format.");
+      // Validate target parameters upfront (including SSRF, traversal, and external-credential checks before enqueuing).
+      let cleanBucket: string | undefined;
+      let cleanPrefix: string | undefined;
+      let cleanEndpoint: string | undefined;
+      if (input.target === "s3") {
+        if (input.prefix !== undefined && input.prefix.trim()) {
+          cleanPrefix = validateS3Prefix(input.prefix);
         }
-        const hubBase = (input.hubUrl?.trim() || "https://huggingface.co").replace(/\/+$/, "");
-        await assertSafeUploadUrl(`${hubBase}/api/datasets/${repoId}/commit/main`, testing);
+        if (input.bucket !== undefined || input.endpoint !== undefined) {
+          if (!input.bucket?.trim()) throw invalid("External S3 export requires a valid bucket name.");
+          cleanBucket = validateS3Bucket(input.bucket);
+          if (input.endpoint?.trim()) {
+            const safeEndpoint = await assertSafeUploadUrl(input.endpoint.trim(), testing);
+            cleanEndpoint = safeEndpoint.toString().replace(/\/+$/, "");
+          }
+          const rawToken = input.token?.trim() ?? "";
+          const sep = rawToken.indexOf(":");
+          if (!rawToken || sep <= 0 || sep === rawToken.length - 1) {
+            throw invalid("External S3 bucket or endpoint requires sealed credentials (token formatted as accessKeyId:secretAccessKey).");
+          }
+        }
+      } else if (input.target === "huggingface") {
+        const repoId = validateHfRepoId(input.repoId);
+        const hubBase = await assertSafeUploadUrl((input.hubUrl?.trim() || "https://huggingface.co").replace(/\/+$/, ""), testing);
+        await assertSafeUploadUrl(`${hubBase.origin}${hubBase.pathname.replace(/\/+$/, "")}/api/datasets/${repoId}/commit/main`, testing);
       } else if (input.target === "provider_api") {
         if (!input.connectionId?.trim()) throw invalid("Provider API export requires connectionId.");
         const conn = await modelsRepository.connection(input.connectionId.trim());
         if (!conn || !conn.enabled) throw notFound(`Model connection ${input.connectionId} is unavailable.`);
         const preset = presetOf(conn.preset);
-        const base = (conn.address ?? preset?.address ?? "").replace(/\/+$/, "");
-        if (!base) throw invalid(`Model connection ${conn.name} has no address.`);
-        await assertSafeUploadUrl(`${base}${(input.uploadPath?.trim() || "/files").replace(/^\/?/, "/")}`, testing);
+        const baseRaw = (conn.address ?? preset?.address ?? "").replace(/\/+$/, "");
+        if (!baseRaw) throw invalid(`Model connection ${conn.name} has no address.`);
+        const baseUrl = await assertSafeUploadUrl(baseRaw, testing);
+        const uploadUrl = validateUploadPath(input.uploadPath, baseUrl);
+        await assertSafeUploadUrl(uploadUrl.toString(), testing);
       }
 
       const tokenSecretRef = input.token?.trim() ? await secrets.write(input.token.trim()) : undefined;
       const targetConfig: LearningExportTargetConfig = {
-        ...(input.prefix ? { prefix: input.prefix } : {}),
-        ...(input.bucket ? { bucket: input.bucket } : {}),
-        ...(input.endpoint ? { endpoint: input.endpoint } : {}),
-        ...(input.region ? { region: input.region } : {}),
+        ...(cleanPrefix ? { prefix: cleanPrefix } : {}),
+        ...(cleanBucket ? { bucket: cleanBucket } : {}),
+        ...(cleanEndpoint ? { endpoint: cleanEndpoint } : {}),
+        ...(input.region ? { region: input.region.trim() } : {}),
         ...(input.repoId ? { repoId: input.repoId.trim() } : {}),
         ...(input.hubUrl ? { hubUrl: input.hubUrl.trim() } : {}),
         ...(input.connectionId ? { connectionId: input.connectionId.trim() } : {}),
@@ -1745,6 +2241,13 @@ export function createLearningService(options: LearningServiceOptions): Learning
       const workspace = context.workspace;
       const release = await repository.getRelease(workspace, input.releaseId);
       if (!release) throw notFound(`There is no dataset release ${input.releaseId}.`);
+      if (release.status !== "approved" && release.status !== "exported") {
+        throw new WorkspaceError("conflict", "Evaluation requires an approved or exported dataset release.");
+      }
+      await assertNoErasedContributors(workspace, release.id);
+      if (declaredUses && !declaredUses.has(input.useId)) {
+        throw notFound(`No module declares the AI use ${input.useId}.`);
+      }
 
       const useSetting = await modelsRepository.use(workspace, input.useId);
       const baselineModel = input.baselineModel ?? useSetting?.model;
@@ -1752,7 +2255,19 @@ export function createLearningService(options: LearningServiceOptions): Learning
         throw invalid(`No baseline model was specified and use "${input.useId}" has no configured model.`);
       }
 
-      const resolveEndpoint = async (ref: LearningModelRef): Promise<{ endpoint: Endpoint; model: string }> => {
+      const approved = await repository.listSamples(workspace, release.id, { reviewStatus: "approved", limit: MAX_INLINE_EVAL_SAMPLES + 1 });
+      const evalSamples = approved.filter((s) => s.sampleKind === "eval_set");
+      const itemsToRun = (evalSamples.length ? evalSamples : approved).slice(0, MAX_INLINE_EVAL_SAMPLES);
+      if (!itemsToRun.length) {
+        throw new WorkspaceError("conflict", "Evaluation requires at least one approved sample in the release.");
+      }
+
+      const invokeEvaluatedModel = async (ref: LearningModelRef, messages: { role: "system" | "user" | "assistant"; content: string }[]): Promise<string> => {
+        const signal = AbortSignal.timeout(30_000);
+        if (evaluateModel) {
+          const ans = await evaluateModel(ref, { use: input.useId, messages, temperature: 0, priority: "batch", signal }, context);
+          return ans.text;
+        }
         const connection = await modelsRepository.connection(ref.connection);
         if (!connection || !connection.enabled) throw notFound(`Model connection ${ref.connection} is not enabled.`);
         const offered = (await modelsRepository.models(ref.connection)).find((m) => m.model === ref.model && m.enabled);
@@ -1761,20 +2276,10 @@ export function createLearningService(options: LearningServiceOptions): Learning
         const address = connection.address ?? preset?.address;
         if (!preset || !address) throw invalid(`Connection ${connection.name} has no address.`);
         const key = connection.keyRef ? await secrets.read(connection.keyRef) : undefined;
-        return { endpoint: { preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) }, model: ref.model };
+        const provider = providerFor({ preset: preset.id, family: preset.family, address, ...(key ? { key } : {}) });
+        const ans = await provider.generate(ref.model, { messages, temperature: 0 }, signal);
+        return ans.text;
       };
-
-      const [baselineTarget, candidateTarget] = await Promise.all([
-        resolveEndpoint(baselineModel),
-        resolveEndpoint(input.candidateModel),
-      ]);
-
-      const approved = await repository.listSamples(workspace, release.id, { reviewStatus: "approved", limit: 200 });
-      const evalSamples = approved.filter((s) => s.sampleKind === "eval_set");
-      const itemsToRun = evalSamples.length ? evalSamples : approved;
-      if (!itemsToRun.length) {
-        throw new WorkspaceError("conflict", "Evaluation requires at least one approved sample in the release.");
-      }
 
       const evalId = randomUUID();
       const createdAt = now();
@@ -1792,8 +2297,6 @@ export function createLearningService(options: LearningServiceOptions): Learning
       };
       await repository.putEvaluation(baseRecord);
 
-      const baseProvider = providerFor(baselineTarget.endpoint);
-      const candProvider = providerFor(candidateTarget.endpoint);
       const items: ModelEvaluationItem[] = [];
 
       try {
@@ -1818,15 +2321,15 @@ export function createLearningService(options: LearningServiceOptions): Learning
           }));
 
           const t0 = performance.now();
-          const baseAns = await baseProvider.generate(baselineTarget.model, { messages: askMessages, temperature: 0 }, AbortSignal.timeout(30_000));
+          const baseText = await invokeEvaluatedModel(baselineModel, askMessages);
           const baselineLatencyMs = Math.max(1, Math.round(performance.now() - t0));
 
           const t1 = performance.now();
-          const candAns = await candProvider.generate(candidateTarget.model, { messages: askMessages, temperature: 0 }, AbortSignal.timeout(30_000));
+          const candText = await invokeEvaluatedModel(input.candidateModel, askMessages);
           const candidateLatencyMs = Math.max(1, Math.round(performance.now() - t1));
 
-          const baselineScore = tokenF1Score(baseAns.text, expected);
-          const candidateScore = tokenF1Score(candAns.text, expected);
+          const baselineScore = tokenF1Score(baseText, expected);
+          const candidateScore = tokenF1Score(candText, expected);
           const winner: ModelEvaluationItem["winner"] = candidateScore > baselineScore ? "candidate" : baselineScore > candidateScore ? "baseline" : "tie";
 
           items.push({
@@ -1834,8 +2337,8 @@ export function createLearningService(options: LearningServiceOptions): Learning
             sampleKind: sample.sampleKind,
             prompt: promptText,
             expected,
-            baselineOutput: baseAns.text,
-            candidateOutput: candAns.text,
+            baselineOutput: baseText,
+            candidateOutput: candText,
             baselineScore,
             candidateScore,
             baselineLatencyMs,
@@ -1869,14 +2372,14 @@ export function createLearningService(options: LearningServiceOptions): Learning
         }, done.id);
         return done;
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        const failed: ModelEvaluationRecord = { ...baseRecord, status: "failed", error: message, completedAt: now() };
+        const sanitized = error instanceof WorkspaceError ? error.message : failureOf(error).message;
+        const failed: ModelEvaluationRecord = { ...baseRecord, status: "failed", error: sanitized, completedAt: now() };
         await repository.putEvaluation(failed);
-        await recordAudit(context, "models.learning.evaluation.run", "internal", { evaluationId: failed.id, error: message });
+        await recordAudit(context, "models.learning.evaluation.run", "internal", { evaluationId: failed.id, error: sanitized });
         await announce(context, "models.learning.evaluation.completed", {
           evaluationId: failed.id, releaseId: release.id, useId: input.useId, status: "failed",
         }, failed.id);
-        throw error;
+        throw error instanceof WorkspaceError ? error : new WorkspaceError("unavailable", sanitized);
       }
     }),
 
@@ -1924,37 +2427,55 @@ export function createLearningService(options: LearningServiceOptions): Learning
     }, async (input, context) => {
       requireAdmin(context);
       const workspace = context.workspace;
+      if (declaredUses && !declaredUses.has(input.useId)) {
+        throw notFound(`No module declares the AI use ${input.useId}.`);
+      }
+      if (input.departmentId && memberships?.departmentExists && !(await memberships.departmentExists(workspace, input.departmentId))) {
+        throw notFound(`There is no active department ${input.departmentId} in this organization.`);
+      }
+      const candConn = await modelsRepository.connection(input.candidateModel.connection);
+      if (!candConn || !candConn.enabled) throw notFound(`Candidate model connection ${input.candidateModel.connection} is not enabled.`);
       const candOffered = (await modelsRepository.models(input.candidateModel.connection)).find((m) => m.model === input.candidateModel.model && m.enabled);
       if (!candOffered) throw notFound(`Candidate model ${input.candidateModel.connection}/${input.candidateModel.model} is not offered or enabled.`);
-      const useSetting = await modelsRepository.use(workspace, input.useId);
-      const baselineModel = input.baselineModel ?? useSetting?.model ?? input.candidateModel;
 
-      // Supersede any existing active rollout for the same (useId, departmentId) cleanly by marking rolled_back.
-      const existingActive = await repository.listRollouts(workspace, { useId: input.useId, status: "active" });
-      const ts = now();
-      for (const prev of existingActive) {
-        if ((prev.departmentId ?? "") === (input.departmentId ?? "")) {
-          await repository.putRollout({ ...prev, status: "rolled_back", rolledBackAt: ts, rolledBackBy: context.actor.id, updatedAt: ts, updatedBy: context.actor.id, version: prev.version + 1 });
-        }
+      const useSetting = await modelsRepository.use(workspace, input.useId);
+      const explicitBaseline = input.baselineModel;
+      const baselineModel = explicitBaseline ?? useSetting?.model ?? input.candidateModel;
+      if (explicitBaseline) {
+        const baseConn = await modelsRepository.connection(explicitBaseline.connection);
+        if (!baseConn || !baseConn.enabled) throw notFound(`Baseline model connection ${explicitBaseline.connection} is not enabled.`);
+        const baseOffered = (await modelsRepository.models(explicitBaseline.connection)).find((m) => m.model === explicitBaseline.model && m.enabled);
+        if (!baseOffered) throw notFound(`Baseline model ${explicitBaseline.connection}/${explicitBaseline.model} is not offered or enabled.`);
       }
 
-      const rollout: ModelRolloutRule = {
-        id: randomUUID(),
-        workspace,
-        useId: input.useId,
-        ...(input.departmentId ? { departmentId: input.departmentId } : {}),
-        baselineModel,
-        candidateModel: input.candidateModel,
-        ...(input.evaluationId ? { evaluationId: input.evaluationId } : {}),
-        percentage: input.percentage,
-        status: "active",
-        version: 1,
-        createdAt: ts,
-        createdBy: context.actor.id,
-        updatedAt: ts,
-        updatedBy: context.actor.id,
-      };
-      await repository.putRollout(rollout);
+      const ts = now();
+      const rollout = await repository.atomically(async (store) => {
+        // Supersede any existing active rollout for the same (useId, departmentId) atomically.
+        const existingActive = await store.listRollouts(workspace, { useId: input.useId, status: "active" });
+        for (const prev of existingActive) {
+          if ((prev.departmentId ?? "") === (input.departmentId ?? "")) {
+            await store.putRollout({ ...prev, status: "rolled_back", rolledBackAt: ts, rolledBackBy: context.actor.id, updatedAt: ts, updatedBy: context.actor.id, version: prev.version + 1 });
+          }
+        }
+        const created: ModelRolloutRule = {
+          id: randomUUID(),
+          workspace,
+          useId: input.useId,
+          ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+          baselineModel,
+          candidateModel: input.candidateModel,
+          ...(input.evaluationId ? { evaluationId: input.evaluationId } : {}),
+          percentage: input.percentage,
+          status: "active",
+          version: 1,
+          createdAt: ts,
+          createdBy: context.actor.id,
+          updatedAt: ts,
+          updatedBy: context.actor.id,
+        };
+        await store.putRollout(created);
+        return created;
+      });
       await recordAudit(context, "models.learning.rollout.create", "done", {
         rolloutId: rollout.id, useId: rollout.useId, departmentId: rollout.departmentId ?? null, percentage: rollout.percentage, candidateModel: rollout.candidateModel,
       });
@@ -2053,8 +2574,15 @@ export function createLearningService(options: LearningServiceOptions): Learning
       if (!principal || !workspace) {
         return reply.code(401).send({ code: "unauthenticated", message: "Sign in to download a learning dataset package." });
       }
+      if (principal.kind !== "person" || principal.via) {
+        return reply.code(403).send({ code: "forbidden", message: "Learning dataset packages can only be downloaded by a signed-in administrator in person." });
+      }
       if (!administers(principal.workspace?.role) && !principal.scopes.includes("admin")) {
         return reply.code(403).send({ code: "forbidden", message: "Only an organization administrator can download learning dataset packages." });
+      }
+      const execContext = contextFor(principal, "http", request.id);
+      if (agentCall(execContext)) {
+        return reply.code(403).send({ code: "forbidden", message: "Learning dataset packages can only be downloaded by a signed-in administrator in person." });
       }
       if (!blobs) {
         return reply.code(503).send({ code: "not_configured", message: "Export blob storage is not configured." });
@@ -2069,8 +2597,30 @@ export function createLearningService(options: LearningServiceOptions): Learning
       if (!stored) {
         return reply.code(404).send({ code: "not_found", message: "The exported package archive is no longer present in storage." });
       }
-      const execContext = contextFor(principal, "http", request.id);
-      await recordAudit(execContext, "models.learning.export.download", "done", { exportId: id, releaseId: found.releaseId, archiveSha256: found.archiveSha256 });
+      const written = audit.add({
+        id: randomUUID(),
+        workspace,
+        at: now(),
+        actor: execContext.actor,
+        channel: execContext.channel,
+        capability: "models.learning.export.download",
+        outcome: "done",
+        requestId: execContext.requestId,
+        ...(execContext.correlationId ? { correlationId: execContext.correlationId } : {}),
+        operation: {
+          service: "models",
+          resource: { workspace, type: "models.learning", id },
+        },
+      });
+      if (recordedFirst(execContext)) {
+        try {
+          await written;
+        } catch {
+          return reply.code(503).send(new Unrecorded().toBody());
+        }
+      } else {
+        await written.catch(() => undefined);
+      }
       return reply
         .type("application/zip")
         .header("Content-Length", stored.size)
@@ -2078,6 +2628,8 @@ export function createLearningService(options: LearningServiceOptions): Learning
         .header("ETag", `"${found.archiveSha256 ?? stored.key}"`)
         .header("Cache-Control", "private, no-store")
         .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", "default-src 'none'; sandbox")
+        .header("Cross-Origin-Resource-Policy", "same-origin")
         .send(await area.read(found.archiveKey));
     });
   }

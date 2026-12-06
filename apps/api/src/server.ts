@@ -65,7 +65,7 @@ import { CHAT_TARGET_REPOSITORY } from "@open-workspace/identity-server/chat-tar
 import { CHAT_PLATFORM_REPOSITORY, purgeChatDeliveries } from "@open-workspace/identity-server/chat-platform-repository";
 import { OUTSIDE_TRANSPORT, type GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { guardOutsideSocket, KEPT_CONNECTIONS, keptConnections, OUTSIDE_SOCKET, openPublicSocket, type OpenOutsideSocket } from "@open-workspace/server-core/kept-connections";
-import { sendPublic } from "@open-workspace/server-core/subscriptions/webhooks";
+import { checkAddress, sendPublic } from "@open-workspace/server-core/subscriptions/webhooks";
 import { CHAT_PLATFORMS, chatPlatforms } from "@open-workspace/server-core/chat-platforms";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
@@ -572,10 +572,57 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(LEARNING_GOVERNANCE, {
       async isSourceDeleted(workspace, resourceType, resourceId) {
         if (resourceType === "drive.file" || resourceType === "file") {
-          const found = (await database.files.catalog(workspace, [resourceId])).find((f) => f.id === resourceId);
-          return !found || Boolean(found.trashedAt);
+          const seen = new Set<string>();
+          let currentId: string | null = resourceId;
+          for (let depth = 0; currentId && depth < 64; depth++) {
+            const targetId: string = currentId;
+            if (seen.has(targetId)) break;
+            seen.add(targetId);
+            const found = (await database.files.catalog(workspace, [targetId])).find((f) => f.id === targetId);
+            if (!found || Boolean(found.trashedAt)) return true;
+            currentId = found.parentId;
+          }
+          return false;
         }
         return false;
+      },
+      async fileAncestors(workspace, fileId) {
+        const chain: string[] = [];
+        const seen = new Set<string>();
+        let currentId: string | null = fileId;
+        let driveId: string | undefined;
+        for (let depth = 0; currentId && depth < 64; depth++) {
+          const targetId: string = currentId;
+          if (seen.has(targetId)) break;
+          seen.add(targetId);
+          chain.push(targetId);
+          const found = (await database.files.catalog(workspace, [targetId])).find((f) => f.id === targetId);
+          if (!found) break;
+          if (found.driveId) driveId = found.driveId;
+          currentId = found.parentId;
+        }
+        if (driveId && !seen.has(driveId)) chain.push(driveId);
+        return chain;
+      },
+      async isFileOrgWide(workspace, fileId) {
+        const chain: string[] = [];
+        const seen = new Set<string>();
+        let currentId: string | null = fileId;
+        let driveId: string | undefined;
+        for (let depth = 0; currentId && depth < 64; depth++) {
+          const targetId: string = currentId;
+          if (seen.has(targetId)) break;
+          seen.add(targetId);
+          const found = (await database.files.catalog(workspace, [targetId])).find((f) => f.id === targetId);
+          if (!found || Boolean(found.trashedAt)) return false;
+          chain.push(targetId);
+          if (found.driveId) driveId = found.driveId;
+          currentId = found.parentId;
+        }
+        if (driveId && !seen.has(driveId)) chain.push(driveId);
+        if (!chain.length) return false;
+        const grants = await database.access.grants(workspace, "drive.file", chain);
+        return grants.some((g) => g.subject.kind === "members");
       },
       async fileSensitivityLabels(workspace, fileId) {
         const [attached, definitions] = await Promise.all([
@@ -599,17 +646,42 @@ export async function compose(config: Config, available: ServerModule[] = instal
     })
     .bind(LEARNING_S3_UPLOADER, {
       async upload(input) {
+        if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(input.bucket) || input.bucket.includes("..") || /^\d+\.\d+\.\d+\.\d+$/.test(input.bucket)) {
+          throw new WorkspaceError("invalid_input", "Invalid S3 bucket name.");
+        }
+        if (!input.prefix || input.prefix.startsWith("/") || input.prefix.includes("..") || input.prefix.includes("\\") || /[\u0000-\u001f\u007f]/.test(input.prefix)) {
+          throw new WorkspaceError("invalid_input", "Invalid S3 export prefix.");
+        }
+        if (input.endpoint) {
+          const parsed = URL.parse(input.endpoint);
+          if (!parsed || parsed.search || parsed.hash || parsed.username || parsed.password) {
+            throw new WorkspaceError("invalid_input", "S3 endpoint must be a clean HTTP(S) URL without credentials, query, or fragment.");
+          }
+          await checkAddress(input.endpoint, { privateNetworks: false, loopback: Boolean(input.testing) });
+        }
         const s3Config = config.storage.kind === "s3" ? config.storage.s3 : undefined;
+        const allowDeploymentCreds = Boolean(
+          input.useDeploymentCredentials
+          && !input.endpoint
+          && s3Config
+          && input.bucket === s3Config.bucket,
+        );
+        if (!allowDeploymentCreds && (!input.accessKeyId || !input.secretAccessKey)) {
+          throw new WorkspaceError("invalid_input", "External S3 bucket or endpoint requires explicit sealed credentials.");
+        }
+        const accessKeyId = allowDeploymentCreds ? s3Config?.accessKeyId : input.accessKeyId;
+        const secretAccessKey = allowDeploymentCreds ? s3Config?.secretAccessKey : input.secretAccessKey;
+        const endpoint = allowDeploymentCreds ? s3Config?.endpoint : input.endpoint;
         const client = s3Client({
           bucket: input.bucket,
           prefix: input.prefix,
-          region: input.region ?? s3Config?.region ?? "us-east-1",
-          endpoint: input.endpoint ?? s3Config?.endpoint,
-          accessKeyId: input.accessKeyId ?? s3Config?.accessKeyId,
-          secretAccessKey: input.secretAccessKey ?? s3Config?.secretAccessKey,
+          region: input.region ?? (allowDeploymentCreds ? s3Config?.region : undefined) ?? "us-east-1",
+          endpoint,
+          accessKeyId,
+          secretAccessKey,
           pathStyle: true,
         });
-        const stores = s3BlobStores({ client, bucket: input.bucket, prefix: input.prefix, ...(input.endpoint ? { endpoint: input.endpoint } : {}), owned: true });
+        const stores = s3BlobStores({ client, bucket: input.bucket, prefix: input.prefix, ...(endpoint ? { endpoint } : {}), owned: true });
         try {
           const area = stores.area("package");
           const uploadedFiles: string[] = [];

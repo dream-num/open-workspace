@@ -38,6 +38,7 @@ import { postgresFiles } from "../postgres/files.ts";
 import type { ModelBudgetReservation } from "@open-workspace/models-server/repository";
 import { postgresModels } from "../postgres/models.ts";
 import { postgresLearning } from "../postgres/learning.ts";
+import { postgresApprovals } from "../postgres/approvals.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -64,6 +65,7 @@ import { postgresKnowledge } from "../postgres/knowledge.ts";
 import { sqliteKnowledge } from "../sqlite/knowledge.ts";
 import { sqliteModels } from "../sqlite/models.ts";
 import { sqliteLearning } from "../sqlite/learning.ts";
+import { sqliteApprovals } from "../sqlite/approvals.ts";
 import { sqliteSites } from "../sqlite/sites.ts";
 import { sqliteNotifications } from "../sqlite/notifications.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
@@ -74,6 +76,7 @@ import { postgresDataExports } from "../postgres/data-export.ts";
 import { sqliteExportImports } from "../sqlite/export-import.ts";
 import { postgresExportImports } from "../postgres/export-import.ts";
 import { emptyExportImportCounts } from "@open-workspace/core/export-import";
+import { defaultSpecialCases, defaultTimeoutConfig } from "@open-workspace/core/approvals";
 import { sqliteOffice } from "../sqlite/office.ts";
 import { sqliteSecurityAlerts } from "../sqlite/security-alerts.ts";
 import { postgresSecurityAlerts } from "../postgres/security-alerts.ts";
@@ -459,6 +462,55 @@ async function seeded() {
     id: "roll-move-1", workspace: "default", useId: "minutes.summary", departmentId: "dept-eng",
     baselineModel: { connection: "c1", model: "small" }, candidateModel: { connection: "c1", model: "small" },
     evaluationId: "eval-move-1", percentage: 50, status: "active", version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
+  });
+  // BP55 Step 2 approvals tables (migrations 635-639): templates, versions, requests, steps, comments, chat cards, away delegates, agent delegations.
+  const approvals = sqliteApprovals(database);
+  await approvals.putTemplate({
+    id: "tmpl-move-1", workspaceId: "default", slug: "expense-move", name: "Expense Move", description: "Expense claim",
+    category: "finance", status: "published", activeVersion: 1, scopeDepartmentId: null,
+    departmentOverrides: [], submitterAudience: { kind: "everyone" },
+    formSchema: { amountFieldId: "total", defaultCurrency: "USD", fields: [{ id: "total", label: "Total", type: "currency", required: true }] },
+    chainSpec: { nodes: [{ id: "s1", kind: "step", label: "Manager", mode: "any_one", target: { kind: "manager", level: 1 } }] },
+    specialCases: defaultSpecialCases(), timeoutConfig: defaultTimeoutConfig(),
+    reportingBaseFileId: null, reportingBaseTableId: null, templateAdminIds: ["u-ada"], flowId: null,
+    createdBy: "u-ada", createdAt: now, updatedAt: now, publishedAt: now,
+  });
+  await approvals.putTemplateVersion({
+    id: "tmplv-move-1", workspaceId: "default", templateId: "tmpl-move-1", versionNumber: 1, name: "Expense Move",
+    description: "Expense claim",
+    formSchema: { amountFieldId: "total", defaultCurrency: "USD", fields: [{ id: "total", label: "Total", type: "currency", required: true }] },
+    chainSpec: { nodes: [{ id: "s1", kind: "step", label: "Manager", mode: "any_one", target: { kind: "manager", level: 1 } }] },
+    specialCases: defaultSpecialCases(), timeoutConfig: defaultTimeoutConfig(),
+    departmentOverrides: [], submitterAudience: { kind: "everyone" }, flowId: null, createdBy: "u-ada", createdAt: now,
+  });
+  await approvals.putRequest({
+    id: "areq-move-1", workspaceId: "default", templateId: "tmpl-move-1", templateVersion: 1, subjectKind: "template",
+    subjectRefId: null, title: "Q4 Travel", requesterId: "u-ada", requesterDepartmentId: "dept-core", status: "pending",
+    formValues: { total: 12000 }, attachments: [], copyToUserIds: [], currentStepIndex: 0, resolvedChain: {},
+    resubmissionCount: 0, createdAt: now, updatedAt: now, completedAt: null,
+  });
+  await approvals.putStep({
+    id: "astep-move-1", workspaceId: "default", requestId: "areq-move-1", stepOrder: 0, label: "Manager",
+    mode: "any_one", status: "active", targetSpec: { kind: "users", userIds: ["u-grace"] },
+    assignedUserIds: ["u-grace"], assignedMeta: [{ userId: "u-grace" }], activeAt: now, dueAt: now + 86_400_000,
+    remindedAt: null, escalatedAt: null, decisions: [], ap3RequestId: null, notes: [],
+  });
+  await approvals.addComment({
+    id: "acom-move-1", workspaceId: "default", requestId: "areq-move-1", authorId: "u-ada",
+    body: "Please review Q4 travel", kind: "comment", createdAt: now + 1,
+  });
+  await approvals.putChatCard({
+    workspaceId: "default", messageId: "acard-msg-1", conversationId: "studio", requestId: "areq-move-1",
+    stepId: "astep-move-1", recipientUserId: "u-grace", createdAt: now + 2,
+  });
+  await approvals.putAwayDelegate({
+    workspaceId: "default", userId: "u-grace", delegateUserId: "u-ada", startsAt: now, endsAt: now + 86_400_000,
+    reason: "Annual leave", active: true, updatedAt: now,
+  });
+  await approvals.putAgentDelegation({
+    id: "adel-move-1", workspaceId: "default", userId: "u-grace", templateId: "tmpl-move-1", agentId: null,
+    allowApprove: true, allowDecline: false, maxAmount: 500, currency: "USD", expiresAt: now + 86_400_000,
+    active: true, createdAt: now, updatedAt: now,
   });
   const chat = sqliteChat(database);
   await chat.putConversation({
@@ -859,6 +911,14 @@ function expectedTables() {
     { table: "automation_file_sync_freshness", rows: 1 },
     { table: "automation_incoming_webhooks", rows: 1 },
     { table: "automation_incoming_webhook_replays", rows: 1 },
+    { table: "approvals_templates", rows: 1 },
+    { table: "approvals_template_versions", rows: 1 },
+    { table: "approvals_requests", rows: 1 },
+    { table: "approvals_steps", rows: 1 },
+    { table: "approvals_comments", rows: 1 },
+    { table: "approvals_chat_cards", rows: 1 },
+    { table: "approvals_away_delegates", rows: 1 },
+    { table: "approvals_agent_delegations", rows: 1 },
   ];
 }
 
@@ -1010,6 +1070,15 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await learningMoved.listErasures("default"), await learningBefore.listErasures("default"));
   assert.deepEqual(await learningMoved.listEvaluations("default"), await learningBefore.listEvaluations("default"));
   assert.deepEqual(await learningMoved.listRollouts("default"), await learningBefore.listRollouts("default"));
+  const [approvalsBefore, approvalsMoved] = [sqliteApprovals(source), postgresApprovals(target)];
+  assert.deepEqual(await approvalsMoved.listTemplates("default"), await approvalsBefore.listTemplates("default"));
+  assert.deepEqual(await approvalsMoved.listTemplateVersions("default", "tmpl-move-1"), await approvalsBefore.listTemplateVersions("default", "tmpl-move-1"));
+  assert.deepEqual(await approvalsMoved.listRequests("default"), await approvalsBefore.listRequests("default"));
+  assert.deepEqual(await approvalsMoved.listSteps("default", "areq-move-1"), await approvalsBefore.listSteps("default", "areq-move-1"));
+  assert.deepEqual(await approvalsMoved.listComments("default", "areq-move-1"), await approvalsBefore.listComments("default", "areq-move-1"));
+  assert.deepEqual(await approvalsMoved.listChatCardsForRequest("default", "areq-move-1"), await approvalsBefore.listChatCardsForRequest("default", "areq-move-1"));
+  assert.deepEqual(await approvalsMoved.listAwayDelegates("default"), await approvalsBefore.listAwayDelegates("default"));
+  assert.deepEqual(await approvalsMoved.listAgentDelegations("default"), await approvalsBefore.listAgentDelegations("default"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

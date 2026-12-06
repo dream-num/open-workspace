@@ -1249,6 +1249,39 @@ export const organization: ServerModule = {
           .map((h) => h.memberId)
           .filter((id) => roles.has(id));
       },
+      memberProfiles: async (workspace, userIds) => {
+        const [allMembers, allDepts] = await Promise.all([
+          repository.members(workspace),
+          repository.allMemberDepartments(workspace),
+        ]);
+        const filter = userIds?.length ? new Set(userIds) : undefined;
+        const map = new Map<string, {
+          userId: string;
+          name: string;
+          email?: string;
+          title?: string;
+          managerId?: string | null;
+          primaryDepartmentId?: string | null;
+          costCenter?: string;
+          employeeId?: string;
+        }>();
+        for (const m of allMembers) {
+          if (m.state !== "active") continue;
+          if (filter && !filter.has(m.userId)) continue;
+          const depts = allDepts.get(m.userId);
+          map.set(m.userId, {
+            userId: m.userId,
+            name: m.name,
+            ...(m.email ? { email: m.email } : {}),
+            ...(m.title ? { title: m.title } : {}),
+            managerId: m.managerId ?? null,
+            primaryDepartmentId: depts?.primaryDepartmentId ?? null,
+            ...(m.costCenter ? { costCenter: m.costCenter } : {}),
+            ...(m.employeeId ? { employeeId: m.employeeId } : {}),
+          });
+        }
+        return map;
+      },
       applyScimEnterpriseUser: (caller, userId, input) => departments.applyScimEnterpriseUser(caller, userId, input),
       groupMemberUsers: groupsBusiness.groupMemberUsers,
       canSeeGroupMembers: groupsBusiness.canSeeGroupMembers,

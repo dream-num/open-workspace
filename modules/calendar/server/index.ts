@@ -33,6 +33,7 @@ import { TIME } from "@open-workspace/server-core/time";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { CALENDAR_IMPORT_PORT } from "@open-workspace/server-core/export-import/ports";
+import { CALENDAR_OOO_PORT } from "@open-workspace/server-core/approvals";
 import { calendarIcsImportCapability, createCalendarImportPort } from "./ics-import.ts";
 import { calendarKnowledge } from "./knowledge.ts";
 import { eventReminders } from "./reminders.ts";
@@ -403,7 +404,7 @@ export const calendarSettings: ServerConfigDefinition[] = [
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS, REGION_POLICY], provides: [BUSY_TIME, CALL_EVENTS, CALENDAR_IMPORT_PORT],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS, REGION_POLICY], provides: [BUSY_TIME, CALL_EVENTS, CALENDAR_IMPORT_PORT, CALENDAR_OOO_PORT],
     configuration: translateSettings(calendarSettings, { "zh-CN": settingsZhCN }),
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
       description: "Recommends optimal meeting slots, rooms and drafts across attendees' joint openings, working hours and working locations." }],
@@ -448,6 +449,31 @@ export const calendar: ServerModule = {
       return (await memberships.of(person)).some(membership => membership.id === workspace);
     };
     const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf, activePerson);
+    services.provide(CALENDAR_OOO_PORT, {
+      async isOutOfOffice(workspace, userId, at) {
+        const cals = await repository.calendars(workspace, userId);
+        if (!cals.length) return { outOfOffice: false };
+        const calIds = cals.map((c) => c.id);
+        const windowEvents = await repository.events(workspace, calIds, at - 86_400_000, at + 86_400_000);
+        for (const ev of windowEvents) {
+          if (ev.eventKind !== "outOfOffice") continue;
+          if (ev.series.time.kind === "allDay") {
+            const s = Date.parse(`${ev.series.time.start}T00:00:00Z`);
+            const e = Date.parse(`${ev.series.time.end}T23:59:59Z`);
+            if (Number.isFinite(s) && Number.isFinite(e) && at >= s && at <= e) {
+              return { outOfOffice: true, until: e, summary: ev.title };
+            }
+          } else {
+            const s = Date.parse(ev.series.time.start);
+            const e = Date.parse(ev.series.time.end);
+            if (Number.isFinite(s) && Number.isFinite(e) && at >= s && at <= e) {
+              return { outOfOffice: true, until: e, summary: ev.title };
+            }
+          }
+        }
+        return { outOfOffice: false };
+      },
+    });
     // What else makes people busy, such as a to-do's planned block, is asked of the module that keeps it (CAL-023).
     const busySources: BusySource[] = [];
     const publishedBookings = publicBookings({ repository, time, memberships, busySources, isOn: context.isOn, origin: context.config.url,

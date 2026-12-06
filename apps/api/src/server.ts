@@ -28,6 +28,7 @@ import { createJournal, journalKey, journalTarget, type Journal } from "@open-wo
 import { createHold, heldIdentity, holdGate, operationsCapabilityList } from "@open-workspace/server-core/operations/restore";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
+import { APPROVALS_REPOSITORY } from "@open-workspace/approvals-server/repository";
 import { AUTOMATION_REPOSITORY, purgeExpiredRunDetails } from "@open-workspace/automation-server/repository";
 import { CALENDAR_REPOSITORY } from "@open-workspace/calendar-server/repository";
 import { CONTACTS_REPOSITORY } from "@open-workspace/contacts-server/repository";
@@ -549,6 +550,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ORGANIZATION_REPOSITORY, database.organization)
     .bind(ADMIN_ROLE_REPOSITORY, database.organization)
     .bind(ADMIN_PRIVILEGES, adminPrivileges)
+    .bind(APPROVALS_REPOSITORY, database.approvals)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)
     .bind(CONTACTS_REPOSITORY, database.contacts)

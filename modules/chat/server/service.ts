@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
   CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
-  quoteOf, type MessageQuote, type AnswerKept, type AgentAnswerState, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
+  quoteOf, type MessageQuote, type AnswerKept, type AgentAnswerState, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
   type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type RetentionSweepResult, type SharedRole, type SpaceSettings, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
@@ -85,6 +85,8 @@ export interface ChatDeps {
   pollCards?(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, ChatPollView>>;
   /** Live survey cards attached to short survey messages (CA7, AGH-261). */
   surveyCards?(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, ChatSurveyView>>;
+  /** Live interactive approval cards attached to approval messages (BP55, B.2). */
+  approvalCards?(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, ChatApprovalCard>>;
   now?: () => number;
 }
 
@@ -470,13 +472,14 @@ export function createChat(deps: ChatDeps) {
     const answers = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith("agent-answer-") && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
     const reminderIds = stored.filter((message) => message.app && (message.app.personalFace || message.app.organizationAgent) && message.id.startsWith("agent-todo-rem-") && conversation.kind === "space" && !message.removedAt).map((message) => message.id);
     const messageIds = stored.map((message) => message.id);
-    const [feedback, resolutions, reminderCards, proposals, pollCards, surveyCards] = await Promise.all([
+    const [feedback, resolutions, reminderCards, proposals, pollCards, surveyCards, approvalCards] = await Promise.all([
       answers.length ? repository.feedback(context.workspace, answers) : [],
       Promise.all(stored.filter((message) => !message.thread && !message.notice).map((message) => repository.resolution(context.workspace, message.id))),
       reminderIds.length && deps.todoReminders ? deps.todoReminders(context, reminderIds).catch(() => new Map<string, TodoReminderCard>()) : new Map<string, TodoReminderCard>(),
       conversation.kind === "space" ? repository.spaceMeetingsByMessages(context.workspace, messageIds) : [],
       deps.pollCards ? deps.pollCards(context, messageIds).catch(() => new Map<string, ChatPollView>()) : new Map<string, ChatPollView>(),
       deps.surveyCards ? deps.surveyCards(context, messageIds).catch(() => new Map<string, ChatSurveyView>()) : new Map<string, ChatSurveyView>(),
+      deps.approvalCards ? deps.approvalCards(context, messageIds).catch(() => new Map<string, ChatApprovalCard>()) : new Map<string, ChatApprovalCard>(),
     ]);
     const proposalByMessage = new Map(proposals.filter((entry) => entry.pollMessageId).map((entry) => [entry.pollMessageId!, meetingViewOf(entry)]));
     const [threads, unread, follows, reactions, quotes] = await Promise.all([
@@ -549,6 +552,7 @@ export function createChat(deps: ChatDeps) {
         ...(!removed && proposalByMessage.has(message.id) ? { meetingProposal: proposalByMessage.get(message.id) } : {}),
         ...(!removed && pollCards.has(message.id) ? { poll: pollCards.get(message.id) } : {}),
         ...(!removed && surveyCards.has(message.id) ? { survey: surveyCards.get(message.id) } : {}),
+        ...(!removed && approvalCards.has(message.id) ? { approvalCard: approvalCards.get(message.id) } : {}),
       };
     });
   }

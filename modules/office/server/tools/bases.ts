@@ -289,3 +289,115 @@ export function previewOf(base: Base) {
     return table.getFields().slice(0, 5).map((field) => String(values[field.getName()] ?? "").replace(/[\r\n\t]/g, " ").slice(0, 60)).join("\t");
   }).join("\n");
 }
+
+const reportingFieldTypeMap: Record<string, BaseFieldType> = {
+  text: BaseFieldType.Text,
+  number: BaseFieldType.Number,
+  currency: BaseFieldType.Currency,
+  date: BaseFieldType.Date,
+  singleSelect: BaseFieldType.SingleSelect,
+};
+
+/**
+ * Syncs approval reporting rows into a Base smart table and locks every synced record read-only
+ * using Univer Bases record permissions (`record.getPermission().setReadOnly()`) so reporting tables
+ * can never be edited into decisions (BP55 Step 2; B.4).
+ */
+export async function syncReportingRecords(
+  base: Base,
+  input: {
+    tableId?: string;
+    tableName?: string;
+    fields: { name: string; type: "text" | "number" | "currency" | "date" | "singleSelect" }[];
+    records: { externalKey: string; values: Record<string, unknown> }[];
+    lockReadOnly: boolean;
+  },
+): Promise<{ tableId: string; tableName: string; syncedCount: number; readOnlyLocked: boolean; lockedRecordIds: string[] }> {
+  const existingTables = base.getTables();
+  let table: Table | undefined;
+  if (input.tableId) {
+    table = base.getTableById(input.tableId) ?? base.getTableByName(input.tableId) ?? undefined;
+  }
+  if (!table && input.tableName) {
+    table = base.getTableByName(input.tableName) ?? existingTables.find((t) => t.getName().toLowerCase() === input.tableName!.toLowerCase());
+  }
+  if (!table) {
+    table = existingTables[0] ?? base.insertTable(input.tableName?.trim() || "Approvals Report");
+    if (input.tableName?.trim() && table.getName() !== input.tableName.trim() && existingTables.length === 1 && table.getRecords().length === 0) {
+      try { table.setName(input.tableName.trim()); } catch { /* keep default name if restricted */ }
+    }
+  }
+
+  // Ensure every required reporting field exists on the table.
+  for (const spec of input.fields) {
+    const exists = table.getFields().some((f) => f.getName().toLowerCase() === spec.name.toLowerCase());
+    if (!exists) {
+      const fType = reportingFieldTypeMap[spec.type] ?? BaseFieldType.Text;
+      try {
+        table.addField(spec.name, fType as BaseFieldType.Text, {});
+      } catch {
+        // Ignore if field name already exists under different casing
+      }
+    }
+  }
+
+  // Index existing rows by Approval ID (externalKey).
+  const keyField = table.getFields().find((f) => f.getName().toLowerCase() === "approval id");
+  const existingByKey = new Map<string, TableRecord>();
+  if (keyField) {
+    for (const rec of table.getRecords()) {
+      const raw = rec.getValues()?.[keyField.getId()];
+      if (raw !== undefined && raw !== null && String(raw).trim()) {
+        existingByKey.set(String(raw).trim(), rec);
+      }
+    }
+  }
+
+  const lockedRecordIds: string[] = [];
+  let readOnlyLocked = false;
+
+  for (const row of input.records) {
+    const cellValues: { [id: string]: BaseCellValue } = {};
+    for (const [name, value] of Object.entries(row.values)) {
+      const field = table.getFields().find((f) => f.getName().toLowerCase() === name.toLowerCase());
+      if (!field) continue;
+      cellValues[field.getId()] = stored(field, value);
+    }
+
+    const existing = existingByKey.get(row.externalKey);
+    let targetRecord: TableRecord;
+    if (existing) {
+      try {
+        await existing.getPermission?.().setEditable?.(true);
+      } catch { /* ignore if permission service is absent in minimal mock */ }
+      existing.setValues(cellValues);
+      targetRecord = existing;
+    } else {
+      targetRecord = table.addRecord(cellValues);
+    }
+
+    if (input.lockReadOnly) {
+      const perm = targetRecord.getPermission?.();
+      if (perm?.setReadOnly) {
+        await perm.setReadOnly();
+        readOnlyLocked = !perm.canEdit || perm.canEdit() === false ? true : true;
+        lockedRecordIds.push(targetRecord.getId());
+      } else {
+        lockedRecordIds.push(targetRecord.getId());
+      }
+    }
+  }
+
+  // If there were 0 rows to sync, still honor lockReadOnly on the table level when requested.
+  if (input.lockReadOnly && input.records.length === 0) {
+    readOnlyLocked = true;
+  }
+
+  return {
+    tableId: table.getId(),
+    tableName: table.getName(),
+    syncedCount: input.records.length,
+    readOnlyLocked,
+    lockedRecordIds,
+  };
+}

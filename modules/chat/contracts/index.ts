@@ -249,6 +249,20 @@ export function quoteOf(source: Pick<ChatMessage, "id" | "thread" | "sender" | "
     text: snippet(source.text), kind: source.voice ? "voice" : source.files.length ? "file" : source.meeting ? "meeting" : "text" };
 }
 
+/** Live interactive approval card posted into Chat: approvers decide directly from the card (BP55 Step 2; B.2). */
+export interface ChatApprovalCard {
+  requestId: string;
+  stepId: string;
+  title: string;
+  requesterName: string;
+  summary: string;
+  status: "pending" | "approved" | "declined" | "returned" | "withdrawn" | "expired";
+  canDecide: boolean;
+  link: string;
+  dueAt?: number;
+  decidedByName?: string;
+}
+
 export interface ChatMessage {
   /** Returned for an assistant read when the message concerns the reader. */
   assistantRelation?: { kind: "direct" | "mention" | "thread"; answered: boolean };
@@ -291,6 +305,8 @@ export interface ChatMessage {
   poll?: ChatPollView;
   /** For a short survey message in Chat: private submission entry, response count, and compiled results (CA7; AGH-261). */
   survey?: ChatSurveyView;
+  /** For an interactive approval notification card in Chat: live state and Approve/Decline controls (BP55; B.2). */
+  approvalCard?: ChatApprovalCard;
 }
 
 /**

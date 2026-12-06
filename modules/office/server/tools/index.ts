@@ -41,6 +41,8 @@ import { DOCUMENT_EXPORT } from "../conversions.ts";
 import { COLLABORATION } from "../collaboration.ts";
 import { EMBEDDED_FILES } from "../embedded-files.ts";
 import { baseTools } from "./base.tools.ts";
+import { openBase, previewOf as basePreview, syncReportingRecords, type Base } from "./bases.ts";
+import { BASE_REPORTING_PORT } from "@open-workspace/server-core/approvals";
 import { boardTools } from "./board.tools.ts";
 import { officeEvents } from "./events.ts";
 import { exportTools } from "./export.tools.ts";
@@ -121,7 +123,7 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY], configuration: translateSettings([...generationSettings, ...brandingSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
+  manifest: { id: "office", version: "0.1.0", platform: 1, provides: [BASE_REPORTING_PORT], requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY], configuration: translateSettings([...generationSettings, ...brandingSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
     id: "office.templates.manage",
     name: "Office templates & branding",
     description: "Publishes, edits, and removes organization Office templates and sets Office branding defaults.",
@@ -474,6 +476,21 @@ export const office: ServerModule = {
     const tools = [...capabilities, ...rangeTools(kit), ...slideTools(kit, embedded), ...baseTools(kit), ...boardTools(kit), ...exportTools({
       documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events, repository, locales, tasks: services.find(TASKS),
     })];
+    const reportingBaseKind: UnitKind<Base> = {
+      type: kinds.base,
+      open: (api, file, snapshot) => openBase(api, file.id, file.name, snapshot),
+      save: (base) => base.save(),
+      preview: basePreview,
+    };
+    services.provide(BASE_REPORTING_PORT, {
+      async syncApprovalRecords(context, input) {
+        const file = await kit.fileOf(context, input.fileId, "base");
+        const result = await kit.change(context, "office.base.write", file, reportingBaseKind, async (_api, base) =>
+          syncReportingRecords(base, input),
+        );
+        return { fileId: file.id, ...result };
+      },
+    });
     // What a model writes (BP19), where the models module runs: not queued with the tools above, since a call of a
     // model waits on its connection's queue and would hold a place of the headless one meanwhile.
     const models = services.find(MODELS);

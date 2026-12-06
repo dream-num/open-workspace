@@ -16,12 +16,15 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentFaceSchema } from "@open-workspace/core/agent-face";
 import { spaceAgentModes } from "@open-workspace/core/space-agent";
 import { administers } from "@open-workspace/core/organization";
+import { departmentSettingIdSchema } from "@open-workspace/core/configuration";
 import type { Role } from "@open-workspace/core/access";
+import { grantedAdminPrivilege } from "@open-workspace/server-core/admin-roles";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ChatCalls } from "./calls.ts";
 import { spaceMeetingViewSchema } from "./meetings.ts";
 import { chatPollViewSchema, chatSurveyViewSchema } from "@open-workspace/core/space-async";
@@ -193,7 +196,7 @@ export function chatAvailability(settings: ChatSettings) {
 }
 
 export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>;
-  rules: ReturnType<typeof chatForwardRules>; forward: ReturnType<typeof chatForwarding>; recipients(context: ExecutionContext, input: RecipientSearchInput): Promise<RecipientSearchResult>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls; agents?: Pick<SpaceAgents, "posting" | "post">; configuration?: ConfigurationService; events?: Events }): Capability[] {
+  rules: ReturnType<typeof chatForwardRules>; forward: ReturnType<typeof chatForwarding>; recipients(context: ExecutionContext, input: RecipientSearchInput): Promise<RecipientSearchResult>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls; agents?: Pick<SpaceAgents, "posting" | "post">; configuration?: ConfigurationService; events?: Events; memberships?: Memberships }): Capability[] {
   const availability = chatAvailability(deps.settings);
   const query = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "effect" | "idempotent" | "requires"> & { version?: number }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, ...definition }, availability, run,
@@ -248,7 +251,11 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
   const administrative = (definition: Omit<CapabilityDefinition, keyof typeof base | "requires" | "channels" | "leftOut" | "administrative"> & { requires?: CapabilityDefinition["requires"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, requires: { scopes: ["read"] }, ...definition },
     run: (input, context) => {
-      if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only the organization's administrators manage Chat.");
+      const grant = grantedAdminPrivilege(context);
+      const deptPolicyAllowed = grant?.mode === "department" && (definition.id === "chat.policy.get" || definition.id === "chat.policy.update");
+      if (!administers(context.role) && !context.scopes.includes("admin") && !deptPolicyAllowed) {
+        throw new WorkspaceError("forbidden", "Only the organization's administrators manage Chat.");
+      }
       return run(input, context);
     },
   });
@@ -710,15 +717,24 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     administrative({
       id: "chat.policy.get", kind: "query", effect: "none", idempotent: true, audited: true,
       acts: [{ act: "read", resource: "workspace.module" }],
-      description: "For the organization's administrators: reads all effective Chat governance policies, including history defaults and lock, automatic message expiry days, auto-accept invitations, external messaging and spaces, file sharing limits and third-party Chat apps.",
-      input: object({}),
+      description: "For the organization's administrators (or department-scoped Chat policy administrators): reads all effective Chat governance policies, optionally scoped to a specific departmentId.",
+      input: object({
+        departmentId: departmentSettingIdSchema,
+      }),
       output: chatPolicySchema,
-    }, (_input, context) => deps.settings.policies(context.workspace)),
+    }, async (input, context) => {
+      const departmentId = typeof input.departmentId === "string" ? input.departmentId.trim() : undefined;
+      if (departmentId && deps.memberships?.departmentExists && !(await deps.memberships.departmentExists(context.workspace, departmentId))) {
+        throw new WorkspaceError("not_found", "This department is unavailable.");
+      }
+      return deps.settings.policies(context.workspace, departmentId);
+    }),
     administrative({
       id: "chat.policy.update", kind: "command", effect: "write", idempotent: true, audited: true, requires: { scopes: ["write"] },
       acts: [{ act: "edit", resource: "workspace.module" }],
-      description: "For the organization's administrators: updates one or more Chat governance policy settings atomically through the configuration service and publishes chat.policy.changed.",
+      description: "For the organization's administrators (or department-scoped Chat policy administrators): updates one or more Chat governance policy settings atomically through the configuration service, organization-wide or for a specific departmentId, and publishes chat.policy.changed.",
       input: object({
+        departmentId: departmentSettingIdSchema,
         historyDefault: { type: "string", enum: [...historyDefaults], description: "Default conversation history for new spaces and conversations (on or off)." },
         historyDefaultLocked: { type: "boolean", description: "Lock conversation history so individual conversations cannot override it." },
         messageExpiryDays: { type: "integer", minimum: 0, description: "Automatic organization message expiry in days (0 disables expiry)." },
@@ -733,6 +749,10 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       output: chatPolicySchema,
     }, async (input, context) => {
       if (!deps.configuration) throw new WorkspaceError("unsupported", "Chat policy updates require the configuration service.");
+      const departmentId = typeof input.departmentId === "string" ? input.departmentId.trim() : undefined;
+      if (departmentId && deps.memberships?.departmentExists && !(await deps.memberships.departmentExists(context.workspace, departmentId))) {
+        throw new WorkspaceError("not_found", "This department is unavailable.");
+      }
       const fieldMap: readonly [string, string][] = [
         ["historyDefault", "chat.historyDefault"],
         ["historyDefaultLocked", "chat.historyDefaultLocked"],
@@ -745,20 +765,21 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         ["thirdPartyApps", "chat.thirdPartyApps"],
         ["thirdPartyAppsAllowlist", "chat.thirdPartyApps.allowlist"],
       ];
-      const place = { organization: context.workspace };
+      const scope = departmentId ? "department" as const : "organization" as const;
+      const place = departmentId ? { organization: context.workspace, department: departmentId } : { organization: context.workspace };
       const requests: { key: string; value: unknown; expectedVersion: number; actor: string }[] = [];
       for (const [field, key] of fieldMap) {
         if (input[field] === undefined) continue;
-        const current = await deps.configuration.stored(key, "organization", place);
+        const current = await deps.configuration.stored(key, scope, place);
         requests.push({ key, value: input[field], expectedVersion: current.version, actor: context.actor.id });
       }
       if (requests.length) {
-        await deps.configuration.changeMany("organization", place, requests, context);
+        await deps.configuration.changeMany(scope, place, requests, context);
         const keys = requests.map((entry) => entry.key);
         noteAudit(context, { service: "chat" });
-        await deps.events?.publish(context, "chat.policy.changed", { keys, changedBy: context.actor.id }, { subject: context.workspace });
+        await deps.events?.publish(context, "chat.policy.changed", { keys, changedBy: context.actor.id }, { subject: departmentId ?? context.workspace });
       }
-      return deps.settings.policies(context.workspace);
+      return deps.settings.policies(context.workspace, departmentId);
     }),
     administrative({
       id: "chat.retention.sweep", kind: "command", effect: "destructive", idempotent: true, audited: true, requires: { scopes: ["write"] },

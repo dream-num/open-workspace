@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import type { IncomingMessage, Server } from "node:http";
 import { resolve } from "node:path";
 import type { FastifyInstance, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
+import type { AdminPrivilegeDefinition } from "@open-workspace/core/admin-roles";
 import type { Principal, Scope } from "@open-workspace/core/api";
 import type { ServiceDisplay } from "@open-workspace/core/configuration";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -178,6 +179,12 @@ export interface ModuleManifest {
    * the knowledge module reads them from the manifests, lists the types and builds the graph from the events.
    */
   knowledge?: KnowledgeDeclaration;
+  /**
+   * Administrative privileges this module declares for the workspace privilege catalog (BP57; ROL-BP-001).
+   * Checked at server startup and by `scripts/capabilities.mjs`, which requires every administrative
+   * capability to be covered by at least one declared privilege.
+   */
+  privileges?: AdminPrivilegeDefinition[];
   /**
    * Its steps of the first set-up (FR1, SET-002), each under an id that starts with its id: the set-up pages and the
    * list of what is left in Admin show the steps of the loaded modules and no others. Checked when the server starts;

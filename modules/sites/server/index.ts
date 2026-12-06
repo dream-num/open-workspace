@@ -75,6 +75,17 @@ export const sites: ServerModule = {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
     requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [PASSAGE_SOURCES, EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS, REGION_POLICY],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...siteEvents, ...bindingEvents, ...homeEvents],
+    privileges: [
+      {
+        id: "sites.home.manage",
+        name: "Company Home & Sites governance",
+        description: "Configures Company Home designation, audience, navigation, publishers, and Sites settings.",
+        acts: ["read", "edit", "share", "transfer_ownership", "manage_access"],
+        resourceKinds: ["sites.home"],
+        settingPrefixes: ["sites."],
+        departmentScopable: false,
+      },
+    ],
   },
   async start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

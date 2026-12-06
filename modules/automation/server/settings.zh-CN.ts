@@ -62,4 +62,8 @@ export default {
     label: "流程运行明细保留天数",
     description: "保留已完成流程步骤的输入与抽样输出明细的天数，超期自动清理。默认 30 天（参考行业通用默认：Microsoft Power Automate 28 天与 Zapier 30 天运行历史保留期）。",
   },
+  "automation.incomingWebhooks.enabled": {
+    label: "允许流程接收外部 Webhook 触发",
+    description: "是否允许流程通过无需登录的签名 HTTP Webhook 端点接收外部触发请求。在组织或部门层级关闭后，将立即禁止新建外部 Webhook 并阻止已有 Webhook 触发流程。",
+  },
 } satisfies Record<string, SettingTranslation>;

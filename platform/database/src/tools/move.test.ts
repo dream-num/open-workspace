@@ -37,6 +37,7 @@ import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
 import type { ModelBudgetReservation } from "@open-workspace/models-server/repository";
 import { postgresModels } from "../postgres/models.ts";
+import { postgresLearning } from "../postgres/learning.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -62,6 +63,7 @@ import { sqliteFiles } from "../sqlite/files.ts";
 import { postgresKnowledge } from "../postgres/knowledge.ts";
 import { sqliteKnowledge } from "../sqlite/knowledge.ts";
 import { sqliteModels } from "../sqlite/models.ts";
+import { sqliteLearning } from "../sqlite/learning.ts";
 import { sqliteSites } from "../sqlite/sites.ts";
 import { sqliteNotifications } from "../sqlite/notifications.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
@@ -121,6 +123,32 @@ async function seeded() {
   await files.put("default", "u-ada", { id: "folder", name: "Studio", kind: "folder", parentId: null, createdAt: now, modifiedAt: now, starred: true });
   await files.put("default", "u-ada", { id: "sheet", name: "Budget", kind: "sheet", parentId: "folder", createdAt: now + 1, modifiedAt: now + 2, savedAt: now + 2, preview: "Item\tCost" });
   await files.putContent("default", "sheet", { kind: "snapshot", body: '{"id":"sheet"}' });
+  // BP55 Step 1: Drive file version, approval lock, approval request, step and immutable history (migration 600).
+  await files.putFileVersion("default", {
+    id: "ver-move-1", fileId: "sheet", versionNumber: 1, contentRevision: now + 2,
+    contentHash: "a".repeat(64), size: 14, createdBy: "u-ada", createdAt: now + 2, note: "Initial",
+  });
+  await files.putFileLock("default", {
+    fileId: "sheet", locked: true, lockedBy: "u-grace", lockedAt: now + 5,
+    lockReason: "approved", lockedForApprovalId: "appr-move-1", note: "Approved",
+  });
+  await files.putFileApproval("default", {
+    id: "appr-move-1", fileId: "sheet", status: "approved", mode: "sequential",
+    versionNumber: 1, versionId: "ver-move-1", contentRevision: now + 2, contentHash: "a".repeat(64),
+    requestedBy: "u-ada", message: "Please approve Q4 budget", dueAt: now + 86_400_000,
+    lockOnRequest: false, resetCount: 0, approvalSummary: "Approved by Grace on 2026-12-06, version 1",
+    createdAt: now + 3, updatedAt: now + 5, completedAt: now + 5,
+  });
+  await files.putFileApprovalStep("default", {
+    id: "step-move-1", approvalId: "appr-move-1", stepOrder: 0, targetKind: "user",
+    targetId: "u-grace", targetLabel: "Grace", requireAll: false, resolvedUserIds: ["u-grace"],
+    decision: "approved", comment: "Looks great", decidedBy: "u-grace", decidedAt: now + 5, memberDecisions: [],
+  });
+  await files.addFileApprovalHistory("default", {
+    id: "hist-move-1", approvalId: "appr-move-1", fileId: "sheet", versionNumber: 1,
+    eventKind: "completed", actorId: "u-grace", detail: { summary: "Approved by Grace on 2026-12-06, version 1" },
+    createdAt: now + 5,
+  });
   await files.put("default", "u-grace", { id: "upload", name: "notes.txt", kind: "upload", parentId: null, createdAt: now, modifiedAt: now, mediaType: "text/plain", size: 12 });
   await files.putContent("default", "upload", { kind: "bytes", mediaType: "text/plain" });
   await files.atomically(async (store) => {
@@ -174,6 +202,38 @@ async function seeded() {
   await organization.setMemberDepartments("default", "u-ada", "dept-core", ["dept-eng"], now);
   await organization.updateMemberProfile("default", "u-ada", { title: "VP Engineering", employeeId: "E-001", costCenter: "CC-ENG" });
   await organization.putAdminScope({ id: "scope-eng", workspaceId: "default", principalKind: "user", principalId: "u-ada", role: "department_admin", scopes: [{ departmentId: "dept-eng", includeDescendants: true }], privileges: ["departments.manage", "settings.department"], createdAt: now, createdBy: "u-ada", updatedAt: now, version: 1 });
+  // BP57 admin roles, scoped role assignments, functional org roles, holders (dept + root), and SoD conflict.
+  await organization.createAdminRole({
+    id: "ar-move-1", workspaceId: "default", name: "Sales Chat Ops", description: "Chat policy and audit for Sales",
+    prebuilt: false, privileges: ["chat.policy.manage", "audit.read"], departmentScopable: true,
+    createdAt: now, createdBy: "u-ada", updatedAt: now, version: 1,
+  });
+  await organization.saveAdminRoleAssignment({
+    id: "ara-move-1", workspaceId: "default", roleId: "ar-move-1", principalKind: "user", principalId: "u-ada",
+    scopeKind: "department", scopes: [{ departmentId: "dept-eng", includeDescendants: true }],
+    createdAt: now, createdBy: "u-ada", updatedAt: now, version: 1,
+  });
+  await organization.createOrgRole({
+    id: "or-fin", workspaceId: "default", name: "Finance partner", description: "Finance approver",
+    approvalLimit: { amount: 50000, currency: "USD" }, attributes: { tier: "regional" },
+    createdAt: now, createdBy: "u-ada", updatedAt: now, version: 1,
+  });
+  await organization.createOrgRole({
+    id: "or-bud", workspaceId: "default", name: "Budget owner", description: "Budget requester",
+    createdAt: now, createdBy: "u-ada", updatedAt: now, version: 1,
+  });
+  await organization.putOrgRoleHolder({
+    id: "orh-move-1", workspaceId: "default", roleId: "or-fin", departmentId: "dept-eng", userId: "u-ada",
+    scope: "department_and_below", createdAt: now, createdBy: "u-ada", updatedAt: now,
+  });
+  await organization.putOrgRoleHolder({
+    id: "orh-move-root", workspaceId: "default", roleId: "or-fin", departmentId: null, userId: "u-ada",
+    scope: "department_and_below", createdAt: now, createdBy: "u-ada", updatedAt: now,
+  });
+  await organization.putOrgRoleConflict({
+    id: "orc-move-1", workspaceId: "default", roleAId: "or-bud", roleBId: "or-fin", reason: "Requester cannot approve own spend",
+    createdAt: now, createdBy: "u-ada",
+  });
   await accounts.putSession("session", "u-ada", now, now + 1000);
   await accounts.putAttempt({ state: "state", method: "oidc", memo: "{}", returnTo: "", createdAt: now });
   await accounts.addAdministrator("ada@example.com", now);
@@ -249,6 +309,15 @@ async function seeded() {
     workspace: "default", fileId: "sheet", flowId: "flow-move-1", flowName: "Revenue Sync",
     nodeId: "dn-move-1", nodeName: "Monthly Revenue", syncedAt: now + 10, rowCount: 42, status: "ok",
   });
+  // BP52 Step C incoming webhook tables (migration 615): webhook endpoint and replay deduplication row.
+  await auto.putIncomingWebhook({
+    workspace: "default", id: "wh-move-1", flowId: "flow-move-1", token: "tok_move_public_1234567890abcdef",
+    tokenHash: "b".repeat(64), secretRef: "secret:00000000-0000-4000-8000-000000000004",
+    hmacMode: "standard_webhooks", hmacConfig: {}, payloadSchema: { type: "object", required: ["orderId"], properties: { orderId: { type: "string" } } },
+    maxBodyBytes: 262_144, rateLimitPerMinute: 60, runAsKind: "owner", runAsId: "u-ada", runAsName: "Ada",
+    enabled: true, createdBy: "u-ada", createdAt: now, updatedAt: now, rotatedAt: now + 5, lastTriggeredAt: now + 10,
+  });
+  await auto.claimIncomingWebhookReplay("default", "wh-move-1", "msg_move_1", now, now + 900_000);
   // The organization has a service account, with a credential kept as a hash and a token made with it (K6).
   await apps.atomically(async (store) => {
     await store.createServiceAccount({
@@ -337,6 +406,59 @@ async function seeded() {
     id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
     model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0, meter: "service",
     place: { type: "rtc.call", id: "call-move" },
+  });
+  // BP54 learning data tables (migrations 620-624): policies, opt-outs, captures, datasets, releases, samples, contributors, exports, erasures, evaluations, rollouts.
+  const learning = sqliteLearning(database);
+  await learning.putPolicy({ workspace: "default", scopeType: "organization", scopeId: "", app: "*", structureCapture: true, contentCapture: false, version: 1, updatedAt: now, updatedBy: "u-ada" });
+  await learning.putOptOut({ workspace: "default", userId: "u-grace", structureOptOut: false, contentOptOut: true, reason: "prefer structure only", updatedAt: now });
+  await learning.addCapture({
+    id: "cap-move-1", workspace: "default", kind: "trajectory", app: "copilot", departmentId: "dept-eng", userId: "u-ada",
+    captureMode: "structure_only", outcome: "approved", modelId: "small", provider: "openrouter",
+    capabilityIds: ["drive.file.get"], objectTypes: ["Document"], approvals: [{ capability: "drive.file.get", decision: "approved", at: now }],
+    timings: { startedAt: now, endedAt: now + 50, durationMs: 50 }, audience: "org_wide", sensitivityLabels: [], deletedSinceCapture: false, createdAt: now,
+  });
+  const dsDef = {
+    id: "ds-move-1", workspace: "default", name: "Org Trajectories", description: "Tool trajectories", kinds: ["trajectories" as const],
+    apps: ["copilot"], departments: ["dept-eng"], excludedProviders: ["openai"],
+    deidentificationRules: { replacePerson: true, replaceMoney: true, replaceIdentifier: true },
+    ontologyVersion: 2, version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
+  };
+  await learning.putDataset(dsDef);
+  await learning.putRelease({
+    id: "rel-move-1", workspace: "default", datasetId: "ds-move-1", releaseNumber: 1, status: "exported",
+    definitionSnapshot: dsDef, ontologyVersion: 2, deidentificationRules: dsDef.deidentificationRules,
+    consentState: { structureCaptureDefault: true, contentCaptureEnabledScopes: [], optedOutUsersExcluded: 0, erasedUsersExcluded: 0 },
+    stats: { totalCandidates: 1, includedCount: 1, excludedByProvider: 0, excludedByAudience: 0, excludedByHoldOrDeletion: 0, excludedBySensitivity: 0, excludedByOptOutOrErasure: 0, approvedSamples: 1, rejectedSamples: 0, pendingSamples: 0 },
+    reviewers: [{ userId: "u-ada", name: "Ada", reviewedAt: now }], createdAt: now, createdBy: "u-ada", approvedAt: now, exportedAt: now,
+  });
+  await learning.putSample({
+    id: "smp-move-1", workspace: "default", releaseId: "rel-move-1", sampleKind: "trajectories", captureId: "cap-move-1",
+    sourceApp: "copilot", sourceDepartmentId: "dept-eng", captureMode: "structure_only",
+    payload: { format: "trl_sft", messages: [{ role: "user", content: "Inspect Document" }, { role: "assistant", content: "Called drive.file.get" }] },
+    placeholders: { Person: 0 }, reviewStatus: "approved", reviewedBy: "u-ada", reviewedAt: now, createdAt: now,
+  });
+  await learning.putContributor({ workspace: "default", releaseId: "rel-move-1", userId: "u-ada", sampleCount: 1 });
+  await learning.putExport({
+    id: "exp-move-1", workspace: "default", releaseId: "rel-move-1", target: "download", format: "trl_jsonl",
+    targetConfig: {}, status: "completed", archiveKey: "learning-exp-move-1.zip", archiveSize: 1024,
+    archiveSha256: "a".repeat(64), checksums: { "train.jsonl": "b".repeat(64) }, deliveryLocation: "/workspace-api/models/learning/exports/exp-move-1/download",
+    createdAt: now, createdBy: "u-ada", completedAt: now,
+  });
+  await learning.addErasure({
+    id: "era-move-1", workspace: "default", userId: "u-grace", requestedBy: "u-grace", reason: "erasure right",
+    affectedReleases: [], exportedReleases: [], adminNotice: "No exported releases contained samples from u-grace.",
+    capturesPurged: 0, createdAt: now,
+  });
+  await learning.putEvaluation({
+    id: "eval-move-1", workspace: "default", name: "Eval v1", releaseId: "rel-move-1", useId: "minutes.summary",
+    baselineModel: { connection: "c1", model: "small" }, candidateModel: { connection: "c1", model: "small" },
+    status: "completed", metrics: { totalItems: 1, baselinePassRate: 1, candidatePassRate: 1, baselineAvgScore: 1, candidateAvgScore: 1, baselineAvgLatencyMs: 20, candidateAvgLatencyMs: 18, candidateWins: 0, baselineWins: 0, ties: 1 },
+    items: [], createdAt: now, createdBy: "u-ada", completedAt: now,
+  });
+  await learning.putRollout({
+    id: "roll-move-1", workspace: "default", useId: "minutes.summary", departmentId: "dept-eng",
+    baselineModel: { connection: "c1", model: "small" }, candidateModel: { connection: "c1", model: "small" },
+    evaluationId: "eval-move-1", percentage: 50, status: "active", version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
   });
   const chat = sqliteChat(database);
   await chat.putConversation({
@@ -634,6 +756,7 @@ function expectedTables() {
     { table: "workspace_group_settings", rows: 1 }, { table: "workspace_group_topics", rows: 1 }, { table: "workspace_group_posts", rows: 1 },
     { table: "workspace_group_join_requests", rows: 1 }, { table: "workspace_target_audiences", rows: 1 },
     { table: "workspace_departments", rows: 2 }, { table: "workspace_department_members", rows: 2 }, { table: "workspace_department_heads", rows: 1 }, { table: "workspace_admin_scopes", rows: 1 }, { table: "workspace_directory_attributes", rows: 0 },
+    { table: "workspace_admin_roles", rows: 1 }, { table: "workspace_admin_role_assignments", rows: 1 }, { table: "workspace_org_roles", rows: 2 }, { table: "workspace_org_role_holders", rows: 2 }, { table: "workspace_org_role_conflicts", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "config_exception_orders", rows: 1 }, { table: "secrets", rows: 5 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
@@ -646,6 +769,10 @@ function expectedTables() {
     { table: "sso_apps", rows: 0 }, { table: "signing_keys", rows: 0 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 2 }, { table: "models_budget_reservations", rows: 1 }, { table: "models_features", rows: 1 }, { table: "models_feature_arrivals", rows: 1 }, { table: "models_feature_moves", rows: 0 },
+    { table: "models_learning_policies", rows: 1 }, { table: "models_learning_opt_outs", rows: 1 }, { table: "models_learning_captures", rows: 1 },
+    { table: "models_learning_datasets", rows: 1 }, { table: "models_learning_releases", rows: 1 }, { table: "models_learning_release_samples", rows: 1 },
+    { table: "models_learning_release_contributors", rows: 1 }, { table: "models_learning_exports", rows: 1 }, { table: "models_learning_erasures", rows: 1 },
+    { table: "models_learning_evaluations", rows: 1 }, { table: "models_learning_rollouts", rows: 1 },
     { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 }, { table: "drive_minutes_documents", rows: 1 }, { table: "drive_ai_organize_plans", rows: 0 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
@@ -719,12 +846,19 @@ function expectedTables() {
     { table: "drive_label_definitions", rows: 1 },
     { table: "drive_file_labels", rows: 1 },
     { table: "office_org_templates", rows: 1 },
+    { table: "drive_file_versions", rows: 1 },
+    { table: "drive_file_locks", rows: 1 },
+    { table: "drive_file_approvals", rows: 1 },
+    { table: "drive_file_approval_steps", rows: 1 },
+    { table: "drive_file_approval_history", rows: 1 },
     { table: "automation_data_connections", rows: 1 },
     { table: "automation_data_nodes", rows: 1 },
     { table: "automation_data_node_versions", rows: 1 },
     { table: "automation_data_node_grants", rows: 2 },
     { table: "automation_data_sync_schemas", rows: 1 },
     { table: "automation_file_sync_freshness", rows: 1 },
+    { table: "automation_incoming_webhooks", rows: 1 },
+    { table: "automation_incoming_webhook_replays", rows: 1 },
   ];
 }
 
@@ -836,6 +970,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   for (const owner of ["u-ada", "u-grace"]) assert.deepEqual(await moved.list("default", owner), await before.list("default", owner));
   assert.deepEqual(await moved.content("default", "sheet"), await before.content("default", "sheet"));
   assert.deepEqual(await moved.content("default", "upload"), await before.content("default", "upload"));
+  assert.deepEqual(await moved.fileVersions("default", "sheet"), await before.fileVersions("default", "sheet"));
+  assert.deepEqual(await moved.fileLock("default", "sheet"), await before.fileLock("default", "sheet"));
+  assert.deepEqual(await moved.fileApprovals("default", { fileId: "sheet" }), await before.fileApprovals("default", { fileId: "sheet" }));
+  assert.deepEqual(await moved.fileApprovalSteps("default", "appr-move-1"), await before.fileApprovalSteps("default", "appr-move-1"));
+  assert.deepEqual(await moved.fileApprovalHistory("default", { fileId: "sheet" }), await before.fileApprovalHistory("default", { fileId: "sheet" }));
   for (const user of ["u-ada", "u-grace"]) assert.deepEqual(await moved.teamDrives("default", user), await before.teamDrives("default", user));
   assert.deepEqual(await moved.marks("default", "u-grace"), { folder: { starred: true } });
   const [chatBefore, chatMoved] = [sqliteChat(source), postgresChat(target)];
@@ -859,10 +998,27 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresCopilot(target).gem("default", "gem-move"), await sqliteCopilot(source).gem("default", "gem-move"));
   assert.deepEqual(await postgresCopilot(target).researchReport("default", "rep-move"), await sqliteCopilot(source).researchReport("default", "rep-move"));
   assert.deepEqual(await postgresCopilot(target).dailyBriefing("default", "u-ada", "2026-12-05"), await sqliteCopilot(source).dailyBriefing("default", "u-ada", "2026-12-05"));
+  const [learningBefore, learningMoved] = [sqliteLearning(source), postgresLearning(target)];
+  assert.deepEqual(await learningMoved.listPolicies("default"), await learningBefore.listPolicies("default"));
+  assert.deepEqual(await learningMoved.listOptOuts("default"), await learningBefore.listOptOuts("default"));
+  assert.deepEqual(await learningMoved.listCaptures("default"), await learningBefore.listCaptures("default"));
+  assert.deepEqual(await learningMoved.listDatasets("default"), await learningBefore.listDatasets("default"));
+  assert.deepEqual(await learningMoved.listReleases("default"), await learningBefore.listReleases("default"));
+  assert.deepEqual(await learningMoved.listSamples("default", "rel-move-1"), await learningBefore.listSamples("default", "rel-move-1"));
+  assert.deepEqual(await learningMoved.listContributors("default", "rel-move-1"), await learningBefore.listContributors("default", "rel-move-1"));
+  assert.deepEqual(await learningMoved.listExports("default"), await learningBefore.listExports("default"));
+  assert.deepEqual(await learningMoved.listErasures("default"), await learningBefore.listErasures("default"));
+  assert.deepEqual(await learningMoved.listEvaluations("default"), await learningBefore.listEvaluations("default"));
+  assert.deepEqual(await learningMoved.listRollouts("default"), await learningBefore.listRollouts("default"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));
   assert.deepEqual(await postgresOrganization(target).adminScopes("default"), await sqliteOrganization(source).adminScopes("default"));
+  assert.deepEqual(await postgresOrganization(target).adminRoles("default"), await sqliteOrganization(source).adminRoles("default"));
+  assert.deepEqual(await postgresOrganization(target).adminRoleAssignments("default"), await sqliteOrganization(source).adminRoleAssignments("default"));
+  assert.deepEqual(await postgresOrganization(target).orgRoles("default"), await sqliteOrganization(source).orgRoles("default"));
+  assert.deepEqual(await postgresOrganization(target).orgRoleHolders("default"), await sqliteOrganization(source).orgRoleHolders("default"));
+  assert.deepEqual(await postgresOrganization(target).orgRoleConflicts("default"), await sqliteOrganization(source).orgRoleConflicts("default"));
   assert.deepEqual(await postgresOrganization(target).departments("default"), await sqliteOrganization(source).departments("default"));
   assert.deepEqual(await postgresOrganization(target).departmentHeads("default"), await sqliteOrganization(source).departmentHeads("default"));
   assert.deepEqual(await postgresOrganization(target).memberDepartments("default", "u-ada"), { primaryDepartmentId: "dept-core", secondaryDepartmentIds: ["dept-eng"] });
@@ -988,6 +1144,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await autoMoved.dataNodeGrants("default", { nodeId: "dn-move-1" }), await autoBefore.dataNodeGrants("default", { nodeId: "dn-move-1" }));
   assert.deepEqual(await autoMoved.dataSyncSchema("default", "flow-move-1", "syncStep"), await autoBefore.dataSyncSchema("default", "flow-move-1", "syncStep"));
   assert.deepEqual(await autoMoved.fileSyncFreshness("default", "sheet"), await autoBefore.fileSyncFreshness("default", "sheet"));
+  assert.deepEqual(await autoMoved.incomingWebhooks("default"), await autoBefore.incomingWebhooks("default"));
+  assert.equal(await autoMoved.claimIncomingWebhookReplay("default", "wh-move-1", "msg_move_1", now + 1, now + 900_001), false, "moved replay row still rejects replayed webhook-id");
   assert.deepEqual((await postgresFiles(target).labelDefinition("default", "lbl-move-1"))?.rules, { noExternalSharing: true, noDownload: true });
 });
 

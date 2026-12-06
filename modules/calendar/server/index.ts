@@ -410,6 +410,17 @@ export const calendar: ServerModule = {
     aiFeatures: translateFeatures([{ id: schedulingUse, uses: [schedulingUse], name: "Calendar scheduling suggestions", runs: "asked",
       description: "Recommends meeting times, rooms and drafts for one-on-one or group scheduling and rescheduling. Only joint openings, room capacities, anonymous location counts and the caller's request reach the model." }], { "zh-CN": featuresZhCN }),
     events: [businessCalendarUpdated, scheduleChanged, ...Object.values(calendarEvents), ...Object.values(resourceEvents), ...Object.values(workLocationEvents), ...Object.values(mailEventEvents)],
+    privileges: [
+      {
+        id: "calendar.resources.manage",
+        name: "Calendar resources & business calendars",
+        description: "Creates, edits, and deletes buildings, meeting rooms, resources, and organization business calendars.",
+        acts: ["create", "edit", "delete"],
+        resourceKinds: ["calendar.calendar", "calendar.businesscalendar"],
+        settingPrefixes: ["calendar."],
+        departmentScopable: false,
+      },
+    ],
   },
   start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

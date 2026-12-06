@@ -8,7 +8,8 @@ import { checkExtensionId, extensionInstallations } from "@open-workspace/server
 import { developerCapabilities } from "@open-workspace/core/developer";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import type { IncomingMessage } from "node:http";
+import { Agent as HttpAgent, type IncomingMessage } from "node:http";
+import { Agent as HttpsAgent } from "node:https";
 import type { Socket } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
@@ -21,6 +22,7 @@ import { administrationLeftOut, type CapabilityDefinition } from "@open-workspac
 import { openBlobStores, s3BlobStores, s3Client, storageSkills } from "@open-workspace/connector-storage";
 import { operationsEvents } from "@open-workspace/core/operations";
 import { ACCESS_REASONS, accessReasons } from "@open-workspace/server-core/access-reasons";
+import { ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, createAdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { SERVER_SKILLS, platformSkills, serverSkills } from "@open-workspace/server-core/server-skills";
 import { createJournal, journalKey, journalTarget, type Journal } from "@open-workspace/server-core/operations/journal";
 import { createHold, heldIdentity, holdGate, operationsCapabilityList } from "@open-workspace/server-core/operations/restore";
@@ -47,6 +49,8 @@ import { createRetentionService, RETENTION_PORT, RETENTION_REPOSITORY } from "@o
 import { createStorageQuotaService, STORAGE_QUOTA_PORT, STORAGE_QUOTA_REPOSITORY } from "@open-workspace/server-core/storage-quota";
 import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
+import { LEARNING_REPOSITORY } from "@open-workspace/models-server/learning-repository";
+import { LEARNING_GOVERNANCE, LEARNING_S3_UPLOADER } from "@open-workspace/server-core/learning";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
 import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repository";
 import { MEETING_SUMMARIES } from "@open-workspace/minutes-server/repository";
@@ -63,7 +67,7 @@ import { CHAT_TARGET_REPOSITORY } from "@open-workspace/identity-server/chat-tar
 import { CHAT_PLATFORM_REPOSITORY, purgeChatDeliveries } from "@open-workspace/identity-server/chat-platform-repository";
 import { OUTSIDE_TRANSPORT, type GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { guardOutsideSocket, KEPT_CONNECTIONS, keptConnections, OUTSIDE_SOCKET, openPublicSocket, type OpenOutsideSocket } from "@open-workspace/server-core/kept-connections";
-import { sendPublic } from "@open-workspace/server-core/subscriptions/webhooks";
+import { checkAddress, guardedLookup, sendPublic } from "@open-workspace/server-core/subscriptions/webhooks";
 import { CHAT_PLATFORMS, chatPlatforms } from "@open-workspace/server-core/chat-platforms";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
@@ -490,6 +494,14 @@ export async function compose(config: Config, available: ServerModule[] = instal
       for (const { resource, action } of uses) await authorization.check(context, resource, action as Parameters<typeof authorization.check>[2]);
     },
   });
+  const adminPrivileges = createAdminPrivilegeService({
+    manifests: all.map((entry) => entry.manifest),
+    repository: database.organization,
+    directory: database.organization,
+    notices,
+    now: machine.clock,
+  });
+  registry.registerAdminPrivileges(adminPrivileges);
   tasks.defineQueue({ name: "capabilities", concurrency: 4, timeoutMs: 10 * 60_000, maxWaiting: 100_000, maxWaitingPerOrganization: 10_000, organizationShare: 2 });
   tasks.define({
     kind: CAPABILITY_RUN, queue: "capabilities", maxAttempts: 3,
@@ -535,6 +547,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(CHAT_PLATFORM_REPOSITORY, database.chatPlatforms)
     .bind(CHAT_TARGET_REPOSITORY, database.chatTargets)
     .bind(ORGANIZATION_REPOSITORY, database.organization)
+    .bind(ADMIN_ROLE_REPOSITORY, database.organization)
+    .bind(ADMIN_PRIVILEGES, adminPrivileges)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)
     .bind(CONTACTS_REPOSITORY, database.contacts)
@@ -566,6 +580,156 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(DATA_EXPORTERS, dataExporters())
     .bind(LANGUAGE_PACK_REPOSITORY, database.languagePacks)
     .bind(MODELS_REPOSITORY, database.models)
+    .bind(LEARNING_REPOSITORY, database.learning)
+    .bind(LEARNING_GOVERNANCE, {
+      async isSourceDeleted(workspace, resourceType, resourceId) {
+        if (resourceType === "drive.file" || resourceType === "file") {
+          const seen = new Set<string>();
+          let currentId: string | null = resourceId;
+          for (let depth = 0; currentId && depth < 64; depth++) {
+            const targetId: string = currentId;
+            if (seen.has(targetId)) break;
+            seen.add(targetId);
+            const found = (await database.files.catalog(workspace, [targetId])).find((f) => f.id === targetId);
+            if (!found || Boolean(found.trashedAt)) return true;
+            currentId = found.parentId;
+          }
+          return false;
+        }
+        return false;
+      },
+      async fileAncestors(workspace, fileId) {
+        const chain: string[] = [];
+        const seen = new Set<string>();
+        let currentId: string | null = fileId;
+        let driveId: string | undefined;
+        for (let depth = 0; currentId && depth < 64; depth++) {
+          const targetId: string = currentId;
+          if (seen.has(targetId)) break;
+          seen.add(targetId);
+          chain.push(targetId);
+          const found = (await database.files.catalog(workspace, [targetId])).find((f) => f.id === targetId);
+          if (!found) break;
+          if (found.driveId) driveId = found.driveId;
+          currentId = found.parentId;
+        }
+        if (driveId && !seen.has(driveId)) chain.push(driveId);
+        return chain;
+      },
+      async isFileOrgWide(workspace, fileId) {
+        const chain: string[] = [];
+        const seen = new Set<string>();
+        let currentId: string | null = fileId;
+        let driveId: string | undefined;
+        for (let depth = 0; currentId && depth < 64; depth++) {
+          const targetId: string = currentId;
+          if (seen.has(targetId)) break;
+          seen.add(targetId);
+          const found = (await database.files.catalog(workspace, [targetId])).find((f) => f.id === targetId);
+          if (!found || Boolean(found.trashedAt) || Boolean(found.source)) return false;
+          chain.push(targetId);
+          if (found.driveId) driveId = found.driveId;
+          if (found.kind === "project" && !driveId) driveId = found.id;
+          currentId = found.parentId;
+        }
+        if (driveId) {
+          const drive = (await database.files.teamDrives(workspace, "")).find((d) => d.id === driveId);
+          if (!drive || Boolean(drive.trashedAt) || !drive.settings.allowNonMembers) return false;
+          if (!seen.has(driveId)) chain.push(driveId);
+        }
+        if (!chain.length) return false;
+        const grants = await database.access.grants(workspace, "drive.file", chain);
+        return grants.some((g) => g.subject.kind === "members");
+      },
+      async fileOwner(workspace, fileId) {
+        const found = (await database.files.catalog(workspace, [fileId])).find((f) => f.id === fileId);
+        return found?.owner;
+      },
+      async fileSensitivityLabels(workspace, fileId) {
+        const [attached, definitions] = await Promise.all([
+          database.files.fileLabels(workspace, fileId),
+          database.files.labelDefinitions(workspace, true),
+        ]);
+        const byId = new Map(definitions.map((d) => [d.id, d]));
+        return attached.map((entry) => {
+          const def = byId.get(entry.labelId);
+          const restricted = Boolean(def?.rules?.noDownload || def?.rules?.noExternalSharing);
+          return { labelId: entry.labelId, ...(def ? { name: def.name } : {}), restricted };
+        });
+      },
+      async listOrgTemplates(workspace) {
+        const list = await database.office.orgTemplates(workspace);
+        return list.map((tpl) => ({
+          id: tpl.id, title: tpl.title, description: tpl.description, category: tpl.category,
+          kind: tpl.kind, preview: tpl.preview, ...(tpl.sourceFileId ? { sourceFileId: tpl.sourceFileId } : {}), updatedAt: tpl.updatedAt,
+        }));
+      },
+    })
+    .bind(LEARNING_S3_UPLOADER, {
+      async upload(input) {
+        if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(input.bucket) || input.bucket.includes("..") || /^\d+\.\d+\.\d+\.\d+$/.test(input.bucket)) {
+          throw new WorkspaceError("invalid_input", "Invalid S3 bucket name.");
+        }
+        if (!input.prefix || input.prefix.startsWith("/") || input.prefix.includes("..") || input.prefix.includes("\\") || /[\u0000-\u001f\u007f]/.test(input.prefix)) {
+          throw new WorkspaceError("invalid_input", "Invalid S3 export prefix.");
+        }
+        if (input.region !== undefined && !/^[a-z0-9-]{1,64}$/i.test(input.region)) {
+          throw new WorkspaceError("invalid_input", "Invalid S3 region.");
+        }
+        if (input.endpoint) {
+          const parsed = URL.parse(input.endpoint);
+          if (!parsed || parsed.search || parsed.hash || parsed.username || parsed.password) {
+            throw new WorkspaceError("invalid_input", "S3 endpoint must be a clean HTTP(S) URL without credentials, query, or fragment.");
+          }
+          await checkAddress(input.endpoint, { privateNetworks: false, loopback: Boolean(input.testing) });
+        }
+        const s3Config = config.storage.kind === "s3" ? config.storage.s3 : undefined;
+        const allowDeploymentCreds = Boolean(
+          input.useDeploymentCredentials
+          && !input.endpoint
+          && s3Config
+          && input.bucket === s3Config.bucket,
+        );
+        if (!allowDeploymentCreds && (!input.accessKeyId || !input.secretAccessKey)) {
+          throw new WorkspaceError("invalid_input", "External S3 bucket or endpoint requires explicit sealed credentials.");
+        }
+        const accessKeyId = allowDeploymentCreds ? s3Config?.accessKeyId : input.accessKeyId;
+        const secretAccessKey = allowDeploymentCreds ? s3Config?.secretAccessKey : input.secretAccessKey;
+        const endpoint = allowDeploymentCreds ? s3Config?.endpoint : input.endpoint;
+        const lookup = guardedLookup({ privateNetworks: false, loopback: Boolean(input.testing) });
+        const httpAgent = new HttpAgent({ keepAlive: false, lookup });
+        const httpsAgent = new HttpsAgent({ keepAlive: false, lookup });
+        const client = s3Client({
+          bucket: input.bucket,
+          prefix: input.prefix,
+          region: input.region ?? (allowDeploymentCreds ? s3Config?.region : undefined) ?? "us-east-1",
+          endpoint,
+          accessKeyId,
+          secretAccessKey,
+          pathStyle: true,
+        }, { httpAgent, httpsAgent, requestTimeoutMs: 60_000 });
+        const stores = s3BlobStores({ client, bucket: input.bucket, prefix: input.prefix, ...(endpoint ? { endpoint } : {}), owned: true });
+        try {
+          const area = stores.area("package");
+          const uploadedFiles: string[] = [];
+          for (const file of input.files) {
+            const safeKey = file.path.replaceAll("/", "_");
+            const pending = await area.begin(safeKey);
+            await pending.write([file.bytes], { final: true });
+            await pending.commit();
+            uploadedFiles.push(file.path);
+          }
+          return { location: `s3://${input.bucket}/${input.prefix}`, uploadedFiles };
+        } finally {
+          try {
+            await stores.close();
+          } finally {
+            httpAgent.destroy();
+            httpsAgent.destroy();
+          }
+        }
+      },
+    })
     .bind(CHAT_REPOSITORY, database.chat)
     .bind(KNOWLEDGE_REPOSITORY, database.knowledge)
     .bind(NOTIFICATIONS_REPOSITORY, database.notifications)
@@ -1186,6 +1350,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       stopCallStages?.();
       await host.close();
       servicesOff.close();
+      adminPrivileges.close();
       notices.close();
       // Prometheus reads this process until the end, its draining included.
       await scraped?.close();

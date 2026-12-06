@@ -16,6 +16,9 @@ import {
   fileSyncFreshnessColumns, fileSyncFreshnessFromRow, fileSyncFreshnessValues,
   type DataConnectionRow, type DataNodeGrantRow, type DataNodeRow, type DataNodeVersionRow, type DataSyncSchemaRow, type FileSyncFreshnessRow,
 } from "../schema/data-sync.ts";
+import {
+  incomingWebhookColumns, incomingWebhookFromRow, incomingWebhookValues, type IncomingWebhookRow,
+} from "../schema/incoming-webhooks.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
 export function sqliteAutomation(database: SqliteDatabase): AutomationRepository {
@@ -366,6 +369,43 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
     },
     workspacesWithDocumentRuns() {
       return (sql("SELECT DISTINCT workspace_id FROM automation_document_runs").all() as { workspace_id: string }[]).map((row) => row.workspace_id);
+    },
+    incomingWebhooks(workspace, filter = {}) {
+      if (filter.flowId) {
+        return (sql("SELECT * FROM automation_incoming_webhooks WHERE workspace_id = ? AND flow_id = ? ORDER BY created_at, id").all(workspace, filter.flowId) as IncomingWebhookRow[]).map(incomingWebhookFromRow);
+      }
+      return (sql("SELECT * FROM automation_incoming_webhooks WHERE workspace_id = ? ORDER BY created_at, id").all(workspace) as IncomingWebhookRow[]).map(incomingWebhookFromRow);
+    },
+    incomingWebhook(workspace, id) {
+      const row = sql("SELECT * FROM automation_incoming_webhooks WHERE workspace_id = ? AND id = ?").get(workspace, id) as IncomingWebhookRow | undefined;
+      return row && incomingWebhookFromRow(row);
+    },
+    incomingWebhookByTokenHash(tokenHash) {
+      const row = sql("SELECT * FROM automation_incoming_webhooks WHERE token_hash = ?").get(tokenHash) as IncomingWebhookRow | undefined;
+      return row && incomingWebhookFromRow(row);
+    },
+    putIncomingWebhook(entry) {
+      sql(`INSERT INTO automation_incoming_webhooks (${incomingWebhookColumns}) VALUES (${places(incomingWebhookColumns)})
+        ON CONFLICT (workspace_id, id) DO UPDATE SET ${updates(incomingWebhookColumns, ["workspace_id", "id"])}`).run(...incomingWebhookValues(entry) as never[]);
+    },
+    recordIncomingWebhookTriggered(workspace, id, at) {
+      sql("UPDATE automation_incoming_webhooks SET last_triggered_at = ? WHERE workspace_id = ? AND id = ?").run(at, workspace, id);
+    },
+    removeIncomingWebhook(workspace, id) {
+      return sql("DELETE FROM automation_incoming_webhooks WHERE workspace_id = ? AND id = ?").run(workspace, id).changes > 0;
+    },
+    removeIncomingWebhooksForFlow(workspace, flowId) {
+      const rows = (sql("SELECT * FROM automation_incoming_webhooks WHERE workspace_id = ? AND flow_id = ? ORDER BY created_at, id").all(workspace, flowId) as IncomingWebhookRow[]).map(incomingWebhookFromRow);
+      if (rows.length) sql("DELETE FROM automation_incoming_webhooks WHERE workspace_id = ? AND flow_id = ?").run(workspace, flowId);
+      return rows;
+    },
+    claimIncomingWebhookReplay(workspace, webhookId, replayId, receivedAt, expiresAt) {
+      sql("DELETE FROM automation_incoming_webhook_replays WHERE expires_at <= ?").run(receivedAt);
+      return sql("INSERT INTO automation_incoming_webhook_replays (workspace_id, webhook_id, replay_id, received_at, expires_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
+        .run(workspace, webhookId, replayId, receivedAt, expiresAt).changes > 0;
+    },
+    pruneIncomingWebhookReplays(cutoffAt) {
+      return sql("DELETE FROM automation_incoming_webhook_replays WHERE expires_at <= ?").run(cutoffAt).changes;
     },
   }, { readJoins: ["documentFlow", "documentRun"] });
   return { ...store, withTransactionReads: read => withTransactionReads(database, read) };

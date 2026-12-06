@@ -291,7 +291,7 @@ export function createConfiguration(options: {
         }
 
         if (group.value === undefined && withValue.length > 0) {
-          if (definition.floor || definition.narrows) {
+          if (definition.floor || definition.narrows || (definition.restrictiveUnorderedGroups && narrowable(definition))) {
             for (const entry of withValue) {
               if (Array.isArray(group.value) && Array.isArray(entry.value)) {
                 group.value = group.value.filter((item) => (entry.value as string[]).includes(item));

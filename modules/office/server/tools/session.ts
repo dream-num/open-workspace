@@ -1,6 +1,7 @@
 import { CommandType, type IMutationInfo, type UniverInstanceType } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CHANGED_ELSEWHERE, contentRevision, type WorkspaceFile } from "@open-workspace/core/files";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
@@ -90,6 +91,15 @@ export function unitSessions(options: { documents: Documents; collaboration: Col
     if (capability && !await documents.allowed(owner, file.id, "edit")) {
       // A protected file changes only from a person's approved browser (decision 0044): say so, not that the role is missing.
       throw new WorkspaceError("forbidden", file.protected ? protectedEdit(file.name) : "Editing this document requires edit access.", file.protected ? { detail: { protected: true } } : {});
+    }
+    if (capability) {
+      const lock = await documents.lockState?.(owner.workspace, file.id);
+      if (lock?.locked) {
+        throw new WorkspaceError("conflict", fileLockRefusalMessage(lock), {
+          detail: { reason: "file_locked", lockReason: lock.lockReason ?? "manual", ...(lock.lockedForApprovalId ? { approvalId: lock.lockedForApprovalId } : {}) },
+          retryable: false,
+        });
+      }
     }
     if (collaboration) return withUniver(license, { id: file.id, type: kind.type }, async (api) => {
       const { snapshot: before, revision } = await collaboration.read(owner, file.id);

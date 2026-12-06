@@ -6,6 +6,7 @@ import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Pencil, Plus, RotateCw, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { administers } from "@open-workspace/core/organization";
+import LearningDataTab from "./LearningData";
 import "./models.css";
 
 /*
@@ -51,7 +52,7 @@ interface Usage {
 const meters = ["conversation", "onItsOwn", "meetingHost", "spaceAgent", "organizationAgent", "service"] as const;
 type Meter = (typeof meters)[number];
 
-const tabs = ["connections", "models", "features", "policies", "usage"] as const;
+const tabs = ["connections", "models", "features", "policies", "usage", "learning"] as const;
 type Tab = (typeof tabs)[number];
 const capabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "speech", "translation", "image"];
 const kindNeeds: Record<string, string[]> = { chat: ["chat"], fast: ["chat"], vision: ["chat", "images-in"], embedding: ["embedding"], speech: ["speech"], transcription: ["transcription"], translation: ["translation"], image: ["image"] };
@@ -148,6 +149,7 @@ export default function AiModels({ route }: AdminPageProps) {
     {reader.administers && tab === "features" && <FeaturesTab deployment={reader.deployment} setUp={setUp} onSetUp={openSetUp}/>}
     {reader.administers && tab === "policies" && <PoliciesTab/>}
     {reader.administers && tab === "usage" && <UsageTab/>}
+    {reader.administers && tab === "learning" && <LearningDataTab/>}
   </>;
 }
 

@@ -12,6 +12,9 @@ import {
   type DataNodeAccessMode, type DataNodeGrantSubjectKind, type DataNodeKind, type DataNodeParameterField, type DataNodeSpec, type DataSyncColumnSchema,
   type FileSyncFreshnessStatus, type SchemaDriftDiff,
 } from "@open-workspace/automation-contracts/data-sync";
+import type {
+  IncomingWebhookHmacMode, IncomingWebhookRunAsKind, ProviderHmacConfig,
+} from "@open-workspace/automation-contracts/incoming-webhooks";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { FlowStepAwait } from "@open-workspace/automation-contracts/durable";
 import type { FlowAgentStarter, FlowJudgmentView } from "@open-workspace/automation-contracts/judgment";
@@ -626,6 +629,20 @@ export interface AutomationRepository {
   /** Lists workspace ids that currently have stored document runs, for the periodic retention sweep. */
   workspacesWithDocumentRuns(): Promise<string[]>;
 
+  // BP52 Step C Incoming-Webhook Flow Starter (migration 615)
+  incomingWebhooks(workspace: string, filter?: { flowId?: string }): Promise<StoredIncomingWebhook[]>;
+  incomingWebhook(workspace: string, id: string): Promise<StoredIncomingWebhook | undefined>;
+  /** Looks up an incoming webhook across workspaces by its unique token SHA-256 hash. */
+  incomingWebhookByTokenHash(tokenHash: string): Promise<StoredIncomingWebhook | undefined>;
+  putIncomingWebhook(webhook: StoredIncomingWebhook): Promise<void>;
+  recordIncomingWebhookTriggered(workspace: string, id: string, at: number): Promise<void>;
+  removeIncomingWebhook(workspace: string, id: string): Promise<boolean>;
+  removeIncomingWebhooksForFlow(workspace: string, flowId: string): Promise<StoredIncomingWebhook[]>;
+  /** Atomically claims a replay id for a webhook; returns true if newly recorded, false if already seen (replay). */
+  claimIncomingWebhookReplay(workspace: string, webhookId: string, replayId: string, receivedAt: number, expiresAt: number): Promise<boolean>;
+  /** Prunes expired replay deduplication rows whose `expiresAt <= cutoffAt`. */
+  pruneIncomingWebhookReplays(cutoffAt: number): Promise<number>;
+
   atomically<T>(change: (store: AutomationRepository) => Promise<T>): Promise<T>;
 }
 
@@ -737,6 +754,36 @@ export interface StoredFileSyncFreshness {
   rowCount: number;
   status: FileSyncFreshnessStatus;
   message?: string;
+}
+
+/** Stored incoming-webhook endpoint bound to a flow starter (BP52 Step C; migration 615). Secrets live sealed in SECRETS, never here. */
+export interface StoredIncomingWebhook {
+  workspace: string;
+  id: string;
+  flowId: string;
+  /** Unguessable opaque public URL token (32 random bytes base64url). */
+  token: string;
+  /** SHA-256 hex digest of `token`, uniquely indexed for lookup. */
+  tokenHash: string;
+  /** Sealed secret reference (`secret:<uuid>`) in SECRETS. Never plaintext. */
+  secretRef: string;
+  /** Optional previous sealed secret reference if a grace window is ever used; cleared immediately on default rotate. */
+  previousSecretRef?: string;
+  previousSecretUntil?: number;
+  hmacMode: IncomingWebhookHmacMode;
+  hmacConfig: ProviderHmacConfig | Record<string, never>;
+  payloadSchema: Record<string, unknown>;
+  maxBodyBytes: number;
+  rateLimitPerMinute: number;
+  runAsKind: IncomingWebhookRunAsKind;
+  runAsId: string;
+  runAsName: string;
+  enabled: boolean;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+  rotatedAt?: number;
+  lastTriggeredAt?: number;
 }
 
 export const AUTOMATION_REPOSITORY = token<AutomationRepository>("automation.repository", "where flows and their runs are kept");

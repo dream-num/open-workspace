@@ -1,4 +1,4 @@
-import { accessSettingKeys, roles, type AccessSetting, type Role, type Subject } from "@open-workspace/core/access";
+import { accessSettingKeys, ORGANIZATION_ROLE_SUBJECT, roles, type AccessSetting, type Role, type Subject } from "@open-workspace/core/access";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
 import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
@@ -15,6 +15,7 @@ import { taskResourceResolver } from "@open-workspace/server-core/tasks/capabili
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { ORGANIZATION_ROLES } from "@open-workspace/server-core/org-roles";
 import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
@@ -137,13 +138,13 @@ const grantList: CapabilityDefinition = {
   id: "authorization.grant.list", version: 1, module: "authorization", kind: "query", effect: "none", idempotent: true, execution: "inline", openWorld: false,
   acts: [{ act: "read", resource: "authorization.grant" }],
   administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut, requires: { scopes: ["read"] },
-  description: "Lists every resource of the caller's organization that one subject was given a role on by name: a person, a service account or a group. For the organization's administrators; it names each resource's type and id with the role, and opens none of them.",
+  description: "Lists every resource of the caller's organization that one subject was given a role on by name: a person, a service account, a group, a preset target audience, or a functional organization role. For the organization's administrators; it names each resource's type and id with the role, and opens none of them.",
   input: {
     type: "object", required: ["subject"], additionalProperties: false,
     properties: {
       subject: {
-        type: "object", required: ["kind", "id"], additionalProperties: false, description: "Who the grants name: a person or a service account as user, or a group.",
-        properties: { kind: { enum: ["user", "group"] }, id: { type: "string", minLength: 1, description: "The person's, the service account's or the group's id." } },
+        type: "object", required: ["kind", "id"], additionalProperties: false, description: "Who the grants name: a person or a service account as user, a group, an organization.role, or an organization.audience.",
+        properties: { kind: { enum: ["user", "group", "organization.role", "organization.audience"] }, id: { type: "string", minLength: 1, description: "The person's, service account's, group's, organization role's, or target audience's id." } },
       },
     },
   },
@@ -162,8 +163,18 @@ const grantList: CapabilityDefinition = {
 
 export const authorization: ServerModule = {
   manifest: {
-    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, TRUSTED_DOMAINS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS, SERVER_SKILLS],
+    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, TRUSTED_DOMAINS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS, SERVER_SKILLS],
     provides: [AUTHORIZATION, AUDIENCES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
+    privileges: [
+      {
+        id: "authorization.grants.read",
+        name: "Access grants audit",
+        description: "Lists access grants across workspace resources for security and compliance review.",
+        acts: ["read"],
+        resourceKinds: ["authorization.grant"],
+        departmentScopable: false,
+      },
+    ],
     events: [protectionEvent, {
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",
       data: { type: "object", required: ["type", "resource"], properties: {
@@ -234,6 +245,20 @@ export const authorization: ServerModule = {
         });
       }
     }
+    // Functional organization roles (BP57 Step B; ROL-BP-005, ROL-BP-007): dynamic subject resolving current active holders.
+    service.registerSubjects?.({
+      kind: ORGANIZATION_ROLE_SUBJECT,
+      async of(workspace, user) {
+        const port = services.find(ORGANIZATION_ROLES);
+        if (!port) return [];
+        const ids = await port.rolesHeldBy(workspace, user);
+        return ids.map((id) => ({ id }));
+      },
+      async exists(workspace, id) {
+        const port = services.find(ORGANIZATION_ROLES);
+        return port ? port.roleExists(workspace, id) : false;
+      },
+    });
     // Why someone can or cannot (ENT-045): the protection above a file and the person's approved browsers.
     services.find(ACCESS_REASONS)?.register({ reasons: (workspace, user, resource) => protection.reasons(workspace, user, resource) });
     services.provide(AUTHORIZATION, service);

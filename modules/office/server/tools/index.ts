@@ -12,6 +12,7 @@ import { selectCapabilityActs } from "@open-workspace/core/capability";
 import { contentRevision, fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { contentDigest } from "@open-workspace/server-core/requests";
+import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { savedResult, submitToolChange } from "./recovery.ts";
@@ -120,7 +121,15 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY], configuration: translateSettings([...generationSettings, ...brandingSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)] },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY], configuration: translateSettings([...generationSettings, ...brandingSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
+    id: "office.templates.manage",
+    name: "Office templates & branding",
+    description: "Publishes, edits, and removes organization Office templates and sets Office branding defaults.",
+    acts: ["edit", "publish", "delete"],
+    resourceKinds: ["office.template", "office.branding"],
+    settingPrefixes: ["office."],
+    departmentScopable: false,
+  }] },
   start({ config }, services) {
     const region = services.find(REGION_POLICY);
     region?.declareProviders("office", async () => [{
@@ -305,6 +314,13 @@ export const office: ServerModule = {
         if (written === undefined) throw new WorkspaceError("invalid_input", "There is no text to write.");
         const owner = callerOf(context);
         const file = await fileOf(context, given, "doc", "smartdoc");
+        const lock = await documents.lockState?.(owner.workspace, file.id);
+        if (lock?.locked) {
+          throw new WorkspaceError("conflict", fileLockRefusalMessage(lock), {
+            detail: { reason: "file_locked", lockReason: lock.lockReason ?? "manual", ...(lock.lockedForApprovalId ? { approvalId: lock.lockedForApprovalId } : {}) },
+            retryable: false,
+          });
+        }
         if (collaboration) return withUniver(license, { id: file.id, type: kinds.doc }, async (api) => {
           const { snapshot: before, revision } = await collaboration.read(owner, file.id);
           const document = openDocument(api, file.id, file.name, before);

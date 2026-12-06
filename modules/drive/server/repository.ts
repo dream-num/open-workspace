@@ -1,6 +1,10 @@
 import type { ContentKind } from "@open-workspace/core/api";
 import type { LabelDefinition, LabelFieldValue } from "@open-workspace/core/document-management";
 import type { DriveOrganizePlan } from "@open-workspace/core/drive-ai";
+import type {
+  FileApprovalHistoryKind, FileApprovalMemberDecision, FileApprovalMode, FileApprovalStatus,
+  FileApprovalStepDecision, FileApprovalTargetKind, FileLockReason,
+} from "@open-workspace/core/drive-approvals";
 import type { TeamDrive, TeamDriveMember } from "@open-workspace/core/team-drives";
 import type { DraftReason, WorkspaceFile } from "@open-workspace/core/files";
 import { token } from "@open-workspace/server-core/module";
@@ -94,6 +98,85 @@ export interface StoredOrganizePlan {
   createdAt: number;
   expiresAt: number;
   appliedAt?: number;
+}
+
+/** One recorded version of a Drive file (BP55 Step 1). */
+export interface StoredFileVersion {
+  id: string;
+  fileId: string;
+  versionNumber: number;
+  contentRevision: number;
+  contentHash?: string;
+  size?: number;
+  createdBy: string;
+  createdAt: number;
+  note?: string;
+}
+
+/** Per-file approval/manual lock state and most recent audited unlock metadata (BP55 Step 1). */
+export interface StoredFileLock {
+  fileId: string;
+  locked: boolean;
+  lockedBy?: string;
+  lockedAt?: number;
+  lockReason?: FileLockReason;
+  lockedForApprovalId?: string;
+  note?: string;
+  unlockedBy?: string;
+  unlockedAt?: number;
+  unlockReason?: string;
+}
+
+/** One file approval request stored in the database (BP55 Step 1). */
+export interface StoredFileApproval {
+  id: string;
+  fileId: string;
+  status: FileApprovalStatus;
+  mode: FileApprovalMode;
+  versionNumber: number;
+  versionId: string;
+  contentRevision: number;
+  contentHash?: string;
+  requestedBy: string;
+  message?: string;
+  dueAt?: number;
+  lockOnRequest: boolean;
+  requestId?: string;
+  resetCount: number;
+  approvalSummary?: string;
+  createdAt: number;
+  updatedAt: number;
+  completedAt?: number;
+}
+
+/** One approver step of a file approval request (BP55 Step 1). */
+export interface StoredFileApprovalStep {
+  id: string;
+  approvalId: string;
+  stepOrder: number;
+  targetKind: FileApprovalTargetKind;
+  targetId?: string;
+  targetLabel?: string;
+  requireAll: boolean;
+  resolvedUserIds: string[];
+  decision: FileApprovalStepDecision;
+  comment?: string;
+  decidedBy?: string;
+  decidedAt?: number;
+  requestId?: string;
+  memberDecisions: FileApprovalMemberDecision[];
+}
+
+/** One immutable audit history record for a Drive file approval or lock event (BP55 Step 1). */
+export interface StoredFileApprovalHistory {
+  id: string;
+  approvalId?: string;
+  fileId: string;
+  versionNumber: number;
+  eventKind: FileApprovalHistoryKind;
+  actorId: string;
+  detail?: Record<string, unknown>;
+  createdAt: number;
 }
 
 export interface FilesRepository {
@@ -193,6 +276,21 @@ export interface FilesRepository {
     now: number,
     appliedAt?: number,
   ): Promise<boolean>;
+  /** Drive file versions, locks, approval requests, steps and immutable history (BP55 Step 1). */
+  fileVersions(workspace: string, fileId: string): Promise<StoredFileVersion[]>;
+  latestFileVersion(workspace: string, fileId: string): Promise<StoredFileVersion | undefined>;
+  putFileVersion(workspace: string, version: StoredFileVersion): Promise<void>;
+  fileLock(workspace: string, fileId: string): Promise<StoredFileLock | undefined>;
+  allLockedFiles(workspace: string): Promise<StoredFileLock[]>;
+  putFileLock(workspace: string, lock: StoredFileLock): Promise<void>;
+  fileApprovals(workspace: string, filter?: { fileId?: string; status?: FileApprovalStatus; limit?: number }): Promise<StoredFileApproval[]>;
+  fileApproval(workspace: string, id: string): Promise<StoredFileApproval | undefined>;
+  putFileApproval(workspace: string, approval: StoredFileApproval): Promise<void>;
+  fileApprovalSteps(workspace: string, approvalId: string): Promise<StoredFileApprovalStep[]>;
+  allFileApprovalSteps(workspace: string, approvalIds: string[]): Promise<StoredFileApprovalStep[]>;
+  putFileApprovalStep(workspace: string, step: StoredFileApprovalStep): Promise<void>;
+  fileApprovalHistory(workspace: string, filter: { fileId?: string; approvalId?: string }): Promise<StoredFileApprovalHistory[]>;
+  addFileApprovalHistory(workspace: string, entry: StoredFileApprovalHistory): Promise<void>;
   /**
    * Set by a store that only reads, such as an outside drive shared without write permission. What would
    * change it is then not offered: the capabilities that write say they are unsupported (AT-32).

@@ -3,6 +3,12 @@ import {
   fileLabelColumns, fileLabelFromRow, fileLabelValues, labelDefinitionColumns, labelDefinitionFromRow, labelDefinitionValues,
   type FileLabelRow, type LabelDefinitionRow,
 } from "../schema/document-management.ts";
+import {
+  fileApprovalColumns, fileApprovalFromRow, fileApprovalHistoryColumns, fileApprovalHistoryFromRow, fileApprovalHistoryValues,
+  fileApprovalStepColumns, fileApprovalStepFromRow, fileApprovalStepValues, fileApprovalValues, fileLockColumns, fileLockFromRow,
+  fileLockValues, fileVersionColumns, fileVersionFromRow, fileVersionValues,
+  type FileApprovalHistoryRow, type FileApprovalRow, type FileApprovalStepRow, type FileLockRow, type FileVersionRow,
+} from "../schema/drive-approvals.ts";
 import { organizePlanFromRow, teamDriveMember, teamDriveRow, type OrganizePlanRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
   catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, storedContent, storedDraft, storedUpload,
@@ -285,6 +291,113 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
         WHERE workspace_id = ? AND id = ? AND user_id = ? AND status = ? AND expires_at > ?
       `).run(toStatus, appliedAt ?? null, workspace, id, userId, fromStatus, now).changes > 0;
     },
-  }, { readJoins: ["catalog", "teamDrives", "minutesDocument", "labelDefinitions", "allFileLabels"] });
+    fileVersions(workspace, fileId) {
+      return (database.prepare("SELECT * FROM drive_file_versions WHERE workspace_id = ? AND file_id = ? ORDER BY version_number ASC")
+        .all(workspace, fileId) as FileVersionRow[]).map(fileVersionFromRow);
+    },
+    latestFileVersion(workspace, fileId) {
+      const row = database.prepare("SELECT * FROM drive_file_versions WHERE workspace_id = ? AND file_id = ? ORDER BY version_number DESC LIMIT 1")
+        .get(workspace, fileId) as FileVersionRow | undefined;
+      return row && fileVersionFromRow(row);
+    },
+    putFileVersion(workspace, version) {
+      database.prepare(`
+        INSERT INTO drive_file_versions (${fileVersionColumns.join(", ")})
+        VALUES (${fileVersionColumns.map(() => "?").join(", ")})
+        ON CONFLICT (workspace_id, id) DO UPDATE
+        SET content_revision = excluded.content_revision, content_hash = excluded.content_hash,
+            size = excluded.size, note = excluded.note
+      `).run(...fileVersionValues(workspace, version));
+    },
+    fileLock(workspace, fileId) {
+      const row = database.prepare("SELECT * FROM drive_file_locks WHERE workspace_id = ? AND file_id = ?")
+        .get(workspace, fileId) as FileLockRow | undefined;
+      return row && fileLockFromRow(row);
+    },
+    allLockedFiles(workspace) {
+      return (database.prepare("SELECT * FROM drive_file_locks WHERE workspace_id = ? AND locked = 1 ORDER BY file_id")
+        .all(workspace) as FileLockRow[]).map(fileLockFromRow);
+    },
+    putFileLock(workspace, lock) {
+      database.prepare(`
+        INSERT INTO drive_file_locks (${fileLockColumns.join(", ")})
+        VALUES (${fileLockColumns.map(() => "?").join(", ")})
+        ON CONFLICT (workspace_id, file_id) DO UPDATE
+        SET locked = excluded.locked, locked_by = excluded.locked_by, locked_at = excluded.locked_at,
+            lock_reason = excluded.lock_reason, locked_for_approval_id = excluded.locked_for_approval_id,
+            note = excluded.note, unlocked_by = excluded.unlocked_by, unlocked_at = excluded.unlocked_at,
+            unlock_reason = excluded.unlock_reason
+      `).run(...fileLockValues(workspace, lock));
+    },
+    fileApprovals(workspace, filter = {}) {
+      const clauses = ["workspace_id = ?"];
+      const params: unknown[] = [workspace];
+      if (filter.fileId) { clauses.push("file_id = ?"); params.push(filter.fileId); }
+      if (filter.status) { clauses.push("status = ?"); params.push(filter.status); }
+      const limitSql = filter.limit !== undefined ? " LIMIT ?" : "";
+      if (filter.limit !== undefined) params.push(filter.limit);
+      return (database.prepare(`SELECT * FROM drive_file_approvals WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id DESC${limitSql}`)
+        .all(...params) as FileApprovalRow[]).map(fileApprovalFromRow);
+    },
+    fileApproval(workspace, id) {
+      const row = database.prepare("SELECT * FROM drive_file_approvals WHERE workspace_id = ? AND id = ?")
+        .get(workspace, id) as FileApprovalRow | undefined;
+      return row && fileApprovalFromRow(row);
+    },
+    putFileApproval(workspace, approval) {
+      database.prepare(`
+        INSERT INTO drive_file_approvals (${fileApprovalColumns.join(", ")})
+        VALUES (${fileApprovalColumns.map(() => "?").join(", ")})
+        ON CONFLICT (workspace_id, id) DO UPDATE
+        SET status = excluded.status, version_number = excluded.version_number, version_id = excluded.version_id,
+            content_revision = excluded.content_revision, content_hash = excluded.content_hash,
+            message = excluded.message, due_at = excluded.due_at, lock_on_request = excluded.lock_on_request,
+            request_id = excluded.request_id, reset_count = excluded.reset_count,
+            approval_summary = excluded.approval_summary, updated_at = excluded.updated_at,
+            completed_at = excluded.completed_at
+      `).run(...fileApprovalValues(workspace, approval));
+    },
+    fileApprovalSteps(workspace, approvalId) {
+      return (database.prepare("SELECT * FROM drive_file_approval_steps WHERE workspace_id = ? AND approval_id = ? ORDER BY step_order ASC")
+        .all(workspace, approvalId) as FileApprovalStepRow[]).map(fileApprovalStepFromRow);
+    },
+    allFileApprovalSteps(workspace, approvalIds) {
+      if (!approvalIds.length) return [];
+      return (database.prepare(`
+        SELECT * FROM drive_file_approval_steps
+        WHERE workspace_id = ? AND approval_id IN (SELECT value FROM json_each(?))
+        ORDER BY approval_id ASC, step_order ASC
+      `).all(workspace, JSON.stringify(approvalIds)) as FileApprovalStepRow[]).map(fileApprovalStepFromRow);
+    },
+    putFileApprovalStep(workspace, step) {
+      database.prepare(`
+        INSERT INTO drive_file_approval_steps (${fileApprovalStepColumns.join(", ")})
+        VALUES (${fileApprovalStepColumns.map(() => "?").join(", ")})
+        ON CONFLICT (workspace_id, id) DO UPDATE
+        SET target_label = excluded.target_label, resolved_users_json = excluded.resolved_users_json,
+            decision = excluded.decision, comment = excluded.comment, decided_by = excluded.decided_by,
+            decided_at = excluded.decided_at, request_id = excluded.request_id,
+            member_decisions_json = excluded.member_decisions_json
+      `).run(...fileApprovalStepValues(workspace, step));
+    },
+    fileApprovalHistory(workspace, filter) {
+      const clauses = ["workspace_id = ?"];
+      const params: unknown[] = [workspace];
+      if (filter.fileId) { clauses.push("file_id = ?"); params.push(filter.fileId); }
+      if (filter.approvalId) { clauses.push("approval_id = ?"); params.push(filter.approvalId); }
+      return (database.prepare(`SELECT * FROM drive_file_approval_history WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC, id ASC`)
+        .all(...params) as FileApprovalHistoryRow[]).map(fileApprovalHistoryFromRow);
+    },
+    addFileApprovalHistory(workspace, entry) {
+      database.prepare(`
+        INSERT INTO drive_file_approval_history (${fileApprovalHistoryColumns.join(", ")})
+        VALUES (${fileApprovalHistoryColumns.map(() => "?").join(", ")})
+      `).run(...fileApprovalHistoryValues(workspace, entry));
+    },
+  }, { readJoins: [
+    "catalog", "teamDrives", "minutesDocument", "labelDefinitions", "allFileLabels",
+    "fileVersions", "latestFileVersion", "fileLock", "allLockedFiles",
+    "fileApprovals", "fileApproval", "fileApprovalSteps", "allFileApprovalSteps", "fileApprovalHistory",
+  ] });
   return { ...files, checklistTransaction: files.atomically, minutesDocumentTransaction: files.atomically };
 }

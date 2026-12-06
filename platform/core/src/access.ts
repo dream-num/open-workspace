@@ -50,6 +50,8 @@ export const settingOf = (action: Action): AccessSetting | undefined =>
 export type Subject = { kind: "user"; id: string } | { kind: "group"; id: string } | { kind: "members" } | { kind: ModuleSubjectKind; id: string };
 /** The kind of a subject a module provides: `<module>.<type>`. */
 export type ModuleSubjectKind = `${string}.${string}`;
+/** Organization functional role subject kind (`organization.role:<id>`, BP57 Step B, decision 0076). */
+export const ORGANIZATION_ROLE_SUBJECT = "organization.role" as const;
 export const isModuleSubject = (subject: Subject): subject is { kind: ModuleSubjectKind; id: string } => subject.kind.includes(".");
 
 export interface Grant {
@@ -78,7 +80,7 @@ export const capabilityOf: Record<keyof FileCapabilities, Action> = {
 export interface AccessExplanation {
   role: Role | null;
   owner: boolean;
-  sources: { via: "owner" | "direct" | "group" | "members" | "folder" | "drive"; on: string; role: Role; subject?: Subject }[];
+  sources: { via: "owner" | "direct" | "group" | "role" | "members" | "folder" | "drive"; on: string; role: Role; subject?: Subject }[];
   actions: Record<Action, { allowed: boolean; limitedBy?: {
     kind: "role" | "setting" | "policy" | "drive" | "agent"; setting?: AccessSetting; where?: string; needs?: Role;
     /** For `agent`: the rule of the person's agent that drew the line, and the level that set it (decision 0042). */

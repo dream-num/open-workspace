@@ -85,6 +85,8 @@ export interface AgentTask {
   maxTurns: number;
   /** Whose run it is, for the model calls. */
   context: ExecutionContext;
+  /** Optional callback receiving the actual connection, model, and provider preset that answered (BP54). */
+  onModelSource?(source: { connection: string; model: string; provider: string }): void;
 }
 
 export interface AgentRun {

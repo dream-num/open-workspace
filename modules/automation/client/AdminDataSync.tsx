@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useSession } from "@open-workspace/client-core/account";
+import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
+import type { OrganizationRole } from "@open-workspace/core/org-roles";
 import { administers } from "@open-workspace/core/organization";
 import {
   DEFAULT_MAX_CONCURRENT_QUERIES, DEFAULT_ROW_LIMIT, DEFAULT_RUN_DETAILS_RETENTION_DAYS,
@@ -669,6 +671,7 @@ function NodeGrantsModal({
 }) {
   const t = useT();
   const [grants, setGrants] = useState<DataNodeGrantView[]>([]);
+  const [orgRoles, setOrgRoles] = useState<OrganizationRole[]>([]);
   const [subjectKind, setSubjectKind] = useState<DataNodeGrantSubjectKind>("department");
   const [subjectId, setSubjectId] = useState(departments[0]?.id ?? "");
   const [includeDescendants, setIncludeDescendants] = useState(true);
@@ -681,6 +684,10 @@ function NodeGrantsModal({
     void api.dataNodeGrants(node.id).then((r) => setGrants(r.grants), (e: unknown) => setProblem(errorText(e)));
   }, [node.id]);
   useEffect(load, [load]);
+  useEffect(() => {
+    if (!isOrgAdmin) return;
+    void callCapability<{ roles: OrganizationRole[] }>("organization.role.list", {}).then((r) => setOrgRoles(r.roles ?? []), () => undefined);
+  }, [isOrgAdmin]);
 
   const add = async (event: FormEvent) => {
     event.preventDefault();
@@ -721,6 +728,7 @@ function NodeGrantsModal({
     if (g.subjectName) return g.subjectName;
     if (g.subjectKind === "department") return departments.find((d) => d.id === g.subjectId)?.displayPath ?? g.subjectId;
     if (g.subjectKind === "group") return groups.find((x) => x.id === g.subjectId)?.name ?? g.subjectId;
+    if (g.subjectKind === "organization.role") return orgRoles.find((r) => r.id === g.subjectId)?.name ?? g.subjectId;
     return members.find((m) => m.userId === g.subjectId)?.name ?? g.subjectId;
   };
 
@@ -733,10 +741,16 @@ function NodeGrantsModal({
           <select value={subjectKind} onChange={(e) => {
             const next = e.target.value as DataNodeGrantSubjectKind;
             setSubjectKind(next);
-            setSubjectId(next === "department" ? (departments[0]?.id ?? "") : next === "group" ? (groups[0]?.id ?? "") : (members[0]?.userId ?? ""));
+            setSubjectId(
+              next === "department" ? (departments[0]?.id ?? "")
+              : next === "group" ? (groups[0]?.id ?? "")
+              : next === "organization.role" ? (orgRoles[0]?.id ?? "")
+              : (members[0]?.userId ?? ""),
+            );
           }}>
             <option value="department">{t("flows.datasync.principal.department")}</option>
             {isOrgAdmin && <option value="group">{t("flows.datasync.principal.group")}</option>}
+            {isOrgAdmin && <option value="organization.role">{t("flows.datasync.principal.organization.role")}</option>}
             <option value="user">{t("flows.datasync.principal.user")}</option>
           </select>
         </label>
@@ -745,6 +759,7 @@ function NodeGrantsModal({
             <option value="">{t("flows.panel.choose")}</option>
             {subjectKind === "department" && departments.map((d) => <option key={d.id} value={d.id}>{d.displayPath ?? d.name}</option>)}
             {subjectKind === "group" && groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            {subjectKind === "organization.role" && orgRoles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             {subjectKind === "user" && members.map((m) => <option key={m.userId} value={m.userId}>{m.name} ({m.email ?? m.userId})</option>)}
           </select>
         </label>

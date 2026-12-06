@@ -107,6 +107,7 @@ const resourceKindFlags = {
   "drive.source": true, // An outside file source that Drive can browse or mount.
   "drive.upload": true, // A resumable upload to Drive.
   "drive.label": true, // An organization-defined classification label and its fields.
+  "drive.approval": true, // A version-bound approval request on a Drive file.
   "drive.storage": true, // A person's own pooled storage usage and effective quota summary.
   "office.input": false, // Content supplied by the caller without a stored Office file.
   "office.worktree": true, // A branch of an Office document that can be edited and submitted for merge.
@@ -166,6 +167,7 @@ const resourceKindFlags = {
   "automation.connection": true, // A particular connection with its credentials, allowed users and operations.
   "automation.dataconnection": true, // A layered database or HTTP data sync connection (organization, department or personal).
   "automation.datanode": true, // A published data sync node, its immutable versions and hierarchical access grants.
+  "automation.webhook": true, // An incoming HTTP webhook endpoint bound to a flow starter, with its signing secret and schema.
   "automation.connector": true, // A connector definition describing an outside service and how it is accessed.
   "automation.approval": true, // An administrator's approval for a flow to use a connection.
   "automation.decision": true, // A decision or judgment requested or recorded during a flow.
@@ -178,6 +180,7 @@ const resourceKindFlags = {
   "models.budget": true, // A spending limit or quota for workspace model calls.
   "models.usage": true, // Recorded model usage and cost.
   "models.preference": true, // A person's model or voice preferences.
+  "models.learning": true, // Learning capture policies, dataset definitions, releases, exports, erasures, evaluations and rollouts.
   "copilot.agent": true, // A person's or organization's Workspace Agent and its operating state.
   "copilot.profile": true, // The assistant profile and instructions for a person or organization.
   "copilot.policy": true, // Rules governing an agent's actions and automatic approvals.
@@ -199,6 +202,8 @@ const resourceKindFlags = {
   "admin.security.posture": true, // Organization and deployment security posture recommendations and score.
   "admin.storage": true, // Organization pooled storage overview, per-user and per-shared-drive quotas and cleanup recommendations.
   "admin.indexing": true, // An indexing control for one module or place.
+  "admin.role": true, // A prebuilt or custom administrative role definition built from declared module privileges (BP57).
+  "admin.role.assignment": true, // A scoped assignment of an administrative role to a user or group over the organization or departments (BP57).
   "identity.account": true, // A workspace sign-in account and its recovery options.
   "identity.credential": true, // An account's password, passkey or second factor.
   "identity.session": true, // A sign-in or embedded session and its permitted resources.
@@ -219,6 +224,7 @@ const resourceKindFlags = {
   "organization.member": true, // A membership and role in an organization.
   "organization.department": true, // A department node in an organization's tree, its heads and its members.
   "organization.adminscope": true, // A delegated department administrator scope binding.
+  "organization.role": true, // A functional organization role with department holders, approval limit and separation of duties (BP57).
   "organization.group": true, // A directory group and its members.
   "organization.audience": true, // An administrator-managed preset sharing audience backed by groups or departments.
   "organization.invitation": true, // An invitation to become an organization member.

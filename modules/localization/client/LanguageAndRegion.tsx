@@ -5,6 +5,7 @@ import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { localeNames, useT } from "@open-workspace/client-core/i18n";
 import { applyLocalization, deviceTimeZone, refreshLocalization, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { localizationPreferencesCapabilities as capabilities, type LocalizationPreferencesView } from "@open-workspace/core/localization-settings";
+import type { LearningEmployeeNotice, LearningErasureRecord } from "@open-workspace/core/learning";
 import { formatters } from "@open-workspace/intl/format";
 import { negotiate } from "@open-workspace/intl/negotiate";
 import { FormatRegion, LanguageChooser } from "./PreferenceChoices";
@@ -32,6 +33,51 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ code: string; message: string }>();
   const [saved, setSaved] = useState(false);
+  const [learningNotice, setLearningNotice] = useState<LearningEmployeeNotice>();
+  const [learningBusy, setLearningBusy] = useState(false);
+  const [learningMessage, setLearningMessage] = useState("");
+  const [erasureResult, setErasureResult] = useState<LearningErasureRecord>();
+  useEffect(() => {
+    let active = true;
+    void callCapability<LearningEmployeeNotice>("models.learning.notice.get", {})
+      .then((res) => { if (active) setLearningNotice(res); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+  async function updateLearningOptOut(patch: { structureOptOut?: boolean; contentOptOut?: boolean }) {
+    const previous = learningNotice;
+    if (learningNotice) {
+      setLearningNotice({
+        ...learningNotice,
+        optOut: {
+          ...learningNotice.optOut,
+          ...(patch.structureOptOut !== undefined ? { structureOptOut: patch.structureOptOut } : {}),
+          ...(patch.contentOptOut !== undefined ? { contentOptOut: patch.contentOptOut } : {}),
+        },
+      });
+    }
+    setLearningBusy(true); setLearningMessage("");
+    try {
+      const updated = await callCapability<LearningEmployeeNotice>("models.learning.optout.set", patch);
+      setLearningNotice(updated);
+      setLearningMessage(t("localization.learning.saved"));
+    } catch (err) {
+      if (previous) setLearningNotice(previous);
+      setLearningMessage(err instanceof Error ? err.message : String(err));
+    } finally { setLearningBusy(false); }
+  }
+  async function requestLearningErasure() {
+    setLearningBusy(true); setLearningMessage("");
+    try {
+      const record = await callCapability<LearningErasureRecord>("models.learning.erasure.request", { reason: "Employee self-service erasure" });
+      setErasureResult(record);
+      const updated = await callCapability<LearningEmployeeNotice>("models.learning.notice.get", {});
+      setLearningNotice(updated);
+      setLearningMessage(t("localization.learning.erased"));
+    } catch (err) {
+      setLearningMessage(err instanceof Error ? err.message : String(err));
+    } finally { setLearningBusy(false); }
+  }
   const command = async (action?: { changes: Draft } | { reset: Field }) => {
     setBusy(true);
     setError(undefined);
@@ -145,6 +191,46 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
         {choosingLanguage && prefs && view && !prefs.uiLocale.locked && <LanguageChooser
           options={view.allowedUiLocales.length ? view.allowedUiLocales : [prefs.uiLocale.value]} value={edits.uiLocale?.value ?? prefs.uiLocale.value}
           onClose={() => setChoosingLanguage(false)} onChoose={tag => { edit("uiLocale", tag); setChoosingLanguage(false); }}/>}
+        {learningNotice && <section id="settings-learning" className="lr-form" aria-label={t("localization.learning.title")}>
+          <h2>{t("localization.learning.title")}</h2>
+          <p>{learningNotice.notice}</p>
+          <p>
+            {learningNotice.contentEnabledApps.length > 0
+              ? t("localization.learning.contentOn", { apps: learningNotice.contentEnabledApps.join(", ") })
+              : t("localization.learning.contentOff")}
+          </p>
+          <div className="lr-field">
+            <div className="lr-toggle">
+              <label htmlFor="learningContentOptOut">{t("localization.learning.optOutContent")}</label>
+              <input
+                id="learningContentOptOut"
+                type="checkbox"
+                checked={learningNotice.optOut.contentOptOut}
+                disabled={learningBusy || learningNotice.erased}
+                onChange={(e) => void updateLearningOptOut({ contentOptOut: e.target.checked })}
+              />
+            </div>
+          </div>
+          <div className="lr-field">
+            <div className="lr-toggle">
+              <label htmlFor="learningStructureOptOut">{t("localization.learning.optOutStructure")}</label>
+              <input
+                id="learningStructureOptOut"
+                type="checkbox"
+                checked={learningNotice.optOut.structureOptOut}
+                disabled={learningBusy || learningNotice.erased}
+                onChange={(e) => void updateLearningOptOut({ structureOptOut: e.target.checked })}
+              />
+            </div>
+          </div>
+          <div className="lr-detail">
+            <button type="button" className="text-button" disabled={learningBusy} onClick={() => void requestLearningErasure()}>
+              {t("localization.learning.requestErasure")}
+            </button>
+          </div>
+          {learningMessage && <p role="status">{learningMessage}</p>}
+          {erasureResult && <p role="status">{erasureResult.adminNotice}</p>}
+        </section>}
       </main>
     </div>
   </div>;

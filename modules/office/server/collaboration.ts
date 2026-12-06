@@ -17,6 +17,7 @@ import { getSlidesEmptySnapshot, PageElementTypeEnum, PlaceholderTypeEnum, type 
 import { ErrorCode, UnitAction, UniverType } from "@univerjs/protocol";
 import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { reviewHeld, type DocumentReview } from "@open-workspace/server-core/document-review";
@@ -245,13 +246,20 @@ export function setUpCollaboration(options: CollaborationOptions) {
     await require(ctx.customData, changeset.unitID, action, action === "edit" ? "You can view this document but not change it." : "You cannot comment on this document.");
     // "Agent changes need review" (AGP-053): an agent's change to the content never reaches the main document, by
     // whatever way it came, a collaboration session opened with a delegation included. A comment is not content.
-    if (action === "edit" && context && options.reviewHolds && (await unitOf(changeset.unitID))?.file) {
-      // Where the organization offers no worktrees the rule refuses with its own reason, which the session is told.
-      const held = await options.reviewHolds(context, changeset.unitID).catch((error: unknown) => {
-        if (error instanceof WorkspaceError) throw denied(error.message);
-        throw error;
-      });
-      if (held) throw denied(reviewHeld().message);
+    if (action === "edit") {
+      const unitInfo = await unitOf(changeset.unitID);
+      if (unitInfo?.file && documents?.lockState) {
+        const lock = await documents.lockState(unitInfo.file.workspace, changeset.unitID);
+        if (lock?.locked) throw new CollabError("OT_CONFLICT", fileLockRefusalMessage(lock), { retryable: false });
+      }
+      if (context && options.reviewHolds && unitInfo?.file) {
+        // Where the organization offers no worktrees the rule refuses with its own reason, which the session is told.
+        const held = await options.reviewHolds(context, changeset.unitID).catch((error: unknown) => {
+          if (error instanceof WorkspaceError) throw denied(error.message);
+          throw error;
+        });
+        if (held) throw denied(reviewHeld().message);
+      }
     }
     await next();
   });
@@ -447,17 +455,30 @@ export function setUpCollaboration(options: CollaborationOptions) {
         // An upload opened with an editor is kept as it came until the page converts it and hands the result here.
         const stored = file.importName ? { snapshot: undefined } : await documents!.read(caller, id);
         const mayEdit = await documents!.allowed(caller, id, "edit");
-        const branded = stored.snapshot === undefined && initial === undefined && !file.importName
+        const lock = await documents?.lockState?.(caller.workspace, id);
+        if (initial !== undefined && lock?.locked) {
+          throw new WorkspaceError("conflict", fileLockRefusalMessage(lock), {
+            detail: { reason: "file_locked", lockReason: lock.lockReason ?? "manual", ...(lock.lockedForApprovalId ? { approvalId: lock.lockedForApprovalId } : {}) },
+            retryable: false,
+          });
+        }
+        const effectiveInitial = lock?.locked ? undefined : initial;
+        const branded = stored.snapshot === undefined && effectiveInitial === undefined && !file.importName
           ? await options.brandedBlank?.(caller.workspace, file.kind, id, file.name)
           : undefined;
-        const given = stored.snapshot ?? (mayEdit ? initial : undefined) ?? branded;
+        const given = stored.snapshot ?? (mayEdit ? effectiveInitial : undefined) ?? branded;
         if (file.importName && given === undefined) throw new WorkspaceError("precondition_failed", `${file.name} has not been converted yet. Someone who may edit it opens it once.`);
         const made = given === undefined ? blank(file.kind, id, file.name)
           : { type: unitTypes[file.kind], data: { ...(given as object), id, rev: 1 } } as CreateUnitFromDataInput;
         const result = await service.createUnitFromData({ ...made, metadata: { file: true, workspace: caller.workspace, kind: file.kind } satisfies FileUnit },
           { userID: caller.user, customData: { trusted: true, context: caller.context } });
-        // The first content of a file that had none is Drive's too.
-        if (stored.snapshot === undefined && given !== undefined) await documents!.mirror(caller, id, { snapshot: given, preview: previewOf(made.type, given) });
+        // The first content of a file that had none is Drive's too. Lazily persisting a branded blank
+        // template on first open must not bump versions or reset an existing pending approval.
+        if (stored.snapshot === undefined && given !== undefined) {
+          await documents!.mirror(caller, id, { snapshot: given, preview: previewOf(made.type, given) }, result.headRevision, {
+            skipVersionTracking: effectiveInitial === undefined,
+          });
+        }
         return { type: made.type, revision: result.headRevision };
       })().finally(() => opening.delete(key));
       opening.set(key, pending);
@@ -485,8 +506,23 @@ export function setUpCollaboration(options: CollaborationOptions) {
         unitID: id, type: type as never, baseRev: baseRevision, revision: baseRevision + 1, userID: caller.user, memberID,
         sid: memberID, reqId: 1, mutations,
       });
+      const commentOnly = isCommentOnlyChangeset(changeset);
+      if (!commentOnly) {
+        const lock = await documents?.lockState?.(caller.workspace, id);
+        if (lock?.locked) {
+          if (notification) await notification.cancel().catch(log);
+          throw new WorkspaceError("conflict", fileLockRefusalMessage(lock), {
+            detail: { reason: "file_locked", lockReason: lock.lockReason ?? "manual", ...(lock.lockedForApprovalId ? { approvalId: lock.lockedForApprovalId } : {}) },
+            retryable: false,
+          });
+        }
+      }
       const expectedRevision = change && "expectedRevision" in change ? change.expectedRevision : undefined;
-      const result = await service.submitChangeset({ changeset }, { userID: caller.user, memberID, customData: { context: caller.context, admitted: true, reviewedRevision: expectedRevision } });
+      const result = await service.submitChangeset({ changeset }, {
+        userID: caller.user,
+        memberID,
+        customData: { context: caller.context, admitted: true, reviewedRevision: expectedRevision, ...(!commentOnly ? { syncExternalEdit: true } : {}) },
+      });
       if (result.status === "rejected" || result.status === "retry") {
         if (notification) await notification.cancel().catch(log);
         if (result.error.code === "PERMISSION_DENIED") throw new WorkspaceError("forbidden", result.error.message);
@@ -494,6 +530,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
       }
       // The SDK commitment already succeeded. The durable intent retries an unavailable outbox without editing twice.
       if (notification) await notification.publish(result.changeset.revision).catch(log);
+      if (!commentOnly) await documents?.onExternalEdit?.(caller, id, result.changeset.revision);
       return result.changeset.revision;
     },
   };
@@ -533,28 +570,40 @@ export function setUpCollaboration(options: CollaborationOptions) {
   }
 
   /* ---- Drive's copy of each document, a moment after its last change ---- */
-  const waiting = new Map<string, { timer: NodeJS.Timeout; by: Caller }>();
+  const waiting = new Map<string, { timer: NodeJS.Timeout; by: Caller; contentBy?: Caller; lastContentRevision?: number }>();
   const writing = new Set<Promise<void>>();
-  async function mirror(unitID: string, by: Caller) {
+  async function mirror(unitID: string, by: Caller, lastContentRevision?: number) {
     const found = await unitOf(unitID);
     if (!found?.file || !documents) return;
     const loaded = await service.getUnitLoadDataWithBlocks({ unitID, type: found.unit.type, revision: 0 }, { userID: "workspace", customData: { trusted: true } });
     const snapshot = await dataOf(found.unit.type, loaded);
-    await documents.mirror(by, unitID, { snapshot, preview: previewOf(found.unit.type, snapshot) });
+    await documents.mirror(by, unitID, { snapshot, preview: previewOf(found.unit.type, snapshot) }, lastContentRevision, {
+      skipVersionTracking: lastContentRevision === undefined,
+    });
   }
   service.on("changesetCommitted", ({ changeset, customData, userID }) => {
     const context = contextIn(customData);
     const unitID = changeset.unitID;
+    const commentOnly = isCommentOnlyChangeset(changeset);
     const before = waiting.get(unitID);
     if (before) clearTimeout(before.timer);
     const by: Caller = context ? callerOf(context) : before?.by ?? { workspace: "", user: userID };
+    const contentBy = !commentOnly ? by : before?.contentBy;
+    const lastContentRevision = !commentOnly ? changeset.revision : before?.lastContentRevision;
+    // Live collaborative content edits reset active approvals immediately (without waiting for the 1.2s mirror debounce),
+    // while comment-only changesets never bump file versions, alter attribution, or reset approvals.
+    if (!commentOnly && !customData?.syncExternalEdit && by.workspace && documents?.onExternalEdit) {
+      const resetWork = documents.onExternalEdit(by, unitID, changeset.revision).catch(log).finally(() => writing.delete(resetWork));
+      writing.add(resetWork);
+    }
+    const mirrorBy = contentBy ?? by;
     const timer = setTimeout(() => {
       waiting.delete(unitID);
-      if (!by.workspace) return;
-      const work = mirror(unitID, by).catch(log).finally(() => writing.delete(work));
+      if (!mirrorBy.workspace) return;
+      const work = mirror(unitID, mirrorBy, lastContentRevision).catch(log).finally(() => writing.delete(work));
       writing.add(work);
     }, options.mirrorDelayMs ?? 1200);
-    waiting.set(unitID, { timer, by });
+    waiting.set(unitID, { timer, by, contentBy, lastContentRevision });
   });
 
   /** Answers Univer's question of what the caller may do in documents, for its own menus and shortcuts. */
@@ -654,9 +703,10 @@ export function setUpCollaboration(options: CollaborationOptions) {
     collaboration, allowed, dataOf, download, presentationCollab, exportSource: presentationExportSource(service, materializer),
     async close() {
       clearInterval(sweep);
-      for (const [unitID, { timer, by }] of waiting) {
+      for (const [unitID, { timer, by, contentBy, lastContentRevision }] of waiting) {
         clearTimeout(timer);
-        if (by.workspace) writing.add(mirror(unitID, by).catch(log));
+        const mirrorBy = contentBy ?? by;
+        if (mirrorBy.workspace) writing.add(mirror(unitID, mirrorBy, lastContentRevision).catch(log));
       }
       waiting.clear();
       await Promise.all(writing);

@@ -456,9 +456,14 @@ export function startRunner(options: RunnerOptions) {
       const legacy = await repository.flow(run.workspace, run.flow);
       const inherited = legacy?.createdAt === run.revision && await repository.isFileBacked(run.workspace, run.flow);
       const workflowInput = run.input ?? (definition.schedule ? [] : {});
-      // A manual or sample input may resemble an event. Only the actual recorded event carries source authority.
+      // A manual, webhook, scheduled, or sample input may resemble an event. Only an actual recorded event carries source authority.
+      const syntheticRun = Boolean(
+        run.event?.startsWith("webhook:")
+        || run.event?.startsWith("schedule:")
+        || run.event?.startsWith("judgment:"),
+      );
       const first = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
-      const trigger = goalEvent || (run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined);
+      const trigger = goalEvent || (!syntheticRun && run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined);
       const mentionTarget = trigger?.type === ownMentionReceived ? ownMentionSource(definition)?.target : undefined;
       const occurrence = run.mode === "live" && run.event?.startsWith("schedule:") ? (run.input as { schedule?: { at?: string } } | undefined)?.schedule?.at : undefined;
       const flowStep = { file: run.flow, ...(occurrence && { scheduled: { revision: run.revision, at: occurrence } }), ...(run.reviewActivation && { organizationReviewRun: run.id }), ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
@@ -1017,6 +1022,24 @@ export function startRunner(options: RunnerOptions) {
     return "started" as const;
   }
 
+  /**
+   * Starts one run of a live flow triggered by a verified incoming HTTP webhook (BP52 Step C),
+   * honoring the organization's daily run cap and strictly preserving `run.actor` (owner or service account).
+   */
+  async function startIncomingWebhook(store: AutomationRepository, flow: DocumentFlow, run: DocumentRun, runsPerDay: number): Promise<{ state: "started" | "day" | "duplicate"; taskId?: string }> {
+    if (flow.service?.reviewActivation && run.actor.kind === "service") {
+      run = { ...run, reviewActivation: flow.service.reviewActivation };
+    }
+    if (await store.documentRunsSince(flow.id, run.at - DAY) >= runsPerDay) {
+      return { state: "day" };
+    }
+    if (!await store.addDocumentRun(run)) {
+      return { state: "duplicate" };
+    }
+    const { task } = await queueIn(store, run, `${flow.id}:${run.event}`);
+    return { state: "started", taskId: task.id };
+  }
+
   // A step that waits for a request goes on once it is approved: the request service wakes the run's task, which makes
   // the same call again under the step's key, so that it runs once (AP3, #485). A request that ended otherwise ends
   // the step and its run with the reason, here, since its task ends without running again.
@@ -1043,7 +1066,7 @@ export function startRunner(options: RunnerOptions) {
     },
   });
 
-  return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold, timeWait, begin, readableEvent };
+  return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold, timeWait, begin, startIncomingWebhook, readableEvent };
 }
 
 /** Between a step's key and the request it waits for, in the key of that wait: one wait for each request a step asks. */

@@ -34,6 +34,17 @@ export const localization: ServerModule = {
     id: "localization", version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [CONFIGURATION, EVENTS, GLOSSARY_REPOSITORY, LANGUAGE_PACK_REPOSITORY], optional: [SERVER_SKILLS], provides: [LOCALIZATION, GLOSSARIES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     events: [changed, glossaryChanged, catalogPublished],
+    privileges: [
+      {
+        id: "localization.packs.manage",
+        name: "Language packs & glossaries",
+        description: "Validates, publishes, and rolls back language packs and manages organization translation glossaries.",
+        acts: ["read", "edit", "publish", "restore"],
+        resourceKinds: ["localization.catalog", "localization.glossary"],
+        settingPrefixes: ["localization."],
+        departmentScopable: false,
+      },
+    ],
   },
   async start(_context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

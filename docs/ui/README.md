@@ -12,6 +12,7 @@ What the default suite does for a person and how its interface is built: Drive, 
 | [references.md](references.md) | Which Google product each part follows, and how a screen is replicated |
 | [sign-in.md](sign-in.md) | The sign-in page against Google's |
 | [admin.md](admin.md) | The Admin console against Google's, measured in Business Plus on 2026-11-23 |
+| [ontology-graph.md](ontology-graph.md) | Interactive knowledge ontology graph view in Admin › Apps › Knowledge (source swimlanes, version filter, draft/suggested nodes) |
 | [notifications.md](notifications.md) | The bell in every header, its panel, desktop notifications, and the Notifications page with its settings |
 | [settings.md](settings.md) | The personal and administrative Language and region settings |
 | [accessibility.md](accessibility.md) | WCAG 2.2 Level AA compliance, keyboard shortcuts, landmarks, focus, contrast, and Univer 1.6.0 canvas limitations |

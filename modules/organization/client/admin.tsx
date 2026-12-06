@@ -18,6 +18,7 @@ export const organizationPages: AdminPage[] = [
   { id: "organization.groups", section: "directory", name: "Groups", messages: "organization", order: 20, Page: lazy(() => import("./Groups")) },
   { id: "organization.audiences", section: "directory", name: "Target audiences", messages: "organization", order: 25, Page: lazy(() => import("./TargetAudiences")) },
   { id: "organization.units", section: "directory", name: "Departments", messages: "organization", order: 30, Page: lazy(() => import("./Departments")) },
+  { id: "organization.orgRoles", section: "directory", name: "Organization roles", messages: "organization", order: 32, Page: lazy(() => import("./OrgRoles")) },
   { id: "organization.orgchart", section: "directory", name: "Org chart", messages: "organization", order: 35, Page: lazy(() => import("./OrgChart")) },
   { id: "organization.directorySettings", section: "directory", name: "Directory settings", messages: "organization", order: 40,
     Page: lazy(() => import("./DirectorySettings")), managedSettings: Object.values(directorySettingKeys) },

@@ -2,6 +2,7 @@ import { organizationGoalAddressed } from "@open-workspace/core/mention";
 import { evaluate, isExpression, expressionBody, parse, pathOf, type Node, type Reference } from "./expression.ts";
 import { declaredOutput } from "./ai.ts";
 import { announcementReviewStep } from "./durable.ts";
+import { startsOnIncomingWebhook } from "./incoming-webhooks.ts";
 import type { FlowDocument, FlowTask, FlowTasks } from "./index.ts";
 
 /*
@@ -438,6 +439,18 @@ export function starterVariables(document: FlowDocument, eventData?: Record<stri
     return found;
   }
   const schema = (document as { input?: { schema?: { document?: Record<string, unknown> } } }).input?.schema?.document;
+  if (startsOnIncomingWebhook(document)) {
+    found.push({ reference: { variable: "workflow", path: ["input"] }, label: "Starter", schema: schema ?? { type: "object" } });
+    const visitPayload = (current: Record<string, unknown> | undefined, path: string[], depth: number) => {
+      if (!current || depth > 2) return;
+      for (const [field, value] of Object.entries((current.properties ?? {}) as Record<string, Record<string, unknown>>)) {
+        found.push({ reference: { variable: "workflow", path: ["input", ...path, field] }, label: ["Starter", ...path, field].join(" › "), schema: value });
+        visitPayload(value, [...path, field], depth + 1);
+      }
+    };
+    visitPayload(schema, [], 1);
+    return found;
+  }
   for (const [field, value] of Object.entries((schema?.properties ?? {}) as Record<string, Record<string, unknown>>)) {
     found.push({ reference: { variable: "workflow", path: ["input", field] }, label: `Starter › ${field}`, schema: value });
   }

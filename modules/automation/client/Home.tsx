@@ -3,6 +3,7 @@ import { administers } from "@open-workspace/core/organization";
 import { useId, useMemo, useState } from "react";
 import { type FlowDocument, type FlowRunSummary, type FlowView } from "@open-workspace/automation-contracts";
 import type { FlowTemplate } from "@open-workspace/automation-contracts/ai";
+import { startsOnIncomingWebhook } from "@open-workspace/automation-contracts/incoming-webhooks";
 import { requiresOrganizationReview } from "@open-workspace/automation-contracts/tree";
 import { flowDslVersion } from "@open-workspace/automation-contracts";
 import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -127,6 +128,7 @@ export function Discover({ compact }: { compact?: boolean }) {
 /** What a flow's starter is, in a few words. */
 export function starterLine(flow: FlowView, t: (id: string, params?: Record<string, string>) => string) {
   const schedule = flow.definition.schedule as { cron?: string; on?: { one?: { with?: { type?: string } } } } | undefined;
+  if (startsOnIncomingWebhook(flow.definition)) return t("flows.starter.incomingWebhook");
   if (isTimed(flow.definition)) return `${t("flows.starter.schedule")} · ${scheduleLine(flow.definition, t)}`;
   return schedule?.on?.one?.with?.type ?? t("flows.starter.manual");
 }
@@ -173,7 +175,7 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
         : <table className="fl-table">
         <thead><tr><th>{t("flows.mine.name")}</th>{!compact && <th>{t("flows.mine.starter")}</th>}{!compact && <th>{t("flows.mine.lastRun")}</th>}<th>{t("flows.mine.on")}</th></tr></thead>
         <tbody>{list.map((flow) => {
-          const manual = !flow.definition.schedule;
+          const manual = !flow.definition.schedule && !startsOnIncomingWebhook(flow.definition);
           return <tr key={flow.id}>
             <td><a href={`#/flows/f/${flow.id}`}>{flow.name}</a>{flow.shared && <span className="fl-shared" title={t("flows.mine.sharedBy", { name: flow.owner.name })}><Users size={14}/>{t("flows.mine.shared")}</span>}</td>
             {!compact && <td><span>{starterLine(flow, t)}</span>

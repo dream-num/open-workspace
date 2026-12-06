@@ -51,7 +51,19 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
   return {
     manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: translateSettings(rtcSettings, { "zh-CN": settingsZhCN }), events: rtcEvents,
       requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [{ ...MEETING_CAPTURE, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...CALL_PRESENTATIONS, lookup: "on-use" }, KEPT_CONNECTIONS, BUS, MEMBERSHIPS, AUTHORIZATION, AUDIENCES, AGENT_ACCOUNTS, REGION_POLICY, SERVER_SKILLS, TIME],
-      provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS, CALL_ATTENDANCE, CALL_AGENTS, CALL_VOICE_SESSIONS] },
+      provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS, CALL_ATTENDANCE, CALL_AGENTS, CALL_VOICE_SESSIONS],
+      privileges: [
+        {
+          id: "rtc.deployment.manage",
+          name: "RTC & TURN deployment",
+          description: "Inspects and configures deployment-level RTC relay and TURN servers.",
+          acts: ["read", "edit"],
+          resourceKinds: ["workspace.deployment"],
+          settingPrefixes: ["rtc."],
+          departmentScopable: false,
+          deploymentOnly: true,
+        },
+      ] },
     async start(server, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
       services.find(SERVER_SKILLS)?.add("rtc", new URL("../skills/", import.meta.url));

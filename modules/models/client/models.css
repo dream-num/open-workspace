@@ -73,3 +73,11 @@
 .md-budget .md-field { min-width: 0; }
 .md-budget input, .md-budget select { box-sizing: border-box; min-width: 0; width: 100%; }
 .md-state { margin-inline-start: 8px; }
+/* Learning Data tab (BP54). */
+.md-learning { display: flex; flex-direction: column; gap: 20px; max-width: 1040px; }
+.md-learning-card { gap: 14px; }
+.md-learning-card h3 { margin: 8px 0 0; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.md-learning-form { display: flex; flex-direction: column; gap: 10px; }
+.md-review-queue { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.md-sample-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.md-sample-pre { margin: 0; padding: 10px 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); font: 400 var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-mono); overflow-x: auto; max-height: 220px; }

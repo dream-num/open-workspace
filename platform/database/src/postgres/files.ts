@@ -3,6 +3,12 @@ import {
   fileLabelColumns, fileLabelFromRow, fileLabelValues, labelDefinitionColumns, labelDefinitionFromRow, labelDefinitionValues,
   type FileLabelRow, type LabelDefinitionRow,
 } from "../schema/document-management.ts";
+import {
+  fileApprovalColumns, fileApprovalFromRow, fileApprovalHistoryColumns, fileApprovalHistoryFromRow, fileApprovalHistoryValues,
+  fileApprovalStepColumns, fileApprovalStepFromRow, fileApprovalStepValues, fileApprovalValues, fileLockColumns, fileLockFromRow,
+  fileLockValues, fileVersionColumns, fileVersionFromRow, fileVersionValues,
+  type FileApprovalHistoryRow, type FileApprovalRow, type FileApprovalStepRow, type FileLockRow, type FileVersionRow,
+} from "../schema/drive-approvals.ts";
 import { organizePlanFromRow, teamDriveMember, teamDriveRow, type OrganizePlanRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
   catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, storedDraft,
@@ -294,5 +300,127 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       `, [toStatus, appliedAt ?? null, workspace, id, userId, fromStatus, now]);
       return (result.rowCount ?? 0) > 0;
     },
-  }, { lock: "drive", reads, bounded, readJoins: ["catalog", "teamDrives", "minutesDocument", "labelDefinitions", "allFileLabels"] });
+    async fileVersions(on, workspace, fileId) {
+      return (await on.query<FileVersionRow>(
+        "SELECT * FROM drive_file_versions WHERE workspace_id = $1 AND file_id = $2 ORDER BY version_number ASC",
+        [workspace, fileId],
+      )).rows.map(fileVersionFromRow);
+    },
+    async latestFileVersion(on, workspace, fileId) {
+      const [row] = (await on.query<FileVersionRow>(
+        "SELECT * FROM drive_file_versions WHERE workspace_id = $1 AND file_id = $2 ORDER BY version_number DESC LIMIT 1",
+        [workspace, fileId],
+      )).rows;
+      return row && fileVersionFromRow(row);
+    },
+    async putFileVersion(on, workspace, version) {
+      await on.query(`
+        INSERT INTO drive_file_versions (${fileVersionColumns.join(", ")})
+        VALUES (${fileVersionColumns.map((_, i) => `$${i + 1}`).join(", ")})
+        ON CONFLICT (workspace_id, id) DO UPDATE
+        SET content_revision = excluded.content_revision, content_hash = excluded.content_hash,
+            size = excluded.size, note = excluded.note
+      `, fileVersionValues(workspace, version));
+    },
+    async fileLock(on, workspace, fileId) {
+      const [row] = (await on.query<FileLockRow>(
+        "SELECT * FROM drive_file_locks WHERE workspace_id = $1 AND file_id = $2",
+        [workspace, fileId],
+      )).rows;
+      return row && fileLockFromRow(row);
+    },
+    async allLockedFiles(on, workspace) {
+      return (await on.query<FileLockRow>(
+        `SELECT * FROM drive_file_locks WHERE workspace_id = $1 AND locked = 1 ORDER BY file_id COLLATE "C"`,
+        [workspace],
+      )).rows.map(fileLockFromRow);
+    },
+    async putFileLock(on, workspace, lock) {
+      await on.query(`
+        INSERT INTO drive_file_locks (${fileLockColumns.join(", ")})
+        VALUES (${fileLockColumns.map((_, i) => `$${i + 1}`).join(", ")})
+        ON CONFLICT (workspace_id, file_id) DO UPDATE
+        SET locked = excluded.locked, locked_by = excluded.locked_by, locked_at = excluded.locked_at,
+            lock_reason = excluded.lock_reason, locked_for_approval_id = excluded.locked_for_approval_id,
+            note = excluded.note, unlocked_by = excluded.unlocked_by, unlocked_at = excluded.unlocked_at,
+            unlock_reason = excluded.unlock_reason
+      `, fileLockValues(workspace, lock));
+    },
+    async fileApprovals(on, workspace, filter = {}) {
+      const clauses = ["workspace_id = $1"];
+      const params: unknown[] = [workspace];
+      if (filter.fileId) { params.push(filter.fileId); clauses.push(`file_id = $${params.length}`); }
+      if (filter.status) { params.push(filter.status); clauses.push(`status = $${params.length}`); }
+      let limitSql = "";
+      if (filter.limit !== undefined) { params.push(filter.limit); limitSql = ` LIMIT $${params.length}`; }
+      return (await on.query<FileApprovalRow>(
+        `SELECT * FROM drive_file_approvals WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id COLLATE "C" DESC${limitSql}`,
+        params,
+      )).rows.map(fileApprovalFromRow);
+    },
+    async fileApproval(on, workspace, id) {
+      const [row] = (await on.query<FileApprovalRow>(
+        "SELECT * FROM drive_file_approvals WHERE workspace_id = $1 AND id = $2",
+        [workspace, id],
+      )).rows;
+      return row && fileApprovalFromRow(row);
+    },
+    async putFileApproval(on, workspace, approval) {
+      await on.query(`
+        INSERT INTO drive_file_approvals (${fileApprovalColumns.join(", ")})
+        VALUES (${fileApprovalColumns.map((_, i) => `$${i + 1}`).join(", ")})
+        ON CONFLICT (workspace_id, id) DO UPDATE
+        SET status = excluded.status, version_number = excluded.version_number, version_id = excluded.version_id,
+            content_revision = excluded.content_revision, content_hash = excluded.content_hash,
+            message = excluded.message, due_at = excluded.due_at, lock_on_request = excluded.lock_on_request,
+            request_id = excluded.request_id, reset_count = excluded.reset_count,
+            approval_summary = excluded.approval_summary, updated_at = excluded.updated_at,
+            completed_at = excluded.completed_at
+      `, fileApprovalValues(workspace, approval));
+    },
+    async fileApprovalSteps(on, workspace, approvalId) {
+      return (await on.query<FileApprovalStepRow>(
+        "SELECT * FROM drive_file_approval_steps WHERE workspace_id = $1 AND approval_id = $2 ORDER BY step_order ASC",
+        [workspace, approvalId],
+      )).rows.map(fileApprovalStepFromRow);
+    },
+    async allFileApprovalSteps(on, workspace, approvalIds) {
+      if (!approvalIds.length) return [];
+      return (await on.query<FileApprovalStepRow>(
+        `SELECT * FROM drive_file_approval_steps WHERE workspace_id = $1 AND approval_id = ANY($2::text[]) ORDER BY approval_id COLLATE "C" ASC, step_order ASC`,
+        [workspace, approvalIds],
+      )).rows.map(fileApprovalStepFromRow);
+    },
+    async putFileApprovalStep(on, workspace, step) {
+      await on.query(`
+        INSERT INTO drive_file_approval_steps (${fileApprovalStepColumns.join(", ")})
+        VALUES (${fileApprovalStepColumns.map((_, i) => `$${i + 1}`).join(", ")})
+        ON CONFLICT (workspace_id, id) DO UPDATE
+        SET target_label = excluded.target_label, resolved_users_json = excluded.resolved_users_json,
+            decision = excluded.decision, comment = excluded.comment, decided_by = excluded.decided_by,
+            decided_at = excluded.decided_at, request_id = excluded.request_id,
+            member_decisions_json = excluded.member_decisions_json
+      `, fileApprovalStepValues(workspace, step));
+    },
+    async fileApprovalHistory(on, workspace, filter) {
+      const clauses = ["workspace_id = $1"];
+      const params: unknown[] = [workspace];
+      if (filter.fileId) { params.push(filter.fileId); clauses.push(`file_id = $${params.length}`); }
+      if (filter.approvalId) { params.push(filter.approvalId); clauses.push(`approval_id = $${params.length}`); }
+      return (await on.query<FileApprovalHistoryRow>(
+        `SELECT * FROM drive_file_approval_history WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC, id COLLATE "C" ASC`,
+        params,
+      )).rows.map(fileApprovalHistoryFromRow);
+    },
+    async addFileApprovalHistory(on, workspace, entry) {
+      await on.query(`
+        INSERT INTO drive_file_approval_history (${fileApprovalHistoryColumns.join(", ")})
+        VALUES (${fileApprovalHistoryColumns.map((_, i) => `$${i + 1}`).join(", ")})
+      `, fileApprovalHistoryValues(workspace, entry));
+    },
+  }, { lock: "drive", reads, bounded, readJoins: [
+    "catalog", "teamDrives", "minutesDocument", "labelDefinitions", "allFileLabels",
+    "fileVersions", "latestFileVersion", "fileLock", "allLockedFiles",
+    "fileApprovals", "fileApproval", "fileApprovalSteps", "allFileApprovalSteps", "fileApprovalHistory",
+  ] });
 }

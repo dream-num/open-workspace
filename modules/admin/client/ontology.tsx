@@ -4,6 +4,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { DescribedRelation, DescribedType, EntityNeighbourhood, EntitySearchResult, OntologyDescription } from "@open-workspace/core/knowledge";
+import OntologyGraph from "./ontology-graph";
 
 /** A sample is queried with the viewer's own access, including when opening a relation. */
 function Examples({ entry }: { entry: DescribedType | DescribedRelation }) {
@@ -56,11 +57,19 @@ function Examples({ entry }: { entry: DescribedType | DescribedRelation }) {
   </>;
 }
 
-export default function Ontology({ revision }: { revision: number }) {
+export interface OntologyProps {
+  workspace?: string;
+  revision: number;
+  onOpenMapping?: (termId: string, kind: "type" | "relation", createFromSource?: string) => void;
+  onDraftCreated?: (revision: number) => void;
+}
+
+export default function Ontology({ workspace, revision, onOpenMapping, onDraftCreated }: OntologyProps) {
   const t = useT();
   const locale = useLocale();
   const [catalog, setCatalog] = useState<OntologyDescription>();
   const [chosen, setChosen] = useState("");
+  const [viewMode, setViewMode] = useState<"graph" | "list">("graph");
   const [failure, setFailure] = useState("");
   useEffect(() => {
     let current = true;
@@ -73,21 +82,44 @@ export default function Ontology({ revision }: { revision: number }) {
     return () => { current = false; };
   }, [revision]);
   const entry = catalog?.types.find(item => item.id === chosen) ?? catalog?.relations.find(item => item.id === chosen);
-  return <section aria-label={t("admin.ontology.title")}>
-    <h2>{t("admin.ontology.title")}</h2>
-    {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
-    {catalog && <div className="ad-card">
-      <label>{t("admin.ontology.term")} <select className="ad-input" value={chosen} onChange={event => setChosen(event.target.value)}>
-        <optgroup label={t("admin.ontology.types")}>{catalog.types.map(item => <option key={item.id}>{item.id}</option>)}</optgroup>
-        <optgroup label={t("admin.ontology.relations")}>{catalog.relations.map(item => <option key={item.id}>{item.id}</option>)}</optgroup>
-      </select></label>
-      {entry && <>
-        <p>{entry.description}</p>
-        <p>{t("admin.ontology.declared", { module: pickLocalized(entry.moduleDisplay?.name ?? entry.module, entry.moduleDisplay?.translations, locale, `admin.module.${entry.module}`) })}</p>
-        {"resources" in entry && entry.resources.length > 0 && <p>{t("admin.ontology.resources", { names: entry.resources.join(", ") })}</p>}
-        {"events" in entry && entry.events.length > 0 && <p>{t("admin.ontology.events", { names: entry.events.join(", ") })}</p>}
-        <Examples key={entry.id} entry={entry}/>
-      </>}
+  return <>
+    {workspace && <div className="ad-onto-head">
+      <h2>{t("admin.ontology.graph.title")}</h2>
+      <div className="ad-family-tabs" role="tablist" aria-label={t("admin.ontology.viewMode")}>
+        <button type="button" role="tab" aria-selected={viewMode === "graph"} className={`ad-family-tab${viewMode === "graph" ? " active" : ""}`} onClick={() => setViewMode("graph")}>
+          {t("admin.ontology.view.graph")}
+        </button>
+        <button type="button" role="tab" aria-selected={viewMode === "list"} className={`ad-family-tab${viewMode === "list" ? " active" : ""}`} onClick={() => setViewMode("list")}>
+          {t("admin.ontology.view.list")}
+        </button>
+      </div>
     </div>}
-  </section>;
+    {workspace && viewMode === "graph" && (
+      <OntologyGraph
+        workspace={workspace}
+        revision={revision}
+        selectedId={chosen}
+        onSelectTerm={setChosen}
+        onOpenMapping={(termId, kind, createFromSource) => onOpenMapping?.(termId, kind, createFromSource)}
+        onDraftCreated={(rev) => onDraftCreated?.(rev)}
+      />
+    )}
+    <section aria-label={t("admin.ontology.title")}>
+      <h2>{t("admin.ontology.title")}</h2>
+      {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
+      {catalog && <div className="ad-card">
+        <label>{t("admin.ontology.term")} <select className="ad-input" value={chosen} onChange={event => setChosen(event.target.value)}>
+          <optgroup label={t("admin.ontology.types")}>{catalog.types.map(item => <option key={item.id}>{item.id}</option>)}</optgroup>
+          <optgroup label={t("admin.ontology.relations")}>{catalog.relations.map(item => <option key={item.id}>{item.id}</option>)}</optgroup>
+        </select></label>
+        {entry && <>
+          <p>{entry.description}</p>
+          <p>{t("admin.ontology.declared", { module: pickLocalized(entry.moduleDisplay?.name ?? entry.module, entry.moduleDisplay?.translations, locale, `admin.module.${entry.module}`) })}</p>
+          {"resources" in entry && entry.resources.length > 0 && <p>{t("admin.ontology.resources", { names: entry.resources.join(", ") })}</p>}
+          {"events" in entry && entry.events.length > 0 && <p>{t("admin.ontology.events", { names: entry.events.join(", ") })}</p>}
+          <Examples key={entry.id} entry={entry}/>
+        </>}
+      </div>}
+    </section>
+  </>;
 }

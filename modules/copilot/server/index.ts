@@ -310,7 +310,7 @@ export const copilot: ServerModule = {
     }, copilotImageFeatureDeclaration], { "zh-CN": featuresZhCN }),
   },
   async start({ app, allow, config, isOn }, services) {
-    registerFaceImages(app);
+    registerFaceImages(app, config.trustedProxies ?? []);
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("copilot", new URL("../skills/", import.meta.url));
     const region = services.find(REGION_POLICY);

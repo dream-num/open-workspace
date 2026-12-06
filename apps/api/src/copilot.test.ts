@@ -185,7 +185,7 @@ copilotScenario("from a sheet, Copilot reads and writes the cells as the person,
   assert.ok(first.tools.includes("office_sheet_read") && first.tools.includes("office_sheet_write") && first.tools.includes("drive_file_list"));
   assert.ok(!first.tools.some((name) => name.startsWith("copilot_")), "a run is never given Copilot's own capabilities");
   assert.ok(!first.tools.includes("models_connection_create"), "administration stays away from agents unless the organization opens it");
-  assert.match(String(first.messages[0].content), /<context>[\s\S]*"name": "Budget"[\s\S]*office_sheet_read[\s\S]*<\/context>/);
+  assert.match(String(first.messages[0].content), /<context-[0-9a-f]+>[\s\S]*"name": "Budget"[\s\S]*office_sheet_read[\s\S]*<\/context-[0-9a-f]+>/);
   // The write is the person's, through the agents' way in, tied to the run in the audit log.
   const audit = (await server.capability("admin.audit.list", { capability: "office.sheet.write" })).body as { actor: { id: string }; channel: string; correlationId?: string }[];
   assert.deepEqual(audit.map((record) => [record.actor.id, record.channel, record.correlationId]), [["local-user", "mcp", `copilot.run:${started.body.id}`]]);
@@ -264,7 +264,7 @@ copilotScenario("a spoken prompt runs with the open file's context as a typed on
   assert.deepEqual([run.state, run.answer, run.input], ["done", "The costs add up to 1300.", "voice"]);
   // The model was given the words and what is open, exactly as for a typed prompt: nothing says they were spoken.
   const [request] = await asked();
-  assert.match(String(request.messages[0].content), /<context>[\s\S]*"name": "Budget"[\s\S]*<\/context>/);
+  assert.match(String(request.messages[0].content), /<context-[0-9a-f]+>[\s\S]*"name": "Budget"[\s\S]*<\/context-[0-9a-f]+>/);
   assert.deepEqual(request.messages.at(-1), { role: "user", content: "What do the costs add up to?" });
   assert.ok(request.tools.includes("office_sheet_read"));
   // The panel's stream says it with the run's first event, and subscribers hear it with the run.
@@ -929,7 +929,9 @@ copilotScenario("SUT-07: setup reads the organization's safe settings and a decl
   assert.equal((await server.capability("organization.invitation.list")).body.length, 0);
   const requests = await asked();
   const system = String(requests[0].messages[0].content);
-  const snapshot = JSON.parse(system.split("<context>")[1].split("</context>")[0]).view.settings as { key: string; value?: unknown; set?: boolean; source: string; label: string; description: string }[];
+  const contextMatch = /<context-([0-9a-f]+)>([\s\S]*?)<\/context-\1>/.exec(system);
+  assert.ok(contextMatch, "expected randomized context boundary block");
+  const snapshot = JSON.parse(contextMatch[2]).view.settings as { key: string; value?: unknown; set?: boolean; source: string; label: string; description: string }[];
   const policy = snapshot.find(setting => setting.key === key)!;
   assert.deepEqual([policy.label, Boolean(policy.description), policy.value, policy.source], ["Days notifications are kept", true, 19, "organization"]);
   for (const field of fields) {

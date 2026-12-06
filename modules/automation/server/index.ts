@@ -41,7 +41,7 @@ import { CAPABILITIES, contextFor, type Capability } from "@open-workspace/serve
 import { PRIVATE_DATA_SETTING } from "@open-workspace/server-core/data-policy";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
-import { parseTrustedProxies } from "@open-workspace/server-core/transport";
+import { BoundedRateLimiter, clientIpAddress, parseTrustedProxies } from "@open-workspace/server-core/transport";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
@@ -555,6 +555,9 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     // calls is asked by the address, which only the service was given, and by the connection's signature over the
     // body, which is why the body is taken as the bytes it came as.
     if (connections) await context.app.register(async (scope) => {
+      const callbackTrustedProxy = parseTrustedProxies(context.config.trustedProxies ?? []);
+      const callbackRateLimiter = new BoundedRateLimiter({ windowMs: 60_000, maxBuckets: 10_000 });
+      const CALLBACK_IP_LIMIT = 120;
       scope.removeAllContentTypeParsers();
       scope.addContentTypeParser("*", { parseAs: "string", bodyLimit: CALLBACK_BODY_LIMIT }, (_request, body, done) => done(null, body));
       scope.post(`${CALLBACK_ROUTE}/:token`, {
@@ -564,6 +567,15 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
           params: { type: "object", required: ["token"], properties: { token: { type: "string", minLength: 16, maxLength: 128 } } },
         },
       }, async (request, reply) => {
+        const ip = clientIpAddress(request.raw, callbackTrustedProxy);
+        const limit = callbackRateLimiter.check(`callback:ip:${ip}`, CALLBACK_IP_LIMIT);
+        if (!limit.allowed) {
+          return reply
+            .code(429)
+            .header("Cache-Control", "no-store")
+            .header("Retry-After", String(limit.retryAfterSeconds))
+            .send({ code: "rate_limited", message: "Too many callback requests from your network address. Try again later." });
+        }
         const answer = await connections.receive((request.params as { token: string }).token, request.headers, typeof request.body === "string" ? request.body : "");
         return reply.code(answer.status).send(answer.body);
       });

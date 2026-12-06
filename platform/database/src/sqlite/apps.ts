@@ -103,6 +103,16 @@ export const holderOf = (row: TokenRow): TokenHolder => ({
   ...(row.s_state ? { service: { state: row.s_state as StoredServiceAccount["state"], workspaceName: row.s_workspace_name ?? "" } } : {}),
   ...(row.o_id ? { signIn: true as const } : {}), ...(Number(row.u_email_verified) ? { emailVerified: true as const } : {}),
 });
+const unusedDynamicClientFilter = `
+  task_only = 0
+  AND NOT EXISTS (SELECT 1 FROM oauth_grants WHERE oauth_grants.client_id = oauth_clients.id)
+  AND NOT EXISTS (SELECT 1 FROM oauth_client_policies WHERE oauth_client_policies.client_id = oauth_clients.id)
+  AND NOT EXISTS (SELECT 1 FROM service_accounts WHERE service_accounts.id = oauth_clients.id)
+  AND NOT EXISTS (SELECT 1 FROM sso_apps WHERE sso_apps.id = oauth_clients.id)`;
+export const pruneUnusedClientsQuery = (placeholder: string) =>
+  `DELETE FROM oauth_clients WHERE created_at <= ${placeholder} AND ${unusedDynamicClientFilter} AND NOT EXISTS (SELECT 1 FROM oauth_codes WHERE oauth_codes.client_id = oauth_clients.id)`;
+export const countUnusedClientsQuery = `SELECT COUNT(*) AS count FROM oauth_clients WHERE ${unusedDynamicClientFilter}`;
+
 export const clientsInQuery = (placeholder: string) => `
   SELECT ${clientColumns}, oauth_client_policies.policy,
     (SELECT COUNT(*) FROM oauth_grants WHERE oauth_grants.client_id = oauth_clients.id AND oauth_grants.workspace_id = ${placeholder} AND oauth_grants.revoked_at IS NULL) AS people
@@ -266,6 +276,8 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
   const touchGrant = database.prepare("UPDATE oauth_grants SET used_at = ? WHERE id = ? AND (used_at IS NULL OR used_at < ?)");
   const oldCodes = database.prepare("DELETE FROM oauth_codes WHERE expires_at <= ?");
   const oldTokens = database.prepare("DELETE FROM oauth_tokens WHERE expires_at <= ?");
+  const pruneUnusedClientsStmt = database.prepare(pruneUnusedClientsQuery("?"));
+  const countUnusedClientsStmt = database.prepare(countUnusedClientsQuery);
   // A service account (K6): a user for its name, a client and a grant for its tokens, and its own row.
   const putServiceUser = database.prepare("INSERT INTO users (id, name, created_at) VALUES (?, ?, ?)");
   const nameServiceUser = database.prepare("UPDATE users SET name = ? WHERE id = ?");
@@ -461,6 +473,8 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
       for (const row of rows) dropKey.run(row.kid);
       return rows.map((row) => row.private_key);
     },
+    pruneUnusedClients: (olderThan) => Number(pruneUnusedClientsStmt.run(olderThan).changes),
+    countUnusedClients: () => Number((countUnusedClientsStmt.get() as { count: number }).count),
     sweep(now) {
       oldCodes.run(now);
       // An ended token is kept a day, so that one used again after it ended is still told apart from one never made.
@@ -469,6 +483,7 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
       // A count of failed attempts is kept a day past its last failure and its block.
       oldAttempts.run(now, now - 24 * 60 * 60 * 1000);
       oldAssertions.run(now);
+      pruneUnusedClientsStmt.run(now - 24 * 60 * 60 * 1000);
     },
   }, { joinMethods: [...platformAppMethods, "endTrustsIn"], readJoins: ["serviceAccount", "grantItemsOf", "grantReceipts", "trust"] });
 }

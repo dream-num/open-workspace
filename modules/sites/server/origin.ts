@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { IncomingMessage } from "node:http";
-import { isIP } from "node:net";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { API } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -9,7 +7,7 @@ import { defaultTheme, directionOfTag, FRAME_WATCH, HOME_PAGE, isPage, originPat
 import { contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServerContext } from "@open-workspace/server-core/module";
-import { parseTrustedProxies } from "@open-workspace/server-core/transport";
+import { BoundedRateLimiter, clientIpAddress, expectedOrigin, parseTrustedProxies } from "@open-workspace/server-core/transport";
 import type { SiteAccessService } from "./access.ts";
 import type { SiteAssets } from "./assets.ts";
 import type { Bindings } from "./bindings.ts";
@@ -39,80 +37,6 @@ const statusOf: Record<ErrorCode, number> = {
 };
 
 const PUBLIC_FRAME_IP_LIMIT_PER_MINUTE = 120;
-const PUBLIC_RATE_WINDOW_MS = 60_000;
-const PUBLIC_RATE_MAX_BUCKETS = 10_000;
-const PUBLIC_RATE_SWEEP_COOLDOWN_MS = 5_000;
-
-function stripMappedIpv6(raw: string): string {
-  const trimmed = raw.trim();
-  const bare = trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1) : trimmed;
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(bare);
-  return mapped ? mapped[1] : bare;
-}
-
-/** Extracts the real client IP, honoring X-Forwarded-For only from configured trusted proxies. */
-function extractClientIp(
-  request: Pick<IncomingMessage, "headers"> & { socket?: { remoteAddress?: string } },
-  trustedProxy: (remoteAddress: string | undefined) => boolean,
-): string {
-  const peer = stripMappedIpv6(request.socket?.remoteAddress ?? "");
-  if (!peer || !trustedProxy(peer)) return peer || "unknown";
-  const raw = request.headers["x-forwarded-for"];
-  const text = Array.isArray(raw) ? raw.join(",") : typeof raw === "string" ? raw : "";
-  const hops = text.split(",").map((part) => stripMappedIpv6(part)).filter((ip) => isIP(ip) !== 0);
-  for (let i = hops.length - 1; i >= 0; i--) {
-    if (!trustedProxy(hops[i])) return hops[i];
-  }
-  return hops[0] ?? peer ?? "unknown";
-}
-
-/** Bounded-LRU sliding-window per-IP rate limiter for unauthenticated public Site endpoints (BP64 Step S.3). */
-class SitesPublicRateLimiter {
-  private readonly buckets = new Map<string, number[]>();
-  private lastSweep = 0;
-
-  private sweep(cutoff: number, nowMs: number): void {
-    this.lastSweep = nowMs;
-    for (const [key, stamps] of this.buckets) {
-      const fresh = stamps.filter((t) => t > cutoff);
-      if (fresh.length) this.buckets.set(key, fresh);
-      else this.buckets.delete(key);
-    }
-  }
-
-  private putLru(key: string, stamps: number[]): void {
-    if (this.buckets.has(key)) {
-      this.buckets.delete(key);
-    } else {
-      while (this.buckets.size >= PUBLIC_RATE_MAX_BUCKETS) {
-        const oldestKey = this.buckets.keys().next().value;
-        if (oldestKey === undefined) break;
-        this.buckets.delete(oldestKey);
-      }
-    }
-    this.buckets.set(key, stamps);
-  }
-
-  check(key: string, limit: number, nowMs: number): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
-    const cutoff = nowMs - PUBLIC_RATE_WINDOW_MS;
-    if (
-      nowMs - this.lastSweep > PUBLIC_RATE_WINDOW_MS
-      || (this.buckets.size >= PUBLIC_RATE_MAX_BUCKETS && nowMs - this.lastSweep >= PUBLIC_RATE_SWEEP_COOLDOWN_MS)
-    ) {
-      this.sweep(cutoff, nowMs);
-    }
-    const existing = this.buckets.get(key);
-    const active = existing ? existing.filter((t) => t > cutoff) : [];
-    if (active.length >= limit) {
-      this.putLru(key, active);
-      const oldest = active[0] ?? nowMs;
-      return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((oldest + PUBLIC_RATE_WINDOW_MS - nowMs) / 1000)) };
-    }
-    active.push(nowMs);
-    this.putLru(key, active);
-    return { allowed: true };
-  }
-}
 
 /** The origin of an address, or `undefined` when it is not an http or https address. */
 export function originOf(value: string | undefined): string | undefined {
@@ -190,9 +114,9 @@ const dataActions: Record<string, string> = {
 export function serveOrigin({ context: server, repository, drafts, access, assets: media, tickets, memberships, origin, bindings, registry, publicPublishingAllowed }: OriginOptions) {
   const { app, allow, config } = server;
   const isTrustedProxy = parseTrustedProxies(config.trustedProxies ?? []);
-  const publicFrameRateLimiter = new SitesPublicRateLimiter();
-  const checkPublicRateLimit = (request: FastifyRequest, reply: FastifyReply, bucket: "public-frame" | "public-frame-info"): boolean => {
-    const ip = extractClientIp(request.raw, isTrustedProxy);
+  const publicFrameRateLimiter = new BoundedRateLimiter({ windowMs: 60_000, maxBuckets: 10_000 });
+  const checkPublicRateLimit = (request: FastifyRequest, reply: FastifyReply, bucket: "public-frame" | "public-frame-info" | "public-redirect"): boolean => {
+    const ip = clientIpAddress(request.raw, isTrustedProxy);
     const result = publicFrameRateLimiter.check(`${bucket}:ip:${ip}`, PUBLIC_FRAME_IP_LIMIT_PER_MINUTE, Date.now());
     if (!result.allowed) {
       reply.header("Cache-Control", "no-store").header("Retry-After", String(result.retryAfterSeconds))
@@ -240,7 +164,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     return Boolean(at && request.headers.host && new URL(at).host === request.headers.host.toLowerCase());
   }
 
-  const workspaceOrigin = (request: FastifyRequest) => originOf(config.url) ?? originOf(`${request.protocol}://${request.headers.host}`);
+  const workspaceOrigin = (request: FastifyRequest) => expectedOrigin(config.url, request.raw, isTrustedProxy);
 
   /** The visitor a ticket names, as they are now in its organization, or `undefined` when they no longer belong. */
   async function visitor(ticket: Ticket): Promise<ExecutionContext | undefined> {
@@ -389,6 +313,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
   app.get<{ Params: { "*": string } }>("/s/*", {
     schema: { summary: "The published address of a Site", tags: ["sites"] },
   }, async (request, reply) => {
+    if (!checkPublicRateLimit(request, reply, "public-redirect")) return;
     const [name, ...rest] = (request.params["*"] ?? "").split("/");
     if (!name || name.includes(RESERVED_FOLDER)) return reply.code(404).send({ message: "There is no such Site." });
     const hasCookie = Boolean(request.headers.cookie);

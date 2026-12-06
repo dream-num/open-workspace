@@ -9,6 +9,7 @@ import type { LocalizationService } from "@open-workspace/server-core/localizati
 import type { ChatPrivateInbox } from "@open-workspace/server-core/chat-targets";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
+import { BoundedRateLimiter, clientIpAddress, parseTrustedProxies } from "@open-workspace/server-core/transport";
 import { readCredentials } from "./chat-platform-credentials.ts";
 import { knownInstallation, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
 import { resolvePlatformMentionLink } from "./chat-platform-grants.ts";
@@ -252,9 +253,23 @@ export async function sendReceiptPrivately(send: SendPrivate, receipt: Receipt, 
   }
 }
 
+const CHAT_PLATFORM_EVENTS_IP_LIMIT = 300;
+
 export function serveChatPlatformEvents({ app, config }: ServerContext, chat: ChatPlatformServices,
   send: SendPrivate, settings?: ConfigurationService, localization?: LocalizationService, reach?: ReceiverReach) {
   const receive = chatPlatformReceiver(chat, config.url, settings, localization, reach);
+  const trustedProxy = parseTrustedProxies(config.trustedProxies ?? []);
+  const rateLimiter = new BoundedRateLimiter({ windowMs: 60_000, maxBuckets: 10_000 });
+  const checkEventRateLimit = (request: { raw: Parameters<typeof clientIpAddress>[0] }, reply: { code(status: number): { header(name: string, value: string): { header(name: string, value: string): { send(body: unknown): unknown } } } }) => {
+    const ip = clientIpAddress(request.raw, trustedProxy);
+    const limit = rateLimiter.check(`chat-events:ip:${ip}`, CHAT_PLATFORM_EVENTS_IP_LIMIT);
+    if (!limit.allowed) {
+      reply.code(429).header("Cache-Control", "no-store").header("Retry-After", String(limit.retryAfterSeconds))
+        .send({ code: "rate_limited", message: "Too many chat platform event deliveries from this network address. Try again later." });
+      return false;
+    }
+    return true;
+  };
   void app.register(async scope => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("*", { parseAs: "buffer", bodyLimit }, (_request, body, done) => done(null, body));
@@ -264,6 +279,7 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
         description: "Answers a signed GET setup challenge (such as WeCom echostr).",
         params: { type: "object", required: ["platform", "installation"], properties: { platform: { type: "string" }, installation: { type: "string" } } } },
     }, async (request, reply) => {
+      if (!checkEventRateLimit(request, reply)) return;
       const { platform, installation } = request.params;
       const entry = chat.platforms.get(platform);
       if (!entry || entry.keep) return reply.code(404).send();
@@ -281,6 +297,7 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
         description: "Answers a signed setup challenge or acknowledges an event after its unique delivery claim and any mention hand-over have been committed.",
         params: { type: "object", required: ["platform", "installation"], properties: { platform: { type: "string" }, installation: { type: "string" } } } },
     }, async (request, reply) => {
+      if (!checkEventRateLimit(request, reply)) return;
       const { platform, installation } = request.params;
       // A platform whose deliveries come over a connection the workers keep has no address (BRG-061).
       if (chat.platforms.get(platform)?.keep) return reply.code(404).send();

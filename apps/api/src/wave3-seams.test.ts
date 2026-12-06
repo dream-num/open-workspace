@@ -135,7 +135,7 @@ dualDb("Wave 3 seams: AIOps->Attention kind, Emergency Stop across BP62/BP59, an
   assert.equal(pausedSweep.repushed, 0, "Emergency Stop must pause automated P0 phone re-push escalations");
   assert.equal(pausedSweep.escalatedToDelegate, 0, "Emergency Stop must pause automated P0 delegate escalations");
 
-  // 2b. BP59: starting a new AI release rollout MUST be refused (409 conflict) while Emergency Stop is active.
+  // 2b. BP59: starting a new AI release rollout OR promoting a release MUST be refused (409 conflict) while Emergency Stop is active (S3-M2).
   const blockedRollout = await server.capability("models.release.rollout", {
     releaseId: relRes.release.id,
     mode: "department",
@@ -143,6 +143,11 @@ dualDb("Wave 3 seams: AIOps->Attention kind, Emergency Stop across BP62/BP59, an
     guardrails: { maxDiscardRate: 0.4, maxAttentionP0PerPersonPerDay: 2 },
   }, ada);
   assert.equal(blockedRollout.status, 409, `Expected 409 while Emergency Stop active, got ${blockedRollout.status}`);
+
+  const blockedPromote = await server.capability("models.release.promote", {
+    releaseId: relRes.release.id,
+  }, ada);
+  assert.equal(blockedPromote.status, 409, `Expected 409 on models.release.promote while Emergency Stop active, got ${blockedPromote.status}`);
 
   // 2c. BP59: automated learning proposals scan pauses cleanly without creating proposals.
   const pausedScan = await ok<{ created: unknown[]; proposals: unknown[] }>("models.learning.proposals.scan", {

@@ -6,8 +6,10 @@ import {
   computeFormSummary,
   evaluateFormPath,
   evaluateSignInRequirement,
+  formatAnswerForSheet,
   gradeQuizResponse,
   isSafeHttpUrl,
+  neutralizeSpreadsheetFormula,
   parsePrefillQuery,
   sanitizeResponseForRespondent,
   validateAllReachableAnswers,
@@ -258,4 +260,35 @@ test("mandatory sign-in rule detects file_upload, limitOneResponse, allowEditAft
     publishing: basePub,
     questions: [{ id: "q1", sectionId: "s1", order: 0, type: "file_upload", title: "Doc", required: false }],
   }).reasons, ["file_upload_question"]);
+  assert.deepEqual(evaluateSignInRequirement({
+    publishing: basePub,
+    questions: [{ id: "q2", sectionId: "s1", order: 0, type: "person", title: "Owner", required: false }],
+  }).reasons, ["directory_question"]);
+  assert.deepEqual(evaluateSignInRequirement({
+    publishing: basePub,
+    questions: [{ id: "q3", sectionId: "s1", order: 0, type: "department", title: "Dept", required: false }],
+  }).reasons, ["directory_question"]);
+});
+
+test("formatAnswerForSheet and neutralizeSpreadsheetFormula prevent OWASP formula injection while keeping typed numbers (S3-M1)", () => {
+  const shortText: FormQuestion = { id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Note", required: false };
+  const numeric: FormQuestion = { id: "q2", sectionId: "s1", order: 1, type: "number", title: "Delta", required: false };
+  const checkboxes: FormQuestion = { id: "q3", sectionId: "s1", order: 2, type: "checkboxes", title: "Pick", required: false };
+
+  for (const payload of [
+    '=HYPERLINK("https://evil.example","Click")',
+    "+cmd|' /C calc'!A0",
+    "-1+1",
+    "@SUM(1+1)",
+    "  =1+1",
+    "\t=1+1",
+    "\r=1+1",
+  ]) {
+    assert.equal(neutralizeSpreadsheetFormula(payload), `'${payload}`);
+    assert.equal(formatAnswerForSheet(shortText, payload), `'${payload}`);
+  }
+  assert.equal(formatAnswerForSheet(shortText, "Ordinary feedback"), "Ordinary feedback");
+  assert.equal(formatAnswerForSheet(numeric, -42), -42);
+  assert.equal(formatAnswerForSheet(checkboxes, ["=A1", "Safe"]), "'=A1, Safe");
+  assert.equal(formatAnswerForSheet(shortText, null), null);
 });

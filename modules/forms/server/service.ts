@@ -14,6 +14,7 @@ import {
   FORM_KIND,
   formEvents,
   formatAnswerForSheet,
+  neutralizeSpreadsheetFormula,
   formatAnswerForTable,
   formTemplates,
   gradeQuizResponse,
@@ -526,7 +527,7 @@ export function createFormsService(options: FormsServiceOptions) {
     const headers = [
       "Submitted At",
       ...(form.publishing.anonymousInternal ? [] : ["Respondent"]),
-      ...sortedQs.map((q) => q.title),
+      ...sortedQs.map((q) => neutralizeSpreadsheetFormula(q.title)),
       ...(form.quizConfig.enabled ? ["Score", "Grade Status"] : []),
     ];
     const rowMap: Record<string, number> = {};
@@ -534,7 +535,7 @@ export function createFormsService(options: FormsServiceOptions) {
       rowMap[resp.id] = idx + 2;
       return [
         new Date(resp.createdAt).toISOString(),
-        ...(form.publishing.anonymousInternal ? [] : [resp.respondentUserId ?? resp.respondentInputEmail ?? "Anonymous"]),
+        ...(form.publishing.anonymousInternal ? [] : [neutralizeSpreadsheetFormula(resp.respondentUserId ?? resp.respondentInputEmail ?? "Anonymous")]),
         ...sortedQs.map((q) => formatAnswerForSheet(q, resp.answers[q.id] ?? null)),
         ...(form.quizConfig.enabled ? [resp.scoreEarned ?? null, resp.gradeStatus] : []),
       ];

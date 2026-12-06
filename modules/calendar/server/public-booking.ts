@@ -1,18 +1,21 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import { join } from "node:path";
 import { API } from "@open-workspace/core/api";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
-import { appointmentIdSchema, appointmentMeetingType, appointmentSchemas, type GuestBookingInput, type GuestBookingReceipt, type ManagedBooking, type PublicAppointmentPage } from "@open-workspace/calendar-contracts/booking";
+import { appointmentIdSchema, appointmentMeetingType, appointmentSchemas, type BookingChallengePayload, type BookingChallengeSubmission, type GuestBookingInput, type GuestBookingReceipt, type ManagedBooking, type PublicAppointmentPage } from "@open-workspace/calendar-contracts/booking";
 import { expandSeries } from "@open-workspace/intl/recurrence";
 import { dateOf, epochMilliseconds, instant, isInstant, isPlainDate, type ITimeService } from "@open-workspace/intl/time";
 import type { AppointmentMeetings } from "@open-workspace/server-core/calls";
+import { secretKey } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import type { FastifyReply } from "fastify";
 import type { BusySource } from "@open-workspace/server-core/busy";
 import type { AccountAddresses, Memberships } from "@open-workspace/server-core/memberships";
 import type { ServerContext } from "@open-workspace/server-core/module";
+import { BoundedRateLimiter, clientIpAddress, parseTrustedProxies } from "@open-workspace/server-core/transport";
 import { primaryOwner } from "./access.ts";
 import { appointmentSlots, type BusyAppointment } from "./booking-slots.ts";
 import type { AppointmentScheduleRecord, CalendarRepository, GuestAppointmentRecord } from "./repository.ts";
@@ -88,7 +91,13 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
     return receipt(b);
   }
 
-  async function book(publicId: string, raw: GuestBookingInput, requestId: string, workspace?: string) {
+  async function book(
+    publicId: string,
+    raw: GuestBookingInput,
+    requestId: string,
+    workspace?: string,
+    options?: { beforeSend?: (email: string) => void },
+  ) {
     if (!isInstant(raw.start) || !raw.name.trim() || /[\r\n]/.test(raw.name)) throw new WorkspaceError("invalid_input", "Choose an appointment time and provide a name.");
     const input = { ...raw, start: instant(epochMilliseconds(raw.start)), name: raw.name.trim() };
     const earlier = await repository.guestRequest(publicId, input.requestId);
@@ -112,6 +121,7 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
         const slots = await available(store, schedule, date, schedule.timeZone, requestId);
         const slot = slots.find(candidate => candidate.start === input.start);
         if (!slot) throw new WorkspaceError("conflict", "This appointment time is no longer available. Select another time.");
+        options?.beforeSend?.(input.email);
         const context: ExecutionContext = { workspace: schedule.workspace, actor: { id: schedule.owner, name: schedule.owner, kind: "person" }, role,
           scopes: ["write"], channel: "http", requestId };
         const firstAt = epochMilliseconds(slot.start), lastAt = epochMilliseconds(slot.end), now = epochMilliseconds(time.now());
@@ -194,36 +204,188 @@ export function publicBookings({ repository, time, memberships, addresses, busyS
   };
 }
 
+const BOOKING_POST_BODY_LIMIT = 16 * 1024;
+const BOOKING_CHALLENGE_TTL_MS = 10 * 60 * 1000;
+const BOOKING_MAX_NONCES = 10_000;
+const BOOKING_PAGE_LIMIT_IP = 60;
+const BOOKING_PAGE_LIMIT_SCHEDULE = 180;
+const BOOKING_CHALLENGE_LIMIT_IP = 30;
+const BOOKING_CHALLENGE_LIMIT_SCHEDULE = 80;
+const BOOKING_SUBMIT_LIMIT_IP = 20;
+const BOOKING_SUBMIT_LIMIT_SCHEDULE = 40;
+const BOOKING_MANAGE_LIMIT_IP = 30;
+const BOOKING_MAIL_WINDOW_MS = 15 * 60 * 1000;
+const BOOKING_MAIL_LIMIT_IP = 5;
+const BOOKING_MAIL_LIMIT_EMAIL = 3;
+const BOOKING_MAIL_LIMIT_SCHEDULE = 20;
+
+function bookingRateLimited(reply: FastifyReply, retryAfterSeconds: number, message = "Too many booking requests. Try again later.") {
+  reply
+    .header("Cache-Control", "no-store")
+    .header("Referrer-Policy", "no-referrer")
+    .header("Retry-After", String(retryAfterSeconds));
+  return reply.code(429).send(new WorkspaceError("rate_limited", message, { retryable: true, detail: { retryAfterSeconds } }).toBody());
+}
+
 function refusal(reply: FastifyReply, error: unknown) {
   if (error instanceof WorkspaceError) {
     if (error.code === "not_found") return reply.code(404).send(missing().toBody());
     if (error.code === "invalid_input") return reply.code(400).send(error.toBody());
     if (error.code === "conflict") return reply.code(409).send(error.toBody());
+    if (error.code === "rate_limited") {
+      const detail = error.toBody().detail;
+      const retry = typeof detail === "object" && detail && typeof (detail as { retryAfterSeconds?: unknown }).retryAfterSeconds === "number"
+        ? (detail as { retryAfterSeconds: number }).retryAfterSeconds : 60;
+      return bookingRateLimited(reply, retry, error.message);
+    }
   }
   return reply.code(503).send(unavailable().toBody());
 }
 
 export function publicBookingRoutes(context: ServerContext, bookings: ReturnType<typeof publicBookings>) {
   const path = `${API}/bookings/:publicId`, params = { type: "object", required: ["publicId"], properties: { publicId: appointmentIdSchema } };
+  const trustedProxy = parseTrustedProxies(context.config.trustedProxies ?? []);
+  const routeLimiter = new BoundedRateLimiter({ windowMs: 60_000, maxBuckets: 10_000 });
+  const mailLimiter = new BoundedRateLimiter({ windowMs: BOOKING_MAIL_WINDOW_MS, maxBuckets: 10_000 });
+  const consumedNonces = new Map<string, { expiresAt: number; requestId: string }>();
+
+  let cachedSigningKey: Buffer | undefined;
+  const signingKey = () => {
+    if (!cachedSigningKey) {
+      const root = secretKey(context.config.secretKey, join(context.config.data, "secret.key"));
+      cachedSigningKey = createHmac("sha256", root).update("open-workspace.calendar.booking-challenge.v1").digest();
+    }
+    return cachedSigningKey;
+  };
+  const hashIp = (ip: string) => createHmac("sha256", signingKey()).update(`calendar.booking.ip.v1:${ip}`).digest("hex").slice(0, 32);
+
+  function issueChallenge(publicId: string, clientIp: string, now: number): BookingChallengePayload {
+    const nonce = randomBytes(16).toString("hex");
+    const a = randomInt(3, 19);
+    const b = randomInt(2, 15);
+    const expiresAt = now + BOOKING_CHALLENGE_TTL_MS;
+    const answerHash = createHash("sha256").update(String(a + b)).digest("hex");
+    const mac = createHmac("sha256", signingKey())
+      .update(`calendar.booking.challenge.v1:${publicId}:${nonce}:${hashIp(clientIp)}:${expiresAt}:${answerHash}`)
+      .digest("base64url");
+    return { nonce, prompt: `What is ${a} + ${b}?`, token: `${expiresAt}.${mac}`, expiresAt };
+  }
+
+  function sweepNonces(now: number): void {
+    for (const [key, entry] of consumedNonces) {
+      if (entry.expiresAt <= now) consumedNonces.delete(key);
+    }
+  }
+
+  function verifyAndConsumeChallenge(
+    publicId: string,
+    clientIp: string,
+    requestId: string,
+    submission: BookingChallengeSubmission | undefined,
+    now: number,
+  ): void {
+    if (!submission) {
+      throw new WorkspaceError("invalid_input", "Complete the verification question before booking.");
+    }
+    const dot = submission.token.indexOf(".");
+    if (dot <= 0) throw new WorkspaceError("invalid_input", "Verification expired or invalid. Refresh and try again.");
+    const expiresAt = Number(submission.token.slice(0, dot));
+    const mac = submission.token.slice(dot + 1);
+    if (!Number.isSafeInteger(expiresAt) || expiresAt <= now || !mac) {
+      throw new WorkspaceError("invalid_input", "Verification expired or invalid. Refresh and try again.");
+    }
+    const answerHash = createHash("sha256").update(submission.answer.trim()).digest("hex");
+    const expected = createHmac("sha256", signingKey())
+      .update(`calendar.booking.challenge.v1:${publicId}:${submission.nonce}:${hashIp(clientIp)}:${expiresAt}:${answerHash}`)
+      .digest("base64url");
+    const a = Buffer.from(expected, "utf8");
+    const b = Buffer.from(mac, "utf8");
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      throw new WorkspaceError("invalid_input", "Verification answer is incorrect. Try again.");
+    }
+    if (consumedNonces.size >= BOOKING_MAX_NONCES) sweepNonces(now);
+    const existing = consumedNonces.get(submission.nonce);
+    if (existing && existing.expiresAt > now) {
+      if (existing.requestId !== requestId) {
+        throw new WorkspaceError("invalid_input", "Verification already used. Refresh and try again.");
+      }
+      return;
+    }
+    if (consumedNonces.size >= BOOKING_MAX_NONCES) {
+      const oldest = consumedNonces.keys().next().value;
+      if (oldest !== undefined) consumedNonces.delete(oldest);
+    }
+    consumedNonces.set(submission.nonce, { expiresAt, requestId });
+  }
+
   context.app.get<{ Params: { publicId: string }; Querystring: { date: string; timeZone: string } }>(path, {
     schema: { params, querystring: appointmentSchemas.date, response: { 200: appointmentSchemas.page } },
   }, async (request, reply) => {
     reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
+    const ip = clientIpAddress(request.raw, trustedProxy);
+    const limit = routeLimiter.checkMany([
+      { key: `page:ip:${ip}`, limit: BOOKING_PAGE_LIMIT_IP },
+      { key: `page:schedule:${request.params.publicId}`, limit: BOOKING_PAGE_LIMIT_SCHEDULE },
+    ]);
+    if (!limit.allowed) return bookingRateLimited(reply, limit.retryAfterSeconds);
     try { return await bookings.page(request.params.publicId, request.query.date, request.query.timeZone, request.id); }
     catch (error) { return refusal(reply, error); }
   });
+
+  context.app.post<{ Params: { publicId: string } }>(`${path}/challenge`, {
+    bodyLimit: BOOKING_POST_BODY_LIMIT,
+    schema: { params, response: { 200: appointmentSchemas.challengeResponse } },
+  }, async (request, reply) => {
+    reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
+    const ip = clientIpAddress(request.raw, trustedProxy);
+    const limit = routeLimiter.checkMany([
+      { key: `challenge:ip:${ip}`, limit: BOOKING_CHALLENGE_LIMIT_IP },
+      { key: `challenge:schedule:${request.params.publicId}`, limit: BOOKING_CHALLENGE_LIMIT_SCHEDULE },
+    ]);
+    if (!limit.allowed) return bookingRateLimited(reply, limit.retryAfterSeconds);
+    return issueChallenge(request.params.publicId, ip, Date.now());
+  });
+
   context.app.post<{ Params: { publicId: string }; Body: GuestBookingInput }>(path, {
+    bodyLimit: BOOKING_POST_BODY_LIMIT,
     schema: { params, body: appointmentSchemas.book, response: { 200: appointmentSchemas.receipt } },
   }, async (request, reply) => {
     reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
-    try { return await bookings.book(request.params.publicId, request.body, request.id); }
+    const ip = clientIpAddress(request.raw, trustedProxy);
+    const limit = routeLimiter.checkMany([
+      { key: `submit:ip:${ip}`, limit: BOOKING_SUBMIT_LIMIT_IP },
+      { key: `submit:schedule:${request.params.publicId}`, limit: BOOKING_SUBMIT_LIMIT_SCHEDULE },
+    ]);
+    if (!limit.allowed) return bookingRateLimited(reply, limit.retryAfterSeconds);
+    try {
+      verifyAndConsumeChallenge(request.params.publicId, ip, request.body.requestId, request.body.challenge, Date.now());
+      return await bookings.book(request.params.publicId, request.body, request.id, undefined, {
+        beforeSend: (email) => {
+          const mailLimit = mailLimiter.checkMany([
+            { key: `mail:ip:${ip}`, limit: BOOKING_MAIL_LIMIT_IP },
+            { key: `mail:email:${email.trim().toLowerCase()}`, limit: BOOKING_MAIL_LIMIT_EMAIL },
+            { key: `mail:schedule:${request.params.publicId}`, limit: BOOKING_MAIL_LIMIT_SCHEDULE },
+          ]);
+          if (!mailLimit.allowed) {
+            throw new WorkspaceError("rate_limited", "Too many booking confirmations have been sent recently. Try again later.", {
+              retryable: true,
+              detail: { retryAfterSeconds: mailLimit.retryAfterSeconds },
+            });
+          }
+        },
+      });
+    }
     catch (error) { return refusal(reply, error); }
   });
   for (const operation of ["get", "cancel"] as const) {
     context.app.post<{ Body: { token: string } }>(`${API}/bookings/manage/${operation}`, {
+      bodyLimit: BOOKING_POST_BODY_LIMIT,
       schema: { body: appointmentSchemas.manage, response: { 200: appointmentSchemas.managed } },
     }, async (request, reply) => {
       reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
+      const ip = clientIpAddress(request.raw, trustedProxy);
+      const limit = routeLimiter.check(`manage:ip:${ip}`, BOOKING_MANAGE_LIMIT_IP);
+      if (!limit.allowed) return bookingRateLimited(reply, limit.retryAfterSeconds);
       try { return await bookings.manage(request.body.token, operation === "cancel", request.id); }
       catch (error) { return refusal(reply, error); }
     });

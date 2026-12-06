@@ -2,7 +2,6 @@ import type { IncomingMessage } from "node:http";
 import type { CallLiveMessage, Caption, SignalingLive } from "@open-workspace/core/call-agent";
 import type { CallCaptionTranslator } from "@open-workspace/server-core/call-agents";
 import type { Duplex } from "node:stream";
-import { TLSSocket } from "node:tls";
 import { Ajv, type ValidateFunction } from "ajv";
 import {
   SIGNALING_LIMITS, SIGNALING_ROUTE, signalingEnvelopeSchema, signalingMethods, signalingPayloadSchemas, signalingProtocols, signalingVersionOf,
@@ -13,6 +12,7 @@ import { contextFor } from "@open-workspace/server-core/capabilities";
 import type { RtcPermissions } from "@open-workspace/server-core/call-permissions";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerContext } from "@open-workspace/server-core/module";
+import { isAllowedOrigin, parseTrustedProxies } from "@open-workspace/server-core/transport";
 import { acceptWebSocket, closeCodes, type WebSocketConnection } from "@open-workspace/server-core/websocket";
 import { SignalingFailure, type CallMedia, type CallMediaState, type MediaSession } from "./media.ts";
 import type { Captions } from "./captions.ts";
@@ -78,6 +78,7 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
   const envelope = ajv.compile(signalingEnvelopeSchema);
   const payloads = Object.fromEntries(signalingMethods.map((method) => [method, ajv.compile(signalingPayloadSchemas[method])])) as Record<SignalingMethod, ValidateFunction>;
   const page = config.url && URL.canParse(config.url) ? new URL(config.url).origin : undefined;
+  const trustedProxy = parseTrustedProxies(config.trustedProxies ?? []);
   const sockets = new Set<WebSocketConnection>();
   const watches = new Map<string, Watch>();
   const protocols = signalingProtocols.map(entry => entry.protocol);
@@ -301,8 +302,7 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
 
   async function open(request: IncomingMessage, socket: Duplex, head: Buffer) {
     socket.on("error", () => socket.destroy());
-    const direct = `${request.socket instanceof TLSSocket && request.socket.encrypted ? "https" : "http"}://${request.headers.host}`;
-    const own = !request.headers.origin || request.headers.origin === (page ?? direct);
+    const own = isAllowedOrigin(request, page, trustedProxy);
     const principal = own ? await identify(request).catch((error: unknown) => { app.log.error(error); return undefined; }) : undefined;
     const enabled = principal?.workspace && await isOn(principal.workspace.id);
     const burst = (await configuration.value<number>("rtc.signalingBurst")) ?? SIGNALING_LIMITS.burst;

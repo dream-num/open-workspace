@@ -123,7 +123,7 @@ import { DEFAULT_WORKSPACE, SYSTEM_ACTOR, type ExecutionContext } from "@open-wo
 import { taskEvents } from "@open-workspace/core/task";
 import { errorForChannel, isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { transportSettingKeys } from "@open-workspace/core/transport";
-import { parseTrustedProxies, requestTransport } from "@open-workspace/server-core/transport";
+import { isAllowedOrigin, parseTrustedProxies, requestTransport } from "@open-workspace/server-core/transport";
 import { administers, type Member } from "@open-workspace/core/organization";
 import { createContext, SERVICE_LABELS, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { MONITORING_HEALTH } from "@open-workspace/server-core/monitoring";
@@ -859,16 +859,6 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // SAML 2.0 ACS and OIDC RP-Initiated Logout accept cross-origin browser form POSTs and perform their own validation.
   const crossOriginFormPost = (path: string) =>
     /^\/workspace-api\/auth\/saml\/[^/]+\/acs$/.test(path) || path === "/workspace-api/oauth/logout";
-  const allowedOrigin = (raw: IncomingMessage, origin: string) => {
-    if (pageOrigin && origin === pageOrigin) return true;
-    if (hasAccounts) return false;
-    const rawHost = raw.headers.host;
-    if (!URL.canParse(origin) || !rawHost || /[\s/@?#]/.test(rawHost)) return false;
-    const parsed = new URL(origin);
-    const scheme = requestTransport(raw, trustedProxy).encrypted ? "https:" : "http:";
-    const expected = URL.parse(`${scheme}//${rawHost}`);
-    return Boolean(expected && parsed.origin === expected.origin);
-  };
   // Reject cross-origin browser state-changing requests across both accounts and local deployments (ASVS V4.2.2).
   app.addHook("onRequest", async (request, reply) => {
     if (!stateChanging.has(request.method)) return;
@@ -876,7 +866,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     if (typeof origin !== "string" || !origin) return;
     const path = request.url.split("?", 1)[0];
     if (crossOriginFormPost(path)) return;
-    if (!allowedOrigin(request.raw, origin)) {
+    if (!isAllowedOrigin(request.raw, pageOrigin, trustedProxy, { strictConfigured: hasAccounts })) {
       return reply.code(403).header("Cache-Control", "no-store").send({ code: "forbidden", message: "Cross-origin state-changing requests are not allowed." });
     }
   });

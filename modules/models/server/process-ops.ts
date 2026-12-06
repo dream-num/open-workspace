@@ -3150,6 +3150,9 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       },
     }, async ({ releaseId }, context) => {
       await requireAdminPrivilege(context, ["models.release.promote"], "Promoting an AI configuration release requires the models.release.promote privilege.");
+      if (await emergencyStop?.()?.isActive(context.workspace)) {
+        throw conflict("Emergency stop is active: AI configuration releases cannot be promoted until the stop is lifted.");
+      }
       const preCheck = await repository.getAiRelease(context.workspace, releaseId);
       if (!preCheck) throw notFound(`AI release "${releaseId}" was not found.`);
       await validateReleaseConfig(context.workspace, preCheck.config);

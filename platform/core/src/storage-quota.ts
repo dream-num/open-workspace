@@ -133,6 +133,8 @@ export interface StorageCleanupSummary {
   trashedCount: number;
   draftsBytes: number;
   draftsCount: number;
+  worktreesBytes?: number;
+  worktreesCount?: number;
   largestFiles: StorageCleanupItem[];
 }
 
@@ -382,6 +384,8 @@ export const storageCleanupSummarySchema: JsonSchema = {
     trashedCount: { type: "integer", minimum: 0, description: "Number of files currently in Drive Trash." },
     draftsBytes: { type: "number", minimum: 0, description: "Total bytes held by saved conflict/recovery drafts." },
     draftsCount: { type: "integer", minimum: 0, description: "Number of conflict/recovery drafts stored." },
+    worktreesBytes: { type: "number", minimum: 0, description: "Total bytes held by active Office agent worktrees." },
+    worktreesCount: { type: "integer", minimum: 0, description: "Number of active Office agent worktrees stored." },
     largestFiles: { type: "array", items: storageCleanupItemSchema, description: "Largest files in the organization ordered by size descending." },
   },
 };

@@ -46,6 +46,7 @@ import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-
 import { POSTURE_SIGNALS, postureSignals } from "@open-workspace/server-core/security-posture";
 import { ACCOUNT_PROVISIONING } from "@open-workspace/server-core/scim";
 import { createRetentionService, RETENTION_PORT, RETENTION_REPOSITORY } from "@open-workspace/server-core/retention";
+import { PENDING_CHANGES_REPOSITORY } from "@open-workspace/server-core/pending-changes";
 import { createStorageQuotaService, STORAGE_QUOTA_PORT, STORAGE_QUOTA_REPOSITORY } from "@open-workspace/server-core/storage-quota";
 import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
@@ -565,6 +566,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(POSTURE_SIGNALS, postureSignals())
     .bind(RETENTION_REPOSITORY, database.retention)
     .bind(RETENTION_PORT, createRetentionService({ repository: database.retention, events, audit: database.work.audit, now: machine.clock }))
+    .bind(PENDING_CHANGES_REPOSITORY, database.pendingChanges)
     .bind(STORAGE_QUOTA_REPOSITORY, database.storageQuota)
     .bind(STORAGE_QUOTA_PORT, createStorageQuotaService({
       repository: database.storageQuota,

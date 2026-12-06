@@ -69,6 +69,18 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
     async worktrees(on, workspace, file) {
       return (await on.query<WorktreeRow>("SELECT * FROM office_worktrees WHERE workspace_id = $1 AND file_id = $2 ORDER BY created_at DESC, id DESC", [workspace, file])).rows.map(worktreeRow);
     },
+    async listAllWorktrees(on, workspace, states) {
+      if (states && states.length > 0) {
+        return (await on.query<WorktreeRow>(
+          "SELECT * FROM office_worktrees WHERE workspace_id = $1 AND state = ANY($2) ORDER BY created_at ASC, id ASC",
+          [workspace, [...states]],
+        )).rows.map(worktreeRow);
+      }
+      return (await on.query<WorktreeRow>(
+        "SELECT * FROM office_worktrees WHERE workspace_id = $1 ORDER BY created_at ASC, id ASC",
+        [workspace],
+      )).rows.map(worktreeRow);
+    },
     async openWorktree(on, workspace, file, author, scope) {
       const row = (await on.query<WorktreeRow>(`SELECT * FROM office_worktrees WHERE workspace_id = $1 AND file_id = $2 AND author = $3 AND scope = $4 AND state = 'written'
         ORDER BY created_at DESC LIMIT 1`, [workspace, file, author, scope])).rows[0];

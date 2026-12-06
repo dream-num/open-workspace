@@ -101,6 +101,8 @@
     "./operations/journal": "./src/operations/journal.ts",
     "./operations/restore": "./src/operations/restore.ts",
     "./operations/testing": "./src/operations/testing.ts",
+    "./pending-changes": "./src/pending-changes.ts",
+    "./prompt-injection": "./src/prompt-injection.ts",
     "./region": "./src/region.ts",
     "./retention": "./src/retention/index.ts",
     "./retention/repository": "./src/retention/repository.ts",

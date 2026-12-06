@@ -38,6 +38,8 @@ import { postgresFiles } from "../postgres/files.ts";
 import type { ModelBudgetReservation } from "@open-workspace/models-server/repository";
 import { postgresModels } from "../postgres/models.ts";
 import { postgresLearning } from "../postgres/learning.ts";
+import { postgresPendingChanges } from "../postgres/pending-changes.ts";
+import { sqlitePendingChanges } from "../sqlite/pending-changes.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -318,6 +320,27 @@ async function seeded() {
     enabled: true, createdBy: "u-ada", createdAt: now, updatedAt: now, rotatedAt: now + 5, lastTriggeredAt: now + 10,
   });
   await auto.claimIncomingWebhookReplay("default", "wh-move-1", "msg_move_1", now, now + 900_000);
+  // BP60 Part N pending changes tables (migrations 645-647): pending_changes, prompt_injection_flags, office_direct_secretary_edits.
+  const pending = sqlitePendingChanges(database);
+  await pending.savePendingChange({
+    id: "pc-move-1", workspaceId: "default", ownerUserId: "u-ada", worktreeId: "wt-move-1",
+    targetKind: "drive.file", targetId: "sheet", targetLabel: "Budget", summary: "Updated Q4 totals",
+    priority: "P1", computedFactsJson: JSON.stringify({ kind: "document", documentKind: "sheet", cellsChanged: 3, summaryLines: ["3 cells changed"] }),
+    provenanceJson: JSON.stringify({ triggerKind: "schedule", outsideOrg: false, suggestedByContent: false }),
+    requiresDetailReview: false, requireDetailReasonsJson: "[]", canUndo: true, status: "pending",
+    shownSnapshotJson: JSON.stringify({ summary: "Updated Q4 totals", computedFacts: { kind: "document", summaryLines: ["3 cells changed"] }, provenance: { triggerKind: "schedule", outsideOrg: false, suggestedByContent: false }, requiresDetailReview: false, requireDetailReasons: [], canUndo: true, capturedAt: now }),
+    fingerprint: "fp-move-1", storageBytes: 4096, changesRequestedCount: 0, editedBeforeConfirm: false, createdAt: now, updatedAt: now,
+  });
+  await pending.saveInjectionFlag({
+    id: "inj-move-1", workspaceId: "default", sourceKind: "mail.message", sourceId: "msg-ext-1",
+    outsideOrg: true, matchedRulesJson: JSON.stringify(["override_instructions"]),
+    excerptRedacted: "[override_instructions] ignore previous instructions", status: "flagged", flaggedAt: now,
+  });
+  await pending.saveDirectSecretaryEdit({
+    id: "dse-move-1", workspaceId: "default", fileId: "sheet", fileKind: "sheet", fileName: "Budget",
+    userId: "u-ada", agentId: "agent-ada", agentName: "Mochi", capability: "office.sheet.write",
+    beforeRevision: 1, afterRevision: 2, beforeSnapshotJson: JSON.stringify({ id: "sheet", sheets: {} }), createdAt: now,
+  });
   // The organization has a service account, with a credential kept as a hash and a token made with it (K6).
   await apps.atomically(async (store) => {
     await store.createServiceAccount({
@@ -859,6 +882,9 @@ function expectedTables() {
     { table: "automation_file_sync_freshness", rows: 1 },
     { table: "automation_incoming_webhooks", rows: 1 },
     { table: "automation_incoming_webhook_replays", rows: 1 },
+    { table: "pending_changes", rows: 1 },
+    { table: "prompt_injection_flags", rows: 1 },
+    { table: "office_direct_secretary_edits", rows: 1 },
   ];
 }
 
@@ -1146,6 +1172,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await autoMoved.fileSyncFreshness("default", "sheet"), await autoBefore.fileSyncFreshness("default", "sheet"));
   assert.deepEqual(await autoMoved.incomingWebhooks("default"), await autoBefore.incomingWebhooks("default"));
   assert.equal(await autoMoved.claimIncomingWebhookReplay("default", "wh-move-1", "msg_move_1", now + 1, now + 900_001), false, "moved replay row still rejects replayed webhook-id");
+  const [pcBefore, pcMoved] = [sqlitePendingChanges(source), postgresPendingChanges(target)];
+  assert.deepEqual(await pcMoved.getPendingChange("default", "pc-move-1"), await pcBefore.getPendingChange("default", "pc-move-1"));
+  assert.deepEqual(await pcMoved.getInjectionFlag("default", "inj-move-1"), await pcBefore.getInjectionFlag("default", "inj-move-1"));
+  assert.deepEqual(await pcMoved.getDirectSecretaryEdit("default", "dse-move-1"), await pcBefore.getDirectSecretaryEdit("default", "dse-move-1"));
   assert.deepEqual((await postgresFiles(target).labelDefinition("default", "lbl-move-1"))?.rules, { noExternalSharing: true, noDownload: true });
 });
 

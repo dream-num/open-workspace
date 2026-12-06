@@ -190,6 +190,8 @@ const resourceKindFlags = {
   "copilot.run": true, // A single Copilot run with its input, output and control messages.
   "copilot.activity": true, // A recorded act in an agent's activity history.
   "copilot.skill": true, // An assistant skill, its template and its publication state.
+  "copilot.pending_change": true, // A unified pending change (document worktree or confirmation request) awaiting review.
+  "copilot.injection_flag": true, // An untrusted content source flagged for prompt-injection review.
   "admin.setting": true, // A named deployment, organization or group setting and its history.
   "admin.setup": true, // The steps of the first set-up and what is left of them for an organization.
   "admin.brand": true, // The organization's brand, images and launcher settings.

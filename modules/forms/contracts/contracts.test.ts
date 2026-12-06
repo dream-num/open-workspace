@@ -7,22 +7,67 @@ import {
   evaluateFormPath,
   evaluateSignInRequirement,
   gradeQuizResponse,
+  isSafeHttpUrl,
   parsePrefillQuery,
   sanitizeResponseForRespondent,
   validateAllReachableAnswers,
+  validateFormStructure,
   validateQuestionAnswer,
   type FormDefinition,
   type FormQuestion,
 } from "./index.ts";
 
-test("assertSafeRegex accepts safe patterns and refuses ReDoS-prone constructs", () => {
+test("assertSafeRegex accepts safe patterns and refuses exponential and polynomial ReDoS constructs", () => {
   assert.ok(assertSafeRegex("^[A-Z]{2,4}-\\d{3,6}$").test("AB-1234"));
+  assert.ok(assertSafeRegex("^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$").test("ada@example.com"));
+  assert.ok(assertSafeRegex("^\\+?[0-9\\-\\s]{7,15}$").test("+1 555-0100"));
   assert.throws(() => assertSafeRegex("(a+)+$"), /ReDoS|nested/i);
   assert.throws(() => assertSafeRegex("(a|aa)+$"), /ReDoS|nested|alternating/i);
   assert.throws(() => assertSafeRegex("([a-z]+)*"), /ReDoS|nested/i);
+  assert.throws(() => assertSafeRegex("(\\w?\\w?)+!$"), /ReDoS|nested/i);
+  assert.throws(() => assertSafeRegex("((a|aa))+$"), /ReDoS|nested|alternating/i);
+  assert.throws(() => assertSafeRegex("\\w+\\w+\\w+\\w+\\w+!$"), /ReDoS|unbounded/i);
+  assert.throws(() => assertSafeRegex("a+a+a+a+a+!$"), /ReDoS|unbounded/i);
+  assert.throws(() => assertSafeRegex("a+b?a+"), /ReDoS|unbounded/i);
+  assert.throws(() => assertSafeRegex(".*foo.*"), /ReDoS|unbounded/i);
+  assert.throws(() => assertSafeRegex("^(?<x>a+)\\k<x>+$"), /backreference/i);
   assert.throws(() => assertSafeRegex("(foo)\\1"), /backreference/i);
   assert.throws(() => assertSafeRegex("(?<=foo)bar"), /lookahead|lookbehind/i);
   assert.throws(() => assertSafeRegex("a".repeat(201)), /exceeds/i);
+});
+
+test("validateFormStructure rejects javascript: and data: URLs in theme.headerImageUrl and layoutBlocks", () => {
+  assert.equal(isSafeHttpUrl("https://example.com/banner.png"), true);
+  assert.equal(isSafeHttpUrl("javascript:alert(1)"), false);
+  assert.equal(isSafeHttpUrl("data:text/html,<script>alert(1)</script>"), false);
+
+  const badHeader = validateFormStructure({
+    theme: { accentColor: "#673ab7", backgroundColor: "#f0ebf8", headerImageUrl: "javascript:alert(1)" },
+    sections: [{ id: "s1", title: "S1", order: 0, nextAction: { kind: "submit" } }],
+    questions: [],
+  });
+  assert.ok(badHeader.some((i) => i.field === "theme.headerImageUrl"));
+
+  const badBlock = validateFormStructure({
+    sections: [{
+      id: "s1",
+      title: "S1",
+      order: 0,
+      nextAction: { kind: "submit" },
+      layoutBlocks: [{ id: "b1", kind: "video", url: "javascript:alert(document.domain)" }],
+    }],
+    questions: [],
+  });
+  assert.ok(badBlock.some((i) => /http:\/\/ or https:\/\//i.test(i.message)));
+});
+
+test("allowOther answers are capped at 200 characters", () => {
+  const mc: FormQuestion = {
+    id: "q1", sectionId: "s1", order: 0, type: "multiple_choice", title: "Source", required: true,
+    allowOther: true, options: [{ id: "o1", label: "Web" }],
+  };
+  assert.equal(validateQuestionAnswer(mc, "x".repeat(200)).issues.length, 0);
+  assert.ok(validateQuestionAnswer(mc, "x".repeat(201)).issues.some((i) => /at most 200/i.test(i.message)));
 });
 
 test("line_items always recomputes row amount and total on the server", () => {
@@ -157,6 +202,28 @@ test("prefilled link builder & parser strip hidden/computed/permission-affecting
   const parsed = parsePrefillQuery(form, "q.q-name=Ada&q.q-file=evil.pdf&role=admin&respondentUserId=u1&scoreEarned=100");
   assert.deepEqual(parsed.answers, { "q-name": "Ada" });
   assert.deepEqual(parsed.rejectedKeys.sort(), ["q.q-file", "respondentUserId", "role", "scoreEarned"]);
+
+  // Explicit empty prefillableQuestionIds: [] must disallow ALL questions (never fall back to allowing all)!
+  const disallowAll = { ...form, publishing: { ...form.publishing, prefillableQuestionIds: [] } };
+  assert.equal(buildPrefillQuery(disallowAll, { "q-name": "Ada" }), "");
+  assert.deepEqual(parsePrefillQuery(disallowAll, "q.q-name=Ada").answers, {});
+
+  // sanitizeResponseForRespondent strips manualGrades, hidden scorePossible, and public internal IDs.
+  const sanitized = sanitizeResponseForRespondent(
+    { quizConfig: { enabled: true, releaseMode: "immediately", showMissedQuestions: false, showCorrectAnswers: false, showPointValues: false } },
+    {
+      id: "r1", workspaceId: "ws1", formId: "f1", baseRecordId: "rec1", respondentUserId: null,
+      answers: {}, scoreEarned: 5, scorePossible: 10, gradeStatus: "released",
+      manualGrades: { q1: { points: 5, gradedBy: "secret-grader-id", feedback: "Good" } },
+      questionGrades: [{ questionId: "q1", pointsEarned: 5, pointsPossible: 10, feedback: "Good" }],
+      recordLocked: true, version: 1, createdAt: 1, updatedAt: 1,
+    },
+    { isPublic: true },
+  );
+  assert.equal("manualGrades" in sanitized, false);
+  assert.equal("scorePossible" in sanitized, false);
+  assert.equal("workspaceId" in sanitized, false);
+  assert.equal("baseRecordId" in sanitized, false);
 });
 
 test("mandatory sign-in rule detects file_upload, limitOneResponse, allowEditAfterSubmit, verified identity, anonymousInternal", () => {

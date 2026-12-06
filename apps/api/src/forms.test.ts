@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
+import { AUTHORIZATION, type Authorization } from "@open-workspace/server-core/authorization";
 import { copilotScenario } from "./copilot-testing.ts";
-import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
+import { installed } from "./modules.ts";
+import { accountsServer, bearer, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 const flowDslVersion = "1.0.0";
 const TABLE_RECORD_ADDED = "automation.table.record.added";
@@ -78,6 +80,18 @@ async function setupWorkspace(
   db: Record<string, string>,
   extraEnv: Record<string, string> = {},
 ) {
+  let authorization: Authorization | undefined;
+  const wrappedModules = installed.map((mod) =>
+    mod.manifest.id !== "forms"
+      ? mod
+      : {
+          ...mod,
+          start(ctx: Parameters<typeof mod.start>[0], services: Parameters<typeof mod.start>[1]) {
+            authorization = services.find(AUTHORIZATION);
+            return mod.start(ctx, services);
+          },
+        },
+  );
   const server = await accountsServer(context, {
     ...db,
     WORKSPACE_TESTING: "1",
@@ -86,7 +100,7 @@ async function setupWorkspace(
     WORKSPACE_TRUSTED_PROXIES: "127.0.0.1/32",
     WORKSPACE_MODULES: MODULES,
     ...extraEnv,
-  });
+  }, wrappedModules);
   const { capability, database, mcp, call } = server;
   await database.accounts.addAdministrator("ada@example.com", Date.now());
   const ada = await server.person("ada", "owner");
@@ -100,8 +114,8 @@ async function setupWorkspace(
     return res.body as T;
   };
 
-  const setSetting = async (key: string, value: unknown, expectedVersion = 0) => {
-    const res = await capability("admin.setting.change", { key, value, expectedVersion }, ada);
+  const setSetting = async (key: string, value: unknown, expectedVersion = 0, extra: Record<string, unknown> = {}) => {
+    const res = await capability("admin.setting.change", { key, value, expectedVersion, ...extra }, ada);
     assert.equal(res.status, 200, `admin.setting.change ${key} failed: ${JSON.stringify(res.body)}`);
     return res.body;
   };
@@ -116,7 +130,7 @@ async function setupWorkspace(
     return { value: value as T, isError: Boolean(result.isError) };
   };
 
-  return { ...server, ada, bob, carol, ok, setSetting, mcpTool, call };
+  return { ...server, authorization: authorization!, ada, bob, carol, ok, setSetting, mcpTool, call };
 }
 
 async function waitFor<T>(fn: () => Promise<T | undefined>, timeoutMs = 6000): Promise<T> {
@@ -897,4 +911,529 @@ copilotScenario("BP56 F.6: form created, published, answered and read over MCP; 
   assert.equal(explained.decision, "ask");
   assert.equal(explained.rule.key, "copilot.agentSubmitForms");
   assert.equal(explained.rule.value, "ask");
+});
+
+// ---------------------------------------------------------------------------
+// Security Regression Suite A (Findings #1, #2, #10, #11, #16):
+// Anonymous outbox/notification/upload hygiene, guest & service account
+// audience/availability guards, authorization.register resolvers, non-editor
+// view redaction, and Drive file trashing on form deletion.
+// ---------------------------------------------------------------------------
+copilotScenario("BP56 Security A: anonymous envelope hygiene (#1), guest/service/label/policy enforcement (#2), authorization resolvers (#10), view redaction (#11), and Drive delete cleanup (#16)", async (context, db) => {
+  const ws = await setupWorkspace(context, db);
+  const { ada, bob, carol, ok, capability, setSetting, call, database, authorization, mcp } = ws;
+  const guest = await ws.person("guest-ext", "guest");
+  const dave = await ws.person("dave", "member");
+
+  // Finding #1: Anonymous internal form with notifyOwners + file_upload must NEVER leak actorid in outbox, notifications, or upload rows!
+  const anonForm = await ok<FormDefinition>("forms.form.create", {
+    title: "Whistleblower Drop",
+    sections: [{ id: "s1", title: "Report", order: 0, nextAction: { kind: "submit" } }],
+    questions: [
+      { id: "q-text", sectionId: "s1", order: 0, type: "short_answer", title: "Note", required: true },
+      { id: "q-file", sectionId: "s1", order: 1, type: "file_upload", title: "Evidence", required: false },
+    ],
+    publishing: {
+      audience: { kind: "organization" },
+      collectIdentity: "do_not_collect",
+      anonymousInternal: true,
+      limitOneResponse: true,
+      notifyOwners: true,
+    },
+  }, ada);
+  await ok("forms.form.publish", { id: anonForm.id, audience: { kind: "organization" } }, ada);
+
+  const anonUpload = await call("POST", `/workspace-api/forms/${encodeURIComponent(anonForm.id)}/uploads`, {
+    questionId: "q-file",
+    fileName: "evidence.txt",
+    mediaType: "text/plain",
+    contentBase64: Buffer.from("Confidential note").toString("base64"),
+  }, bob);
+  assert.equal(anonUpload.status, 200, JSON.stringify(anonUpload.body));
+
+  const anonUploadsInDb = await database.forms.listUploadsForForm("default", anonForm.id);
+  assert.equal(anonUploadsInDb.length, 1);
+  assert.match(anonUploadsInDb[0].uploadedBy, /^anon:[0-9a-f]{32}$/, "anonymous upload stores keyed HMAC tag, never raw user id");
+  assert.equal(anonUploadsInDb[0].uploadedBy.includes("bob"), false);
+
+  const anonSubmitted = await ok<{ response: FormResponseView }>("forms.response.submit", {
+    formId: anonForm.id,
+    answers: { "q-text": "Safety concern", "q-file": [anonUpload.body] },
+  }, bob);
+  assert.equal(anonSubmitted.response.respondentUserId, null);
+
+  // Check actual outbox envelope `actorid`!
+  const outboxRows = await database.work.outbox.list({ workspace: "default", type: "forms.response.submitted", limit: 20 });
+  const anonEnvelope = outboxRows.find((e) => (e.data as Record<string, unknown>).responseId === anonSubmitted.response.id);
+  assert.ok(anonEnvelope, "forms.response.submitted outbox envelope exists");
+  assert.equal(anonEnvelope.actorid, "anonymous-respondent", "outbox actorid must be anonymized for anonymous internal forms");
+  assert.equal(JSON.stringify(anonEnvelope).includes("bob"), false, "no respondent id anywhere in outbox envelope");
+
+  // Check Ada's notification inbox — must not leak Bob's identity!
+  const adaNotifs = await ok<{ notifications: Record<string, unknown>[] }>("notifications.notification.list", {}, ada);
+  const formNotif = adaNotifs.notifications.find((n) => n.app === "forms" && n.category === "response");
+  assert.ok(formNotif, "owner notification created");
+  assert.equal(JSON.stringify(formNotif).includes("bob"), false, "owner notification must not leak anonymous respondent id");
+
+  // Finding #2: External guests & non-admin service accounts refused on authoring/policy/templates & organization audience!
+  for (const capId of ["forms.policy.get", "forms.templates.list"]) {
+    assert.equal((await capability(capId, {}, guest)).status, 403, `guest must be refused on ${capId}`);
+  }
+  assert.equal((await capability("forms.form.create", { title: "Guest Form" }, guest)).status, 403);
+  assert.equal((await capability("forms.form.update", { id: anonForm.id, title: "X" }, guest)).status, 403);
+  assert.equal((await capability("forms.form.publish", { id: anonForm.id, audience: { kind: "organization" } }, guest)).status, 403);
+  assert.equal((await capability("forms.form.unpublish", { id: anonForm.id }, guest)).status, 403);
+  assert.equal((await capability("forms.form.delete", { id: anonForm.id }, guest)).status, 403);
+  assert.equal((await capability("forms.sheet.link", { id: anonForm.id }, guest)).status, 403);
+
+  // Guest cannot see or submit an "organization" audience form!
+  assert.equal((await capability("forms.form.get", { id: anonForm.id }, guest)).status, 404);
+  assert.equal((await capability("forms.response.submit", { formId: anonForm.id, answers: { "q-text": "Guest bypass" } }, guest)).status, 403);
+
+  // Non-admin service account cannot see/submit an "organization" form, read policy, create forms, or see authoring tools in MCP!
+  const svcIssue = await ok<{ account: { id: string }; credential: { secret: string } }>(
+    "identity.serviceaccount.create",
+    { name: "Forms Sync Bot", purpose: "External sync", responsible: "ada" },
+    ada,
+  );
+  const basicAuth = `Basic ${Buffer.from(`${encodeURIComponent(svcIssue.account.id)}:${encodeURIComponent(svcIssue.credential.secret)}`).toString("base64")}`;
+  const svcTokRes = await call(
+    "POST",
+    "/workspace-api/oauth/token",
+    new URLSearchParams({ grant_type: "client_credentials" }).toString(),
+    { "content-type": "application/x-www-form-urlencoded", authorization: basicAuth },
+  );
+  assert.equal(svcTokRes.status, 200, JSON.stringify(svcTokRes.body));
+  const svcHeaders = bearer(svcTokRes.body.access_token as string);
+
+  assert.equal((await capability("forms.policy.get", {}, svcHeaders)).status, 403);
+  assert.equal((await capability("forms.form.create", { title: "Bot Form" }, svcHeaders)).status, 403);
+  assert.equal((await capability("forms.form.get", { id: anonForm.id }, svcHeaders)).status, 404);
+  assert.equal((await capability("forms.response.submit", { formId: anonForm.id, answers: { "q-text": "Bot" } }, svcHeaders)).status, 403);
+
+  const svcToolsRes = await mcp("tools/list", {}, svcHeaders);
+  const svcToolNames = ((svcToolsRes.body.result?.tools ?? []) as { name: string }[]).map((t) => t.name);
+  assert.equal(svcToolNames.includes("forms_policy_get"), false, "non-admin service account hides forms_policy_get");
+  assert.equal(svcToolNames.includes("forms_form_create"), false, "non-admin service account hides forms_form_create");
+
+  // Guest in explicit `users` audience is blocked once BP30 `noExternalSharing` label is attached!
+  const guestForm = await ok<FormDefinition>("forms.form.create", {
+    title: "Partner Intake",
+    sections: [{ id: "s1", title: "Main", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{ id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Note", required: true }],
+  }, ada);
+  await ok("forms.form.publish", { id: guestForm.id, audience: { kind: "users", userIds: ["guest-ext"] } }, ada);
+  assert.equal((await capability("forms.form.get", { id: guestForm.id }, guest)).status, 200);
+
+  const restrictedLabel = await ok<{ id: string }>("drive.label.definition.create", {
+    name: "Internal Only",
+    description: "Blocks guests",
+    rules: { noExternalSharing: true },
+  }, ada);
+  await ok("drive.file.label.set", { id: guestForm.baseFileId, labelId: restrictedLabel.id, values: {} }, ada);
+  assert.equal((await capability("forms.form.get", { id: guestForm.id }, guest)).status, 404, "BP30 noExternalSharing blocks guest from users audience");
+  assert.equal((await capability("forms.response.submit", { formId: guestForm.id, answers: { q1: "Blocked" } }, guest)).status, 403);
+
+  // Revoking `forms.public.allowed` immediately blocks `"public"` audience even for signed-in non-editor callers!
+  await setSetting("forms.public.allowed", true, 0);
+  const pubForm = await ok<FormDefinition>("forms.form.create", {
+    title: "Public Promo",
+    sections: [{ id: "s1", title: "Main", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{ id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Feedback", required: true }],
+    publishing: { collectIdentity: "do_not_collect", limitOneResponse: false, allowEditAfterSubmit: false, anonymousInternal: false },
+  }, ada);
+  const publishedPub = await ok<{ form: FormDefinition }>("forms.form.publish", { id: pubForm.id, audience: { kind: "public" } }, ada);
+  assert.equal((await capability("forms.form.get", { id: pubForm.id }, bob)).status, 200);
+  // Public unauthenticated submit omits workspaceId & baseRecordId (Finding #11)!
+  const pubSub = await call("POST", `/workspace-api/forms/public/${encodeURIComponent(publishedPub.form.publicToken!)}/responses`, {
+    answers: { q1: "Public hello" },
+  }, { "x-forwarded-for": "198.51.100.12" });
+  assert.equal(pubSub.status, 200, JSON.stringify(pubSub.body));
+  assert.equal(pubSub.body.response.workspaceId, undefined, "public submit must omit workspaceId");
+  assert.equal(pubSub.body.response.baseRecordId, undefined, "public submit must omit baseRecordId");
+
+  await setSetting("forms.public.allowed", false, 1);
+  assert.equal((await capability("forms.form.get", { id: pubForm.id }, bob)).status, 404, "revoked publicAllowed blocks signed-in public audience");
+  assert.equal((await call("GET", `/workspace-api/forms/public/${encodeURIComponent(publishedPub.form.publicToken!)}`)).status, 404, "revoked publicAllowed returns uniform 404");
+
+  // Findings #10 & #11: Authorization resolvers & non-editor view redaction!
+  const quizForm = await ok<FormDefinition>("forms.form.create", {
+    title: "Shared Quiz",
+    sections: [{ id: "s1", title: "Main", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{
+      id: "q1", sectionId: "s1", order: 0, type: "multiple_choice", title: "2+2?", required: true,
+      options: [{ id: "o1", label: "4" }, { id: "o2", label: "5" }],
+      quiz: { points: 5, correctAnswers: ["4"], correctFeedback: "Nice" },
+    }],
+    quizConfig: { enabled: true, releaseMode: "after_review", showPointValues: false, showCorrectAnswers: false, showMissedQuestions: false },
+    publishing: { audience: { kind: "users", userIds: ["dave"] }, collectIdentity: "verified" },
+  }, ada);
+  await ok("forms.form.publish", { id: quizForm.id, audience: { kind: "users", userIds: ["dave"] } }, ada);
+  // Share base table: Bob = editor, Carol = viewer
+  await ok("drive.access.grant", { id: quizForm.baseFileId, subject: { kind: "user", id: "bob" }, role: "editor" }, ada);
+  await ok("drive.access.grant", { id: quizForm.baseFileId, subject: { kind: "user", id: "carol" }, role: "viewer" }, ada);
+
+  const daveSub = await ok<{ response: FormResponseView }>("forms.response.submit", {
+    formId: quizForm.id,
+    answers: { q1: "4" },
+  }, dave);
+  await ok("forms.quiz.grade", { responseId: daveSub.response.id, grades: { q1: { points: 5, feedback: "Exact" } }, releaseNow: true }, ada);
+
+  // Verify `authorization.check` on `forms.form` & `forms.response` (Finding #10)!
+  const ctxFor = (id: string) => ({
+    workspace: "default",
+    actor: { id, name: id, kind: "person" as const },
+    role: "member" as const,
+    scopes: ["read", "write"] as ("read" | "write")[],
+    channel: "http" as const,
+    requestId: `req-${id}`,
+  });
+  const bobFormReach = await authorization.check(ctxFor("bob"), { workspace: "default", type: "forms.form", id: quizForm.id }, "edit");
+  assert.equal(bobFormReach.capabilities.canEdit, true, "shared-table editor resolves canEdit on forms.form");
+  const carolFormReach = await authorization.check(ctxFor("carol"), { workspace: "default", type: "forms.form", id: quizForm.id }, "read");
+  assert.equal(carolFormReach.capabilities.canRead, true, "shared-table viewer resolves canRead on forms.form");
+  assert.equal(carolFormReach.capabilities.canEdit, false, "shared-table viewer does NOT resolve canEdit on forms.form");
+  await assert.rejects(() => authorization.check(ctxFor("dave"), { workspace: "default", type: "forms.form", id: quizForm.id }, "read"));
+
+  const daveRespReach = await authorization.check(ctxFor("dave"), { workspace: "default", type: "forms.response", id: daveSub.response.id }, "read");
+  assert.equal(daveRespReach.capabilities.canRead, true, "respondent resolves canRead on their own non-anonymous forms.response");
+  assert.equal(daveRespReach.capabilities.canEdit, false);
+  await assert.rejects(() => authorization.check(ctxFor("guest-ext"), { workspace: "default", type: "forms.response", id: daveSub.response.id }, "read"));
+
+  // Verify reader & respondent redaction (Finding #11)!
+  const carolGet = await ok<{ mode: string; form: FormDefinition }>("forms.form.get", { id: quizForm.id }, carol);
+  assert.equal(carolGet.mode, "reader");
+  assert.equal(carolGet.form.publicToken, null, "reader view redacts publicToken");
+  assert.equal(carolGet.form.uploadFolderId, null, "reader view redacts uploadFolderId");
+  assert.equal((carolGet.form.publishing as { audience: { userIds?: unknown } }).audience.userIds, undefined, "reader view redacts audience userIds");
+  assert.equal((carolGet.form.questions[0].quiz as { correctAnswers?: unknown } | undefined)?.correctAnswers, undefined, "reader view strips quiz answer keys");
+
+  const carolList = await ok<{ forms: { id: string; role: string; publicToken?: string | null }[] }>("forms.form.list", {}, carol);
+  const carolQuizItem = carolList.forms.find((f) => f.id === quizForm.id);
+  assert.equal(carolQuizItem?.role, "reader");
+  assert.equal(carolQuizItem?.publicToken, null);
+
+  const daveGet = await ok<{ respondentForm: { questions: { baseFieldId?: string }[] } }>("forms.form.get", { id: quizForm.id }, dave);
+  assert.equal(daveGet.respondentForm.questions[0].baseFieldId, undefined, "respondent view strips baseFieldId");
+
+  const daveResp = await ok<FormResponseView>("forms.response.get", { id: daveSub.response.id }, dave);
+  assert.equal(daveResp.manualGrades, undefined, "respondent response view strips manualGrades (incl. gradedBy)");
+  assert.equal(daveResp.scorePossible, undefined, "respondent response view omits scorePossible when showPointValues is false");
+
+  // Finding #16: Deleting a form trashes its `kind: "form"` Drive file so no orphan remains!
+  await ok("forms.form.delete", { id: pubForm.id }, ada);
+  const trashedMeta = await call("GET", `/workspace-api/files/${encodeURIComponent(pubForm.fileId)}`, undefined, ada);
+  assert.equal(trashedMeta.status, 200);
+  assert.equal(typeof trashedMeta.body.trashedAt, "number", "deleted form's Drive catalog entry must be trashed");
+  const activeDriveFiles = await ok<{ id: string }[]>("drive.file.list", {}, ada);
+  assert.equal(activeDriveFiles.some((f) => f.id === pubForm.fileId), false, "trashed form file must not appear in active Drive list");
+});
+
+// ---------------------------------------------------------------------------
+// Security Regression Suite B (Findings #3, #4, #7, #8, #9, #14):
+// ReDoS vectors, live collaboration sync & record-lock bypasses (reshape +
+// delete), XSS URL rejection, prefillableQuestionIds: [], graded quiz edits,
+// respondentInputEmail validation, allowOther cap, and atomic maxResponses.
+// ---------------------------------------------------------------------------
+copilotScenario("BP56 Security B: ReDoS (#3), collaboration & record-lock bypasses (#4), XSS URLs (#7), prefill empty allowlist (#8), graded edit & email validation (#9), allowOther & atomic maxResponses (#14)", async (context, db) => {
+  const { ada, bob, carol, ok, capability, call } = await setupWorkspace(context, db, {
+    WORKSPACE_MODULES: `${MODULES},exchange`,
+  });
+
+  // Finding #3: All exponential & polynomial ReDoS bypass vectors rejected at form creation!
+  for (const unsafe of ["(\\w?\\w?)+!$", "((a|aa))+$", "\\w+\\w+\\w+\\w+\\w+!$", "a+a+a+a+a+!$", "^(?<x>a+)\\k<x>+$"]) {
+    const res = await capability("forms.form.create", {
+      title: "Bad Regex",
+      sections: [{ id: "s1", title: "S1", order: 0, nextAction: { kind: "submit" } }],
+      questions: [{ id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Code", required: true, validation: { pattern: unsafe } }],
+    }, ada);
+    assert.equal(res.status, 400, `unsafe regex ${unsafe} must be rejected`);
+  }
+
+  // Finding #7: javascript: URLs in theme.headerImageUrl and layoutBlocks[].url rejected!
+  const xssHeader = await capability("forms.form.create", {
+    title: "XSS Header",
+    theme: { headerImageUrl: "javascript:alert(1)" },
+  }, ada);
+  assert.equal(xssHeader.status, 400);
+
+  const xssBlock = await capability("forms.form.create", {
+    title: "XSS Block",
+    sections: [{
+      id: "s1", title: "S1", order: 0, nextAction: { kind: "submit" },
+      layoutBlocks: [{ id: "b1", kind: "video", url: "javascript:alert(1)" }],
+    }],
+    questions: [{ id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Q1", required: false }],
+  }, ada);
+  assert.equal(xssBlock.status, 400);
+
+  // Finding #4: Live collaboration + locked quiz records block office.base.write, office.base.reshape (delete_field/delete_table), AND forms.response.delete!
+  const quiz = await ok<FormDefinition>("forms.form.create", {
+    title: "Collab Locked Quiz",
+    sections: [{ id: "s1", title: "Exam", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{
+      id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Answer", required: true,
+      quiz: { points: 10, manualGrading: true },
+    }],
+    quizConfig: { enabled: true, releaseMode: "after_review", lockRecordsOnGrade: true },
+    publishing: {
+      audience: { kind: "organization" },
+      collectIdentity: "verified",
+      allowEditAfterSubmit: true,
+      prefillableQuestionIds: [],
+    },
+  }, ada);
+  await ok("forms.form.publish", { id: quiz.id, audience: { kind: "organization" } }, ada);
+
+  // Finding #8: Empty prefillableQuestionIds: [] blocks ALL prefill params and is exposed on RespondentFormView!
+  const bobQuizGet = await ok<{ respondentForm: { prefillableQuestionIds?: string[] } }>("forms.form.get", { id: quiz.id }, bob);
+  assert.deepEqual(bobQuizGet.respondentForm.prefillableQuestionIds, []);
+  const emptyPrefill = await call("POST", `/workspace-api/forms/${encodeURIComponent(quiz.id)}/prefill`, {
+    values: { q1: "Injected" },
+  }, bob);
+  assert.equal(emptyPrefill.status, 200);
+  assert.equal(emptyPrefill.body.query, "", "prefillableQuestionIds: [] must disallow all questions");
+
+  const sub = await ok<{ response: FormResponseView }>("forms.response.submit", {
+    formId: quiz.id,
+    answers: { q1: "Initial answer" },
+  }, bob);
+  // Under live collaboration (`exchange`), office.base.read sees the submitted record!
+  const collabRead = await ok<{ records: { id: string }[] }>("office.base.read", { id: quiz.baseFileId, table: quiz.tableId }, ada);
+  assert.ok(collabRead.records.some((r) => r.id === sub.response.baseRecordId), "OFFICE_FORMS_PORT write synced into live collaboration");
+
+  await ok("forms.quiz.grade", { responseId: sub.response.id, grades: { q1: { points: 8 } }, releaseNow: true }, ada);
+
+  // Locked record refuses: office.base.write, office.base.reshape (delete_field & delete_table), AND forms.response.delete!
+  assert.equal((await capability("office.base.write", {
+    id: quiz.baseFileId,
+    table: quiz.tableId,
+    records: [{ id: sub.response.baseRecordId, values: { Answer: "Tampered" } }],
+  }, ada)).status, 403);
+  assert.equal((await capability("office.base.reshape", {
+    id: quiz.baseFileId,
+    change: "delete_field",
+    table: quiz.tableId,
+    field: quiz.questions[0].baseFieldId,
+  }, ada)).status, 403, "delete_field must be refused when table has locked records");
+  assert.equal((await capability("office.base.reshape", {
+    id: quiz.baseFileId,
+    change: "delete_table",
+    table: quiz.tableId,
+  }, ada)).status, 403, "delete_table must be refused when table has locked records");
+  assert.equal((await capability("forms.response.delete", { id: sub.response.id }, ada)).status, 403, "locked response cannot be deleted");
+
+  // Finding #9: Graded quiz with lockRecordsOnGrade: false STILL refuses respondent edits + validates respondentInputEmail!
+  const unlockedQuiz = await ok<FormDefinition>("forms.form.create", {
+    title: "Graded No-Lock Quiz",
+    sections: [{ id: "s1", title: "S1", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{ id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Essay", required: true, quiz: { points: 10, manualGrading: true } }],
+    quizConfig: { enabled: true, releaseMode: "after_review", lockRecordsOnGrade: false },
+    publishing: { audience: { kind: "organization" }, collectIdentity: "respondent_input", allowEditAfterSubmit: true },
+  }, ada);
+  await ok("forms.form.publish", { id: unlockedQuiz.id, audience: { kind: "organization" } }, ada);
+
+  const sub2 = await ok<{ response: FormResponseView }>("forms.response.submit", {
+    formId: unlockedQuiz.id,
+    answers: { q1: "Draft 1" },
+    respondentInputEmail: "bob@example.com",
+  }, bob);
+  // Before grading, invalid email on updateOwnResponse is refused (400)!
+  const badEmailUpdate = await capability("forms.response.update", {
+    id: sub2.response.id,
+    answers: { q1: "Draft 2" },
+    respondentInputEmail: "not-an-email",
+  }, bob);
+  assert.equal(badEmailUpdate.status, 400);
+
+  // After manual grading (gradeStatus: "graded"), updateOwnResponse is refused (403) even when recordLocked is false!
+  await ok("forms.quiz.grade", { responseId: sub2.response.id, grades: { q1: { points: 9 } }, releaseNow: false }, ada);
+  const editAfterGrade = await capability("forms.response.update", {
+    id: sub2.response.id,
+    answers: { q1: "Tampered after grade" },
+    respondentInputEmail: "bob@example.com",
+  }, bob);
+  assert.equal(editAfterGrade.status, 403);
+
+  // Finding #14: allowOther length cap (<= 200 chars) + atomic maxResponses enforcement!
+  const cappedForm = await ok<FormDefinition>("forms.form.create", {
+    title: "Limited Capacity",
+    sections: [{ id: "s1", title: "S1", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{
+      id: "q-choice", sectionId: "s1", order: 0, type: "multiple_choice", title: "Pick", required: true, allowOther: true,
+      options: [{ id: "o1", label: "Alpha" }],
+    }],
+    publishing: { audience: { kind: "organization" }, maxResponses: 1 },
+  }, ada);
+  await ok("forms.form.publish", { id: cappedForm.id, audience: { kind: "organization" } }, ada);
+
+  const hugeOther = await capability("forms.response.submit", {
+    formId: cappedForm.id,
+    answers: { "q-choice": "x".repeat(250) },
+  }, bob);
+  assert.equal(hugeOther.status, 400, "allowOther text > 200 chars must be rejected");
+
+  // Concurrent submissions against maxResponses: 1 -> at most 1 succeeds and Base table has exactly 1 record!
+  const [rBob, rCarol] = await Promise.all([
+    capability("forms.response.submit", { formId: cappedForm.id, answers: { "q-choice": "Alpha" } }, bob),
+    capability("forms.response.submit", { formId: cappedForm.id, answers: { "q-choice": "Alpha" } }, carol),
+  ]);
+  const statuses = [rBob.status, rCarol.status].sort();
+  assert.deepEqual(statuses, [200, 403], `concurrent maxResponses:1 must admit exactly 1, got ${JSON.stringify(statuses)}`);
+  const cappedList = await ok<{ total: number }>("forms.response.list", { formId: cappedForm.id }, ada);
+  assert.equal(cappedList.total, 1);
+  const cappedBase = await ok<{ records: { id: string }[] }>("office.base.read", { id: cappedForm.baseFileId, table: cappedForm.tableId }, ada);
+  assert.equal(cappedBase.records.length, 1, "compensating delete removes any overshot Base record");
+});
+
+// ---------------------------------------------------------------------------
+// Security Regression Suite C (Findings #5, #6, #12):
+// Challenge HMAC enforcement, guarded & rate-limited `/challenge`, creator
+// group `forms.public.allowed` override + uniform 404 oracle prevention,
+// file upload IDOR, reuse, spoofed metadata, >1 MB upload, active-MIME
+// neutralization, invalid base64/filename, and Shared Drive form uploads.
+// ---------------------------------------------------------------------------
+copilotScenario("BP56 Security C: challenge HMAC & rate-limited /challenge (#5), creator policy override & uniform 404 (#12), upload IDOR/spoofing/MIME/>1MB/Shared Drive (#6)", async (context, db) => {
+  const { ada, bob, carol, ok, capability, setSetting, call } = await setupWorkspace(context, db);
+
+  // Finding #5 & #12: Creator's group override disables public forms -> uniform 404 across GET, /challenge, /responses!
+  await setSetting("forms.public.allowed", true, 0);
+  await setSetting("forms.public.challengeAfter", 1, 0);
+  await setSetting("forms.public.rateLimitPerIpPerMinute", 2, 0);
+
+  const bobPub = await ok<FormDefinition>("forms.form.create", {
+    title: "Bob Public Form",
+    sections: [{ id: "s1", title: "Main", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{ id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Note", required: true }],
+    publishing: { collectIdentity: "do_not_collect", limitOneResponse: false, allowEditAfterSubmit: false, anonymousInternal: false },
+  }, bob);
+  const pubRes = await ok<{ form: FormDefinition }>("forms.form.publish", { id: bobPub.id, audience: { kind: "public" } }, bob);
+  const token = pubRes.form.publicToken!;
+
+  // Hit challenge threshold (1st submit succeeds, 2nd triggers challenge).
+  const ip = { "x-forwarded-for": "198.51.100.55" };
+  assert.equal((await call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/responses`, { answers: { q1: "First" } }, ip)).status, 200);
+  const chNeed = await call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/responses`, { answers: { q1: "Second" } }, ip);
+  assert.equal(chNeed.status, 412);
+  const ch = chNeed.body.detail.challenge as { nonce: string; prompt: string; token: string };
+  const rightAnswer = solveMathPrompt(ch.prompt);
+
+  // Forged HMAC token MUST be rejected (412) even with the CORRECT math answer!
+  const forged = await call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/responses`, {
+    answers: { q1: "Forged token" },
+    challenge: { nonce: ch.nonce, token: "forged-invalid-hmac-token", answer: rightAnswer },
+  }, ip);
+  assert.equal(forged.status, 412, "forged HMAC challenge token must be rejected even with correct answer");
+
+  // Rate limit on POST /challenge itself (limit = 2/min for fresh IP -> 3rd gets 429)!
+  const chIp = { "x-forwarded-for": "198.51.100.66" };
+  assert.equal((await call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/challenge`, undefined, chIp)).status, 200);
+  assert.equal((await call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/challenge`, undefined, chIp)).status, 200);
+  assert.equal((await call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/challenge`, undefined, chIp)).status, 429);
+
+  // Creator group policy sets `forms.public.allowed = false` for Bob -> uniform 404 on GET, /challenge, /responses!
+  const restrictedGroup = await ok<{ id: string }>("organization.group.save", { name: "No Public Publishing" }, ada);
+  await ok("organization.group.add", { id: restrictedGroup.id, kind: "user", member: "bob" }, ada);
+  await setSetting("forms.public.allowed", false, 0, { groupId: restrictedGroup.id });
+
+  const unknownRes = await call("GET", "/workspace-api/forms/public/nonexistent-token-xyz");
+  const blockedGet = await call("GET", `/workspace-api/forms/public/${encodeURIComponent(token)}`);
+  const blockedCh = await call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/challenge`, undefined, { "x-forwarded-for": "198.51.100.70" });
+  const blockedSub = await call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/responses`, { answers: { q1: "Blocked" } }, { "x-forwarded-for": "198.51.100.70" });
+  assert.equal(blockedGet.status, 404);
+  assert.equal(blockedGet.body.message, unknownRes.body.message, "disabled policy must return identical 404 to unknown token");
+  assert.equal(blockedCh.status, 404);
+  assert.equal(blockedSub.status, 404);
+
+  // Finding #6: File upload hardening + Shared Drive form!
+  const teamDrive = await ok<{ id: string }>("drive.drive.create", { name: "Shared Operations Drive" }, ada);
+  const uploadForm = await ok<FormDefinition>("forms.form.create", {
+    title: "Shared Drive Uploads",
+    folder: teamDrive.id,
+    sections: [{ id: "s1", title: "Files", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{ id: "q-file", sectionId: "s1", order: 0, type: "file_upload", title: "Attachment", required: true }],
+  }, ada);
+  await ok("forms.form.publish", { id: uploadForm.id, audience: { kind: "organization" } }, ada);
+
+  // Invalid base64 rejected (400)
+  const badB64 = await call("POST", `/workspace-api/forms/${encodeURIComponent(uploadForm.id)}/uploads`, {
+    questionId: "q-file",
+    fileName: "doc.txt",
+    mediaType: "text/plain",
+    contentBase64: "!!!not-base64!!!",
+  }, bob);
+  assert.equal(badB64.status, 400);
+
+  // Traversal / bidi override filenames rejected (400)
+  for (const badName of ["..", "../secret.txt", "invoice\u202epdf.exe", "bad\u0000name.txt"]) {
+    const res = await call("POST", `/workspace-api/forms/${encodeURIComponent(uploadForm.id)}/uploads`, {
+      questionId: "q-file",
+      fileName: badName,
+      mediaType: "text/plain",
+      contentBase64: Buffer.from("hello").toString("base64"),
+    }, bob);
+    assert.equal(res.status, 400, `filename ${JSON.stringify(badName)} must be rejected`);
+  }
+
+  // Active-content MIME types (`text/html`, `image/svg+xml`) neutralized to `application/octet-stream`!
+  const htmlUp = await call("POST", `/workspace-api/forms/${encodeURIComponent(uploadForm.id)}/uploads`, {
+    questionId: "q-file",
+    fileName: "page.html",
+    mediaType: "text/html",
+    contentBase64: Buffer.from("<script>alert(1)</script>").toString("base64"),
+  }, bob);
+  assert.equal(htmlUp.status, 200, JSON.stringify(htmlUp.body));
+  assert.equal(htmlUp.body.mediaType, "application/octet-stream", "text/html upload must be neutralized");
+
+  const svgUp = await call("POST", `/workspace-api/forms/${encodeURIComponent(uploadForm.id)}/uploads`, {
+    questionId: "q-file",
+    fileName: "icon.svg",
+    mediaType: "image/svg+xml",
+    contentBase64: Buffer.from("<svg onload=alert(1)/>").toString("base64"),
+  }, bob);
+  assert.equal(svgUp.status, 200, JSON.stringify(svgUp.body));
+  assert.equal(svgUp.body.mediaType, "application/octet-stream", "image/svg+xml upload must be neutralized");
+
+  // >1 MB upload succeeds cleanly (previously failed Fastify's default 1 MB JSON bodyLimit!) AND works in a Shared Drive!
+  const largePayload = Buffer.alloc(1_200_000, 0x41);
+  const bigUp = await call("POST", `/workspace-api/forms/${encodeURIComponent(uploadForm.id)}/uploads`, {
+    questionId: "q-file",
+    fileName: "large-report.pdf",
+    mediaType: "application/pdf",
+    contentBase64: largePayload.toString("base64"),
+  }, bob);
+  assert.equal(bigUp.status, 200, `>1 MB upload in Shared Drive must succeed: ${JSON.stringify(bigUp.body)}`);
+  assert.equal(bigUp.body.sizeBytes, 1_200_000);
+
+  // Cross-user IDOR: Carol CANNOT attach Bob's uploadId!
+  const idor = await capability("forms.response.submit", {
+    formId: uploadForm.id,
+    answers: { "q-file": [bigUp.body] },
+  }, carol);
+  assert.equal(idor.status, 400, "cross-user upload IDOR must be rejected");
+
+  // Spoofed metadata: Bob sends forged fileName/mediaType/sizeBytes -> server overwrites with authoritative values!
+  const bobSub = await ok<{ response: FormResponseView }>("forms.response.submit", {
+    formId: uploadForm.id,
+    answers: {
+      "q-file": [{
+        uploadId: bigUp.body.uploadId,
+        driveFileId: bigUp.body.driveFileId,
+        fileName: "spoofed.exe",
+        mediaType: "text/html",
+        sizeBytes: 1,
+      }],
+    },
+  }, bob);
+  const storedFiles = bobSub.response.answers["q-file"] as { fileName: string; mediaType: string; sizeBytes: number }[];
+  assert.equal(storedFiles[0].fileName, "large-report.pdf");
+  assert.equal(storedFiles[0].mediaType, "application/pdf");
+  assert.equal(storedFiles[0].sizeBytes, 1_200_000);
+
+  // Reusing an already-linked uploadId in a second response MUST be rejected!
+  const reuse = await capability("forms.response.submit", {
+    formId: uploadForm.id,
+    answers: { "q-file": [bigUp.body] },
+  }, bob);
+  assert.equal(reuse.status, 400, "reusing an already-linked uploadId must be rejected");
 });

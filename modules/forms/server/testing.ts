@@ -83,10 +83,13 @@ export function formsRepositoryTests(
       assert.equal(await repo.countResponses("default", "form-1"), 3);
       assert.equal((await repo.listResponsesByRespondent("default", "form-1", "bob")).length, 2);
 
-      // Lock responses
+      // Lock responses & authoritative locked base record lookup
       assert.equal(await repo.markResponsesLocked("default", "form-1", ["resp-1", "resp-2"], true, now + 50), 2);
       assert.equal((await repo.getResponse("default", "resp-1"))?.recordLocked, true);
       assert.equal((await repo.getResponse("default", "resp-3"))?.recordLocked, false);
+      assert.deepEqual(await repo.listLockedBaseRecordIds("default", ids.baseFileId), ["rec-1", "rec-2"]);
+      assert.deepEqual(await repo.listLockedBaseRecordIds("default", ids.baseFileId, "tbl-1"), ["rec-1", "rec-2"]);
+      assert.deepEqual(await repo.listLockedBaseRecordIds("default", ids.baseFileId, "other-tbl"), []);
 
       // Rate limits
       assert.equal(await repo.incrementRateLimit("default", "form-1", "ip:abc", 1000, now), 1);
@@ -99,6 +102,9 @@ export function formsRepositoryTests(
         workspaceId: "default", nonce: "n-1", formId: "form-1", clientHash: "ip:abc",
         expectedAnswer: "14", expiresAt: now + 60_000, usedAt: null,
       });
+      const storedCh = await repo.getChallenge("default", "n-1");
+      assert.equal(storedCh?.expectedAnswer, "14");
+      assert.equal(storedCh?.expiresAt, now + 60_000);
       assert.equal(await repo.consumeChallenge("default", "n-1", "form-1", "ip:abc", "99", now + 100), false);
       assert.equal(await repo.consumeChallenge("default", "n-1", "form-1", "ip:abc", "14", now + 100), true);
       // Replay must be refused!

@@ -42,6 +42,8 @@ export interface QueueDefinition {
   maxWaitingPerOrganization: number;
   /** The most tasks of one organization that run at once, so that one organization cannot take the whole queue. */
   organizationShare: number;
+  /** Optional dynamic per-organization concurrency resolver (e.g. `copilot.agentWakeConcurrency`, K.7). */
+  organizationShareFor?(workspace: string): Promise<number> | number;
   /** After this many failures in a row that say the service is out of reach, the queue rests for `cooldownMs`. */
   breaker?: { failures: number; cooldownMs: number };
 }
@@ -427,17 +429,34 @@ export function createTasks(options: TaskOptions): Tasks {
       const taken = await repository.atomically(async (store) => {
         const at = now();
         const running = await store.running(queue.name, at);
-        const saturated = new Set(Object.keys(running).filter(workspace => running[workspace] >= queue.organizationShare));
+        const shareCache = new Map<string, number>();
+        const shareFor = async (workspace: string): Promise<number> => {
+          const cached = shareCache.get(workspace);
+          if (cached !== undefined) return cached;
+          const raw = queue.organizationShareFor ? await queue.organizationShareFor(workspace) : queue.organizationShare;
+          const resolved = Math.max(1, Math.min(queue.concurrency, Number.isFinite(raw) ? Math.floor(raw) : queue.organizationShare));
+          shareCache.set(workspace, resolved);
+          return resolved;
+        };
+        const saturated = new Set<string>();
+        for (const workspace of Object.keys(running)) {
+          if (running[workspace] >= await shareFor(workspace)) saturated.add(workspace);
+        }
         const chosen: TaskRecord[] = [];
         while (chosen.length < free) {
           const due = await store.due(queue.name, at, free - chosen.length, [...saturated]);
           if (!due.length) break;
           for (const task of due) {
             if (saturated.has(task.workspace)) continue;
+            const limit = await shareFor(task.workspace);
+            if ((running[task.workspace] ?? 0) >= limit) {
+              saturated.add(task.workspace);
+              continue;
+            }
             const owner = `${worker}:${randomUUID()}`;
             await store.take(task.id, owner, at, at + leaseMs);
             running[task.workspace] = (running[task.workspace] ?? 0) + 1;
-            if (running[task.workspace] >= queue.organizationShare) saturated.add(task.workspace);
+            if (running[task.workspace] >= limit) saturated.add(task.workspace);
             chosen.push({ ...task, state: "running", attempts: task.attempts + 1, leaseOwner: owner, leaseUntil: at + leaseMs, startedAt: task.startedAt ?? at });
           }
         }

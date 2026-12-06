@@ -11,6 +11,7 @@
     "./admin-reports": "./src/admin-reports.ts",
     "./admin-roles": "./src/admin-roles.ts",
     "./approvals": "./src/approvals.ts",
+    "./attention": "./src/attention.ts",
     "./org-roles": "./src/org-roles.ts",
     "./audit-families": "./src/audit-families.ts",
     "./agent-activity": "./src/agent-activity.ts",

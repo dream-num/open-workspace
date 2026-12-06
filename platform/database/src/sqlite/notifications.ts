@@ -1,5 +1,27 @@
 import type { NotificationsRepository } from "@open-workspace/notifications-server/repository";
 import {
+  attentionHistoryColumns,
+  attentionHistoryFromRow,
+  attentionHistoryValues,
+  attentionItemColumns,
+  attentionItemFromRow,
+  attentionItemValues,
+  attentionMetricEventColumns,
+  attentionMetricEventFromRow,
+  attentionMetricEventValues,
+  attentionPreferencesColumns,
+  attentionPreferencesFromRow,
+  attentionPreferencesValues,
+  p0CapAlertColumns,
+  p0CapAlertFromRow,
+  p0CapAlertValues,
+  type AttentionHistoryRow,
+  type AttentionItemRow,
+  type AttentionMetricEventRow,
+  type AttentionPreferencesRow,
+  type P0CapAlertRow,
+} from "../schema/attention.ts";
+import {
   deliveryRow, deliveryValues, deviceColumns, deviceRow, deviceValues, mailStateRow, noticeColumns, noticeRow, noticeValues, notificationColumnCount, notificationColumns,
   notificationRow, notificationValues, preferenceRow, preferenceValues, type DeliveryRow, type DeviceRow, type MailStateRow, type NoticeRow, type NotificationRow, type PreferenceRow,
 } from "../schema/notifications.ts";
@@ -42,12 +64,27 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
   const mailFailed = sql(`INSERT INTO notification_mail_state (scope, failed_at, failure) VALUES (?, ?, ?)
     ON CONFLICT (scope) DO UPDATE SET failure = CASE WHEN failed_at IS NULL OR failed_at < excluded.failed_at THEN excluded.failure ELSE failure END,
       failed_at = MAX(COALESCE(failed_at, excluded.failed_at), excluded.failed_at)`);
-  /** Removes these notifications with their deliveries. */
+  /** Removes these notifications with their deliveries and any linked attention rows. */
   const drop = (ids: string[]) => {
     if (!ids.length) return;
     sql(`DELETE FROM notification_deliveries WHERE notification_id IN (${marks(ids.length)})`).run(...ids);
+    sql(`DELETE FROM notifications_attention_items WHERE id IN (${marks(ids.length)})`).run(...ids);
     sql(`DELETE FROM notifications WHERE id IN (${marks(ids.length)})`).run(...ids);
   };
+  const attentionItemUpdateCols = attentionItemColumns.filter((c) => c !== "workspace_id" && c !== "id");
+  const putAttentionItem = sql(`INSERT INTO notifications_attention_items (${attentionItemColumns.join(", ")}) VALUES (${marks(attentionItemColumns.length)})
+    ON CONFLICT (workspace_id, id) DO UPDATE SET ${attentionItemUpdateCols.map((c) => `${c} = excluded.${c}`).join(", ")}`);
+  const getAttentionItem = sql("SELECT * FROM notifications_attention_items WHERE workspace_id = ? AND id = ?");
+  const addAttentionHistory = sql(`INSERT INTO notifications_attention_history (${attentionHistoryColumns.join(", ")}) VALUES (${marks(attentionHistoryColumns.length)})`);
+  const listAttentionHistory = sql("SELECT * FROM notifications_attention_history WHERE workspace_id = ? AND item_id = ? ORDER BY at ASC, id ASC");
+  const getAttentionPreferences = sql("SELECT * FROM notifications_attention_preferences WHERE workspace_id = ? AND user_id = ?");
+  const prefUpdateCols = attentionPreferencesColumns.filter((c) => c !== "workspace_id" && c !== "user_id");
+  const putAttentionPreferences = sql(`INSERT INTO notifications_attention_preferences (${attentionPreferencesColumns.join(", ")}) VALUES (${marks(attentionPreferencesColumns.length)})
+    ON CONFLICT (workspace_id, user_id) DO UPDATE SET ${prefUpdateCols.map((c) => `${c} = excluded.${c}`).join(", ")}`);
+  const addAttentionMetricEvent = sql(`INSERT INTO notifications_attention_metrics_events (${attentionMetricEventColumns.join(", ")}) VALUES (${marks(attentionMetricEventColumns.length)})`);
+  const upsertP0CapAlert = sql(`INSERT INTO notifications_p0_cap_alerts (${p0CapAlertColumns.join(", ")}) VALUES (${marks(p0CapAlertColumns.length)})
+    ON CONFLICT (workspace_id, day, user_key) DO UPDATE SET p0_count = excluded.p0_count, cap = excluded.cap, top_kinds_json = excluded.top_kinds_json`);
+  const ackP0CapAlert = sql("UPDATE notifications_p0_cap_alerts SET acknowledged_at = ?, acknowledged_by = ? WHERE workspace_id = ? AND id = ? RETURNING *");
   return repositoryOf<NotificationsRepository>(database, {
     add: (entry) => add.run(...notificationValues(entry)).changes === 1,
     get: (workspace, id) => { const row = get.get(workspace, id) as NotificationRow | undefined; return row && notificationRow(row); },
@@ -87,6 +124,7 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
     },
     sweep: (workspace, before) => {
       sql("DELETE FROM notification_deliveries WHERE notification_id IN (SELECT id FROM notifications WHERE workspace_id = ? AND at < ?)").run(workspace, before);
+      sql("DELETE FROM notifications_attention_items WHERE workspace_id = ? AND id IN (SELECT id FROM notifications WHERE workspace_id = ? AND at < ?)").run(workspace, workspace, before);
       // The records of stopped ringing belong to no notification any more; they go by their own age.
       sql("DELETE FROM notification_deliveries WHERE notification_id LIKE 'stop:%' AND at < ?").run(before);
       return sql("DELETE FROM notifications WHERE workspace_id = ? AND at < ?").run(workspace, before).changes;
@@ -119,6 +157,71 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
     recordMail: (scope, outcome) => {
       if ("sentAt" in outcome) mailSent.run(scope, outcome.sentAt);
       else mailFailed.run(scope, outcome.failedAt, outcome.failure);
+    },
+    putAttentionItem: (item) => void putAttentionItem.run(...attentionItemValues(item)),
+    getAttentionItem: (workspace, id) => {
+      const row = getAttentionItem.get(workspace, id) as AttentionItemRow | undefined;
+      return row && attentionItemFromRow(row);
+    },
+    listAttentionItems: (workspace, userId, filter = {}) => {
+      const where = ["workspace_id = ?", "user_id = ?"];
+      const values: unknown[] = [workspace, userId];
+      if (filter.states?.length) {
+        where.push(`state IN (${marks(filter.states.length)})`);
+        values.push(...filter.states);
+      }
+      if (filter.kind) { where.push("kind = ?"); values.push(filter.kind); }
+      if (filter.level) { where.push("level = ?"); values.push(filter.level); }
+      const limitClause = filter.limit ? " LIMIT ?" : "";
+      if (filter.limit) values.push(filter.limit);
+      return (sql(`SELECT * FROM notifications_attention_items WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC${limitClause}`).all(...values) as AttentionItemRow[]).map(attentionItemFromRow);
+    },
+    listEscalationCandidates: (workspace, nowMs, limit = 500) => {
+      const where = [
+        "((level = 'P0' AND state IN ('new', 'presented', 'seen')) OR (state = 'snoozed' AND snooze_until IS NOT NULL AND snooze_until <= ?))",
+      ];
+      const values: unknown[] = [nowMs];
+      if (workspace) { where.unshift("workspace_id = ?"); values.unshift(workspace); }
+      return (sql(`SELECT * FROM notifications_attention_items WHERE ${where.join(" AND ")} ORDER BY created_at ASC, id ASC LIMIT ?`).all(...values, limit) as AttentionItemRow[]).map(attentionItemFromRow);
+    },
+    listDigestCandidates: (workspace, userId) => {
+      return (sql(`SELECT * FROM notifications_attention_items
+        WHERE workspace_id = ? AND user_id = ? AND digested_at IS NULL AND kind <> 'notifications.digest' AND state = 'new'
+          AND (level = 'P3' OR (collapsed_at IS NOT NULL AND opened_at IS NULL))
+        ORDER BY created_at ASC, id ASC`).all(workspace, userId) as AttentionItemRow[]).map(attentionItemFromRow);
+    },
+    countP0ForDay: (workspace, userId, dayStartMs, dayEndMs) => {
+      const rows = sql("SELECT kind FROM notifications_attention_items WHERE workspace_id = ? AND user_id = ? AND level = 'P0' AND created_at >= ? AND created_at < ?")
+        .all(workspace, userId, dayStartMs, dayEndMs) as { kind: string }[];
+      return { count: rows.length, kinds: rows.map((r) => r.kind) };
+    },
+    addAttentionHistory: (entry) => void addAttentionHistory.run(...attentionHistoryValues(entry)),
+    listAttentionHistory: (workspace, itemId) => (listAttentionHistory.all(workspace, itemId) as AttentionHistoryRow[]).map(attentionHistoryFromRow),
+    getAttentionPreferences: (workspace, userId) => {
+      const row = getAttentionPreferences.get(workspace, userId) as AttentionPreferencesRow | undefined;
+      return row && attentionPreferencesFromRow(row);
+    },
+    putAttentionPreferences: (prefs) => void putAttentionPreferences.run(...attentionPreferencesValues(prefs)),
+    addAttentionMetricEvent: (entry) => void addAttentionMetricEvent.run(...attentionMetricEventValues(entry)),
+    listAttentionMetricEvents: (workspace, filter) => {
+      const where = ["workspace_id = ?", "at >= ?", "at <= ?"];
+      const values: unknown[] = [workspace, filter.from, filter.to];
+      if (filter.departmentId) { where.push("department_id = ?"); values.push(filter.departmentId); }
+      if (filter.kind) { where.push("kind = ?"); values.push(filter.kind); }
+      return (sql(`SELECT * FROM notifications_attention_metrics_events WHERE ${where.join(" AND ")} ORDER BY at ASC`).all(...values) as AttentionMetricEventRow[]).map(attentionMetricEventFromRow);
+    },
+    upsertP0CapAlert: (alert) => void upsertP0CapAlert.run(...p0CapAlertValues(alert)),
+    listP0CapAlerts: (workspace, filter = {}) => {
+      const where = ["workspace_id = ?"];
+      const values: unknown[] = [workspace];
+      if (filter.unacknowledgedOnly) where.push("acknowledged_at IS NULL");
+      const limitClause = filter.limit ? " LIMIT ?" : "";
+      if (filter.limit) values.push(filter.limit);
+      return (sql(`SELECT * FROM notifications_p0_cap_alerts WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC${limitClause}`).all(...values) as P0CapAlertRow[]).map(p0CapAlertFromRow);
+    },
+    acknowledgeP0CapAlert: (workspace, id, actorId, at) => {
+      const row = ackP0CapAlert.get(at, actorId, workspace, id) as P0CapAlertRow | undefined;
+      return row && p0CapAlertFromRow(row);
     },
   }, { joins: true });
 }

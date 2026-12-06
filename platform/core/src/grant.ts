@@ -256,6 +256,7 @@ const resourceKindFlags = {
   "notifications.notification": true, // An individual notification delivered to a recipient.
   "notifications.preference": true, // The recipient's notification preferences.
   "notifications.notice": true, // An announcement sent to a selected workspace audience.
+  "notifications.attention": true, // Unified attention items, preferences, escalation sweeps, P0 cap alerts, and aggregate K.9 metrics.
   "outbound.sender": true, // The configured outbound mail sender and its test delivery.
   "nextcloud.account": true, // A person's workspace connection to a Nextcloud account.
   "translation.preference": true, // The caller's automatic translation settings.

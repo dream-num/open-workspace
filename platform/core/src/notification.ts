@@ -1,5 +1,6 @@
 import type { JsonSchema } from "./capability.ts";
 import type { AgentFace } from "./agent-face.ts";
+import type { AttentionLevel, AttentionState, NotificationAttentionInput } from "./attention.ts";
 import type { EventDefinition } from "./event.ts";
 import { instantSchema, timeZoneSchema, type Instant, type TimeZoneId } from "./localization.ts";
 
@@ -79,6 +80,11 @@ export interface NotificationRequest {
    * notification stays in the list and on phones. Where the deployment sends no mail, nothing more happens.
    */
   mail?: NotificationMail;
+  /**
+   * Optional structured attention metadata (Part K): priority level, kind, decision actions, facts, evidence,
+   * provenance, and second-level links. When omitted, defaults come from the owning module's `attentionKinds`.
+   */
+  attention?: NotificationAttentionInput;
 }
 
 /**
@@ -107,6 +113,12 @@ export interface NotificationView {
   /** When its reader read it, or absent while it is unread. */
   readAt?: number;
   urgency: NotificationUrgency;
+  /** Part K unified attention summary attached when an attention record exists for this notification. */
+  level?: AttentionLevel;
+  kind?: string;
+  state?: AttentionState;
+  decision?: boolean;
+  requiresDetailReview?: boolean;
 }
 
 export interface NotificationPage {
@@ -209,6 +221,9 @@ export interface PushPayload {
   call?: { id: string; state: "ringing" | "stopped"; expiresAt?: number; video?: boolean; caller?: { id: string; name: string } };
   /** The recipient's own agent; image is its publicly fetchable static drawing when the workspace has an HTTPS origin. */
   personalAgent?: NonNullable<NotificationView["personalAgent"]> & { image?: string };
+  /** Part K priority level and optional primary action label/id for mobile actionable push notifications. */
+  level?: AttentionLevel;
+  primaryAction?: { id: string; label: string; capability: string };
 }
 
 const notificationData = (properties: Record<string, JsonSchema>, required: string[]): JsonSchema & { type: "object" } => ({ type: "object", required, properties });

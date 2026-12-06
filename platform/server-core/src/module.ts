@@ -3,6 +3,7 @@ import type { IncomingMessage, Server } from "node:http";
 import { resolve } from "node:path";
 import type { FastifyInstance, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import type { AdminPrivilegeDefinition } from "@open-workspace/core/admin-roles";
+import type { AttentionKindDeclaration } from "@open-workspace/core/attention";
 import type { ResourceRoleMapping } from "@open-workspace/core/access";
 import type { Principal, Scope } from "@open-workspace/core/api";
 import type { ServiceDisplay } from "@open-workspace/core/configuration";
@@ -192,6 +193,12 @@ export interface ModuleManifest {
    * Checked by `scripts/capabilities.mjs` in `pnpm check`.
    */
   resourceRoles?: readonly ResourceRoleMapping[];
+  /**
+   * Attention item kinds this module emits (Part K, K.3, K.8): each kind declares its default priority level
+   * (`P0`–`P3`), whether it asks for a decision (requiring non-empty `defaultActions`), and written P0 criteria.
+   * Checked by `scripts/capabilities.mjs` in `pnpm check`.
+   */
+  attentionKinds?: readonly AttentionKindDeclaration[];
   /**
    * Its steps of the first set-up (FR1, SET-002), each under an id that starts with its id: the set-up pages and the
    * list of what is left in Admin show the steps of the loaded modules and no others. Checked when the server starts;

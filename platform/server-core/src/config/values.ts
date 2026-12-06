@@ -99,7 +99,9 @@ function checkType(definition: ServerConfigDefinition, value: unknown): ConfigVa
 /** Whether `lower` is as strict as `upper` or stricter, for a setting that only narrows. */
 export function within(definition: ConfigDefinition, upper: ConfigValue, lower: ConfigValue): boolean {
   if (definition.type === "boolean") return upper === true || lower === false;
-  if (definition.type === "integer" || definition.type === "number") return (lower as number) <= (upper as number);
+  if (definition.type === "integer" || definition.type === "number") {
+    return definition.higherIsStricter ? (lower as number) >= (upper as number) : (lower as number) <= (upper as number);
+  }
   if (definition.type === "list") return (lower as string[]).every((item) => (upper as string[]).includes(item));
   if (definition.type === "enum" && definition.options) {
     const index = definition.options.indexOf(lower as string);

@@ -10,6 +10,7 @@ This guide pulls together the daily operator workflows and links to the focused 
 - [Accounts and signing in](accounts.md) — workspace accounts, OpenID Connect, SAML 2.0 Service Provider, OAuth 2.1 apps, and service accounts
 - [The workspace's own mail](workspace-mail.md) and [Mail cutover](mail-cutover.md) — domain verification, Stalwart or SMTP relay setup, and DNS records
 - [Operating a workspace](operations.md) — revocation journals, encrypted online backups, restore holds, drills, logs, Prometheus metrics, and cluster operations
+- [Internet-trial security threat model](../security/threat-model-internet-trial.md) — STRIDE analysis across all six internet-facing entry points, dependency audit, and pre-trial hardening checklist (BP64 Step S.3)
 
 ---
 
@@ -392,3 +393,57 @@ All metrics use Prometheus text exposition format 0.0.4 and never include secret
 | Users stuck in a sign-in loop or receiving `401` after login | Check `WORKSPACE_URL` vs the browser address bar and inspect `Set-Cookie` headers | `WORKSPACE_URL` must match the exact scheme, host, and port users open. Requests with a mismatched `Origin` are treated as unauthenticated. |
 | Protected files refuse to open in a browser | `open-workspace admin access explain --user <id> --file <id>` | Verify the user's browser is approved for the protected folder/Shared drive and has completed WebAuthn re-verification if required. |
 | Live updates or collaborative editing disconnect immediately | Inspect reverse proxy WebSocket config and `workspace_websocket_connections` metric | Ensure the reverse proxy passes `Upgrade` and `Connection: upgrade` with adequate idle read timeouts for `/workspace-api/live` and `/universer-api/*`. |
+
+---
+
+## 7. Proactive Workspace Agent 1-minute wake capacity and sizing (BP64 Step S.2)
+
+Workspace Agents can be scheduled down to a **1-minute wake interval** (`FREQ=MINUTELY;INTERVAL=1`) during working hours. Because wakes with nothing new in the agent's inbox perform **zero model calls** (`WSA-050`), capacity is governed primarily by task-queue throughput, database concurrency, and isolating interactive Copilot calls from background batch wakes.
+
+### Measured 1-hour benchmark results (200 and 1,000 people)
+
+Measured on demand with `pnpm test:capacity` (`tests/capacity/wake-capacity.ts`) exercising the real Copilot wake engine (`modules/copilot/server/work.ts`, `runs.ts`, `workspace-agent.ts`), real task queue (`copilot.agents`), and real SQLite / PostgreSQL databases over a simulated 1-hour window (`60` one-minute ticks per person = `12,000` wakes for 200 people and `60,000` wakes for 1,000 people) with deterministic ordinary event traffic (`5%` active wakes, `95%` idle wakes, `30%` triage escalation to autonomous runs, stand-in model `15 ms` per call across `8` priority-queued slots, and `20` concurrent interactive Copilot conversations):
+
+- **Reference hardware:** Apple M3 Pro (`11` CPU cores, `36 GB` RAM, `darwin/arm64`), Node.js `v24.20.0`, PostgreSQL `16.13`
+- **Hard invariant verified across all runs:** `idleModelCalls = 0` on every scenario (`11,400 / 11,400` idle wakes at 200 people and `57,000 / 57,000` idle wakes at 1,000 people called strictly zero models; `0` failed wakes)
+
+| Engine & Queue Profile | People | Total Wakes (1h) | Idle Model Calls | `copilot.agents` Depth (Peak / p95) | Queue Wait p50 / p95 / max (ms) | Tick p50 / p95 (ms) | Minute Headroom (`60s / p95`) | Throughput (wakes/s) | Interactive p95 Baseline -> Load (ms) | Event-Loop p95 (ms) | Peak RSS (MB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SQLite (default `c=4, orgShare=2`) | 200 | 12,000 | **0** | 200 / 200 | 132.75 / 248.48 / 297.96 | 266.54 / 296.33 | 202.5x | 740.85 | 19.67 -> 51.05 (`+31.38`) | 41.12 | 478.9 |
+| SQLite (default `c=4, orgShare=2`) | 1,000 | 60,000 | **0** | 1,000 / 1,000 | 1,249.55 / 2,242.46 / 2,529.07 | 2,364.59 / 2,428.47 | 24.7x | 425.11 | 18.34 -> 81.21 (`+62.87`) | 95.03 | 616.9 |
+| PostgreSQL (default `c=4, orgShare=2, pool=20`) | 200 | 12,000 | **0** | 200 / 200 | 511.93 / 1,337.49 / 1,877.16 | 1,079.90 / 1,762.01 | 34.1x | 174.59 | 23.45 -> 24.65 (`+1.20`) | 10.72 | 621.8 |
+| PostgreSQL (default `c=4, orgShare=2, pool=20`) | 1,000 | 60,000 | **0** | 1,000 / 1,000 | 2,161.10 / 5,307.65 / 12,332.58 | 4,199.46 / 7,900.87 | 7.6x | 210.78 | 26.98 -> 28.31 (`+1.33`) | 10.70 | 650.8 |
+| PostgreSQL (tuned `c=16, orgShare=8, pool=30`) | 1,000 | 60,000 | **0** | 1,000 / 1,000 | 1,322.67 / 3,465.91 / 7,646.28 | 2,574.70 / 6,150.08 | 9.8x | 331.95 | 25.42 -> 52.42 (`+27.00`) | 10.55 | 651.5 |
+
+**Key operational observations from the measurements:**
+
+1. **Zero-cost idle wakes hold at 1,000 seats:** Even at `1,000` people waking every minute (`60,000` wakes/hour), idle wakes spend only `0.67–1.29 ms` (SQLite) or `3.68–6.06 ms` (PostgreSQL) median execution time and invoke zero model API calls.
+2. **PostgreSQL eliminates interactive write contention and event-loop stalls:** Although SQLite's in-process I/O achieves higher raw wake throughput on a single machine, synchronous SQLite transactions serialize interactive Copilot writes behind background wake writes (`+31 ms` to `+63 ms` interactive p95 delta and `41–95 ms` event-loop lag at 200–1,000 seats). PostgreSQL holds event-loop lag at `~10.7 ms` and interactive p95 delta at `+1.2–1.3 ms` under default queue settings.
+3. **Real external LLM latency scales active-wake concurrency:** With real cloud models (`500–1,500 ms` triage latency), `50` active wakes/minute at 1,000 seats require `~35–100` model-seconds per minute. At `organizationShare = 2` (`120` worker-seconds/minute per worker process), sustained bursts above `10%` active traffic should either scale out dedicated worker processes (`WORKSPACE_ROLE=worker`) or raise `copilot.agents` concurrency on PostgreSQL.
+
+### Recommended sizing by seat count and wake interval
+
+Combine these guidelines with the general single-machine sizing table in [performance.md](performance.md):
+
+| Organization Size | Wake Interval | Recommended Database | Recommended CPU / RAM | `WORKSPACE_DATABASE_POOL` | `copilot.agents` Worker Concurrency / Topology |
+| --- | --- | --- | --- | ---: | --- |
+| Up to 50 seats | `10m` (default) or `5m` | SQLite or PostgreSQL 15+ | 2 vCPU / 4 GB RAM | 10 (if PG) | Single process, default (`concurrency=4, orgShare=2`) |
+| Up to 50 seats | `1m` | SQLite (ok) or PostgreSQL 15+ (preferred) | 2–4 vCPU / 4–8 GB RAM | 15 (if PG) | Single process, default (`concurrency=4, orgShare=2`) |
+| 50–200 seats | `10m` (default) or `5m` | PostgreSQL 15+ | 4 vCPU / 8 GB RAM | 20 | Single process, default (`concurrency=4, orgShare=2`) |
+| 50–200 seats | `1m` | PostgreSQL 15+ (required for low interactive jitter) | 4–8 vCPU / 8–16 GB RAM | 20 | Single process (`concurrency=4–8, orgShare=2–4`) |
+| 200–1,000 seats | `10m` or `5m` | PostgreSQL 15+ | 8 vCPU / 16 GB RAM | 25–30 | Single API + 1 dedicated worker (`concurrency=8, orgShare=4`) |
+| 200–1,000 seats | `1m` | PostgreSQL 15+ (NVMe SSD, regular `VACUUM` / task retention purge) | 8–16 vCPU / 16–32 GB RAM | 30–40 (or PgBouncer) | Dedicated `api` + 2 `worker` processes (or single worker with `concurrency=16, orgShare=8`), plus `connection >= 16` model slots so interactive chat always preempts batch triage |
+
+### Running the capacity benchmark on demand
+
+Run the benchmark on your target deployment hardware before lowering an organization's wake interval to 1 minute or before a release (not executed in default CI):
+
+```sh
+# Both SQLite and PostgreSQL for 200 and 1,000 simulated people over 1 simulated hour (60 ticks)
+WORKSPACE_TEST_DATABASE_URL="postgres://user:pass@127.0.0.1:5432/postgres" \
+  pnpm test:capacity --engine both --people 200,1000 --ticks 60
+
+# Single-engine tuned PostgreSQL probe with custom worker concurrency and pool size
+WORKSPACE_TEST_DATABASE_URL="postgres://user:pass@127.0.0.1:5432/postgres" \
+  pnpm test:capacity --engine postgres --people 1000 --ticks 60 --concurrency 16 --org-share 8 --pool 30
+```

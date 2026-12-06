@@ -431,6 +431,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       await pause();
       return [...fileLocksMap.values()]
         .filter((entry) => entry.workspace === workspace && entry.locked)
+        .sort((a, b) => (a.fileId < b.fileId ? -1 : a.fileId > b.fileId ? 1 : 0))
         .map(({ workspace: _w, ...lock }) => structuredClone(lock));
     },
     async putFileLock(workspace, lock) {
@@ -475,7 +476,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       const set = new Set(approvalIds);
       return [...fileApprovalStepsMap.values()]
         .filter((s) => s.workspace === workspace && set.has(s.approvalId))
-        .sort((a, b) => a.approvalId.localeCompare(b.approvalId) || a.stepOrder - b.stepOrder)
+        .sort((a, b) => (a.approvalId < b.approvalId ? -1 : a.approvalId > b.approvalId ? 1 : 0) || a.stepOrder - b.stepOrder)
         .map(({ workspace: _w, ...step }) => structuredClone(step));
     },
     async putFileApprovalStep(workspace, step) {
@@ -490,7 +491,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         .filter((h) => h.workspace === workspace
           && (!filter.fileId || h.fileId === filter.fileId)
           && (!filter.approvalId || h.approvalId === filter.approvalId))
-        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+        .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .map(({ workspace: _w, ...entry }) => structuredClone(entry));
     },
     async addFileApprovalHistory(workspace, entry) {

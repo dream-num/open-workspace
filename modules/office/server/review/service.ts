@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { agentPage, type DocumentReviewSetting, type DocumentReviewUpdate, type DocumentWorktree, type ReviewLimit, type WorktreeParty, type WorktreePreview } from "@open-workspace/core/office-review";
@@ -393,6 +394,13 @@ export function documentReviews(options: ReviewOptions) {
       if (kept.state !== "submitted") throw new WorkspaceError("conflict", `This worktree is ${kept.state}; only a submitted one is merged.`);
       const drafts = needEngine();
       const caller = callerOf(context);
+      const lock = await documents.lockState?.(caller.workspace, kept.file);
+      if (lock?.locked) {
+        throw new WorkspaceError("conflict", fileLockRefusalMessage(lock), {
+          detail: { reason: "file_locked", lockReason: lock.lockReason ?? "manual", ...(lock.lockedForApprovalId ? { approvalId: lock.lockedForApprovalId } : {}) },
+          retryable: false,
+        });
+      }
       if (input.expectedRevision !== undefined) {
         const { revision } = await collaboration!.open(caller, kept.file);
         if (revision !== input.expectedRevision) throw new WorkspaceError("conflict", `The document is at revision ${revision} now, not ${input.expectedRevision}. Look at the changes again.`, { detail: { revision } });
@@ -401,6 +409,9 @@ export function documentReviews(options: ReviewOptions) {
       if (result.status === "conflict") throw new WorkspaceError("conflict", `The changes do not fit the document as it is now: ${result.message}`);
       const by = partyOf(context);
       const revision = result.status === "merged" ? result.revision : kept.baseRevision;
+      if (result.status === "merged") {
+        await documents.onExternalEdit?.(caller, kept.file, result.revision);
+      }
       // Whoever merges without a review before has reviewed it by merging.
       const reviewed = kept.reviewed?.decision === "approved" ? kept.reviewed : { by, at: now(), decision: "approved" as const };
       const next = await moved({ ...kept, state: "merged", reviewed, merged: { by, at: now(), revision }, updatedAt: now() }, ["submitted"]);

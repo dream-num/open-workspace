@@ -346,7 +346,7 @@ export const files: ServerModule = {
     });
     const docsPort = documentStore(repository);
     services.provide(DOCUMENTS, docsPort);
-    services.provide(FILE_LABELS, fileLabelsPort({ repository, access, announce }));
+    services.provide(FILE_LABELS, fileLabelsPort({ repository, access, announce, assertUnlocked: approvals.assertUnlocked }));
     services.provide(MINUTES_DOCUMENTS, minutesDocuments(repository, documentStore, authorization, checkQuota));
     services.provide(FIRST_DAY_FILES, firstDayFiles(repository, documentStore, memberships, authorization, checkQuota));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
@@ -380,6 +380,28 @@ export const files: ServerModule = {
      * Changes one entry by the catalog's rules and stores the outcome, after asking what each field needs: a star
      * and an opening are the caller's own marks, a name is editing, a new folder is moving there, Trash is trashing.
      */
+    /** Collects `rootId` and every descendant id inside a folder/shared-drive subtree (cycle-safe). */
+    const collectSubtreeIds = (catalog: readonly OwnedFile[], rootId: string): string[] => {
+      const childrenByParent = new Map<string, string[]>();
+      for (const entry of catalog) {
+        if (!entry.parentId) continue;
+        const list = childrenByParent.get(entry.parentId) ?? [];
+        list.push(entry.id);
+        childrenByParent.set(entry.parentId, list);
+      }
+      const seen = new Set<string>([rootId]);
+      const queue = [rootId];
+      while (queue.length) {
+        const current = queue.shift()!;
+        for (const childId of childrenByParent.get(current) ?? []) {
+          if (seen.has(childId)) continue;
+          seen.add(childId);
+          queue.push(childId);
+        }
+      }
+      return [...seen];
+    };
+
     async function change(caller: Caller, id: string, patch: FilePatch, hold?: Parameters<typeof prepareMove>[5], checkMark?: (store: FilesRepository) => Promise<void>) {
       const { workspace, user } = caller;
       const { starred, openedAt, ...fields } = patch;
@@ -398,7 +420,12 @@ export const files: ServerModule = {
         await access.check(caller, id, "edit");
         required.push("edit");
       }
-      if (Object.keys(fields).length) {
+      if ("trashedAt" in fields || "parentId" in fields) {
+        const catalog = await repository.catalog(workspace);
+        for (const targetId of collectSubtreeIds(catalog, id)) {
+          await approvals.assertUnlocked(workspace, targetId);
+        }
+      } else if (Object.keys(fields).length) {
         await approvals.assertUnlocked(workspace, id);
       }
       let checkedKindChange: string | undefined;
@@ -424,8 +451,14 @@ export const files: ServerModule = {
     }
     async function changeEntry(store: FilesRepository, caller: Caller, id: string, fields: FilePatch, required: Action[], move?: Awaited<ReturnType<typeof prepareMove>>, checkedKindChange?: string) {
       const { workspace, user } = caller;
-      await approvals.assertUnlocked(workspace, id, store);
       const catalog = await store.catalog(workspace);
+      if ("trashedAt" in fields || "parentId" in fields) {
+        for (const targetId of collectSubtreeIds(catalog, id)) {
+          await approvals.assertUnlocked(workspace, targetId, store);
+        }
+      } else {
+        await approvals.assertUnlocked(workspace, id, store);
+      }
       const previous = catalog.find((file) => file.id === id);
       if (fields.kind !== undefined && (previous?.kind === "project") !== (fields.kind === "project")) {
         throw new CatalogError("A shared drive cannot be converted to or from another kind.");
@@ -898,7 +931,10 @@ export const files: ServerModule = {
       }, async (request, reply) => {
         const caller = me(request);
         const file = await allowed(caller, request.params.id, "edit");
+        await approvals.assertUnlocked(caller.workspace, file.id);
+        await heldForReview(caller, file.id);
         const body = JSON.stringify(request.body);
+        const contentHash = createHash("sha256").update(body).digest("hex");
         const nextBytes = Buffer.byteLength(body, "utf8");
         const prev = await repository.content(caller.workspace, file.id);
         const prevBytes = Math.max(
@@ -906,7 +942,14 @@ export const files: ServerModule = {
           prev ? (prev.kind === "snapshot" ? Buffer.byteLength(prev.body ?? "", "utf8") : (prev.size ?? 0)) : 0,
         );
         await checkQuota(caller, { fileId: file.id }, Math.max(0, nextBytes - prevBytes), "write");
-        await repository.putContent(caller.workspace, file.id, { kind: "snapshot", body });
+        const reset = await repository.atomically(async (store) => {
+          await approvals.assertUnlocked(caller.workspace, file.id, store);
+          await store.putContent(caller.workspace, file.id, { kind: "snapshot", body });
+          return approvals.onFileEditedInTransaction(store, caller, file, { contentHash, size: nextBytes });
+        });
+        if (reset.resetRequestsToWithdraw.length || reset.resetApprovalIds.length) {
+          await approvals.syncAfterEditReset(caller, file, reset.resetRequestsToWithdraw, reset.resetApprovalIds);
+        }
         return reply.code(204).send();
       });
 
@@ -1312,6 +1355,7 @@ export const files: ServerModule = {
       moveFile: async (caller, id, parentId) => described(await change(caller, id, { parentId })) as FileView,
       allowPersonalToSharedDrive,
       taken,
+      assertUnlocked: approvals.assertUnlocked,
     }));
     // Effective document creation policy (DOCM-001) and organization classification labels (DOCM-002).
     capabilities.push(capability({
@@ -1332,7 +1376,7 @@ export const files: ServerModule = {
         },
       },
     }, (_input, context) => creationPolicyOf(callerOf(context))));
-    capabilities.push(...labelCapabilities({ repository, access, announce }));
+    capabilities.push(...labelCapabilities({ repository, access, announce, assertUnlocked: approvals.assertUnlocked }));
     // Version-bound file approvals, locking and audited unlock (BP55 Step 1).
     capabilities.push(...approvals.capabilities);
     // A move proved against what its source held (ENT-004).

@@ -190,8 +190,9 @@ export function labelCapabilities(options: {
   repository: FilesRepository;
   access: FilesAccess;
   announce: Announce;
+  assertUnlocked?: (workspace: string, fileId: string, store?: FilesRepository) => Promise<void>;
 }): Capability[] {
-  const { repository, access, announce } = options;
+  const { repository, access, announce, assertUnlocked } = options;
   const readOnly = { state: "unavailable" as const, reason: "This file catalog only reads." };
   const cap = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
     definition,
@@ -397,8 +398,10 @@ export function labelCapabilities(options: {
     }, async ({ id, labelId, values }, context) => {
       const caller = callerOf(context);
       await access.check(caller, id, "edit");
+      await assertUnlocked?.(context.workspace, id);
       const now = Date.now();
       return repository.atomically(async (store) => {
+        await assertUnlocked?.(context.workspace, id, store);
         const definition = await store.labelDefinition(context.workspace, labelId);
         if (!definition) throw new WorkspaceError("not_found", "There is no such classification label.");
         if (definition.state !== "active") {
@@ -445,7 +448,9 @@ export function labelCapabilities(options: {
     }, async ({ id, labelId }, context) => {
       const caller = callerOf(context);
       await access.check(caller, id, "edit");
+      await assertUnlocked?.(context.workspace, id);
       return repository.atomically(async (store) => {
+        await assertUnlocked?.(context.workspace, id, store);
         const removed = await store.removeFileLabel(context.workspace, id, labelId);
         if (removed) {
           await announce(caller, driveLabelEvents.fileLabelChanged.type, { fileId: id, labelId, action: "removed" }, id);
@@ -460,8 +465,9 @@ export function fileLabelsPort(options: {
   repository: FilesRepository;
   access: FilesAccess;
   announce: Announce;
+  assertUnlocked?: (workspace: string, fileId: string, store?: FilesRepository) => Promise<void>;
 }): FileLabelsPort {
-  const { repository, access, announce } = options;
+  const { repository, access, announce, assertUnlocked } = options;
   return {
     async listDefinitions(workspace) {
       const defs = await repository.labelDefinitions(workspace, false);
@@ -474,8 +480,10 @@ export function fileLabelsPort(options: {
     },
     async attachLabel(caller, fileId, labelId, values) {
       await access.check(caller, fileId, "edit");
+      await assertUnlocked?.(caller.workspace, fileId);
       const now = Date.now();
       return repository.atomically(async (store) => {
+        await assertUnlocked?.(caller.workspace, fileId, store);
         const definition = await store.labelDefinition(caller.workspace, labelId);
         if (!definition) throw new WorkspaceError("not_found", `Sensitivity label ${labelId} does not exist in this organization.`);
         if (definition.state !== "active") throw new WorkspaceError("invalid_input", `Sensitivity label "${definition.name}" is archived.`);

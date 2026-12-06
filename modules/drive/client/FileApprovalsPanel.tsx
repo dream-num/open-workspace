@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DriveApprovalPolicy, FileVersionsAndApprovals } from "@open-workspace/core/drive-approvals";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -26,16 +26,26 @@ export function FileApprovalsPanel({ file, canEdit, policy, refreshToken, onRequ
   const [status, setStatus] = useState("");
   const [unlockReason, setUnlockReason] = useState("");
   const [comments, setComments] = useState<Record<string, string>>({});
+  const seqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const refresh = useCallback(async () => {
+    const seq = ++seqRef.current;
     if (isContainer(file.kind)) { setLoading(false); return; }
     try {
       const res = await callCapability<FileVersionsAndApprovals>("drive.file.versions", { id: file.id });
+      if (!mountedRef.current || seq !== seqRef.current) return;
       setData(res);
     } catch (err) {
+      if (!mountedRef.current || seq !== seqRef.current) return;
       setError(t(errorText(err)));
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === seqRef.current) setLoading(false);
     }
   }, [file.id, file.kind, t]);
 
@@ -82,7 +92,7 @@ export function FileApprovalsPanel({ file, canEdit, policy, refreshToken, onRequ
     }
   }
 
-  async function handleDecide(approvalId: string, decision: "approved" | "declined", stepId?: string) {
+  async function handleDecide(approvalId: string, decision: "approved" | "declined", stepId?: string, expectedVersion?: number) {
     setBusy(true);
     setError("");
     setStatus("");
@@ -93,6 +103,7 @@ export function FileApprovalsPanel({ file, canEdit, policy, refreshToken, onRequ
         decision,
         ...(comment ? { comment } : {}),
         ...(stepId ? { stepId } : {}),
+        ...(expectedVersion !== undefined ? { expectedVersion } : {}),
       });
       setComments((prev) => ({ ...prev, [approvalId]: "" }));
       setStatus(t(decision === "approved" ? "drive.approvals.approvedNotice" : "drive.approvals.declinedNotice"));
@@ -209,11 +220,11 @@ export function FileApprovalsPanel({ file, canEdit, policy, refreshToken, onRequ
             value={comments[approval.id] ?? ""} onChange={(e) => setComments((prev) => ({ ...prev, [approval.id]: e.target.value }))}/>
           <div className="dr-approval-decide-buttons">
             <button type="button" className="primary" disabled={busy}
-              onClick={() => void handleDecide(approval.id, "approved", approval.actionableStepIds?.[0])}>
+              onClick={() => void handleDecide(approval.id, "approved", approval.actionableStepIds?.[0], approval.versionNumber)}>
               <Check size={14}/>{t("drive.approvals.approve")}
             </button>
             <button type="button" className="text-button" disabled={busy}
-              onClick={() => void handleDecide(approval.id, "declined", approval.actionableStepIds?.[0])}>
+              onClick={() => void handleDecide(approval.id, "declined", approval.actionableStepIds?.[0], approval.versionNumber)}>
               {t("drive.approvals.decline")}
             </button>
           </div>

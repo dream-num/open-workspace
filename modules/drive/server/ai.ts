@@ -92,6 +92,8 @@ export interface DriveAiOptions {
   allowPersonalToSharedDrive: (caller: Caller) => Promise<boolean>;
   /** Records that a file's content was read/exported by a program (ENT-013). */
   taken: (caller: Caller, id: string) => Promise<void>;
+  /** Refuses modifying labels on approval-locked files (BP55). */
+  assertUnlocked?: (workspace: string, fileId: string, store?: FilesRepository) => Promise<void>;
   now?: () => number;
 }
 
@@ -277,7 +279,7 @@ function deterministicSpokenSummary(fileName: string, extracted: ExtractedPdf): 
 }
 
 export function driveAiCapabilities(options: DriveAiOptions): Capability[] {
-  const { repository, access, blobs, announce, models, saveAudioFile, createFolder, moveFile, allowPersonalToSharedDrive, taken } = options;
+  const { repository, access, blobs, announce, models, saveAudioFile, createFolder, moveFile, allowPersonalToSharedDrive, taken, assertUnlocked } = options;
   const now = options.now ?? Date.now;
 
   const requireModelService = (): ModelService => {
@@ -1091,6 +1093,7 @@ export function driveAiCapabilities(options: DriveAiOptions): Capability[] {
               continue;
             }
             const labelApplied = await repository.atomically<{ skippedReason: string } | { labelId: string }>(async (store) => {
+              await assertUnlocked?.(caller.workspace, action.fileId, store);
               const def = await store.labelDefinition(caller.workspace, action.labelId!);
               if (!def || def.state !== "active") {
                 return { skippedReason: "Classification label is no longer active." };

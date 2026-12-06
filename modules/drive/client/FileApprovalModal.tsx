@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type {
   DriveApprovalPolicy, FileApprovalMode, FileApprovalTarget, FileApprovalTargetKind, FileApprovalView,
 } from "@open-workspace/core/drive-approvals";
+import { useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
@@ -28,6 +29,8 @@ export interface FileApprovalModalProps {
 
 export default function FileApprovalModal({ file, policy, onClose, onRequested }: FileApprovalModalProps) {
   const t = useT();
+  const session = useSession();
+  const selfId = session?.principal?.user?.id;
   const [members, setMembers] = useState<OrgMember[]>([]);
   const [groups, setGroups] = useState<OrgGroup[]>([]);
   const [departments, setDepartments] = useState<OrgDepartment[]>([]);
@@ -61,7 +64,16 @@ export default function FileApprovalModal({ file, policy, onClose, onRequested }
   }, []);
 
   const allowExternal = policy?.allowExternalApprovers === true;
-  const selectableMembers = allowExternal ? members : members.filter((m) => m.role !== "guest");
+  const selectableMembers = members
+    .filter((m) => !selfId || m.userId !== selfId)
+    .filter((m) => allowExternal || m.role !== "guest");
+  const todayLocal = (() => {
+    const nowDate = new Date();
+    const y = nowDate.getFullYear();
+    const m = String(nowDate.getMonth() + 1).padStart(2, "0");
+    const d = String(nowDate.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  })();
 
   function addApprover() {
     setError("");
@@ -239,7 +251,7 @@ export default function FileApprovalModal({ file, policy, onClose, onRequested }
         </label>
         <label className="dr-labels-field">
           <span>{t("drive.approvals.dueDate")}</span>
-          <input type="date" aria-label={t("drive.approvals.dueDate")} value={dueDate} onChange={(e) => setDueDate(e.target.value)}/>
+          <input type="date" min={todayLocal} aria-label={t("drive.approvals.dueDate")} value={dueDate} onChange={(e) => setDueDate(e.target.value)}/>
         </label>
       </div>
 

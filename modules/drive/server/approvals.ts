@@ -59,6 +59,8 @@ export const driveApprovalSettings: ServerConfigDefinition[] = [{
   description: "Allow people in this organization, department or group to request approvals on Drive files. Existing approval records remain visible.",
   default: true,
   scopes: ["organization", "department", "group"],
+  narrows: true,
+  restrictiveUnorderedGroups: true,
   effect: "live",
 }, {
   key: DRIVE_APPROVAL_ALLOW_EXTERNAL,
@@ -68,6 +70,7 @@ export const driveApprovalSettings: ServerConfigDefinition[] = [{
   description: "Allow people outside the organization (guests or external email addresses) to be assigned as approvers on Drive files. Off by default.",
   default: false,
   scopes: ["organization", "department", "group"],
+  restrictiveUnorderedGroups: true,
   effect: "live",
 }];
 
@@ -294,30 +297,41 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     if (!requests || !context || approval.status !== "pending") return;
     const active = activeStepsOf(approval.mode, steps);
     for (const step of active) {
-      const internalUsers = step.resolvedUserIds.filter((uid) => !uid.startsWith("external:") && uid !== approval.requestedBy);
+      const internalUsers = step.resolvedUserIds
+        .filter((uid) => !uid.startsWith("external:") && uid !== approval.requestedBy)
+        .filter((uid) => !step.memberDecisions.some((m) => m.userId === uid));
       if (!internalUsers.length) continue;
       if (step.requestId) continue;
       try {
         const created = await requests.ask(context, {
           kind: "confirmation",
-          key: `drive.file.approval:${approval.id}:${step.id}:v${approval.versionNumber}:r${approval.resetCount}`,
+          key: `drive.file.approval:${approval.id}:${step.id}:v${approval.versionNumber}:r${approval.resetCount}:m${step.memberDecisions.length}`,
           route: [internalUsers.map((uid) => ({ kind: "person" as const, id: uid }))],
+          escalateToAdministrators: false,
           capability: "drive.approval.decide",
           description: `Approve file "${fileName}" (version ${approval.versionNumber})`,
           resource: { type: "drive.file", id: approval.fileId, name: fileName },
-          shown: { targetVersion: String(approval.versionNumber) },
+          shown: {
+            targetVersion: String(approval.versionNumber),
+            ...(approval.dueAt ? { dueAt: new Date(approval.dueAt).toISOString() } : {}),
+          },
           ...(approval.message ? { message: approval.message } : {}),
-          ...(approval.dueAt ? { expiresAt: approval.dueAt } : {}),
-          payload: { approvalId: approval.id, stepId: step.id, fileId: approval.fileId, versionNumber: approval.versionNumber },
+          payload: {
+            approvalId: approval.id,
+            stepId: step.id,
+            fileId: approval.fileId,
+            versionNumber: approval.versionNumber,
+            ...(approval.dueAt ? { dueAt: approval.dueAt } : {}),
+          },
         });
         await repository.atomically(async (store) => {
           const freshSteps = await store.fileApprovalSteps(context.workspace, approval.id);
           const freshStep = freshSteps.find((s) => s.id === step.id);
-          if (freshStep && freshStep.decision === "pending") {
+          if (freshStep && freshStep.decision === "pending" && !freshStep.requestId) {
             await store.putFileApprovalStep(context.workspace, { ...freshStep, requestId: created.id });
           }
           const freshApproval = await store.fileApproval(context.workspace, approval.id);
-          if (freshApproval && !freshApproval.requestId) {
+          if (freshApproval && freshApproval.status === "pending" && !freshApproval.requestId) {
             await store.putFileApproval(context.workspace, { ...freshApproval, requestId: created.id });
           }
         });
@@ -490,6 +504,46 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     }
   }
 
+  /** Enforces active membership and external/guest approver policy uniformly across all internal target kinds. */
+  async function filterAndValidateInternalApprovers(
+    workspace: string,
+    candidateIds: readonly string[],
+    requesterId: string,
+    policy: DriveApprovalPolicy,
+    detail: Record<string, unknown>,
+    emptyMessage: string,
+  ): Promise<string[]> {
+    const unique = [...new Set(candidateIds)].filter((uid) => uid && uid !== requesterId);
+    if (!unique.length) throw new WorkspaceError("invalid_input", emptyMessage);
+    const active: string[] = [];
+    if (memberships?.membership) {
+      for (const uid of unique) {
+        const m = await memberships.membership(workspace, uid);
+        if (!m || m.state === "suspended") continue;
+        if (m.role === "guest" && !policy.allowExternalApprovers) {
+          throw new WorkspaceError("forbidden", policy.externalReason ?? "Your organization's policy does not allow external approvers.", {
+            detail: { reason: "external_approvers_disabled", ...detail },
+          });
+        }
+        active.push(uid);
+      }
+    } else {
+      if (!policy.allowExternalApprovers && memberships?.roles) {
+        const roles = await memberships.roles(workspace, unique);
+        for (const uid of unique) {
+          if (roles.get(uid) === "guest") {
+            throw new WorkspaceError("forbidden", policy.externalReason ?? "Your organization's policy does not allow external approvers.", {
+              detail: { reason: "external_approvers_disabled", ...detail },
+            });
+          }
+        }
+      }
+      active.push(...unique);
+    }
+    if (!active.length) throw new WorkspaceError("invalid_input", emptyMessage);
+    return active;
+  }
+
   async function resolveApproverTarget(
     caller: Caller,
     target: FileApprovalTarget,
@@ -546,21 +600,18 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
       if (!await memberships.groupExists(workspace, groupId)) {
         throw new WorkspaceError("not_found", "There is no such group in this organization.");
       }
+      if (caller.context && memberships.canSeeGroupMembers && !await memberships.canSeeGroupMembers(caller.context, groupId)) {
+        throw new WorkspaceError("forbidden", "This organization shows a group's members only to the people in it and to organization administrators.");
+      }
       const rawMembers = await memberships.groupMemberUsers(workspace, groupId);
-      if (!policy.allowExternalApprovers && memberships.roles && rawMembers.length) {
-        const roles = await memberships.roles(workspace, rawMembers);
-        for (const uid of rawMembers) {
-          if (roles.get(uid) === "guest") {
-            throw new WorkspaceError("forbidden", "The selected group includes external guest members, which is not allowed by your organization's approval policy.", {
-              detail: { reason: "external_approvers_disabled", groupId },
-            });
-          }
-        }
-      }
-      const eligible = [...new Set(rawMembers)].filter((uid) => uid !== requesterId);
-      if (!eligible.length) {
-        throw new WorkspaceError("invalid_input", "The selected group has no eligible approvers besides the requester.");
-      }
+      const eligible = await filterAndValidateInternalApprovers(
+        workspace,
+        rawMembers,
+        requesterId,
+        policy,
+        { groupId },
+        "The selected group has no eligible active approvers besides the requester.",
+      );
       const names = await memberships.groupNames?.(workspace, [groupId]);
       return {
         targetKind: "group",
@@ -588,13 +639,21 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
         seen.add(next);
         current = next;
       }
-      const people = await peopleMap(workspace, [current]);
+      const [managerId] = await filterAndValidateInternalApprovers(
+        workspace,
+        [current],
+        requesterId,
+        policy,
+        { manager: current },
+        "No active manager is configured for your account in the organization directory.",
+      );
+      const people = await peopleMap(workspace, [managerId]);
       return {
         targetKind: "manager",
-        targetId: current,
-        targetLabel: `Manager (${nameOf(people, current)})`,
+        targetId: managerId,
+        targetLabel: `Manager (${nameOf(people, managerId)})`,
         requireAll: false,
-        resolvedUserIds: [current],
+        resolvedUserIds: [managerId],
       };
     }
 
@@ -610,28 +669,42 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
           throw new WorkspaceError("not_found", "There is no such active department in this organization.");
         }
         const heads = await memberships.departmentHeadsOf(workspace, explicitDeptId);
-        eligible = [...new Set(heads)].filter((uid) => uid !== requesterId);
-        if (!eligible.length) {
-          throw new WorkspaceError("invalid_input", "No eligible department head is configured for the selected department.");
-        }
+        eligible = await filterAndValidateInternalApprovers(
+          workspace,
+          heads,
+          requesterId,
+          policy,
+          { departmentId: explicitDeptId },
+          "No eligible active department head is configured for the selected department.",
+        );
       } else {
         const chain = memberships.departmentChain ? await memberships.departmentChain(workspace, { user: requesterId }) : [];
         if (!chain.length) {
           throw new WorkspaceError("invalid_input", "You are not assigned to a department. Specify a departmentId explicitly.");
         }
-        // Walk from the requester's primary department up to root until an eligible head (not self) is found.
+        // Walk from the requester's primary department up to root until an eligible active head (not self) is found.
         for (let idx = chain.length - 1; idx >= 0; idx--) {
           const deptId = chain[idx];
           const heads = await memberships.departmentHeadsOf(workspace, deptId);
           const filtered = [...new Set(heads)].filter((uid) => uid !== requesterId);
-          if (filtered.length) {
+          if (!filtered.length) continue;
+          try {
+            eligible = await filterAndValidateInternalApprovers(
+              workspace,
+              filtered,
+              requesterId,
+              policy,
+              { departmentId: deptId },
+              "No eligible active department head is configured in your department hierarchy.",
+            );
             resolvedDeptId = deptId;
-            eligible = filtered;
             break;
+          } catch (error) {
+            if (error instanceof WorkspaceError && error.code === "forbidden") throw error;
           }
         }
         if (!eligible.length || !resolvedDeptId) {
-          throw new WorkspaceError("invalid_input", "No eligible department head is configured in your department hierarchy.");
+          throw new WorkspaceError("invalid_input", "No eligible active department head is configured in your department hierarchy.");
         }
       }
       const depts = memberships.listDepartments ? await memberships.listDepartments(workspace) : [];
@@ -652,20 +725,14 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
         throw new WorkspaceError("not_configured", "Organization roles are not configured yet; assign people, groups, a manager, or a department head.");
       }
       const resolved = await roleResolver.resolveRoleHolders(workspace, roleId, target.departmentId?.trim() || undefined);
-      const eligible = [...new Set(resolved.userIds)].filter((uid) => uid !== requesterId);
-      if (!eligible.length) {
-        throw new WorkspaceError("invalid_input", "No eligible holders were found for the specified organization role.");
-      }
-      if (!policy.allowExternalApprovers && memberships?.roles) {
-        const roles = await memberships.roles(workspace, eligible);
-        for (const uid of eligible) {
-          if (roles.get(uid) === "guest") {
-            throw new WorkspaceError("forbidden", "Organization role includes an external guest holder, which is not allowed by your approval policy.", {
-              detail: { reason: "external_approvers_disabled", roleId },
-            });
-          }
-        }
-      }
+      const eligible = await filterAndValidateInternalApprovers(
+        workspace,
+        resolved.userIds,
+        requesterId,
+        policy,
+        { roleId },
+        "No eligible active holders were found for the specified organization role.",
+      );
       return {
         targetKind: "role",
         targetId: roleId,
@@ -680,14 +747,20 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
       if (!EMAIL_PATTERN.test(email)) {
         throw new WorkspaceError("invalid_input", "A valid email address is required for an external approver.");
       }
-      // Check whether this email actually belongs to an active internal non-guest member.
-      const internalRole = memberships?.membersByAddress ? (await memberships.membersByAddress(workspace, [email])).get(email) : undefined;
-      if (!internalRole || internalRole === "guest") {
-        if (!policy.allowExternalApprovers) {
-          throw new WorkspaceError("forbidden", policy.externalReason ?? "Your organization's policy does not allow external approvers.", {
-            detail: { reason: "external_approvers_disabled", email },
-          });
-        }
+      const requesterEmail = await callerEmailOf(workspace, requesterId);
+      if (requesterEmail && email === requesterEmail) {
+        throw new WorkspaceError("invalid_input", "You cannot assign yourself as an approver on your own file approval request.");
+      }
+      // Reject active internal non-guest emails from being routed as external targets (whether verified or link-joined).
+      const verifiedRole = memberships?.membersByAddress ? (await memberships.membersByAddress(workspace, [email])).get(email) : undefined;
+      const internalRole = verifiedRole ?? (memberships?.memberRoleByEmail ? await memberships.memberRoleByEmail(workspace, email) : undefined);
+      if (internalRole && internalRole !== "guest") {
+        throw new WorkspaceError("invalid_input", "This email belongs to an active member of this organization; assign them as a person target instead of external.");
+      }
+      if (!policy.allowExternalApprovers) {
+        throw new WorkspaceError("forbidden", policy.externalReason ?? "Your organization's policy does not allow external approvers.", {
+          detail: { reason: "external_approvers_disabled", email },
+        });
       }
       return {
         targetKind: "external",
@@ -959,32 +1032,35 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
 
       if (lockOnRequest) {
         const currentLock = await store.fileLock(workspace, freshFile.id);
-        await store.putFileLock(workspace, {
-          ...(currentLock ?? { fileId: freshFile.id }),
-          fileId: freshFile.id,
-          locked: true,
-          lockedBy: user,
-          lockedAt: at,
-          lockReason: "pending_approval",
-          lockedForApprovalId: approvalId,
-          note: message ?? "Locked while under approval review",
-        });
-        await store.addFileApprovalHistory(workspace, {
-          id: randomUUID(),
-          approvalId,
-          fileId: freshFile.id,
-          versionNumber: version.versionNumber,
-          eventKind: "locked",
-          actorId: user,
-          detail: { reason: "pending_approval", approvalId },
-          createdAt: at,
-        });
-        await announce(caller, "drive.file.locked", {
-          fileId: freshFile.id,
-          lockedBy: user,
-          reason: "pending_approval",
-          approvalId,
-        }, freshFile.id);
+        // Never overwrite an existing approved, manual, or active pending_approval lock.
+        if (!currentLock?.locked) {
+          await store.putFileLock(workspace, {
+            ...(currentLock ?? { fileId: freshFile.id }),
+            fileId: freshFile.id,
+            locked: true,
+            lockedBy: user,
+            lockedAt: at,
+            lockReason: "pending_approval",
+            lockedForApprovalId: approvalId,
+            note: message ?? "Locked while under approval review",
+          });
+          await store.addFileApprovalHistory(workspace, {
+            id: randomUUID(),
+            approvalId,
+            fileId: freshFile.id,
+            versionNumber: version.versionNumber,
+            eventKind: "locked",
+            actorId: user,
+            detail: { reason: "pending_approval", approvalId },
+            createdAt: at,
+          });
+          await announce(caller, "drive.file.locked", {
+            fileId: freshFile.id,
+            lockedBy: user,
+            reason: "pending_approval",
+            approvalId,
+          }, freshFile.id);
+        }
       }
 
       return { approval: approvalRecord, steps: stepRecords };
@@ -997,12 +1073,74 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     return view;
   }
 
-  async function canSeeApproval(caller: Caller, approval: StoredFileApproval, steps: StoredFileApprovalStep[], email?: string): Promise<boolean> {
-    if (approval.requestedBy === caller.user) return true;
-    if (steps.some((s) => stepMatchesCaller(s, caller.user, email) || s.decidedBy === caller.user || s.memberDecisions.some((m) => m.userId === caller.user))) {
+  /**
+   * Releases a `pending_approval` lock held by `endingApprovalId` ONLY if no other pending approval
+   * on the same file requested `lockOnRequest: true`; otherwise transfers lock ownership to it.
+   */
+  async function releaseOrTransferPendingLock(
+    store: FilesRepository,
+    caller: Caller,
+    fileId: string,
+    endingApprovalId: string,
+    versionNumber: number,
+    reason: string,
+    at: number,
+  ): Promise<void> {
+    const { workspace, user } = caller;
+    const currentLock = await store.fileLock(workspace, fileId);
+    if (!currentLock?.locked || currentLock.lockReason !== "pending_approval" || currentLock.lockedForApprovalId !== endingApprovalId) {
+      return;
+    }
+    const otherLockHolders = (await store.fileApprovals(workspace, { fileId, status: "pending" }))
+      .filter((entry) => entry.id !== endingApprovalId && entry.lockOnRequest);
+    if (otherLockHolders.length > 0) {
+      const nextHolder = otherLockHolders[0];
+      await store.putFileLock(workspace, {
+        ...currentLock,
+        lockedForApprovalId: nextHolder.id,
+        note: nextHolder.message ?? "Locked while under approval review",
+      });
+      return;
+    }
+    await store.putFileLock(workspace, {
+      ...currentLock,
+      locked: false,
+      unlockedBy: user,
+      unlockedAt: at,
+      unlockReason: reason,
+    });
+    await store.addFileApprovalHistory(workspace, {
+      id: randomUUID(),
+      approvalId: endingApprovalId,
+      fileId,
+      versionNumber,
+      eventKind: "unlocked",
+      actorId: user,
+      detail: { reason, previousApprovalId: endingApprovalId },
+      createdAt: at,
+    });
+    await announce(caller, "drive.file.unlocked", {
+      fileId,
+      unlockedBy: user,
+      reason,
+      previousApprovalId: endingApprovalId,
+    }, fileId);
+  }
+
+  /**
+   * Determines whether a caller without file read access is directly permitted to see an approval:
+   * the requester, anyone who already recorded a decision, or an approver on a currently active step
+   * (so sequential Step 2+ non-readers cannot inspect an approval before it reaches them).
+   */
+  function directlyVisibleTo(callerUserId: string, approval: StoredFileApproval, steps: StoredFileApprovalStep[], email?: string): boolean {
+    if (approval.requestedBy === callerUserId) return true;
+    if (steps.some((s) => s.decidedBy === callerUserId || s.memberDecisions.some((m) => m.userId === callerUserId))) {
       return true;
     }
-    return access.may(caller, approval.fileId, "read");
+    if (approval.status === "pending") {
+      return activeStepsOf(approval.mode, steps).some((s) => stepMatchesCaller(s, callerUserId, email));
+    }
+    return false;
   }
 
   async function listApprovals(
@@ -1012,7 +1150,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     const caller = callerOf(context);
     const { workspace, user } = caller;
     if (filter.fileId) {
-      // Allow file readers OR assigned approvers on this file to list its approvals.
+      // Allow file readers OR directly visible participants (requester, decider, or active-step approver).
       const mayRead = await access.may(caller, filter.fileId, "read");
       const allForFile = await repository.fileApprovals(workspace, { fileId: filter.fileId, status: filter.status });
       const stepsAll = await repository.allFileApprovalSteps(workspace, allForFile.map((a) => a.id));
@@ -1025,7 +1163,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
       const email = await callerEmailOf(workspace, user);
       const visible = mayRead
         ? allForFile
-        : allForFile.filter((a) => a.requestedBy === user || (stepsById.get(a.id) ?? []).some((s) => stepMatchesCaller(s, user, email)));
+        : allForFile.filter((a) => directlyVisibleTo(user, a, stepsById.get(a.id) ?? [], email));
       if (!mayRead && visible.length === 0) {
         await access.check(caller, filter.fileId, "read");
       }
@@ -1049,9 +1187,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     const visible: StoredFileApproval[] = [];
     for (const approval of raw) {
       const steps = stepsById.get(approval.id) ?? [];
-      const directlyInvolved = approval.requestedBy === user
-        || steps.some((s) => stepMatchesCaller(s, user, email) || s.decidedBy === user || s.memberDecisions.some((m) => m.userId === user));
-      let ok = directlyInvolved;
+      let ok = directlyVisibleTo(user, approval, steps, email);
       if (!ok) {
         let canRead = readableCache.get(approval.fileId);
         if (canRead === undefined) {
@@ -1094,22 +1230,30 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     if (!approval) throw new WorkspaceError("not_found", "There is no such file approval request.");
     const steps = await repository.fileApprovalSteps(workspace, id);
     const email = await callerEmailOf(workspace, user);
-    if (!await canSeeApproval(caller, approval, steps, email)) {
+    const mayReadFile = await access.may(caller, approval.fileId, "read");
+    if (!mayReadFile && !directlyVisibleTo(user, approval, steps, email)) {
       throw new WorkspaceError("not_found", "There is no such file approval request.");
     }
     const canManage = await access.may(caller, approval.fileId, "edit");
-    const [[view], historyRows, lock] = await Promise.all([
+    const [[view], historyRows, rawLock] = await Promise.all([
       hydrateApprovals(workspace, [approval], { userId: user, email, canManageFileIds: canManage ? new Set([approval.fileId]) : new Set() }),
       repository.fileApprovalHistory(workspace, { approvalId: id }),
       lockStateOf(workspace, approval.fileId),
     ]);
+    const lock: FileLockState = mayReadFile
+      ? rawLock
+      : {
+        fileId: approval.fileId,
+        locked: rawLock.locked,
+        ...(rawLock.locked && rawLock.lockReason ? { lockReason: rawLock.lockReason } : {}),
+      };
     const history = await hydrateHistory(workspace, historyRows);
     return { ...view, history, lock };
   }
 
   async function decideApproval(
     context: ExecutionContext,
-    input: { id: string; decision: "approved" | "declined"; comment?: string; stepId?: string },
+    input: { id: string; decision: "approved" | "declined"; comment?: string; stepId?: string; expectedVersion?: number },
     sourceRequestId?: string,
   ): Promise<FileApprovalView> {
     const caller = callerOf(context);
@@ -1146,6 +1290,13 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
       if (approval.requestedBy === user) {
         throw new WorkspaceError("forbidden", "You cannot decide your own file approval request.");
       }
+      if (input.expectedVersion !== undefined && approval.versionNumber !== input.expectedVersion) {
+        throw new WorkspaceError(
+          "conflict",
+          `This file was updated to version ${approval.versionNumber} (you were reviewing version ${input.expectedVersion}). Review the latest version before deciding.`,
+          { detail: { reason: "version_changed", expectedVersion: input.expectedVersion, currentVersion: approval.versionNumber }, retryable: false },
+        );
+      }
 
       const assignedSteps = steps.filter((s) => stepMatchesCaller(s, user, email));
       if (!assignedSteps.length) {
@@ -1159,7 +1310,9 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
           throw new WorkspaceError("forbidden", "You are not assigned to the specified approval step.");
         }
       } else {
-        targetStep = assignedSteps.find((s) => s.decision === "pending") ?? assignedSteps[0];
+        targetStep = assignedSteps.find((s) => s.decision === "pending" && !s.memberDecisions.some((m) => m.userId === user))
+          ?? assignedSteps.find((s) => s.decision === "pending")
+          ?? assignedSteps[0];
       }
 
       if (approval.mode === "sequential") {
@@ -1178,6 +1331,14 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
           return { approval, steps, requestsToWithdraw: [] as string[], fileName: "" };
         }
         throw new WorkspaceError("conflict", `This approval step is already ${targetStep.decision}.`, { retryable: false });
+      }
+
+      const priorMemberVote = targetStep.memberDecisions.find((m) => m.userId === user);
+      if (priorMemberVote) {
+        if (priorMemberVote.decision === input.decision) {
+          return { approval, steps, requestsToWithdraw: [] as string[], fileName: "" };
+        }
+        throw new WorkspaceError("conflict", `You already ${priorMemberVote.decision} this approval step.`, { retryable: false });
       }
 
       const fileCatalog = await store.catalog(workspace, [approval.fileId]);
@@ -1256,33 +1417,8 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
           locked: false,
         }, approval.fileId);
 
-        // Release pending_approval lock if this request locked the file during review.
-        const currentLock = await store.fileLock(workspace, approval.fileId);
-        if (currentLock?.locked && currentLock.lockReason === "pending_approval" && currentLock.lockedForApprovalId === approval.id) {
-          await store.putFileLock(workspace, {
-            ...currentLock,
-            locked: false,
-            unlockedBy: user,
-            unlockedAt: at,
-            unlockReason: "Approval request declined",
-          });
-          await store.addFileApprovalHistory(workspace, {
-            id: randomUUID(),
-            approvalId: approval.id,
-            fileId: approval.fileId,
-            versionNumber: approval.versionNumber,
-            eventKind: "unlocked",
-            actorId: user,
-            detail: { reason: "Approval request declined", previousApprovalId: approval.id },
-            createdAt: at,
-          });
-          await announce(caller, "drive.file.unlocked", {
-            fileId: approval.fileId,
-            unlockedBy: user,
-            reason: "Approval request declined",
-            previousApprovalId: approval.id,
-          }, approval.fileId);
-        }
+        // Release or transfer pending_approval lock if this request held it during review.
+        await releaseOrTransferPendingLock(store, caller, approval.fileId, approval.id, approval.versionNumber, "Approval request declined", at);
 
         return { approval: declinedApproval, steps: await store.fileApprovalSteps(workspace, approval.id), requestsToWithdraw, fileName: file.name };
       }
@@ -1302,9 +1438,11 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
         comment: comment ?? targetStep.comment,
         decidedBy: stepComplete ? user : targetStep.decidedBy,
         decidedAt: stepComplete ? at : targetStep.decidedAt,
+        // On partial requireAll votes, clear requestId so a fresh AP3 request is issued for remaining undecided members.
+        requestId: stepComplete ? targetStep.requestId : undefined,
         memberDecisions: nextMemberDecisions,
       };
-      if (stepComplete && targetStep.requestId) requestsToWithdraw.push(targetStep.requestId);
+      if (targetStep.requestId) requestsToWithdraw.push(targetStep.requestId);
       await store.putFileApprovalStep(workspace, updatedStep);
 
       await store.addFileApprovalHistory(workspace, {
@@ -1404,7 +1542,12 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
         return { approval: completedApproval, steps: allUpdatedSteps, requestsToWithdraw, fileName: file.name };
       }
 
-      const nextApproval: StoredFileApproval = { ...approval, updatedAt: at };
+      const nextApproval: StoredFileApproval = {
+        ...approval,
+        // Clear top-level requestId when the active request was ended on a partial requireAll vote.
+        ...(approval.requestId && requestsToWithdraw.includes(approval.requestId) ? { requestId: undefined } : {}),
+        updatedAt: at,
+      };
       await store.putFileApproval(workspace, nextApproval);
       return { approval: nextApproval, steps: allUpdatedSteps, requestsToWithdraw, fileName: file.name };
     });
@@ -1412,7 +1555,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     if (outcome.requestsToWithdraw.length) {
       await withdrawRequests(workspace, outcome.requestsToWithdraw, `Approval step was ${input.decision}.`, sourceRequestId);
     }
-    if (outcome.approval.status === "pending" && outcome.approval.mode === "sequential" && outcome.fileName) {
+    if (outcome.approval.status === "pending" && outcome.fileName) {
       await issueRequestsForActiveSteps(context, outcome.approval, outcome.fileName, outcome.steps);
     }
 
@@ -1422,7 +1565,10 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     return view;
   }
 
-  async function cancelApproval(context: ExecutionContext, id: string, reason?: string): Promise<FileApprovalView> {
+  async function cancelApproval(context: ExecutionContext, id: string, reason?: string, sourceRequestId?: string): Promise<FileApprovalView> {
+    if (context.role === "guest" && context.actor.kind !== "service") {
+      throw new WorkspaceError("forbidden", "Guests cannot perform this file approval action.");
+    }
     const caller = callerOf(context);
     const { workspace, user } = caller;
     const existing = await repository.fileApproval(workspace, id);
@@ -1475,39 +1621,14 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
         locked: false,
       }, current.fileId);
 
-      // Release pending_approval lock if held by this cancelled approval.
-      const currentLock = await store.fileLock(workspace, current.fileId);
-      if (currentLock?.locked && currentLock.lockReason === "pending_approval" && currentLock.lockedForApprovalId === id) {
-        await store.putFileLock(workspace, {
-          ...currentLock,
-          locked: false,
-          unlockedBy: user,
-          unlockedAt: at,
-          unlockReason: cleanReason ?? "Approval request cancelled",
-        });
-        await store.addFileApprovalHistory(workspace, {
-          id: randomUUID(),
-          approvalId: id,
-          fileId: current.fileId,
-          versionNumber: current.versionNumber,
-          eventKind: "unlocked",
-          actorId: user,
-          detail: { reason: cleanReason ?? "Approval request cancelled", previousApprovalId: id },
-          createdAt: at,
-        });
-        await announce(caller, "drive.file.unlocked", {
-          fileId: current.fileId,
-          unlockedBy: user,
-          reason: cleanReason ?? "Approval request cancelled",
-          previousApprovalId: id,
-        }, current.fileId);
-      }
+      // Release or transfer pending_approval lock if held by this cancelled approval.
+      await releaseOrTransferPendingLock(store, caller, current.fileId, id, current.versionNumber, cleanReason ?? "Approval request cancelled", at);
 
       return { approval: cancelled, requestsToWithdraw: toWithdraw };
     });
 
     if (requestsToWithdraw.length) {
-      await withdrawRequests(workspace, requestsToWithdraw, cleanReason ?? "Approval request was cancelled.");
+      await withdrawRequests(workspace, requestsToWithdraw, cleanReason ?? "Approval request was cancelled.", sourceRequestId);
     }
     const email = await callerEmailOf(workspace, user);
     const [view] = await hydrateApprovals(workspace, [approval], { userId: user, email, canManageFileIds: canEditFile ? new Set([approval.fileId]) : new Set() });
@@ -1515,6 +1636,9 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
   }
 
   async function lockFile(context: ExecutionContext, fileId: string, reason?: string): Promise<FileLockState> {
+    if (context.role === "guest" && context.actor.kind !== "service") {
+      throw new WorkspaceError("forbidden", "Guests cannot perform this file approval action.");
+    }
     const caller = callerOf(context);
     const { workspace, user } = caller;
     await access.check(caller, fileId, "edit");
@@ -1560,6 +1684,9 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
   }
 
   async function unlockFile(context: ExecutionContext, fileId: string, reason?: string): Promise<FileLockState> {
+    if (context.role === "guest" && context.actor.kind !== "service") {
+      throw new WorkspaceError("forbidden", "Guests cannot perform this file approval action.");
+    }
     const caller = callerOf(context);
     const { workspace, user } = caller;
     // Unlocking requires editor (or manager/owner) permission on the file!
@@ -1709,12 +1836,12 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     };
   }
 
-  // Hook into AP3 so approving or declining a linked file-approval request via phone/link (`workspace.request.decide`)
-  // propagates directly into Drive's file approval workflow.
+  // Hook into AP3 so approving, declining, or cancelling a linked file-approval request via phone/link
+  // (`workspace.request.decide` / `workspace.request.cancel`) stays atomically synchronized with Drive.
   requests?.registerDecisionHandler?.({
     capability: "drive.approval.decide",
     async decide(request, decider, decision, reason) {
-      const payload = request.payload as { approvalId?: string; stepId?: string } | undefined;
+      const payload = request.payload as { approvalId?: string; stepId?: string; versionNumber?: number } | undefined;
       if (!payload?.approvalId) return;
       await decideApproval(
         decider,
@@ -1723,9 +1850,15 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
           decision: decision === "approve" ? "approved" : "declined",
           ...(reason ? { comment: reason } : {}),
           ...(payload.stepId ? { stepId: payload.stepId } : {}),
+          ...(typeof payload.versionNumber === "number" ? { expectedVersion: payload.versionNumber } : {}),
         },
         request.id,
       );
+    },
+    async cancel(request, context) {
+      const payload = request.payload as { approvalId?: string } | undefined;
+      if (!payload?.approvalId) return;
+      await cancelApproval(context, payload.approvalId, "Cancelled via workspace requests", request.id);
     },
   });
 
@@ -1860,13 +1993,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     },
   };
 
-  const noGuests = (context: ExecutionContext) => {
-    if (repository.readOnly) return readOnly;
-    if (context.role === "guest" && context.actor.kind !== "service") {
-      return { state: "unsupported" as const, reason: "Guests cannot perform this file approval action." };
-    }
-    return { state: "ready" as const };
-  };
+  const writableOnly = () => (repository.readOnly ? readOnly : { state: "ready" as const });
 
   const capabilities: Capability[] = [
     {
@@ -1895,7 +2022,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
         },
         output: approvalSchema,
       } satisfies CapabilityDefinition,
-      availability: noGuests,
+      availability: writableOnly,
       run: (input, context) => requestApproval(context, input as Parameters<typeof requestApproval>[1]),
     },
     {
@@ -1961,6 +2088,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
             decision: { enum: ["approved", "declined"], description: "Approver's decision: approved or declined." },
             comment: { type: "string", maxLength: MAX_COMMENT, description: "Optional reviewer comment." },
             stepId: { type: "string", minLength: 1, description: "Optional specific step id when the caller appears on multiple steps." },
+            expectedVersion: { type: "integer", minimum: 1, description: "Optional file version number inspected by the reviewer; rejects with 409 conflict if the file moved to a newer version." },
           },
         },
         output: approvalSchema,
@@ -1993,7 +2121,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
         },
         output: approvalSchema,
       } satisfies CapabilityDefinition,
-      availability: noGuests,
+      availability: writableOnly,
       run: ({ id, reason }: { id: string; reason?: string }, context) => cancelApproval(context, id, reason),
     },
     {
@@ -2015,7 +2143,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
         },
         output: lockStateSchema,
       } satisfies CapabilityDefinition,
-      availability: noGuests,
+      availability: writableOnly,
       run: ({ id, reason }: { id: string; reason?: string }, context) => lockFile(context, id, reason),
     },
     {
@@ -2037,7 +2165,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
         },
         output: lockStateSchema,
       } satisfies CapabilityDefinition,
-      availability: noGuests,
+      availability: writableOnly,
       run: ({ id, reason }: { id: string; reason?: string }, context) => unlockFile(context, id, reason),
     },
     {

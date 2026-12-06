@@ -499,4 +499,315 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Verify DRIVE_APPROVALS_PORT is exposed cleanly for Wave 2 modules/approvals.
     assert.ok(approvalsPort, "DRIVE_APPROVALS_PORT provided");
   });
+
+  test(`BP55 Step 1 (${engine}): security hardening regressions (Findings 1-10 & 13)`, async (context) => {
+    const env = await setup(context, engine);
+    const { ok, createFile, capability, call, setSetting, share, app, database, ada, grace, linus, bob, gus } = env;
+
+    // --- Finding 1: PUT /import/:id/snapshot enforces lock and resets pending approvals ---
+    const snapDoc = await createFile({ name: "Imported Snap", kind: "doc" }, ada.headers);
+    await share(snapDoc.id, grace.id, "editor");
+    const snapAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: snapDoc.id, approvers: [{ kind: "user", userId: grace.id }],
+    }, ada.headers);
+    const snapPut1 = await call("PUT", routes.importedSnapshot(snapDoc.id), { id: snapDoc.id, title: "v2" }, ada.headers);
+    assert.equal(snapPut1.status, 204, JSON.stringify(snapPut1.body));
+    const snapAfterEdit = await ok<FileApprovalDetailView>("drive.approval.get", { id: snapAp.id }, ada.headers);
+    assert.equal(snapAfterEdit.resetCount, 1, "PUT /import/:id/snapshot resets active approval");
+    assert.equal(snapAfterEdit.versionNumber, 2);
+    await ok("drive.approval.decide", { id: snapAp.id, decision: "approved", expectedVersion: 2 }, grace.headers);
+    const snapPutLocked = await call("PUT", routes.importedSnapshot(snapDoc.id), { id: snapDoc.id, title: "tampered" }, ada.headers);
+    assert.equal(snapPutLocked.status, 409, "PUT /import/:id/snapshot refused on locked file");
+
+    // --- Finding 2: Approved lock never overwritten by lockOnRequest; concurrent pending locks transfer on decline/cancel ---
+    const hijackAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: snapDoc.id, approvers: [{ kind: "user", userId: grace.id }], lockOnRequest: true,
+    }, ada.headers);
+    const lockDuringHijack = (await ok<FileVersionsAndApprovals>("drive.file.versions", { id: snapDoc.id }, ada.headers)).lock;
+    assert.equal(lockDuringHijack.lockReason, "approved", "existing approved lock is never overwritten");
+    assert.equal(lockDuringHijack.lockedForApprovalId, snapAp.id);
+    await ok("drive.approval.decide", { id: hijackAp.id, decision: "declined" }, grace.headers);
+    const lockAfterHijackDecline = (await ok<FileVersionsAndApprovals>("drive.file.versions", { id: snapDoc.id }, ada.headers)).lock;
+    assert.equal(lockAfterHijackDecline.locked, true, "declining second approval cannot unlock approved file");
+    assert.equal(lockAfterHijackDecline.lockReason, "approved");
+
+    // Two concurrent pending lockOnRequest approvals transfer lock ownership until both end.
+    const xferDoc = await createFile({ name: "Transfer Lock Doc", kind: "doc" }, ada.headers);
+    await share(xferDoc.id, grace.id, "editor");
+    await share(xferDoc.id, linus.id, "editor");
+    const apA = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: xferDoc.id, approvers: [{ kind: "user", userId: grace.id }], lockOnRequest: true,
+    }, ada.headers);
+    const apB = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: xferDoc.id, approvers: [{ kind: "user", userId: linus.id }], lockOnRequest: true,
+    }, ada.headers);
+    assert.equal((await ok<FileVersionsAndApprovals>("drive.file.versions", { id: xferDoc.id }, ada.headers)).lock.lockedForApprovalId, apA.id);
+    await ok("drive.approval.cancel", { id: apA.id }, ada.headers);
+    const transferred = (await ok<FileVersionsAndApprovals>("drive.file.versions", { id: xferDoc.id }, ada.headers)).lock;
+    assert.equal(transferred.locked, true, "cancelling apA transfers pending lock to apB instead of unlocking");
+    assert.equal(transferred.lockedForApprovalId, apB.id);
+    await ok("drive.approval.decide", { id: apB.id, decision: "declined" }, linus.headers);
+    assert.equal((await ok<FileVersionsAndApprovals>("drive.file.versions", { id: xferDoc.id }, ada.headers)).lock.locked, false);
+
+    // --- Finding 3: POST /files/:id/unit initial rejected on locked file; lazy blank open does not reset pending approval; office.worktree.merge resets & respects lock ---
+    const unitLocked = await call("POST", routes.fileUnit(snapDoc.id), { initial: { id: snapDoc.id, title: "injected" } }, ada.headers);
+    assert.equal(unitLocked.status, 409, `POST /files/:id/unit with initial refused on locked file: ${JSON.stringify(unitLocked.body)}`);
+
+    const unopenedDoc = await createFile({ name: "Unopened Pending Doc", kind: "doc" }, ada.headers);
+    await share(unopenedDoc.id, grace.id, "editor");
+    const unopenedAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: unopenedDoc.id, approvers: [{ kind: "user", userId: grace.id }],
+    }, ada.headers);
+    const lazyOpen = await call("POST", routes.fileUnit(unopenedDoc.id), {}, ada.headers);
+    assert.equal(lazyOpen.status, 200, JSON.stringify(lazyOpen.body));
+    const unopenedApAfter = await ok<FileApprovalDetailView>("drive.approval.get", { id: unopenedAp.id }, ada.headers);
+    assert.equal(unopenedApAfter.resetCount, 0, "lazy blank open on POST /files/:id/unit must not reset pending approval");
+
+    const wtDoc = await createFile({ name: "Worktree Review Doc", kind: "doc" }, ada.headers);
+    await ok("office.doc.write", { id: wtDoc.id, text: "Base draft" }, ada.headers);
+    await share(wtDoc.id, grace.id, "editor");
+    await share(wtDoc.id, linus.id, "editor");
+    await setSetting("features.worktree.enabled", true, "organization");
+    await ok("office.review.update", { id: wtDoc.id, expectedVersion: 0, enabled: true }, ada.headers);
+    const agentApp = await app("Review Writer App", ada.headers, "read write");
+    const wtWriteRes = await capability("office.doc.write", { id: wtDoc.id, text: "Proposed worktree edit" }, agentApp.headers);
+    assert.equal(wtWriteRes.status, 200, JSON.stringify(wtWriteRes.body));
+    const worktrees = await ok<{ id: string; state: string }[]>("office.worktree.list", { id: wtDoc.id }, ada.headers);
+    assert.ok(worktrees.length >= 1, "worktree created for app edit");
+    const wt1 = worktrees[0];
+    if (wt1.state === "written") {
+      await ok("office.worktree.submit", { id: wtDoc.id, worktree: wt1.id }, agentApp.headers);
+    }
+    const wtAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: wtDoc.id, mode: "sequential",
+      approvers: [{ kind: "user", userId: grace.id }, { kind: "user", userId: linus.id }],
+    }, ada.headers);
+    await ok("drive.approval.decide", { id: wtAp.id, decision: "approved", expectedVersion: wtAp.versionNumber }, grace.headers);
+    // Merging worktree synchronously resets Grace's approval!
+    await ok("office.worktree.merge", { id: wtDoc.id, worktree: wt1.id }, ada.headers);
+    const wtApAfterMerge = await ok<FileApprovalDetailView>("drive.approval.get", { id: wtAp.id }, ada.headers);
+    assert.equal(wtApAfterMerge.resetCount, 1, "office.worktree.merge resets active approval synchronously");
+    assert.equal(wtApAfterMerge.steps[0].decision, "pending");
+    // Complete approval -> locks file -> subsequent worktree merge is rejected with 409!
+    await ok("drive.approval.decide", { id: wtAp.id, decision: "approved", expectedVersion: wtApAfterMerge.versionNumber }, grace.headers);
+    await ok("drive.approval.decide", { id: wtAp.id, decision: "approved", expectedVersion: wtApAfterMerge.versionNumber }, linus.headers);
+    const wtWrite2 = await capability("office.doc.write", { id: wtDoc.id, text: "Second worktree after lock" }, agentApp.headers);
+    if (wtWrite2.status === 200) {
+      const wtList2 = await ok<{ id: string; state: string }[]>("office.worktree.list", { id: wtDoc.id }, ada.headers);
+      const wt2 = wtList2.find((w) => w.id !== wt1.id);
+      if (wt2) {
+        if (wt2.state === "written") await ok("office.worktree.submit", { id: wtDoc.id, worktree: wt2.id }, agentApp.headers);
+        const mergeLocked = await capability("office.worktree.merge", { id: wtDoc.id, worktree: wt2.id }, ada.headers);
+        assert.equal(mergeLocked.status, 409, "office.worktree.merge refused on approval-locked file");
+      }
+    }
+
+    // --- Finding 4: Parent folder trash & move blocked when descendant file is locked ---
+    const parentFolder = await createFile({ name: "Protected Parent", kind: "folder" }, ada.headers);
+    const nestedFolder = await createFile({ name: "Nested Child", kind: "folder", parentId: parentFolder.id }, ada.headers);
+    const destFolder = await createFile({ name: "Move Target", kind: "folder" }, ada.headers);
+    const nestedLockedFile = await createFile({ name: "Locked Inside.doc", kind: "doc", parentId: nestedFolder.id }, ada.headers);
+    await ok("drive.file.lock", { id: nestedLockedFile.id, reason: "Locked inside subtree" }, ada.headers);
+    assert.equal((await capability("drive.file.trash", { id: parentFolder.id }, ada.headers)).status, 409, "trashing ancestor of locked file refused");
+    assert.equal((await capability("drive.file.update", { id: parentFolder.id, folder: destFolder.id }, ada.headers)).status, 409, "moving ancestor of locked file via capability refused");
+    assert.equal((await call("PATCH", routes.file(parentFolder.id), { parentId: destFolder.id }, ada.headers)).status, 409, "moving ancestor of locked file via PATCH refused");
+    await ok("drive.file.unlock", { id: nestedLockedFile.id, reason: "Allow move/trash" }, ada.headers);
+    await ok("drive.file.update", { id: parentFolder.id, folder: destFolder.id }, ada.headers);
+    await ok("drive.file.trash", { id: parentFolder.id }, ada.headers);
+
+    // --- Finding 5: Stale expectedVersion rejected with 409 (TOCTOU) ---
+    const raceDoc = await createFile({ name: "TOCTOU Doc", kind: "doc" }, ada.headers);
+    await ok("office.doc.write", { id: raceDoc.id, text: "v1" }, ada.headers);
+    await share(raceDoc.id, grace.id, "editor");
+    const raceAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: raceDoc.id, approvers: [{ kind: "user", userId: grace.id }],
+    }, ada.headers);
+    await ok("office.doc.write", { id: raceDoc.id, text: "v2 edited", mode: "replace" }, ada.headers);
+    const staleDecide = await capability("drive.approval.decide", {
+      id: raceAp.id, decision: "approved", expectedVersion: raceAp.versionNumber,
+    }, grace.headers);
+    assert.equal(staleDecide.status, 409, `stale expectedVersion rejected: ${JSON.stringify(staleDecide.body)}`);
+    assert.equal(staleDecide.body.detail?.reason, "version_changed");
+    await ok("drive.approval.decide", { id: raceAp.id, decision: "approved", expectedVersion: raceAp.versionNumber + 1 }, grace.headers);
+
+    // --- Finding 6, 8 & 13: AP3 requireAll multi-user re-issue, no split-brain, no service-account admin escalation, dueAt & cancel sync ---
+    const reqAllGroup = await ok<{ id: string }>("organization.group.create", { name: "All Signers" }, ada.headers);
+    await ok("organization.group.member.add", { id: reqAllGroup.id, kind: "user", member: grace.id }, ada.headers);
+    await ok("organization.group.member.add", { id: reqAllGroup.id, kind: "user", member: linus.id }, ada.headers);
+    const allDoc = await createFile({ name: "All Sign Doc", kind: "doc" }, ada.headers);
+    await share(allDoc.id, grace.id, "editor");
+    await share(allDoc.id, linus.id, "editor");
+    const shortDueAt = Date.now() + 60_000;
+    const allAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: allDoc.id,
+      approvers: [{ kind: "group", groupId: reqAllGroup.id, requireAll: true }],
+      dueAt: shortDueAt,
+    }, ada.headers);
+    const req1Id = allAp.steps[0].requestId;
+    assert.ok(req1Id, "first AP3 request issued for requireAll group");
+    // Finding 13: soft dueAt must NOT set a premature hard AP3 expiresAt!
+    const storedReq1 = await database.work.requests.get(req1Id);
+    assert.ok(storedReq1 && storedReq1.expiresAt > shortDueAt, "AP3 expiresAt uses org lifetime, not premature soft dueAt");
+
+    // Grace approves via AP3 -> step stays pending AND a fresh AP3 request is issued for remaining member Linus!
+    const gAp3 = await capability("workspace.request.decide", { id: req1Id, decision: "approve" }, grace.headers);
+    assert.equal(gAp3.status, 200, JSON.stringify(gAp3.body));
+    const afterG = await ok<FileApprovalDetailView>("drive.approval.get", { id: allAp.id }, ada.headers);
+    assert.equal(afterG.status, "pending");
+    assert.equal(afterG.steps[0].memberDecisions?.length, 1);
+    const req2Id = afterG.steps[0].requestId;
+    assert.ok(req2Id && req2Id !== req1Id, "fresh AP3 request issued for remaining undecided member Linus");
+
+    // Finding 8: duplicate vote by Grace is idempotent (no duplicate history/events); opposing vote is 409!
+    const historyCountBefore = afterG.history.length;
+    await ok("drive.approval.decide", { id: allAp.id, decision: "approved" }, grace.headers);
+    const afterDup = await ok<FileApprovalDetailView>("drive.approval.get", { id: allAp.id }, ada.headers);
+    assert.equal(afterDup.history.length, historyCountBefore, "idempotent duplicate vote adds no duplicate history");
+    assert.equal((await capability("drive.approval.decide", { id: allAp.id, decision: "declined" }, grace.headers)).status, 409, "opposing vote after approving rejected with 409");
+
+    // Linus approves via fresh AP3 request req2 -> completes & locks!
+    const lAp3 = await capability("workspace.request.decide", { id: req2Id, decision: "approve" }, linus.headers);
+    assert.equal(lAp3.status, 200, JSON.stringify(lAp3.body));
+    const afterL = await ok<FileApprovalDetailView>("drive.approval.get", { id: allAp.id }, ada.headers);
+    assert.equal(afterL.status, "approved");
+    assert.equal(afterL.lock.locked, true);
+
+    // Finding 13: workspace.request.cancel synchronizes Drive approval cancellation and releases pending lock!
+    const cancelSyncDoc = await createFile({ name: "Cancel Sync Doc", kind: "doc" }, ada.headers);
+    await share(cancelSyncDoc.id, grace.id, "editor");
+    const cancelSyncAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: cancelSyncDoc.id, approvers: [{ kind: "user", userId: grace.id }], lockOnRequest: true,
+    }, ada.headers);
+    assert.ok(cancelSyncAp.steps[0].requestId);
+    const ap3CancelRes = await capability("workspace.request.cancel", { id: cancelSyncAp.steps[0].requestId }, ada.headers);
+    assert.equal(ap3CancelRes.status, 200, JSON.stringify(ap3CancelRes.body));
+    const afterAp3Cancel = await ok<FileApprovalDetailView>("drive.approval.get", { id: cancelSyncAp.id }, ada.headers);
+    assert.equal(afterAp3Cancel.status, "cancelled", "workspace.request.cancel cancels Drive approval");
+    assert.equal(afterAp3Cancel.lock.locked, false, "workspace.request.cancel releases pending_approval lock");
+
+    // Finding 6: AP3 split-brain prevention — when Drive refuses inside handler.decide (e.g. file trashed),
+    // the AP3 request stays "waiting" so it can succeed once the file is restored!
+    const sbDoc = await createFile({ name: "Split Brain Doc", kind: "doc" }, ada.headers);
+    await share(sbDoc.id, grace.id, "editor");
+    const sbAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: sbDoc.id, approvers: [{ kind: "user", userId: grace.id }],
+    }, ada.headers);
+    const sbReqId = sbAp.steps[0].requestId!;
+    await ok("drive.file.trash", { id: sbDoc.id }, ada.headers);
+    const sbFail = await capability("workspace.request.decide", { id: sbReqId, decision: "approve" }, grace.headers);
+    assert.equal(sbFail.status, 409, "AP3 decide refuses when Drive rejects trashed file");
+    assert.equal((await database.work.requests.get(sbReqId))?.state, "waiting", "AP3 request stays waiting on Drive refusal (no split-brain)");
+    await ok("drive.file.restore", { id: sbDoc.id }, ada.headers);
+    const sbOk = await capability("workspace.request.decide", { id: sbReqId, decision: "approve" }, grace.headers);
+    assert.equal(sbOk.status, 200, "same AP3 request succeeds cleanly after restore");
+    assert.equal((await ok<FileApprovalDetailView>("drive.approval.get", { id: sbAp.id }, ada.headers)).status, "approved");
+
+    // Finding 6: Service account requesting approval must NOT append [administrators] escalation stage to AP3 route!
+    const saIssued = await ok<{ account: { id: string }; credential: { secret: string } }>("identity.serviceaccount.create", {
+      name: "Approval Bot", purpose: "Submits quarterly reports for sign-off", responsible: ada.id,
+    }, ada.headers);
+    const saTokenRes = await call("POST", "/workspace-api/oauth/token", new URLSearchParams({
+      grant_type: "client_credentials", client_id: saIssued.account.id, client_secret: saIssued.credential.secret,
+    }).toString(), { "content-type": "application/x-www-form-urlencoded" });
+    assert.equal(saTokenRes.status, 200, JSON.stringify(saTokenRes.body));
+    const saHeaders: Headers = { authorization: `Bearer ${saTokenRes.body.access_token}` };
+    const sharedDrive = await ok<{ id: string }>("drive.drive.create", { name: "Bot Approvals Drive" }, ada.headers);
+    await ok("drive.drive.member.add", { id: sharedDrive.id, userId: saIssued.account.id, role: "contentManager" }, ada.headers);
+    await ok("drive.drive.member.add", { id: sharedDrive.id, userId: grace.id, role: "contentManager" }, ada.headers);
+    const botDoc = await createFile({ name: "Bot Report", kind: "doc", parentId: sharedDrive.id }, ada.headers);
+    const botAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: botDoc.id, approvers: [{ kind: "user", userId: grace.id }],
+    }, saHeaders);
+    assert.ok(botAp.steps[0].requestId, "service account approval creates AP3 request");
+    const botReq = await database.work.requests.get(botAp.steps[0].requestId!);
+    assert.ok(botReq);
+    assert.equal(botReq.route.length, 1, "service account approval has no administrator escalation stage");
+    assert.ok(!botReq.route.flat().some((key) => key.includes("administrators")), `route must not escalate to administrators: ${JSON.stringify(botReq.route)}`);
+
+    // --- Finding 7: Private group membership enumeration blocked for non-member requester ---
+    await ok("organization.organization.update", { groupMembers: "members" }, ada.headers);
+    const secretGroup = await ok<{ id: string }>("organization.group.create", { name: "Executive Board" }, ada.headers);
+    await ok("organization.group.member.add", { id: secretGroup.id, kind: "user", member: linus.id }, ada.headers);
+    const graceDoc = await createFile({ name: "Grace Private Test", kind: "doc" }, grace.headers);
+    const enumAttempt = await capability("drive.approval.request", {
+      fileId: graceDoc.id, approvers: [{ kind: "group", groupId: secretGroup.id }],
+    }, grace.headers);
+    assert.equal(enumAttempt.status, 403, `non-member cannot enumerate private group members: ${JSON.stringify(enumAttempt.body)}`);
+    await ok("organization.organization.update", { groupMembers: "organization" }, ada.headers);
+
+    // --- Finding 8: Parallel approval where caller is on 2 steps auto-selects undecided step ---
+    const parDoc = await createFile({ name: "Dual Step Doc", kind: "doc" }, ada.headers);
+    await share(parDoc.id, grace.id, "editor");
+    await share(parDoc.id, linus.id, "editor");
+    const parAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: parDoc.id, mode: "parallel",
+      approvers: [{ kind: "user", userId: grace.id }, { kind: "group", groupId: reqAllGroup.id, requireAll: true }],
+    }, ada.headers);
+    const p1 = await ok<FileApprovalView>("drive.approval.decide", { id: parAp.id, decision: "approved" }, grace.headers);
+    assert.equal(p1.steps[0].decision, "approved");
+    assert.equal(p1.steps[1].memberDecisions?.length ?? 0, 0);
+    const p2 = await ok<FileApprovalView>("drive.approval.decide", { id: parAp.id, decision: "approved" }, grace.headers);
+    assert.equal(p2.steps[1].memberDecisions?.length, 1, "second call without stepId auto-selects Grace's second undecided step");
+
+    // --- Finding 9: Label lock enforcement, external email rejection, non-reader sequential Step 2 hiding & lock redaction, guest refusal ---
+    const labelDef = await ok<{ id: string }>("drive.label.definition.create", { name: `LockLbl-${Date.now()}`, color: "blue", fields: [] }, ada.headers);
+    await ok("drive.file.label.set", { id: cancelSyncDoc.id, labelId: labelDef.id, values: {} }, ada.headers);
+    await ok("drive.file.lock", { id: cancelSyncDoc.id, reason: "Sensitive lock note" }, ada.headers);
+    assert.equal((await capability("drive.file.label.set", { id: cancelSyncDoc.id, labelId: labelDef.id, values: {} }, ada.headers)).status, 409, "label.set refused on locked file");
+    assert.equal((await capability("drive.file.label.remove", { id: cancelSyncDoc.id, labelId: labelDef.id }, ada.headers)).status, 409, "label.remove refused on locked file");
+
+    // External email rejecting self email and active internal member email.
+    await setSetting("drive.approvals.allowExternalApprovers", true, "organization");
+    assert.equal((await capability("drive.approval.request", {
+      fileId: parDoc.id, approvers: [{ kind: "external", email: "ada@example.com" }],
+    }, ada.headers)).status, 400, "external target with requester's own email rejected");
+    assert.equal((await capability("drive.approval.request", {
+      fileId: parDoc.id, approvers: [{ kind: "external", email: "grace@example.com" }],
+    }, ada.headers)).status, 400, "external target with active internal member email rejected");
+    await setSetting("drive.approvals.allowExternalApprovers", false, "organization");
+
+    // Non-reader sequential Step 2 hidden before Step 1 completes, and lock redacted once active!
+    const hiddenDoc = await createFile({ name: "Confidential Seq Doc", kind: "doc" }, ada.headers);
+    await ok("drive.file.lock", { id: hiddenDoc.id, reason: "Secret internal lock note" }, ada.headers);
+    await share(hiddenDoc.id, grace.id, "viewer");
+    // Bob is NOT shared on hiddenDoc at all!
+    const seqHiddenAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: hiddenDoc.id, mode: "sequential",
+      approvers: [{ kind: "user", userId: grace.id }, { kind: "user", userId: bob.id }],
+    }, ada.headers);
+    assert.equal((await capability("drive.approval.get", { id: seqHiddenAp.id }, bob.headers)).status, 404, "non-reader Step 2 cannot get approval before Step 1 approves");
+    const bobListBefore = await ok<FileApprovalView[]>("drive.approval.list", {}, bob.headers);
+    assert.ok(!bobListBefore.some((a) => a.id === seqHiddenAp.id), "non-reader Step 2 does not see approval in list before Step 1 approves");
+    // Once Grace approves Step 1, Bob becomes active Step 2: can inspect approval, but lock note is redacted!
+    await ok("drive.approval.decide", { id: seqHiddenAp.id, decision: "approved" }, grace.headers);
+    const bobViewActive = await ok<FileApprovalDetailView>("drive.approval.get", { id: seqHiddenAp.id }, bob.headers);
+    assert.equal(bobViewActive.lock.locked, true);
+    assert.equal(bobViewActive.lock.note, undefined, "lock note redacted for non-reader approver");
+    assert.equal(bobViewActive.lock.lockedByName, undefined, "lockedByName redacted for non-reader approver");
+
+    // Direct guest rejection on cancel/lock/unlock.
+    await share(hiddenDoc.id, gus.id, "editor");
+    assert.equal((await capability("drive.approval.cancel", { id: seqHiddenAp.id }, gus.headers)).status, 403);
+    assert.equal((await capability("drive.file.unlock", { id: hiddenDoc.id }, gus.headers)).status, 403);
+    assert.equal((await capability("drive.file.lock", { id: parDoc.id }, gus.headers)).status, 403);
+
+    // --- Finding 10: Deterministic restrictive-wins resolution on unordered conflicting groups ---
+    const grpAllow = await ok<{ id: string }>("organization.group.create", { name: "Approvals Allow Group" }, ada.headers);
+    const grpDeny = await ok<{ id: string }>("organization.group.create", { name: "Approvals Deny Group" }, ada.headers);
+    await ok("organization.group.member.add", { id: grpAllow.id, kind: "user", member: bob.id }, ada.headers);
+    await ok("organization.group.member.add", { id: grpDeny.id, kind: "user", member: bob.id }, ada.headers);
+    await setSetting("drive.approvals.requestAllowed", true, "group", grpAllow.id);
+    await setSetting("drive.approvals.requestAllowed", false, "group", grpDeny.id);
+    await setSetting("drive.approvals.allowExternalApprovers", true, "group", grpAllow.id);
+    await setSetting("drive.approvals.allowExternalApprovers", false, "group", grpDeny.id);
+    const bobUnordered = await ok<DriveApprovalPolicy>("drive.policy.approvals.get", {}, bob.headers);
+    assert.equal(bobUnordered.requestAllowed, false, "restrictive false deterministically wins across unordered groups for requestAllowed");
+    assert.equal(bobUnordered.allowExternalApprovers, false, "restrictive false deterministically wins across unordered groups for allowExternalApprovers");
+    // Explicit exception order overrides restrictive tie-break!
+    await ok("admin.setting.exception.order.set", { key: "drive.approvals.requestAllowed", groupIds: [grpAllow.id, grpDeny.id] }, ada.headers);
+    await ok("admin.setting.exception.order.set", { key: "drive.approvals.allowExternalApprovers", groupIds: [grpAllow.id, grpDeny.id] }, ada.headers);
+    const bobOrdered = await ok<DriveApprovalPolicy>("drive.policy.approvals.get", {}, bob.headers);
+    assert.equal(bobOrdered.requestAllowed, true, "explicit config.exception.order overrides unordered tie-break");
+    assert.equal(bobOrdered.allowExternalApprovers, true, "explicit config.exception.order overrides unordered tie-break");
+  });
 }

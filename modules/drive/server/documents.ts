@@ -193,22 +193,34 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const key = blobOf(id, content);
       return key && content ? { key, size: content.size ?? file.size, sha256: content.sha256, type: content.mediaType ?? file.mediaType ?? "application/octet-stream" } : undefined;
     },
-    mirror: async (by, id, content, collabRevision) => {
+    mirror: async (by, id, content, collabRevision, opts) => {
       const serialized = JSON.stringify(content.snapshot);
       const hash = createHash("sha256").update(serialized).digest("hex");
       const size = Buffer.byteLength(serialized, "utf8");
+      const skipVersionTracking = Boolean(opts?.skipVersionTracking);
       const mirrored = await repository.atomically(async (store) => {
         const { workspace } = by;
         const file = (await store.catalog(workspace)).find((entry) => entry.id === id);
         // Nothing is kept here for a mounted file, whoever asks: its content is its source's.
         if (!file || file.source) return undefined;
+        // Never allow a stale or untracked mirror to overwrite a locked file's content.
+        const lock = await uploads.approvals?.lockSummary(workspace, id, store);
+        if (lock?.locked && !skipVersionTracking) {
+          const collabTag = collabRevision !== undefined ? `collab:${collabRevision}` : undefined;
+          const alreadyTracked = collabTag
+            ? (await store.fileVersions(workspace, id)).some((v) => v.note === collabTag)
+            : false;
+          if (!alreadyTracked) return undefined;
+        }
         const now = Date.now();
         const { owner, ownerName: _name, ...entry } = file;
         const updated = { ...entry, preview: content.preview || entry.preview, savedAt: now, modifiedAt: now };
         await store.put(workspace, owner, updated);
         await store.putContent(workspace, id, { kind: "snapshot", body: serialized });
         await announce(by, "files.file.saved", { id, kind: entry.kind, revision: now }, id, entry.parentId);
-        const reset = await uploads.approvals?.onFileEditedInTransaction(store, by, updated, { contentHash: hash, size, collabRevision, now });
+        const reset = skipVersionTracking
+          ? undefined
+          : await uploads.approvals?.onFileEditedInTransaction(store, by, updated, { contentHash: hash, size, collabRevision, now });
         return { file: updated, reset };
       });
       if (mirrored?.reset && (mirrored.reset.resetRequestsToWithdraw.length || mirrored.reset.resetApprovalIds.length)) {

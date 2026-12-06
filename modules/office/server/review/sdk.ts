@@ -124,7 +124,12 @@ export function sdkWorktrees({ worktrees, main, dataOf }: Options): WorktreeEngi
       const evaluation = await asked(() => worktrees.evaluateWorktreeUnitMerge({ worktreeID: at.worktree, unitID: at.unit }, context(caller)));
       if (evaluation.status === "conflict") return { status: "conflict", message: evaluation.error.message };
       // The merge's write to the main document passes the main service's middleware with the merger's context.
-      const { worktree } = await asked(() => worktrees.mergeWorktree({ worktreeID: at.worktree }, { ...context(caller), memberID: `program:merge-${at.worktree}` }));
+      const mergeContext = context(caller);
+      const { worktree } = await asked(() => worktrees.mergeWorktree({ worktreeID: at.worktree }, {
+        ...mergeContext,
+        customData: { ...mergeContext.customData, syncExternalEdit: true },
+        memberID: `program:merge-${at.worktree}`,
+      }));
       const result = unitIn(worktree, at).mergeResult;
       if (result?.status === "merged") return { status: "merged", revision: result.trunkRevision };
       if (result?.status === "unchanged") return { status: "unchanged" };

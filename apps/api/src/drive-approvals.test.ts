@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { accountRoutes, type PasskeyCreation } from "@open-workspace/core/accounts";
 import { routes } from "@open-workspace/core/api";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type {
   DriveApprovalPolicy, FileApprovalHistoryEntry, FileApprovalView, FileLockState, FileVersionsAndApprovals,
 } from "@open-workspace/core/drive-approvals";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { softwareAuthenticator } from "@open-workspace/identity-server/authenticator";
+import { COLLABORATION, type Collaboration } from "@open-workspace/office-server/collaboration";
 import { DRIVE_APPROVALS_PORT, type DriveApprovalsPort } from "@open-workspace/server-core/drive-approvals";
 import { nameFirstAdministrator } from "./first-administrator.ts";
 import { installed } from "./modules.ts";
@@ -29,10 +32,12 @@ async function setup(context: TestContext, engine: Engine) {
   if (pg) context.after(() => pg.stop());
 
   let approvalsPort!: DriveApprovalsPort;
+  let collaboration!: Collaboration;
   const observer: ServerModule = {
-    manifest: { id: "testapprovalshub", version: "1.0.0", platform: 1, optional: [DRIVE_APPROVALS_PORT] },
+    manifest: { id: "testapprovalshub", version: "1.0.0", platform: 1, optional: [DRIVE_APPROVALS_PORT, COLLABORATION] },
     async start(_host, services) {
       approvalsPort = services.find(DRIVE_APPROVALS_PORT)!;
+      collaboration = services.find(COLLABORATION)!;
       return {};
     },
   };
@@ -118,7 +123,7 @@ async function setup(context: TestContext, engine: Engine) {
     (await database.work.outbox.list({ workspace: orgA, type, limit: 100 })).map((event) => event.data as Record<string, unknown>);
 
   return {
-    server, database, call, capability, mcp, app, confirm, ok, createFile, setSetting, share, outboxTypes, approvalsPort,
+    server, database, call, capability, mcp, app, confirm, ok, createFile, setSetting, share, outboxTypes, approvalsPort, collaboration,
     orgA, ada: { headers: ada, id: adaId }, grace, linus, bob, gus,
   };
 }
@@ -502,7 +507,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
   test(`BP55 Step 1 (${engine}): security hardening regressions (Findings 1-10 & 13)`, async (context) => {
     const env = await setup(context, engine);
-    const { ok, createFile, capability, call, setSetting, share, app, database, ada, grace, linus, bob, gus } = env;
+    const { ok, createFile, capability, call, setSetting, share, app, database, collaboration, orgA, ada, grace, linus, bob, gus } = env;
 
     // --- Finding 1: PUT /import/:id/snapshot enforces lock and resets pending approvals ---
     const snapDoc = await createFile({ name: "Imported Snap", kind: "doc" }, ada.headers);
@@ -583,24 +588,99 @@ for (const engine of ["sqlite", "postgres"] as const) {
       approvers: [{ kind: "user", userId: grace.id }, { kind: "user", userId: linus.id }],
     }, ada.headers);
     await ok("drive.approval.decide", { id: wtAp.id, decision: "approved", expectedVersion: wtAp.versionNumber }, grace.headers);
-    // Merging worktree synchronously resets Grace's approval!
+    // Merging worktree synchronously resets Grace's approval once (no duplicate onExternalEdit race)!
     await ok("office.worktree.merge", { id: wtDoc.id, worktree: wt1.id }, ada.headers);
     const wtApAfterMerge = await ok<FileApprovalDetailView>("drive.approval.get", { id: wtAp.id }, ada.headers);
     assert.equal(wtApAfterMerge.resetCount, 1, "office.worktree.merge resets active approval synchronously");
     assert.equal(wtApAfterMerge.steps[0].decision, "pending");
-    // Complete approval -> locks file -> subsequent worktree merge is rejected with 409!
+    // Create and submit a second worktree BEFORE locking the document so merge refusal on lock is unconditionally tested!
+    const wtWriteBeforeLock = await capability("office.doc.write", { id: wtDoc.id, text: "Queued worktree before lock" }, agentApp.headers);
+    assert.equal(wtWriteBeforeLock.status, 200, JSON.stringify(wtWriteBeforeLock.body));
+    const wtListBeforeLock = await ok<{ id: string; state: string }[]>("office.worktree.list", { id: wtDoc.id }, ada.headers);
+    const wt2 = wtListBeforeLock.find((w) => w.id !== wt1.id);
+    assert.ok(wt2, "second worktree created before lock");
+    if (wt2.state === "written") {
+      await ok("office.worktree.submit", { id: wtDoc.id, worktree: wt2.id }, agentApp.headers);
+    }
+    // Complete approval -> locks file -> both direct writes AND merging pre-existing worktree wt2 are unconditionally refused with 409!
     await ok("drive.approval.decide", { id: wtAp.id, decision: "approved", expectedVersion: wtApAfterMerge.versionNumber }, grace.headers);
     await ok("drive.approval.decide", { id: wtAp.id, decision: "approved", expectedVersion: wtApAfterMerge.versionNumber }, linus.headers);
     const wtWrite2 = await capability("office.doc.write", { id: wtDoc.id, text: "Second worktree after lock" }, agentApp.headers);
-    if (wtWrite2.status === 200) {
-      const wtList2 = await ok<{ id: string; state: string }[]>("office.worktree.list", { id: wtDoc.id }, ada.headers);
-      const wt2 = wtList2.find((w) => w.id !== wt1.id);
-      if (wt2) {
-        if (wt2.state === "written") await ok("office.worktree.submit", { id: wtDoc.id, worktree: wt2.id }, agentApp.headers);
-        const mergeLocked = await capability("office.worktree.merge", { id: wtDoc.id, worktree: wt2.id }, ada.headers);
-        assert.equal(mergeLocked.status, 409, "office.worktree.merge refused on approval-locked file");
-      }
-    }
+    assert.equal(wtWrite2.status, 409, "office.doc.write refused with 409 on approval-locked file");
+    const mergeLocked = await capability("office.worktree.merge", { id: wtDoc.id, worktree: wt2.id }, ada.headers);
+    assert.equal(mergeLocked.status, 409, "office.worktree.merge unconditionally refused with 409 on approval-locked file");
+
+    // --- Round 2 Item 2: Comment within 1.2s mirror window never bumps version, resets approval, hijacks author, or breaks locked mirror ---
+    const graceCtx: ExecutionContext = {
+      workspace: orgA, role: "member",
+      actor: { id: grace.id, name: "Grace Hopper", kind: "person" },
+      scopes: ["read", "write"], channel: "page", requestId: "comment-regression",
+    };
+    const graceCaller = { workspace: orgA, user: grace.id, context: graceCtx };
+    const commentSheet = await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Comment Window Sheet", rows: [["Item", "Amount"]] }, ada.headers);
+    await share(commentSheet.id, grace.id, "editor");
+    const sheetMeta = await ok<{ sheets: { id: string }[] }>("office.range.list", { id: commentSheet.id }, ada.headers);
+    const subUnitId = sheetMeta.sheets[0].id;
+    // Write content (starts 1.2s mirror debounce with lastContentRevision + contentBy=Ada), immediately request approval, then immediately commit a comment-only changeset!
+    await ok("office.sheet.write", { id: commentSheet.id, cell: "A2", rows: [["Rent", 1200]] }, ada.headers);
+    const commentAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: commentSheet.id, approvers: [{ kind: "user", userId: grace.id }],
+    }, ada.headers);
+    const versionsBeforeComment = (await ok<FileVersionsAndApprovals>("drive.file.versions", { id: commentSheet.id }, ada.headers)).versions;
+    const openedForComment = await collaboration.open(graceCaller, commentSheet.id);
+    await collaboration.submit(graceCaller, commentSheet.id, [{
+      id: "thread-comment.mutation.add-comment",
+      params: {
+        unitId: commentSheet.id,
+        subUnitId,
+        sync: true,
+        comment: {
+          id: "c-1", threadId: "t-1", ref: "A2", personId: grace.id,
+          dT: "2026-12-06T00:00:00Z", unitId: commentSheet.id, subUnitId,
+          text: { dataStream: "Looks accurate" },
+        },
+      },
+    }], openedForComment.revision);
+    // Wait for the 1.2s mirror debounce to flush!
+    await wait(1500);
+    const commentApAfter = await ok<FileApprovalDetailView>("drive.approval.get", { id: commentAp.id }, ada.headers);
+    assert.equal(commentApAfter.resetCount, 0, "comment-only changeset within 1.2s mirror window must not reset approval");
+    assert.equal(commentApAfter.versionNumber, commentAp.versionNumber, "comment-only changeset must not advance approval version");
+    const versionsAfterComment = (await ok<FileVersionsAndApprovals>("drive.file.versions", { id: commentSheet.id }, ada.headers)).versions;
+    assert.equal(versionsAfterComment.length, versionsBeforeComment.length, "comment-only changeset must not bump Drive version count");
+    assert.equal(versionsAfterComment[versionsAfterComment.length - 1].createdBy, ada.id, "content author attribution stays Ada, not commenter Grace");
+
+    // Lock-during-1.2s-window + comment-during-1.2s-window still mirrors cleanly when locked!
+    const commentLockSheet = await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Comment Locked Mirror", rows: [["Header", "Val"]] }, ada.headers);
+    await share(commentLockSheet.id, grace.id, "editor");
+    const lockSheetSubId = (await ok<{ sheets: { id: string }[] }>("office.range.list", { id: commentLockSheet.id }, ada.headers)).sheets[0].id;
+    await ok("office.sheet.write", { id: commentLockSheet.id, cell: "A2", rows: [["LockedMirrorMarker", 42]] }, ada.headers);
+    const lockCommentAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: commentLockSheet.id, approvers: [{ kind: "user", userId: grace.id }],
+    }, ada.headers);
+    await ok("drive.approval.decide", { id: lockCommentAp.id, decision: "approved", expectedVersion: lockCommentAp.versionNumber }, grace.headers);
+    const versionsWhenLocked = (await ok<FileVersionsAndApprovals>("drive.file.versions", { id: commentLockSheet.id }, ada.headers)).versions.length;
+    const openedLocked = await collaboration.open(graceCaller, commentLockSheet.id);
+    await collaboration.submit(graceCaller, commentLockSheet.id, [{
+      id: "thread-comment.mutation.add-comment",
+      params: {
+        unitId: commentLockSheet.id,
+        subUnitId: lockSheetSubId,
+        sync: true,
+        comment: {
+          id: "c-locked-1", threadId: "t-locked-1", ref: "A2", personId: grace.id,
+          dT: "2026-12-06T00:00:00Z", unitId: commentLockSheet.id, subUnitId: lockSheetSubId,
+          text: { dataStream: "Post-lock note" },
+        },
+      },
+    }], openedLocked.revision);
+    await wait(1500);
+    const lockedContent = await call("GET", routes.fileContent(commentLockSheet.id), undefined, ada.headers);
+    assert.equal(lockedContent.status, 200);
+    assert.match(JSON.stringify(lockedContent.body), /LockedMirrorMarker/, "debounced mirror still succeeds on locked file after comment-only changeset");
+    const lockedSummaryAfter = await ok<FileVersionsAndApprovals>("drive.file.versions", { id: commentLockSheet.id }, ada.headers);
+    assert.equal(lockedSummaryAfter.lock.locked, true, "file remains locked after comment-only mirror");
+    assert.equal(lockedSummaryAfter.versions.length, versionsWhenLocked, "comment on locked file does not bump version count");
 
     // --- Finding 4: Parent folder trash & move blocked when descendant file is locked ---
     const parentFolder = await createFile({ name: "Protected Parent", kind: "folder" }, ada.headers);
@@ -657,6 +737,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(afterG.steps[0].memberDecisions?.length, 1);
     const req2Id = afterG.steps[0].requestId;
     assert.ok(req2Id && req2Id !== req1Id, "fresh AP3 request issued for remaining undecided member Linus");
+    // Round 2 Item 1: re-issued AP3 request keeps original requester Ada as asker (never decider Grace)!
+    const storedReq2 = await database.work.requests.get(req2Id);
+    assert.equal(storedReq2?.asker.id, ada.id, "requireAll re-issued AP3 request attributes asker to original requester Ada");
+    assert.equal((await capability("workspace.request.cancel", { id: req2Id }, grace.headers)).status, 404, "decider Grace cannot view or cancel Ada's re-issued AP3 request for Linus");
 
     // Finding 8: duplicate vote by Grace is idempotent (no duplicate history/events); opposing vote is 409!
     const historyCountBefore = afterG.history.length;
@@ -684,6 +768,46 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const afterAp3Cancel = await ok<FileApprovalDetailView>("drive.approval.get", { id: cancelSyncAp.id }, ada.headers);
     assert.equal(afterAp3Cancel.status, "cancelled", "workspace.request.cancel cancels Drive approval");
     assert.equal(afterAp3Cancel.lock.locked, false, "workspace.request.cancel releases pending_approval lock");
+
+    // Round 2 Item 1: Sequential Step 2+ AP3 asker stays Ada (Ada can cancel, Step 1 decider Grace cannot)
+    // AND edit reset by approver Grace preserves asker Ada and notifies Grace to re-approve!
+    const seqAskerDoc = await createFile({ name: "Seq Asker Doc", kind: "doc" }, ada.headers);
+    await share(seqAskerDoc.id, grace.id, "editor");
+    await share(seqAskerDoc.id, linus.id, "editor");
+    const seqAskerAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: seqAskerDoc.id, mode: "sequential",
+      approvers: [{ kind: "user", userId: grace.id }, { kind: "user", userId: linus.id }],
+    }, ada.headers);
+    await ok("drive.approval.decide", { id: seqAskerAp.id, decision: "approved", expectedVersion: seqAskerAp.versionNumber }, grace.headers);
+    const seqAskerAfter1 = await ok<FileApprovalDetailView>("drive.approval.get", { id: seqAskerAp.id }, ada.headers);
+    const seqReq2Id = seqAskerAfter1.steps[1].requestId;
+    assert.ok(seqReq2Id, "Step 2 AP3 request issued after Step 1 approval");
+    assert.equal((await database.work.requests.get(seqReq2Id))?.asker.id, ada.id, "Step 2 AP3 request keeps original requester Ada as asker");
+    assert.equal((await capability("workspace.request.cancel", { id: seqReq2Id }, grace.headers)).status, 404, "Step 1 decider Grace cannot view or cancel Step 2 AP3 request for Linus");
+    assert.equal((await capability("workspace.request.cancel", { id: seqReq2Id }, ada.headers)).status, 200, "Original requester Ada can cancel Step 2 AP3 request");
+
+    const editResetNotifyDoc = await createFile({ name: "Reset Notify Doc", kind: "doc" }, ada.headers);
+    await ok("office.doc.write", { id: editResetNotifyDoc.id, text: "Initial draft" }, ada.headers);
+    await share(editResetNotifyDoc.id, grace.id, "editor");
+    const editResetAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: editResetNotifyDoc.id, approvers: [{ kind: "user", userId: grace.id }],
+    }, ada.headers);
+    const initialResetReqId = editResetAp.steps[0].requestId!;
+    assert.ok(initialResetReqId);
+    // Approver Grace edits the document during review -> approval resets and re-issues AP3 request!
+    await ok("office.doc.write", { id: editResetNotifyDoc.id, text: "Grace's edit during review", mode: "replace" }, grace.headers);
+    const editResetAfter = await ok<FileApprovalDetailView>("drive.approval.get", { id: editResetAp.id }, ada.headers);
+    assert.equal(editResetAfter.resetCount, 1);
+    const reissuedReqId = editResetAfter.steps[0].requestId;
+    assert.ok(reissuedReqId && reissuedReqId !== initialResetReqId, "fresh AP3 request issued after Grace edited the file");
+    assert.equal((await database.work.requests.get(reissuedReqId))?.asker.id, ada.id, "edit-reset AP3 request keeps original requester Ada as asker, not editor Grace");
+    assert.equal((await capability("workspace.request.cancel", { id: reissuedReqId }, grace.headers)).status, 403, "editor Grace cannot cancel Ada's re-issued AP3 request");
+    const graceNotifs = await ok<{ notifications: { link?: string }[] }>("notifications.notification.list", { app: "requests", limit: 100 }, grace.headers);
+    assert.ok(
+      graceNotifs.notifications.some((n) => n.link === `/#/requests/${reissuedReqId}`),
+      `Grace must receive AP3 notification to re-approve after editing (got ${JSON.stringify(graceNotifs.notifications.map((n) => n.link))})`,
+    );
+    assert.equal((await capability("workspace.request.cancel", { id: reissuedReqId }, ada.headers)).status, 200, "Original requester Ada can cancel re-issued AP3 request");
 
     // Finding 6: AP3 split-brain prevention — when Drive refuses inside handler.decide (e.g. file trashed),
     // the AP3 request stays "waiting" so it can succeed once the file is restored!

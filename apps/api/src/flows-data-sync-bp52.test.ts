@@ -1070,10 +1070,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ok("automation.dataconnection.delete", { id: personalForCopilot.id }, eastUser);
 
     // Safeguard 2 (Part B): Run details retention pruning (30-day default citing Power Automate & Zapier)
+    const beforePruneRun = await ok<FlowRunView>("automation.run.get", { id: syncNowRun.id }, eastUser);
+    assert.ok(beforePruneRun.steps.some((step) => step.outputValue !== undefined), "expected run step details before retention expiry");
     world.advanceDays(35);
     const pruned = await ok<{ prunedSteps: number; retentionDays: number }>("automation.runs.prune", {}, ada);
     assert.equal(pruned.retentionDays, 30);
-    assert.ok(pruned.prunedSteps > 0, "expected expired run step details older than 30 days to be pruned");
+    // Either the periodic background worker sweep or explicit automation.runs.prune cleared expired step details.
+    const afterPruneRun = await ok<FlowRunView>("automation.run.get", { id: syncNowRun.id }, eastUser);
+    assert.ok(afterPruneRun.steps.every((step) => step.outputValue === undefined), "expected expired run step details older than 30 days to be pruned");
 
     // PostgreSQL live database connection test (on postgres engine run!)
     if (engine === "postgres" && world.pgUrl) {

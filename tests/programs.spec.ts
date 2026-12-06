@@ -279,6 +279,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_approvals_get", "copilot_approvals_set",
     // Personal scheduled assistant actions backed by zoned flows (BP36).
     "copilot_schedule_list", "copilot_schedule_create",
+    // Unified pending changes revising AP5 (BP60 Part N): listing, reading, opening details, confirming, asking for changes, discarding, and one-step undo.
+    "copilot_pendingchange_list", "copilot_pendingchange_get", "copilot_pendingchange_markopened", "copilot_pendingchange_confirm",
+    "copilot_pendingchange_requestchanges", "copilot_pendingchange_discard", "copilot_pendingchange_undo",
     ...["contact_create", "contact_get", "contact_list", "contact_update", "contact_delete", "contact_duplicates", "contact_duplicates_all", "contact_merge",
       "source_import", "csv_import", "source_export", "source_list",
       "label_list", "label_create", "label_update", "label_delete", "label_assign", "label_resolve",
@@ -304,7 +307,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
     .toEqual(expect.arrayContaining(["media"]));
-  expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
+  expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: ["office.pending-change-worktrees"] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });
   expect(refused.result).toMatchObject({ isError: true, content: [{ type: "text", text: "name is needed. project must be boolean." }] });

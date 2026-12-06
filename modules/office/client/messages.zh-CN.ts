@@ -417,4 +417,11 @@ export default {
   "office.admin.docMgmt.archiveTemplate": "归档",
   "office.admin.docMgmt.restoreTemplate": "发布",
   "office.admin.docMgmt.deleteTemplate": "删除",
+  "office.review.confirm": "确认",
+  "office.review.detailsRequired": "此高影响更改需先点击“查看更改”了解详情后再确认。",
+  "office.review.siblingConflict": "同文档其他分支合并后存在冲突",
+  "office.review.suggestedByContent": "由外部内容触发建议",
+  "office.review.computedFacts": "系统计算的变更事实",
+  "office.review.revisionNote": "修改意见（可选）",
+  "office.review.revisionNotePlaceholder": "说明需要智能体在此草稿中调整的内容",
 } satisfies Record<string, string>;

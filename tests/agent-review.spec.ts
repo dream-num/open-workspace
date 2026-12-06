@@ -313,3 +313,66 @@ test("a Copilot run's edit lands in its agent's worktree, and the person merges 
     await stub.close();
   }
 });
+
+test("BP60 Part N: pending changes panel one-click confirm, high-impact detail gate (desktop & phone), and Admin pending safety tab", async () => {
+  test.setTimeout(180_000);
+  const [hedy] = accounts;
+  const stamp = Date.now();
+  const quote = (await call<{ id: string }>(hedy, "office.document.create", {
+    kind: "sheet",
+    name: `PartN ${stamp}`,
+    rows: [["Item", "Price"], ["Desk", 100]],
+  })).id;
+  const values = async () => JSON.stringify((await call<{ values: unknown[][] }>(hedy, "office.sheet.read", { id: quote })).values);
+  try {
+    const agent = await serviceAgent(hedy, quote, `Autobot ${stamp}`);
+    await offering(asHedy(hedy), async () => {
+      // Strict doc setting stays OFF: under Part N defaults, autonomous/service-account edits still go to a worktree & Pending Changes!
+      expect((await agent.as("office.sheet.write", { id: quote, cell: "A3", rows: [["Lamp", 40]] })).ok()).toBe(true);
+      expect(await values()).not.toContain("Lamp");
+
+      // Desktop (1440×900): PendingChangesPanel on #/agent shows computed facts and lets one-click Confirm merge cleanly.
+      await hedy.setViewportSize(DESKTOP);
+      await visit(hedy, "#/agent");
+      const pendingSection = hedy.getByRole("region", { name: "Pending changes" });
+      await expect(pendingSection).toBeVisible({ timeout: 30_000 });
+      const card = pendingSection.locator(".cp-pending-card").filter({ hasText: `PartN ${stamp}` }).first();
+      await expect(card).toBeVisible({ timeout: 20_000 });
+      await expect(card).toContainText("P1");
+      await expect(card).toContainText(/cells? added/i);
+      const confirmBtn = card.getByRole("button", { name: "Confirm", exact: true });
+      await expect(confirmBtn).toBeEnabled();
+      await confirmBtn.click();
+      await expect.poll(values, { timeout: 20_000 }).toContain("Lamp");
+
+      // High-impact change (deleting a sheet) on Phone (390×844): Confirm is disabled until View details is clicked!
+      await call(hedy, "office.sheet.reshape", { id: quote, change: "add_sheet", name: "Archive" });
+      expect((await agent.as("office.sheet.reshape", { id: quote, change: "delete_sheet", sheet: "Archive" })).ok()).toBe(true);
+      await hedy.setViewportSize(PHONE);
+      await visit(hedy, "#/agent");
+      const highCard = hedy.getByRole("region", { name: "Pending changes" }).locator(".cp-pending-card").filter({ hasText: `PartN ${stamp}` }).first();
+      await expect(highCard).toBeVisible({ timeout: 20_000 });
+      await expect(highCard).toContainText(/1 sheet removed/i);
+      await expect(highCard).toContainText("High-impact change: open View details before confirming.");
+      const highConfirm = highCard.getByRole("button", { name: "Confirm", exact: true });
+      await expect(highConfirm).toHaveCount(0);
+      await highCard.getByRole("button", { name: "View details", exact: true }).click();
+      await expect(highConfirm).toBeVisible({ timeout: 15_000 });
+      await expect(highConfirm).toBeEnabled();
+      await highConfirm.click();
+      await expect(highCard).toBeHidden({ timeout: 20_000 });
+
+      // Admin › Apps › Workspace Agent › Pending changes & safety tab renders settings, worktree storage, and prompt-injection flags.
+      await hedy.setViewportSize(DESKTOP);
+      await visit(hedy, "#/admin/p/copilot.agents/pending");
+      await expect(hedy.getByRole("tab", { name: "Pending changes & safety", selected: true })).toBeVisible({ timeout: 20_000 });
+      await expect(hedy.getByRole("heading", { name: "Initiation defaults & detail-review thresholds" })).toBeVisible();
+      await expect(hedy.getByRole("heading", { name: "Worktree storage & staleness sweep" })).toBeVisible();
+      await expect(hedy.getByRole("button", { name: "Run staleness sweep now", exact: true })).toBeVisible();
+      await expect(hedy.getByRole("heading", { name: "Prompt-injection flags" })).toBeVisible();
+    });
+  } finally {
+    await hedy.setViewportSize(DESKTOP);
+    await remove(hedy, quote);
+  }
+});

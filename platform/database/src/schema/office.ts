@@ -169,8 +169,9 @@ export interface WorktreeRow {
   workspace_id: string; id: string; file_id: string; state: string; author: string; scope: string; base_revision: number | string; record: string;
   created_at: number | string; updated_at: number | string;
 }
-/** The steps of a worktree, which are read whole and never searched, as JSON text. */
-const stepsOf = ({ task, written, submitted, reviewed, merged, discarded }: WorktreeRecord) => JSON.stringify({ task, written, submitted, reviewed, merged, discarded });
+/** The steps and Part N metadata of a worktree, which are read whole and never searched, as JSON text. */
+const stepsOf = ({ task, written, submitted, reviewed, merged, discarded, pendingChangeId, storageBytes, lastSyncedAt, remindedAt, siblingConflict, siblingConflictMessage, editedByPerson }: WorktreeRecord) =>
+  JSON.stringify({ task, written, submitted, reviewed, merged, discarded, pendingChangeId, storageBytes, lastSyncedAt, remindedAt, siblingConflict, siblingConflictMessage, editedByPerson });
 export const worktreeValues = (record: WorktreeRecord) => [
   record.workspace, record.id, record.file, record.state, record.author, record.scope, record.baseRevision, stepsOf(record), record.written.at, record.updatedAt,
 ];

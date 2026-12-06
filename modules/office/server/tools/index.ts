@@ -56,10 +56,21 @@ import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { OFFICE_REPOSITORY } from "../locale/repository.ts";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import {
+  DEFAULT_WORKTREE_STALE_DISCARD_DAYS,
+  DEFAULT_WORKTREE_STALE_RESYNC_DAYS,
+  WORKTREE_STALE_DISCARD_DAYS_SETTING,
+  WORKTREE_STALE_RESYNC_DAYS_SETTING,
+} from "@open-workspace/core/pending-changes";
+import { PENDING_CHANGES_PORT, PENDING_CHANGE_WORKTREE_PORT, type PendingChangeWorktreePort } from "@open-workspace/server-core/pending-changes";
+import { STORAGE_QUOTA_PORT } from "@open-workspace/server-core/storage-quota";
 import { WORKTREE_ENGINE } from "../review/engine.ts";
-import { reviewHolds, worktreesOffered } from "../review/holds.ts";
-import { documentReviews } from "../review/service.ts";
+import { isOwnSecretaryConversationCall, reviewHolds, worktreesOffered } from "../review/holds.ts";
+import { officeReviewNotificationTexts } from "../review/notification-texts.ts";
+import { documentReviews, worktreeStalenessSettings } from "../review/service.ts";
 import { reviewEventDefinitions, reviewTools } from "../review/tools.ts";
+import { restoreSnapshotToMain } from "./restore.ts";
 import { documentLocales } from "../locale/settings.ts";
 import { localeEvents, localeTools } from "../locale/tools.ts";
 import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, writeRows, type Change, type Workbook } from "./sheets.ts";
@@ -121,13 +132,20 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY], configuration: translateSettings([...generationSettings, ...brandingSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }], provides: [PENDING_CHANGE_WORKTREE_PORT], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
     id: "office.templates.manage",
     name: "Office templates & branding",
     description: "Publishes, edits, and removes organization Office templates and sets Office branding defaults.",
     acts: ["edit", "publish", "delete"],
     resourceKinds: ["office.template", "office.branding"],
     settingPrefixes: ["office."],
+    departmentScopable: false,
+  }, {
+    id: "office.worktrees.manage",
+    name: "Office worktree operations",
+    description: "Runs worktree staleness sweeps and inspects organization worktree storage totals.",
+    acts: ["read", "edit"],
+    resourceKinds: ["office.worktree"],
     departmentScopable: false,
   }] },
   start({ config }, services) {
@@ -154,12 +172,100 @@ export const office: ServerModule = {
     const configuration = services.find(CONFIGURATION);
     const offered = worktreesOffered(configuration);
     const engine = services.find(WORKTREE_ENGINE);
-    const reviews = store && documentReviews({
-      repository: store, documents, collaboration: main, engine, offered, holds: reviewHolds(store, services.find(TASKS), offered), events, audit: services.find(AUDIT_LOG),
-      unattributed: config.auth === "local",
+    const holds = store ? reviewHolds(store, services.find(TASKS), offered, configuration, documents) : undefined;
+    const notifications = services.find(NOTIFICATIONS);
+    notifications?.catalog("office", officeReviewNotificationTexts);
+    configuration?.onChange("office", async (_scope, at, changed, reader) => {
+      const touchesStaleness = changed.some((entry) =>
+        entry.key === WORKTREE_STALE_RESYNC_DAYS_SETTING || entry.key === WORKTREE_STALE_DISCARD_DAYS_SETTING,
+      );
+      if (!touchesStaleness) return;
+      const resyncDays = Number((await reader.resolve(WORKTREE_STALE_RESYNC_DAYS_SETTING, at)).value ?? DEFAULT_WORKTREE_STALE_RESYNC_DAYS);
+      const discardDays = Number((await reader.resolve(WORKTREE_STALE_DISCARD_DAYS_SETTING, at)).value ?? DEFAULT_WORKTREE_STALE_DISCARD_DAYS);
+      if (resyncDays >= discardDays) {
+        throw new WorkspaceError("invalid_input", `Worktree re-sync days (${resyncDays}) must be less than worktree discard days (${discardDays}).`);
+      }
     });
+    const reviews = store && holds ? documentReviews({
+      repository: store, documents, collaboration: main, engine, offered, holds, events, audit: services.find(AUDIT_LOG),
+      configuration, notifications,
+      pendingChanges: () => services.find(PENDING_CHANGES_PORT),
+      license,
+      unattributed: config.auth === "local",
+    }) : undefined;
+    const fallbackWorktreePort: PendingChangeWorktreePort = {
+      async mergeWorktree() { throw new WorkspaceError("unsupported", "Office worktrees are not configured on this server."); },
+      async requestChangesWorktree() { throw new WorkspaceError("unsupported", "Office worktrees are not configured on this server."); },
+      async discardWorktree() { throw new WorkspaceError("unsupported", "Office worktrees are not configured on this server."); },
+      async previewWorktree() { throw new WorkspaceError("unsupported", "Office worktrees are not configured on this server."); },
+      async applyDraftEdit() { throw new WorkspaceError("unsupported", "Office worktrees are not configured on this server."); },
+      restoreFileSnapshot: (context, fileId, snapshot, reason, opts) => restoreSnapshotToMain({
+        documents,
+        collaboration: main,
+        license,
+        context,
+        fileId,
+        snapshot,
+        reason,
+        ...(opts?.expectedCurrentRevision !== undefined ? { expectedCurrentRevision: opts.expectedCurrentRevision } : {}),
+      }),
+      async worktreeStorageSummary() { return { totalBytes: 0, activeCount: 0, staleCount: 0, byOwner: [], byDrive: [] }; },
+      async siblingWorktreeInfo() { return { count: 0, hasConflict: false }; },
+    };
+    services.provide(PENDING_CHANGE_WORKTREE_PORT, reviews ? reviews.pendingChangePort() : fallbackWorktreePort);
+    // Register active worktree byte accounting into BP26 pooled storage (personal owners in byUser, Shared Drives in byDrive).
+    const storageQuota = services.find(STORAGE_QUOTA_PORT);
+    if (reviews && storageQuota) {
+      storageQuota.registerContributor({
+        app: "drive",
+        async measure(workspace) {
+          const summary = await reviews.worktreeStorageSummary(workspace);
+          const byUser: Record<string, number> = {};
+          for (const row of summary.byOwner) byUser[row.userId] = row.bytes;
+          const byDrive: Record<string, { name: string; bytes: number; fileCount: number; trashedBytes: number }> = {};
+          for (const row of summary.byDrive ?? []) {
+            byDrive[row.driveId] = { name: row.name ?? "", bytes: row.bytes, fileCount: 0, trashedBytes: 0 };
+          }
+          return {
+            totalBytes: summary.totalBytes,
+            byUser,
+            ...(Object.keys(byDrive).length ? { byDrive } : {}),
+            cleanup: {
+              trashedBytes: 0,
+              trashedCount: 0,
+              draftsBytes: 0,
+              draftsCount: 0,
+              worktreesBytes: summary.totalBytes,
+              worktreesCount: summary.activeCount,
+              largestFiles: [],
+            },
+          };
+        },
+      });
+    }
+    const recordDirectSecretaryEdit = async (capture: { context: ExecutionContext; file: WorkspaceFile; capability: string; beforeRevision: number; afterRevision: number; beforeSnapshot: unknown }) => {
+      if (!isOwnSecretaryConversationCall(capture.context)) return;
+      const held = holds ? await holds(capture.context, capture.file.id).catch(() => false) : false;
+      if (held) return;
+      if (main) {
+        await documents.onExternalEdit?.(callerOf(capture.context), capture.file.id, capture.afterRevision).catch(() => undefined);
+      }
+      await services.find(PENDING_CHANGES_PORT)?.recordDirectSecretaryEdit({
+        workspaceId: capture.context.workspace,
+        fileId: capture.file.id,
+        fileKind: capture.file.kind,
+        fileName: capture.file.name,
+        userId: capture.context.actor.id,
+        agentId: capture.context.actor.agent?.id,
+        agentName: capture.context.actor.agent?.name,
+        capability: capture.capability,
+        beforeRevision: capture.beforeRevision,
+        afterRevision: capture.afterRevision,
+        beforeSnapshotJson: JSON.stringify(capture.beforeSnapshot ?? null),
+      }).catch(() => undefined);
+    };
     const collaboration = main && reviews ? reviews.routed(main) : main;
-    const { fileOf, onUnit } = unitSessions({ documents, collaboration, license });
+    const { fileOf, onUnit } = unitSessions({ documents, collaboration, license, onDirectEdit: recordDirectSecretaryEdit });
     // A document's own locale and the context of its exports (G6), where the database keeps them.
     const repository = services.find(OFFICE_REPOSITORY);
     const locales = repository && documentLocales({ repository, documents, snapshots: collaboration ?? documents, localization: services.find(LOCALIZATION), events });
@@ -335,7 +441,10 @@ export const office: ServerModule = {
           });
           const changes = ofUnit(mutations, file.id);
           const output = range ? written : textOf(document.save());
-          if (changes.length) await submitToolChange(collaboration, context, file.id, changes, revision, { capability: "office.doc.write", kind: file.kind }, output);
+          if (changes.length) {
+            const afterRevision = await submitToolChange(collaboration, context, file.id, changes, revision, { capability: "office.doc.write", kind: file.kind }, output);
+            await recordDirectSecretaryEdit({ context, file, capability: "office.doc.write", beforeRevision: revision, afterRevision, beforeSnapshot: before });
+          }
           return output;
         });
         return onLatest(() => withUniver(license, { id: file.id, type: kinds.doc }, async (api) => {
@@ -354,10 +463,11 @@ export const office: ServerModule = {
           // What is replaced is the text; what else the file carried, such as its comments, stays with it.
           const snapshot = keepResources(document.save(), before);
           const output = range ? written : textOf(snapshot);
-          await documents.save(owner, file.id, { snapshot, preview: docPreview(snapshot) }, revision, async (entry) => {
+          const saved = await documents.save(owner, file.id, { snapshot, preview: docPreview(snapshot) }, revision, async (entry) => {
             await savedResult(entry.id, output);
             await changed(context, "office.doc.write", entry, contentRevision(entry));
           });
+          await recordDirectSecretaryEdit({ context, file, capability: "office.doc.write", beforeRevision: revision, afterRevision: contentRevision(saved), beforeSnapshot: before });
           return output;
         }));
       }),
@@ -523,6 +633,24 @@ export const office: ServerModule = {
     const meetingDocuments = minutes && registry && tasks ? [minutesDocumentTool(minutes, () => services.find(MEETING_MINUTES_SOURCE), registry, tasks, license)] : [];
     const branding = brandingCapabilities({ configuration, events });
     const templates = repository ? orgTemplateCapabilities({ repository, documents, collaboration, license, events }) : [];
-    return { capabilities: [...queued, ...generated, ...own, ...review, ...samples, ...meetingDocuments, ...branding, ...templates] };
+    // Periodic staleness sweep (default 7d re-sync/remind, 30d discard) across all workspaces with active worktrees.
+    let staleTimer: NodeJS.Timeout | undefined;
+    if (reviews && config.worker !== "off") {
+      staleTimer = setInterval(() => {
+        void (async () => {
+          const workspaces = store?.listWorktreeWorkspaces
+            ? await store.listWorktreeWorkspaces(["written", "submitted"])
+            : ["default"];
+          for (const workspaceId of workspaces) {
+            await reviews.sweepStale(workspaceId).catch(() => undefined);
+          }
+        })().catch(() => undefined);
+      }, 6 * 60 * 60_000);
+      staleTimer.unref?.();
+    }
+    return {
+      capabilities: [...queued, ...generated, ...own, ...review, ...samples, ...meetingDocuments, ...branding, ...templates],
+      close: async () => { if (staleTimer) clearInterval(staleTimer); },
+    };
   },
 };

@@ -2,6 +2,7 @@ import { lazy, useCallback, useEffect, useState } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { DailyReport } from "./DailyReport";
+import { PendingChangesPanel } from "./PendingChangesPanel";
 import { ScheduledActions } from "./ScheduledActions";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { repeatIntervalLabel } from "@open-workspace/intl/recurrence";
@@ -162,6 +163,8 @@ function WorkPage({ app }: AppPageProps) {
             ? <ul className="ag-list">{status.current.map((work) => <li key={work.run} className="ag-row"><ProgressActivity size={18} className="cp-spin"/><span className="ag-text">{work.prompt}</span><span className="ag-time">{time(work.startedAt)}</span></li>)}</ul>
             : <p className="ag-empty">{t("copilot.work.nothingNow")}</p>}
         </section>
+
+        <PendingChangesPanel/>
 
         <section className="ag-section" aria-labelledby="ag-proposals">
           <h2 id="ag-proposals">{t("copilot.work.proposals")}{waiting.length > 0 && <span className="ag-count">{waiting.length}</span>}</h2>

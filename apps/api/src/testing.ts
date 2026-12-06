@@ -117,6 +117,8 @@ export async function accountsServer(context: TestContext, variables: Record<str
   async function confirm(refusal: unknown, who: Headers) {
     const request = (refusal as { detail?: { request?: { id?: string; state?: string } } } | undefined)?.detail?.request;
     if (!request?.id || request.state !== "waiting") return false;
+    // Mirror the real `#/requests/<id>` page: open the request details before deciding (BP60 Part N.4).
+    await capability("workspace.request.get", { id: request.id }, who);
     const decided = await capability("workspace.request.decide", { id: request.id, decision: "approve" }, who);
     if (decided.status !== 200) throw new Error(`The confirmation was not approved: ${JSON.stringify(decided.body)}`);
     return true;

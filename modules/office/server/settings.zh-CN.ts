@@ -58,4 +58,12 @@ export default {
     label: "默认表格表头样式",
     description: "在新建电子表格中为第 1 行表头单元格应用组织强调色和品牌字体，并设置工作表标签颜色。",
   },
+  "office.worktree.staleResyncDays": {
+    label: "工作树陈旧自动同步与提醒天数",
+    description: "未合并的智能体工作树在触发自动重新同步并向所有者发送 P2 提醒前等待的天数。默认为 7 天（参考行业版本控制与拉取请求陈旧默认值）。",
+  },
+  "office.worktree.staleDiscardDays": {
+    label: "工作树陈旧自动丢弃天数",
+    description: "未合并的智能体工作树在自动丢弃（并发送通知、记录审计且保留合规记录）前等待的天数。默认为 30 天（参考行业版本控制与拉取请求陈旧默认值）。",
+  },
 } satisfies Record<string, SettingTranslation>;

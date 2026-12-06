@@ -1,23 +1,46 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { WORKTREES_OFFERED } from "@open-workspace/core/office-review";
+import {
+  PENDING_CHANGES_AUTONOMOUS_SETTING,
+  PENDING_CHANGES_OWN_REQUESTS_SETTING,
+  type PendingChangeMode,
+} from "@open-workspace/core/pending-changes";
 import { agentCall } from "@open-workspace/server-core/agents";
+import { isInOwnConversation, isInQueuedOwnConversation } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { DocumentReview } from "@open-workspace/server-core/document-review";
+import type { Documents } from "@open-workspace/server-core/documents";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { ReviewRepository } from "./records.ts";
 
 /*
- * The one rule every way in asks (AGP-051 to AGP-053): whether this call's change to a document's content is held
- * for review. It is, when the call is not a person's own, that is an app with a delegation, the person's Workspace
- * Agent, an agent's account or a service account, and the document's setting is on. A task queued while the
- * setting was on is still held after it is turned off, so that turning it off lets nothing waiting through to the
- * main document. A person editing as themselves is never held.
+ * Initiation-based document review holds (BP60 Part N.3, revising AP5 AGP-050 to AGP-053):
  *
- * A held change needs a worktree the organization offers. Where it offers none (AGP-050, control 1), the change is
- * refused with `not_enabled`: it is neither written to the main document, which the setting forbids, nor to a
- * worktree nobody could see or merge. Worktrees already made stay, for review once they are offered again.
+ *   1. A person editing directly as themselves (not in an automated flow) is NEVER held.
+ *   2. Document-level strict setting ("Agent changes need review", AGP-050) ON — or a task queued before
+ *      it was turned off — ALWAYS holds EVERY agent/autonomous/flow call, including the person's own secretary.
+ *      If the organization does not offer worktrees, that strict hold fails closed with `not_enabled`.
+ *   3. When the document-level strict setting is OFF and the organization offers worktrees (`features.worktree.enabled`):
+ *      - Verified own-conversation secretary call (`isOwnSecretaryConversationCall`, strictly backed by the
+ *        server-only `ownConversation` symbol) editing the actor's OWN personal document: follows
+ *        `copilot.pendingChanges.ownRequests` (default `"direct"` -> writes to main with `"by your secretary"`
+ *        attribution and one-step undo; `"pending"` -> writes to a worktree).
+ *      - Autonomous work (mention task, schedule, routine, personal/org flow, another person's personal document,
+ *        Shared Drive agent edit, outside app, service account, or unverified context): follows
+ *        `copilot.pendingChanges.autonomous` (default `"pending"` -> ALWAYS writes to a worktree;
+ *        `"direct"` -> writes directly only where agent rules already allow without asking).
  */
+
+/** Whether this call is a verified conversation with the person's own Workspace Agent (never a mention task, flow, or forged context). */
+export function isOwnSecretaryConversationCall(context: ExecutionContext): boolean {
+  return isInOwnConversation(context) || isInQueuedOwnConversation(context);
+}
+
+/** Whether this call is made by an agent, outside app, service account, or automated flow step. */
+export function isAutonomousOrAgentCall(context: ExecutionContext): boolean {
+  return agentCall(context) || Boolean(context.flowStep) || context.channel === "automation";
+}
 
 /** Whether the organization offers worktrees, by its "Offer worktrees" switch. */
 export const worktreesOffered = (configuration: Pick<ConfigurationService, "value"> | undefined) =>
@@ -31,18 +54,53 @@ export const worktreesNotOffered = () => new WorkspaceError("not_enabled",
 /** Whether an error is the refusal above, for a way in that reads instead of writing. */
 export const isNotOffered = (error: unknown) => error instanceof WorkspaceError && error.code === "not_enabled" && (error.toBody().detail as { review?: string } | undefined)?.review === "required";
 
-export function reviewHolds(repository: Pick<ReviewRepository, "review">, tasks?: Pick<Tasks, "get">, offered?: (workspace: string) => Promise<boolean>): DocumentReview["holds"] {
-  const held = async (context: ExecutionContext, file: string) => {
-    if (!agentCall(context)) return false;
+export function reviewHolds(
+  repository: Pick<ReviewRepository, "review">,
+  tasks?: Pick<Tasks, "get">,
+  offered?: (workspace: string) => Promise<boolean>,
+  configuration?: Pick<ConfigurationService, "value">,
+  documents?: Pick<Documents, "entry"> | (() => Pick<Documents, "entry"> | undefined),
+): DocumentReview["holds"] {
+  const strictlyHeld = async (context: ExecutionContext, file: string) => {
     const setting = await repository.review(context.workspace, file);
     if (!setting) return false;
     if (setting.enabled) return true;
     const queued = context.taskId && setting.disabledAt !== undefined ? await tasks?.get(context.taskId) : undefined;
     return Boolean(queued && queued.createdAt < setting.disabledAt!);
   };
+
+  const resolveDocuments = () => (typeof documents === "function" ? documents() : documents);
+
   return async (context: ExecutionContext, file: string) => {
-    if (!await held(context, file)) return false;
-    if (offered && !await offered(context.workspace)) throw worktreesNotOffered();
-    return true;
+    if (!isAutonomousOrAgentCall(context)) return false;
+
+    // 1. Document strict "Agent changes need review" setting overrides everything (including own requests).
+    if (await strictlyHeld(context, file)) {
+      if (offered && !await offered(context.workspace)) throw worktreesNotOffered();
+      return true;
+    }
+
+    // 2. Without organization worktrees enabled (or when configuration is not wired), do not hold non-strict docs.
+    if (!configuration) return false;
+    if (offered && !await offered(context.workspace)) return false;
+
+    // 3. Initiation-based defaults (Part N.3): verified own conversation on actor's OWN personal doc defaults to direct;
+    //    everything else (mention tasks, personal/org flows, another person's document, schedules, routines, outside apps) defaults to pending.
+    const places = placesOf(context.workspace, context.actor.kind === "person" ? context.actor.id : undefined);
+    if (isOwnSecretaryConversationCall(context)) {
+      const docs = resolveDocuments();
+      let isOwnPersonalDoc = true;
+      if (docs) {
+        const entry = await docs.entry(context.workspace, file).catch(() => undefined);
+        // Only treat as ownRequests when the file is unambiguously the actor's own personal document (never another person's or Shared Drive).
+        isOwnPersonalDoc = Boolean(entry && !entry.sharedDriveId && (entry.owner ?? entry.accessOwner) === context.actor.id);
+      }
+      if (isOwnPersonalDoc) {
+        const mode = await configuration.value<PendingChangeMode>(PENDING_CHANGES_OWN_REQUESTS_SETTING, places).catch(() => undefined) ?? "direct";
+        return mode === "pending";
+      }
+    }
+    const mode = await configuration.value<PendingChangeMode>(PENDING_CHANGES_AUTONOMOUS_SETTING, places).catch(() => undefined) ?? "pending";
+    return mode === "pending";
   };
 }

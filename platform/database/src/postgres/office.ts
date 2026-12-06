@@ -67,7 +67,30 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
       return row && worktreeRow(row);
     },
     async worktrees(on, workspace, file) {
-      return (await on.query<WorktreeRow>("SELECT * FROM office_worktrees WHERE workspace_id = $1 AND file_id = $2 ORDER BY created_at DESC, id DESC", [workspace, file])).rows.map(worktreeRow);
+      return (await on.query<WorktreeRow>("SELECT * FROM office_worktrees WHERE workspace_id = $1 AND file_id = $2 ORDER BY created_at DESC, id COLLATE \"C\" DESC", [workspace, file])).rows.map(worktreeRow);
+    },
+    async listAllWorktrees(on, workspace, states) {
+      if (states && states.length > 0) {
+        return (await on.query<WorktreeRow>(
+          "SELECT * FROM office_worktrees WHERE workspace_id = $1 AND state = ANY($2) ORDER BY created_at ASC, id COLLATE \"C\" ASC",
+          [workspace, [...states]],
+        )).rows.map(worktreeRow);
+      }
+      return (await on.query<WorktreeRow>(
+        "SELECT * FROM office_worktrees WHERE workspace_id = $1 ORDER BY created_at ASC, id COLLATE \"C\" ASC",
+        [workspace],
+      )).rows.map(worktreeRow);
+    },
+    async listWorktreeWorkspaces(on, states) {
+      if (states && states.length > 0) {
+        return (await on.query<{ workspace_id: string }>(
+          "SELECT DISTINCT workspace_id FROM office_worktrees WHERE state = ANY($1) ORDER BY workspace_id COLLATE \"C\" ASC",
+          [[...states]],
+        )).rows.map((r) => r.workspace_id);
+      }
+      return (await on.query<{ workspace_id: string }>(
+        "SELECT DISTINCT workspace_id FROM office_worktrees ORDER BY workspace_id COLLATE \"C\" ASC",
+      )).rows.map((r) => r.workspace_id);
     },
     async openWorktree(on, workspace, file, author, scope) {
       const row = (await on.query<WorktreeRow>(`SELECT * FROM office_worktrees WHERE workspace_id = $1 AND file_id = $2 AND author = $3 AND scope = $4 AND state = 'written'
@@ -89,7 +112,7 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
       return (await readSpoken(on, record.workspace, record.id))!;
     },
     async latestSpokenDocument(on, workspace, source) {
-      const row = (await on.query<SpokenDocumentRow>("SELECT * FROM office_spoken_documents WHERE workspace_id = $1 AND source_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1", [workspace, source])).rows[0];
+      const row = (await on.query<SpokenDocumentRow>("SELECT * FROM office_spoken_documents WHERE workspace_id = $1 AND source_id = $2 ORDER BY created_at DESC, id COLLATE \"C\" DESC LIMIT 1", [workspace, source])).rows[0];
       return row && spokenDocumentRow(row);
     },
     spokenDocument: readSpoken,
@@ -100,7 +123,7 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
     },
     async listAiProvenance(on, workspace, file, limit = 50) {
       return (await on.query<AiProvenanceRow>(
-        "SELECT * FROM office_ai_provenance WHERE workspace_id = $1 AND file_id = $2 ORDER BY created_at DESC, id DESC LIMIT $3",
+        "SELECT * FROM office_ai_provenance WHERE workspace_id = $1 AND file_id = $2 ORDER BY created_at DESC, id COLLATE \"C\" DESC LIMIT $3",
         [workspace, file, limit],
       )).rows.map(aiProvenanceRow);
     },
@@ -109,7 +132,7 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
       const params: unknown[] = [workspace];
       if (filter.kind) { params.push(filter.kind); clauses.push(`kind = $${params.length}`); }
       if (!filter.includeArchived) clauses.push("status = 'published'");
-      return (await on.query<OrgTemplateRow>(`SELECT * FROM office_org_templates WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id ASC`, params)).rows.map(orgTemplateFromRow);
+      return (await on.query<OrgTemplateRow>(`SELECT * FROM office_org_templates WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id COLLATE "C" ASC`, params)).rows.map(orgTemplateFromRow);
     },
     async orgTemplate(on, workspace, id) {
       const row = (await on.query<OrgTemplateRow>("SELECT * FROM office_org_templates WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];

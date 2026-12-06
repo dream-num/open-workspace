@@ -52,7 +52,7 @@ export interface Documents {
   /** Everything the caller may do with a file at once, or `undefined` for one they have no role on. */
   capabilities(caller: Caller, id: string): Promise<FileCapabilities | undefined>;
   /** The file, whoever may see it: for what works on a file on behalf of the people who may (W8). */
-  entry(workspace: string, id: string): Promise<(WorkspaceFile & { accessOwner?: string; inTrash?: boolean }) | undefined>;
+  entry(workspace: string, id: string): Promise<(WorkspaceFile & { accessOwner?: string; owner?: string; sharedDriveId?: string; inTrash?: boolean }) | undefined>;
   /** Current bytes of an uploaded file that the caller may read and export. The storage key stays inside the server. */
   bytes?(caller: Caller, id: string): Promise<{ key: string; size?: number; sha256?: string; type: string } | undefined>;
   /**

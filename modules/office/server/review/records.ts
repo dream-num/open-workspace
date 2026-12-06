@@ -19,7 +19,7 @@ export interface DocumentReviewRecord {
   updatedBy: string;
 }
 
-export interface WorktreeRecord extends Pick<DocumentWorktree, "id" | "file" | "state" | "task" | "baseRevision" | "written" | "submitted" | "reviewed" | "merged" | "discarded"> {
+export interface WorktreeRecord extends Pick<DocumentWorktree, "id" | "file" | "state" | "task" | "baseRevision" | "written" | "submitted" | "reviewed" | "merged" | "discarded" | "pendingChangeId" | "storageBytes" | "lastSyncedAt" | "remindedAt" | "siblingConflict" | "siblingConflictMessage" | "editedByPerson"> {
   workspace: string;
   /** The acting identity and what it came through, as one key: an author has one open worktree per document and scope. */
   author: string;
@@ -35,6 +35,10 @@ export interface ReviewRepository {
   worktree(workspace: string, id: string): Promise<WorktreeRecord | undefined>;
   /** A document's worktrees, the newest first. */
   worktrees(workspace: string, file: string): Promise<WorktreeRecord[]>;
+  /** All worktrees in a workspace, optionally filtered by state, oldest first for sweeps/accounting. */
+  listAllWorktrees(workspace: string, states?: readonly WorktreeState[]): Promise<WorktreeRecord[]>;
+  /** Distinct workspaces that currently have worktrees matching the optional state filter. */
+  listWorktreeWorkspaces(states?: readonly WorktreeState[]): Promise<string[]>;
   /** The worktree an author still writes for a document in a scope, if there is one. */
   openWorktree(workspace: string, file: string, author: string, scope: string): Promise<WorktreeRecord | undefined>;
   addWorktree(record: WorktreeRecord): Promise<void>;

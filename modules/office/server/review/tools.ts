@@ -1,10 +1,11 @@
-import type { Availability, CapabilityDefinition } from "@open-workspace/core/capability";
+import { administrationLeftOut, type Availability, type CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { passageAnchorSchema, passageFields, type PassageField } from "@open-workspace/core/knowledge";
 import { officePassages } from "../knowledge.ts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { officeReviewCapabilities as ids, worktreeStates, type DocumentReviewUpdate } from "@open-workspace/core/office-review";
+import { worktreeStorageSummarySchema } from "@open-workspace/core/pending-changes";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { reviewLimits } from "./engine.ts";
 import { reviewEvents, type DocumentReviews } from "./service.ts";
@@ -31,6 +32,8 @@ export const reviewEventDefinitions: EventDefinition[] = [
   worktreeEvent(reviewEvents.reviewed, "A reviewer approved a submitted worktree or asked for changes, which gives it back to its author.", { decision: { type: "string", enum: ["approved", "changes_requested"] } }),
   worktreeEvent(reviewEvents.merged, "A person merged a worktree into the main document. `revision` is the document's revision afterwards.", { revision: { type: "number" } }),
   worktreeEvent(reviewEvents.discarded, "A worktree was discarded. Nothing of it reached the main document."),
+  worktreeEvent(reviewEvents.staleReminded, "A stale unmerged worktree passed its re-sync threshold (default 7 days), was re-evaluated against main, and reminded its owner."),
+  worktreeEvent(reviewEvents.staleDiscarded, "A stale unmerged worktree passed its expiry threshold (default 30 days) and was automatically discarded with notice and audit."),
 ];
 
 const base = { version: 1, module: "office", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
@@ -72,6 +75,13 @@ const worktreeSchema = {
     written: step(), submitted: step(),
     reviewed: step({ decision: { type: "string", enum: ["approved", "changes_requested"] }, note: { type: "string" } }),
     merged: step({ revision: { type: "number" } }), discarded: step(),
+    pendingChangeId: { type: "string", description: "Linked unified Pending Change id when tracked by Copilot." },
+    storageBytes: { type: "integer", minimum: 0, description: "Measured serialized byte size of this draft for BP26 storage quota accounting." },
+    lastSyncedAt: { type: "number", description: "Timestamp in milliseconds of the last staleness or sibling re-sync." },
+    remindedAt: { type: "number", description: "Timestamp in milliseconds when the owner was reminded of this stale draft." },
+    siblingConflict: { type: "boolean", description: "True when merging a sibling worktree caused a conflict with main on this draft." },
+    siblingConflictMessage: { type: "string", description: "Conflict message surfaced after a sibling merge or staleness check." },
+    editedByPerson: { type: "boolean", description: "True when a person edited this worktree directly before confirming it." },
     canSubmit: { type: "boolean" }, canMerge: { type: "boolean" }, canDiscard: { type: "boolean" },
     canPreview: { type: "boolean", description: "Whether you may see what merging it would make: office.worktree.preview with content." },
     canRead: { type: "boolean", description: "Whether you may read what it holds and join its room at /universer-api/worktrees/<worktree id>: its author, for its own; a person who may edit the document; and the document's owner, its managers and the reviewers its setting names. Anyone else who may read the document sees that the worktree exists and its state, not its content." },
@@ -210,5 +220,39 @@ export function reviewTools({ reviews, offered, engine }: ReviewToolOptions): Ca
       description: "Discards a worktree that is being written or was submitted: nothing of it reaches the main document, and it cannot be brought back. Whoever wrote it may, or a person who may merge it.",
       input: one, output: worktreeSchema,
     }, async (input, context) => { await of(input, reviews.read(context, input.worktree)); return reviews.discard(context, input.worktree); }, working),
+
+    defined<{ asOfMs?: number }>({
+      version: 1, module: "office", kind: "command", effect: "write", idempotent: true, audited: true, openWorld: false, execution: "inline",
+      administrative: true, channels: ["http", "cli"], leftOut: administrationLeftOut, requires: { scopes: ["write"] },
+      id: ids.sweepStale, acts: [{ act: "edit", resource: "office.worktree" }],
+      description: "Runs the worktree staleness sweep across the organization: re-evaluates drafts past the 7-day threshold with a P2 reminder, and discards drafts past the 30-day threshold with notice, audit and retention-safe expiry. For organization administrators.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          asOfMs: { type: "integer", minimum: 0, description: "Optional timestamp in milliseconds to evaluate worktree age against (defaults to current time)." },
+        },
+      },
+      output: {
+        type: "object", additionalProperties: false,
+        required: ["checked", "resynced", "reminded", "discarded", "remindedIds", "discardedIds"],
+        properties: {
+          checked: { type: "integer", minimum: 0 },
+          resynced: { type: "integer", minimum: 0 },
+          reminded: { type: "integer", minimum: 0 },
+          discarded: { type: "integer", minimum: 0 },
+          remindedIds: { type: "array", items: { type: "string" } },
+          discardedIds: { type: "array", items: { type: "string" } },
+        },
+      },
+    }, (input, context) => reviews.sweepStale(context.workspace, input.asOfMs)),
+
+    defined<Record<string, never>>({
+      version: 1, module: "office", kind: "query", effect: "none", idempotent: true, openWorld: false, execution: "inline",
+      administrative: true, channels: ["http", "cli"], leftOut: administrationLeftOut, requires: { scopes: ["read"] },
+      id: ids.storage, acts: [{ act: "read", resource: "office.worktree" }],
+      description: "Summarizes active Office agent worktree storage usage across the organization: total bytes, active count, stale count, and per-owner breakdown contributing to BP26 pooled storage quotas. For organization administrators.",
+      input: { type: "object", additionalProperties: false, properties: {} },
+      output: worktreeStorageSummarySchema,
+    }, (_input, context) => reviews.worktreeStorageSummary(context.workspace)),
   ];
 }

@@ -183,7 +183,14 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const file = catalog.find((entry) => entry.id === id);
       if (!file) return undefined;
       const { owner, ownerName: _name, ...entry } = file;
-      return { ...entry, accessOwner: driveIdOf(catalog, id) ?? owner, inTrash: isTrashed(catalog, file) };
+      const sharedDriveId = driveIdOf(catalog, id);
+      return {
+        ...entry,
+        accessOwner: sharedDriveId ?? owner,
+        ...(owner ? { owner } : {}),
+        ...(sharedDriveId ? { sharedDriveId } : {}),
+        inTrash: isTrashed(catalog, file),
+      };
     },
     async bytes(caller, id) {
       const file = await find(caller, id);
@@ -208,7 +215,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         if (lock?.locked && !skipVersionTracking) {
           const collabTag = collabRevision !== undefined ? `collab:${collabRevision}` : undefined;
           const alreadyTracked = collabTag
-            ? (await store.fileVersions(workspace, id)).some((v) => v.note === collabTag)
+            ? (await store.fileVersions(workspace, id)).some((v) => v.note === collabTag || Boolean(v.note?.startsWith(`${collabTag} ·`)))
             : false;
           if (!alreadyTracked) return undefined;
         }

@@ -122,6 +122,8 @@ export interface CallsOptions {
    * now; without it the organization's choice holds for everyone (A2).
    */
   personal?(context: ExecutionContext): Promise<{ ref: ModelRef; refused?: string } | undefined>;
+  /** Gradual model rollout override for one use and caller department (BP54). */
+  rollout?(use: string, context: ExecutionContext): Promise<ModelRef | undefined>;
   /** Where a call refused by the policy or the budget is recorded, with which of the two it was. */
   audit?: AuditRepository;
   now?(): number;
@@ -292,10 +294,11 @@ export function createCalls(options: CallsOptions): Calls {
     // The model confirmed for the use, never its kind's default (decision 0054, point 2).
     const primary = setting?.model;
     const wanted = [...use.declaration.needs ?? [], ...needs];
-    // A person's own choice goes first; the organization's model is then its first fallback.
+    // A person's own choice goes first; then any active gradual rollout for this use/department (BP54); then the organization's model and fallbacks.
     const own = context.actor ? await personalOf(use, context as ExecutionContext, wanted) : {};
     const mine = own.candidate ? { connection: own.candidate.connection.id, model: own.candidate.model.model } : undefined;
-    const refs = [mine, primary, ...setting?.fallbacks ?? []].filter((ref, index, all): ref is ModelRef => Boolean(ref) && all.findIndex((other) => same(other, ref)) === index);
+    const rolledOut = context.actor && options.rollout ? await options.rollout(id, context as ExecutionContext).catch(() => undefined) : undefined;
+    const refs = [mine, rolledOut, primary, ...setting?.fallbacks ?? []].filter((ref, index, all): ref is ModelRef => Boolean(ref) && all.findIndex((other) => same(other, ref)) === index);
     const list: Candidate[] = [];
     for (const ref of refs) {
       const candidate = await candidateOf(ref, kind, wanted);

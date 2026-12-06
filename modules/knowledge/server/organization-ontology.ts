@@ -5,7 +5,8 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
   knowledgeMappingCapabilities, type EntityReference, type EntityRelatedInput, type EntitySearchInput, type KnowledgeEntity,
-  type MappedKnowledgeSample, type MappingPreview, type OntologyDescription, type OntologyMapping, type OntologyMappingInput,
+  type MappedKnowledgeSample, type MappingPreview, type OntologyDescription, type OntologyGraphEdge,
+  type OntologyGraphNode, type OntologyGraphSource, type OntologyGraphView, type OntologyMapping, type OntologyMappingInput,
 } from "@open-workspace/core/knowledge";
 import { administers } from "@open-workspace/core/organization";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -200,5 +201,218 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
     }),
     entry<{ version: number; term: string; example: EntityReference }>(knowledgeMappingCapabilities.apply, async (input, context) =>
       sample(termOf(await active(context, input.version), await graph.describe(context), input.term), input.example, context)),
+    entry<{ version?: number; source?: string; includeDrafts?: boolean; includeSuggestions?: boolean }>(knowledgeMappingCapabilities.graph, async (input, context) => {
+      administrator(context);
+      const catalog = await graph.describe(context);
+      const state = await store.mappingState(context.workspace);
+      const viewingHistorical = input.version !== undefined;
+      const publishedMappings = viewingHistorical
+        ? await active(context, input.version)
+        : (state.published > 0 ? await active(context) : []);
+      const includeDrafts = viewingHistorical ? false : (input.includeDrafts ?? true);
+      const includeSuggestions = viewingHistorical ? false : (input.includeSuggestions ?? true);
+
+      const sourceMap = new Map<string, OntologyGraphSource>();
+      const registerSource = (id: string, display?: OntologyGraphSource["display"]) => {
+        if (sourceMap.has(id)) return;
+        const kind = id === "core" ? "core" : id === "organization" ? "organization" : "module";
+        const label = id === "core" ? (display?.name ?? "Core") : id === "organization" ? "Organization (org.)" : (display?.name ?? id);
+        sourceMap.set(id, { id, label, ...(display ? { display } : {}), kind });
+      };
+      registerSource("core", catalog.types.find((t) => t.module === "core")?.moduleDisplay);
+
+      const nodes: OntologyGraphNode[] = [];
+      const edges: OntologyGraphEdge[] = [];
+      const nodeIds = new Set<string>();
+
+      for (const entry of catalog.types) {
+        registerSource(entry.module, entry.moduleDisplay);
+        nodeIds.add(entry.id);
+        nodes.push({
+          id: entry.id,
+          label: entry.id,
+          sourceGroup: entry.module,
+          sourceKind: entry.module === "core" ? "core" : "module",
+          ...(entry.moduleDisplay ? { sourceDisplay: entry.moduleDisplay } : {}),
+          description: entry.description,
+          ...(entry.sameAs ? { sameAs: entry.sameAs } : {}),
+          ...(entry.kindOf ? { kindOf: entry.kindOf } : {}),
+          resources: entry.resources,
+          properties: entry.properties,
+          status: "published",
+          editable: false,
+        });
+      }
+
+      const publishedById = new Map(publishedMappings.map((m) => [m.id, m]));
+      const draftById = new Map(state.mappings.map((m) => [m.id, m]));
+
+      // Add published org.* mappings
+      const addOrgMapping = (term: OntologyMapping, status: "published" | "draft") => {
+        registerSource("organization");
+        if (term.kind === "type") {
+          const sourceType = catalog.types.find((t) => t.id === term.source);
+          nodeIds.add(term.id);
+          nodes.push({
+            id: term.id,
+            label: term.id,
+            sourceGroup: "organization",
+            sourceKind: "organization",
+            description: term.description,
+            kindOf: term.source,
+            resources: sourceType?.resources ?? [],
+            properties: (term.fields ?? []).map((f) => ({ id: f.name, description: f.source })),
+            status,
+            ...(term.topic ? { topic: term.topic } : {}),
+            editable: true,
+            mapping: term,
+          });
+          if (sourceType) {
+            edges.push({
+              id: term.id,
+              edgeKey: `kindOf:${term.id}->${sourceType.id}`,
+              label: "mapsFrom",
+              from: term.id,
+              to: sourceType.id,
+              sourceGroup: "organization",
+              sourceKind: "organization",
+              description: `${term.id} projects ${sourceType.id}${term.topic ? ` (topic: ${term.topic})` : ""}`,
+              events: [],
+              status,
+              editable: true,
+              mapping: term,
+            });
+          }
+        } else {
+          const sourceRel = catalog.relations.find((r) => r.id === term.source);
+          const fromList = sourceRel?.from?.length ? sourceRel.from : [catalog.types[0]?.id ?? "Person"];
+          const toList = sourceRel?.to?.length ? sourceRel.to : [catalog.types[1]?.id ?? "Document"];
+          for (const from of fromList) {
+            for (const to of toList) {
+              if (!nodeIds.has(from) || !nodeIds.has(to)) continue;
+              edges.push({
+                id: term.id,
+                edgeKey: `${term.id}:${from}->${to}`,
+                label: term.id,
+                from,
+                to,
+                sourceGroup: "organization",
+                sourceKind: "organization",
+                description: term.description,
+                events: sourceRel?.events ?? [],
+                status,
+                editable: true,
+                mapping: term,
+              });
+            }
+          }
+        }
+      };
+
+      for (const term of publishedMappings) {
+        const draftVersion = includeDrafts ? draftById.get(term.id) : undefined;
+        // If current draft modified an existing published term, show draft status when viewing current state.
+        if (draftVersion && !isDeepStrictEqual(draftVersion, term)) {
+          addOrgMapping(draftVersion, "draft");
+        } else {
+          addOrgMapping(term, "published");
+        }
+      }
+      if (includeDrafts) {
+        for (const term of state.mappings) {
+          if (!publishedById.has(term.id)) addOrgMapping(term, "draft");
+        }
+      }
+
+      // Add catalog relations as edges between existing nodes
+      for (const rel of catalog.relations) {
+        registerSource(rel.module, rel.moduleDisplay);
+        const fromList = rel.from?.length ? rel.from : [];
+        const toList = rel.to?.length ? rel.to : [];
+        for (const from of fromList) {
+          for (const to of toList) {
+            if (!nodeIds.has(from) || !nodeIds.has(to)) continue;
+            edges.push({
+              id: rel.id,
+              edgeKey: `${rel.id}:${from}->${to}`,
+              label: rel.id,
+              from,
+              to,
+              sourceGroup: rel.module,
+              sourceKind: rel.module === "core" ? "core" : "module",
+              ...(rel.moduleDisplay ? { sourceDisplay: rel.moduleDisplay } : {}),
+              description: rel.description,
+              ...(rel.sameAs ? { sameAs: rel.sameAs } : {}),
+              ...(rel.inverseOf ? { inverseOf: rel.inverseOf } : {}),
+              events: rel.events,
+              status: "published",
+              editable: false,
+            });
+          }
+        }
+      }
+
+      // Add recurring topic suggestions as draft nodes when enabled
+      if (includeSuggestions && await suggestionsEnabled(context.workspace)) {
+        const excluded = new Set([...state.mappings, ...publishedMappings].flatMap((m) => m.topic ? [m.topic] : []));
+        const page = await graph.recurring(context, { excluded });
+        for (const suggestion of page.suggestions) {
+          registerSource("organization");
+          const digest = createHash("sha256").update(suggestion.label).digest("hex").slice(0, 6);
+          const ascii = suggestion.label.normalize("NFKD").match(/[A-Za-z][A-Za-z0-9]*/g)?.map((w) => w[0].toUpperCase() + w.slice(1)).join("");
+          const stem = (ascii || `Topic${digest}`).slice(0, 38);
+          const id = `org.${nodeIds.has(`org.${stem}`) ? stem + digest : stem}`;
+          nodeIds.add(id);
+          nodes.push({
+            id,
+            label: id,
+            sourceGroup: "organization",
+            sourceKind: "organization",
+            description: suggestion.label,
+            kindOf: "Topic",
+            resources: catalog.types.find((t) => t.id === "Topic")?.resources ?? [],
+            properties: [{ id: "name", description: "name" }],
+            status: "suggested",
+            topic: suggestion.label,
+            suggestionCount: suggestion.count,
+            editable: true,
+          });
+          if (nodeIds.has("Topic")) {
+            edges.push({
+              id,
+              edgeKey: `suggested:${id}->Topic`,
+              label: "suggestedFrom",
+              from: id,
+              to: "Topic",
+              sourceGroup: "organization",
+              sourceKind: "organization",
+              description: `Suggested from recurring topic "${suggestion.label}" (${suggestion.count} sources)`,
+              events: [],
+              status: "draft",
+              editable: true,
+            });
+          }
+        }
+      }
+
+      // Apply optional source filter
+      const sourceFilter = input.source?.trim();
+      const filteredNodes = sourceFilter ? nodes.filter((n) => n.sourceGroup === sourceFilter) : nodes;
+      const filteredNodeIds = new Set(filteredNodes.map((n) => n.id));
+      const filteredEdges = sourceFilter
+        ? edges.filter((e) => e.sourceGroup === sourceFilter || (filteredNodeIds.has(e.from) && filteredNodeIds.has(e.to)))
+        : edges;
+
+      const result: OntologyGraphView = {
+        version: viewingHistorical ? input.version! : state.published,
+        publishedVersion: state.published,
+        draftRevision: state.revision,
+        availableVersions: state.versions,
+        sources: [...sourceMap.values()],
+        nodes: filteredNodes,
+        edges: filteredEdges,
+      };
+      return result;
+    }),
   ] };
 }

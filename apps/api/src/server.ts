@@ -47,6 +47,8 @@ import { createRetentionService, RETENTION_PORT, RETENTION_REPOSITORY } from "@o
 import { createStorageQuotaService, STORAGE_QUOTA_PORT, STORAGE_QUOTA_REPOSITORY } from "@open-workspace/server-core/storage-quota";
 import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
+import { LEARNING_REPOSITORY } from "@open-workspace/models-server/learning-repository";
+import { LEARNING_GOVERNANCE, LEARNING_S3_UPLOADER } from "@open-workspace/server-core/learning";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
 import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repository";
 import { MEETING_SUMMARIES } from "@open-workspace/minutes-server/repository";
@@ -566,6 +568,64 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(DATA_EXPORTERS, dataExporters())
     .bind(LANGUAGE_PACK_REPOSITORY, database.languagePacks)
     .bind(MODELS_REPOSITORY, database.models)
+    .bind(LEARNING_REPOSITORY, database.learning)
+    .bind(LEARNING_GOVERNANCE, {
+      async isSourceDeleted(workspace, resourceType, resourceId) {
+        if (resourceType === "drive.file" || resourceType === "file") {
+          const found = (await database.files.catalog(workspace, [resourceId])).find((f) => f.id === resourceId);
+          return !found || Boolean(found.trashedAt);
+        }
+        return false;
+      },
+      async fileSensitivityLabels(workspace, fileId) {
+        const [attached, definitions] = await Promise.all([
+          database.files.fileLabels(workspace, fileId),
+          database.files.labelDefinitions(workspace, true),
+        ]);
+        const byId = new Map(definitions.map((d) => [d.id, d]));
+        return attached.map((entry) => {
+          const def = byId.get(entry.labelId);
+          const restricted = Boolean(def?.rules?.noDownload || def?.rules?.noExternalSharing);
+          return { labelId: entry.labelId, ...(def ? { name: def.name } : {}), restricted };
+        });
+      },
+      async listOrgTemplates(workspace) {
+        const list = await database.office.orgTemplates(workspace);
+        return list.map((tpl) => ({
+          id: tpl.id, title: tpl.title, description: tpl.description, category: tpl.category,
+          kind: tpl.kind, preview: tpl.preview, ...(tpl.sourceFileId ? { sourceFileId: tpl.sourceFileId } : {}), updatedAt: tpl.updatedAt,
+        }));
+      },
+    })
+    .bind(LEARNING_S3_UPLOADER, {
+      async upload(input) {
+        const s3Config = config.storage.kind === "s3" ? config.storage.s3 : undefined;
+        const client = s3Client({
+          bucket: input.bucket,
+          prefix: input.prefix,
+          region: input.region ?? s3Config?.region ?? "us-east-1",
+          endpoint: input.endpoint ?? s3Config?.endpoint,
+          accessKeyId: input.accessKeyId ?? s3Config?.accessKeyId,
+          secretAccessKey: input.secretAccessKey ?? s3Config?.secretAccessKey,
+          pathStyle: true,
+        });
+        const stores = s3BlobStores({ client, bucket: input.bucket, prefix: input.prefix, ...(input.endpoint ? { endpoint: input.endpoint } : {}), owned: true });
+        try {
+          const area = stores.area("package");
+          const uploadedFiles: string[] = [];
+          for (const file of input.files) {
+            const safeKey = file.path.replaceAll("/", "_");
+            const pending = await area.begin(safeKey);
+            await pending.write([file.bytes], { final: true });
+            await pending.commit();
+            uploadedFiles.push(file.path);
+          }
+          return { location: `s3://${input.bucket}/${input.prefix}`, uploadedFiles };
+        } finally {
+          await stores.close();
+        }
+      },
+    })
     .bind(CHAT_REPOSITORY, database.chat)
     .bind(KNOWLEDGE_REPOSITORY, database.knowledge)
     .bind(NOTIFICATIONS_REPOSITORY, database.notifications)

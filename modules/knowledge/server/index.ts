@@ -23,6 +23,7 @@ import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { AUDIENCE_ANSWERS, INDEXING_CONTROLS, PASSAGE_SOURCES, PDF_PASSAGES, SHARED_FILE_ANSWERS, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
+import { ONTOLOGY_INFO } from "@open-workspace/server-core/learning";
 import { PLATFORM_API, SERVICE_LABELS, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
@@ -52,7 +53,7 @@ const extractionSources = [
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS, ONTOLOGY_INFO],
     events: [{ type: "knowledge.expertise.changed", version: 1, resource: knowledgeProfile, audience: "actor", flowSubjectRead: true, description: "An employee changed their own expertise suggestions. No names or source text travel in the event.",
       data: { type: "object", required: ["hidden"], properties: { hidden: { type: "boolean" } } } }, { type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
       type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },
@@ -176,6 +177,18 @@ export const knowledge: ServerModule = {
     const expertise = expertiseCapabilities(graph, index, store, memberships, services.get(EVENTS), expertiseEnabled, ownProfile);
     const organization = organizationOntology(store, graph, services.find(MEMBERSHIPS), services.get(EVENTS), services.find(CAPABILITIES), async workspace =>
       await extractionEnabled(workspace, "chat.message") && await services.get(CONFIGURATION).value<boolean>(ontologySuggestionSetting, { organization: workspace }) === true);
+    // BP54: expose active published ontology version, entity types, and org-wide cited Q&A candidates to `modules/models` without cross-module imports.
+    services.provide(ONTOLOGY_INFO, {
+      async activeVersion(workspace) {
+        const state = await store.mappingState(workspace);
+        const described = ontology.describe(await off(workspace));
+        const published = state.published > 0 ? (await store.publishedMappings(workspace))?.mappings ?? [] : [];
+        return {
+          version: state.published,
+          types: [...new Set([...described.types.map((t) => t.id), ...published.filter((m) => m.kind === "type").map((m) => m.id)])],
+        };
+      },
+    });
     const searchSources = workspaceSearch(index, queries, key, off, (workspace, module, places) => store.enabled(workspace, module, places),
       async (ids, { entity, ...filters }, context, shared) => {
         if (!ids.length) return [];

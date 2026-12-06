@@ -108,7 +108,8 @@ const unusedDynamicClientFilter = `
   AND NOT EXISTS (SELECT 1 FROM oauth_grants WHERE oauth_grants.client_id = oauth_clients.id)
   AND NOT EXISTS (SELECT 1 FROM oauth_client_policies WHERE oauth_client_policies.client_id = oauth_clients.id)
   AND NOT EXISTS (SELECT 1 FROM service_accounts WHERE service_accounts.id = oauth_clients.id)
-  AND NOT EXISTS (SELECT 1 FROM sso_apps WHERE sso_apps.id = oauth_clients.id)`;
+  AND NOT EXISTS (SELECT 1 FROM sso_apps WHERE sso_apps.id = oauth_clients.id)
+  AND NOT EXISTS (SELECT 1 FROM chat_platform_installations WHERE chat_platform_installations.id = oauth_clients.id)`;
 export const pruneUnusedClientsQuery = (placeholder: string) =>
   `DELETE FROM oauth_clients WHERE created_at <= ${placeholder} AND ${unusedDynamicClientFilter} AND NOT EXISTS (SELECT 1 FROM oauth_codes WHERE oauth_codes.client_id = oauth_clients.id)`;
 export const countUnusedClientsQuery = `SELECT COUNT(*) AS count FROM oauth_clients WHERE ${unusedDynamicClientFilter}`;

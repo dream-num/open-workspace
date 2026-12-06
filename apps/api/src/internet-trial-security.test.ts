@@ -1110,7 +1110,7 @@ dualDb("S.3 audit remediations: public bookings, Univer collab transport, OAuth 
   await server.app.listen({ port: 0, host: "127.0.0.1" });
   const port = (server.app.server.address() as AddressInfo).port;
 
-  // Cross-origin POST to /universer-api/* rejected 403 with baseline security headers
+  // Cross-origin POST to Fastify-owned /universer-api/authz/* AND transport.use-owned /universer-api/exchange/* rejected 403 with baseline security headers (S3-H2, R2-L2)
   const crossOriginCollab = await fetch(`http://127.0.0.1:${port}/universer-api/authz/-/object/-/batch_allowed`, {
     method: "POST",
     headers: {
@@ -1124,6 +1124,20 @@ dualDb("S.3 audit remediations: public bookings, Univer collab transport, OAuth 
   assert.equal(crossOriginCollab.headers.get("x-content-type-options"), "nosniff");
   assert.equal(crossOriginCollab.headers.get("referrer-policy"), "no-referrer");
   assert.equal(crossOriginCollab.headers.get("x-frame-options"), "DENY");
+
+  const crossOriginTransport = await fetch(`http://127.0.0.1:${port}/universer-api/exchange/2/export`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://evil.attacker.example",
+      cookie: admin.cookie,
+    },
+    body: JSON.stringify({ unitID: "unit-1", format: "xlsx" }),
+  });
+  assert.equal(crossOriginTransport.status, 403, "raw Node transport.use /universer-api/* route must reject cross-origin POST with 403");
+  assert.equal(crossOriginTransport.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(crossOriginTransport.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(crossOriginTransport.headers.get("x-frame-options"), "DENY");
 
   // Unauthenticated GET to /universer-api/* rejected 401 with baseline security headers
   const unauthCollab = await fetch(`http://127.0.0.1:${port}/universer-api/user/list?userIDs=admin`);
@@ -1185,10 +1199,27 @@ dualDb("S.3 audit remediations: public bookings, Univer collab transport, OAuth 
   }
   assert.equal(dcrLimited, true, "POST /oauth/register must enforce per-IP rate limit (20/min/IP)");
   assert.ok(lastDynamicClientId);
-  assert.ok((await database.apps.countUnusedClients!()) >= 1);
-  const pruned = await database.apps.pruneUnusedClients!(Date.now() + 60_000);
+  // R2-M1: Unlinked chat-platform installation OAuth clients (>24h old) MUST NEVER be pruned by pruneUnusedClients!
+  const chatInstId = randomUUID();
+  const staleCreatedAt = Date.now() - 48 * 60 * 60 * 1000;
+  await database.chatPlatforms.create({
+    id: chatInstId,
+    workspace: "default",
+    platform: "slack",
+    installation: "T_PRESERVE",
+    appName: "Preserved Slack Bot",
+    state: "active",
+    credentials: {},
+    createdBy: "admin",
+    createdAt: staleCreatedAt,
+    updatedAt: staleCreatedAt,
+  });
+  await database.apps.putClient({ id: chatInstId, name: "Preserved Slack Bot", redirectUris: [], createdAt: staleCreatedAt });
+  assert.ok((await database.apps.countUnusedClients()) >= 1);
+  const pruned = await database.apps.pruneUnusedClients(Date.now() + 60_000);
   assert.ok(pruned >= 1, "stale ungranted dynamic clients must be pruned cleanly");
-  assert.equal(await database.apps.countUnusedClients!(), 0);
+  assert.equal(await database.apps.countUnusedClients(), 0);
+  assert.equal((await database.apps.client(chatInstId))?.id, chatInstId, "unlinked chat-platform installation client must survive unused-client pruning");
 
   // --- S3-H4: Agent Face WASM Rasterization Cache-Miss Rate Limiting ---
   let faceMissLimited = false;

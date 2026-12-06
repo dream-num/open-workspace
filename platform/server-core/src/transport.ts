@@ -155,10 +155,10 @@ export function isAllowedOrigin(
   if (!origin) return !options.requireOrigin;
   if (!URL.canParse(origin)) return false;
   const parsedOrigin = new URL(origin).origin;
-  if (configUrl && URL.canParse(configUrl)) {
-    const configured = new URL(configUrl).origin;
-    if (parsedOrigin === configured) return true;
-    return false;
+  if (parsedOrigin === "null") return false;
+  const configured = configUrl ? expectedOrigin(configUrl, undefined, trustedProxy) : undefined;
+  if (configured) {
+    return parsedOrigin === configured;
   }
   if (options.strictConfigured) return false;
   const derived = expectedOrigin(undefined, request, trustedProxy);

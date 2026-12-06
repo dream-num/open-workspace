@@ -66,6 +66,9 @@ test("clientIpAddress, expectedOrigin, isAllowedOrigin and BoundedRateLimiter en
   assert.equal(isAllowedOrigin(httpReq, undefined, trusted), true);
   assert.equal(isAllowedOrigin({ ...httpReq, headers: { ...httpReq.headers, origin: "https://evil.example" } }, undefined, trusted), false);
   assert.equal(isAllowedOrigin({ ...httpReq, headers: { ...httpReq.headers, origin: "null" } }, "https://ws.example.com", trusted), false);
+  assert.equal(isAllowedOrigin({ ...httpReq, headers: { ...httpReq.headers, origin: "file:///etc/passwd" } }, "https://ws.example.com", trusted), false);
+  assert.equal(isAllowedOrigin({ ...httpReq, headers: { ...httpReq.headers, origin: "data:text/html,hi" } }, "https://ws.example.com", trusted), false);
+  assert.equal(isAllowedOrigin({ ...httpReq, headers: { ...httpReq.headers, origin: "https://ws.example.com" } }, "file:///etc/passwd", trusted), true);
   assert.equal(isAllowedOrigin({ socket: { remoteAddress: "127.0.0.1" }, headers: { host: "bad host/path", origin: "http://bad" } }, undefined, trusted), false);
 
   // BoundedRateLimiter enforces atomic multi-key limits and caps memory to maxBuckets

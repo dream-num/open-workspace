@@ -425,7 +425,7 @@ export const orgRoleCapabilities = {
   conflictRemove: {
     ...base, ...adminWriteChannels, id: "organization.role.conflict.remove", kind: "command", effect: "destructive", idempotent: true,
     acts: [{ act: "delete", resource: ORGANIZATION_ROLE_RESOURCE, target: "id" }],
-    description: "Removes a Separation of Duties (SoD) conflict pair by id.",
+    description: "Removes a Separation of Duties (SoD) conflict pair by id so the two organization roles are no longer mutually exclusive in the same department, and returns the removed conflict id.",
     input: {
       type: "object", additionalProperties: false, required: ["id"],
       properties: { id: { type: "string", minLength: 1, description: "Conflict rule id to remove." } },

@@ -8,7 +8,8 @@ import {
   ancestorIdsOf, DEFAULT_DEPARTMENT_DEPTH_LIMIT, departmentSettingKeys, formatDepartmentPath, PROFILE_FIELD_MAX,
 } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { administers, workspaceRoles, type MembershipState, type WorkspaceRole } from "@open-workspace/core/organization";
+import { orgRoleEvents, type OrganizationRole, type OrganizationRoleHolder, type OrganizationRoleScope } from "@open-workspace/core/org-roles";
+import { administers, workspaceRoles, type Member, type MembershipState, type WorkspaceRole } from "@open-workspace/core/organization";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
@@ -17,6 +18,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { AccountProvisioning } from "@open-workspace/server-core/scim";
 import { syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
 import type { MemberNews } from "./index.ts";
+import { checkCandidateHolderSod } from "./org-roles.ts";
 import type { OrganizationRepository } from "./repository.ts";
 import { checkManagerNoCycle, ensureDepartmentPath, normalizeDepartmentPathInput } from "./scim-directory.ts";
 import { consumesSeat, type SeatManagement } from "./seats.ts";
@@ -30,6 +32,14 @@ import { consumesSeat, type SeatManagement } from "./seats.ts";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+interface ParsedOrgRoleSpec {
+  role: OrganizationRole;
+  /** Explicit department path segments, `"/"` for org root, or `undefined` to default to the member's primary department (or root). */
+  departmentPath?: string;
+  departmentSegments?: string[];
+  scope: OrganizationRoleScope;
+}
+
 interface ParsedRow {
   row: number;
   email: string;
@@ -40,6 +50,7 @@ interface ParsedRow {
   departmentSegments?: string[];
   departmentDisplay?: string;
   groups?: string[];
+  orgRoles?: ParsedOrgRoleSpec[];
   employeeId?: string;
   costCenter?: string;
   managerEmail?: string;
@@ -121,16 +132,22 @@ export function memberCsvImportCapabilities(options: {
       const empIdCol = columnIndex(parsed.headers, ["employee_id", "employee_number"]);
       const costCenterCol = columnIndex(parsed.headers, ["cost_center", "costcenter"]);
       const managerCol = columnIndex(parsed.headers, ["manager_email", "manager"]);
+      const orgRolesCol = columnIndex(parsed.headers, ["organization_roles", "functional_roles", "business_roles"]);
 
       const depthLimit = (await configuration?.value<number>(departmentSettingKeys.depthLimit, { organization: context.workspace }).catch(() => undefined))
         ?? DEFAULT_DEPARTMENT_DEPTH_LIMIT;
 
-      const [existingMembers, existingDepartments, existingGroups, existingMemberDepts] = await Promise.all([
+      const [existingMembers, existingDepartments, existingGroups, existingMemberDepts, existingOrgRoles, existingOrgRoleHolders, existingOrgRoleConflicts] = await Promise.all([
         repository.members(context.workspace),
         repository.departments(context.workspace, { includeArchived: false }),
         repository.groups(context.workspace),
         repository.allMemberDepartments(context.workspace),
+        orgRolesCol >= 0 ? repository.orgRoles(context.workspace) : Promise.resolve([]),
+        orgRolesCol >= 0 ? repository.orgRoleHolders(context.workspace) : Promise.resolve([]),
+        orgRolesCol >= 0 ? repository.orgRoleConflicts(context.workspace) : Promise.resolve([]),
       ]);
+      const orgRoleByName = new Map(existingOrgRoles.map((r) => [r.name.toLowerCase(), r]));
+      const orgRolesById = new Map(existingOrgRoles.map((r) => [r.id, r]));
 
       const accountPort = provisioning();
       const memberByEmail = new Map(existingMembers.filter((m) => m.email).map((m) => [m.email!.toLowerCase(), m]));
@@ -138,10 +155,12 @@ export function memberCsvImportCapabilities(options: {
       const deptById = new Map(existingDepartments.map((d) => [d.id, d]));
       const deptDisplayById = new Map<string, string>();
       const knownDeptPaths = new Set<string>();
+      const deptByPathLower = new Map<string, string>();
       for (const dept of existingDepartments) {
         const display = formatDepartmentPath(ancestorIdsOf(dept.path).map((id) => deptById.get(id)?.name ?? id));
         deptDisplayById.set(dept.id, display);
         knownDeptPaths.add(display.toLowerCase());
+        deptByPathLower.set(display.toLowerCase(), dept.id);
       }
       const knownGroupNames = new Map(existingGroups.map((g) => [g.name.toLowerCase(), g]));
 
@@ -179,6 +198,7 @@ export function memberCsvImportCapabilities(options: {
           validateSafeField(cellAt(costCenterCol), "cost_center"),
           validateSafeField(cellAt(deptCol), "department", 500),
           validateSafeField(cellAt(groupsCol), "groups", 500),
+          validateSafeField(cellAt(orgRolesCol), "organization_roles", 1000),
         ].filter((msg): msg is string => Boolean(msg));
         if (safetyErrors.length > 0) {
           recordError(safetyErrors[0]);
@@ -291,6 +311,62 @@ export function memberCsvImportCapabilities(options: {
           if (groupFailed) continue;
         }
 
+        const rawOrgRoles = cellAt(orgRolesCol);
+        let parsedOrgRoles: ParsedOrgRoleSpec[] | undefined;
+        if (rawOrgRoles) {
+          const nextEffectiveRole = role ?? existing?.role ?? "member";
+          const nextEffectiveState = state ?? existing?.state ?? "active";
+          if (nextEffectiveState !== "active" || nextEffectiveRole === "guest") {
+            recordError("Organization roles can only be assigned to active non-guest members.");
+            continue;
+          }
+          const tokens = [...new Set(rawOrgRoles.split(/[;|]/).map((t) => t.trim()).filter(Boolean))];
+          parsedOrgRoles = [];
+          let orgRoleFailed = false;
+          for (const token of tokens) {
+            const safeErr = validateSafeField(token, "organization_role", 200);
+            if (safeErr) { recordError(safeErr); orgRoleFailed = true; break; }
+            const atIdx = token.indexOf("@");
+            const roleName = (atIdx >= 0 ? token.slice(0, atIdx) : token).trim();
+            const targetSpec = atIdx >= 0 ? token.slice(atIdx + 1).trim() : "";
+            const foundRole = orgRoleByName.get(roleName.toLowerCase());
+            if (!foundRole) {
+              recordError(`Unknown organization role "${roleName}".`);
+              orgRoleFailed = true;
+              break;
+            }
+            let scope: OrganizationRoleScope = "department_and_below";
+            let rawTargetPath = targetSpec;
+            if (rawTargetPath.endsWith(":only")) {
+              scope = "department_only";
+              rawTargetPath = rawTargetPath.slice(0, -":only".length).trim();
+            } else if (rawTargetPath.endsWith(":below")) {
+              scope = "department_and_below";
+              rawTargetPath = rawTargetPath.slice(0, -":below".length).trim();
+            }
+            if (!rawTargetPath) {
+              parsedOrgRoles.push({ role: foundRole, scope });
+            } else if (rawTargetPath === "/") {
+              parsedOrgRoles.push({ role: foundRole, departmentPath: "/", scope: "department_and_below" });
+            } else {
+              const segs = normalizeDepartmentPathInput(rawTargetPath);
+              if (!segs?.length) {
+                recordError(`Invalid organization role department path "${rawTargetPath}".`);
+                orgRoleFailed = true;
+                break;
+              }
+              const display = formatDepartmentPath(segs);
+              if (!knownDeptPaths.has(display.toLowerCase()) && !createDepartments) {
+                recordError(`Department "${display}" for organization role "${foundRole.name}" does not exist.`);
+                orgRoleFailed = true;
+                break;
+              }
+              parsedOrgRoles.push({ role: foundRole, departmentPath: display, departmentSegments: segs, scope });
+            }
+          }
+          if (orgRoleFailed) continue;
+        }
+
         const managerEmail = cellAt(managerCol).toLowerCase() || undefined;
         if (managerEmail && (!EMAIL_PATTERN.test(managerEmail) || managerEmail === email)) {
           recordError(managerEmail === email ? "A member cannot be their own manager." : `Invalid manager_email "${managerEmail}".`);
@@ -306,6 +382,7 @@ export function memberCsvImportCapabilities(options: {
           ...(cellAt(titleCol) ? { title: cellAt(titleCol) } : {}),
           ...(departmentSegments ? { departmentSegments, departmentDisplay } : {}),
           ...(groups ? { groups } : {}),
+          ...(parsedOrgRoles?.length ? { orgRoles: parsedOrgRoles } : {}),
           ...(cellAt(empIdCol) ? { employeeId: cellAt(empIdCol) } : {}),
           ...(cellAt(costCenterCol) ? { costCenter: cellAt(costCenterCol) } : {}),
           ...(managerEmail ? { managerEmail } : {}),
@@ -319,6 +396,7 @@ export function memberCsvImportCapabilities(options: {
           if (departmentDisplay) changes.push(`department: ${departmentDisplay}`);
           if (entry.title) changes.push(`title: ${entry.title}`);
           if (groups?.length) changes.push(`groups: ${groups.join(", ")}`);
+          if (parsedOrgRoles?.length) changes.push(`organization_roles: ${parsedOrgRoles.map((r) => r.role.name).join(", ")}`);
           if (entry.managerEmail) changes.push(`manager: ${entry.managerEmail}`);
           rowResults.push({ row: rowNum, email, name: rawName || email.split("@")[0], action: "create", changes });
         } else {
@@ -334,6 +412,7 @@ export function memberCsvImportCapabilities(options: {
             changes.push(`department: ${departmentDisplay}`);
           }
           if (groups?.length) changes.push(`groups: ${groups.join(", ")}`);
+          if (parsedOrgRoles?.length) changes.push(`organization_roles: ${parsedOrgRoles.map((r) => r.role.name).join(", ")}`);
           const currentManagerEmail = existing.managerId ? emailByUserId.get(existing.managerId) : undefined;
           if (entry.managerEmail && entry.managerEmail !== currentManagerEmail) {
             changes.push(`manager: ${entry.managerEmail}`);
@@ -447,6 +526,81 @@ export function memberCsvImportCapabilities(options: {
           }
           validRows = withinSeats;
         }
+      }
+
+      // Enforce Separation of Duties (SoD) for organization_roles in both dryRun and apply (BP57 Step B; ROL-BP-006).
+      if (orgRolesCol >= 0 && existingOrgRoleConflicts.length > 0) {
+        const projectedMembersById = new Map<string, Member>(existingMembers.map((m) => [m.userId, m]));
+        const projectedHolders: OrganizationRoleHolder[] = [...existingOrgRoleHolders];
+        const sodPassing: ParsedRow[] = [];
+        for (const row of validRows) {
+          if (!row.orgRoles?.length) {
+            sodPassing.push(row);
+            continue;
+          }
+          const existing = memberByEmail.get(row.email);
+          const syntheticUserId = existing?.userId ?? `csv-pending:${row.email}`;
+          if (!projectedMembersById.has(syntheticUserId)) {
+            projectedMembersById.set(syntheticUserId, {
+              userId: syntheticUserId,
+              name: row.name ?? row.email,
+              email: row.email,
+              role: row.role ?? "member",
+              state: row.state ?? "active",
+              source: "csv",
+              joinedAt: 0,
+            });
+          }
+          const snapshot = [...projectedHolders];
+          let sodErr: string | undefined;
+          for (const spec of row.orgRoles) {
+            let deptId: string | null = null;
+            if (spec.departmentPath === "/") {
+              deptId = null;
+            } else if (spec.departmentPath) {
+              deptId = deptByPathLower.get(spec.departmentPath.toLowerCase()) ?? null;
+            } else if (row.departmentDisplay) {
+              deptId = deptByPathLower.get(row.departmentDisplay.toLowerCase()) ?? null;
+            } else if (existing) {
+              deptId = existingMemberDepts.get(existing.userId)?.primaryDepartmentId ?? null;
+            }
+            const candidate: OrganizationRoleHolder = {
+              id: `csv-cand:${row.row}:${spec.role.id}`,
+              workspaceId: context.workspace,
+              roleId: spec.role.id,
+              departmentId: deptId,
+              userId: syntheticUserId,
+              scope: deptId === null ? "department_and_below" : spec.scope,
+              createdAt: 0,
+              createdBy: context.actor.id,
+              updatedAt: 0,
+            };
+            sodErr = checkCandidateHolderSod({
+              candidate,
+              rolesById: orgRolesById,
+              conflicts: existingOrgRoleConflicts,
+              departments: existingDepartments,
+              existingHolders: snapshot,
+              membersById: projectedMembersById,
+              displayPaths: deptDisplayById,
+            });
+            if (sodErr) break;
+            snapshot.push(candidate);
+          }
+          if (sodErr) {
+            const rowResult = resultByRow.get(row.row);
+            if (rowResult) {
+              rowResult.action = "error";
+              rowResult.changes = [];
+              rowResult.error = sodErr;
+            }
+            continue;
+          }
+          projectedHolders.length = 0;
+          projectedHolders.push(...snapshot);
+          sodPassing.push(row);
+        }
+        validRows = sodPassing;
       }
 
       const departmentsToCreate = new Set<string>();
@@ -569,6 +723,73 @@ export function memberCsvImportCapabilities(options: {
                   if (targetGroup) {
                     await store.addGroupMember(context.workspace, targetGroup.id, "user", userId);
                   }
+                }
+              }
+              if (item.orgRoles?.length) {
+                const liveDepts = await store.departments(context.workspace, { includeArchived: false });
+                const liveDeptById = new Map(liveDepts.map((d) => [d.id, d]));
+                const liveDisplayPaths = new Map<string, string>();
+                const liveDeptByPath = new Map<string, string>();
+                for (const d of liveDepts) {
+                  const disp = formatDepartmentPath(ancestorIdsOf(d.path).map((id) => liveDeptById.get(id)?.name ?? id));
+                  liveDisplayPaths.set(d.id, disp);
+                  liveDeptByPath.set(disp.toLowerCase(), d.id);
+                }
+                const liveHolders = await store.orgRoleHolders(context.workspace);
+                const liveConflicts = await store.orgRoleConflicts(context.workspace);
+                const liveMembers = await store.members(context.workspace);
+                const liveMembersById = new Map(liveMembers.map((m) => [m.userId, m]));
+                const workingHolders = [...liveHolders];
+                for (const spec of item.orgRoles) {
+                  let targetDeptId: string | null = null;
+                  if (spec.departmentPath === "/") {
+                    targetDeptId = null;
+                  } else if (spec.departmentSegments) {
+                    const ensured = await ensureDepartmentPath(store, context.workspace, spec.departmentSegments, depthLimit, now, createDepartments);
+                    targetDeptId = ensured.departmentId;
+                    for (const createdPath of ensured.createdPaths) {
+                      if (!appliedDepartmentsCreated.includes(createdPath)) appliedDepartmentsCreated.push(createdPath);
+                    }
+                  } else {
+                    targetDeptId = nextPrimaryDept ?? null;
+                  }
+                  const effectiveScope: OrganizationRoleScope = targetDeptId === null ? "department_and_below" : spec.scope;
+                  const existingHolder = workingHolders.find((h) => h.roleId === spec.role.id && h.departmentId === targetDeptId && h.userId === userId);
+                  const candidate: OrganizationRoleHolder = {
+                    id: existingHolder?.id ?? randomUUID(),
+                    workspaceId: context.workspace,
+                    roleId: spec.role.id,
+                    departmentId: targetDeptId,
+                    userId,
+                    scope: effectiveScope,
+                    createdAt: existingHolder?.createdAt ?? now,
+                    createdBy: existingHolder?.createdBy ?? context.actor.id,
+                    updatedAt: now,
+                  };
+                  const sodViolation = checkCandidateHolderSod({
+                    candidate,
+                    rolesById: orgRolesById,
+                    conflicts: liveConflicts,
+                    departments: liveDepts,
+                    existingHolders: workingHolders,
+                    membersById: liveMembersById,
+                    displayPaths: liveDisplayPaths,
+                  });
+                  if (sodViolation) {
+                    throw new WorkspaceError("conflict", sodViolation);
+                  }
+                  const saved = await store.putOrgRoleHolder(candidate);
+                  const idx = workingHolders.findIndex((h) => h.roleId === saved.roleId && h.departmentId === saved.departmentId && h.userId === saved.userId);
+                  if (idx >= 0) workingHolders[idx] = saved;
+                  else workingHolders.push(saved);
+                  await events?.publish(context, orgRoleEvents.holderChanged.type, {
+                    action: "assigned",
+                    assignmentId: saved.id,
+                    roleId: saved.roleId,
+                    departmentId: saved.departmentId,
+                    userId: saved.userId,
+                    scope: saved.scope,
+                  }, { subject: saved.roleId });
                 }
               }
               if (!existing) {

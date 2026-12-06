@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
-  accessSettings, accessSettingKeys, actions, atLeast, capabilityOf, fixedRole, higher, isModuleSubject, rank, settingOf,
+  accessSettings, accessSettingKeys, actions, atLeast, capabilityOf, fixedRole, higher, isModuleSubject, ORGANIZATION_ROLE_SUBJECT, rank, settingOf,
   type AccessExplanation, type AccessSetting, type Action, type FileCapabilities, type Role, type SettingInEffect, type Subject,
 } from "@open-workspace/core/access";
 import { capabilityActTargets, selectCapabilityActs } from "@open-workspace/core/capability";
@@ -277,7 +277,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     for (const on of [id, ...placement.parents]) {
       for (const grant of grantsAt(on, placement, data)) {
         if (!data.subjectKeys.has(subjectKey(grant.subject))) continue;
-        const via = on !== id ? "folder" : grant.subject.kind === "user" ? "direct" : grant.subject.kind === "group" || isModuleSubject(grant.subject) ? "group" : "members";
+        const via = on !== id ? "folder" : grant.subject.kind === "user" ? "direct" : grant.subject.kind === ORGANIZATION_ROLE_SUBJECT ? "role" : grant.subject.kind === "group" || isModuleSubject(grant.subject) ? "group" : "members";
         // A set a module keeps may give a person less than the grant says, as a conversation gives a guest (CHAT-065).
         const ceiling = isModuleSubject(grant.subject) ? data.ceilings.get(`${grant.subject.kind}:${grant.subject.id}`) : undefined;
         sources.push({ via, on, role: ceiling && rank(ceiling) < rank(grant.role) ? ceiling : grant.role, subject: grant.subject });

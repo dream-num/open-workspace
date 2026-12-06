@@ -400,6 +400,50 @@ const orgRoleConflictsTable = (time: "INTEGER" | "BIGINT") => `
   CREATE INDEX workspace_org_role_conflicts_workspace ON workspace_org_role_conflicts (workspace_id, role_a_id, role_b_id);
 `;
 
+const widenDataNodeGrantsSubjectSqlite = `
+  CREATE TABLE automation_data_node_grants_new (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    parent_grant_id TEXT,
+    subject_kind TEXT NOT NULL CHECK (subject_kind IN ('department', 'group', 'user', 'organization.role')),
+    subject_id TEXT NOT NULL,
+    include_descendants INTEGER NOT NULL DEFAULT 1,
+    can_regrant INTEGER NOT NULL DEFAULT 0,
+    allow_adhoc_sql INTEGER NOT NULL DEFAULT 0,
+    granted_by TEXT NOT NULL,
+    granted_at INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, id),
+    FOREIGN KEY (workspace_id, node_id) REFERENCES automation_data_nodes (workspace_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, parent_grant_id) REFERENCES automation_data_node_grants_new (workspace_id, id) ON DELETE CASCADE
+  );
+  WITH RECURSIVE ordered(workspace_id, id, node_id, parent_grant_id, subject_kind, subject_id, include_descendants, can_regrant, allow_adhoc_sql, granted_by, granted_at, depth) AS (
+    SELECT workspace_id, id, node_id, parent_grant_id, subject_kind, subject_id, include_descendants, can_regrant, allow_adhoc_sql, granted_by, granted_at, 0
+    FROM automation_data_node_grants
+    WHERE parent_grant_id IS NULL
+    UNION ALL
+    SELECT g.workspace_id, g.id, g.node_id, g.parent_grant_id, g.subject_kind, g.subject_id, g.include_descendants, g.can_regrant, g.allow_adhoc_sql, g.granted_by, g.granted_at, o.depth + 1
+    FROM automation_data_node_grants g
+    JOIN ordered o ON o.workspace_id = g.workspace_id AND o.id = g.parent_grant_id
+  )
+  INSERT INTO automation_data_node_grants_new (
+    workspace_id, id, node_id, parent_grant_id, subject_kind, subject_id, include_descendants, can_regrant, allow_adhoc_sql, granted_by, granted_at
+  )
+  SELECT workspace_id, id, node_id, parent_grant_id, subject_kind, subject_id, include_descendants, can_regrant, allow_adhoc_sql, granted_by, granted_at
+  FROM ordered
+  ORDER BY depth ASC;
+  UPDATE automation_data_node_grants SET parent_grant_id = NULL;
+  DROP TABLE automation_data_node_grants;
+  ALTER TABLE automation_data_node_grants_new RENAME TO automation_data_node_grants;
+  CREATE INDEX automation_data_node_grants_node ON automation_data_node_grants (workspace_id, node_id);
+  CREATE INDEX automation_data_node_grants_parent ON automation_data_node_grants (workspace_id, parent_grant_id);
+`;
+
+const widenDataNodeGrantsSubjectPostgres = `
+  ALTER TABLE automation_data_node_grants DROP CONSTRAINT IF EXISTS automation_data_node_grants_subject_kind_check;
+  ALTER TABLE automation_data_node_grants ADD CONSTRAINT automation_data_node_grants_subject_kind_check CHECK (subject_kind IN ('department', 'group', 'user', 'organization.role'));
+`;
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
@@ -433,8 +477,17 @@ export const organizationMigrations: Migration[] = [{
 { id: 592, name: "functional organization roles and approval limits", sqlite: orgRolesTable("INTEGER", "REAL"), postgres: orgRolesTable("BIGINT", "DOUBLE PRECISION") },
 // Department and organization-root holders of functional organization roles (BP57 Step B; ROL-BP-005).
 { id: 593, name: "organization role holders per department and root", sqlite: orgRoleHoldersTable("INTEGER"), postgres: orgRoleHoldersTable("BIGINT") },
-// Separation of Duties conflicting organization role pairs (BP57 Step B; ROL-BP-006).
-{ id: 594, name: "organization role separation of duties conflicts", sqlite: orgRoleConflictsTable("INTEGER"), postgres: orgRoleConflictsTable("BIGINT") }];
+// Separation of Duties conflicting organization role pairs + widen data node grant subject_kind for organization.role (BP57 Step B; ROL-BP-006, ROL-BP-007).
+{
+  id: 594,
+  name: "organization role separation of duties conflicts and data node role subject",
+  sqlite: orgRoleConflictsTable("INTEGER") + widenDataNodeGrantsSubjectSqlite,
+  postgres: orgRoleConflictsTable("BIGINT") + widenDataNodeGrantsSubjectPostgres,
+  dataMigration: {
+    strategy: "copy-table",
+    description: "Widen automation_data_node_grants.subject_kind CHECK constraint to allow organization.role while preserving all existing grants and parent-child hierarchy.",
+  },
+}];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
 export interface OrganizationRow { id: string; name: string; join_policy: string; created_at: number; created_by: string; group_members?: string }

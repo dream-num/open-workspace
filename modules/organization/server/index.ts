@@ -34,6 +34,8 @@ import { ancestorIdsOf, departmentEvents, formatDepartmentPath } from "@open-wor
 import { directoryAdminEvents, seatEvents } from "@open-workspace/core/directory-admin";
 import { memberCsvImportedEvent } from "@open-workspace/core/csv-import";
 import { groupBusinessEvents, groupRoles } from "@open-workspace/core/groups";
+import { orgRoleEvents } from "@open-workspace/core/org-roles";
+import { ORGANIZATION_ROLES } from "@open-workspace/server-core/org-roles";
 import { ACCOUNT_PROVISIONING, SCIM_DIRECTORY } from "@open-workspace/server-core/scim";
 import { POSTURE_SIGNALS } from "@open-workspace/server-core/security-posture";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
@@ -45,6 +47,7 @@ import { memberCsvImportCapabilities } from "./csv-import.ts";
 import { createDepartments, departmentSettings, syncDepartmentGroups, syncLinkedChatSpaces, visibleDepartmentIdsFor } from "./departments.ts";
 import { createDirectoryAdmin, directoryAdminSettings } from "./directory-admin.ts";
 import { createGroupsBusiness, groupBusinessSettings } from "./groups-business.ts";
+import { createOrganizationRoles } from "./org-roles.ts";
 import { createScimDirectory } from "./scim-directory.ts";
 import { consumesSeat, createSeatManagement, seatSettings, type SeatManagement } from "./seats.ts";
 import { createTrustedDomains, trustedDomainSettings } from "./trusted-domains.ts";
@@ -966,7 +969,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 
 export const organization: ServerModule = {
   manifest: {
-    id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, SCIM_DIRECTORY, DIRECTORY, ADDRESS_BOOK_DIRECTORY, TRUSTED_DOMAINS],
+    id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, SCIM_DIRECTORY, DIRECTORY, ADDRESS_BOOK_DIRECTORY, TRUSTED_DOMAINS, ORGANIZATION_ROLES],
     configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings, ...groupBusinessSettings, ...seatSettings, ...directoryAdminSettings],
     privileges: [
       // BP51's nine department-scopable privileges join the privilege catalog under organization (ROL-BP-001).
@@ -1035,10 +1038,22 @@ export const organization: ServerModule = {
       {
         id: "departments.connections",
         name: "Department data connections",
-        description: "Grants and revokes data connection permissions for members inside assigned departments.",
-        acts: ["create", "edit", "delete", "read"],
-        resourceKinds: ["automation.datanode"],
-        capabilities: ["automation.datanode.grant.create", "automation.datanode.grant.revoke", "automation.datanode.grant.list"],
+        description: "Creates, updates, tests, and deletes department data connections and publishes, updates, deletes, and grants department data nodes within assigned departments.",
+        acts: ["create", "edit", "delete", "read", "test_connection"],
+        resourceKinds: ["automation.dataconnection", "automation.datanode"],
+        capabilities: [
+          "automation.dataconnection.admin.create",
+          "automation.dataconnection.admin.update",
+          "automation.dataconnection.admin.delete",
+          "automation.dataconnection.test",
+          "automation.datanode.admin.list",
+          "automation.datanode.create",
+          "automation.datanode.update",
+          "automation.datanode.delete",
+          "automation.datanode.grant.create",
+          "automation.datanode.grant.revoke",
+          "automation.datanode.grant.list",
+        ],
         crossModule: true,
         departmentScopable: true,
       },
@@ -1048,7 +1063,7 @@ export const organization: ServerModule = {
         description: "Sub-grants published data nodes to people inside assigned departments within the caller's grant ceiling.",
         acts: ["create", "edit", "delete", "read"],
         resourceKinds: ["automation.datanode"],
-        capabilities: ["automation.datanode.grant.create", "automation.datanode.grant.revoke", "automation.datanode.grant.list"],
+        capabilities: ["automation.datanode.admin.list", "automation.datanode.grant.create", "automation.datanode.grant.revoke", "automation.datanode.grant.list"],
         crossModule: true,
         departmentScopable: true,
       },
@@ -1088,7 +1103,7 @@ export const organization: ServerModule = {
     ],
     optional: [CAPABILITIES, CONFIGURATION, ADMIN_PRIVILEGES, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, { ...ACCOUNT_PROVISIONING, lookup: "on-use" }, { ...DEPARTMENT_CHAT_SPACES, lookup: "on-use" }, POSTURE_SIGNALS, REGION_POLICY, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
     events: [
-      ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), ...Object.values(groupBusinessEvents), ...seatEvents, ...directoryAdminEvents, memberCsvImportedEvent, invitationEntered,
+      ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), ...Object.values(groupBusinessEvents), ...Object.values(orgRoleEvents), ...seatEvents, ...directoryAdminEvents, memberCsvImportedEvent, invitationEntered,
       {
         type: "organization.organization.changed", version: 1, resource: "organization.organization",
         description: "The organization was renamed, who may join it changed, or who sees a group's members changed. `fields` names what changed, each with its new value.",
@@ -1320,12 +1335,14 @@ export const organization: ServerModule = {
     const welcome = memberIntroduction(configuration, services.find(CAPABILITIES), () => services.find(SKILLS));
     const entered = async (caller: ExecutionContext, receipt: string) => { await events?.publish(caller, invitationEntered.type, { member: caller.actor.id }, { id: receipt, subject: caller.actor.id }); };
     const adminScopes = createAdminScopes({ repository, events, adminPrivileges: services.find(ADMIN_PRIVILEGES) });
+    const orgRoles = createOrganizationRoles({ repository, events });
+    services.provide(ORGANIZATION_ROLES, orgRoles.port);
     const csvImport = memberCsvImportCapabilities({
       repository, configuration, events, memberNews: news,
       provisioning: () => services.find(ACCOUNT_PROVISIONING),
       seats: seatManagement,
       chatSpaces, log,
     });
-    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, seats: seatManagement, chatSpaces, log }), ...groupsBusiness.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...seatManagement.capabilities, ...directoryAdmin.capabilities, ...csvImport, ...directory] };
+    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, seats: seatManagement, chatSpaces, log }), ...groupsBusiness.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...orgRoles.capabilities, ...seatManagement.capabilities, ...directoryAdmin.capabilities, ...csvImport, ...directory] };
   },
 };

@@ -70,7 +70,7 @@ export function IncomingWebhookPanel({
   const [signaturePrefix, setSignaturePrefix] = useState("sha256=");
   const [encoding, setEncoding] = useState<IncomingWebhookEncoding>("hex");
   const [timestampHeader, setTimestampHeader] = useState("");
-  const [timestampPayloadFormat, setTimestampPayloadFormat] = useState<ProviderTimestampFormat>("raw");
+  const [timestampPayloadFormat, setTimestampPayloadFormat] = useState<ProviderTimestampFormat>("timestamp.raw");
   const [replayIdHeader, setReplayIdHeader] = useState("");
   const [schemaText, setSchemaText] = useState<string>(() => {
     const doc = definition.input?.schema?.document;
@@ -93,7 +93,7 @@ export function IncomingWebhookPanel({
     setSignaturePrefix(cfg.signaturePrefix ?? (cfg.signatureHeader ? "" : "sha256="));
     setEncoding(cfg.encoding ?? "hex");
     setTimestampHeader(cfg.timestampHeader ?? "");
-    setTimestampPayloadFormat(cfg.timestampPayloadFormat ?? "raw");
+    setTimestampPayloadFormat(cfg.timestampPayloadFormat ?? "timestamp.raw");
     setReplayIdHeader(cfg.replayIdHeader ?? "");
     setSchemaText(JSON.stringify(webhook.payloadSchema ?? { type: "object" }, null, 2));
     setMaxBodyBytes(webhook.maxBodyBytes);
@@ -191,7 +191,8 @@ export function IncomingWebhookPanel({
     setProblem("");
     setNotice("");
     try {
-      const updated = await api.updateWebhook({
+      const onlyDisabling = !policyAllowed && webhook.enabled && !enabled;
+      const updated = await api.updateWebhook(onlyDisabling ? { id: webhook.id, enabled: false } : {
         id: webhook.id,
         hmacMode,
         ...(hmacMode === "provider_hmac" ? { hmacConfig: buildHmacConfig() } : {}),
@@ -425,7 +426,7 @@ export function IncomingWebhookPanel({
       {!webhook ? <button type="button" className="fl-button primary" disabled={!canSubmit || !policyAllowed} onClick={() => void create()}>
         {t("flows.webhook.create")}
       </button> : <>
-        <button type="button" className="fl-button primary" disabled={!canSubmit} onClick={() => void save()}>
+        <button type="button" className="fl-button primary" disabled={!canSubmit || (!policyAllowed && !(webhook.enabled && !enabled))} onClick={() => void save()}>
           {t("flows.webhook.save")}
         </button>
         <button type="button" className="fl-button" disabled={!editable || busy} onClick={() => void remove()}>

@@ -14,7 +14,7 @@ import { startDataSync, type DataSyncService } from "./data-sync.ts";
 import {
   INCOMING_WEBHOOK_ROUTE, INCOMING_WEBHOOKS_ENABLED_SETTING, incomingWebhookEvents,
 } from "@open-workspace/automation-contracts/incoming-webhooks";
-import { startIncomingWebhooks, type IncomingWebhooks } from "./incoming-webhooks.ts";
+import { resolveWebhookClientIp, startIncomingWebhooks, type IncomingWebhooks } from "./incoming-webhooks.ts";
 import { connectionEvents } from "@open-workspace/automation-contracts/connections";
 import { connectorEvents, PEOPLE_ADD_SERVERS, SIGNED_IN_ROUTE } from "@open-workspace/automation-contracts/connectors";
 import { connectorLanding } from "./connector-return.ts";
@@ -40,6 +40,7 @@ import { CAPABILITIES, contextFor, type Capability } from "@open-workspace/serve
 import { PRIVATE_DATA_SETTING } from "@open-workspace/server-core/data-policy";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
+import { parseTrustedProxies } from "@open-workspace/server-core/transport";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
@@ -457,8 +458,9 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
 
     // BP52 Step C: Unauthenticated incoming-webhook starter endpoint (`POST /workspace-api/automation/incoming/:token`).
     // Uses a streaming content-type parser so per-webhook `maxBodyBytes` (<= 1 MiB) is enforced incrementally before buffering,
-    // and exact raw bytes are verified by constant-time HMAC (Standard Webhooks or configured provider HMAC).
+    // resolves client IP safely via `WORKSPACE_TRUSTED_PROXIES`, and verifies exact raw bytes with constant-time HMAC.
     if (incomingWebhooks) await context.app.register(async (scope) => {
+      const isTrustedProxy = parseTrustedProxies(context.config.trustedProxies ?? []);
       scope.removeAllContentTypeParsers();
       scope.addContentTypeParser("*", (_request, payload, done) => done(null, payload));
       scope.post(`${INCOMING_WEBHOOK_ROUTE}/:token`, {
@@ -468,11 +470,17 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
           params: { type: "object", required: ["token"], properties: { token: { type: "string", minLength: 16, maxLength: 160 } } },
         },
       }, async (request, reply) => {
+        const clientIp = resolveWebhookClientIp(
+          request.socket?.remoteAddress,
+          request.headers["x-forwarded-for"],
+          request.ip,
+          isTrustedProxy,
+        );
         const answer = await incomingWebhooks!.receive(
           (request.params as { token: string }).token,
           request.headers,
           request.body as Readable | Buffer | string | undefined,
-          request.ip,
+          clientIp,
         );
         if (answer.headers) {
           for (const [key, headerVal] of Object.entries(answer.headers)) reply.header(key, headerVal);

@@ -456,9 +456,14 @@ export function startRunner(options: RunnerOptions) {
       const legacy = await repository.flow(run.workspace, run.flow);
       const inherited = legacy?.createdAt === run.revision && await repository.isFileBacked(run.workspace, run.flow);
       const workflowInput = run.input ?? (definition.schedule ? [] : {});
-      // A manual or sample input may resemble an event. Only the actual recorded event carries source authority.
+      // A manual, webhook, scheduled, or sample input may resemble an event. Only an actual recorded event carries source authority.
+      const syntheticRun = Boolean(
+        run.event?.startsWith("webhook:")
+        || run.event?.startsWith("schedule:")
+        || run.event?.startsWith("judgment:"),
+      );
       const first = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
-      const trigger = goalEvent || (run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined);
+      const trigger = goalEvent || (!syntheticRun && run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined);
       const mentionTarget = trigger?.type === ownMentionReceived ? ownMentionSource(definition)?.target : undefined;
       const occurrence = run.mode === "live" && run.event?.startsWith("schedule:") ? (run.input as { schedule?: { at?: string } } | undefined)?.schedule?.at : undefined;
       const flowStep = { file: run.flow, ...(occurrence && { scheduled: { revision: run.revision, at: occurrence } }), ...(run.reviewActivation && { organizationReviewRun: run.id }), ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };

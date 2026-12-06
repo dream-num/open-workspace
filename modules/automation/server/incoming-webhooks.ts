@@ -13,7 +13,7 @@ import {
   type IncomingWebhookValidationIssue, type IncomingWebhookView, type IncomingWebhookWithSecret,
   type ProviderHmacConfig,
 } from "@open-workspace/automation-contracts/incoming-webhooks";
-import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
@@ -45,7 +45,11 @@ export type HeaderMap = Record<string, string | string[] | undefined>;
 const FORBIDDEN_PAYLOAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const HEADER_NAME_RE = /^[A-Za-z0-9-]+$/;
 const HEX_SHA256_RE = /^[0-9a-f]{64}$/;
+const UNIX_TIMESTAMP_RE = /^(0|[1-9]\d*)$/;
+const MAX_STANDARD_SIGNATURE_CANDIDATES = 16;
 const MAX_COMPILED_SCHEMAS = 500;
+const DEFAULT_MAX_RATE_LIMIT_BUCKETS = 10_000;
+const NO_TIMESTAMP_REPLAY_TTL_MS = 24 * 60 * 60 * 1000;
 
 export const sha256Hex = (value: string): string => createHash("sha256").update(value, "utf8").digest("hex");
 
@@ -92,11 +96,11 @@ export function verifyStandardWebhooksSignature(
       message: "Missing required Standard Webhooks headers (webhook-id, webhook-timestamp, webhook-signature).",
     };
   }
-  if (!/^\d+$/.test(rawTimestamp)) {
+  if (!UNIX_TIMESTAMP_RE.test(rawTimestamp)) {
     return {
       ok: false,
       reason: "expired_timestamp",
-      message: "The webhook-timestamp header must be an integer Unix timestamp in seconds.",
+      message: "The webhook-timestamp header must be a canonical integer Unix timestamp in seconds.",
     };
   }
   const timestamp = Number(rawTimestamp);
@@ -108,8 +112,14 @@ export function verifyStandardWebhooksSignature(
     };
   }
   const candidates = rawSignature.split(/\s+/).filter(Boolean);
-  if (!candidates.length) {
-    return { ok: false, reason: "invalid_signature", message: "The webhook-signature header is empty." };
+  if (!candidates.length || candidates.length > MAX_STANDARD_SIGNATURE_CANDIDATES) {
+    return {
+      ok: false,
+      reason: "invalid_signature",
+      message: !candidates.length
+        ? "The webhook-signature header is empty."
+        : `The webhook-signature header exceeds the maximum of ${MAX_STANDARD_SIGNATURE_CANDIDATES} signature candidates.`,
+    };
   }
   const signedBytes = Buffer.concat([Buffer.from(`${webhookId}.${timestamp}.`, "utf8"), rawBody]);
   for (const secret of secrets) {
@@ -157,6 +167,9 @@ export function verifyProviderHmacSignature(
     }
     let tsSeconds: number;
     if (/^\d+$/.test(rawTimestamp)) {
+      if (!UNIX_TIMESTAMP_RE.test(rawTimestamp)) {
+        return { ok: false, reason: "expired_timestamp", message: `Invalid timestamp header ${config.timestampHeader}.` };
+      }
       tsSeconds = Number(rawTimestamp);
     } else {
       const parsed = Date.parse(rawTimestamp);
@@ -171,6 +184,14 @@ export function verifyProviderHmacSignature(
     }
   }
 
+  let replayId: string | undefined;
+  if (config.replayIdHeader) {
+    replayId = headerOf(headers, config.replayIdHeader)?.trim();
+    if (!replayId) {
+      return { ok: false, reason: "missing_replay_id", message: `Missing required replay ID header ${config.replayIdHeader}.` };
+    }
+  }
+
   const prefix = config.signaturePrefix ?? "";
   if (prefix && !rawSig.startsWith(prefix)) {
     return { ok: false, reason: "invalid_signature", message: `The ${sigHeaderName} header does not carry the expected prefix.` };
@@ -182,7 +203,8 @@ export function verifyProviderHmacSignature(
     return { ok: false, reason: "invalid_signature", message: `The ${sigHeaderName} header does not contain a valid hex SHA-256 digest.` };
   }
 
-  const signedBytes = config.timestampHeader && config.timestampPayloadFormat === "timestamp.raw" && rawTimestamp !== undefined
+  const timestampFormat = config.timestampPayloadFormat ?? "timestamp.raw";
+  const signedBytes = config.timestampHeader && timestampFormat === "timestamp.raw" && rawTimestamp !== undefined
     ? Buffer.concat([Buffer.from(`${rawTimestamp}.`, "utf8"), rawBody])
     : rawBody;
 
@@ -191,7 +213,6 @@ export function verifyProviderHmacSignature(
     const expectedDigest = createHmac("sha256", Buffer.from(secret, "utf8")).update(signedBytes).digest(encoding);
     const expectedBytes = Buffer.from(encoding === "hex" ? expectedDigest.toLowerCase() : expectedDigest, "utf8");
     if (constantTimeEqualBytes(givenBytes, expectedBytes)) {
-      const replayId = config.replayIdHeader ? headerOf(headers, config.replayIdHeader)?.trim() || undefined : undefined;
       return { ok: true, deliveryId: replayId ?? randomUUID(), ...(replayId ? { replayId } : {}) };
     }
   }
@@ -239,24 +260,50 @@ export async function readBodyWithLimit(
   return { ok: true, buffer: Buffer.concat(chunks) };
 }
 
-/** Bounded sliding-window (60-second) rate limiter for per-webhook and per-IP caps. */
+/**
+ * Bounded LRU sliding-window (60-second) rate limiter for per-webhook and per-IP caps.
+ * Enforces a hard `maxBuckets` ceiling with expired-entry sweeps and oldest-entry eviction to prevent memory OOM.
+ */
 export class WebhookRateLimiter {
   private readonly buckets = new Map<string, number[]>();
   private lastSweep = 0;
   private readonly windowMs = 60_000;
+  private readonly maxBuckets: number;
+
+  constructor(maxBuckets = DEFAULT_MAX_RATE_LIMIT_BUCKETS) {
+    this.maxBuckets = Math.max(1, maxBuckets);
+  }
+
+  get size(): number {
+    return this.buckets.size;
+  }
+
+  private sweep(cutoff: number, nowMs: number): void {
+    this.lastSweep = nowMs;
+    for (const [bucketKey, stamps] of this.buckets) {
+      const fresh = stamps.filter((t) => t > cutoff);
+      if (fresh.length) this.buckets.set(bucketKey, fresh);
+      else this.buckets.delete(bucketKey);
+    }
+  }
 
   check(key: string, limit: number, nowMs: number): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
     const cutoff = nowMs - this.windowMs;
-    if (nowMs - this.lastSweep > this.windowMs) {
-      this.lastSweep = nowMs;
-      for (const [bucketKey, stamps] of this.buckets) {
-        const fresh = stamps.filter((t) => t > cutoff);
-        if (fresh.length) this.buckets.set(bucketKey, fresh);
-        else this.buckets.delete(bucketKey);
-      }
+    if (nowMs - this.lastSweep > this.windowMs || this.buckets.size >= this.maxBuckets) {
+      this.sweep(cutoff, nowMs);
     }
     const existing = this.buckets.get(key);
     const active = existing ? existing.filter((t) => t > cutoff) : [];
+    if (existing) {
+      // Refresh LRU insertion order.
+      this.buckets.delete(key);
+    } else {
+      while (this.buckets.size >= this.maxBuckets) {
+        const oldestKey = this.buckets.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.buckets.delete(oldestKey);
+      }
+    }
     if (active.length >= limit) {
       this.buckets.set(key, active);
       const oldest = active[0] ?? nowMs;
@@ -271,6 +318,29 @@ export class WebhookRateLimiter {
   reset(): void {
     this.buckets.clear();
   }
+}
+
+/**
+ * Resolves the real client IP for per-IP rate limiting safely behind reverse proxies:
+ * only when the peer socket matches `isTrustedProxy` does it walk `X-Forwarded-For` right-to-left
+ * and pick the rightmost untrusted hop; untrusted peers cannot spoof `X-Forwarded-For`.
+ */
+export function resolveWebhookClientIp(
+  socketRemoteAddress: string | undefined,
+  xForwardedFor: string | string[] | undefined,
+  fallbackIp: string | undefined,
+  isTrustedProxy: (remoteAddress: string | undefined) => boolean,
+): string {
+  const peer = socketRemoteAddress?.trim();
+  if (peer && isTrustedProxy(peer)) {
+    const raw = Array.isArray(xForwardedFor) ? xForwardedFor.join(",") : typeof xForwardedFor === "string" ? xForwardedFor : "";
+    const hops = raw.split(",").map((part) => part.trim()).filter(Boolean);
+    for (let i = hops.length - 1; i >= 0; i--) {
+      if (!isTrustedProxy(hops[i])) return hops[i];
+    }
+    if (hops.length) return hops[0];
+  }
+  return peer || fallbackIp?.trim() || "unknown";
 }
 
 /** Checks parsed JSON payload depth and rejects prototype-pollution keys. */
@@ -296,7 +366,7 @@ function payloadStructureProblem(value: unknown, depth = 0, path = "/"): string 
   return undefined;
 }
 
-const payloadAjv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
+const payloadAjv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false, addUsedSchema: false });
 const compiledSchemaCache = new Map<string, ValidateFunction>();
 
 function compilePayloadSchema(schema: JsonSchema): ValidateFunction {
@@ -400,12 +470,13 @@ function normalizeProviderConfig(mode: IncomingWebhookHmacMode, raw: Partial<Pro
   if (timestampPayloadFormat !== undefined && timestampPayloadFormat !== "raw" && timestampPayloadFormat !== "timestamp.raw") {
     throw new WorkspaceError("invalid_input", "hmacConfig.timestampPayloadFormat must be raw or timestamp.raw.");
   }
+  const effectiveTimestampFormat = timestampHeader ? (timestampPayloadFormat ?? "timestamp.raw") : undefined;
   return {
     signatureHeader,
     encoding,
     ...(signaturePrefix !== undefined ? { signaturePrefix } : {}),
     ...(timestampHeader ? { timestampHeader } : {}),
-    ...(timestampHeader && timestampPayloadFormat ? { timestampPayloadFormat } : {}),
+    ...(effectiveTimestampFormat ? { timestampPayloadFormat: effectiveTimestampFormat } : {}),
     ...(timestampHeader && toleranceSeconds !== undefined ? { toleranceSeconds } : {}),
     ...(replayIdHeader ? { replayIdHeader } : {}),
   };
@@ -442,6 +513,8 @@ export interface IncomingWebhooksOptions {
   origin(): string;
   on?(workspace: string): Promise<boolean>;
   ipRateLimitPerMinute?: number;
+  maxIpBuckets?: number;
+  maxWebhookBuckets?: number;
   now?(): number;
 }
 
@@ -479,7 +552,8 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
   const { repository, secrets, events, configuration, audit, memberships, serviceAccounts, flows, runner } = options;
   const now = options.now ?? Date.now;
   const ipRateLimit = options.ipRateLimitPerMinute ?? DEFAULT_WEBHOOK_IP_RATE_LIMIT_PER_MINUTE;
-  const limiter = new WebhookRateLimiter();
+  const ipLimiter = new WebhookRateLimiter(options.maxIpBuckets ?? DEFAULT_MAX_RATE_LIMIT_BUCKETS);
+  const webhookLimiter = new WebhookRateLimiter(options.maxWebhookBuckets ?? DEFAULT_MAX_RATE_LIMIT_BUCKETS);
 
   const forget = async (ref: string | undefined) => { if (ref) await secrets.write("", ref).catch(() => undefined); };
   const systemContext = (workspace: string): ExecutionContext => ({
@@ -579,8 +653,8 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
     requestedRunAsId?: string,
   ): Promise<{ runAsKind: IncomingWebhookRunAsKind; runAsId: string; runAsName: string }> {
     if (runAsKind === "owner") {
-      if (context.actor.kind !== "person") {
-        throw new WorkspaceError("forbidden", "Only the human flow owner can bind an incoming webhook to run as the flow owner.");
+      if (context.actor.kind !== "person" || context.role === "guest") {
+        throw new WorkspaceError("forbidden", "Only an active organization member who owns the flow can bind an incoming webhook to run as the flow owner.");
       }
       if (flow.owner.id !== context.actor.id) {
         throw new WorkspaceError("forbidden", "Only the flow's owner can bind an incoming webhook to run as the flow owner. Make a copy of the flow to own it.");
@@ -608,8 +682,21 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
     return { runAsKind: "service_account", runAsId: account.id, runAsName: account.name };
   }
 
-  /** Ensures caller may mutate an existing webhook (owner for owner-bound, org admin for service_account). */
-  async function authorizeManage(context: ExecutionContext, webhook: StoredIncomingWebhook, allowAdminShutdown = false): Promise<DocumentFlow> {
+  /**
+   * Ensures caller may mutate an existing webhook:
+   * - `disable` / `delete`: organization administrators may shut down or delete any webhook in the workspace
+   *   even on private unshared flows; post-handover flow owners may delete orphaned owner-bound webhooks.
+   * - `edit` (including rotation & re-enabling): strictly requires editable flow access and matching authority
+   *   (active flow owner matching `webhook.runAsId` for owner-bound, or org admin for service_account).
+   */
+  async function authorizeManage(
+    context: ExecutionContext,
+    webhook: StoredIncomingWebhook,
+    mode: "edit" | "disable" | "delete",
+  ): Promise<DocumentFlow | undefined> {
+    if ((mode === "disable" || mode === "delete") && administers(context.role)) {
+      return repository.documentFlow(context.workspace, webhook.flowId);
+    }
     const { flow } = await flows.editable(context, webhook.flowId);
     if (webhook.runAsKind === "service_account") {
       if (!administers(context.role)) {
@@ -617,10 +704,69 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       }
       return flow;
     }
-    if (webhook.runAsId !== context.actor.id && !(allowAdminShutdown && administers(context.role))) {
-      throw new WorkspaceError("forbidden", "Only the flow owner can modify or rotate this incoming webhook.");
+    if (context.role === "guest") {
+      throw new WorkspaceError("forbidden", "Guests cannot manage incoming webhooks.");
+    }
+    if (mode === "delete" && (webhook.runAsId === context.actor.id || flow.owner.id === context.actor.id)) {
+      return flow;
+    }
+    if (webhook.runAsId !== context.actor.id || flow.owner.id !== context.actor.id) {
+      throw new WorkspaceError("forbidden", "Only the flow owner bound to this incoming webhook can modify or rotate it.");
     }
     return flow;
+  }
+
+  type FlowBindingCheck =
+    | { ok: true; flow: DocumentFlow; activeRevision: number }
+    | { ok: false; status: number; code: ErrorCode; reason: string; message: string };
+
+  /**
+   * Verifies that the bound flow is enabled, that its active revision was enabled by the exact execution
+   * identity bound to this webhook (preventing shared-editor privilege escalation), and that the active
+   * revision still declares an incoming-webhook starter. Called both on pre-check and inside the atomic
+   * run-queueing transaction to prevent TOCTOU races.
+   */
+  async function verifyActiveFlowBinding(
+    store: AutomationRepository,
+    webhook: StoredIncomingWebhook,
+    flow: DocumentFlow | undefined,
+  ): Promise<FlowBindingCheck> {
+    if (!flow || !flow.enabled || flow.activeRevision === undefined) {
+      return { ok: false, status: 409, code: "precondition_failed", reason: "flow_off", message: "The flow bound to this incoming webhook is turned off." };
+    }
+    if (webhook.runAsKind === "owner") {
+      const enabledKind = flow.enabledBy?.kind ?? "person";
+      if (enabledKind !== "person" || flow.enabledBy?.id !== flow.owner.id || flow.enabledBy?.id !== webhook.runAsId) {
+        return {
+          ok: false,
+          status: 403,
+          code: "forbidden",
+          reason: "activation_mismatch",
+          message: "The active revision of this flow was not enabled by the webhook's bound owner.",
+        };
+      }
+    } else {
+      if (flow.enabledBy?.kind !== "service" || flow.enabledBy.id !== webhook.runAsId) {
+        return {
+          ok: false,
+          status: 403,
+          code: "forbidden",
+          reason: "activation_mismatch",
+          message: "The active revision of this flow is not enabled to run as the webhook's bound service account.",
+        };
+      }
+    }
+    const revision = await store.revision(webhook.workspace, webhook.flowId, flow.activeRevision);
+    if (!revision || !startsOnIncomingWebhook(revision.definition)) {
+      return {
+        ok: false,
+        status: 409,
+        code: "precondition_failed",
+        reason: "starter_changed",
+        message: "The active revision of this flow no longer uses an incoming-webhook starter.",
+      };
+    }
+    return { ok: true, flow, activeRevision: flow.activeRevision };
   }
 
   function toView(webhook: StoredIncomingWebhook, policy?: { allowed: boolean; reason?: string }): IncomingWebhookView {
@@ -720,15 +866,20 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
     clientIp: string,
   ): Promise<IncomingWebhookHttpResult> {
     const at = now();
+    let bodyConsumed = false;
     const stopReading = () => {
-      if (bodySource && typeof bodySource === "object" && "pause" in bodySource && typeof bodySource.pause === "function") {
+      if (!bodyConsumed && bodySource && typeof bodySource === "object" && "pause" in bodySource && typeof bodySource.pause === "function") {
         bodySource.pause();
       }
     };
+    const closeHeaders = (extra?: Record<string, string>): Record<string, string> | undefined => {
+      if (!bodyConsumed) return { ...(extra ?? {}), connection: "close" };
+      return extra;
+    };
 
-    // 1. Per-IP rate limit before expensive DB or crypto work.
+    // 1. Per-IP rate limit (isolated bucket pool) before expensive DB or crypto work.
     const normalizedIp = clientIp?.trim() || "unknown";
-    const ipCheck = limiter.check(`ip:${normalizedIp}`, ipRateLimit, at);
+    const ipCheck = ipLimiter.check(`ip:${normalizedIp}`, ipRateLimit, at);
     if (!ipCheck.allowed) {
       stopReading();
       return {
@@ -745,12 +896,12 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
     // 2. Token lookup by SHA-256 hash + constant-time verification of the opaque token bytes.
     if (!token || token.length < 16 || token.length > 160) {
       stopReading();
-      return { status: 404, body: { code: "not_found", message: "There is no such incoming webhook." } };
+      return { status: 404, headers: { connection: "close" }, body: { code: "not_found", message: "There is no such incoming webhook." } };
     }
     const webhook = await repository.incomingWebhookByTokenHash(sha256Hex(token));
     if (!webhook || !constantTimeEqualText(webhook.token, token)) {
       stopReading();
-      return { status: 404, body: { code: "not_found", message: "There is no such incoming webhook." } };
+      return { status: 404, headers: { connection: "close" }, body: { code: "not_found", message: "There is no such incoming webhook." } };
     }
 
     const sysCtx = systemContext(webhook.workspace);
@@ -774,15 +925,16 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
         reason,
         status,
       }, { subject: webhook.id }).catch(() => undefined);
+      const replyHeaders = closeHeaders(extra?.headers);
       return {
         status,
-        ...(extra?.headers ? { headers: extra.headers } : {}),
+        ...(replyHeaders ? { headers: replyHeaders } : {}),
         body: { code, message, ...(extra?.detail ? { detail: extra.detail } : {}) },
       };
     };
 
-    // 3. Per-webhook rate limit.
-    const hookCheck = limiter.check(`webhook:${webhook.id}`, webhook.rateLimitPerMinute, at);
+    // 3. Per-webhook rate limit (separate pool from IP limiter so IP floods cannot evict webhook buckets).
+    const hookCheck = webhookLimiter.check(`webhook:${webhook.id}`, webhook.rateLimitPerMinute, at);
     if (!hookCheck.allowed) {
       return reject(
         429,
@@ -793,7 +945,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       );
     }
 
-    // 4. Module enablement & Org / per-department policy check (`automation.incomingWebhooks.enabled`).
+    // 4. Module enablement, Org / per-department policy, webhook enabled & active flow binding check.
     if (options.on && !await options.on(webhook.workspace)) {
       return reject(403, "not_enabled", "module_off", "The organization has turned Flows off.");
     }
@@ -806,8 +958,9 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
     if (!webhook.enabled) {
       return reject(403, "forbidden", "webhook_disabled", "This incoming webhook is disabled.");
     }
-    if (!flow || !flow.enabled || flow.activeRevision === undefined) {
-      return reject(409, "precondition_failed", "flow_off", "The flow bound to this incoming webhook is turned off.");
+    const binding = await verifyActiveFlowBinding(repository, webhook, flow);
+    if (!binding.ok) {
+      return reject(binding.status, binding.code, binding.reason, binding.message);
     }
 
     // 5. Streaming body read with strict `maxBodyBytes` enforcement BEFORE unbounded buffering.
@@ -819,6 +972,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
         headers: { connection: "close" },
       });
     }
+    bodyConsumed = true;
     const rawBody = bodyResult.buffer;
 
     // 6. Strict constant-time HMAC signature verification BEFORE JSON parsing or flow execution.
@@ -837,14 +991,20 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       return reject(401, "unauthenticated", sigResult.reason, sigResult.message);
     }
 
-    // 7. Replay protection (Standard Webhooks `webhook-id` or configured provider replayIdHeader).
+    // 7. Replay protection (Standard Webhooks `webhook-id` or configured provider replayIdHeader) with window-matched TTL.
     if (sigResult.replayId) {
+      const providerCfg = webhook.hmacConfig as Partial<ProviderHmacConfig>;
+      const replayTtlMs = webhook.hmacMode === "standard_webhooks"
+        ? REPLAY_TTL_MS
+        : providerCfg.timestampHeader
+          ? Math.max(REPLAY_TTL_MS, ((providerCfg.toleranceSeconds ?? DEFAULT_TIMESTAMP_TOLERANCE_SECONDS) * 2 + 300) * 1000)
+          : NO_TIMESTAMP_REPLAY_TTL_MS;
       const fresh = await repository.claimIncomingWebhookReplay(
         webhook.workspace,
         webhook.id,
         sigResult.replayId,
         at,
-        at + REPLAY_TTL_MS,
+        at + replayTtlMs,
       );
       if (!fresh) {
         return reject(401, "unauthenticated", "replayed_webhook_id", "This webhook delivery ID has already been processed (replay rejected).");
@@ -857,7 +1017,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       return reject(400, "invalid_input", validated.reason, validated.message, { detail: { errors: validated.issues } });
     }
 
-    // 9. Strict execution identity resolution & live standing check — NEVER the HTTP caller!
+    // 9. Strict execution identity resolution & live standing check — NEVER the HTTP caller or a guest!
     let actor: RunActor;
     if (webhook.runAsKind === "service_account") {
       const account = await serviceAccounts?.of(webhook.runAsId);
@@ -866,25 +1026,26 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       }
       actor = { id: account.id, name: account.name, kind: "service" };
     } else {
-      if (webhook.runAsId !== flow.owner.id) {
+      if (webhook.runAsId !== binding.flow.owner.id) {
         return reject(403, "forbidden", "owner_mismatch", "This incoming webhook's owner no longer matches the flow's owner.");
       }
       if (memberships?.membership) {
         const membership = await memberships.membership(webhook.workspace, webhook.runAsId);
-        if (!membership || membership.state !== "active") {
-          return reject(403, "forbidden", "owner_inactive", "The owner bound to this incoming webhook is no longer an active member.");
+        if (!membership || membership.state !== "active" || membership.role === "guest") {
+          return reject(403, "forbidden", "owner_inactive", "The owner bound to this incoming webhook is no longer an active organization member.");
         }
       }
-      actor = { id: flow.owner.id, name: flow.owner.name, kind: "person" };
+      actor = { id: binding.flow.owner.id, name: binding.flow.owner.name, kind: "person" };
     }
 
     // 10. Queue the live flow run strictly as `actor` with validated payload as `$workflow.input`.
+    // Re-verifies active flow binding (enabled, enabledBy identity match, incoming-webhook starter) inside the transaction.
     const { runsPerDay } = await options.limits(webhook.workspace);
     const run: DocumentRun = {
       id: randomUUID(),
-      flow: flow.id,
+      flow: binding.flow.id,
       workspace: webhook.workspace,
-      revision: flow.activeRevision,
+      revision: binding.activeRevision,
       mode: "live",
       state: "queued",
       at,
@@ -896,23 +1057,30 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
 
     const queued = await repository.atomically(async (store) => {
       const currentFlow = await store.documentFlow(webhook.workspace, webhook.flowId, "share");
-      if (!currentFlow || !currentFlow.enabled || currentFlow.activeRevision !== flow.activeRevision) {
-        return { state: "flow_off" as const };
+      const currentBinding = await verifyActiveFlowBinding(store, webhook, currentFlow);
+      if (!currentBinding.ok) {
+        return { state: "binding_failed" as const, failure: currentBinding };
       }
-      const started = await runner.startIncomingWebhook(store, currentFlow, run, runsPerDay);
+      if (currentBinding.activeRevision !== binding.activeRevision) {
+        return {
+          state: "binding_failed" as const,
+          failure: { ok: false as const, status: 409, code: "precondition_failed" as const, reason: "flow_changed", message: "The active revision of this flow changed concurrently. Retry delivery." },
+        };
+      }
+      const started = await runner.startIncomingWebhook(store, currentBinding.flow, run, runsPerDay);
       if (started.state !== "started") return started;
       await store.recordIncomingWebhookTriggered(webhook.workspace, webhook.id, at);
       await events.publish(sysCtx, incomingWebhookEvents.triggered.type, {
         webhookId: webhook.id,
-        flowId: flow.id,
+        flowId: binding.flow.id,
         runId: run.id,
         deliveryId: sigResult.deliveryId,
       }, { subject: webhook.id });
       return started;
     });
 
-    if (queued.state === "flow_off") {
-      return reject(409, "precondition_failed", "flow_off", "The flow bound to this incoming webhook was turned off.");
+    if (queued.state === "binding_failed") {
+      return reject(queued.failure.status, queued.failure.code, queued.failure.reason, queued.failure.message);
     }
     if (queued.state === "day") {
       return reject(429, "rate_limited", "daily_limit", "This flow has reached its daily run limit.", { headers: { "retry-after": "60" } });
@@ -923,7 +1091,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
 
     await recordAudit(sysCtx, "automation.webhook.receive", "done", {
       webhookId: webhook.id,
-      flowId: flow.id,
+      flowId: binding.flow.id,
       runId: run.id,
       onBehalfOf: actor.id,
       ending: `${webhook.runAsKind}:${actor.id}`,
@@ -935,7 +1103,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
         accepted: true,
         runId: run.id,
         taskId: queued.taskId,
-        flowId: flow.id,
+        flowId: binding.flow.id,
         webhookId: webhook.id,
       },
     };
@@ -944,8 +1112,24 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
   // ---------------------------------------------------------------------------
   // Capabilities (HTTP, MCP, CLI)
   // ---------------------------------------------------------------------------
-  const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability =>
-    ({ definition, run: run as Capability["run"] });
+  const writeAvailability = (context: ExecutionContext): Availability => {
+    if (context.role === "guest") {
+      return { state: "not_enabled", reason: "Guests cannot create or manage incoming webhooks." };
+    }
+    if (context.actor.kind === "service" && !administers(context.role)) {
+      return { state: "not_enabled", reason: "Service accounts cannot create or manage incoming webhooks." };
+    }
+    return { state: "ready" };
+  };
+  const capability = <Input,>(
+    definition: CapabilityDefinition,
+    run: (input: Input, context: ExecutionContext) => unknown,
+    availability?: Capability["availability"],
+  ): Capability => ({
+    definition,
+    ...(availability ? { availability } : {}),
+    run: run as Capability["run"],
+  });
   const base = {
     version: 1,
     module: "automation",
@@ -1039,7 +1223,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
 
       const result: IncomingWebhookWithSecret = { ...toView(stored, { allowed: true }), secret };
       return result;
-    }),
+    }, writeAvailability),
 
     capability<{ id: string }>({
       ...query,
@@ -1051,8 +1235,16 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
     }, async ({ id }, context) => {
       const webhook = await repository.incomingWebhook(context.workspace, id);
       if (!webhook) throw new WorkspaceError("not_found", `There is no incoming webhook ${id}.`);
-      const { flow } = await flows.visible(context, webhook.flowId);
-      const policy = await policyFor(context.workspace, flow.owner.id, webhook.runAsKind);
+      let ownerId: string | undefined;
+      try {
+        const { flow } = await flows.visible(context, webhook.flowId);
+        ownerId = flow.owner.id;
+      } catch (error) {
+        if (!administers(context.role)) throw error;
+        const flow = await repository.documentFlow(context.workspace, webhook.flowId);
+        ownerId = flow?.owner.id ?? (webhook.runAsKind === "owner" ? webhook.runAsId : webhook.createdBy);
+      }
+      const policy = await policyFor(context.workspace, ownerId, webhook.runAsKind);
       return toView(webhook, policy);
     }),
 
@@ -1065,13 +1257,23 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       acts: [{ act: "read", resource: "automation.webhook" }],
     }, async ({ flowId }, context): Promise<IncomingWebhookListView> => {
       const callerPolicy = await policyFor(context.workspace, context.actor.kind === "person" ? context.actor.id : undefined);
+      const isAdmin = administers(context.role);
       if (flowId) {
-        const { flow } = await flows.visible(context, flowId);
-        const flowPolicy = await policyFor(context.workspace, flow.owner.id);
+        let ownerId: string | undefined;
+        try {
+          const { flow } = await flows.visible(context, flowId);
+          ownerId = flow.owner.id;
+        } catch (error) {
+          if (!isAdmin) throw error;
+          const flow = await repository.documentFlow(context.workspace, flowId);
+          if (!flow) throw error;
+          ownerId = flow.owner.id;
+        }
+        const flowPolicy = await policyFor(context.workspace, ownerId);
         const rows = await repository.incomingWebhooks(context.workspace, { flowId });
         const effective = callerPolicy.allowed ? flowPolicy : callerPolicy;
         const webhooks = await Promise.all(rows.map(async (row) => {
-          const p = await policyFor(context.workspace, flow.owner.id, row.runAsKind);
+          const p = await policyFor(context.workspace, ownerId, row.runAsKind);
           return toView(row, p);
         }));
         return { webhooks, policyAllowed: effective.allowed, ...(effective.reason ? { policyReason: effective.reason } : {}) };
@@ -1084,7 +1286,12 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
           const p = await policyFor(context.workspace, flow.owner.id, row.runAsKind);
           visible.push(toView(row, p));
         } catch {
-          // Skip webhooks for flows the caller cannot read.
+          if (isAdmin) {
+            const flow = await repository.documentFlow(context.workspace, row.flowId);
+            const ownerId = flow?.owner.id ?? (row.runAsKind === "owner" ? row.runAsId : row.createdBy);
+            const p = await policyFor(context.workspace, ownerId, row.runAsKind);
+            visible.push(toView(row, p));
+          }
         }
       }
       return { webhooks: visible, policyAllowed: callerPolicy.allowed, ...(callerPolicy.reason ? { policyReason: callerPolicy.reason } : {}) };
@@ -1101,12 +1308,13 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
     }, async (input, context) => {
       const current = await repository.incomingWebhook(context.workspace, input.id);
       if (!current) throw new WorkspaceError("not_found", `There is no incoming webhook ${input.id}.`);
-      // Administrators can disable an owner's webhook for incident response; other edits require full manage authority.
+      // Administrators can disable any workspace webhook for incident response (even on private flows);
+      // other edits require full manage authority and active org/department policy enablement.
       const onlyDisabling = input.enabled === false
         && input.hmacMode === undefined && input.hmacConfig === undefined && input.payloadSchema === undefined
         && input.maxBodyBytes === undefined && input.rateLimitPerMinute === undefined
         && input.runAsKind === undefined && input.runAsId === undefined;
-      const flow = await authorizeManage(context, current, onlyDisabling);
+      const flow = await authorizeManage(context, current, onlyDisabling ? "disable" : "edit");
 
       const nextMode: IncomingWebhookHmacMode = input.hmacMode ?? current.hmacMode;
       const nextConfig = input.hmacMode !== undefined || input.hmacConfig !== undefined
@@ -1122,8 +1330,22 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
         throw new WorkspaceError("invalid_input", `rateLimitPerMinute must be an integer between ${MIN_WEBHOOK_RATE_LIMIT_PER_MINUTE} and ${MAX_WEBHOOK_RATE_LIMIT_PER_MINUTE}.`);
       }
       const nextRunAs = input.runAsKind !== undefined || input.runAsId !== undefined
-        ? await authorizeRunAs(context, flow, input.runAsKind ?? current.runAsKind, input.runAsId ?? (input.runAsKind === "owner" ? undefined : current.runAsId))
+        ? await authorizeRunAs(context, flow!, input.runAsKind ?? current.runAsKind, input.runAsId ?? (input.runAsKind === "owner" ? undefined : current.runAsId))
         : { runAsKind: current.runAsKind, runAsId: current.runAsId, runAsName: current.runAsName };
+
+      const ownerPolicyUserId = flow?.owner.id ?? (nextRunAs.runAsKind === "owner" ? nextRunAs.runAsId : current.createdBy);
+      if (!onlyDisabling) {
+        const callerPolicy = await policyFor(context.workspace, context.actor.kind === "person" ? context.actor.id : undefined, nextRunAs.runAsKind);
+        if (!callerPolicy.allowed) {
+          await recordAudit(context, ops.update.id, "forbidden", { webhookId: current.id, flowId: current.flowId, ending: "policy_disabled" });
+          throw new WorkspaceError("forbidden", callerPolicy.reason ?? "Incoming webhooks are disabled by policy.");
+        }
+        const ownerPolicy = await policyFor(context.workspace, ownerPolicyUserId, nextRunAs.runAsKind);
+        if (!ownerPolicy.allowed) {
+          await recordAudit(context, ops.update.id, "forbidden", { webhookId: current.id, flowId: current.flowId, ending: "policy_disabled" });
+          throw new WorkspaceError("forbidden", ownerPolicy.reason ?? "Incoming webhooks are disabled for this flow owner's department.");
+        }
+      }
 
       const updated: StoredIncomingWebhook = {
         ...current,
@@ -1147,9 +1369,9 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
           fields: changedFields,
         }, { subject: updated.id });
       });
-      const policy = await policyFor(context.workspace, flow.owner.id, updated.runAsKind);
+      const policy = await policyFor(context.workspace, ownerPolicyUserId, updated.runAsKind);
       return toView(updated, policy);
-    }),
+    }, writeAvailability),
 
     capability<{ id: string }>({
       ...command,
@@ -1163,7 +1385,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
     }, async ({ id }, context) => {
       const current = await repository.incomingWebhook(context.workspace, id);
       if (!current) throw new WorkspaceError("not_found", `There is no incoming webhook ${id}.`);
-      const flow = await authorizeManage(context, current, false);
+      const flow = (await authorizeManage(context, current, "edit"))!;
       const newPlainSecret = newSecret();
       const newSecretRef = await secrets.write(newPlainSecret);
       const at = now();
@@ -1201,7 +1423,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       const policy = await policyFor(context.workspace, flow.owner.id, rotated.runAsKind);
       const result: IncomingWebhookWithSecret = { ...toView(rotated, policy), secret: newPlainSecret };
       return result;
-    }),
+    }, writeAvailability),
 
     capability<{ id: string }>({
       ...command,
@@ -1215,7 +1437,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
     }, async ({ id }, context) => {
       const current = await repository.incomingWebhook(context.workspace, id);
       if (!current) throw new WorkspaceError("not_found", `There is no incoming webhook ${id}.`);
-      await authorizeManage(context, current, true);
+      await authorizeManage(context, current, "delete");
       await repository.atomically(async (store) => {
         await store.removeIncomingWebhook(context.workspace, id);
         await events.publish(context, incomingWebhookEvents.deleted.type, {
@@ -1226,10 +1448,10 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       await forget(current.secretRef);
       await forget(current.previousSecretRef);
       return { deleted: id };
-    }),
+    }, writeAvailability),
   ];
 
-  return { capabilities, receive, verifyStarter, removeForFlow, policyFor, limiter };
+  return { capabilities, receive, verifyStarter, removeForFlow, policyFor, ipLimiter, webhookLimiter };
 }
 
 export type IncomingWebhooks = ReturnType<typeof startIncomingWebhooks>;

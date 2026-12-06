@@ -8,10 +8,12 @@ import { newSecret } from "@open-workspace/server-core/subscriptions/webhooks";
 import {
   WebhookRateLimiter,
   readBodyWithLimit,
+  resolveWebhookClientIp,
   validateWebhookPayload,
   verifyProviderHmacSignature,
   verifyStandardWebhooksSignature,
 } from "./incoming-webhooks.ts";
+import { parseTrustedProxies } from "@open-workspace/server-core/transport";
 
 function signStandard(secret: string, id: string, timestamp: number, body: Buffer | string) {
   const key = Buffer.from(secret.startsWith(SECRET_PREFIX) ? secret.slice(SECRET_PREFIX.length) : secret, "base64");
@@ -78,6 +80,25 @@ test("Standard Webhooks HMAC verification accepts valid signatures and rejects t
   const missing = verifyStandardWebhooksSignature([secret], { "webhook-id": "msg_2" }, rawBody, nowMs);
   assert.equal(missing.ok, false);
   if (!missing.ok) assert.equal(missing.reason, "missing_headers");
+
+  // Finding #10: leading-zero timestamps and excessive signature candidates (>16) are rejected.
+  const leadingZero = verifyStandardWebhooksSignature(
+    [secret],
+    { ...headers, "webhook-timestamp": `0${nowSec}` },
+    rawBody,
+    nowMs,
+  );
+  assert.equal(leadingZero.ok, false);
+  if (!leadingZero.ok) assert.equal(leadingZero.reason, "expired_timestamp");
+
+  const tooManyCandidates = verifyStandardWebhooksSignature(
+    [secret],
+    { ...headers, "webhook-signature": `${Array.from({ length: 16 }, () => "v1,AAAA").join(" ")} ${headers["webhook-signature"]}` },
+    rawBody,
+    nowMs,
+  );
+  assert.equal(tooManyCandidates.ok, false);
+  if (!tooManyCandidates.ok) assert.equal(tooManyCandidates.reason, "invalid_signature");
 });
 
 test("Provider HMAC verification supports hex/base64, custom header & prefix, optional timestamp freshness, and replay ID header", () => {
@@ -145,6 +166,48 @@ test("Provider HMAC verification supports hex/base64, custom header & prefix, op
   );
   assert.equal(staleRes.ok, false);
   if (!staleRes.ok) assert.equal(staleRes.reason, "expired_timestamp");
+
+  // Finding #5: when replayIdHeader is configured, missing/empty replay ID is rejected (401).
+  const missingReplay = verifyProviderHmacSignature(
+    [secret],
+    { signatureHeader: "X-Hub-Signature-256", signaturePrefix: "sha256=", encoding: "hex", replayIdHeader: "X-GitHub-Delivery" },
+    { "x-hub-signature-256": `sha256=${hexDigest}` },
+    rawBody,
+    nowMs,
+  );
+  assert.equal(missingReplay.ok, false);
+  if (!missingReplay.ok) assert.equal(missingReplay.reason, "missing_replay_id");
+
+  // Finding #5: when timestampHeader is configured without timestampPayloadFormat, default is "timestamp.raw".
+  const defaultTsFormatOk = verifyProviderHmacSignature(
+    [secret],
+    { signatureHeader: "X-Signature", encoding: "base64", timestampHeader: "X-Timestamp" },
+    { "X-Signature": b64Digest, "X-Timestamp": String(nowSec) },
+    rawBody,
+    nowMs,
+  );
+  assert.equal(defaultTsFormatOk.ok, true);
+
+  const rawOnlyWithTsHeader = createHmac("sha256", Buffer.from(secret, "utf8")).update(rawBody).digest("base64");
+  const defaultTsFormatRejectsRawOnly = verifyProviderHmacSignature(
+    [secret],
+    { signatureHeader: "X-Signature", encoding: "base64", timestampHeader: "X-Timestamp" },
+    { "X-Signature": rawOnlyWithTsHeader, "X-Timestamp": String(nowSec) },
+    rawBody,
+    nowMs,
+  );
+  assert.equal(defaultTsFormatRejectsRawOnly.ok, false);
+
+  // Finding #10: leading-zero integer timestamp rejected in provider HMAC too.
+  const providerLeadingZero = verifyProviderHmacSignature(
+    [secret],
+    { signatureHeader: "X-Signature", encoding: "base64", timestampHeader: "X-Timestamp" },
+    { "X-Signature": b64Digest, "X-Timestamp": `0${nowSec}` },
+    rawBody,
+    nowMs,
+  );
+  assert.equal(providerLeadingZero.ok, false);
+  if (!providerLeadingZero.ok) assert.equal(providerLeadingZero.reason, "expired_timestamp");
 });
 
 test("readBodyWithLimit enforces streaming byte caps without buffering unbounded data", async () => {
@@ -236,15 +299,43 @@ test("validateWebhookPayload validates JSON Schema rules and blocks prototype po
   }
 });
 
-test("payloadSchemaProblem rejects $ref, ReDoS nested quantifiers, forbidden keys, and oversized schemas", () => {
-  assert.equal(payloadSchemaProblem({ type: "object", properties: { name: { type: "string", pattern: "^[a-z]+$" } } }), undefined);
+test("payloadSchemaProblem rejects ReDoS patterns, $id/$defs/patternProperties, and forbidden keys while allowing safe schemas and 'id' properties", () => {
+  // Safe schemas (including a payload property literally named "id" and non-capturing alternation without outer quantifier).
+  assert.equal(payloadSchemaProblem({
+    type: "object",
+    required: ["id"],
+    properties: {
+      id: { type: "string", pattern: "^(?:ORD|INV)-[0-9]{1,10}$" },
+      status: { type: "string", enum: ["id", "$id", "open"] },
+    },
+  }), undefined);
+
+  // Finding #3: ReDoS patterns rejected.
+  for (const unsafe of ["(a+)+", "(a|aa)+$", "((a)+)+$", "((a|b)c)*", "(a)\\1", "(?=a)b", "(?<=a)b", "a{1,500}", ".*.*", ".+.+"]) {
+    assert.match(payloadSchemaProblem({ type: "object", properties: { s: { type: "string", pattern: unsafe } } }) ?? "", /pattern/i, `expected rejection for ${unsafe}`);
+  }
+
+  // Finding #3: disallowed schema keywords ($ref, $id, id, $anchor, $dynamicAnchor, $schema, $defs, definitions, patternProperties).
   assert.match(payloadSchemaProblem({ $ref: "https://evil.example/schema.json" }) ?? "", /\$ref/);
-  assert.match(payloadSchemaProblem({ type: "object", properties: { s: { type: "string", pattern: "(a+)+" } } }) ?? "", /pattern/i);
+  assert.match(payloadSchemaProblem({ $id: "https://tenant-a.example/shared", type: "object" }) ?? "", /\$id/);
+  assert.match(payloadSchemaProblem({ id: "legacy-id", type: "object" }) ?? "", /\bid\b/);
+  assert.match(payloadSchemaProblem({ $anchor: "x", type: "object" }) ?? "", /\$anchor/);
+  assert.match(payloadSchemaProblem({ $dynamicAnchor: "x", type: "object" }) ?? "", /\$dynamicAnchor/);
+  assert.match(payloadSchemaProblem({ $schema: "https://json-schema.org/draft/2020-12/schema", type: "object" }) ?? "", /\$schema/);
+  assert.match(payloadSchemaProblem({ $defs: { a: { type: "string" } }, type: "object" }) ?? "", /\$defs/);
+  assert.match(payloadSchemaProblem({ definitions: { a: { type: "string" } }, type: "object" }) ?? "", /definitions/);
+  assert.match(payloadSchemaProblem({ type: "object", patternProperties: { "^(a+)+$": { type: "string" } } }) ?? "", /patternProperties/);
   assert.match(payloadSchemaProblem(JSON.parse('{"properties":{"__proto__":{"type":"string"}}}')) ?? "", /forbidden/i);
+
+  // Compiling two independent schemas sequentially succeeds without Ajv global schema collision (addUsedSchema: false).
+  const first = validateWebhookPayload(Buffer.from('{"a":"ok"}'), { type: "object", required: ["a"], properties: { a: { type: "string" } } });
+  const second = validateWebhookPayload(Buffer.from('{"b":42}'), { type: "object", required: ["b"], properties: { b: { type: "number" } } });
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
 });
 
-test("WebhookRateLimiter enforces sliding 60-second window and computes Retry-After", () => {
-  const limiter = new WebhookRateLimiter();
+test("WebhookRateLimiter enforces sliding 60-second window, Retry-After, and bounded LRU bucket cap", () => {
+  const limiter = new WebhookRateLimiter(3);
   const t0 = 1_750_000_000_000;
   assert.equal(limiter.check("webhook:1", 2, t0).allowed, true);
   assert.equal(limiter.check("webhook:1", 2, t0 + 10_000).allowed, true);
@@ -252,6 +343,43 @@ test("WebhookRateLimiter enforces sliding 60-second window and computes Retry-Af
   assert.equal(blocked.allowed, false);
   assert.ok(blocked.retryAfterSeconds >= 39 && blocked.retryAfterSeconds <= 41);
 
+  // Finding #4: hard maxBuckets ceiling evicts LRU entries cleanly.
+  assert.equal(limiter.check("ip:2", 5, t0 + 21_000).allowed, true);
+  assert.equal(limiter.check("ip:3", 5, t0 + 22_000).allowed, true);
+  assert.equal(limiter.size, 3);
+  // Touch webhook:1 to make ip:2 the oldest (LRU).
+  assert.equal(limiter.check("webhook:1", 2, t0 + 23_000).allowed, false);
+  // Adding ip:4 evicts ip:2 while staying bounded at maxBuckets=3.
+  assert.equal(limiter.check("ip:4", 5, t0 + 24_000).allowed, true);
+  assert.equal(limiter.size, 3);
+  assert.equal(limiter.check("webhook:1", 2, t0 + 25_000).allowed, false, "recently-used webhook:1 must remain tracked");
+
   // Once oldest timestamp exits the 60s window, traffic resumes.
   assert.equal(limiter.check("webhook:1", 2, t0 + 60_001).allowed, true);
+});
+
+test("resolveWebhookClientIp honors X-Forwarded-For right-to-left ONLY behind trusted proxies (Finding #4)", () => {
+  const noProxies = parseTrustedProxies([]);
+  assert.equal(
+    resolveWebhookClientIp("198.51.100.7", "203.0.113.99", "198.51.100.7", noProxies),
+    "198.51.100.7",
+    "untrusted peer must not spoof X-Forwarded-For",
+  );
+
+  const trusted = parseTrustedProxies(["10.0.0.0/8", "127.0.0.1"]);
+  // Untrusted peer sending spoofed X-Forwarded-For is still ignored.
+  assert.equal(
+    resolveWebhookClientIp("198.51.100.8", "1.1.1.1", "198.51.100.8", trusted),
+    "198.51.100.8",
+  );
+  // Trusted proxy forwarding chain: attacker prepended 9.9.9.9, real client is 203.0.113.42, internal proxy is 10.1.2.3.
+  assert.equal(
+    resolveWebhookClientIp("10.0.0.1", "9.9.9.9, 203.0.113.42, 10.1.2.3", "10.0.0.1", trusted),
+    "203.0.113.42",
+  );
+  // Trusted proxy with empty X-Forwarded-For falls back to peer socket address.
+  assert.equal(
+    resolveWebhookClientIp("10.0.0.1", undefined, "10.0.0.1", trusted),
+    "10.0.0.1",
+  );
 });

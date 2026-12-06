@@ -59,7 +59,7 @@ export interface ProviderHmacConfig {
   encoding?: IncomingWebhookEncoding;
   /** Optional HTTP header carrying a request timestamp (Unix seconds or ISO-8601) for freshness checks. */
   timestampHeader?: string;
-  /** What is signed when `timestampHeader` is set: "raw" (default, raw body only) or "timestamp.raw" (`${timestamp}.${rawBody}`). */
+  /** What is signed when `timestampHeader` is set: "timestamp.raw" (default, `${timestamp}.${rawBody}`) or "raw" (raw body only). */
   timestampPayloadFormat?: ProviderTimestampFormat;
   /** Freshness window in seconds when `timestampHeader` is set (default 300, max 3600). */
   toleranceSeconds?: number;
@@ -143,7 +143,7 @@ export const providerHmacConfigSchema: JsonSchema = {
     signaturePrefix: { type: "string", maxLength: 64, description: "Optional prefix before the digest, e.g. sha256=." },
     encoding: { enum: [...incomingWebhookEncodings], description: "Digest encoding: hex (default) or base64." },
     timestampHeader: { ...headerName, description: "Optional HTTP header carrying a timestamp for freshness verification." },
-    timestampPayloadFormat: { enum: [...providerTimestampFormats], description: "Signed payload layout when timestampHeader is set: raw (default) or timestamp.raw." },
+    timestampPayloadFormat: { enum: [...providerTimestampFormats], description: "Signed payload layout when timestampHeader is set: timestamp.raw (default) or raw." },
     toleranceSeconds: { type: "integer", minimum: 1, maximum: MAX_TIMESTAMP_TOLERANCE_SECONDS, description: "Allowed clock skew in seconds when timestampHeader is set (default 300)." },
     replayIdHeader: { ...headerName, description: "Optional HTTP header carrying a unique delivery identifier for replay rejection." },
   },
@@ -398,23 +398,182 @@ export const incomingWebhookEvents = {
 /** Forbidden object keys that could trigger prototype pollution in parsed schemas or payloads. */
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-/** Detects nested quantifiers / catastrophic backtracking patterns in user-supplied schema regexes. */
-function isSafeRegexPattern(pattern: string): boolean {
+/** JSON Schema keywords disallowed in user-defined webhook payload schemas to prevent cross-tenant Ajv $id collisions, remote/recursive refs, and regex-key DoS. */
+const FORBIDDEN_SCHEMA_KEYWORDS = new Set([
+  "$ref", "$dynamicRef", "$recursiveRef",
+  "$id", "id", "$anchor", "$dynamicAnchor", "$schema",
+  "$defs", "definitions", "patternProperties",
+]);
+
+/** Schema keywords whose values are literal data (not subschemas) so nested data keys are not mistaken for schema keywords. */
+const DATA_ONLY_KEYWORDS = new Set(["enum", "const", "default", "examples"]);
+
+/** Schema keywords whose direct object values are maps of property names -> subschemas. */
+const SUBSCHEMA_MAP_KEYWORDS = new Set(["properties", "dependentSchemas"]);
+
+const MAX_REGEX_QUANTIFIER_BOUND = 100;
+
+/**
+ * Stack-based static check rejecting ReDoS-prone regular expression constructs in user-supplied schema patterns:
+ * backreferences, lookarounds, quantified groups containing nested quantifiers or alternation at any depth,
+ * excessive `{m,n}` bounds (> 100), stacked quantifiers, and multiple unbounded wildcards (`.*` / `.+`).
+ */
+export function isSafeRegexPattern(pattern: string): boolean {
   if (pattern.length > 256) return false;
-  // Reject obvious nested quantifiers such as (a+)+, (a*)*, (.+){2,}, (a|aa)+
-  if (/\([^)]*[+*?][^)]*\)[+*{]/.test(pattern)) return false;
-  if (/\(\?:[^)]*[+*?][^)]*\)[+*{]/.test(pattern)) return false;
   try {
     new RegExp(pattern);
-    return true;
   } catch {
     return false;
   }
+
+  interface GroupFrame {
+    hasQuantifier: boolean;
+    hasAlternation: boolean;
+  }
+  const stack: GroupFrame[] = [{ hasQuantifier: false, hasAlternation: false }];
+  let inClass = false;
+  let lastAtomWasGroup: GroupFrame | undefined;
+  let lastAtomWasDot = false;
+  let lastWasQuantifier = false;
+  let unboundedWildcards = 0;
+
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+
+    // Escaped character or backreference.
+    if (ch === "\\") {
+      const next = pattern[i + 1];
+      if (next === undefined) return false;
+      if (!inClass && next >= "1" && next <= "9") return false; // backreference
+      lastAtomWasGroup = undefined;
+      lastAtomWasDot = false;
+      lastWasQuantifier = false;
+      i += 1;
+      continue;
+    }
+
+    if (inClass) {
+      if (ch === "]") {
+        inClass = false;
+        lastAtomWasGroup = undefined;
+        lastAtomWasDot = false;
+        lastWasQuantifier = false;
+      }
+      continue;
+    }
+
+    if (ch === "[") {
+      inClass = true;
+      lastAtomWasGroup = undefined;
+      lastAtomWasDot = false;
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (ch === "(") {
+      // Reject lookarounds (?=, (?!, (?<=, (?<!; consume non-capturing / named group headers cleanly.
+      if (pattern[i + 1] === "?") {
+        const after = pattern[i + 2];
+        if (after === "=" || after === "!") return false;
+        if (after === "<" && (pattern[i + 3] === "=" || pattern[i + 3] === "!")) return false;
+        if (after === ":") {
+          i += 2;
+        } else if (after === "<") {
+          const closeAngle = pattern.indexOf(">", i + 3);
+          if (closeAngle === -1) return false;
+          i = closeAngle;
+        } else {
+          const closeFlag = pattern.indexOf(":", i + 2);
+          if (closeFlag === -1) return false;
+          i = closeFlag;
+        }
+      }
+      stack.push({ hasQuantifier: false, hasAlternation: false });
+      lastAtomWasGroup = undefined;
+      lastAtomWasDot = false;
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (ch === ")") {
+      if (stack.length <= 1) return false;
+      const closed = stack.pop()!;
+      const parent = stack[stack.length - 1];
+      if (closed.hasQuantifier) parent.hasQuantifier = true;
+      if (closed.hasAlternation) parent.hasAlternation = true;
+      lastAtomWasGroup = closed;
+      lastAtomWasDot = false;
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (ch === "|") {
+      stack[stack.length - 1].hasAlternation = true;
+      lastAtomWasGroup = undefined;
+      lastAtomWasDot = false;
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    // Quantifiers: +, *, ?, {m,n}
+    if (ch === "+" || ch === "*" || ch === "?" || ch === "{") {
+      // Allow lazy modifier `?` directly after a quantifier (e.g. `+?`), reject other stacked quantifiers.
+      if (lastWasQuantifier) {
+        if (ch === "?") {
+          lastWasQuantifier = false;
+          continue;
+        }
+        return false;
+      }
+
+      let isUnbounded = ch === "+" || ch === "*";
+      if (ch === "{") {
+        const match = /^\{(\d+)(?:,(\d*))?\}/.exec(pattern.slice(i));
+        if (!match) {
+          // Literal `{` in regex
+          lastAtomWasGroup = undefined;
+          lastAtomWasDot = false;
+          lastWasQuantifier = false;
+          continue;
+        }
+        const min = Number(match[1]);
+        const max = match[2] === undefined ? min : match[2] === "" ? Infinity : Number(match[2]);
+        if (min > MAX_REGEX_QUANTIFIER_BOUND || (Number.isFinite(max) && max > MAX_REGEX_QUANTIFIER_BOUND)) {
+          return false;
+        }
+        isUnbounded = !Number.isFinite(max);
+        i += match[0].length - 1;
+      }
+
+      if (lastAtomWasDot && isUnbounded) {
+        unboundedWildcards += 1;
+        if (unboundedWildcards > 1) return false;
+      }
+
+      if (lastAtomWasGroup) {
+        if (lastAtomWasGroup.hasQuantifier || lastAtomWasGroup.hasAlternation) {
+          return false;
+        }
+      }
+      stack[stack.length - 1].hasQuantifier = true;
+      lastAtomWasGroup = undefined;
+      lastAtomWasDot = false;
+      lastWasQuantifier = true;
+      continue;
+    }
+
+    lastAtomWasGroup = undefined;
+    lastAtomWasDot = ch === ".";
+    lastWasQuantifier = false;
+  }
+
+  return !inClass && stack.length === 1;
 }
 
 /**
  * Validates that a user-declared JSON Schema for incoming webhook payloads is well-formed and bounded
- * against complexity, remote `$ref`, deep nesting, and ReDoS attacks. Returns an error message or `undefined`.
+ * against complexity, cross-tenant `$id` collisions, remote `$ref`, deep nesting, and ReDoS attacks.
+ * Returns an error message or `undefined`.
  */
 export function payloadSchemaProblem(schema: unknown): string | undefined {
   if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
@@ -430,7 +589,7 @@ export function payloadSchemaProblem(schema: unknown): string | undefined {
     return `The payload schema exceeds the ${MAX_PAYLOAD_SCHEMA_BYTES}-byte limit.`;
   }
   let propertyCount = 0;
-  const visit = (node: unknown, depth: number, path: string): string | undefined => {
+  const visit = (node: unknown, depth: number, path: string, mode: "schema" | "map" | "data"): string | undefined => {
     if (depth > MAX_PAYLOAD_SCHEMA_DEPTH) {
       return `The payload schema exceeds the maximum nesting depth of ${MAX_PAYLOAD_SCHEMA_DEPTH} at ${path}.`;
     }
@@ -440,7 +599,7 @@ export function payloadSchemaProblem(schema: unknown): string | undefined {
         return `The payload schema array at ${path} exceeds ${MAX_PAYLOAD_PROPERTIES} items.`;
       }
       for (let i = 0; i < node.length; i++) {
-        const problem = visit(node[i], depth + 1, `${path}/${i}`);
+        const problem = visit(node[i], depth + 1, `${path}/${i}`, mode === "data" ? "data" : "schema");
         if (problem) return problem;
       }
       return undefined;
@@ -450,25 +609,38 @@ export function payloadSchemaProblem(schema: unknown): string | undefined {
       if (FORBIDDEN_KEYS.has(key)) {
         return `The payload schema contains a forbidden key (${key}) at ${path}.`;
       }
-      if (key === "$ref" || key === "$dynamicRef" || key === "$recursiveRef") {
-        return `External or recursive schema references (${key}) are not allowed in webhook payload schemas at ${path}.`;
-      }
-      if (key === "pattern") {
-        if (typeof obj[key] !== "string" || !isSafeRegexPattern(obj[key] as string)) {
-          return `Invalid or unsafe regular expression pattern at ${path}/pattern.`;
+      if (mode === "schema") {
+        if (FORBIDDEN_SCHEMA_KEYWORDS.has(key)) {
+          return `Disallowed JSON Schema keyword (${key}) is not permitted in webhook payload schemas at ${path}.`;
         }
-      }
-      if (key === "properties" && obj[key] && typeof obj[key] === "object" && !Array.isArray(obj[key])) {
-        const keys = Object.getOwnPropertyNames(obj[key]);
-        propertyCount += keys.length;
-        if (propertyCount > MAX_PAYLOAD_PROPERTIES) {
-          return `The payload schema declares more than ${MAX_PAYLOAD_PROPERTIES} properties.`;
+        if (key === "pattern") {
+          if (typeof obj[key] !== "string" || !isSafeRegexPattern(obj[key] as string)) {
+            return `Invalid or unsafe regular expression pattern at ${path}/pattern.`;
+          }
         }
+        if (key === "properties" && obj[key] && typeof obj[key] === "object" && !Array.isArray(obj[key])) {
+          const keys = Object.getOwnPropertyNames(obj[key]);
+          propertyCount += keys.length;
+          if (propertyCount > MAX_PAYLOAD_PROPERTIES) {
+            return `The payload schema declares more than ${MAX_PAYLOAD_PROPERTIES} properties.`;
+          }
+        }
+        const nextMode: "schema" | "map" | "data" = SUBSCHEMA_MAP_KEYWORDS.has(key)
+          ? "map"
+          : DATA_ONLY_KEYWORDS.has(key)
+            ? "data"
+            : "schema";
+        const problem = visit(obj[key], depth + 1, `${path}/${key}`, nextMode);
+        if (problem) return problem;
+      } else if (mode === "map") {
+        const problem = visit(obj[key], depth + 1, `${path}/${key}`, "schema");
+        if (problem) return problem;
+      } else {
+        const problem = visit(obj[key], depth + 1, `${path}/${key}`, "data");
+        if (problem) return problem;
       }
-      const problem = visit(obj[key], depth + 1, `${path}/${key}`);
-      if (problem) return problem;
     }
     return undefined;
   };
-  return visit(schema, 0, "#");
+  return visit(schema, 0, "#", "schema");
 }

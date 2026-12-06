@@ -17,6 +17,7 @@ import {
 } from "@open-workspace/automation-server/flows";
 import { SECRET_PREFIX } from "@open-workspace/core/subscription";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -34,7 +35,7 @@ import { accountsServer, type Headers } from "./testing.ts";
  * - Full HTTP & MCP capability parity (`automation.webhook.{create,get,list,update,rotatesecret,delete}`) and flow deletion cleanup.
  */
 
-const MODULES = "files,drive,admin,organization,authorization,localization,notifications,automation";
+const MODULES = "files,drive,admin,organization,authorization,localization,notifications,automation,webhooktest";
 const engines = ["sqlite", "postgres"] as const;
 const needsPostgres = (engine: (typeof engines)[number]) =>
   engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL ? "requires the PostgreSQL test service" : false;
@@ -115,6 +116,50 @@ async function startWorld(context: TestContext, engine: (typeof engines)[number]
   const pgUrl = pgServer ? await pgServer.database() : undefined;
   if (pgServer) context.after(() => pgServer.stop());
 
+  const observedFlowSteps: Array<{ file?: string; event?: { type: string; subject?: string } } | undefined> = [];
+  const inspectModule: ServerModule = {
+    manifest: { id: "webhooktest", version: "0.0.0", platform: PLATFORM_API, testing: true },
+    start() {
+      return {
+        capabilities: [
+          {
+            definition: {
+              id: "webhooktest.context.inspect",
+              version: 1,
+              module: "webhooktest",
+              kind: "query" as const,
+              effect: "none" as const,
+              idempotent: true,
+              channels: ["http", "automation"] as const,
+              leftOut: { mcp: "Test helper only.", cli: "Test helper only." },
+              execution: "inline" as const,
+              openWorld: false,
+              requires: { scopes: ["read" as const] },
+              acts: [{ act: "read", resource: "automation.flow" }],
+              description: "Test helper returning whether ExecutionContext.flowStep.event was populated.",
+              input: { type: "object", properties: {} },
+              output: {
+                type: "object",
+                required: ["hasFlowStepEvent"],
+                properties: {
+                  hasFlowStepEvent: { type: "boolean" },
+                  eventType: { type: "string" },
+                },
+              },
+            },
+            run(_input, ctx) {
+              observedFlowSteps.push(ctx.flowStep);
+              return {
+                hasFlowStepEvent: Boolean(ctx.flowStep?.event),
+                ...(ctx.flowStep?.event?.type ? { eventType: ctx.flowStep.event.type } : {}),
+              };
+            },
+          },
+        ],
+      };
+    },
+  };
+
   const world = await accountsServer(
     context,
     {
@@ -124,7 +169,7 @@ async function startWorld(context: TestContext, engine: (typeof engines)[number]
       WORKSPACE_MODULES: MODULES,
       ...(pgUrl ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: pgUrl } : {}),
     },
-    installed,
+    [...installed, inspectModule],
   );
 
   const { capability, database, mcp, server } = world;
@@ -134,6 +179,7 @@ async function startWorld(context: TestContext, engine: (typeof engines)[number]
   const ada = await world.person("ada", "member");
   const bob = await world.person("bob", "member");
   const cara = await world.person("cara", "member");
+  const outsider = await world.person("outsider", "guest");
 
   const ok = async <T = Record<string, unknown>>(id: string, input: object, who: Headers): Promise<T> => {
     const result = await capability(id, input, who);
@@ -191,14 +237,25 @@ async function startWorld(context: TestContext, engine: (typeof engines)[number]
     }, admin);
   };
 
-  return { world, server, database, admin, ada, bob, cara, ok, fail, postWebhook, tool, setSetting };
+  const toolNames = async (who: Headers) => {
+    const names: string[] = [];
+    for (let cursor: string | undefined, pages = 0; pages < 50; pages += 1) {
+      const listed = await mcp("tools/list", cursor ? { cursor } : {}, who);
+      assert.equal(listed.status, 200, JSON.stringify(listed.body));
+      names.push(...(listed.body.result.tools as { name: string }[]).map((entry) => entry.name));
+      cursor = listed.body.result.nextCursor as string | undefined;
+      if (!cursor) break;
+    }
+    return names;
+  };
+  return { world, server, database, admin, ada, bob, cara, outsider, observedFlowSteps, ok, fail, postWebhook, tool, toolNames, setSetting };
 }
 
 for (const engine of engines) {
   test(`${engine}: incoming-webhook starter — one-time secret, Standard Webhooks & Provider HMAC, rotation, schema, 413/429, execution identity, org/dept policy & MCP parity`,
     { skip: needsPostgres(engine), timeout: 120_000 },
     async (context) => {
-      const { server, database, admin, ada, bob, cara, ok, fail, postWebhook, tool, setSetting } = await startWorld(context, engine);
+      const { server, database, admin, ada, bob, cara, outsider, observedFlowSteps, ok, fail, postWebhook, tool, toolNames, setSetting } = await startWorld(context, engine);
 
       // Setup departments: Engineering (ada) and Sales (cara).
       const engDept = await ok<{ id: string }>("organization.department.create", { name: "Engineering", code: "ENG" }, admin);
@@ -397,19 +454,30 @@ for (const engine of engines) {
       // Replay of provider delivery ID is rejected (401).
       assert.equal((await postWebhook(hookPath, providerBody, providerHeaders)).status, 401);
 
-      // Base64 + timestampHeader (`timestamp.raw`) freshness check.
-      await ok("automation.webhook.update", {
+      // Finding #5: Provider HMAC with replayIdHeader requires non-empty replay ID header (missing -> 401).
+      const missingReplayRes = await postWebhook(
+        hookPath,
+        providerBody,
+        signProviderHex(rotated.secret, providerBody, "X-Hub-Signature-256", "sha256="),
+      );
+      assert.equal(missingReplayRes.status, 401);
+
+      // Base64 + timestampHeader omitting `timestampPayloadFormat` defaults to `timestamp.raw` (Finding #5).
+      const tsDefaultUpdated = await ok<IncomingWebhookView>("automation.webhook.update", {
         id: created.id,
         hmacMode: "provider_hmac",
         hmacConfig: {
           signatureHeader: "X-Custom-Sig",
           encoding: "base64",
           timestampHeader: "X-Custom-Ts",
-          timestampPayloadFormat: "timestamp.raw",
           toleranceSeconds: 120,
         },
       }, ada);
+      assert.equal((tsDefaultUpdated.hmacConfig as { timestampPayloadFormat?: string }).timestampPayloadFormat, "timestamp.raw");
       const b64Body = JSON.stringify({ orderId: "ORD-2002", customer: "B64 Inc", amount: 99 });
+      // Raw-body-only signature is rejected when timestampHeader defaults to timestamp.raw.
+      const rawOnlySig = createHmac("sha256", Buffer.from(rotated.secret, "utf8")).update(Buffer.from(b64Body, "utf8")).digest("base64");
+      assert.equal((await postWebhook(hookPath, b64Body, { "content-type": "application/json", "X-Custom-Sig": rawOnlySig, "X-Custom-Ts": String(nowSec) })).status, 401);
       const staleB64 = await postWebhook(hookPath, b64Body, signProviderBase64WithTimestamp(rotated.secret, nowSec - 200, b64Body, "X-Custom-Sig", "X-Custom-Ts"));
       assert.equal(staleB64.status, 401);
       const freshB64 = await postWebhook(hookPath, b64Body, signProviderBase64WithTimestamp(rotated.secret, nowSec, b64Body, "X-Custom-Sig", "X-Custom-Ts"));
@@ -576,11 +644,14 @@ for (const engine of engines) {
       const caraHook = await ok<IncomingWebhookWithSecret>("automation.webhook.create", { flowId: caraFlow.id }, cara);
       await ok("automation.flow.turnon", { id: caraFlow.id, revision: caraFlow.draftRevision }, cara);
 
-      // Disable for Engineering department ONLY: blocks Ada (creation + firing), while Cara (Sales) still works!
+      // Disable for Engineering department ONLY: blocks Ada (creation + update + firing), while Cara (Sales) still works!
       await setSetting(INCOMING_WEBHOOKS_ENABLED_SETTING, false, "department", engDept.id);
       await fail("automation.webhook.create", { flowId: adaFlow.id }, 403, ada);
+      // Finding #6: non-disabling update is blocked by policy (403), while emergency disable still works (200)!
+      await fail("automation.webhook.update", { id: created.id, rateLimitPerMinute: 15 }, 403, ada);
       const adaDeptBlocked = await postWebhook(hookPath, validPayload, signStandard(rotated.secret, "msg_dept_blocked", nowSec, validPayload));
       assert.equal(adaDeptBlocked.status, 403);
+      assert.equal(adaDeptBlocked.headers["connection"], "close", "Finding #9: early unread-body rejection sets Connection: close");
 
       const caraStillWorks = await postWebhook(webhookPathOf(caraHook.url), "{}", signStandard(caraHook.secret, "msg_sales_ok", nowSec, "{}"));
       assert.equal(caraStillWorks.status, 202, JSON.stringify(caraStillWorks.body));
@@ -591,14 +662,175 @@ for (const engine of engines) {
       await setSetting(INCOMING_WEBHOOKS_ENABLED_SETTING, false, "organization");
       await fail("automation.webhook.create", { flowId: adaFlow.id }, 403, ada);
       await fail("automation.webhook.create", { flowId: caraFlow.id }, 403, cara);
+      await fail("automation.webhook.update", { id: caraHook.id, rateLimitPerMinute: 15 }, 403, cara);
+      // Emergency shutdown (onlyDisabling) still succeeds when policy is off!
+      const disabledDuringOff = await ok<IncomingWebhookView>("automation.webhook.update", { id: caraHook.id, enabled: false }, cara);
+      assert.equal(disabledDuringOff.enabled, false);
       assert.equal((await postWebhook(hookPath, validPayload, signStandard(rotated.secret, "msg_org_blocked_1", nowSec, validPayload))).status, 403);
       assert.equal((await postWebhook(webhookPathOf(caraHook.url), "{}", signStandard(caraHook.secret, "msg_org_blocked_2", nowSec, "{}"))).status, 403);
 
-      // Re-enable at organization scope -> triggers work again!
+      // Re-enable at organization scope & re-enable Cara's webhook -> triggers work again!
       await setSetting(INCOMING_WEBHOOKS_ENABLED_SETTING, true, "organization");
+      await ok("automation.webhook.update", { id: caraHook.id, enabled: true }, cara);
       const caraResumed = await postWebhook(webhookPathOf(caraHook.url), "{}", signStandard(caraHook.secret, "msg_sales_resumed", nowSec, "{}"));
       assert.equal(caraResumed.status, 202);
       assert.equal((await waitForRun(ok, caraResumed.body.runId as string, cara)).state, "done");
+
+      // 8b. Finding #1: Shared editor modifying & re-enabling owner-bound or SA-bound flow is rejected (403 activation_mismatch),
+      //     and switching starter away from incoming webhook is rejected (409 starter_changed)!
+      // Bob (already granted editor on adaFlow) updates & enables adaFlow as himself -> enabledBy becomes bob!
+      const bobEdited = await ok<FlowView>("automation.flow.update", {
+        id: adaFlow.id,
+        expectedRevision: adaFlow.draftRevision,
+        definition: webhookFlowDefinition("Hijacked by Bob", orderSchema, [
+          {
+            hijackStep: {
+              call: "drive.folder.create:1@default",
+              with: { name: "Hijacked Folder" },
+              export: { as: "${ . }" },
+            },
+          },
+        ]),
+      }, bob);
+      await ok("automation.flow.turnon", { id: adaFlow.id, revision: bobEdited.draftRevision }, bob);
+      const hijackAttempt = await postWebhook(hookPath, validPayload, signStandard(rotated.secret, "msg_hijack_owner", nowSec, validPayload));
+      assert.equal(hijackAttempt.status, 403, `shared editor hijack must fail 403, got ${JSON.stringify(hijackAttempt.body)}`);
+      assert.equal(hijackAttempt.headers["connection"], "close");
+
+      // Restore Ada's legitimate definition and re-enable as Ada -> triggers succeed again!
+      const adaRestored = await ok<FlowView>("automation.flow.update", {
+        id: adaFlow.id,
+        expectedRevision: bobEdited.draftRevision,
+        definition: webhookFlowDefinition("Order Intake Webhook", orderSchema, [
+          {
+            createFolder: {
+              call: "drive.folder.create:1@default",
+              with: { name: '${ "Order \\($workflow.input.orderId) - \\($workflow.input.customer)" }' },
+              export: { as: "${ . }" },
+            },
+          },
+        ]),
+      }, ada);
+      await ok("automation.flow.turnon", { id: adaFlow.id, revision: adaRestored.draftRevision }, ada);
+      const restoredBody = JSON.stringify({ orderId: "ORD-5555", customer: "Restored", amount: 12 });
+      const restoredOk = await postWebhook(hookPath, restoredBody, signStandard(rotated.secret, "msg_restored_1", nowSec, restoredBody));
+      assert.equal(restoredOk.status, 202, JSON.stringify(restoredOk.body));
+      assert.equal((await waitForRun(ok, restoredOk.body.runId as string, ada)).state, "done");
+
+      // Service-account bound flow re-enabled as a human (without serviceAccount) -> rejected 403 (activation_mismatch)!
+      await ok("identity.serviceaccount.update", { id: sa.account.id, expectedVersion: sa.account.version + 1, state: "active" }, admin);
+      await ok("automation.flow.turnon", { id: saFlow.id, revision: saFlow.draftRevision }, admin);
+      const saMismatch = await postWebhook(webhookPathOf(saHook.url), saBody, signStandard(saHook.secret, "msg_sa_mismatch", nowSec, saBody));
+      assert.equal(saMismatch.status, 403, `SA activation mismatch must fail 403, got ${JSON.stringify(saMismatch.body)}`);
+
+      // Switching starter away from incoming webhook (to manual) & turning on -> rejected 409 (starter_changed)!
+      const switchedToManual = await ok<FlowView>("automation.flow.update", {
+        id: adaFlow.id,
+        expectedRevision: adaRestored.draftRevision,
+        definition: {
+          document: { dsl: flowDslVersion, namespace: "default", name: "now-manual", version: "1.0.0", title: "Now Manual" },
+          do: [
+            {
+              manualStep: {
+                call: "drive.folder.create:1@default",
+                with: { name: "Manual Only" },
+                export: { as: "${ . }" },
+              },
+            },
+          ],
+        } as FlowDocument,
+      }, ada);
+      await ok("automation.flow.turnon", { id: adaFlow.id, revision: switchedToManual.draftRevision }, ada);
+      const starterChangedRes = await postWebhook(hookPath, validPayload, signStandard(rotated.secret, "msg_starter_changed", nowSec, validPayload));
+      assert.equal(starterChangedRes.status, 409, `switched starter must fail 409, got ${JSON.stringify(starterChangedRes.body)}`);
+      assert.equal(starterChangedRes.headers["connection"], "close");
+
+      // 8c. Finding #2: External array payload matching synthetic `run.event` (`webhook:<id>:<deliveryId>`) & `workspace`
+      //     MUST NOT populate `ExecutionContext.flowStep.event`!
+      const spoofFlow = await ok<FlowView>("automation.flow.create", {
+        name: "Inspect Context Flow",
+        definition: webhookFlowDefinition("Inspect Context Flow", { type: "array" }, [
+          {
+            inspect: {
+              call: "webhooktest.context.inspect:1@default",
+              with: {},
+              export: { as: "${ . }" },
+            },
+          },
+        ]),
+      }, ada);
+      const spoofHook = await ok<IncomingWebhookWithSecret>("automation.webhook.create", {
+        flowId: spoofFlow.id,
+        payloadSchema: { type: "array" },
+      }, ada);
+      await ok("automation.flow.turnon", { id: spoofFlow.id, revision: spoofFlow.draftRevision }, ada);
+      const spoofDeliveryId = "spoof_delivery_99";
+      const spoofPayload = JSON.stringify([
+        {
+          id: `webhook:${spoofHook.id}:${spoofDeliveryId}`,
+          workspace: "default",
+          type: "drive.file.created",
+          subject: "fake-subject",
+          time: new Date().toISOString(),
+          data: {},
+        },
+      ]);
+      const spoofTrigger = await postWebhook(
+        webhookPathOf(spoofHook.url),
+        spoofPayload,
+        signStandard(spoofHook.secret, spoofDeliveryId, nowSec, spoofPayload),
+      );
+      assert.equal(spoofTrigger.status, 202, JSON.stringify(spoofTrigger.body));
+      const spoofRun = await waitForRun(ok, spoofTrigger.body.runId as string, ada);
+      assert.equal(spoofRun.state, "done", JSON.stringify(spoofRun));
+      assert.equal(observedFlowSteps.length, 1);
+      assert.equal(observedFlowSteps[0]?.file, spoofFlow.id);
+      assert.equal(observedFlowSteps[0]?.event, undefined, "external webhook payload must NEVER spoof ExecutionContext.flowStep.event");
+
+      // 8d. Finding #7: Guests cannot see webhook write tools over MCP, cannot create webhooks,
+      //     and demoting an owner to guest blocks triggering their existing owner-bound webhook (403)!
+      const guestTools = await toolNames(outsider);
+      for (const hiddenTool of ["automation_webhook_create", "automation_webhook_update", "automation_webhook_rotatesecret", "automation_webhook_delete"]) {
+        assert.equal(guestTools.includes(hiddenTool), false, `guest must not be offered ${hiddenTool}`);
+      }
+      await fail("automation.webhook.create", { flowId: adaFlow.id }, 403, outsider);
+      await database.organization.putMember("default", "cara", "guest", "active", "test", Date.now());
+      const demotedOwnerRes = await postWebhook(webhookPathOf(caraHook.url), "{}", signStandard(caraHook.secret, "msg_demoted_guest", nowSec, "{}"));
+      assert.equal(demotedOwnerRes.status, 403, "demoted guest owner's webhook must be rejected 403");
+      await database.organization.putMember("default", "cara", "member", "active", "test", Date.now());
+
+      // 8e. Finding #8: Post-handover cleanup — new flow owner cannot rotate/edit departed owner's orphaned webhook,
+      //     but CAN delete it and create a fresh webhook bound to themselves!
+      const handoverFlow = await ok<FlowView>("automation.flow.create", {
+        name: "Handover Flow",
+        definition: webhookFlowDefinition("Handover Flow", { type: "object" }, [
+          { noop: { call: "webhooktest.context.inspect:1@default", with: {}, export: { as: "${ . }" } } },
+        ]),
+      }, ada);
+      const handoverHook = await ok<IncomingWebhookWithSecret>("automation.webhook.create", { flowId: handoverFlow.id }, ada);
+      // Simulate post-handover state: flow is now owned by ada while orphaned webhook row still has runAsId = "bob" & enabled = false.
+      const storedHandover = await database.automation.incomingWebhook("default", handoverHook.id);
+      assert.ok(storedHandover);
+      await database.automation.putIncomingWebhook({ ...storedHandover, runAsId: "bob", runAsName: "bob", enabled: false });
+      await fail("automation.webhook.rotatesecret", { id: handoverHook.id }, 403, ada);
+      await fail("automation.webhook.update", { id: handoverHook.id, enabled: true }, 403, ada);
+      const cleanedUp = await ok<{ deleted: string }>("automation.webhook.delete", { id: handoverHook.id }, ada);
+      assert.equal(cleanedUp.deleted, handoverHook.id);
+      const freshAfterHandover = await ok<IncomingWebhookWithSecret>("automation.webhook.create", { flowId: handoverFlow.id }, ada);
+      assert.equal(freshAfterHandover.runAsId, "ada");
+      await ok("automation.webhook.delete", { id: freshAfterHandover.id }, ada);
+
+      // 8f. Finding #11: Org admin can inspect, emergency-disable, and delete a webhook on a private unshared flow
+      //     WITHOUT requiring flows.editable, while still forbidden from mutating settings or rotating its secret!
+      const adminListAll = await ok<IncomingWebhookListView>("automation.webhook.list", {}, admin);
+      assert.ok(adminListAll.webhooks.some((w) => w.id === caraHook.id), "admin can discover private flow webhook for incident response");
+      await fail("automation.webhook.update", { id: caraHook.id, rateLimitPerMinute: 99 }, 404, admin);
+      await fail("automation.webhook.rotatesecret", { id: caraHook.id }, 404, admin);
+      const adminShutdown = await ok<IncomingWebhookView>("automation.webhook.update", { id: caraHook.id, enabled: false }, admin);
+      assert.equal(adminShutdown.enabled, false);
+      assert.equal((await postWebhook(webhookPathOf(caraHook.url), "{}", signStandard(caraHook.secret, "msg_after_admin_off", nowSec, "{}"))).status, 403);
+      // Re-enable as Cara before section 11 flow-delete cleanup test.
+      await ok("automation.webhook.update", { id: caraHook.id, enabled: true }, cara);
 
       // 9. Per-IP rate limit (default 120/min) returns 429 + Retry-After from an isolated client IP!
       let ipLimitedStatus = 0;

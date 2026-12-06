@@ -150,6 +150,12 @@ export interface Config {
    */
   mailBackupDir?: string;
   /**
+   * Optional allowlist of directories permitted for organization/department SQLite data-sync connections (BP52),
+   * from WORKSPACE_DATA_SYNC_SQLITE_DIR (comma-separated absolute paths). When unset, local SQLite connections still
+   * require deployment private-network access and always block WORKSPACE_DATA.
+   */
+  dataSyncSqliteDirs?: string[];
+  /**
    * The server's log (N7): `text` lines for a person, the default, or `json`, one object a line for a collector, from
    * WORKSPACE_LOG; and the least level written, from WORKSPACE_LOG_LEVEL: `info` by default.
    */
@@ -413,6 +419,9 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     trustedProxies: trustedProxiesOf(env.WORKSPACE_TRUSTED_PROXIES, deploymentFile),
     journal: journalOf(env.WORKSPACE_JOURNAL),
     ...(env.WORKSPACE_MAIL_BACKUP_DIR?.trim() ? { mailBackupDir: resolve(env.WORKSPACE_MAIL_BACKUP_DIR.trim()) } : {}),
+    ...(env.WORKSPACE_DATA_SYNC_SQLITE_DIR?.trim()
+      ? { dataSyncSqliteDirs: env.WORKSPACE_DATA_SYNC_SQLITE_DIR.split(",").map((dir) => dir.trim()).filter(Boolean).map((dir) => resolve(dir)) }
+      : {}),
     log: logOf(env.WORKSPACE_LOG, env.WORKSPACE_LOG_LEVEL),
     ...(metrics ? { metrics } : {}),
     serverLicense: serverLicense(env),

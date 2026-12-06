@@ -4,6 +4,8 @@ import { sheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
 import { folderSubscriptions, watchedFolder } from "./folder-items.ts";
 import { isReactionEvent } from "@open-workspace/automation-contracts/chat";
 import { sheetSubscriptions } from "./sheet-ranges.ts";
+import { DATA_NODE_READ_STEP, DATA_NODE_WRITE_STEP, DATA_SYNC_STEP } from "@open-workspace/automation-contracts/data-sync";
+import { findFlowNodeUpgrades, inspectSyncNowFlow } from "./data-sync.ts";
 import { isReportDelivery } from "./draft.ts";
 import { startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
@@ -215,6 +217,7 @@ export function documentCapabilities(options: DocumentOptions) {
         if (review) reportDelivery = { senders: await options.senderAddresses?.(context.workspace, service.id) ?? [], ...review };
       }
     }
+    const nodeUpgrades = await findFlowNodeUpgrades(repository, context.workspace, definition);
     return {
       id: flow.id, name: file.name, owner: flow.owner, createdAt: flow.createdAt, enabled: flow.enabled, definition, draftRevision: current.revision,
       ...(flow.activeRevision !== undefined ? { activeRevision: flow.activeRevision } : {}), ...(actor ? { enabledBy: shownActor(actor) } : {}),
@@ -223,6 +226,7 @@ export function documentCapabilities(options: DocumentOptions) {
       canEdit, shared: flow.owner.id !== context.actor.id, ...(reportDelivery && { reportDelivery }),
       ...(last ? { lastRun: { id: last.id, state: last.state, at: last.at } } : {}),
       ...(flow.schedule ? { schedule: scheduleView(flow) } : {}),
+      ...(nodeUpgrades.length ? { newerVersionAvailable: true, nodeUpgrades } : {}),
     };
   }
 
@@ -232,9 +236,27 @@ export function documentCapabilities(options: DocumentOptions) {
     return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), starter: async (asking, checked) => [...await options.tables?.verify(asking, checked) ?? [], ...await options.judgments?.verify(asking, checked) ?? [], ...await options.chatStarter?.(asking, checked) ?? [], ...await sheets.verify(asking, checked), ...await folders.verify(asking, checked), ...await options.calendarStarter?.(asking, checked) ?? []] });
   }
 
+  /** Pins missing nodeVersion fields on published-node steps to each node's current immutable version at save time (BP52). */
+  async function pinDataNodeVersions(workspace: string, definition: FlowDocument): Promise<FlowDocument> {
+    const cloned = structuredClone(definition);
+    const pinnedSteps = new Set<string>([DATA_NODE_READ_STEP, DATA_NODE_WRITE_STEP, DATA_SYNC_STEP]);
+    for (const entry of walk(readFlow(cloned))) {
+      const task = entry.task as { call?: string; with?: Record<string, unknown> };
+      if (!task.call || !task.with) continue;
+      const capId = task.call.split(":")[0];
+      if (!pinnedSteps.has(capId)) continue;
+      const nodeId = typeof task.with.nodeId === "string" ? task.with.nodeId : undefined;
+      if (nodeId && task.with.nodeVersion === undefined) {
+        const node = await repository.dataNode(workspace, nodeId);
+        if (node) task.with.nodeVersion = node.currentVersion;
+      }
+    }
+    return cloned;
+  }
+
   async function create(definition: FlowDocument, name: string | undefined, context: ExecutionContext, id: string = randomUUID()): Promise<FlowView> {
     const title = (name ?? definition.document?.title ?? "").trim() || "Untitled flow";
-    const document = normalized(definition, context.workspace, title);
+    const document = await pinDataNodeVersions(context.workspace, normalized(definition, context.workspace, title));
     const file = await documents().create(callerOf(context), { id, kind: FLOW_KIND, name: title, parentId: null }, { snapshot: document, preview: summaryOf(document) });
     const revision = contentRevision(file);
     const flow: DocumentFlow = { id, workspace: context.workspace, name: title, owner: { id: context.actor.id, name: context.actor.name }, createdAt: file.createdAt, enabled: false };
@@ -248,7 +270,7 @@ export function documentCapabilities(options: DocumentOptions) {
 
   async function update(id: string, definition: FlowDocument, expectedRevision: number, context: ExecutionContext): Promise<FlowView> {
     const { flow, file } = await editable(context, id);
-    const document = normalized(definition, context.workspace, file.name);
+    const document = await pinDataNodeVersions(context.workspace, normalized(definition, context.workspace, file.name));
     const saved = await documents().save(callerOf(context), id, { snapshot: document, preview: summaryOf(document) }, expectedRevision);
     const revision = contentRevision(saved);
     await repository.atomically(async (store) => {
@@ -492,9 +514,17 @@ export function documentCapabilities(options: DocumentOptions) {
     return [...runs, ...mine].sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit).map((run) => summary(run, flows.get(run.flow)));
   }
 
-  async function run(input: { id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[]; reportProposal?: { service: string; revision: number } }, context: ExecutionContext) {
+  async function run(input: { id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[]; reportProposal?: { service: string; revision: number }; syncNowFileId?: string }, context: ExecutionContext) {
     checkFlowRun(input);
-    const { flow, file } = input.mode === "test" ? await editable(context, input.id) : await visible(context, input.id);
+    const { flow, file } = input.mode === "test"
+      ? await editable(context, input.id)
+      : input.syncNowFileId
+        ? await (async () => {
+            const found = await repository.documentFlow(context.workspace, input.id);
+            if (!found) throw new WorkspaceError("not_found", "There is no such flow.");
+            return { flow: found, file: { id: found.id, name: found.name } };
+          })()
+        : await visible(context, input.id);
     let revision: number;
     let definition: FlowDocument;
     let reportProposer: string | undefined;
@@ -524,6 +554,21 @@ export function documentCapabilities(options: DocumentOptions) {
         if (!await documents().allowed(serviceCaller, id, "read"))
           throw new WorkspaceError("forbidden", "Give this organization agent viewer access to the report before requesting delivery.");
         reportProposer = context.actor.id;
+      } else if (input.syncNowFileId) {
+        // Defense in depth: verify active revision actually targets `syncNowFileId` and strictly enforce actor rules!
+        const { targetsFile, syncOnly } = inspectSyncNowFlow(definition, input.syncNowFileId);
+        if (!targetsFile) {
+          throw new WorkspaceError("forbidden", `${file.name} does not actively target this file.`);
+        }
+        if (flow.enabledBy.kind !== "service") {
+          if (flow.enabledBy.id !== context.actor.id) {
+            throw new WorkspaceError("forbidden", `${file.name} runs as ${flow.enabledBy.name}, so only they can run it.`);
+          }
+        } else if (!administers(context.role)) {
+          if (!syncOnly || !await documents().allowed(callerOf(context), input.syncNowFileId, "edit")) {
+            throw new WorkspaceError("forbidden", `${file.name} can only be synced on demand by an administrator or by a file editor when it contains only data-sync steps.`);
+          }
+        }
       } else if (flow.enabledBy.kind === "service" ? !administers(context.role) : flow.enabledBy.id !== context.actor.id) {
         throw new WorkspaceError("forbidden", flow.enabledBy.kind === "service"
           ? `${file.name} is an organization's flow that runs as ${flow.enabledBy.name}: its administrators run it.`

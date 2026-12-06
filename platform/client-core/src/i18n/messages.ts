@@ -824,4 +824,12 @@ export default {
   "workspace.import.historyPreviewCounts": "{willImport} to import, {willSkip} skipped",
   "workspace.import.historyDoneCounts": "{succeeded} succeeded, {skipped} skipped, {failed} failed",
   "workspace.import.viewReport": "View report",
+  "workspace.sync.freshnessLabel": "Data sync freshness",
+  "workspace.sync.lastSynced": "Last synced {time} by {flow}",
+  "workspace.sync.rowCount": "{count} rows",
+  "workspace.sync.pausedDrift": "Paused (schema drift)",
+  "workspace.sync.failed": "Last sync failed",
+  "workspace.sync.syncNow": "Sync now",
+  "workspace.sync.syncing": "Syncing…",
+  "workspace.sync.started": "Data sync triggered.",
 } satisfies Record<string, string>;

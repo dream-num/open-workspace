@@ -205,10 +205,11 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     updateLabelDefinition(workspace, definition, expectedVersion) {
       return database.prepare(`
         UPDATE drive_label_definitions
-        SET name = ?, description = ?, color = ?, fields_json = ?, state = ?, version = ?, updated_at = ?, updated_by = ?
+        SET name = ?, description = ?, color = ?, fields_json = ?, rules_json = ?, state = ?, version = ?, updated_at = ?, updated_by = ?
         WHERE workspace_id = ? AND id = ? AND version = ?
       `).run(
         definition.name, definition.description, definition.color ?? null, JSON.stringify(definition.fields),
+        definition.rules ? JSON.stringify(definition.rules) : null,
         definition.state, definition.version, definition.updatedAt, definition.updatedBy,
         workspace, definition.id, expectedVersion,
       ).changes > 0;
@@ -284,6 +285,6 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
         WHERE workspace_id = ? AND id = ? AND user_id = ? AND status = ? AND expires_at > ?
       `).run(toStatus, appliedAt ?? null, workspace, id, userId, fromStatus, now).changes > 0;
     },
-  }, { readJoins: ["catalog", "teamDrives", "minutesDocument"] });
+  }, { readJoins: ["catalog", "teamDrives", "minutesDocument", "labelDefinitions", "allFileLabels"] });
   return { ...files, checklistTransaction: files.atomically, minutesDocumentTransaction: files.atomically };
 }

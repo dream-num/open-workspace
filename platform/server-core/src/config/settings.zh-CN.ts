@@ -74,6 +74,10 @@ export default {
     label: "数据目录",
     description: "服务器存放上传的文件、转换的文件以及（使用 SQLite 时）数据库的位置。",
   },
+  "workspace.dataSync.sqliteDirs": {
+    label: "SQLite 数据同步目录",
+    description: "可选的允许组织和部门 SQLite 数据同步连接打开的目录白名单。始终拒绝访问工作区自身的数据目录。",
+  },
   "workspace.database": {
     label: "数据库",
     description: "存放工作区数据的数据库。",

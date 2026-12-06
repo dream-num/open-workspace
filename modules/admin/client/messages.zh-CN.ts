@@ -1383,4 +1383,5 @@ export default {
   "admin.dataImport.title": "数据导入",
   "admin.dataImport.lead": "将来自 Google Takeout、飞书、钉钉或通用导出文件的数据（文档、日历与通讯录）导入到任意活跃成员账号中。每次导入均先预演检查、排除聊天记录，并完整记录审核日志。",
   "admin.dataImport.viewAudit": "查看导入审核日志",
+  "admin.dataSync.title": "数据连接与发布节点",
 } satisfies Record<string, string>;

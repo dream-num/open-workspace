@@ -6,6 +6,9 @@ export { flowDslVersion, flowEvents } from "@open-workspace/automation-contracts
 export type { FlowDiscover } from "@open-workspace/automation-contracts/ai";
 export type { FlowDecision } from "@open-workspace/automation-contracts/durable";
 export { durableEvents } from "@open-workspace/automation-contracts/durable";
+export type {
+  DataConnectionView, DataNodeAdminView, DataNodeGrantView, DataSyncStepSummary, UsableDataNode,
+} from "@open-workspace/automation-contracts/data-sync";
 export type { FlowDocument, FlowFunction, FlowRunView, FlowSchedule, FlowScheduleOccurrence, FlowScheduleSettings, FlowView } from "@open-workspace/automation-contracts";
 export { checkIfTask, exportAs, insertTask } from "@open-workspace/automation-contracts/tree";
 // The clock a test of schedules moves, and the time zones' rules it changes (platform/intl).

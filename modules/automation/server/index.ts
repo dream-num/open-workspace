@@ -3,6 +3,13 @@ import { forwardingFlows } from "./forward-rule-flows.ts";
 import { chatMessageStarter } from "./chat-starter.ts";
 import { randomUUID } from "node:crypto";
 import { checkFlowCreate, checkFlowUpdate, flowEvents, flowOperations, legacyFlowOperations, type FlowCallFilter, type FlowDocument, type FlowRunState } from "@open-workspace/automation-contracts";
+import {
+  DEFAULT_RUN_DETAILS_RETENTION_DAYS, PERSONAL_CONNECTIONS_DEPARTMENTS, PERSONAL_CONNECTIONS_GROUPS,
+  PERSONAL_CONNECTIONS_OUTBOUND_WRITE, PERSONAL_CONNECTIONS_POLICY, RUN_DETAILS_RETENTION_DAYS, dataSyncEvents,
+  personalConnectionPolicies, personalOutboundWritePolicies,
+} from "@open-workspace/automation-contracts/data-sync";
+import { DATA_NODES_PORT, FILE_FRESHNESS_PORT, FILE_LABELS } from "@open-workspace/server-core/data-sync";
+import { startDataSync, type DataSyncService } from "./data-sync.ts";
 import { connectionEvents } from "@open-workspace/automation-contracts/connections";
 import { connectorEvents, PEOPLE_ADD_SERVERS, SIGNED_IN_ROUTE } from "@open-workspace/automation-contracts/connectors";
 import { connectorLanding } from "./connector-return.ts";
@@ -125,6 +132,17 @@ export const automationSettings: ServerConfigDefinition[] = [
     label: "People may add their own MCP servers", description: "Whether people may add MCP servers for their own use in Settings › Connections (AGF-025). Each serves its person alone, under the same policy on data, and is listed for administrators in Admin › Connections › Outside services and agents, who can turn it off. Off unless an administrator turns it on." },
   { key: "automation.researchWeb", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
     label: "Research in flows may search the web", description: "Whether a flow's research step may search the web as well as the workspace's knowledge. Off, a report is written from the workspace's knowledge only and says so. No web search is connected to the workspace yet, so today a report says which of the two kept it from the web." },
+  // BP52 Data Sync in Flows: personal connection policy, decision 0042 outbound-write safety floor, and run history retention.
+  { key: PERSONAL_CONNECTIONS_POLICY, version: 1, type: "enum", options: [...personalConnectionPolicies], default: "everyone", scopes: ["organization", "department", "group"], effect: "live",
+    label: "Who may add personal data connections", description: "Chooses which members may add personal database or API connections in Settings (nobody, selected departments/groups, or everyone). Configurable per department; defaults to everyone (read-only)." },
+  { key: PERSONAL_CONNECTIONS_DEPARTMENTS, version: 1, type: "list", default: [], scopes: ["organization", "department"], effect: "live",
+    label: "Departments allowed to add personal data connections", description: "Department ids permitted to add personal data connections when automation.personalConnections.policy is set to selected." },
+  { key: PERSONAL_CONNECTIONS_GROUPS, version: 1, type: "list", default: [], scopes: ["organization", "department"], effect: "live",
+    label: "Groups allowed to add personal data connections", description: "Group ids permitted to add personal data connections when automation.personalConnections.policy is set to selected." },
+  { key: PERSONAL_CONNECTIONS_OUTBOUND_WRITE, version: 1, type: "enum", options: [...personalOutboundWritePolicies], default: "ask_first", floor: true, scopes: ["organization", "department", "group"], effect: "live",
+    label: "Writing out through personal connections", description: "Safety floor under decision 0042: writing out of the workspace through a personal connection always requires explicit approval (ask_first) or is forbidden, and can never be loosened by a lower layer." },
+  { key: RUN_DETAILS_RETENTION_DAYS, version: 1, type: "integer", default: DEFAULT_RUN_DETAILS_RETENTION_DAYS, minimum: 1, maximum: 365, scopes: ["organization"], effect: "live",
+    label: "Run details retention (days)", description: "Number of days to retain flow step input and sample output details before pruning. Defaults to 30 days based on published industry defaults (Microsoft Power Automate 28-day and Zapier 30-day run history retention)." },
 ];
 
 export function automationCapabilities(repository: AutomationRepository, tasks: Tasks, checked: (flow: Flow) => Flow,
@@ -250,8 +268,8 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
-    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
+    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
     aiFeatures: translateFeatures(automationFeatures, { "zh-CN": featuresZhCN }),
@@ -325,8 +343,42 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     const goals = addressedGoals(repository, events, () => services.find(CHAT_ANNOUNCEMENTS), services.find(SERVICE_ACCOUNTS), context.isOn);
     services.provide(ORGANIZATION_GOALS, goals);
     const ai = startAi({ authorizeGoal: goals.authorize, serviceAccounts: services.find(SERVICE_ACCOUNTS), models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace), skills: services.find(SKILLS) });
-    // The steps the engine runs itself: X6's through connections, and F3's approval, added once it is made below.
-    const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}), ...(connectors?.steps ?? {}) };
+    // BP52 Data Sync in Flows: three-layer connections, published nodes, hierarchical grants, and all 7 safeguards.
+    const dataSync: DataSyncService | undefined = secrets ? startDataSync({
+      repository, secrets, events, registry, configuration,
+      memberships: services.find(MEMBERSHIPS),
+      documents,
+      fileLabels: services.find(FILE_LABELS),
+      audit: services.find(AUDIT_LOG),
+      notifications,
+      requests: services.find(REQUESTS),
+      serviceAccounts: services.find(SERVICE_ACCOUNTS),
+      rules: async () => ({ privateNetworks: await configuration?.value<boolean>("workspace.webhooks.privateAddresses") ?? false, loopback: context.config.testing }),
+      workspaceDataDir: context.config.data,
+      allowedSqliteDirs: context.config.dataSyncSqliteDirs,
+      transport,
+      now,
+      ...(documents ? {
+        flows: {
+          run: async (id, _input, ctx, syncNowFileId) => {
+            const started = await flows.run({ id, mode: "live", ...(syncNowFileId ? { syncNowFileId } : {}) }, ctx);
+            return { id: started.run, state: started.state };
+          },
+          create: async (def, name, ctx) => {
+            const created = await flows.create(def, name, ctx);
+            return { id: created.id, revision: created.draftRevision };
+          },
+          turnOn: async (id, revision, ctx, opts) => flows.turnOn(id, revision, ctx, opts?.serviceAccount),
+          visible: (ctx, id) => flows.visible(ctx, id),
+        },
+      } : {}),
+    }) : undefined;
+    if (dataSync) {
+      services.provide(DATA_NODES_PORT, dataSync.dataNodesPort);
+      services.provide(FILE_FRESHNESS_PORT, dataSync.fileFreshnessPort);
+    }
+    // The steps the engine runs itself: X6's through connections, BP52's data sync steps, and F3's approval, added once it is made below.
+    const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}), ...(connectors?.steps ?? {}), ...(dataSync?.steps ?? {}) };
     const waitDays = (workspace: string) => value<number>("automation.waitDays", workspace);
     const chatStarter = chatMessageStarter(registry, services.find(MEMBERSHIPS));
     const owners = taskOwners(repository, services.find(MEMBERSHIPS), services.find(SERVICE_ACCOUNTS));
@@ -353,7 +405,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay,
     });
     const schedules = startSchedules({ repository, tasks, events, registry, runner, time, runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay });
-    const flows = documentCapabilities({ senderAddresses: async (workspace, service) => await services.find(ORGANIZATION_SENDERS)?.addresses(workspace, service) ?? [], owners, goals, repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, chatStarter: chatStarter.verify, calendarStarter: offsets.verify, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}), ...(connectors ? Object.fromEntries(Object.keys(connectors.steps).map((id) => [id, connectors.verifyStep])) : {}) } });
+    const flows = documentCapabilities({ senderAddresses: async (workspace, service) => await services.find(ORGANIZATION_SENDERS)?.addresses(workspace, service) ?? [], owners, goals, repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, chatStarter: chatStarter.verify, calendarStarter: offsets.verify, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}), ...(connectors ? Object.fromEntries(Object.keys(connectors.steps).map((id) => [id, connectors.verifyStep])) : {}), ...(dataSync ? Object.fromEntries(Object.keys(dataSync.steps).map((id) => [id, dataSync.verifyStep])) : {}) } });
     if (documents) services.provide(FORWARD_RULE_FLOWS, forwardingFlows(flows, documents, registry, settings, events, repository, runner));
     // A leaver's flows go to their successor in the step Drive's owner transfer runs (ENT-014).
     services.find(HANDOVERS)?.register(flowHandover({ repository, events, turnOff: (id, asked, paused) => flows.turnOff(id, asked, paused) }));
@@ -411,6 +463,29 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
         name: "automation.connectors.audience", types: ["*"],
         wants: async (event) => event.type === "organization.member.changed" || event.type.startsWith("organization.group."),
         handle: (event) => connectors.pruneAll(event.workspace, { workspace: event.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID() }),
+      });
+    }
+    // BP52 offboarding: when a member leaves or is suspended, their personal data connections immediately stop and credentials never transfer.
+    if (dataSync) {
+      events.subscribe({
+        name: "automation.datasync.offboarding",
+        types: ["organization.member.changed"],
+        wants: async (event) => {
+          const data = event.data as { userId?: string; state?: string; removed?: boolean; action?: string };
+          return Boolean(data.userId && (data.removed === true || data.state === "suspended" || data.action === "removed" || data.action === "suspended"));
+        },
+        handle: async (event) => {
+          const data = event.data as { userId?: string; removed?: boolean; action?: string };
+          if (!data.userId) return;
+          const removed = Boolean(data.removed || data.action === "removed");
+          await dataSync.offboardMember(event.workspace, data.userId, removed, {
+            workspace: event.workspace,
+            actor: SYSTEM_ACTOR,
+            scopes: [],
+            channel: "automation",
+            requestId: randomUUID(),
+          });
+        },
       });
     }
 
@@ -471,6 +546,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
         ...(documents ? flowCapabilities(flows, { repository, runner, tasks, events, settings }) : []),
         ...(connections?.capabilities ?? []),
         ...(connectors?.capabilities ?? []),
+        ...(dataSync?.capabilities ?? []),
         ...dispatch.capabilities, ...mentionTasks.capabilities,
         ...(documents ? [...ai.capabilities, ...drafts.capabilities, ...durable.capabilities, ...agentCapabilities(flows, repository)] : []),
         ...tables.capabilities,

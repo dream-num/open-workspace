@@ -22,4 +22,5 @@ export const flowsPages: AdminPage[] = [
     Page: lazy(() => import("./AdminConnectors")),
   },
   { id: "automation.connections", section: "apps", name: "Connections for flows", messages: "flows", order: 42, Page: lazy(() => import("./AdminConnections")) },
+  { id: "automation.datasync", section: "apps", name: "Data connections & nodes", messages: "flows", order: 43, Page: lazy(() => import("./AdminDataSync")) },
 ];

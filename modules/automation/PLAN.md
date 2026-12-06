@@ -104,6 +104,17 @@ The recipient action, preview and ordered rule conversion are implemented. A con
 
 The Connections app contributes its Settings manager to private secretary chats. Members can connect an allowed service, check the selected account's tool catalog and return from OAuth to their unsent question. Replacing credentials issues a fresh grant for that logical connection. Both databases exercise private PKCE onboarding, connection withdrawal and the published connector/connection pair. The browser covers provider presets, account selection, testing, reconnection and removal. A deployment can qualify its own external accounts from the same UI.
 
+## BP52: Data sync in Flows
+
+Needs: BP30 (sensitivity labels), BP36 (Flows parity), BP51 (departments and delegated admin privileges). Issue #1195.
+
+1. Added `departments.connections` and `departments.nodeGrants` delegated privileges in `platform/core/src/departments.ts`, BP30 label `rules` (`noExternalSharing`, `noDownload`) in `platform/core`, `modules/drive` and `modules/authorization`, and cross-module server-core ports (`FILE_LABELS`, `FILE_FRESHNESS_PORT`, `DATA_NODES_PORT`). Done.
+2. Added migration 585 (`platform/database/src/schema/data-sync.ts`) across SQLite, PostgreSQL, memory and the workspace move tool (`platform/database/src/tools/move.test.ts`). Done.
+3. Implemented three-layer data connections, published nodes with spoof-proof server-side `callerBindings`, strict parameterized SQL & SSRF-guarded HTTP execution (`server/data-sync-exec.ts`), immutable node versions, hierarchical `parentGrantId` grants with atomic cascading revocation, opt-in ad-hoc SQL, and all seven safeguards (`server/data-sync.ts`, `server/draft.ts`, `server/handover.ts`). Done.
+4. Wired Copilot node discovery and invocation via `DATA_NODES_PORT` (`modules/copilot/server/data-nodes.ts`) and built GM3 UI across Admin Data Sync (`client/AdminDataSync.tsx`), Settings Personal Data Connections (`client/Connections.tsx`), Flows Editor/StepPanel/Run (`client/Editor.tsx`, `StepPanel.tsx`, `Run.tsx`), Drive Admin Labels (`modules/drive/client/AdminLabels.tsx`), and the Editor Freshness Bar (`platform/client-core/src/editor/Editor.tsx`) with EN + `zh-CN` catalogs. Done.
+
+Proves: `modules/automation/server/data-sync-exec.test.ts`, `platform/database/src/tools/move.test.ts`, `apps/api/src/flows-data-sync-bp52.test.ts` (SQLite and PostgreSQL over HTTP and MCP), and `tests/flows-data-sync-bp52.spec.ts` + `tests/programs.spec.ts` in Chrome.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

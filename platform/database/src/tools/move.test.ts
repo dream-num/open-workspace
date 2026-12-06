@@ -47,6 +47,7 @@ import { sqliteSso } from "../sqlite/sso.ts";
 import { sqliteApps } from "../sqlite/apps.ts";
 import { sqliteDelegations } from "../sqlite/delegations.ts";
 import { sqliteAutomation } from "../sqlite/automation.ts";
+import { postgresAutomation } from "../postgres/automation.ts";
 import { sqliteChat } from "../sqlite/chat.ts";
 import { postgresPlatformGrants } from "../postgres/chat-platform-grants.ts";
 import { sqlitePlatformGrants } from "../sqlite/chat-platform-grants.ts";
@@ -210,6 +211,44 @@ async function seeded() {
   await sqliteAutomation(database).addMentionTask({ id: "mention-task", workspace: "default", conversation: "room", thread: "root", message: "root",
     author: "u-ada", connector: "agent", files: [], state: "queued", sequence: 0, createdAt: now, grantExpiresAt: now + 1000,
     reach: { capability: "automation.mentiontask.dispatch", channel: "automation", items: [], targets: [], uses: [] } });
+  // BP52 data sync tables (migration 585): connection, published node, version, parent+child grant (self-FK), schema baseline & freshness.
+  const auto = sqliteAutomation(database);
+  await auto.putDataConnection({
+    id: "dc-move-1", workspace: "default", layer: "organization", name: "Warehouse Replica", description: "Read replica",
+    kind: "postgres", address: "replica.internal:5432/analytics", config: { host: "replica.internal", port: 5432, database: "analytics", user: "ro" },
+    accessMode: "read_only", allowAdhocSql: false, maxConcurrentQueries: 2,
+    allowedRunWindow: { startHour: 22, endHour: 6, timezone: "UTC", daysOfWeek: [1, 2, 3, 4, 5] },
+    enabled: true, runCount: 3, lastUsedAt: now + 5, version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
+  });
+  await auto.putDataNode({
+    id: "dn-move-1", workspace: "default", connectionId: "dc-move-1", layer: "organization",
+    name: "Monthly Revenue", icon: "database", description: "Revenue by department", kind: "database_query", accessMode: "read",
+    currentVersion: 1, enabled: true, adminContact: "data@example.com", createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
+  });
+  await auto.putDataNodeVersion({
+    workspace: "default", nodeId: "dn-move-1", version: 1,
+    spec: { queryTemplate: "SELECT dept, amount FROM revenue WHERE dept = :dept" },
+    parameterSchema: [{ name: "minAmount", label: "Minimum", type: "number", required: false }],
+    callerBindings: { dept: "caller.department" }, allowedTables: ["revenue"], allowedColumns: ["dept", "amount"],
+    rowLimit: 500, sensitivityLabelId: "lbl-move-1", createdAt: now, createdBy: "u-ada",
+  });
+  await auto.putDataNodeGrant({
+    id: "dng-parent", workspace: "default", nodeId: "dn-move-1", subjectKind: "department", subjectId: "dept-sales",
+    includeDescendants: true, canRegrant: true, allowAdhocSql: false, grantedBy: "u-ada", grantedAt: now,
+  });
+  await auto.putDataNodeGrant({
+    id: "dng-child", workspace: "default", nodeId: "dn-move-1", parentGrantId: "dng-parent",
+    subjectKind: "department", subjectId: "dept-east", includeDescendants: false, canRegrant: false, allowAdhocSql: false,
+    grantedBy: "u-ada", grantedAt: now + 1,
+  });
+  await auto.putDataSyncSchema({
+    workspace: "default", flowId: "flow-move-1", stepKey: "syncStep",
+    columns: [{ name: "amount", type: "number" }, { name: "dept", type: "string" }], updatedAt: now,
+  });
+  await auto.putFileSyncFreshness({
+    workspace: "default", fileId: "sheet", flowId: "flow-move-1", flowName: "Revenue Sync",
+    nodeId: "dn-move-1", nodeName: "Monthly Revenue", syncedAt: now + 10, rowCount: 42, status: "ok",
+  });
   // The organization has a service account, with a credential kept as a hash and a token made with it (K6).
   await apps.atomically(async (store) => {
     await store.createServiceAccount({
@@ -539,6 +578,7 @@ async function seeded() {
   await files.createLabelDefinition("default", {
     id: "lbl-move-1", name: "Classification", description: "Sensitivity label", color: "blue",
     fields: [{ id: "tier", name: "Tier", type: "selection", required: true, options: [{ id: "internal", label: "Internal" }] }],
+    rules: { noExternalSharing: true, noDownload: true },
     state: "active", version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
   });
   await files.putFileLabel("default", {
@@ -679,6 +719,12 @@ function expectedTables() {
     { table: "drive_label_definitions", rows: 1 },
     { table: "drive_file_labels", rows: 1 },
     { table: "office_org_templates", rows: 1 },
+    { table: "automation_data_connections", rows: 1 },
+    { table: "automation_data_nodes", rows: 1 },
+    { table: "automation_data_node_versions", rows: 1 },
+    { table: "automation_data_node_grants", rows: 2 },
+    { table: "automation_data_sync_schemas", rows: 1 },
+    { table: "automation_file_sync_freshness", rows: 1 },
   ];
 }
 
@@ -934,6 +980,15 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const [mailBefore, mailMoved] = [sqliteMail(source), postgresMail(target)];
   assert.deepEqual(await mailMoved.importJob("default", "import-job-move"), await mailBefore.importJob("default", "import-job-move"));
   assert.deepEqual(await mailMoved.importItems("default", "import-job-move"), await mailBefore.importItems("default", "import-job-move"));
+
+  const [autoBefore, autoMoved] = [sqliteAutomation(source), postgresAutomation(target)];
+  assert.deepEqual(await autoMoved.dataConnections("default"), await autoBefore.dataConnections("default"));
+  assert.deepEqual(await autoMoved.dataNodes("default"), await autoBefore.dataNodes("default"));
+  assert.deepEqual(await autoMoved.dataNodeVersions("default", "dn-move-1"), await autoBefore.dataNodeVersions("default", "dn-move-1"));
+  assert.deepEqual(await autoMoved.dataNodeGrants("default", { nodeId: "dn-move-1" }), await autoBefore.dataNodeGrants("default", { nodeId: "dn-move-1" }));
+  assert.deepEqual(await autoMoved.dataSyncSchema("default", "flow-move-1", "syncStep"), await autoBefore.dataSyncSchema("default", "flow-move-1", "syncStep"));
+  assert.deepEqual(await autoMoved.fileSyncFreshness("default", "sheet"), await autoBefore.fileSyncFreshness("default", "sheet"));
+  assert.deepEqual((await postgresFiles(target).labelDefinition("default", "lbl-move-1"))?.rules, { noExternalSharing: true, noDownload: true });
 });
 
 test("a move goes only into an empty database, and leaves it as it was when it is refused", async () => {

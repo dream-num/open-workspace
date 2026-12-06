@@ -55,7 +55,15 @@ export function flowHandover(options: {
         if (stops && document) await options.turnOff(id, context, { reason, at, by: context.actor.id });
         handed.push({ kind: "flow", id, name: document?.name ?? single?.name ?? id, ...(stops ? { reason: "Turned off: it ran as the leaver." } : {}) });
       }
-      return { handed, kept: [] };
+      // Personal data connections are NEVER transferred to a successor (BP52 section 4.1).
+      const personalConnections = await repository.dataConnections(context.workspace, { layer: "personal", ownerUserId: from });
+      const kept = personalConnections.map((conn) => ({
+        kind: "data_connection",
+        id: conn.id,
+        name: conn.name,
+        reason: "Personal data connections and their sealed credentials are never transferred; the successor must connect their own credentials.",
+      }));
+      return { handed, kept };
     },
   };
 }

@@ -1,3 +1,4 @@
+import { DATA_SYNC_STEP } from "@open-workspace/automation-contracts/data-sync";
 import { addressedGoalPlan } from "./addressed-goals.ts";
 import { chineseMeetingPlans, meetingTemplates } from "./meeting-templates.ts";
 import { secretaryTemplates } from "./secretary-templates.ts";
@@ -388,6 +389,30 @@ export const flowTemplates: (Omit<FlowTemplate, "definition" | "missing"> & { pl
       starter: { kind: "event", event: "minutes.actions.available", onlyRunnerEvents: true },
       steps: [{ kind: "step", name: "propose", function: "minutes.summary.propose",
         input: { summary: "${ $workflow.input[0].data.summary }", expectedRevision: "${ $workflow.input[0].data.revision }" } }],
+    },
+  },
+  {
+    id: "org-database-sync",
+    category: "organization",
+    name: "Sync a published database node into a spreadsheet (service account)",
+    description: "Organization template: runs under an organization service account on schedule so critical database-to-sheet syncs keep running if an employee leaves or goes on vacation.",
+    steps: ["Start on a nightly schedule", "Sync published database node rows into a spreadsheet with sensitivity label and schema-drift protection"],
+    plan: {
+      name: "Organization database sync",
+      starter: { kind: "schedule", cron: "0 2 * * *" },
+      steps: [{ kind: "step", name: "syncData", function: DATA_SYNC_STEP, input: { nodeId: "", targetFileId: "" } }],
+    },
+  },
+  {
+    id: "org-api-sync",
+    category: "organization",
+    name: "Sync a published API node into a smart table (service account)",
+    description: "Organization template: runs under an organization service account so API-to-table syncs continue uninterrupted regardless of employee leave.",
+    steps: ["Start on a daily schedule", "Sync published API node rows into a smart table with freshness bar and schema-drift protection"],
+    plan: {
+      name: "Organization API sync",
+      starter: { kind: "schedule", cron: "0 3 * * *" },
+      steps: [{ kind: "step", name: "syncData", function: DATA_SYNC_STEP, input: { nodeId: "", targetFileId: "" } }],
     },
   },
   ...meetingTemplates,

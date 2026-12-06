@@ -103,6 +103,12 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_connection_operations", "automation_connection_read", "automation_connection_write",
     "automation_connector_add", "automation_connector_change", "automation_connector_check", "automation_connector_connect", "automation_connector_delete",
     "automation_connector_disconnect", "automation_connector_finish", "automation_connector_list",
+    // Three-layer data sync connections, published nodes, schema drift & freshness (BP52; admin node/grant/template/oversight tools follow workspace.mcpAdministration).
+    "automation_dataconnection_personal_policy", "automation_dataconnection_list", "automation_dataconnection_create",
+    "automation_dataconnection_update", "automation_dataconnection_delete", "automation_dataconnection_test",
+    "automation_datanode_list", "automation_datanode_versions", "automation_datanode_read", "automation_datanode_write",
+    "automation_datasync_sync", "automation_datasync_adhoc", "automation_datasync_schema_list", "automation_datasync_schema_acknowledge",
+    "automation_sync_freshness_get", "automation_sync_now",
     // The task of a mention in Chat, read and answered by its author in the conversation's view (AP6).
     "automation_mentiontask_get", "automation_mentiontask_answer",
     // A decision a flow's run waits for is answered by the people it names, programs among them (F3).

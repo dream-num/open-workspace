@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { Approval, AutomationRepository, CallbackWait, Connection, Connector, ConnectorLink, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, StoredMentionTask, TableWatch, AgentWatch } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, Connector, ConnectorLink, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, StoredDataConnection, StoredDataNode, StoredDataNodeGrant, StoredDataNodeVersion, StoredDataSyncSchema, StoredFileSyncFreshness, StoredMentionTask, TableWatch, AgentWatch } from "./repository.ts";
 
 /* Flows and runs in memory: the repository's second implementation, for tests. */
 export function memoryAutomation(): AutomationRepository {
@@ -12,6 +12,12 @@ export function memoryAutomation(): AutomationRepository {
     watches: new Map<string, TableWatch>(), agentWatches: new Map<string, AgentWatch>(),
     connectors: new Map<string, Connector>(), links: new Map<string, ConnectorLink>(),
     mentionTasks: new Map<string, StoredMentionTask>(),
+    dataConnections: new Map<string, StoredDataConnection>(),
+    dataNodes: new Map<string, StoredDataNode>(),
+    dataNodeVersions: new Map<string, StoredDataNodeVersion>(),
+    dataNodeGrants: new Map<string, StoredDataNodeGrant>(),
+    dataSyncSchemas: new Map<string, StoredDataSyncSchema>(),
+    fileSyncFreshness: new Map<string, StoredFileSyncFreshness>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   /** By code point, as both databases order these rows. */
@@ -232,6 +238,156 @@ export function memoryAutomation(): AutomationRepository {
       return true;
     },
     async removeConnectorLink(workspace, id) { state.links.delete(`${workspace}:${id}`); },
+
+    async dataConnections(workspace, filter = {}) {
+      return [...state.dataConnections.values()]
+        .filter((entry) => entry.workspace === workspace
+          && (!filter.layer || entry.layer === filter.layer)
+          && (!filter.ownerUserId || entry.ownerUserId === filter.ownerUserId)
+          && (!filter.departmentId || entry.departmentId === filter.departmentId))
+        .sort((left, right) => binary(left.name, right.name) || binary(left.id, right.id))
+        .map(copy);
+    },
+    async dataConnection(workspace, id) {
+      const found = state.dataConnections.get(`${workspace}:${id}`);
+      return found && copy(found);
+    },
+    async putDataConnection(connection, expectedVersion) {
+      const key = `${connection.workspace}:${connection.id}`;
+      const current = state.dataConnections.get(key);
+      if (expectedVersion !== undefined && current?.version !== expectedVersion) return false;
+      state.dataConnections.set(key, copy(connection));
+      return true;
+    },
+    async recordDataConnectionUsage(workspace, id, at) {
+      const key = `${workspace}:${id}`;
+      const current = state.dataConnections.get(key);
+      if (!current) return;
+      state.dataConnections.set(key, { ...current, lastUsedAt: at, runCount: current.runCount + 1 });
+    },
+    async removeDataConnection(workspace, id) {
+      const removed = state.dataConnections.delete(`${workspace}:${id}`);
+      if (removed) {
+        const nodeIds = [...state.dataNodes.values()].filter((n) => n.workspace === workspace && n.connectionId === id).map((n) => n.id);
+        for (const nodeId of nodeIds) await store.removeDataNode(workspace, nodeId);
+      }
+      return removed;
+    },
+    async dataNodes(workspace, filter = {}) {
+      return [...state.dataNodes.values()]
+        .filter((entry) => entry.workspace === workspace
+          && (!filter.connectionId || entry.connectionId === filter.connectionId)
+          && (!filter.layer || entry.layer === filter.layer)
+          && (!filter.departmentId || entry.departmentId === filter.departmentId))
+        .sort((left, right) => binary(left.name, right.name) || binary(left.id, right.id))
+        .map(copy);
+    },
+    async dataNode(workspace, id) {
+      const found = state.dataNodes.get(`${workspace}:${id}`);
+      return found && copy(found);
+    },
+    async putDataNode(node) {
+      state.dataNodes.set(`${node.workspace}:${node.id}`, copy(node));
+    },
+    async removeDataNode(workspace, id) {
+      const removed = state.dataNodes.delete(`${workspace}:${id}`);
+      if (removed) {
+        for (const [key, version] of state.dataNodeVersions) {
+          if (version.workspace === workspace && version.nodeId === id) state.dataNodeVersions.delete(key);
+        }
+        for (const [key, grant] of state.dataNodeGrants) {
+          if (grant.workspace === workspace && grant.nodeId === id) state.dataNodeGrants.delete(key);
+        }
+      }
+      return removed;
+    },
+    async dataNodeVersions(workspace, nodeId) {
+      return [...state.dataNodeVersions.values()]
+        .filter((entry) => entry.workspace === workspace && entry.nodeId === nodeId)
+        .sort((left, right) => left.version - right.version)
+        .map(copy);
+    },
+    async dataNodeVersion(workspace, nodeId, version) {
+      const found = state.dataNodeVersions.get(`${workspace}:${nodeId}:${version}`);
+      return found && copy(found);
+    },
+    async putDataNodeVersion(record) {
+      state.dataNodeVersions.set(`${record.workspace}:${record.nodeId}:${record.version}`, copy(record));
+    },
+    async dataNodeGrants(workspace, filter = {}) {
+      return [...state.dataNodeGrants.values()]
+        .filter((entry) => entry.workspace === workspace
+          && (!filter.nodeId || entry.nodeId === filter.nodeId)
+          && (!filter.subjectKind || entry.subjectKind === filter.subjectKind)
+          && (!filter.subjectId || entry.subjectId === filter.subjectId))
+        .sort((left, right) => left.grantedAt - right.grantedAt || binary(left.id, right.id))
+        .map(copy);
+    },
+    async dataNodeGrant(workspace, id) {
+      const found = state.dataNodeGrants.get(`${workspace}:${id}`);
+      return found && copy(found);
+    },
+    async putDataNodeGrant(grant) {
+      state.dataNodeGrants.set(`${grant.workspace}:${grant.id}`, copy(grant));
+    },
+    async revokeDataNodeGrantCascade(workspace, grantId) {
+      if (!state.dataNodeGrants.has(`${workspace}:${grantId}`)) return [];
+      const toRemove = new Set<string>([grantId]);
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const entry of state.dataNodeGrants.values()) {
+          if (entry.workspace === workspace && entry.parentGrantId && toRemove.has(entry.parentGrantId) && !toRemove.has(entry.id)) {
+            toRemove.add(entry.id);
+            changed = true;
+          }
+        }
+      }
+      const revoked = [...toRemove].sort(binary);
+      for (const id of revoked) state.dataNodeGrants.delete(`${workspace}:${id}`);
+      return revoked;
+    },
+    async dataSyncSchemas(workspace, flowId) {
+      return [...state.dataSyncSchemas.values()]
+        .filter((entry) => entry.workspace === workspace && entry.flowId === flowId)
+        .sort((left, right) => binary(left.stepKey, right.stepKey))
+        .map(copy);
+    },
+    async dataSyncSchema(workspace, flowId, stepKey) {
+      const found = state.dataSyncSchemas.get(`${workspace}:${flowId}:${stepKey}`);
+      return found && copy(found);
+    },
+    async putDataSyncSchema(record) {
+      state.dataSyncSchemas.set(`${record.workspace}:${record.flowId}:${record.stepKey}`, copy(record));
+    },
+    async fileSyncFreshness(workspace, fileId) {
+      const found = state.fileSyncFreshness.get(`${workspace}:${fileId}`);
+      return found && copy(found);
+    },
+    async putFileSyncFreshness(record) {
+      state.fileSyncFreshness.set(`${record.workspace}:${record.fileId}`, copy(record));
+    },
+    async pruneExpiredRunDetails(workspace, cutoffAt) {
+      const finished = new Set(["done", "failed", "cancelled", "suppressed"]);
+      const expiredRuns = new Set<string>();
+      for (const run of state.documentRuns.values()) {
+        if (run.workspace === workspace && finished.has(run.state) && run.at < cutoffAt) expiredRuns.add(run.id);
+      }
+      let pruned = 0;
+      state.steps = state.steps.map((step) => {
+        if (expiredRuns.has(step.run) && (step.input !== undefined || step.output !== undefined)) {
+          pruned += 1;
+          const { input: _input, output: _output, ...rest } = step;
+          return rest;
+        }
+        return step;
+      });
+      return pruned;
+    },
+    async workspacesWithDocumentRuns() {
+      return [...new Set([...state.documentRuns.values()].map((run) => run.workspace))];
+    },
+
     async atomically(change) {
       if (inside.getStore()) return change(store);
       const work = turn.then(() => inside.run(true, async () => {

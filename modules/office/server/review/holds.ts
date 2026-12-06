@@ -7,35 +7,39 @@ import {
   type PendingChangeMode,
 } from "@open-workspace/core/pending-changes";
 import { agentCall } from "@open-workspace/server-core/agents";
+import { isInOwnConversation, isInQueuedOwnConversation } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { DocumentReview } from "@open-workspace/server-core/document-review";
+import type { Documents } from "@open-workspace/server-core/documents";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { ReviewRepository } from "./records.ts";
 
 /*
  * Initiation-based document review holds (BP60 Part N.3, revising AP5 AGP-050 to AGP-053):
  *
- *   1. A person editing directly as themselves is NEVER held.
+ *   1. A person editing directly as themselves (not in an automated flow) is NEVER held.
  *   2. Document-level strict setting ("Agent changes need review", AGP-050) ON — or a task queued before
- *      it was turned off — ALWAYS holds EVERY agent call, including the person's own secretary in conversation.
+ *      it was turned off — ALWAYS holds EVERY agent/autonomous/flow call, including the person's own secretary.
  *      If the organization does not offer worktrees, that strict hold fails closed with `not_enabled`.
  *   3. When the document-level strict setting is OFF and the organization offers worktrees (`features.worktree.enabled`):
- *      - Person's own secretary acting directly in conversation (`isOwnSecretaryConversationCall`): follows
+ *      - Verified own-conversation secretary call (`isOwnSecretaryConversationCall`, strictly backed by the
+ *        server-only `ownConversation` symbol) editing the actor's OWN personal document: follows
  *        `copilot.pendingChanges.ownRequests` (default `"direct"` -> writes to main with `"by your secretary"`
  *        attribution and one-step undo; `"pending"` -> writes to a worktree).
- *      - Autonomous work (schedule, routine, flow, mention task, outside app, service account, another agent):
- *        follows `copilot.pendingChanges.autonomous` (default `"pending"` -> ALWAYS writes to a worktree;
+ *      - Autonomous work (mention task, schedule, routine, personal/org flow, another person's personal document,
+ *        Shared Drive agent edit, outside app, service account, or unverified context): follows
+ *        `copilot.pendingChanges.autonomous` (default `"pending"` -> ALWAYS writes to a worktree;
  *        `"direct"` -> writes directly only where agent rules already allow without asking).
  */
 
-/** Whether this call is the person's own Workspace Agent acting directly in conversation with them. */
+/** Whether this call is a verified conversation with the person's own Workspace Agent (never a mention task, flow, or forged context). */
 export function isOwnSecretaryConversationCall(context: ExecutionContext): boolean {
-  return context.actor.kind === "person"
-    && Boolean(context.actor.agent)
-    && !context.actor.agent!.onItsOwn
-    && !context.delegation
-    && !context.flowStep
-    && context.channel !== "automation";
+  return isInOwnConversation(context) || isInQueuedOwnConversation(context);
+}
+
+/** Whether this call is made by an agent, outside app, service account, or automated flow step. */
+export function isAutonomousOrAgentCall(context: ExecutionContext): boolean {
+  return agentCall(context) || Boolean(context.flowStep) || context.channel === "automation";
 }
 
 /** Whether the organization offers worktrees, by its "Offer worktrees" switch. */
@@ -55,6 +59,7 @@ export function reviewHolds(
   tasks?: Pick<Tasks, "get">,
   offered?: (workspace: string) => Promise<boolean>,
   configuration?: Pick<ConfigurationService, "value">,
+  documents?: Pick<Documents, "entry"> | (() => Pick<Documents, "entry"> | undefined),
 ): DocumentReview["holds"] {
   const strictlyHeld = async (context: ExecutionContext, file: string) => {
     const setting = await repository.review(context.workspace, file);
@@ -64,8 +69,10 @@ export function reviewHolds(
     return Boolean(queued && queued.createdAt < setting.disabledAt!);
   };
 
+  const resolveDocuments = () => (typeof documents === "function" ? documents() : documents);
+
   return async (context: ExecutionContext, file: string) => {
-    if (!agentCall(context)) return false;
+    if (!isAutonomousOrAgentCall(context)) return false;
 
     // 1. Document strict "Agent changes need review" setting overrides everything (including own requests).
     if (await strictlyHeld(context, file)) {
@@ -77,11 +84,21 @@ export function reviewHolds(
     if (!configuration) return false;
     if (offered && !await offered(context.workspace)) return false;
 
-    // 3. Initiation-based defaults (Part N.3): own conversation defaults to direct; autonomous defaults to pending.
+    // 3. Initiation-based defaults (Part N.3): verified own conversation on actor's OWN personal doc defaults to direct;
+    //    everything else (mention tasks, personal/org flows, another person's document, schedules, routines, outside apps) defaults to pending.
     const places = placesOf(context.workspace, context.actor.kind === "person" ? context.actor.id : undefined);
     if (isOwnSecretaryConversationCall(context)) {
-      const mode = await configuration.value<PendingChangeMode>(PENDING_CHANGES_OWN_REQUESTS_SETTING, places).catch(() => undefined) ?? "direct";
-      return mode === "pending";
+      const docs = resolveDocuments();
+      let isOwnPersonalDoc = true;
+      if (docs) {
+        const entry = await docs.entry(context.workspace, file).catch(() => undefined);
+        // Only treat as ownRequests when the file is unambiguously the actor's own personal document (never another person's or Shared Drive).
+        isOwnPersonalDoc = Boolean(entry && !entry.sharedDriveId && (entry.owner ?? entry.accessOwner) === context.actor.id);
+      }
+      if (isOwnPersonalDoc) {
+        const mode = await configuration.value<PendingChangeMode>(PENDING_CHANGES_OWN_REQUESTS_SETTING, places).catch(() => undefined) ?? "direct";
+        return mode === "pending";
+      }
     }
     const mode = await configuration.value<PendingChangeMode>(PENDING_CHANGES_AUTONOMOUS_SETTING, places).catch(() => undefined) ?? "pending";
     return mode === "pending";

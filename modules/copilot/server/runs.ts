@@ -266,6 +266,8 @@ export interface RunsOptions {
   documentSettings?(id: string, context: ExecutionContext): Promise<TimeFrame["document"] | undefined>;
   /** The organization's limits: model calls per run, and how many days conversations are kept. */
   settings(context: ExecutionContext): Promise<{ maxTurns: number; retentionDays: number }>;
+  /** Optional pending-changes port so reading a live conversation's `run.ask` marks full details opened for its human owner. */
+  pendingChanges?: { markRequestDetailOpened?(context: ExecutionContext, requestId: string): Promise<void> };
   now?: () => number;
 }
 
@@ -1554,7 +1556,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
     async read(run: string, context: ExecutionContext) {
       const { record, live } = await own(run, context);
-      return readView(record, live, context);
+      const view = await readView(record, live, context);
+      if (view.ask?.id && !agentCall(context) && !context.flowStep && context.channel !== "automation" && context.actor.kind === "person") {
+        await options.pendingChanges?.markRequestDetailOpened?.(context, view.ask.id).catch(() => undefined);
+      }
+      return view;
     },
 
     async events(run: string, after: number, context: ExecutionContext) {
@@ -1572,6 +1578,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         for (const event of fresh) {
           if (live.removed) return;
           if (live.mention?.connector !== undefined) await requireMentionAccess(run, context);
+          if (event.type === "ask" && !agentCall(context) && !context.flowStep && context.channel !== "automation" && context.actor.kind === "person") {
+            await options.pendingChanges?.markRequestDetailOpened?.(context, event.ask.id).catch(() => undefined);
+          }
           seen = event.seq;
           yield event;
         }

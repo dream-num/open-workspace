@@ -159,7 +159,7 @@ export function PendingChangesPanel() {
               <strong>{t("copilot.pending.storageLabel")}:</strong> {formatStorageBytes(item.storageBytes)}
             </p>}
             {item.conflictMessage && <p className="cp-error" role="alert">{item.conflictMessage}</p>}
-            {item.targetKind === DRIVE_FILE_TARGET_KIND && <a className="ag-link" href={`/d/${encodeURIComponent(item.targetId)}`}>
+            {item.targetKind === DRIVE_FILE_TARGET_KIND && <a className="ag-link" href={`#/file/${encodeURIComponent(item.targetId)}`}>
               <ExternalLink size={16}/>{t("copilot.pending.openDocument")}
             </a>}
           </div>}

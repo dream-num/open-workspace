@@ -1184,6 +1184,7 @@ copilotScenario("Drive's selected document summary validates the exact source ov
     const first = (await call()).body.result;
     if (!first.structuredContent?.detail?.request?.id) return first;
     const request = first.structuredContent.detail.request.id;
+    await site.capability("workspace.request.get", { id: request }, who);
     assert.equal((await site.capability("workspace.request.decide", { id: request, decision: "approve" }, who)).status, 200);
     return (await call()).body.result;
   }

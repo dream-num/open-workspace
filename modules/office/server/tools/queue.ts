@@ -4,7 +4,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { FILE_RESOURCE_TYPE, fileRef } from "@open-workspace/core/files";
 import { officeJobCapabilities } from "@open-workspace/core/office-jobs";
-import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { inQueuedOwnConversation, isInOwnConversation, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { fingerprintOf } from "@open-workspace/server-core/idempotency";
 import type { Tasks } from "@open-workspace/server-core/tasks";
@@ -12,7 +12,12 @@ import type { Collaboration } from "../collaboration.ts";
 import { privateDiagnostics, resumeTool, type Checkpoint } from "./recovery.ts";
 import { protectedEdit, visibleFile } from "./session.ts";
 
-interface Invocation { input: Record<string, unknown>; channel: ExecutionContext["channel"] }
+interface Invocation {
+  input: Record<string, unknown>;
+  channel: ExecutionContext["channel"];
+  flowStep?: ExecutionContext["flowStep"];
+  ownConversation?: boolean;
+}
 
 function jobId(capability: string, input: Record<string, unknown>, context: ExecutionContext) {
   return context.idempotencyKey && fingerprintOf(capability, [context.workspace, context.actor.kind, context.actor.id, context.delegation?.grant ?? null, context.idempotencyKey, input]);
@@ -66,7 +71,13 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
       throw new WorkspaceError("forbidden", "You cannot create a document in this folder.");
     }
     const id = jobId(capability, input, caller);
-    const job = await tasks.enqueue(capability, { input, channel: caller.channel }, caller,
+    const invocation: Invocation = {
+      input,
+      channel: caller.channel,
+      ...(caller.flowStep ? { flowStep: caller.flowStep } : {}),
+      ...(isInOwnConversation(caller) ? { ownConversation: true } : {}),
+    };
+    const job = await tasks.enqueue(capability, invocation, caller,
       { priority: caller.channel === "automation" ? "batch" : "interactive", ...(id ? { id, idempotencyKey: id } : {}) });
     // A fresh invocation after a transient error can resume its rollback-safe task with the original key.
     if (id && retryFailed && job.state === "failed") await tasks.retry(job.id);
@@ -77,8 +88,9 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
     if (!headless.has(definition.id)) return tool;
     tasks.define({
       kind: definition.id, queue, maxAttempts: 3, description: definition.description,
-      async run({ input, channel }: Invocation, run) {
-        const caller = { ...run.context, channel };
+      async run({ input, channel, flowStep, ownConversation: inConv }: Invocation, run) {
+        const baseCaller: ExecutionContext = { ...run.context, channel, ...(flowStep ? { flowStep } : {}) };
+        const caller = inConv ? inQueuedOwnConversation(baseCaller) : baseCaller;
         await privateDiagnostics(run, typeof input.id === "string" ? input.id : undefined, async () => {
           const { refusal } = await registry.check(definition.id, input, caller);
           if (refusal) throw new WorkspaceError(refusal.code, refusal.message);

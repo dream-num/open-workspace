@@ -13,7 +13,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentRevision, fileRef, isContainer, isTrashed, type FileView } from "@open-workspace/core/files";
 import { requestPage } from "@open-workspace/core/request";
 import { noteAudit } from "@open-workspace/server-core/audit";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { isInOwnConversation, isInQueuedOwnConversation, type Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { callerOf, type Caller } from "@open-workspace/server-core/documents";
@@ -381,11 +381,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     const at = editOpts.now ?? now();
     const collabTag = editOpts.collabRevision !== undefined ? `collab:${editOpts.collabRevision}` : undefined;
     const bySecretary = Boolean(
-      caller.context?.actor.kind === "person"
-      && caller.context.actor.agent
-      && !caller.context.actor.agent.onItsOwn
-      && !caller.context.delegation
-      && !caller.context.flowStep,
+      caller.context && (isInOwnConversation(caller.context) || isInQueuedOwnConversation(caller.context)),
     );
     const versionNote = collabTag
       ? (bySecretary ? `${collabTag} · by your secretary` : collabTag)

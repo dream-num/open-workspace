@@ -232,7 +232,7 @@ export const exchange: ServerModule = {
       admit: (context: ExecutionContext, capability: string, input: Record<string, unknown>) => registry.admitRoute(capability, input, context),
       admits: async (context: ExecutionContext, capability: string, input: Record<string, unknown>) => !(await registry.check(capability, input, context)).refusal,
     };
-    const holds = reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration), configuration);
+    const holds = reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration), configuration, documents);
     const collaborating = setUpCollaboration({
       service, endpoint, history: historyService, comments: commentService, documents, memberships, serviceAccounts,
       toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,

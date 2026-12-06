@@ -71,6 +71,10 @@ export function createTrustedDomains(options: {
   }
 
   const port: TrustedDomains = {
+    async verifiedDomains(workspace) {
+      const own = await repository.domains(workspace);
+      return own.filter((entry) => entry.verifiedAt !== undefined).map((entry) => entry.domain.toLowerCase());
+    },
     async checkAddress(workspace, address, action) {
       await port.checkAddresses(workspace, [address], action);
     },

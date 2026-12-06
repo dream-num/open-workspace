@@ -14,7 +14,6 @@ import {
   type PendingChangeProvenance,
   type WorktreeStorageSummary,
 } from "@open-workspace/core/pending-changes";
-import { agentCall } from "@open-workspace/server-core/agents";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
@@ -27,7 +26,7 @@ import type { Collaboration } from "../collaboration.ts";
 import { officeEvents } from "../tools/events.ts";
 import { recordSnapshotApplyMutations, restoreSnapshotToMain } from "../tools/restore.ts";
 import { reviewLimits, type WorktreeEngine } from "./engine.ts";
-import { isNotOffered } from "./holds.ts";
+import { isAutonomousOrAgentCall, isNotOffered } from "./holds.ts";
 import type { DocumentReviewRecord, ReviewRepository, WorktreeRecord } from "./records.ts";
 
 /*
@@ -55,7 +54,6 @@ export const worktreeStalenessSettings: ServerConfigDefinition[] = [
     minimum: 1,
     maximum: 365,
     scopes: ["organization"],
-    narrows: true,
     effect: "live",
     label: "Worktree staleness re-sync and reminder (days)",
     description: "Days an unmerged agent worktree waits before automatic re-sync against main and a P2 reminder to the owner. Defaults to 7 days, following published VCS/pull-request staleness defaults.",
@@ -68,7 +66,6 @@ export const worktreeStalenessSettings: ServerConfigDefinition[] = [
     minimum: 2,
     maximum: 365,
     scopes: ["organization"],
-    narrows: true,
     effect: "live",
     label: "Worktree staleness discard (days)",
     description: "Days an unmerged agent worktree waits before automatic discard with owner notice, audit record, and retention-safe pending-change expiry. Defaults to 30 days, following published VCS/pull-request staleness defaults.",
@@ -108,8 +105,13 @@ export interface ReviewOptions {
 const WORKTREE = "office.worktree";
 
 /** The acting identity and what it came through, as one key (AGP-003). */
-export const authorOf = ({ actor, delegation }: ExecutionContext) =>
-  [`${actor.kind}:${actor.id}`, ...(actor.agent ? [`agent:${actor.agent.id}`] : []), ...(delegation ? [`app:${delegation.client}`] : [])].join("|");
+export const authorOf = ({ actor, delegation, flowStep, channel }: ExecutionContext) =>
+  [
+    `${actor.kind}:${actor.id}`,
+    ...(actor.agent ? [`agent:${actor.agent.id}`] : []),
+    ...(delegation ? [`app:${delegation.client}`] : []),
+    ...(flowStep ? [`flow:${flowStep.file}`] : channel === "automation" ? ["flow:automation"] : []),
+  ].join("|");
 const partyOf = ({ actor, delegation }: ExecutionContext): WorktreeParty => ({
   id: actor.id, name: actor.name, kind: actor.kind,
   ...(actor.agent ? { agent: { id: actor.agent.id, name: actor.agent.name } } : {}),
@@ -167,7 +169,7 @@ function provenanceOf(context: ExecutionContext): PendingChangeProvenance {
 
 /** Whether the caller may merge a worktree of `file` now: a person who may edit the document and manages it or is one of its reviewers. */
 export async function mayMerge(documents: Documents, context: ExecutionContext, file: string, setting: DocumentReviewRecord | undefined) {
-  if (agentCall(context) || !await documents.allowed(callerOf(context), file, "edit")) return false;
+  if (isAutonomousOrAgentCall(context) || !await documents.allowed(callerOf(context), file, "edit")) return false;
   return Boolean(setting?.reviewers.includes(context.actor.id)) || documents.allowed(callerOf(context), file, "manage_access");
 }
 
@@ -178,7 +180,7 @@ export async function mayMerge(documents: Documents, context: ExecutionContext, 
  */
 export async function seesMerge(documents: Documents, context: ExecutionContext, kept: Pick<WorktreeRecord, "file" | "author">, setting: DocumentReviewRecord | undefined) {
   if (kept.author === authorOf(context)) return true;
-  if (agentCall(context)) return false;
+  if (isAutonomousOrAgentCall(context)) return false;
   if (await mayMerge(documents, context, kept.file, setting)) return true;
   return Boolean(setting?.reviewers.includes(context.actor.id)) && documents.allowed(callerOf(context), kept.file, "read");
 }
@@ -193,7 +195,7 @@ export const mergeHidden = "Only the document's owner, whoever manages it and th
  */
 export async function readsWorktree(documents: Documents, context: ExecutionContext, kept: Pick<WorktreeRecord, "file" | "author">, setting: DocumentReviewRecord | undefined) {
   if (kept.author === authorOf(context)) return true;
-  if (agentCall(context)) return false;
+  if (isAutonomousOrAgentCall(context)) return false;
   if (await documents.allowed(callerOf(context), kept.file, "edit")) return true;
   return seesMerge(documents, context, kept, setting);
 }
@@ -225,8 +227,8 @@ export function documentReviews(options: ReviewOptions) {
     if (kind === "pdf") return "kind";
     return engine && collaboration ? undefined : "service";
   }
-  /** Whether the caller manages the document: its owner, or in a shared drive whoever may manage it. Never an agent. */
-  const manages = async (context: ExecutionContext, file: string) => !agentCall(context) && documents.allowed(callerOf(context), file, "manage_access");
+  /** Whether the caller manages the document: its owner, or in a shared drive whoever may manage it. Never an agent or automated flow. */
+  const manages = async (context: ExecutionContext, file: string) => !isAutonomousOrAgentCall(context) && documents.allowed(callerOf(context), file, "manage_access");
   const merges = (context: ExecutionContext, file: string, setting: DocumentReviewRecord | undefined) => mayMerge(documents, context, file, setting);
 
   /** One row of the audit record that names the worktree, so that who wrote, reviewed and merged it are found together (AGP-053). */
@@ -262,7 +264,7 @@ export function documentReviews(options: ReviewOptions) {
     const merger = kept.state === "written" || kept.state === "submitted" ? await merges(context, kept.file, setting) : false;
     return {
       ...shown,
-      canSubmit: kept.state === "written" && (own || (!agentCall(context) && await documents.allowed(callerOf(context), kept.file, "edit"))),
+      canSubmit: kept.state === "written" && (own || (!isAutonomousOrAgentCall(context) && await documents.allowed(callerOf(context), kept.file, "edit"))),
       canMerge: kept.state === "submitted" && merger,
       canPreview: kept.state === "submitted" && (merger || await seesMerge(documents, context, kept, setting)),
       canDiscard: (kept.state === "written" || kept.state === "submitted") && (own || merger),
@@ -282,16 +284,47 @@ export function documentReviews(options: ReviewOptions) {
     return engine;
   }
   const noAgent = (context: ExecutionContext, what: string) => {
-    if (agentCall(context)) throw new WorkspaceError("forbidden", `Only a person ${what}: an agent, an app or a service account never does, whatever its access.`, { detail: { resolution: "ask_resource_owner" } });
+    if (isAutonomousOrAgentCall(context)) throw new WorkspaceError("forbidden", `Only a person ${what}: an agent, an automated flow, an app or a service account never does, whatever its access.`, { detail: { resolution: "ask_resource_owner" } });
   };
   async function moved(next: WorktreeRecord, from: WorktreeRecord["state"][]) {
     if (!await repository.moveWorktree(next, from)) throw new WorkspaceError("conflict", "The worktree changed meanwhile. Read it again.");
     return next;
   }
 
-  async function ownerIdOfFile(workspace: string, fileId: string, fallback: string): Promise<string> {
+  async function fileOwnership(workspace: string, fileId: string, fallback: string): Promise<{ humanOwnerId: string; sharedDriveId?: string }> {
     const entry = await documents.entry(workspace, fileId).catch(() => undefined);
-    return entry?.accessOwner ?? fallback;
+    const sharedDriveId = entry?.sharedDriveId;
+    const humanOwnerId = (entry?.owner && entry.owner !== sharedDriveId)
+      ? entry.owner
+      : (sharedDriveId ? fallback : entry?.accessOwner ?? fallback);
+    return { humanOwnerId, ...(sharedDriveId ? { sharedDriveId } : {}) };
+  }
+
+  /** Evaluates whether a worktree merges cleanly against main, temporarily freezing a written worktree and reopening it. */
+  async function evaluateWorktreeForSync(
+    caller: ReturnType<typeof callerOf>,
+    wt: Pick<WorktreeRecord, "id" | "file" | "state">,
+  ): Promise<{ conflict: boolean; message?: string }> {
+    if (!engine) return { conflict: false };
+    try {
+      if (wt.state === "submitted") {
+        const evalResult = await engine.evaluate(caller, { worktree: wt.id, unit: wt.file }, false);
+        return evalResult.status === "conflict" ? { conflict: true, message: evalResult.message } : { conflict: false };
+      }
+      await engine.ready(caller, wt.id);
+      try {
+        const evalResult = await engine.evaluate(caller, { worktree: wt.id, unit: wt.file }, false);
+        return evalResult.status === "conflict" ? { conflict: true, message: evalResult.message } : { conflict: false };
+      } finally {
+        await engine.reopen(caller, wt.id).catch(() => undefined);
+      }
+    } catch (error) {
+      const detail = error instanceof Error && error.message ? error.message : "merge evaluation failed";
+      return {
+        conflict: true,
+        message: `Unable to verify merge cleanliness against latest main (${detail}); open Review changes before confirming.`,
+      };
+    }
   }
 
   /** Computes worktree storage bytes + facts and upserts the unified Pending Change record when Copilot is active. */
@@ -307,9 +340,8 @@ export function documentReviews(options: ReviewOptions) {
       const pendingPort = options.pendingChanges?.();
       let pendingChangeId = kept.pendingChangeId;
       if (pendingPort) {
-        const ownerUserId = context.actor.kind === "person"
-          ? context.actor.id
-          : await ownerIdOfFile(context.workspace, kept.file, kept.written.by.id);
+        const ownership = await fileOwnership(context.workspace, kept.file, kept.written.by.id);
+        const ownerUserId = ownership.humanOwnerId;
         const actorLabel = kept.written.by.agent?.name ?? kept.written.by.app?.name ?? kept.written.by.name;
         const summary = summaryHint ?? `${actorLabel} updated ${file.name}`;
         const upserted = await pendingPort.upsertWorktreeChange(context, {
@@ -345,8 +377,77 @@ export function documentReviews(options: ReviewOptions) {
     return kept;
   }
 
+  /** Detects 3-way overlapping sheet cell edits when OT silently resolves LWW on the same cell. */
+  function detectOverlappingSheetCells(beforeMain: unknown, afterMain: unknown, siblingDraft: unknown): string[] {
+    const sheetsOf = (snap: unknown): Record<string, { name?: string; cellData?: Record<string, Record<string, unknown>> }> => {
+      if (!snap || typeof snap !== "object") return {};
+      const sheets = (snap as { sheets?: unknown }).sheets;
+      return sheets && typeof sheets === "object" ? (sheets as Record<string, { name?: string; cellData?: Record<string, Record<string, unknown>> }>) : {};
+    };
+    const cellKeyVal = (cell: unknown): string => {
+      if (!cell || typeof cell !== "object") return "";
+      const c = cell as { v?: unknown; f?: unknown };
+      if (c.f !== undefined && c.f !== null && c.f !== "") return `f:${String(c.f)}`;
+      if (c.v !== undefined && c.v !== null && c.v !== "") return `v:${String(c.v)}`;
+      return "";
+    };
+    const colLetter = (colIdx: number): string => {
+      let n = colIdx + 1;
+      let out = "";
+      while (n > 0) {
+        const rem = (n - 1) % 26;
+        out = String.fromCharCode(65 + rem) + out;
+        n = Math.floor((n - 1) / 26);
+      }
+      return out;
+    };
+    const baseSheets = sheetsOf(beforeMain);
+    const mergedSheets = sheetsOf(afterMain);
+    const draftSheets = sheetsOf(siblingDraft);
+    const conflicts: string[] = [];
+    const sheetIds = new Set([...Object.keys(baseSheets), ...Object.keys(mergedSheets), ...Object.keys(draftSheets)]);
+    for (const sid of sheetIds) {
+      const base = baseSheets[sid];
+      const merged = mergedSheets[sid];
+      const draft = draftSheets[sid];
+      const sheetName = merged?.name ?? draft?.name ?? base?.name ?? sid;
+      if (base && !merged && draft && JSON.stringify(base.cellData ?? {}) !== JSON.stringify(draft.cellData ?? {})) {
+        conflicts.push(`${sheetName} (deleted on main)`);
+        continue;
+      }
+      const baseCells = base?.cellData ?? {};
+      const mergedCells = merged?.cellData ?? {};
+      const draftCells = draft?.cellData ?? {};
+      const rowKeys = new Set([...Object.keys(baseCells), ...Object.keys(mergedCells), ...Object.keys(draftCells)]);
+      for (const rk of rowKeys) {
+        const bRow = baseCells[rk] ?? {};
+        const mRow = mergedCells[rk] ?? {};
+        const dRow = draftCells[rk] ?? {};
+        const colKeys = new Set([...Object.keys(bRow), ...Object.keys(mRow), ...Object.keys(dRow)]);
+        for (const ck of colKeys) {
+          const bVal = cellKeyVal(bRow[ck]);
+          const mVal = cellKeyVal(mRow[ck]);
+          const dVal = cellKeyVal(dRow[ck]);
+          if (mVal !== bVal && dVal !== bVal && dVal !== mVal) {
+            const rowNum = Number(rk) + 1;
+            const colIdx = Number(ck);
+            const label = Number.isFinite(rowNum) && Number.isFinite(colIdx) ? `${sheetName}!${colLetter(colIdx)}${rowNum}` : `${sheetName}[${rk},${ck}]`;
+            conflicts.push(label);
+            if (conflicts.length >= 10) return conflicts;
+          }
+        }
+      }
+    }
+    return conflicts;
+  }
+
   /** Re-evaluates all sibling active worktrees on the same file after a merge, surfacing any conflicts. */
-  async function resyncSiblingWorktrees(context: ExecutionContext, mergedId: string, fileId: string): Promise<string[]> {
+  async function resyncSiblingWorktrees(
+    context: ExecutionContext,
+    mergedId: string,
+    fileId: string,
+    mergedDiff?: { fileKind?: string; beforeMain?: unknown; afterMain?: unknown },
+  ): Promise<string[]> {
     if (!engine) return [];
     const caller = callerOf(context);
     const siblings = (await repository.worktrees(context.workspace, fileId))
@@ -354,21 +455,18 @@ export function documentReviews(options: ReviewOptions) {
     const conflictingIds: string[] = [];
     const at = now();
     for (const sibling of siblings) {
-      let conflictMessage: string | undefined;
-      if (sibling.state === "submitted") {
-        const evalResult = await engine.evaluate(caller, { worktree: sibling.id, unit: sibling.file }, false).catch(() => undefined);
-        if (evalResult?.status === "conflict") {
-          conflictMessage = evalResult.message;
-          conflictingIds.push(sibling.id);
-        }
-      } else {
-        // Check whether a still-written worktree can cleanly evaluate or is behind main.
-        const evalResult = await engine.evaluate(caller, { worktree: sibling.id, unit: sibling.file }, false).catch(() => undefined);
-        if (evalResult?.status === "conflict") {
-          conflictMessage = evalResult.message;
-          conflictingIds.push(sibling.id);
+      const outcome = await evaluateWorktreeForSync(caller, sibling);
+      let conflictMessage = outcome.conflict ? (outcome.message ?? "Merge conflict with the main document.") : undefined;
+      if (!conflictMessage && mergedDiff?.fileKind === "sheet" && mergedDiff.beforeMain && mergedDiff.afterMain) {
+        const draftRead = await engine.read(caller, { worktree: sibling.id, unit: sibling.file }).catch(() => undefined);
+        if (draftRead) {
+          const overlapping = detectOverlappingSheetCells(mergedDiff.beforeMain, mergedDiff.afterMain, draftRead.snapshot);
+          if (overlapping.length > 0) {
+            conflictMessage = `Conflicting edits on ${overlapping.slice(0, 5).join(", ")} with a recently merged change; open Review changes before confirming.`;
+          }
         }
       }
+      if (conflictMessage) conflictingIds.push(sibling.id);
       const updated: WorktreeRecord = {
         ...sibling,
         lastSyncedAt: at,
@@ -488,6 +586,9 @@ export function documentReviews(options: ReviewOptions) {
       const { revision } = await collaboration!.open(caller, kept.file);
       if (revision !== input.expectedRevision) throw new WorkspaceError("conflict", `The document is at revision ${revision} now, not ${input.expectedRevision}. Look at the changes again.`, { detail: { revision } });
     }
+    if (input.syncPending !== false) {
+      await options.pendingChanges?.()?.assertWorktreeMergeAllowed?.(context, kept.id);
+    }
     const file = await documents.find(caller, kept.file);
     const [beforeMain, beforeDraft] = await Promise.all([
       collaboration!.read(caller, kept.file).catch(() => undefined),
@@ -520,12 +621,28 @@ export function documentReviews(options: ReviewOptions) {
     await tell(context, reviewEvents.merged, next, { revision });
     if (result.status === "merged" && file) await events?.publish(context, officeEvents.changed.type, { id: file.id, kind: file.kind, capability: "office.worktree.merge", revision }, { subject: file.id });
     if (input.syncPending !== false) {
-      await options.pendingChanges?.()?.syncWorktreeStatus(context.workspace, kept.id, {
-        status: "confirmed",
-        confirmedAt: now(),
-      }).catch(() => undefined);
+      const pendingPort = options.pendingChanges?.();
+      if (pendingPort?.recordDirectWorktreeMerge) {
+        await pendingPort.recordDirectWorktreeMerge(context, {
+          worktreeId: kept.id,
+          revision,
+          fileId: kept.file,
+          fileKind: file?.kind ?? "sheet",
+          beforeSnapshot: beforeMain?.snapshot,
+          afterSnapshot: afterMain?.snapshot ?? beforeDraft?.snapshot,
+        }).catch(() => undefined);
+      } else {
+        await pendingPort?.syncWorktreeStatus(context.workspace, kept.id, {
+          status: "confirmed",
+          confirmedAt: now(),
+        }).catch(() => undefined);
+      }
     }
-    const siblingConflicts = await resyncSiblingWorktrees(context, kept.id, kept.file);
+    const siblingConflicts = await resyncSiblingWorktrees(context, kept.id, kept.file, {
+      fileKind: file?.kind,
+      beforeMain: beforeMain?.snapshot,
+      afterMain: afterMain?.snapshot ?? beforeDraft?.snapshot,
+    });
     return {
       worktree: await view(context, next, setting),
       status: "merged",
@@ -563,7 +680,8 @@ export function documentReviews(options: ReviewOptions) {
     for (const wt of active) {
       const originAt = Math.max(wt.written.at, wt.submitted?.at ?? 0);
       const ageMs = asOfMs - originAt;
-      const ownerId = await ownerIdOfFile(workspace, wt.file, wt.written.by.id);
+      const ownership = await fileOwnership(workspace, wt.file, wt.written.by.id);
+      const ownerId = ownership.humanOwnerId;
       const caller = { workspace, user: ownerId, context: systemCtx };
 
       if (ageMs >= discardDays * DAY_MS) {
@@ -578,11 +696,16 @@ export function documentReviews(options: ReviewOptions) {
         if (!changed) continue;
         await record(systemCtx, reviewEvents.staleDiscarded, wt.file, wt.id);
         await tell(systemCtx, reviewEvents.discarded, next, { reason: "stale_expired" });
-        await options.pendingChanges?.()?.syncWorktreeStatus(workspace, wt.id, {
-          status: "expired",
-          discardedAt: asOfMs,
-          decisionLabel: { kind: "expired", weight: "low", recordedAt: asOfMs },
-        }).catch(() => undefined);
+        const pendingPort = options.pendingChanges?.();
+        if (pendingPort?.recordWorktreeExpired) {
+          await pendingPort.recordWorktreeExpired(systemCtx, wt.id, asOfMs).catch(() => undefined);
+        } else {
+          await pendingPort?.syncWorktreeStatus(workspace, wt.id, {
+            status: "expired",
+            discardedAt: asOfMs,
+            decisionLabel: { kind: "expired", weight: "low", recordedAt: asOfMs },
+          }).catch(() => undefined);
+        }
         await notifications?.notify(systemCtx, {
           recipients: [ownerId],
           includeActor: true,
@@ -601,8 +724,8 @@ export function documentReviews(options: ReviewOptions) {
       if (ageMs >= resyncDays * DAY_MS) {
         let conflictMessage: string | undefined;
         if (engine) {
-          const evaluation = await engine.evaluate(caller, { worktree: wt.id, unit: wt.file }, false).catch(() => undefined);
-          if (evaluation?.status === "conflict") conflictMessage = evaluation.message;
+          const outcome = await evaluateWorktreeForSync(caller, wt);
+          if (outcome.conflict) conflictMessage = outcome.message ?? "Merge conflict with the main document.";
         }
         const firstReminder = wt.remindedAt === undefined;
         const next: WorktreeRecord = {
@@ -644,12 +767,13 @@ export function documentReviews(options: ReviewOptions) {
 
   async function worktreeStorageSummary(workspace: string): Promise<WorktreeStorageSummary> {
     const listAll = repository.listAllWorktrees;
-    if (!listAll) return { totalBytes: 0, activeCount: 0, staleCount: 0, byOwner: [] };
+    if (!listAll) return { totalBytes: 0, activeCount: 0, staleCount: 0, byOwner: [], byDrive: [] };
     const active = await listAll(workspace, ["written", "submitted"]);
     const resyncDays = await configuration?.value<number>(WORKTREE_STALE_RESYNC_DAYS_SETTING, placesOf(workspace)).catch(() => undefined)
       ?? DEFAULT_WORKTREE_STALE_RESYNC_DAYS;
     const cutoff = now() - resyncDays * DAY_MS;
     const ownerTotals = new Map<string, { bytes: number; count: number }>();
+    const driveTotals = new Map<string, { bytes: number; count: number }>();
     let totalBytes = 0;
     let staleCount = 0;
     const systemCtx: ExecutionContext = { workspace, actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId: randomUUID() };
@@ -660,19 +784,29 @@ export function documentReviews(options: ReviewOptions) {
         const read = await engine.read({ workspace, user: wt.written.by.id, context: systemCtx }, { worktree: wt.id, unit: wt.file }).catch(() => undefined);
         if (read) bytes = snapshotByteLength(read.snapshot);
       }
-      const ownerId = await ownerIdOfFile(workspace, wt.file, wt.written.by.id);
+      const ownership = await fileOwnership(workspace, wt.file, wt.written.by.id);
       totalBytes += bytes;
       if (Math.max(wt.written.at, wt.submitted?.at ?? 0) <= cutoff) staleCount += 1;
-      const cur = ownerTotals.get(ownerId) ?? { bytes: 0, count: 0 };
-      cur.bytes += bytes;
-      cur.count += 1;
-      ownerTotals.set(ownerId, cur);
+      if (ownership.sharedDriveId) {
+        const cur = driveTotals.get(ownership.sharedDriveId) ?? { bytes: 0, count: 0 };
+        cur.bytes += bytes;
+        cur.count += 1;
+        driveTotals.set(ownership.sharedDriveId, cur);
+      } else {
+        const cur = ownerTotals.get(ownership.humanOwnerId) ?? { bytes: 0, count: 0 };
+        cur.bytes += bytes;
+        cur.count += 1;
+        ownerTotals.set(ownership.humanOwnerId, cur);
+      }
     }
 
     const byOwner = [...ownerTotals.entries()]
       .map(([userId, stat]) => ({ userId, bytes: stat.bytes, count: stat.count }))
       .sort((a, b) => b.bytes - a.bytes || a.userId.localeCompare(b.userId));
-    return { totalBytes, activeCount: active.length, staleCount, byOwner };
+    const byDrive = [...driveTotals.entries()]
+      .map(([driveId, stat]) => ({ driveId, bytes: stat.bytes, count: stat.count }))
+      .sort((a, b) => b.bytes - a.bytes || a.driveId.localeCompare(b.driveId));
+    return { totalBytes, activeCount: active.length, staleCount, byOwner, byDrive };
   }
 
   const service = {
@@ -752,7 +886,7 @@ export function documentReviews(options: ReviewOptions) {
     async preview(context: ExecutionContext, id: string, content = false): Promise<WorktreePreview> {
       const kept = await found(context, id);
       if (content && !await seesMerge(documents, context, kept, await repository.review(context.workspace, kept.file))) {
-        const message = agentCall(context) ? "An agent reads only the worktree it is the author of. Ask without content to see whether this one fits." : mergeHidden;
+        const message = isAutonomousOrAgentCall(context) ? "An agent reads only the worktree it is the author of. Ask without content to see whether this one fits." : mergeHidden;
         throw new WorkspaceError("forbidden", message, { detail: { resolution: "ask_resource_owner" } });
       }
       const caller = callerOf(context);
@@ -771,7 +905,7 @@ export function documentReviews(options: ReviewOptions) {
     async submit(context: ExecutionContext, id: string): Promise<DocumentWorktree> {
       const kept = await found(context, id);
       const own = kept.author === authorOf(context);
-      if (!own && (agentCall(context) || !await documents.allowed(callerOf(context), kept.file, "edit"))) {
+      if (!own && (isAutonomousOrAgentCall(context) || !await documents.allowed(callerOf(context), kept.file, "edit"))) {
         throw new WorkspaceError("forbidden", "A worktree is submitted by whoever wrote it, or by a person who may edit the document.", { detail: { resolution: "ask_resource_owner" } });
       }
       if (kept.state !== "written") throw new WorkspaceError("conflict", `This worktree is ${kept.state}; only one being written is submitted.`);
@@ -955,7 +1089,7 @@ export function documentReviews(options: ReviewOptions) {
             afterSnapshot: updatedDraft.snapshot,
           };
         },
-        async restoreFileSnapshot(context, fileId, snapshot, reason) {
+        async restoreFileSnapshot(context, fileId, snapshot, reason, opts) {
           return restoreSnapshotToMain({
             documents,
             collaboration,
@@ -964,15 +1098,17 @@ export function documentReviews(options: ReviewOptions) {
             fileId,
             snapshot,
             reason,
+            ...(opts?.expectedCurrentRevision !== undefined ? { expectedCurrentRevision: opts.expectedCurrentRevision } : {}),
           });
         },
         worktreeStorageSummary,
         async siblingWorktreeInfo(workspaceId, fileId, excludeWorktreeId) {
           const all = await repository.worktrees(workspaceId, fileId);
+          const self = all.find((wt) => wt.id === excludeWorktreeId);
           const siblings = all.filter((wt) => wt.id !== excludeWorktreeId && (wt.state === "written" || wt.state === "submitted"));
           return {
             count: siblings.length,
-            hasConflict: siblings.some((wt) => Boolean(wt.siblingConflict)),
+            hasConflict: Boolean(self?.siblingConflict) || siblings.some((wt) => Boolean(wt.siblingConflict)),
           };
         },
       };

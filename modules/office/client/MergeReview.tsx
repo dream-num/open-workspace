@@ -99,6 +99,8 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
     }
   }
   const call = (capability: string, more: object = {}) => answer(() => callCapability(capability, { id: file.id, worktree: worktree.id, ...more }));
+  const discardWorktree = () =>
+    pendingChange ? answer(() => callCapability(pcIds.discard, { id: pendingChange.id })) : call(ids.discard);
   const requestChanges = () => answer(async () => {
     const trimmed = note.trim();
     if (pendingChange && trimmed) {
@@ -161,7 +163,7 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
     </div>
     <div className="dialog-actions">
       <button type="button" className="text-button" onClick={onBack}>{t("office.review.reviewBack")}</button>
-      {worktree.canDiscard && <button type="button" className="text-button" disabled={busy} onClick={() => { void call(ids.discard); }}>{t("office.review.discard")}</button>}
+      {worktree.canDiscard && <button type="button" className="text-button" disabled={busy} onClick={() => { void discardWorktree(); }}>{t("office.review.discard")}</button>}
       {worktree.canMerge && <button type="button" className="text-button" disabled={busy} onClick={() => { void requestChanges(); }}>{t("office.review.requestChanges")}</button>}
       {worktree.canMerge && <button type="button" className="primary" disabled={busy || !ready} onClick={() => { void confirmMerge(); }}>{t("office.review.merge")}</button>}
     </div>

@@ -3,8 +3,9 @@ import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { TaskView } from "@open-workspace/core/task";
+import { inOwnConversation } from "@open-workspace/server-core/capabilities";
 import { memoryOffice } from "../locale/memory.ts";
-import { isNotOffered, isOwnSecretaryConversationCall, reviewHolds } from "./holds.ts";
+import { isAutonomousOrAgentCall, isNotOffered, isOwnSecretaryConversationCall, reviewHolds } from "./holds.ts";
 
 /* Whose change to a document under review is held, and that turning the setting off lets no waiting task through (AGP-051, AGP-052). */
 
@@ -56,7 +57,7 @@ test("where the organization offers no worktrees, a change that would be held is
   assert.equal(await holds(agent, "quote"), true);
 });
 
-test("initiation-based defaults: own secretary conversation is direct by default while autonomous/outside calls are held (BP60 N.3)", async () => {
+test("initiation-based defaults: verified own secretary conversation on own doc is direct while mention tasks, flows, forged contexts, and other owners' docs are held (BP60 N.3)", async () => {
   const repository = memoryOffice();
   const settings = new Map<string, string>([
     ["copilot.pendingChanges.ownRequests", "direct"],
@@ -65,10 +66,19 @@ test("initiation-based defaults: own secretary conversation is direct by default
   const configuration = {
     value: async <T,>(key: string) => settings.get(key) as T,
   };
+  const docs = {
+    entry: async (_workspace: string, file: string) => {
+      if (file === "bob-doc") return { id: file, name: "Bob Doc", kind: "sheet" as const, parentId: null, createdAt: 1, modifiedAt: 1, accessOwner: "bob", owner: "bob", inTrash: false };
+      if (file === "shared-doc") return { id: file, name: "Shared Doc", kind: "sheet" as const, parentId: "drv-1", createdAt: 1, modifiedAt: 1, accessOwner: "drv-1", owner: "ada", sharedDriveId: "drv-1", inTrash: false };
+      return { id: file, name: "Quote", kind: "sheet" as const, parentId: null, createdAt: 1, modifiedAt: 1, accessOwner: "ada", owner: "ada", inTrash: false };
+    },
+  };
   let offered = true;
-  const holds = reviewHolds(repository, undefined, async () => offered, configuration);
+  const holds = reviewHolds(repository, undefined, async () => offered, configuration, docs);
 
-  const ownSecretary = callers["the person's Workspace Agent"];
+  const forgedSecretary = callers["the person's Workspace Agent"];
+  const ownSecretary = inOwnConversation(forgedSecretary);
+  const mentionTaskSecretary: ExecutionContext = { ...ownSecretary, taskId: "mention-task-1" };
   const autonomousSecretary: ExecutionContext = {
     ...person,
     actor: { ...person.actor, agent: { id: "mochi", name: "Mochi", onItsOwn: true } },
@@ -77,26 +87,50 @@ test("initiation-based defaults: own secretary conversation is direct by default
     ...ownSecretary,
     flowStep: { file: "f1" },
   };
+  const personalFlowPerson: ExecutionContext = {
+    ...person,
+    channel: "automation",
+    flowStep: { file: "f2" },
+  };
+  const automationChannelPerson: ExecutionContext = {
+    ...person,
+    channel: "automation",
+  };
   const outsideApp = callers["an outside app acting for a person"];
   const service = callers["a service account"];
 
   assert.equal(isOwnSecretaryConversationCall(ownSecretary), true);
+  assert.equal(isOwnSecretaryConversationCall(forgedSecretary), false, "unmarked agent context must not bypass ownConversation symbol");
+  assert.equal(isOwnSecretaryConversationCall(mentionTaskSecretary), false, "mention task with taskId must not count as own conversation");
   assert.equal(isOwnSecretaryConversationCall(autonomousSecretary), false);
   assert.equal(isOwnSecretaryConversationCall(flowSecretary), false);
+  assert.equal(isOwnSecretaryConversationCall(personalFlowPerson), false);
   assert.equal(isOwnSecretaryConversationCall(outsideApp), false);
   assert.equal(isOwnSecretaryConversationCall(service), false);
 
-  // Default settings with strict doc OFF and worktrees ON: own secretary writes direct, all autonomous/outside callers go to worktree.
+  assert.equal(isAutonomousOrAgentCall(person), false);
+  assert.equal(isAutonomousOrAgentCall(personalFlowPerson), true);
+  assert.equal(isAutonomousOrAgentCall(automationChannelPerson), true);
+
+  // Default settings with strict doc OFF and worktrees ON: verified own secretary on own personal doc writes direct;
+  // forged contexts, mention tasks, personal flows, another person's doc, Shared Drive docs, and autonomous/outside callers all go to worktree.
   assert.equal(await holds(person, "quote"), false);
-  assert.equal(await holds(ownSecretary, "quote"), false, "own request defaults to direct");
+  assert.equal(await holds(ownSecretary, "quote"), false, "own request on own personal doc defaults to direct");
+  assert.equal(await holds(forgedSecretary, "quote"), true, "forged context without ownConversation symbol must be held");
+  assert.equal(await holds(mentionTaskSecretary, "quote"), true, "mention task with taskId must be held");
+  assert.equal(await holds(personalFlowPerson, "quote"), true, "personal flow step must be held");
+  assert.equal(await holds(automationChannelPerson, "quote"), true, "automation channel must be held");
+  assert.equal(await holds(ownSecretary, "bob-doc"), true, "own secretary editing another person's personal document must be held");
+  assert.equal(await holds(ownSecretary, "shared-doc"), true, "own secretary editing a Shared Drive document must be held");
   assert.equal(await holds(autonomousSecretary, "quote"), true, "proactive secretary defaults to pending");
   assert.equal(await holds(flowSecretary, "quote"), true, "flow step defaults to pending");
   assert.equal(await holds(outsideApp, "quote"), true, "outside app defaults to pending");
   assert.equal(await holds(service, "quote"), true, "service account defaults to pending");
 
-  // Strict doc ON forces worktree even for person's own secretary conversation.
+  // Strict doc ON forces worktree even for person's own secretary conversation and personal flows.
   await repository.saveReview({ workspace: "default", file: "quote", enabled: true, reviewers: [], version: 1, updatedAt: 100, updatedBy: "ada" }, 0);
   assert.equal(await holds(ownSecretary, "quote"), true, "strict doc overrides ownRequests=direct");
+  assert.equal(await holds(personalFlowPerson, "quote"), true, "strict doc holds personal flow");
   assert.equal(await holds(person, "quote"), false, "human editing directly is never held");
 
   // Strict doc OFF + ownRequests=pending holds own secretary too.
@@ -107,6 +141,7 @@ test("initiation-based defaults: own secretary conversation is direct by default
   // autonomous=direct lets autonomous/outside callers write directly when strict doc is OFF.
   settings.set("copilot.pendingChanges.autonomous", "direct");
   assert.equal(await holds(autonomousSecretary, "quote"), false);
+  assert.equal(await holds(personalFlowPerson, "quote"), false);
   assert.equal(await holds(outsideApp, "quote"), false);
   assert.equal(await holds(service, "quote"), false);
 

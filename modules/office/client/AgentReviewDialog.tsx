@@ -87,6 +87,8 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
     try { await change(() => callCapability(ids.update, { id: file.id, expectedVersion: setting!.version, enabled })); } finally { setAsked(undefined); }
   };
   const act = (capability: string, worktree: string, more: object = {}) => change(() => callCapability(capability, { id: file.id, worktree, ...more }));
+  const discardWorktree = (worktree: DocumentWorktree, pending?: PendingChangeView) =>
+    pending ? change(() => callCapability(pcIds.discard, { id: pending.id })) : act(ids.discard, worktree.id);
   const confirmPending = (pending: PendingChangeView) => change(async () => {
     const res = await callCapability<{ status: "confirmed" | "conflict"; conflictMessage?: string }>(pcIds.confirm, {
       id: pending.id,
@@ -159,7 +161,7 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
                   <span className="office-settings-limit" id={`${id}-hidden-${worktree.id}`}>{t("office.review.reviewHidden")}</span>
                 </>}
                 {pending?.requiresDetailReview && !pending.detailOpenedAt && worktree.canMerge && <span className="office-settings-limit">{t("office.review.detailsRequired")}</span>}
-                {worktree.canDiscard && <button type="button" disabled={busy} onClick={() => { void act(ids.discard, worktree.id); }}>{t("office.review.discard")}</button>}
+                {worktree.canDiscard && <button type="button" disabled={busy} onClick={() => { void discardWorktree(worktree, pending); }}>{t("office.review.discard")}</button>}
               </td>
             </tr>;
           })}</tbody>

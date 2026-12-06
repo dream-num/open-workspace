@@ -1,5 +1,6 @@
-import { CellValueType, type CellValue, type IDocumentData, type IWorkbookData } from "@univerjs/core";
+import { CellValueType, type CellValue, type IDocumentData } from "@univerjs/core";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentRevision, type WorkspaceFile } from "@open-workspace/core/files";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
@@ -144,25 +145,51 @@ export async function restoreSnapshotToMain(options: {
   fileId: string;
   snapshot: unknown;
   reason: string;
+  expectedCurrentRevision?: number;
 }): Promise<{ revision: number }> {
-  const { documents, collaboration, license, context, fileId, snapshot, reason } = options;
+  const { documents, collaboration, license, context, fileId, snapshot, reason, expectedCurrentRevision } = options;
   const caller = callerOf(context);
   const file = await documents.find(caller, fileId);
   if (!file) throw new WorkspaceError("not_found", "There is no file with that id.");
   if (!await documents.allowed(caller, file.id, "edit")) {
     throw new WorkspaceError("forbidden", "Undoing this change requires edit access to the document.");
   }
+  const lock = await documents.lockState?.(caller.workspace, file.id);
+  if (lock?.locked) {
+    throw new WorkspaceError("conflict", fileLockRefusalMessage(lock), {
+      detail: { reason: "file_locked", lockReason: lock.lockReason ?? "manual", ...(lock.lockedForApprovalId ? { approvalId: lock.lockedForApprovalId } : {}) },
+      retryable: false,
+    });
+  }
 
   if (collaboration && (file.kind === "sheet" || file.kind === "doc" || file.kind === "smartdoc")) {
     const { snapshot: currentSnapshot, revision } = await collaboration.read(caller, file.id);
+    if (expectedCurrentRevision !== undefined && revision !== expectedCurrentRevision) {
+      throw new WorkspaceError(
+        "conflict",
+        `This document has newer edits since that change (revision ${revision}, expected ${expectedCurrentRevision}). Open version history to restore an earlier version safely without overwriting newer work.`,
+        { detail: { reason: "newer_edits_present", currentRevision: revision, expectedRevision: expectedCurrentRevision }, retryable: false },
+      );
+    }
     const { mutations } = await recordSnapshotApplyMutations(license, file, currentSnapshot, snapshot);
     if (!mutations.length) return { revision };
-    const nextRevision = await collaboration.submit(caller, file.id, mutations, revision, { capability: reason, kind: file.kind });
+    const nextRevision = await collaboration.submit(caller, file.id, mutations, revision, {
+      capability: reason,
+      kind: file.kind,
+      expectedRevision: revision,
+    });
     await documents.onExternalEdit?.(caller, file.id, nextRevision);
     return { revision: nextRevision };
   }
 
   const { revision } = await documents.read(caller, file.id);
+  if (expectedCurrentRevision !== undefined && revision !== expectedCurrentRevision) {
+    throw new WorkspaceError(
+      "conflict",
+      `This document has newer edits since that change (revision ${revision}, expected ${expectedCurrentRevision}). Open version history to restore an earlier version safely without overwriting newer work.`,
+      { detail: { reason: "newer_edits_present", currentRevision: revision, expectedRevision: expectedCurrentRevision }, retryable: false },
+    );
+  }
   const saved = await documents.save(caller, file.id, { snapshot, preview: "" }, revision);
   return { revision: contentRevision(saved) };
 }

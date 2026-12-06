@@ -123,7 +123,7 @@ export function secretaryRoutines({ registry, repository, work, tasks, documents
           text: `${current.message.subject}\n${current.message.text}`,
           outsideOrg: !current.outgoing,
           sourceLabel: current.message.from,
-        }).catch(() => ({ allowed: true }));
+        });
         if (!checked.allowed) return;
       }
       const saved = run.checkpoint as { found: NonNullable<Awaited<ReturnType<typeof extractFollowup>>>; item?: string } | undefined;

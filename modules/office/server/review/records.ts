@@ -37,6 +37,8 @@ export interface ReviewRepository {
   worktrees(workspace: string, file: string): Promise<WorktreeRecord[]>;
   /** All worktrees in a workspace, optionally filtered by state, oldest first for sweeps/accounting. */
   listAllWorktrees(workspace: string, states?: readonly WorktreeState[]): Promise<WorktreeRecord[]>;
+  /** Distinct workspaces that currently have worktrees matching the optional state filter. */
+  listWorktreeWorkspaces(states?: readonly WorktreeState[]): Promise<string[]>;
   /** The worktree an author still writes for a document in a scope, if there is one. */
   openWorktree(workspace: string, file: string, author: string, scope: string): Promise<WorktreeRecord | undefined>;
   addWorktree(record: WorktreeRecord): Promise<void>;

@@ -26,7 +26,7 @@ import { createJournal, journalKey, journalTarget, type Journal } from "@open-wo
 import { createHold, heldIdentity, holdGate, operationsCapabilityList } from "@open-workspace/server-core/operations/restore";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
-import { AUTOMATION_REPOSITORY } from "@open-workspace/automation-server/repository";
+import { AUTOMATION_REPOSITORY, purgeExpiredRunDetails } from "@open-workspace/automation-server/repository";
 import { CALENDAR_REPOSITORY } from "@open-workspace/calendar-server/repository";
 import { CONTACTS_REPOSITORY } from "@open-workspace/contacts-server/repository";
 import { TODO_REPOSITORY } from "@open-workspace/todos-server/repository";
@@ -1017,6 +1017,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
         await database.work.outbox.purge(now - 30 * DAY);
         await database.work.subscriptions.purge(now - 30 * DAY);
         await purgeChatDeliveries(database.chatPlatforms, configuration, now);
+        await purgeExpiredRunDetails(database.automation, configuration, now);
         await purgeExpiredExports(database.dataExports, storage.stores.area(DATA_EXPORT_AREA), now, 100, async (entry) => {
           const scope: DataExportScope = entry.scope ?? "organization";
           const expiryCtx = {

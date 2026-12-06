@@ -324,9 +324,9 @@ export function startRunner(options: RunnerOptions) {
 
   async function end(run: DocumentRun, state: DocumentRun["state"], error?: FlowRunError, wait?: FlowStepWait, awaiting?: FlowStepAwait) {
     const { reason: _reason, ...kept } = run;
-    const why = wait?.reason ?? awaiting?.reason;
-    // A run that waits says what for; any other end takes what it waited for away.
-    const ended: DocumentRun = { ...kept, state, ...(state === "waiting" ? {} : { endedAt: now() }), ...(error ? { error } : {}), ...(state === "waiting" && why ? { reason: why } : {}) };
+    const why = wait?.reason ?? awaiting?.reason ?? (error?.message?.startsWith("paused_schema_drift:") ? "paused_schema_drift" : undefined);
+    // A run that waits says what for; schema-drift stops also record paused_schema_drift as their reason.
+    const ended: DocumentRun = { ...kept, state, ...(state === "waiting" ? {} : { endedAt: now() }), ...(error ? { error } : {}), ...((state === "waiting" || why === "paused_schema_drift") && why ? { reason: why } : {}) };
     if (!error) delete ended.error;
     await repository.atomically(async (store) => {
       await store.putDocumentRun(ended);

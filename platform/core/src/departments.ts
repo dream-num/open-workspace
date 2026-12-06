@@ -28,7 +28,7 @@ export const departmentSettingKeys = {
 export const directoryVisibilities = ["everyone", "own_and_descendants", "selected_departments"] as const;
 export type DirectoryVisibility = (typeof directoryVisibilities)[number];
 
-/** Privileges that may be delegated to a department administrator over their department scope (BP51, 7.6). */
+/** Privileges that may be delegated to a department administrator over their department scope (BP51, 7.6; BP52, 4.1). */
 export const delegatableAdminPrivileges = [
   "people.manage",
   "departments.manage",
@@ -37,6 +37,8 @@ export const delegatableAdminPrivileges = [
   "reports.read",
   "groups.department",
   "adminscopes.manage",
+  "departments.connections",
+  "departments.nodeGrants",
 ] as const;
 export type DelegatableAdminPrivilege = (typeof delegatableAdminPrivileges)[number];
 

@@ -1345,4 +1345,5 @@ export default {
   "admin.dataImport.title": "Data import",
   "admin.dataImport.lead": "Move files, calendars, and contacts from Google Takeout, Feishu, DingTalk, or export files into any active member's workspace account. Every import previews first, skips chat history, and records an audit trail.",
   "admin.dataImport.viewAudit": "View import audit log",
+  "admin.dataSync.title": "Data connections & nodes",
 } satisfies Record<string, string>;

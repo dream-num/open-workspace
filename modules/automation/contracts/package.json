@@ -12,6 +12,7 @@
     "./calendar": "./calendar.ts",
     "./connections": "./connections.ts",
     "./connectors": "./connectors.ts",
+    "./data-sync": "./data-sync.ts",
     "./durable": "./durable.ts",
     "./expression": "./expression.ts",
     "./judgment": "./judgment.ts",

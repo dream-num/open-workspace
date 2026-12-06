@@ -42,4 +42,24 @@ export default {
     label: "流程中的步骤数",
     description: "一个流程最多可包含、一次运行最多可执行的步骤数。500 是 Microsoft Power Automate 每个工作流的操作数上限。",
   },
+  "automation.personalConnections.policy": {
+    label: "谁可以添加个人数据连接",
+    description: "控制哪些成员可以在设置中添加个人数据库或 API 连接（没有人、指定部门或群组、所有人）。可按部门配置，默认为所有人（只读）。",
+  },
+  "automation.personalConnections.departmentIds": {
+    label: "允许添加个人数据连接的部门",
+    description: "当策略设为指定范围时，允许添加个人数据连接的部门 ID 列表。",
+  },
+  "automation.personalConnections.groupIds": {
+    label: "允许添加个人数据连接的群组",
+    description: "当策略设为指定范围时，允许添加个人数据连接的群组 ID 列表。",
+  },
+  "automation.personalConnections.outboundWrite": {
+    label: "通过个人连接向工作区外写入",
+    description: "依据决策 0042 的安全底线：通过个人连接向工作区外部写入必须先经明确审批（ask_first）或直接禁止（forbidden），下级层级不可放宽。",
+  },
+  "automation.runDetailsRetentionDays": {
+    label: "流程运行明细保留天数",
+    description: "保留已完成流程步骤的输入与抽样输出明细的天数，超期自动清理。默认 30 天（参考行业通用默认：Microsoft Power Automate 28 天与 Zapier 30 天运行历史保留期）。",
+  },
 } satisfies Record<string, SettingTranslation>;

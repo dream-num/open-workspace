@@ -43,8 +43,20 @@ export interface AudienceGain {
   had?: Role;
 }
 
+/** Policy restrictions attached to a resource (e.g., from BP30 sensitivity labels), independent of ownership. */
+export interface PlacementRestrictions {
+  /** Denies every action to this caller (e.g., an existing guest accessing a file after a noExternalSharing label is applied). */
+  denyAll?: boolean;
+  /** Refuses granting access to disallowed subjects (such as guests, groups containing guests, or external users). */
+  permitsGrant?(subject: Subject): Promise<boolean>;
+  /** Hard action overrides evaluated before any container positive override (such as `{ download: false, export: false, print: false }`). */
+  actions?: Partial<Record<Action, boolean>>;
+  /** Custom refusal error explaining which label or policy blocked the action or grant. */
+  refusal?(action?: Action): WorkspaceError;
+}
+
 /** Where a resource sits: who owns it and the folders above it, nearest first. */
-export interface Placement { owner: string; parents: string[]; boundary?: AccessBoundary }
+export interface Placement { owner: string; parents: string[]; boundary?: AccessBoundary; restrictions?: PlacementRestrictions }
 
 /**
  * A set of people a module keeps, as a subject of grants (decision 0026): a grant to a Chat conversation reaches its

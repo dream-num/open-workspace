@@ -212,10 +212,11 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
     async updateLabelDefinition(on, workspace, definition, expectedVersion) {
       const result = await on.query(`
         UPDATE drive_label_definitions
-        SET name = $1, description = $2, color = $3, fields_json = $4, state = $5, version = $6, updated_at = $7, updated_by = $8
-        WHERE workspace_id = $9 AND id = $10 AND version = $11
+        SET name = $1, description = $2, color = $3, fields_json = $4, rules_json = $5, state = $6, version = $7, updated_at = $8, updated_by = $9
+        WHERE workspace_id = $10 AND id = $11 AND version = $12
       `, [
         definition.name, definition.description, definition.color ?? null, JSON.stringify(definition.fields),
+        definition.rules ? JSON.stringify(definition.rules) : null,
         definition.state, definition.version, definition.updatedAt, definition.updatedBy,
         workspace, definition.id, expectedVersion,
       ]);
@@ -293,5 +294,5 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       `, [toStatus, appliedAt ?? null, workspace, id, userId, fromStatus, now]);
       return (result.rowCount ?? 0) > 0;
     },
-  }, { lock: "drive", reads, bounded, readJoins: ["catalog", "teamDrives", "minutesDocument"] });
+  }, { lock: "drive", reads, bounded, readJoins: ["catalog", "teamDrives", "minutesDocument", "labelDefinitions", "allFileLabels"] });
 }

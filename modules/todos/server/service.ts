@@ -563,9 +563,6 @@ export function todoService(options: {
           sourceResourceId: record.source?.id ?? record.id,
         }).catch(() => undefined);
       }
-      if (record.due && notifications) {
-        await notifications.withdraw(context, `todos:${record.id}:due:${record.due.date}`).catch(() => undefined);
-      }
     }
     return { item: await one(context, result.item, level), ...(result.next ? { next: await one(context, result.next, level) } : {}) };
   }

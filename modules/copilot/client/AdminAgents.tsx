@@ -506,7 +506,6 @@ function WakeCadencePanel() {
       const targetArgs = scope === "department" ? { departmentId: targetId } : scope === "group" ? { groupId: targetId } : {};
       await callCapability("admin.setting.change", {
         key: WAKE_MINUTES_SETTING,
-        scope,
         ...targetArgs,
         value: parsedMinutes,
         expectedVersion: versions[WAKE_MINUTES_SETTING] ?? 0,
@@ -515,7 +514,6 @@ function WakeCadencePanel() {
       if (Number.isInteger(parsedMin) && parsedMin >= 1 && parsedMin <= 1440) {
         await callCapability("admin.setting.change", {
           key: WAKE_MIN_MINUTES_SETTING,
-          scope,
           ...targetArgs,
           value: parsedMin,
           expectedVersion: versions[WAKE_MIN_MINUTES_SETTING] ?? 0,
@@ -524,7 +522,6 @@ function WakeCadencePanel() {
       if (scope === "organization" && Number.isInteger(parsedConcurrency) && parsedConcurrency >= 1 && parsedConcurrency <= 64) {
         await callCapability("admin.setting.change", {
           key: WAKE_CONCURRENCY_SETTING,
-          scope: "organization",
           value: parsedConcurrency,
           expectedVersion: versions[WAKE_CONCURRENCY_SETTING] ?? 0,
         });

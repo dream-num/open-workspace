@@ -357,7 +357,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     });
   }
 
-  async function hydrateItems(workspace: string, userId: string, storedItems: StoredAttentionItem[]): Promise<AttentionItemView[]> {
+  async function hydrateItems(workspace: string, userId: string, storedItems: StoredAttentionItem[], filterRemoved = false): Promise<AttentionItemView[]> {
     if (!storedItems.length) return [];
     const notifications: StoredNotification[] = [];
     for (const item of storedItems) {
@@ -380,9 +380,9 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       } catch (err) { log(err); }
     }
 
-    const activeItems = storedItems.filter((item) => rendered.has(item.id));
+    const activeItems = filterRemoved ? storedItems.filter((item) => rendered.has(item.id)) : storedItems;
     return activeItems.map((item) => {
-      const n = rendered.get(item.id)!;
+      const n = rendered.get(item.id);
       const actions = parseJson<AttentionAction[]>(item.actionsJson, []);
       const facts = parseJson<PendingChangeComputedFacts | undefined>(item.factsJson, undefined);
       const evidence = parseJson<AttentionEvidence[]>(item.evidenceJson, []);
@@ -647,7 +647,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         ...(input.kind ? { kind: input.kind } : {}),
         ...(input.level ? { level: input.level } : {}),
       });
-      const views = await hydrateItems(context.workspace, userId, stored);
+      const views = await hydrateItems(context.workspace, userId, stored, true);
       views.sort(compareBellOrder);
       let slice = views;
       if (input.before) {
@@ -717,34 +717,38 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
 
       // 1. P0 takes immediate priority (even during meetings/focus, respecting allowP0OutsideHours outside hours).
       if (waitingP0.length > 0 && canShowP0Now) {
-        const hydrated = await hydrateItems(context.workspace, userId, waitingP0);
-        hydrated.sort(compareCardQueueOrder);
-        return {
-          item: hydrated[0],
-          busy: !avail.free,
-          ...(avail.busyReason ? { busyReason: avail.busyReason } : {}),
-          waitingCount: waiting.length + activePresented.length,
-          p0DailyUsed: p0Today.count,
-          p0DailyCap,
-          p0CapBreached,
-          cardCollapseSeconds: prefs.cardCollapseSeconds,
-        };
+        const hydrated = await hydrateItems(context.workspace, userId, waitingP0, true);
+        if (hydrated.length > 0) {
+          hydrated.sort(compareCardQueueOrder);
+          return {
+            item: hydrated[0],
+            busy: !avail.free,
+            ...(avail.busyReason ? { busyReason: avail.busyReason } : {}),
+            waitingCount: waiting.length + activePresented.length,
+            p0DailyUsed: p0Today.count,
+            p0DailyCap,
+            p0CapBreached,
+            cardCollapseSeconds: prefs.cardCollapseSeconds,
+          };
+        }
       }
 
       // 2. Strictly ONE card at a time: if a card is currently presented, keep showing that single card (never stack!).
       if (activePresented.length > 0) {
-        const hydrated = await hydrateItems(context.workspace, userId, activePresented);
-        hydrated.sort(compareCardQueueOrder);
-        return {
-          item: hydrated[0],
-          busy: !avail.free,
-          busyReason: avail.busyReason ?? "active_card",
-          waitingCount: waiting.length + activePresented.length,
-          p0DailyUsed: p0Today.count,
-          p0DailyCap,
-          p0CapBreached,
-          cardCollapseSeconds: prefs.cardCollapseSeconds,
-        };
+        const hydrated = await hydrateItems(context.workspace, userId, activePresented, true);
+        if (hydrated.length > 0) {
+          hydrated.sort(compareCardQueueOrder);
+          return {
+            item: hydrated[0],
+            busy: !avail.free,
+            busyReason: avail.busyReason ?? "active_card",
+            waitingCount: waiting.length + activePresented.length,
+            p0DailyUsed: p0Today.count,
+            p0DailyCap,
+            p0CapBreached,
+            cardCollapseSeconds: prefs.cardCollapseSeconds,
+          };
+        }
       }
 
       // 3. When busy (meeting, focus time, quiet hours, or OOO), P1/P2 items wait.
@@ -772,7 +776,17 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
           cardCollapseSeconds: prefs.cardCollapseSeconds,
         };
       }
-      const hydrated = await hydrateItems(context.workspace, userId, waitingP1P2);
+      const hydrated = await hydrateItems(context.workspace, userId, waitingP1P2, true);
+      if (!hydrated.length) {
+        return {
+          busy: false,
+          waitingCount: 0,
+          p0DailyUsed: p0Today.count,
+          p0DailyCap,
+          p0CapBreached,
+          cardCollapseSeconds: prefs.cardCollapseSeconds,
+        };
+      }
       hydrated.sort(compareCardQueueOrder);
       return {
         item: hydrated[0],
@@ -955,7 +969,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       // Execute underlying capability if declared on the chosen action and registered.
       let executionResult: unknown;
       const registry = options.capabilities?.();
-      if (chosen?.capability && registry?.definitions().some((d) => d.id === chosen.capability)) {
+      if (chosen?.capability && chosen.capability !== "notifications.attention.act" && registry?.definitions().some((d) => d.id === chosen.capability)) {
         const capInput: Record<string, unknown> = { ...(chosen.input ?? {}) };
         if (input.note) {
           if (chosen.capability === "copilot.pendingchange.requestchanges") capInput.note = input.note;
@@ -1809,8 +1823,8 @@ export function attentionCapabilities(engine: AttentionEngine): Capability[] {
       id: "notifications.attention.sweep",
       idempotent: true,
       administrative: true,
-      channels: ["http", "mcp", "cli"],
-      leftOut: { automation: "Periodic P0 escalation and snooze sweeps are driven automatically by the worker timer or invoked directly by administrators." },
+      channels: ["http", "cli"],
+      leftOut: administrationLeftOut,
       acts: [{ act: "edit", resource: "notifications.attention" }],
       description: "Runs the P0 escalation and snooze sweeper for the caller's organization: wakes elapsed snoozes, expires lapsed items, re-pushes unhandled P0s after the first period, and escalates to delegates after the second period.",
       input: obj({}),
@@ -1833,8 +1847,8 @@ export function attentionCapabilities(engine: AttentionEngine): Capability[] {
       ...query,
       id: "notifications.attention.metrics",
       administrative: true,
-      channels: ["http", "mcp", "cli"],
-      leftOut: { automation: "Aggregate attention guardrail metrics are read by administrators and dashboards rather than automated flow steps." },
+      channels: ["http", "cli"],
+      leftOut: administrationLeftOut,
       acts: [{ act: "read", resource: "notifications.attention" }],
       description: "Returns aggregate-only K.9 attention measures per department and kind (time to decision, card decision share, opened-before-deciding share, ignored/snoozed/expired share, P0s per person per day, escalation rate). Strictly enforces S.1 minimum group size and L.6 (never queries by individual person).",
       input: obj({
@@ -1886,8 +1900,8 @@ export function attentionCapabilities(engine: AttentionEngine): Capability[] {
       ...query,
       id: "notifications.attention.capalerts",
       administrative: true,
-      channels: ["http", "mcp", "cli"],
-      leftOut: { automation: "P0 daily cap breach tuning alerts are reviewed by administrators rather than flow steps." },
+      channels: ["http", "cli"],
+      leftOut: administrationLeftOut,
       acts: [{ act: "read", resource: "notifications.attention" }],
       description: "Lists P0 daily cap breach tuning alerts for organization administrators so they can see which attention kinds are causing interruption fatigue and tighten P0 criteria.",
       input: obj({
@@ -1902,8 +1916,8 @@ export function attentionCapabilities(engine: AttentionEngine): Capability[] {
       id: "notifications.attention.capalert.ack",
       idempotent: true,
       administrative: true,
-      channels: ["http", "mcp", "cli"],
-      leftOut: { automation: "Acknowledging P0 tuning alerts is an administrator triage decision." },
+      channels: ["http", "cli"],
+      leftOut: administrationLeftOut,
       acts: [{ act: "edit", resource: "notifications.attention" }],
       description: "Acknowledges a P0 daily cap tuning alert as an organization administrator after reviewing or tightening P0 criteria.",
       input: obj({ id: { type: "string", minLength: 1, description: "P0 cap alert id." } }, ["id"]),

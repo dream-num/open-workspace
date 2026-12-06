@@ -183,6 +183,7 @@ function formatScimUser(
     },
     displayName: user.name,
     ...(user.title ? { title: user.title } : {}),
+    ...(user.employeeType ? { userType: user.employeeType } : {}),
     active: user.state === "active",
     ...(user.email ? { emails: [{ value: user.email, type: "work", primary: true }] } : { emails: [] }),
     ...(hasEnterprise ? { [scimSchemas.enterpriseUser]: enterprise } : {}),
@@ -812,6 +813,7 @@ export function scimService(options: ScimServiceOptions) {
         const name = extractNameFromScim(body, email);
         const active = parseBooleanValue(body.active) ?? true;
         const title = textValue(body.title);
+        const userType = textValue(body.userType);
         const ext = extractEnterpriseExtension(body);
         try {
           const managerId = await resolveManagerReference(dir, auth.token.workspace, ext.managerId);
@@ -822,6 +824,7 @@ export function scimService(options: ScimServiceOptions) {
             state: active ? "active" : "suspended",
             source: "scim",
             ...(title !== undefined ? { title } : {}),
+            ...(userType !== undefined ? { employeeType: userType } : {}),
             ...(managerId !== undefined ? { managerId } : {}),
             ...(ext.employeeNumber !== undefined ? { employeeId: ext.employeeNumber } : {}),
             ...(ext.costCenter !== undefined ? { costCenter: ext.costCenter } : {}),
@@ -860,6 +863,7 @@ export function scimService(options: ScimServiceOptions) {
         const name = extractNameFromScim(body, email);
         const active = parseBooleanValue(body.active) ?? true;
         const title = "title" in body ? (textValue(body.title) ?? null) : null;
+        const userType = "userType" in body ? (textValue(body.userType) ?? null) : null;
         const ext = extractEnterpriseExtension(body);
         const externalId = textValue(body.externalId);
         try {
@@ -887,6 +891,7 @@ export function scimService(options: ScimServiceOptions) {
             state: active ? "active" : "suspended",
             source: "scim",
             title,
+            employeeType: userType,
             managerId: managerId ?? null,
             employeeId: ext.employeeNumber ?? null,
             costCenter: ext.costCenter ?? null,
@@ -934,6 +939,7 @@ export function scimService(options: ScimServiceOptions) {
         let nextActive = existing.state === "active";
         let nextExternalId = existingMapping?.externalId;
         let nextTitle: string | null | undefined = undefined;
+        let nextEmployeeType: string | null | undefined = undefined;
         let nextDepartment: string | null | undefined = undefined;
         let nextCostCenter: string | null | undefined = undefined;
         let nextEmployeeNumber: string | null | undefined = undefined;
@@ -967,6 +973,8 @@ export function scimService(options: ScimServiceOptions) {
             nextExternalId = isRemove ? undefined : textValue(value);
           } else if (normalized === "title") {
             nextTitle = isRemove ? null : (textValue(value) ?? null);
+          } else if (normalized === "usertype") {
+            nextEmployeeType = isRemove ? null : (textValue(value) ?? null);
           } else if (normalized === `${scimSchemas.enterpriseUser.toLowerCase()}:department` || normalized === "department") {
             nextDepartment = isRemove ? null : (textValue(value) ?? null);
           } else if (normalized === `${scimSchemas.enterpriseUser.toLowerCase()}:costcenter` || normalized === "costcenter") {
@@ -1029,6 +1037,7 @@ export function scimService(options: ScimServiceOptions) {
             state: nextActive ? "active" : "suspended",
             source: "scim",
             ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+            ...(nextEmployeeType !== undefined ? { employeeType: nextEmployeeType } : {}),
             ...(managerId !== undefined ? { managerId } : {}),
             ...(nextEmployeeNumber !== undefined ? { employeeId: nextEmployeeNumber } : {}),
             ...(nextCostCenter !== undefined ? { costCenter: nextCostCenter } : {}),

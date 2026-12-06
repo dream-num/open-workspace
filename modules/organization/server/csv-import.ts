@@ -20,6 +20,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { AccountProvisioning } from "@open-workspace/server-core/scim";
 import { assertCanModifyRoleAssignedGroup } from "./admin-scopes.ts";
 import { syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
+import { syncDynamicGroups } from "./dynamic-groups.ts";
 import type { MemberNews } from "./index.ts";
 import { checkCandidateHolderSod } from "./org-roles.ts";
 import type { OrganizationRepository } from "./repository.ts";
@@ -327,6 +328,11 @@ export function memberCsvImportCapabilities(options: {
             const existingGroup = knownGroupNames.get(g.toLowerCase());
             if (existingGroup?.kind === "department") {
               recordError(`Group "${g}" is managed automatically from the department tree and cannot be edited manually.`);
+              groupFailed = true;
+              break;
+            }
+            if (existingGroup?.kind === "dynamic") {
+              recordError(`Group "${g}" is a dynamic group managed automatically by its rule and cannot be edited manually.`);
               groupFailed = true;
               break;
             }
@@ -969,6 +975,9 @@ export function memberCsvImportCapabilities(options: {
         if (allTouchedDeptIds.size > 0) {
           await syncLinkedChatSpaces({ repository, chatSpaces, context, touchedDepartmentIds: allTouchedDeptIds, log });
         }
+        await repository.atomically(async (store) => {
+          await syncDynamicGroups(store, context.workspace, now);
+        });
         if (consumedAnySeat && seats) {
           await seats.notifyThresholdIfNeeded(context, context.workspace);
         }

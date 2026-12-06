@@ -389,6 +389,30 @@ export function createOrganizationRoles(options: {
       const list = await repository.orgRoleConflicts(workspace);
       return list.find((c) => c.roleAId === a && c.roleBId === b);
     },
+    async listHoldersForReview(workspace) {
+      const [roles, holders, departments] = await Promise.all([
+        repository.orgRoles(workspace),
+        repository.orgRoleHolders(workspace),
+        repository.departments(workspace, { includeArchived: true }),
+      ]);
+      const roleById = new Map(roles.map((r) => [r.id, r]));
+      const deptById = new Map(departments.map((d) => [d.id, d]));
+      const displayPaths = buildDepartmentDisplayPaths(departments);
+      return holders.map((h) => {
+        const role = roleById.get(h.roleId);
+        const dept = h.departmentId ? deptById.get(h.departmentId) : undefined;
+        return {
+          roleId: h.roleId,
+          roleName: role?.name ?? h.roleName ?? h.roleId,
+          userId: h.userId,
+          departmentId: h.departmentId,
+          ...(dept ? { departmentName: dept.name } : h.departmentName ? { departmentName: h.departmentName } : {}),
+          departmentPath: h.departmentId ? (displayPaths.get(h.departmentId) ?? h.departmentId) : "/",
+          scope: h.scope,
+          approvalLimit: role?.approvalLimit?.amount ?? null,
+        };
+      });
+    },
   };
 
   const make = <Input,>(

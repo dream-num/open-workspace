@@ -13,6 +13,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { ScimDirectory, ScimGroupRecord, ScimUserRecord } from "@open-workspace/server-core/scim";
 import { transitiveAdminAssignmentsForGroup } from "./admin-scopes.ts";
 import { syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
+import { syncDynamicGroups } from "./dynamic-groups.ts";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
 import { consumesSeat, type SeatManagement } from "./seats.ts";
@@ -100,6 +101,7 @@ function toScimUser(member: Member, displayPaths: Map<string, string>): ScimUser
     ...(member.managerId ? { managerId: member.managerId } : {}),
     ...(member.employeeId ? { employeeId: member.employeeId } : {}),
     ...(member.costCenter ? { costCenter: member.costCenter } : {}),
+    ...(member.employeeType ? { employeeType: member.employeeType } : {}),
     ...(member.primaryDepartmentId ? {
       primaryDepartmentId: member.primaryDepartmentId,
       primaryDepartmentPath: displayPaths.get(member.primaryDepartmentId),
@@ -157,6 +159,11 @@ export function createScimDirectory(options: {
   function assertGroupNotDepartmentManaged(group: { kind?: string }): void {
     if (group.kind === "department") {
       throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be edited via SCIM.");
+    }
+  }
+  function assertGroupNotDynamicManaged(group: { kind?: string }): void {
+    if (group.kind === "dynamic") {
+      throw new WorkspaceError("conflict", "Dynamic group membership is computed automatically from its rule and cannot be edited manually via SCIM.");
     }
   }
 
@@ -246,10 +253,11 @@ export function createScimDirectory(options: {
         }
         await store.putMember(context.workspace, input.userId, nextRole, nextState, current?.source ?? input.source, current?.joinedAt ?? now);
 
-        const profileUpdate: { title?: string | null; managerId?: string | null; employeeId?: string | null; costCenter?: string | null } = {};
+        const profileUpdate: { title?: string | null; managerId?: string | null; employeeId?: string | null; costCenter?: string | null; employeeType?: string | null } = {};
         if (input.title !== undefined) profileUpdate.title = input.title;
         if (input.employeeId !== undefined) profileUpdate.employeeId = input.employeeId;
         if (input.costCenter !== undefined) profileUpdate.costCenter = input.costCenter;
+        if (input.employeeType !== undefined) profileUpdate.employeeType = input.employeeType;
         if (input.managerId !== undefined) {
           if (input.managerId !== null) await checkManagerNoCycle(store, context.workspace, input.userId, input.managerId);
           profileUpdate.managerId = input.managerId;
@@ -291,6 +299,7 @@ export function createScimDirectory(options: {
         if (touchedDeptIds.size > 0) {
           await syncDepartmentGroups(store, context.workspace, touchedDeptIds, now);
         }
+        await syncDynamicGroups(store, context.workspace, now);
 
         let notifyKeys: string[] = [];
         if (existingDepts.primaryDepartmentId !== nextPrimary && configuration) {
@@ -343,6 +352,7 @@ export function createScimDirectory(options: {
           if (touched.size > 0) {
             await syncDepartmentGroups(store, context.workspace, touched, now);
           }
+          await syncDynamicGroups(store, context.workspace, now);
           await memberNews(context, "organization.member.changed", { userId, state: "suspended" });
         }
         return [...touched];
@@ -378,6 +388,7 @@ export function createScimDirectory(options: {
           }
           await store.addGroupMember(workspace, id, "user", memberId);
         }
+        await syncDynamicGroups(store, workspace, now);
       });
       return (await enrichGroup(workspace, id))!;
     },
@@ -387,6 +398,7 @@ export function createScimDirectory(options: {
         if (!existing) throw new WorkspaceError("not_found", "Group not found in this organization.");
         assertGroupNotDepartmentManaged(existing);
         if (input.memberIds !== undefined) {
+          assertGroupNotDynamicManaged(existing);
           await assertGroupNotItLocked(workspace, groupId, store);
         }
         await store.putGroup({
@@ -415,6 +427,7 @@ export function createScimDirectory(options: {
           for (const memberId of next) {
             if (!existingSet.has(memberId)) await store.addGroupMember(workspace, groupId, "user", memberId);
           }
+          await syncDynamicGroups(store, workspace);
         }
       });
       adminPrivileges?.invalidate(workspace);
@@ -425,6 +438,7 @@ export function createScimDirectory(options: {
         const existing = await store.group(workspace, groupId);
         if (!existing) throw new WorkspaceError("not_found", "Group not found in this organization.");
         assertGroupNotDepartmentManaged(existing);
+        assertGroupNotDynamicManaged(existing);
         await assertGroupNotItLocked(workspace, groupId, store);
         if (input.replace !== undefined) {
           const current = (await store.groupMembers(workspace, groupId)).filter((entry) => entry.kind === "user");
@@ -445,6 +459,7 @@ export function createScimDirectory(options: {
         for (const memberId of new Set(input.remove ?? [])) {
           await store.removeGroupMember(workspace, groupId, "user", memberId);
         }
+        await syncDynamicGroups(store, workspace);
       });
       adminPrivileges?.invalidate(workspace);
       return (await enrichGroup(workspace, groupId))!;
@@ -454,8 +469,10 @@ export function createScimDirectory(options: {
         const existing = await store.group(workspace, groupId);
         if (!existing) return false;
         assertGroupNotDepartmentManaged(existing);
+        assertGroupNotDynamicManaged(existing);
         await assertGroupNotItLocked(workspace, groupId, store);
         await store.removeGroup(workspace, groupId);
+        await syncDynamicGroups(store, workspace);
         return true;
       });
       if (deleted) adminPrivileges?.invalidate(workspace);

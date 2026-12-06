@@ -20,6 +20,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import { matchMemberAdmin } from "./admin-scopes.ts";
+import { dynamicGroupReferencedAttributes, syncDynamicGroups } from "./dynamic-groups.ts";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
 
@@ -329,6 +330,15 @@ export function createDirectoryAdmin(options: {
         for (const field of input.editableFields) {
           if (!allowed.has(field)) throw new WorkspaceError("invalid_input", `Unknown self-editable profile field "${field}".`);
         }
+        const referenced = await dynamicGroupReferencedAttributes(repository, context.workspace);
+        for (const field of input.editableFields) {
+          if ((field === "title" || field === "location") && referenced.attributes.has(field)) {
+            throw new WorkspaceError(
+              "conflict",
+              `Field "${field}" is used by an active dynamic group rule and cannot be made self-editable.`,
+            );
+          }
+        }
         changes[directorySettingKeys.editableFields] = [...new Set(input.editableFields)];
         changedFields.push("editableFields");
       }
@@ -422,6 +432,15 @@ export function createDirectoryAdmin(options: {
       const selfEditable = Boolean(input.selfEditable);
 
       return repository.atomically(async (store) => {
+        if (selfEditable) {
+          const referenced = await dynamicGroupReferencedAttributes(store, context.workspace);
+          if (referenced.customKeys.has(attrKey)) {
+            throw new WorkspaceError(
+              "conflict",
+              `Custom attribute "${attrKey}" is used by an active dynamic group rule and cannot be made self-editable.`,
+            );
+          }
+        }
         const existing = await store.directoryAttribute(context.workspace, attrKey);
         if (!existing) {
           const current = await store.directoryAttributes(context.workspace);
@@ -565,17 +584,26 @@ export function createDirectoryAdmin(options: {
         if (input.hiddenFromDirectory !== undefined) {
           throw new WorkspaceError("forbidden", "Only administrators can hide or unhide a member in the employee directory.");
         }
+        const referenced = await dynamicGroupReferencedAttributes(repository, context.workspace);
         if (input.reading !== undefined && !editableSet.has("reading")) {
           throw new WorkspaceError("forbidden", "Your organization does not allow members to edit their own name reading.");
         }
-        if (input.title !== undefined && !editableSet.has("title")) {
+        if (input.title !== undefined && (!editableSet.has("title") || referenced.attributes.has("title"))) {
           throw new WorkspaceError("forbidden", "Your organization does not allow members to edit their own job title.");
         }
         if (input.phone !== undefined && !editableSet.has("phone")) {
           throw new WorkspaceError("forbidden", "Your organization does not allow members to edit their own phone number.");
         }
-        if (input.location !== undefined && !editableSet.has("location")) {
+        if (input.location !== undefined && (!editableSet.has("location") || referenced.attributes.has("location"))) {
           throw new WorkspaceError("forbidden", "Your organization does not allow members to edit their own work location.");
+        }
+        if (input.customAttributes !== undefined) {
+          for (const rawKey of Object.keys(input.customAttributes)) {
+            const attrKey = rawKey.trim().toLowerCase();
+            if (referenced.customKeys.has(attrKey)) {
+              throw new WorkspaceError("forbidden", `Custom attribute "${attrKey}" is used by a dynamic group rule and can only be edited by administrators.`);
+            }
+          }
         }
       }
 
@@ -623,6 +651,9 @@ export function createDirectoryAdmin(options: {
             ...(input.hiddenFromDirectory !== undefined ? { hiddenFromDirectory: input.hiddenFromDirectory } : {}),
             ...(nextCustom !== undefined ? { customAttributes: Object.keys(nextCustom).length > 0 ? nextCustom : null } : {}),
           });
+        }
+        if (title !== undefined || location !== undefined || nextCustom !== undefined) {
+          await syncDynamicGroups(store, context.workspace, now());
         }
 
         const updated = (await store.member(context.workspace, targetUserId))!;

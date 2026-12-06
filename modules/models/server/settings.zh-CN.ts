@@ -59,6 +59,10 @@ export default {
     label: "不提供的 AI 功能",
     description: "本部署的任何组织都不能开启的 AI 功能，按 ID 列出（例如 copilot.assistant）。已开启的此类功能会停止服务。其他功能均由各组织在 管理 › 应用 › AI 模型 › 功能 中自行开启。",
   },
+  "models.traces.retentionDays": {
+    label: "模型调用追踪保留天数",
+    description: "自动脱敏的模型调用追踪记录保留的天数，用于流程诊断和专有任务评测（不含个人维度查询）。",
+  },
   "models.personal.model": {
     label: "AI 模型：我的模型",
     description: "用户为 Copilot 和写作帮助选择的模型，写作 <连接>/<模型>。仅在组织允许自选且允许该模型时使用；否则使用组织的模型，并说明原因。",

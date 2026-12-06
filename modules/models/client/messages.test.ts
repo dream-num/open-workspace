@@ -12,7 +12,7 @@ test("The AI models pages' Chinese catalog has every message, with its English s
   // The others translate the pages' names in the console's navigation, whose English stays beside them in code.
   // Each module's AI feature labels live in that module's own catalog.
   for (const [id, text] of Object.entries(chinese).filter(([id]) => !(id in english))) {
-    assert.match(id, /^models\.admin\./);
+    assert.match(id, /^models\.(admin|app)\./);
     assert.equal((await argumentsOf(text)).size, 0, id);
   }
 });

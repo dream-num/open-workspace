@@ -574,8 +574,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (!crowded && entry.module === "drive") return 2;
       // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.
       if (crowded && live.background && /^notifications\.(?:device\.|preference\.|status\.|notification\.test$)/.test(entry.id)) return 4;
-      // Bulk archive migration, personal Takeout utilities, Drive file approval/lock workflows, Forms and Approvals wait behind daily app tools unless the prompt names them (keeps MAX_TOOLS=128 headroom for office.sheet.write etc.).
-      if (crowded && /^(?:admin\.(?:import|export\.personal)\.|calendar\.ics\.import$|drive\.(?:approval\.|file\.(?:lock|unlock|versions)$|policy\.approvals\.)|forms\.|approvals\.)/.test(entry.id)) return 4;
+      // Bulk archive migration, personal Takeout utilities, Drive file approval/lock workflows, Forms, Approvals, and personal learning settings wait behind daily app tools unless the prompt names them (keeps MAX_TOOLS=128 headroom for office.sheet.write etc.).
+      if (crowded && /^(?:admin\.(?:import|export\.personal)\.|calendar\.ics\.import$|drive\.(?:approval\.|file\.(?:lock|unlock|versions)$|policy\.approvals\.)|forms\.|approvals\.|models\.learning\.)/.test(entry.id)) return 4;
       return 3;
     };
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({

@@ -38,6 +38,7 @@ import { postgresFiles } from "../postgres/files.ts";
 import type { ModelBudgetReservation } from "@open-workspace/models-server/repository";
 import { postgresModels } from "../postgres/models.ts";
 import { postgresLearning } from "../postgres/learning.ts";
+import { postgresProcessOps } from "../postgres/process-ops.ts";
 import { postgresPendingChanges } from "../postgres/pending-changes.ts";
 import { sqlitePendingChanges } from "../sqlite/pending-changes.ts";
 import { postgresApprovals } from "../postgres/approvals.ts";
@@ -67,6 +68,7 @@ import { postgresKnowledge } from "../postgres/knowledge.ts";
 import { sqliteKnowledge } from "../sqlite/knowledge.ts";
 import { sqliteModels } from "../sqlite/models.ts";
 import { sqliteLearning } from "../sqlite/learning.ts";
+import { sqliteProcessOps } from "../sqlite/process-ops.ts";
 import { sqliteApprovals } from "../sqlite/approvals.ts";
 import { sqliteSites } from "../sqlite/sites.ts";
 import { sqliteNotifications } from "../sqlite/notifications.ts";
@@ -503,6 +505,70 @@ async function seeded() {
     id: "roll-move-1", workspace: "default", useId: "minutes.summary", departmentId: "dept-eng",
     baselineModel: { connection: "c1", model: "small" }, candidateModel: { connection: "c1", model: "small" },
     evaluationId: "eval-move-1", percentage: 50, status: "active", version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
+  });
+  // BP59 Process Operations + Learning Loop tables (migrations 665-674).
+  const processOps = sqliteProcessOps(database);
+  await processOps.putAiRelease({
+    id: "airel-move-1", workspace: "default", versionNumber: 1, name: "Baseline Release v1", description: "Initial snapshot",
+    status: "active",
+    config: {
+      roles: { chat: { model: { connection: "c1", model: "small" } } },
+      useOverrides: {}, taskOverrides: {}, skills: {}, prompts: { "expense.pre_review": "v1" },
+      secretaryRules: {}, pendingChangePolicy: {}, attentionPolicy: {}, softwareVersion: "0.1.0",
+    },
+    createdBy: "u-ada", createdAt: now, promotedAt: now,
+  });
+  await processOps.putReplay({
+    id: "rep-move-1", workspace: "default", releaseId: "airel-move-1", status: "passed",
+    budgetEstimateUsd: 0.25, actualCostUsd: 0.21, caseCount: 7,
+    tolerance: { maxAccuracyDrop: 0.02, maxRubricDrop: 0.05, maxOutcomeDrop: 0.02, minPairwiseWinOrTieRate: 0.45 },
+    scores: {
+      overallBaselineAccuracy: 0.95, overallCandidateAccuracy: 0.96, overallBaselineRubric: 0.9, overallCandidateRubric: 0.91,
+      overallBaselineOutcome: 0.95, overallCandidateOutcome: 0.96, candidateWins: 2, baselineWins: 0, ties: 5,
+      interceptedSideEffects: 7, realSideEffectsExecuted: 0, capturedCasesCount: 0, simulatedCasesCount: 7, byProcess: [],
+    },
+    failingCases: [], passed: true, ranBy: "u-ada", ranAt: now,
+  });
+  await processOps.putReleaseRollout({
+    id: "rroll-move-1", workspace: "default", releaseId: "airel-move-1", mode: "department", departmentIds: ["dept-eng"],
+    guardrails: { processSlug: "expense-claim", minFirstPassYield: 0.85 }, status: "promoted",
+    startedBy: "u-ada", startedAt: now, endedAt: now + 10,
+  });
+  await processOps.addCallTrace({
+    id: "trace-move-1", workspace: "default", useId: "copilot.chat", taskId: "task-move-1", processId: "proc-move-1",
+    stepName: "pre_review", correlationId: "corr-move-1", releaseId: "airel-move-1", connectionId: "c1", modelId: "small",
+    departmentId: "dept-eng", latencyMs: 120, tokensIn: 100, tokensOut: 40, costUsd: 0.001, status: "done",
+    fallbackUsed: false, redactedIo: { promptSummary: "Check [MONEY_1]", outputSummary: "approve", redacted: true }, createdAt: now,
+  });
+  await processOps.putTask({
+    id: "task-move-1", workspace: "default", useId: "copilot.chat", name: "Expense Pre-Review", description: "Checks expense policy",
+    inputSchema: { type: "object" }, outputSchema: { type: "object" }, metricName: "routing_accuracy",
+    ownerUserId: "u-ada", constraints: { privateOnly: false, costCeilingUsd: 0.05 }, createdAt: now, updatedAt: now,
+  });
+  await processOps.putProcess({
+    id: "proc-move-1", workspace: "default", slug: "expense-claim", name: "Expense Claim", sourceKind: "declared",
+    sourceRefId: "tmpl-move-1", slo: { maxCycleTimeMs: 86_400_000, minFirstPassYield: 0.9 },
+    steps: [{ id: "pre_review", name: "Pre-Review", app: "approvals", aiTaskId: "task-move-1", transitionsTo: ["approve"] }],
+    createdAt: now, updatedAt: now,
+  });
+  await processOps.addProcessInstance({
+    id: "pinst-move-1", workspace: "default", correlationId: "corr-move-1", processId: "proc-move-1", departmentId: "dept-eng",
+    participantCount: 1, startedAt: now, completedAt: now + 60_000, dueAt: now + 3_600_000, reworkCount: 0,
+    modelCostUsd: 0.001, satisfactionScore: 4.8, outcome: "completed", stepDurationsMs: { pre_review: 15_000 },
+  });
+  await processOps.putProposal({
+    id: "prop-move-1", workspace: "default", kind: "flow", targetScope: "personal", targetUserId: "u-ada",
+    patternKey: "monday:weekly-sales-report", title: "Automate weekly sales report", description: "4 Mondays running",
+    draftPayload: { schedule: "FREQ=WEEKLY;BYDAY=MO" }, evidenceCount: 4, status: "proposed", createdAt: now,
+  });
+  await processOps.putConsentAck({
+    workspace: "default", departmentId: "dept-eng", acknowledgedBy: "u-ada",
+    euWorksCouncilConfirmed: true, jpAppiNoticeConfirmed: true, acknowledgedAt: now,
+  });
+  await processOps.putTrainedAsset({
+    id: "asset-move-1", workspace: "default", name: "Expense Pre-Review LoRA v1", baseModel: "Qwen2.5-7B-Instruct",
+    baseLicense: "Apache-2.0", sensitivityLabelId: "label-restricted", encryptedRef: "enc://models/asset-move-1",
+    status: "evaluated", registeredBy: "u-ada", evaluatedBy: "u-ada", evaluatedAt: now + 5, evaluationRef: "rep-move-1", createdAt: now,
   });
   // BP55 Step 2 approvals tables (migrations 635-639): templates, versions, requests, steps, comments, chat cards, away delegates, agent delegations.
   const approvals = sqliteApprovals(database);
@@ -952,6 +1018,10 @@ function expectedTables() {
     { table: "models_learning_datasets", rows: 1 }, { table: "models_learning_releases", rows: 1 }, { table: "models_learning_release_samples", rows: 1 },
     { table: "models_learning_release_contributors", rows: 1 }, { table: "models_learning_exports", rows: 1 }, { table: "models_learning_erasures", rows: 1 },
     { table: "models_learning_evaluations", rows: 1 }, { table: "models_learning_rollouts", rows: 1 },
+    { table: "models_ai_releases", rows: 1 }, { table: "models_release_replays", rows: 1 }, { table: "models_release_rollouts", rows: 1 },
+    { table: "models_call_traces", rows: 1 }, { table: "models_tasks", rows: 1 }, { table: "models_process_catalog", rows: 1 },
+    { table: "models_process_instances", rows: 1 }, { table: "models_learning_proposals", rows: 1 },
+    { table: "models_learning_consent_acks", rows: 1 }, { table: "models_trained_assets", rows: 1 },
     { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 }, { table: "drive_minutes_documents", rows: 1 }, { table: "drive_ai_organize_plans", rows: 0 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
@@ -1222,6 +1292,17 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await learningMoved.listErasures("default"), await learningBefore.listErasures("default"));
   assert.deepEqual(await learningMoved.listEvaluations("default"), await learningBefore.listEvaluations("default"));
   assert.deepEqual(await learningMoved.listRollouts("default"), await learningBefore.listRollouts("default"));
+  const [poBefore, poMoved] = [sqliteProcessOps(source), postgresProcessOps(target)];
+  assert.deepEqual(await poMoved.listAiReleases("default"), await poBefore.listAiReleases("default"));
+  assert.deepEqual(await poMoved.listReplays("default"), await poBefore.listReplays("default"));
+  assert.deepEqual(await poMoved.listReleaseRollouts("default"), await poBefore.listReleaseRollouts("default"));
+  assert.deepEqual(await poMoved.listCallTraces("default"), await poBefore.listCallTraces("default"));
+  assert.deepEqual(await poMoved.listTasks("default"), await poBefore.listTasks("default"));
+  assert.deepEqual(await poMoved.listProcesses("default"), await poBefore.listProcesses("default"));
+  assert.deepEqual(await poMoved.listProcessInstances("default"), await poBefore.listProcessInstances("default"));
+  assert.deepEqual(await poMoved.listProposals("default"), await poBefore.listProposals("default"));
+  assert.deepEqual(await poMoved.listConsentAcks("default"), await poBefore.listConsentAcks("default"));
+  assert.deepEqual(await poMoved.listTrainedAssets("default"), await poBefore.listTrainedAssets("default"));
   const [approvalsBefore, approvalsMoved] = [sqliteApprovals(source), postgresApprovals(target)];
   assert.deepEqual(await approvalsMoved.listTemplates("default"), await approvalsBefore.listTemplates("default"));
   assert.deepEqual(await approvalsMoved.listTemplateVersions("default", "tmpl-move-1"), await approvalsBefore.listTemplateVersions("default", "tmpl-move-1"));

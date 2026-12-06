@@ -10,6 +10,7 @@
     "./learning-export-format": "./learning-export-format.ts",
     "./learning-repository": "./learning-repository.ts",
     "./memory": "./memory.ts",
+    "./process-ops-repository": "./process-ops-repository.ts",
     "./repository": "./repository.ts",
     "./testing": "./testing.ts"
   },

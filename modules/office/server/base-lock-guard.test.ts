@@ -136,3 +136,182 @@ test("changesetTouchesLockedBaseRecords allows inserting/editing unlocked record
     false,
   );
 });
+
+test("changesetTouchesLockedBaseRecords rejects piggybacking locked cellData row onto an unlocked record edit while allowing unlocked row cellData", () => {
+  const lockedRows = new Map<string, Set<string>>([["table-1", new Set(["0"])]]);
+
+  // Piggybacking locked row "0" cellData onto an unlocked record "ZePgdn" edit MUST be rejected!
+  assert.equal(
+    changesetTouchesLockedBaseRecords([
+      json1Mutation([
+        "tables",
+        "table-1",
+        ["cellData", "0", "2", { i: { v: "Tampered locked row", t: 1 } }],
+        ["records", "ZePgdn", ["updatedAt", { r: 1, i: 2 }]],
+      ]),
+    ], locks, lockedRows),
+    true,
+  );
+
+  // Non-integer / malformed row key in cellData MUST also be rejected!
+  assert.equal(
+    changesetTouchesLockedBaseRecords([
+      json1Mutation([
+        "tables",
+        "table-1",
+        ["cellData", "00", "2", { i: { v: "Leading-zero bypass", t: 1 } }],
+        ["records", "ZePgdn", ["updatedAt", { r: 1, i: 2 }]],
+      ]),
+    ], locks, lockedRows),
+    true,
+  );
+
+  // Editing unlocked row "1" cellData alongside unlocked record "ZePgdn" SUCCEEDS!
+  assert.equal(
+    changesetTouchesLockedBaseRecords([
+      json1Mutation([
+        "tables",
+        "table-1",
+        ["cellData", "1", "2", { i: { v: "Legitimate edit mentioning B_U2Ry", t: 1 }, r: { v: "Old", t: 1 } }],
+        ["records", "ZePgdn", ["updatedAt", { r: 1, i: 2 }], ["values", "xtKSrP", { i: "Legitimate edit mentioning B_U2Ry", r: "Old" }]],
+      ]),
+    ], locks, lockedRows),
+    false,
+  );
+});
+
+test("changesetTouchesLockedBaseRecords permits strictly additive config.options appends while refusing option deletion, option mutation, or non-options config changes", () => {
+  const prevConfig = {
+    options: [
+      { id: "opt-1", name: "Alpha", color: "#1a73e8" },
+      { id: "opt-2", name: "Beta", color: "#00897b" },
+    ],
+  };
+
+  // Strictly additive option append (allowOther: true) SUCCEEDS!
+  assert.equal(
+    changesetTouchesLockedBaseRecords([
+      json1Mutation([
+        "tables",
+        "table-1",
+        "fields",
+        "fld-choice",
+        "config",
+        {
+          r: prevConfig,
+          i: {
+            options: [
+              ...prevConfig.options,
+              { id: "opt-3", name: "Custom Other", color: "#673ab7" },
+            ],
+          },
+        },
+      ]),
+    ], locks),
+    false,
+  );
+
+  // Removing an existing option MUST be refused!
+  assert.equal(
+    changesetTouchesLockedBaseRecords([
+      json1Mutation([
+        "tables",
+        "table-1",
+        "fields",
+        "fld-choice",
+        "config",
+        {
+          r: prevConfig,
+          i: { options: [prevConfig.options[0]] },
+        },
+      ]),
+    ], locks),
+    true,
+  );
+
+  // Renaming an existing option MUST be refused!
+  assert.equal(
+    changesetTouchesLockedBaseRecords([
+      json1Mutation([
+        "tables",
+        "table-1",
+        "fields",
+        "fld-choice",
+        "config",
+        {
+          r: prevConfig,
+          i: {
+            options: [
+              { id: "opt-1", name: "Alpha Renamed", color: "#1a73e8" },
+              prevConfig.options[1],
+            ],
+          },
+        },
+      ]),
+    ], locks),
+    true,
+  );
+
+  // Modifying a non-options config key alongside options append MUST be refused!
+  assert.equal(
+    changesetTouchesLockedBaseRecords([
+      json1Mutation([
+        "tables",
+        "table-1",
+        "fields",
+        "fld-choice",
+        "config",
+        {
+          r: { ...prevConfig, placeholder: "Choose" },
+          i: {
+            placeholder: "Tampered",
+            options: [...prevConfig.options, { id: "opt-3", name: "Other", color: "#673ab7" }],
+          },
+        },
+      ]),
+    ], locks),
+    true,
+  );
+
+  // Duplicate option ID spoofing alongside existing option MUST be refused!
+  assert.equal(
+    changesetTouchesLockedBaseRecords([
+      json1Mutation([
+        "tables",
+        "table-1",
+        "fields",
+        "fld-choice",
+        "config",
+        {
+          r: prevConfig,
+          i: {
+            options: [
+              ...prevConfig.options,
+              { id: "opt-1", name: "Spoofed Duplicate", color: "#ff0000" },
+            ],
+          },
+        },
+      ]),
+    ], locks),
+    true,
+  );
+
+  // Direct strictly additive `config.options` array update ALSO succeeds!
+  assert.equal(
+    changesetTouchesLockedBaseRecords([
+      json1Mutation([
+        "tables",
+        "table-1",
+        "fields",
+        "fld-choice",
+        "config",
+        "options",
+        {
+          r: prevConfig.options,
+          i: [...prevConfig.options, { id: "opt-3", name: "Other", color: "#673ab7" }],
+        },
+      ]),
+    ], locks),
+    false,
+  );
+});

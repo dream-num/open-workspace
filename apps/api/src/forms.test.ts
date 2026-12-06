@@ -1355,6 +1355,57 @@ copilotScenario("BP56 Security B: ReDoS (#3), collaboration & record-lock bypass
   );
   assert.equal(editedWithLockedMention.records[0].values.Answer, `Edited note still mentioning ${lockedSixCharId}`);
 
+  // Round 3 Issue #2: Piggybacking locked row "0" `cellData` onto an unlocked record edit via live collaboration MUST be refused!
+  const snapAfterUnlock = await collaboration.read(adaCollabCaller, quiz.baseFileId);
+  await assert.rejects(
+    () => collaboration.submit(
+      adaCollabCaller,
+      quiz.baseFileId,
+      [{
+        id: "base.mutation.apply-base-json1",
+        params: {
+          unitId: quiz.baseFileId,
+          op: [
+            "tables",
+            quiz.tableId,
+            ["cellData", "0", "1", { i: { v: "Piggyback tamper on locked row 0", t: 1 } }],
+            ["records", unlockedRecId, ["updatedAt", { r: 1, i: 2 }]],
+          ],
+        },
+      }],
+      snapAfterUnlock.revision,
+    ),
+    /locked|permission/i,
+    "piggybacking locked row 0 cellData onto an unlocked record edit must be refused",
+  );
+
+  // Round 3 Issue #3: Submitting an `allowOther: true` custom choice on a form whose table already has locked records MUST succeed under live collaboration!
+  const lockedChoiceQuiz = await ok<FormDefinition>("forms.form.create", {
+    title: "Locked Choice With AllowOther",
+    sections: [{ id: "s1", title: "S1", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{
+      id: "q-other", sectionId: "s1", order: 0, type: "multiple_choice", title: "Track", required: true,
+      allowOther: true,
+      options: [{ id: "o1", label: "Frontend" }, { id: "o2", label: "Backend" }],
+      quiz: { points: 5, correctAnswers: ["Frontend"] },
+    }],
+    quizConfig: { enabled: true, releaseMode: "immediately", lockRecordsOnGrade: true },
+    publishing: { audience: { kind: "organization" }, collectIdentity: "verified" },
+  }, ada);
+  await ok("forms.form.publish", { id: lockedChoiceQuiz.id, audience: { kind: "organization" } }, ada);
+  // First response is immediately graded & locked read-only in the smart table.
+  const firstLocked = await ok<{ response: FormResponseView }>("forms.response.submit", {
+    formId: lockedChoiceQuiz.id,
+    answers: { "q-other": "Frontend" },
+  }, bob);
+  assert.equal(firstLocked.response.recordLocked, true);
+  // Second response supplies a brand-new `allowOther` choice -> strictly additive `config.options` append succeeds!
+  const otherSubmitted = await ok<{ response: FormResponseView }>("forms.response.submit", {
+    formId: lockedChoiceQuiz.id,
+    answers: { "q-other": "Platform Security" },
+  }, carol);
+  assert.equal(otherSubmitted.response.answers["q-other"], "Platform Security");
+
   // Round 2 Issue #4: Concurrent immediately-released quiz submissions (maxResponses: 1 AND limitOneResponse: true)
   // MUST leave strictly 1 record in the bound smart table (zero locked orphans)!
   const immediateQuiz = await ok<FormDefinition>("forms.form.create", {

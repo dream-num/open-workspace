@@ -48,6 +48,13 @@ test("assertSafeRegex accepts safe patterns and refuses exponential and polynomi
   assert.throws(() => assertSafeRegex("([a-z]{1,100})([a-z]{1,100})([a-z]{1,100})([a-z]{1,100})([a-z]{1,100})!$"), /ReDoS|variable/i);
   assert.throws(() => assertSafeRegex("(.*)(.*)(.*)(.*)!$"), /ReDoS|unbounded|variable/i);
   assert.throws(() => assertSafeRegex(`${"(?:\\w+a)".repeat(5)}!$`), /ReDoS|variable/i);
+
+  // Round 3 unanchored & overlapping-delimiter polynomial ReDoS vectors
+  assert.throws(() => assertSafeRegex("\\w+a\\w+a\\w+!$"), /ReDoS|unanchored|unbounded/i);
+  assert.throws(() => assertSafeRegex("^ok|\\w+a\\w+a\\w+!$"), /ReDoS|unanchored|unbounded/i);
+  assert.throws(() => assertSafeRegex("^\\w+a\\w+a\\w+!$"), /ReDoS|overlapping|unbounded/i);
+  assert.throws(() => assertSafeRegex("^[a-z]+a[a-z]+a[a-z]+!$"), /ReDoS|overlapping|unbounded/i);
+  assert.throws(() => assertSafeRegex("^(\\w+|x)a(\\w+|x)a(\\w+|x)!$"), /ReDoS|overlapping|unbounded/i);
 });
 
 test("validateFormStructure rejects javascript: and data: URLs in theme.headerImageUrl and layoutBlocks", () => {

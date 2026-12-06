@@ -22,6 +22,9 @@ const MAX_REGEX_LENGTH = 200;
 const MAX_TEXT_TEST_LENGTH = 1024;
 const MAX_QUANTIFIER_BOUND = 100;
 const MAX_VARIABLE_QUANTIFIERS_PER_BRANCH = 3;
+const MAX_UNANCHORED_UNBOUNDED = 1;
+const MAX_UNANCHORED_VARIABLE = 2;
+const MAX_OVERLAPPING_UNBOUNDED_CHAIN = 2;
 const MAX_ALTERNATION_OPERATORS = 8;
 const MAX_ALTERNATING_GROUPS = 4;
 const MAX_OTHER_OPTION_LENGTH = 200;
@@ -37,12 +40,44 @@ export interface ValidationIssue {
   message: string;
 }
 
+type AtomMatcher = "any" | RegExp;
+
+function escapeRegexChar(ch: string): string {
+  return ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function escapedLiteralChar(next: string): string | undefined {
+  if (next === "n") return "\n";
+  if (next === "r") return "\r";
+  if (next === "t") return "\t";
+  if (/^[\^$\\.*+?()[\]{}|/\-@#:,;=!~'`" ]$/.test(next)) return next;
+  return undefined;
+}
+
+function broadEscapeMatcher(next: string, rawEscape: string): AtomMatcher {
+  switch (next) {
+    case "w": return /\w/u;
+    case "W": return /\W/u;
+    case "d": return /\d/u;
+    case "D": return /\D/u;
+    case "s": return /\s/u;
+    case "S": return /\S/u;
+    case "p":
+    case "P":
+      try { return new RegExp(rawEscape, "u"); } catch { return "any"; }
+    default:
+      return "any";
+  }
+}
+
 /**
  * Stack-based static check rejecting ReDoS-prone regular expression constructs in user-supplied patterns:
  * nested quantifiers (`(a+)+`, `(a*)*`, `(\w?\w?)+`), quantified or nested alternations (`(a|aa)+`, `((a|aa))+`),
  * excessive alternations (`(a|aa)` repeated), numeric & named backreferences (`\1`–`\9`, `\k<...>`),
  * lookarounds (`(?=`, `(?!`, `(?<=`, `(?<!`), adjacent/sequential polynomial quantifiers across groups
- * (`\w+\w+`, `(\w+)(\w+)`, `a+b?a+`, `.*.*`, `\w{1,100}a\w{1,100}...`), and overly long patterns.
+ * (`\w+\w+`, `(\w+)(\w+)`, `a+b?a+`, `.*.*`, `\w{1,100}a\w{1,100}...`), unanchored multi-quantifier branches
+ * (`\w+a\w+a\w+!$`, `^ok|\w+a\w+a\w+!$`), overlapping-delimiter unbounded chains (`^\w+a\w+a\w+!$`,
+ * `^[a-z]+a[a-z]+a[a-z]+!$`), and overly long patterns.
  */
 export function assertSafeRegex(pattern: string): RegExp {
   if (typeof pattern !== "string" || pattern.length === 0) {
@@ -69,6 +104,16 @@ export function assertSafeRegex(pattern: string): RegExp {
     branchVariableCount: number;
     /** Worst-case variable-width quantifier count across all alternation branches inside this frame. */
     maxBranchVariableCount: number;
+    /** Cumulative unbounded quantifiers (`+`, `*`, `{m,}`) in the active branch. */
+    branchUnboundedCount: number;
+    /** Worst-case unbounded quantifier count across all alternation branches inside this frame. */
+    maxBranchUnboundedCount: number;
+    /** Chain length of unbounded quantifiers not separated by a disjoint literal delimiter. */
+    overlappingUnboundedChain: number;
+    /** Worst-case overlapping unbounded chain length across alternation branches inside this frame. */
+    maxOverlappingUnboundedChain: number;
+    /** Character matcher of the immediately preceding unbounded atom for delimiter disjointness checks. */
+    prevUnboundedClass: AtomMatcher | null;
   }
   const makeFrame = (): Frame => ({
     hasQuantifier: false,
@@ -78,25 +123,53 @@ export function assertSafeRegex(pattern: string): RegExp {
     pendingWildcard: false,
     branchVariableCount: 0,
     maxBranchVariableCount: 0,
+    branchUnboundedCount: 0,
+    maxBranchUnboundedCount: 0,
+    overlappingUnboundedChain: 0,
+    maxOverlappingUnboundedChain: 0,
+    prevUnboundedClass: null,
   });
 
   const stack: Frame[] = [makeFrame()];
   let inClass = false;
   let classNegated = false;
+  let classStart = -1;
   let lastAtomKind: "none" | "literal" | "broad" | "wildcard" | "group" = "none";
+  let lastAtomMatcher: AtomMatcher = "any";
   let lastWasQuantifier = false;
   let totalAlternationOperators = 0;
   let totalAlternatingGroups = 0;
+  // Top-level branch start anchoring (`^` before any atom in the current top-level `|` branch).
+  let rootBranchAnchored = false;
+  let rootBranchHasAtom = false;
 
   const isQuantifierStart = (idx: number): boolean => {
     const ch = pattern[idx];
     return ch === "+" || ch === "*" || ch === "?" || ch === "{";
   };
 
+  const enforceBranchCaps = (frame: Frame, isRoot: boolean) => {
+    if (frame.branchVariableCount > MAX_VARIABLE_QUANTIFIERS_PER_BRANCH) {
+      throw new Error(`Validation pattern exceeds ${MAX_VARIABLE_QUANTIFIERS_PER_BRANCH} variable-width quantifiers in one branch (ReDoS risk).`);
+    }
+    if (frame.overlappingUnboundedChain > MAX_OVERLAPPING_UNBOUNDED_CHAIN) {
+      throw new Error("Validation pattern contains an overlapping chain of unbounded quantifiers without disjoint delimiters (ReDoS risk).");
+    }
+    if (isRoot && !rootBranchAnchored) {
+      if (frame.branchUnboundedCount > MAX_UNANCHORED_UNBOUNDED) {
+        throw new Error(`Unanchored validation pattern branch cannot contain more than ${MAX_UNANCHORED_UNBOUNDED} unbounded quantifier (ReDoS risk).`);
+      }
+      if (frame.branchVariableCount > MAX_UNANCHORED_VARIABLE) {
+        throw new Error(`Unanchored validation pattern branch cannot contain more than ${MAX_UNANCHORED_VARIABLE} variable-width quantifiers (ReDoS risk).`);
+      }
+    }
+  };
+
   const applyQuantifier = (
     frame: Frame,
     kind: "unbounded" | "variable" | "fixed",
     atomKind: "none" | "literal" | "broad" | "wildcard" | "group",
+    atomMatcher: AtomMatcher,
   ) => {
     frame.hasQuantifier = true;
     if (kind === "unbounded") {
@@ -107,11 +180,24 @@ export function assertSafeRegex(pattern: string): RegExp {
       frame.pendingUnbounded = true;
       if (atomKind === "wildcard") frame.pendingWildcard = true;
       frame.branchVariableCount += 1;
+      frame.branchUnboundedCount += 1;
+      frame.overlappingUnboundedChain += 1;
+      frame.prevUnboundedClass = atomMatcher;
     } else if (kind === "variable") {
       frame.branchVariableCount += 1;
     }
-    if (frame.branchVariableCount > MAX_VARIABLE_QUANTIFIERS_PER_BRANCH) {
-      throw new Error(`Validation pattern exceeds ${MAX_VARIABLE_QUANTIFIERS_PER_BRANCH} variable-width quantifiers in one branch (ReDoS risk).`);
+    enforceBranchCaps(frame, stack.length === 1);
+  };
+
+  const onDisjointLiteralCheck = (frame: Frame, literalChar: string | undefined) => {
+    if (
+      literalChar !== undefined
+      && frame.prevUnboundedClass !== null
+      && frame.prevUnboundedClass !== "any"
+      && !frame.prevUnboundedClass.test(literalChar)
+    ) {
+      frame.overlappingUnboundedChain = 0;
+      frame.prevUnboundedClass = null;
     }
   };
 
@@ -126,7 +212,17 @@ export function assertSafeRegex(pattern: string): RegExp {
       }
       if (ch === "]") {
         inClass = false;
+        const rawClass = pattern.slice(classStart, i + 1);
         lastAtomKind = classNegated ? "wildcard" : "broad";
+        if (classNegated) {
+          lastAtomMatcher = "any";
+        } else {
+          try {
+            lastAtomMatcher = new RegExp(rawClass, "u");
+          } catch {
+            lastAtomMatcher = "any";
+          }
+        }
         lastWasQuantifier = false;
       }
       continue;
@@ -135,6 +231,8 @@ export function assertSafeRegex(pattern: string): RegExp {
     if (ch === "\\") {
       const next = pattern[i + 1];
       if (next === undefined) throw new Error("Validation pattern has a trailing backslash.");
+      if (stack.length === 1) rootBranchHasAtom = true;
+      const escStart = i;
       i += 1;
       const isBroadEscape = next === "w" || next === "W" || next === "d" || next === "D" || next === "s" || next === "S" || next === "p" || next === "P";
       if ((next === "p" || next === "P") && pattern[i + 1] === "{") {
@@ -142,23 +240,34 @@ export function assertSafeRegex(pattern: string): RegExp {
         if (endBrace < 0) throw new Error("Validation pattern has an unclosed unicode property escape.");
         i = endBrace;
       }
+      const rawEscape = pattern.slice(escStart, i + 1);
       const nextQuant = isQuantifierStart(i + 1);
-      if (!isBroadEscape && !nextQuant && !frame.pendingWildcard) {
-        frame.pendingUnbounded = false;
+      const litChar = isBroadEscape ? undefined : escapedLiteralChar(next);
+      if (!isBroadEscape && !nextQuant) {
+        if (!frame.pendingWildcard) frame.pendingUnbounded = false;
+        onDisjointLiteralCheck(frame, litChar);
       }
       lastAtomKind = isBroadEscape ? "broad" : "literal";
+      lastAtomMatcher = isBroadEscape
+        ? broadEscapeMatcher(next, rawEscape)
+        : litChar !== undefined
+          ? new RegExp(escapeRegexChar(litChar), "u")
+          : "any";
       lastWasQuantifier = false;
       continue;
     }
 
     if (ch === "[") {
+      if (stack.length === 1) rootBranchHasAtom = true;
       inClass = true;
+      classStart = i;
       classNegated = pattern[i + 1] === "^";
       lastWasQuantifier = false;
       continue;
     }
 
     if (ch === "(") {
+      if (stack.length === 1) rootBranchHasAtom = true;
       stack.push(makeFrame());
       // Skip non-capturing `(?:` or named capture `(?<name>` header cleanly so `?` is not treated as a quantifier.
       if (pattern[i + 1] === "?") {
@@ -173,6 +282,7 @@ export function assertSafeRegex(pattern: string): RegExp {
         }
       }
       lastAtomKind = "none";
+      lastAtomMatcher = "any";
       lastWasQuantifier = false;
       continue;
     }
@@ -192,10 +302,20 @@ export function assertSafeRegex(pattern: string): RegExp {
         }
       }
       frame.maxBranchVariableCount = Math.max(frame.maxBranchVariableCount, frame.branchVariableCount);
+      frame.maxBranchUnboundedCount = Math.max(frame.maxBranchUnboundedCount, frame.branchUnboundedCount);
+      frame.maxOverlappingUnboundedChain = Math.max(frame.maxOverlappingUnboundedChain, frame.overlappingUnboundedChain);
       frame.branchVariableCount = 0;
+      frame.branchUnboundedCount = 0;
       frame.pendingUnbounded = false;
       frame.pendingWildcard = false;
+      frame.overlappingUnboundedChain = 0;
+      frame.prevUnboundedClass = null;
+      if (stack.length === 1) {
+        rootBranchAnchored = false;
+        rootBranchHasAtom = false;
+      }
       lastAtomKind = "none";
+      lastAtomMatcher = "any";
       lastWasQuantifier = false;
       continue;
     }
@@ -205,6 +325,8 @@ export function assertSafeRegex(pattern: string): RegExp {
       const closed = stack.pop()!;
       const parent = stack[stack.length - 1];
       const closedMaxVars = Math.max(closed.maxBranchVariableCount, closed.branchVariableCount);
+      const closedMaxUnbounded = Math.max(closed.maxBranchUnboundedCount, closed.branchUnboundedCount);
+      const closedMaxChain = Math.max(closed.maxOverlappingUnboundedChain, closed.overlappingUnboundedChain);
       const next = pattern[i + 1];
       const quantified = next === "+" || next === "*" || next === "?" || next === "{";
       if (quantified && (closed.hasQuantifier || closed.hasAlternation)) {
@@ -213,17 +335,21 @@ export function assertSafeRegex(pattern: string): RegExp {
       if (parent.pendingUnbounded && closed.hasUnbounded) {
         throw new Error("Validation pattern contains adjacent or overlapping unbounded quantifiers across groups (ReDoS risk).");
       }
-      // Propagate quantifier, alternation, unbounded flags AND sum variable-width quantifier counts to parent.
+      // Propagate quantifier, alternation, unbounded flags AND sum variable/unbounded counts to parent.
       if (quantified || closed.hasQuantifier) parent.hasQuantifier = true;
       if (closed.hasAlternation) parent.hasAlternation = true;
       if (closed.hasUnbounded) parent.hasUnbounded = true;
       if (closed.pendingUnbounded) parent.pendingUnbounded = true;
       if (closed.pendingWildcard) parent.pendingWildcard = true;
       parent.branchVariableCount += closedMaxVars;
-      if (parent.branchVariableCount > MAX_VARIABLE_QUANTIFIERS_PER_BRANCH) {
-        throw new Error(`Validation pattern exceeds ${MAX_VARIABLE_QUANTIFIERS_PER_BRANCH} variable-width quantifiers in one branch (ReDoS risk).`);
+      parent.branchUnboundedCount += closedMaxUnbounded;
+      if (closedMaxChain > 0) {
+        parent.overlappingUnboundedChain += closedMaxChain;
+        parent.prevUnboundedClass = closed.hasAlternation ? "any" : (closed.prevUnboundedClass ?? "any");
       }
+      enforceBranchCaps(parent, stack.length === 1);
       lastAtomKind = closed.pendingWildcard ? "wildcard" : "group";
+      lastAtomMatcher = "any";
       lastWasQuantifier = false;
       continue;
     }
@@ -232,7 +358,7 @@ export function assertSafeRegex(pattern: string): RegExp {
       if (lastWasQuantifier || lastAtomKind === "none") {
         throw new Error("Validation pattern contains stacked or misplaced quantifiers.");
       }
-      applyQuantifier(frame, "unbounded", lastAtomKind);
+      applyQuantifier(frame, "unbounded", lastAtomKind, lastAtomMatcher);
       lastWasQuantifier = true;
       continue;
     }
@@ -249,7 +375,7 @@ export function assertSafeRegex(pattern: string): RegExp {
       if (lastAtomKind === "none") {
         throw new Error("Validation pattern contains misplaced '?' quantifier.");
       }
-      applyQuantifier(frame, "variable", lastAtomKind);
+      applyQuantifier(frame, "variable", lastAtomKind, lastAtomMatcher);
       lastWasQuantifier = true;
       continue;
     }
@@ -270,43 +396,61 @@ export function assertSafeRegex(pattern: string): RegExp {
         throw new Error(`Validation pattern quantifier bounds exceed ${MAX_QUANTIFIER_BOUND} or are invalid.`);
       }
       if (hasComma && max === undefined) {
-        applyQuantifier(frame, "unbounded", lastAtomKind);
+        applyQuantifier(frame, "unbounded", lastAtomKind, lastAtomMatcher);
       } else if (hasComma && max !== min) {
-        applyQuantifier(frame, "variable", lastAtomKind);
+        applyQuantifier(frame, "variable", lastAtomKind, lastAtomMatcher);
       } else {
         // Exact fixed `{n}` does NOT add variable-width backtracking.
-        applyQuantifier(frame, "fixed", lastAtomKind);
+        applyQuantifier(frame, "fixed", lastAtomKind, lastAtomMatcher);
       }
       i = close;
       lastWasQuantifier = true;
       continue;
     }
 
-    if (ch === "^" || ch === "$") {
+    if (ch === "^") {
+      if (stack.length === 1 && !rootBranchHasAtom) {
+        rootBranchAnchored = true;
+      }
       lastAtomKind = "none";
+      lastAtomMatcher = "any";
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (ch === "$") {
+      lastAtomKind = "none";
+      lastAtomMatcher = "any";
       lastWasQuantifier = false;
       continue;
     }
 
     if (ch === ".") {
+      if (stack.length === 1) rootBranchHasAtom = true;
       lastAtomKind = "wildcard";
+      lastAtomMatcher = "any";
       lastWasQuantifier = false;
       continue;
     }
 
+    if (stack.length === 1) rootBranchHasAtom = true;
     // Concrete single literal character clears pendingUnbounded (unless wildcard preceded),
-    // but NEVER resets the cumulative per-branch variable-width quantifier budget.
+    // resets overlappingUnboundedChain ONLY when strictly disjoint from prevUnboundedClass,
+    // and NEVER resets the cumulative per-branch variable-width quantifier budget.
     const nextQuant = isQuantifierStart(i + 1);
-    if (!nextQuant && !frame.pendingWildcard) {
-      frame.pendingUnbounded = false;
+    if (!nextQuant) {
+      if (!frame.pendingWildcard) frame.pendingUnbounded = false;
+      onDisjointLiteralCheck(frame, ch);
     }
     lastAtomKind = "literal";
+    lastAtomMatcher = new RegExp(escapeRegexChar(ch), "u");
     lastWasQuantifier = false;
   }
 
   if (inClass || stack.length !== 1) {
     throw new Error("Validation pattern has unbalanced brackets or parentheses.");
   }
+  enforceBranchCaps(stack[0], true);
   try {
     return new RegExp(pattern, "u");
   } catch (err) {

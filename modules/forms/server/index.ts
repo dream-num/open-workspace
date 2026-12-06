@@ -203,6 +203,19 @@ export const forms: ServerModule = {
     services.provide(BASE_RECORD_LOCKS, {
       lockedRecordIds: (workspace, baseFileId, tableId) =>
         repository.listLockedBaseRecordIds(workspace, baseFileId, tableId),
+      async lockedRecordsByTable(workspace, baseFileId) {
+        const rows = await repository.listLockedBaseRecordsByTable(workspace, baseFileId);
+        const byTable = new Map<string, Set<string>>();
+        for (const row of rows) {
+          let set = byTable.get(row.tableId);
+          if (!set) {
+            set = new Set<string>();
+            byTable.set(row.tableId, set);
+          }
+          set.add(row.baseRecordId);
+        }
+        return byTable;
+      },
     });
 
     notifications?.catalog("forms", {

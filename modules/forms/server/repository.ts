@@ -106,6 +106,8 @@ export interface FormsRepository {
   markResponsesLocked(workspaceId: string, formId: string, responseIds: string[], locked: boolean, updatedAt: number): Promise<number>;
   /** Authoritative locked base record IDs for a smart table (checked by office.base.write/reshape & collaboration). */
   listLockedBaseRecordIds(workspaceId: string, baseFileId: string, tableId?: string): Promise<string[]>;
+  /** Authoritative locked base record IDs grouped by table ID for structural collaboration enforcement. */
+  listLockedBaseRecordsByTable(workspaceId: string, baseFileId: string): Promise<{ tableId: string; baseRecordId: string }[]>;
 
   // Public rate limits & single-use local challenges (migration 632)
   incrementRateLimit(workspaceId: string, formId: string, bucketKey: string, windowStart: number, now: number): Promise<number>;

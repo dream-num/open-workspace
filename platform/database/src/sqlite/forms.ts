@@ -80,6 +80,14 @@ export function sqliteForms(database: SqliteDatabase): FormsRepository {
     GROUP BY r.base_record_id
     ORDER BY r.base_record_id ASC
   `);
+  const qListLockedByTable = sql(`
+    SELECT f.table_id, r.base_record_id
+    FROM forms_responses r
+    INNER JOIN forms_definitions f ON f.workspace_id = r.workspace_id AND f.id = r.form_id
+    WHERE r.workspace_id = ? AND f.base_file_id = ? AND r.record_locked = 1
+    GROUP BY f.table_id, r.base_record_id
+    ORDER BY f.table_id ASC, r.base_record_id ASC
+  `);
 
   const qUpsertRate = sql(`
     INSERT INTO forms_public_rate_limits (workspace_id, form_id, bucket_key, window_start, hit_count, updated_at)
@@ -230,6 +238,10 @@ export function sqliteForms(database: SqliteDatabase): FormsRepository {
         ? qListLockedByBaseTable.all(workspaceId, baseFileId, tableId)
         : qListLockedByBase.all(workspaceId, baseFileId)) as { base_record_id: string }[];
       return rows.map((row) => row.base_record_id);
+    },
+    listLockedBaseRecordsByTable: (workspaceId, baseFileId) => {
+      const rows = qListLockedByTable.all(workspaceId, baseFileId) as { table_id: string; base_record_id: string }[];
+      return rows.map((row) => ({ tableId: row.table_id, baseRecordId: row.base_record_id }));
     },
 
     incrementRateLimit: (workspaceId, formId, bucketKey, windowStart, now) => {

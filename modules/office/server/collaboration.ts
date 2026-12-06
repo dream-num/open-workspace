@@ -162,26 +162,184 @@ export async function reviewedRevision(context: { customData: CustomData; expect
 
 const denied = (message: string) => new CollabError("PERMISSION_DENIED", message);
 
-/** Checks whether any Base collaboration mutation attempts to edit/delete a locked form response record or its table/fields. */
-function changesetTouchesLockedBaseRecords(
+interface Json1Leaf {
+  path: (string | number)[];
+  op: Record<string, unknown>;
+}
+
+/** Flattens a JSON1 operation tree into leaf path+component entries; returns false if malformed so callers fail closed. */
+function collectJson1Leaves(node: unknown, prefix: (string | number)[], out: Json1Leaf[]): boolean {
+  if (!Array.isArray(node) || node.length === 0) return false;
+  const currentPath = [...prefix];
+  let i = 0;
+  while (i < node.length && (typeof node[i] === "string" || typeof node[i] === "number")) {
+    currentPath.push(node[i] as string | number);
+    i += 1;
+  }
+  if (i >= node.length) return false;
+  for (; i < node.length; i += 1) {
+    const item = node[i];
+    if (Array.isArray(item)) {
+      if (!collectJson1Leaves(item, currentPath, out)) return false;
+    } else if (item !== null && typeof item === "object") {
+      out.push({ path: currentPath, op: item as Record<string, unknown> });
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Structurally checks whether any Base collaboration mutation attempts to edit/delete a locked form response
+ * record, delete/change fields or schema on a table containing locked records, delete a locked table, or
+ * perform raw `cellData`/index edits not exclusively accompanying unlocked record mutations.
+ *
+ * Fails closed on unparseable or unrecognized non-permission Base mutations while allowing edits/inserts to
+ * unlocked records even if their text values happen to mention a locked record's 6-character ID.
+ */
+export function changesetTouchesLockedBaseRecords(
   mutations: readonly { id?: string; data?: string; params?: unknown }[],
-  lockedIds: readonly string[],
+  lockedByTable: ReadonlyMap<string, ReadonlySet<string>>,
 ): boolean {
-  if (!lockedIds.length || !mutations.length) return false;
+  if (lockedByTable.size === 0 || !mutations.length) return false;
   for (const mutation of mutations) {
     const mid = (mutation.id ?? "").toLowerCase();
-    if (mid.includes("permission")) continue;
-    if (mid.includes("delete-table") || mid.includes("remove-table") || mid.includes("delete-field") || mid.includes("remove-field")) {
+    if (mid === "base.mutation.set-permission-rule" || mid === "base.mutation.set-permission-rules" || mid.includes("permission")) {
+      continue;
+    }
+    if (mid !== "base.mutation.apply-base-json1") {
+      // Fail closed on any unrecognized non-permission edit mutation targeting a Base with locked records.
       return true;
     }
-    const serialized = typeof mutation.data === "string"
-      ? mutation.data
-      : mutation.params !== undefined
-        ? JSON.stringify(mutation.params)
-        : "";
-    if (!serialized) continue;
-    for (const lockedId of lockedIds) {
-      if (lockedId && serialized.includes(lockedId)) return true;
+
+    let op: unknown;
+    if (typeof mutation.data === "string") {
+      try {
+        const parsed = JSON.parse(mutation.data) as { op?: unknown } | null;
+        if (!parsed || typeof parsed !== "object" || !("op" in parsed)) return true;
+        op = parsed.op;
+      } catch {
+        return true;
+      }
+    } else if (mutation.params && typeof mutation.params === "object" && "op" in (mutation.params as Record<string, unknown>)) {
+      op = (mutation.params as { op?: unknown }).op;
+    } else {
+      return true;
+    }
+
+    if (op === null) continue;
+    const leaves: Json1Leaf[] = [];
+    if (!collectJson1Leaves(op, [], leaves)) return true;
+
+    const touchedUnlockedRecords = new Map<string, Set<string>>();
+    const touchedCellDataRows = new Map<string, Set<string>>();
+    const pickedRecordOrderSlots = new Map<string, Set<number>>();
+    const droppedRecordOrderSlots = new Map<string, Set<number>>();
+
+    for (const { path, op: comp } of leaves) {
+      if (path.length === 0) return true;
+      const rootKey = String(path[0]);
+
+      if (rootKey === "tableOrder") {
+        if (path.length === 1) return true;
+        if (typeof comp.r === "string" && lockedByTable.has(comp.r)) return true;
+        if (comp.p !== undefined) return true;
+        continue;
+      }
+
+      if (rootKey !== "tables") continue;
+      if (path.length === 1) return true;
+
+      const tableId = String(path[1]);
+      const lockedSet = lockedByTable.get(tableId);
+      if (!lockedSet || lockedSet.size === 0) continue;
+
+      // Removing or replacing the entire locked table (`["tables", tableId, { r: ... }]`).
+      if (path.length === 2) return true;
+
+      const section = String(path[2]);
+      if (section === "fieldOrder") {
+        if (path.length === 3) return true;
+        if (comp.r !== undefined || comp.p !== undefined || comp.d !== undefined) return true;
+        continue;
+      }
+
+      if (section === "fields") {
+        if (path.length === 3) return true;
+        // Allow strictly additive insertion of a brand-new field (`["tables", tableId, "fields", newFieldId, { i: {...} }]`),
+        // and refuse deleting or modifying any existing field on a table that has locked records.
+        const keys = Object.keys(comp);
+        const isPureNewFieldInsert = path.length === 4 && keys.length === 1 && keys[0] === "i";
+        if (!isPureNewFieldInsert) return true;
+        continue;
+      }
+
+      if (section === "primaryFieldId" || section === "rowIndex" || section === "rowId" || section === "colIndex" || section === "colId") {
+        return true;
+      }
+
+      if (section === "records") {
+        if (path.length === 3) return true;
+        const recId = String(path[3]);
+        if (lockedSet.has(recId)) return true;
+        let set = touchedUnlockedRecords.get(tableId);
+        if (!set) {
+          set = new Set<string>();
+          touchedUnlockedRecords.set(tableId, set);
+        }
+        set.add(recId);
+        continue;
+      }
+
+      if (section === "recordOrder") {
+        if (path.length === 3) return true;
+        if (comp.r !== undefined) {
+          if (typeof comp.r !== "string" || lockedSet.has(comp.r)) return true;
+        }
+        if (typeof comp.p === "number") {
+          let set = pickedRecordOrderSlots.get(tableId);
+          if (!set) {
+            set = new Set<number>();
+            pickedRecordOrderSlots.set(tableId, set);
+          }
+          set.add(comp.p);
+        }
+        if (typeof comp.d === "number") {
+          let set = droppedRecordOrderSlots.get(tableId);
+          if (!set) {
+            set = new Set<number>();
+            droppedRecordOrderSlots.set(tableId, set);
+          }
+          set.add(comp.d);
+        }
+        continue;
+      }
+
+      if (section === "cellData") {
+        if (path.length < 4) return true;
+        let set = touchedCellDataRows.get(tableId);
+        if (!set) {
+          set = new Set<string>();
+          touchedCellDataRows.set(tableId, set);
+        }
+        set.add(String(path[3]));
+        continue;
+      }
+    }
+
+    // Reject raw `cellData` edits unless exclusively accompanying unlocked record mutations on the same table.
+    for (const [tableId, cellRows] of touchedCellDataRows) {
+      const unlocked = touchedUnlockedRecords.get(tableId);
+      if (!unlocked || unlocked.size === 0 || cellRows.size > unlocked.size) return true;
+    }
+
+    // Reject JSON1 pick-without-drop removals from `recordOrder` on a locked table.
+    for (const [tableId, picked] of pickedRecordOrderSlots) {
+      const dropped = droppedRecordOrderSlots.get(tableId);
+      for (const slot of picked) {
+        if (!dropped?.has(slot)) return true;
+      }
     }
   }
   return false;
@@ -281,8 +439,8 @@ export function setUpCollaboration(options: CollaborationOptions) {
         if (lock?.locked) throw new CollabError("OT_CONFLICT", fileLockRefusalMessage(lock), { retryable: false });
       }
       if (unitInfo?.file?.kind === "base" && options.baseRecordLocks) {
-        const lockedIds = await options.baseRecordLocks()?.lockedRecordIds(unitInfo.file.workspace, changeset.unitID) ?? [];
-        if (lockedIds.length > 0 && changesetTouchesLockedBaseRecords(changeset.mutations ?? [], lockedIds)) {
+        const lockedByTable = await options.baseRecordLocks()?.lockedRecordsByTable(unitInfo.file.workspace, changeset.unitID);
+        if (lockedByTable && lockedByTable.size > 0 && changesetTouchesLockedBaseRecords(changeset.mutations ?? [], lockedByTable)) {
           throw denied("Locked form response records cannot be edited or deleted.");
         }
       }

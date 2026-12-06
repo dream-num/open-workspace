@@ -129,6 +129,7 @@ export const OFFICE_FORMS_PORT = token<OfficeFormsPort>(
  */
 export interface BaseRecordLocks {
   lockedRecordIds(workspace: string, baseFileId: string, tableId?: string): Promise<string[]>;
+  lockedRecordsByTable(workspace: string, baseFileId: string): Promise<Map<string, Set<string>>>;
 }
 
 /** Provided by `modules/forms`; optionally consumed on-use by `modules/office` & collaboration. */

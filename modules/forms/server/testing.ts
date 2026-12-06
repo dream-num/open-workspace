@@ -90,6 +90,10 @@ export function formsRepositoryTests(
       assert.deepEqual(await repo.listLockedBaseRecordIds("default", ids.baseFileId), ["rec-1", "rec-2"]);
       assert.deepEqual(await repo.listLockedBaseRecordIds("default", ids.baseFileId, "tbl-1"), ["rec-1", "rec-2"]);
       assert.deepEqual(await repo.listLockedBaseRecordIds("default", ids.baseFileId, "other-tbl"), []);
+      assert.deepEqual(await repo.listLockedBaseRecordsByTable("default", ids.baseFileId), [
+        { tableId: "tbl-1", baseRecordId: "rec-1" },
+        { tableId: "tbl-1", baseRecordId: "rec-2" },
+      ]);
 
       // Rate limits
       assert.equal(await repo.incrementRateLimit("default", "form-1", "ip:abc", 1000, now), 1);

@@ -18,9 +18,15 @@ import {
 } from "./index.ts";
 
 test("assertSafeRegex accepts safe patterns and refuses exponential and polynomial ReDoS constructs", () => {
+  // Normal business/validation regexes (IDs, email, URL, phone, UUID) must continue passing.
   assert.ok(assertSafeRegex("^[A-Z]{2,4}-\\d{3,6}$").test("AB-1234"));
+  assert.ok(assertSafeRegex("^(ORD|INV|PO)-\\d{4}-[A-Z]{2,4}$").test("ORD-2026-AB"));
   assert.ok(assertSafeRegex("^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$").test("ada@example.com"));
+  assert.ok(assertSafeRegex("^https?://[a-zA-Z0-9.-]+/[a-zA-Z0-9._/-]*$").test("https://example.com/docs/v1"));
   assert.ok(assertSafeRegex("^\\+?[0-9\\-\\s]{7,15}$").test("+1 555-0100"));
+  assert.ok(assertSafeRegex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").test("550e8400-e29b-41d4-a716-446655440000"));
+
+  // Round 1 exponential & polynomial ReDoS vectors
   assert.throws(() => assertSafeRegex("(a+)+$"), /ReDoS|nested/i);
   assert.throws(() => assertSafeRegex("(a|aa)+$"), /ReDoS|nested|alternating/i);
   assert.throws(() => assertSafeRegex("([a-z]+)*"), /ReDoS|nested/i);
@@ -34,6 +40,14 @@ test("assertSafeRegex accepts safe patterns and refuses exponential and polynomi
   assert.throws(() => assertSafeRegex("(foo)\\1"), /backreference/i);
   assert.throws(() => assertSafeRegex("(?<=foo)bar"), /lookahead|lookbehind/i);
   assert.throws(() => assertSafeRegex("a".repeat(201)), /exceeds/i);
+
+  // Round 2 cross-group, bounded-range, and repeated-alternation ReDoS vectors
+  assert.throws(() => assertSafeRegex("(\\w+)(\\w+)(\\w+)(\\w+)(\\w+)!$"), /ReDoS|unbounded|variable/i);
+  assert.throws(() => assertSafeRegex("\\w{1,100}a\\w{1,100}a\\w{1,100}a\\w{1,100}a\\w{1,100}!$"), /ReDoS|variable/i);
+  assert.throws(() => assertSafeRegex(`${"(a|aa)".repeat(25)}!$`), /ReDoS|alternat/i);
+  assert.throws(() => assertSafeRegex("([a-z]{1,100})([a-z]{1,100})([a-z]{1,100})([a-z]{1,100})([a-z]{1,100})!$"), /ReDoS|variable/i);
+  assert.throws(() => assertSafeRegex("(.*)(.*)(.*)(.*)!$"), /ReDoS|unbounded|variable/i);
+  assert.throws(() => assertSafeRegex(`${"(?:\\w+a)".repeat(5)}!$`), /ReDoS|variable/i);
 });
 
 test("validateFormStructure rejects javascript: and data: URLs in theme.headerImageUrl and layoutBlocks", () => {

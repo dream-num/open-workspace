@@ -21,6 +21,9 @@ import type {
 const MAX_REGEX_LENGTH = 200;
 const MAX_TEXT_TEST_LENGTH = 1024;
 const MAX_QUANTIFIER_BOUND = 100;
+const MAX_VARIABLE_QUANTIFIERS_PER_BRANCH = 3;
+const MAX_ALTERNATION_OPERATORS = 8;
+const MAX_ALTERNATING_GROUPS = 4;
 const MAX_OTHER_OPTION_LENGTH = 200;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_RE = /^\+?[\d\s().-]{6,24}$/;
@@ -37,9 +40,9 @@ export interface ValidationIssue {
 /**
  * Stack-based static check rejecting ReDoS-prone regular expression constructs in user-supplied patterns:
  * nested quantifiers (`(a+)+`, `(a*)*`, `(\w?\w?)+`), quantified or nested alternations (`(a|aa)+`, `((a|aa))+`),
- * numeric & named backreferences (`\1`–`\9`, `\k<...>`), lookarounds (`(?=`, `(?!`, `(?<=`, `(?<!`),
- * adjacent/sequential polynomial quantifiers (`\w+\w+`, `a+a+`, `a+b?a+`, `.*.*`, `[^x]+[^y]+`),
- * and patterns exceeding `MAX_REGEX_LENGTH`.
+ * excessive alternations (`(a|aa)` repeated), numeric & named backreferences (`\1`–`\9`, `\k<...>`),
+ * lookarounds (`(?=`, `(?!`, `(?<=`, `(?<!`), adjacent/sequential polynomial quantifiers across groups
+ * (`\w+\w+`, `(\w+)(\w+)`, `a+b?a+`, `.*.*`, `\w{1,100}a\w{1,100}...`), and overly long patterns.
  */
 export function assertSafeRegex(pattern: string): RegExp {
   if (typeof pattern !== "string" || pattern.length === 0) {
@@ -59,18 +62,22 @@ export function assertSafeRegex(pattern: string): RegExp {
   interface Frame {
     hasQuantifier: boolean;
     hasAlternation: boolean;
+    hasUnbounded: boolean;
     pendingUnbounded: boolean;
     pendingWildcard: boolean;
-    unboundedCount: number;
-    consecutiveVariable: number;
+    /** Cumulative variable-width quantifiers (`+`, `*`, `?`, `{m,}`, `{m,n}` with n>m) in the active branch. */
+    branchVariableCount: number;
+    /** Worst-case variable-width quantifier count across all alternation branches inside this frame. */
+    maxBranchVariableCount: number;
   }
   const makeFrame = (): Frame => ({
     hasQuantifier: false,
     hasAlternation: false,
+    hasUnbounded: false,
     pendingUnbounded: false,
     pendingWildcard: false,
-    unboundedCount: 0,
-    consecutiveVariable: 0,
+    branchVariableCount: 0,
+    maxBranchVariableCount: 0,
   });
 
   const stack: Frame[] = [makeFrame()];
@@ -78,6 +85,8 @@ export function assertSafeRegex(pattern: string): RegExp {
   let classNegated = false;
   let lastAtomKind: "none" | "literal" | "broad" | "wildcard" | "group" = "none";
   let lastWasQuantifier = false;
+  let totalAlternationOperators = 0;
+  let totalAlternatingGroups = 0;
 
   const isQuantifierStart = (idx: number): boolean => {
     const ch = pattern[idx];
@@ -94,18 +103,15 @@ export function assertSafeRegex(pattern: string): RegExp {
       if (frame.pendingUnbounded) {
         throw new Error("Validation pattern contains adjacent or overlapping unbounded quantifiers (ReDoS risk).");
       }
-      frame.unboundedCount += 1;
-      if (frame.unboundedCount > 3) {
-        throw new Error("Validation pattern contains too many unbounded quantifiers in one branch (ReDoS risk).");
-      }
+      frame.hasUnbounded = true;
       frame.pendingUnbounded = true;
       if (atomKind === "wildcard") frame.pendingWildcard = true;
-      frame.consecutiveVariable += 1;
+      frame.branchVariableCount += 1;
     } else if (kind === "variable") {
-      frame.consecutiveVariable += 1;
-      if (frame.consecutiveVariable > 3) {
-        throw new Error("Validation pattern contains too many consecutive variable quantifiers (ReDoS risk).");
-      }
+      frame.branchVariableCount += 1;
+    }
+    if (frame.branchVariableCount > MAX_VARIABLE_QUANTIFIERS_PER_BRANCH) {
+      throw new Error(`Validation pattern exceeds ${MAX_VARIABLE_QUANTIFIERS_PER_BRANCH} variable-width quantifiers in one branch (ReDoS risk).`);
     }
   };
 
@@ -139,7 +145,6 @@ export function assertSafeRegex(pattern: string): RegExp {
       const nextQuant = isQuantifierStart(i + 1);
       if (!isBroadEscape && !nextQuant && !frame.pendingWildcard) {
         frame.pendingUnbounded = false;
-        frame.consecutiveVariable = 0;
       }
       lastAtomKind = isBroadEscape ? "broad" : "literal";
       lastWasQuantifier = false;
@@ -173,11 +178,23 @@ export function assertSafeRegex(pattern: string): RegExp {
     }
 
     if (ch === "|") {
-      frame.hasAlternation = true;
+      totalAlternationOperators += 1;
+      if (totalAlternationOperators > MAX_ALTERNATION_OPERATORS) {
+        throw new Error(`Validation pattern exceeds ${MAX_ALTERNATION_OPERATORS} alternation operators (ReDoS risk).`);
+      }
+      if (!frame.hasAlternation) {
+        frame.hasAlternation = true;
+        if (stack.length > 1) {
+          totalAlternatingGroups += 1;
+          if (totalAlternatingGroups > MAX_ALTERNATING_GROUPS) {
+            throw new Error(`Validation pattern exceeds ${MAX_ALTERNATING_GROUPS} alternating groups (ReDoS risk).`);
+          }
+        }
+      }
+      frame.maxBranchVariableCount = Math.max(frame.maxBranchVariableCount, frame.branchVariableCount);
+      frame.branchVariableCount = 0;
       frame.pendingUnbounded = false;
       frame.pendingWildcard = false;
-      frame.unboundedCount = 0;
-      frame.consecutiveVariable = 0;
       lastAtomKind = "none";
       lastWasQuantifier = false;
       continue;
@@ -187,16 +204,25 @@ export function assertSafeRegex(pattern: string): RegExp {
       if (stack.length <= 1) throw new Error("Validation pattern has unbalanced parentheses.");
       const closed = stack.pop()!;
       const parent = stack[stack.length - 1];
+      const closedMaxVars = Math.max(closed.maxBranchVariableCount, closed.branchVariableCount);
       const next = pattern[i + 1];
       const quantified = next === "+" || next === "*" || next === "?" || next === "{";
       if (quantified && (closed.hasQuantifier || closed.hasAlternation)) {
         throw new Error("Validation pattern contains nested or alternating quantifiers that are unsafe (ReDoS risk).");
       }
-      // Propagate BOTH quantifier and alternation flags to parent so `((a|aa))+` is always caught.
+      if (parent.pendingUnbounded && closed.hasUnbounded) {
+        throw new Error("Validation pattern contains adjacent or overlapping unbounded quantifiers across groups (ReDoS risk).");
+      }
+      // Propagate quantifier, alternation, unbounded flags AND sum variable-width quantifier counts to parent.
       if (quantified || closed.hasQuantifier) parent.hasQuantifier = true;
       if (closed.hasAlternation) parent.hasAlternation = true;
+      if (closed.hasUnbounded) parent.hasUnbounded = true;
       if (closed.pendingUnbounded) parent.pendingUnbounded = true;
       if (closed.pendingWildcard) parent.pendingWildcard = true;
+      parent.branchVariableCount += closedMaxVars;
+      if (parent.branchVariableCount > MAX_VARIABLE_QUANTIFIERS_PER_BRANCH) {
+        throw new Error(`Validation pattern exceeds ${MAX_VARIABLE_QUANTIFIERS_PER_BRANCH} variable-width quantifiers in one branch (ReDoS risk).`);
+      }
       lastAtomKind = closed.pendingWildcard ? "wildcard" : "group";
       lastWasQuantifier = false;
       continue;
@@ -248,7 +274,8 @@ export function assertSafeRegex(pattern: string): RegExp {
       } else if (hasComma && max !== min) {
         applyQuantifier(frame, "variable", lastAtomKind);
       } else {
-        frame.hasQuantifier = true;
+        // Exact fixed `{n}` does NOT add variable-width backtracking.
+        applyQuantifier(frame, "fixed", lastAtomKind);
       }
       i = close;
       lastWasQuantifier = true;
@@ -267,11 +294,11 @@ export function assertSafeRegex(pattern: string): RegExp {
       continue;
     }
 
-    // Concrete single literal character: clears pendingUnbounded unless preceded by wildcard/negated class or quantified.
+    // Concrete single literal character clears pendingUnbounded (unless wildcard preceded),
+    // but NEVER resets the cumulative per-branch variable-width quantifier budget.
     const nextQuant = isQuantifierStart(i + 1);
     if (!nextQuant && !frame.pendingWildcard) {
       frame.pendingUnbounded = false;
-      frame.consecutiveVariable = 0;
     }
     lastAtomKind = "literal";
     lastWasQuantifier = false;

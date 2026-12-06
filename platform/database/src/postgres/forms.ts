@@ -187,6 +187,17 @@ export function postgresForms(database: PostgresDatabase): FormsRepository {
           `, [workspaceId, baseFileId])).rows;
       return rows.map((row) => row.base_record_id);
     },
+    async listLockedBaseRecordsByTable(on, workspaceId, baseFileId) {
+      const rows = (await on.query<{ table_id: string; base_record_id: string }>(`
+        SELECT f.table_id, r.base_record_id
+        FROM forms_responses r
+        INNER JOIN forms_definitions f ON f.workspace_id = r.workspace_id AND f.id = r.form_id
+        WHERE r.workspace_id = $1 AND f.base_file_id = $2 AND r.record_locked = 1
+        GROUP BY f.table_id, r.base_record_id
+        ORDER BY f.table_id COLLATE "C" ASC, r.base_record_id COLLATE "C" ASC
+      `, [workspaceId, baseFileId])).rows;
+      return rows.map((row) => ({ tableId: row.table_id, baseRecordId: row.base_record_id }));
+    },
 
     async incrementRateLimit(on, workspaceId, formId, bucketKey, windowStart, now) {
       const res = await on.query<{ hit_count: number }>(`

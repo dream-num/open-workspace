@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
+import { COLLABORATION, type Collaboration } from "@open-workspace/office-server/collaboration";
 import { AUTHORIZATION, type Authorization } from "@open-workspace/server-core/authorization";
 import { copilotScenario } from "./copilot-testing.ts";
 import { installed } from "./modules.ts";
@@ -81,17 +82,28 @@ async function setupWorkspace(
   extraEnv: Record<string, string> = {},
 ) {
   let authorization: Authorization | undefined;
-  const wrappedModules = installed.map((mod) =>
-    mod.manifest.id !== "forms"
-      ? mod
-      : {
-          ...mod,
-          start(ctx: Parameters<typeof mod.start>[0], services: Parameters<typeof mod.start>[1]) {
-            authorization = services.find(AUTHORIZATION);
-            return mod.start(ctx, services);
-          },
+  let collaboration: Collaboration | undefined;
+  const wrappedModules = installed.map((mod) => {
+    if (mod.manifest.id === "forms") {
+      return {
+        ...mod,
+        start(ctx: Parameters<typeof mod.start>[0], services: Parameters<typeof mod.start>[1]) {
+          authorization = services.find(AUTHORIZATION);
+          return mod.start(ctx, services);
         },
-  );
+      };
+    }
+    if (mod.manifest.id === "office") {
+      return {
+        ...mod,
+        start(ctx: Parameters<typeof mod.start>[0], services: Parameters<typeof mod.start>[1]) {
+          collaboration = services.find(COLLABORATION);
+          return mod.start(ctx, services);
+        },
+      };
+    }
+    return mod;
+  });
   const server = await accountsServer(context, {
     ...db,
     WORKSPACE_TESTING: "1",
@@ -130,7 +142,7 @@ async function setupWorkspace(
     return { value: value as T, isError: Boolean(result.isError) };
   };
 
-  return { ...server, authorization: authorization!, ada, bob, carol, ok, setSetting, mcpTool, call };
+  return { ...server, authorization: authorization!, collaboration, ada, bob, carol, ok, setSetting, mcpTool, call };
 }
 
 async function waitFor<T>(fn: () => Promise<T | undefined>, timeoutMs = 6000): Promise<T> {
@@ -1136,7 +1148,7 @@ copilotScenario("BP56 Security A: anonymous envelope hygiene (#1), guest/service
 // respondentInputEmail validation, allowOther cap, and atomic maxResponses.
 // ---------------------------------------------------------------------------
 copilotScenario("BP56 Security B: ReDoS (#3), collaboration & record-lock bypasses (#4), XSS URLs (#7), prefill empty allowlist (#8), graded edit & email validation (#9), allowOther & atomic maxResponses (#14)", async (context, db) => {
-  const { ada, bob, carol, ok, capability, call } = await setupWorkspace(context, db, {
+  const { ada, bob, carol, ok, capability, call, collaboration } = await setupWorkspace(context, db, {
     WORKSPACE_MODULES: `${MODULES},exchange`,
   });
 
@@ -1222,6 +1234,154 @@ copilotScenario("BP56 Security B: ReDoS (#3), collaboration & record-lock bypass
     table: quiz.tableId,
   }, ada)).status, 403, "delete_table must be refused when table has locked records");
   assert.equal((await capability("forms.response.delete", { id: sub.response.id }, ada)).status, 403, "locked response cannot be deleted");
+
+  // Round 2 Issue #2: Direct collaboration JSON1 enforcement on locked table:
+  // (a) Add an unlocked empty field, then verify deleting that empty field via collaboration is REFUSED;
+  // (b) Editing the locked record via collaboration is REFUSED;
+  // (c) Raw cellData edit via collaboration is REFUSED;
+  // (d) Inserting AND editing an unlocked record whose cell text contains the locked record's 6-char ID SUCCEEDS!
+  assert.ok(collaboration, "collaboration service active with exchange module");
+  const addedEmpty = await ok<{ fields: { id: string; name: string }[] }>("office.base.reshape", {
+    id: quiz.baseFileId,
+    change: "add_field",
+    table: quiz.tableId,
+    name: "EmptyCol",
+    type: "text",
+  }, ada);
+  const emptyFieldId = addedEmpty.fields.find((f) => f.name === "EmptyCol")!.id;
+  const adaCollabCaller = {
+    workspace: "default",
+    user: "ada",
+    context: {
+      workspace: "default",
+      actor: { id: "ada", name: "ada", kind: "person" as const },
+      role: "owner" as const,
+      scopes: ["read", "write"] as ("read" | "write")[],
+      channel: "http" as const,
+      requestId: "req-collab-lock-test",
+    },
+  };
+  const snapBefore = await collaboration.read(adaCollabCaller, quiz.baseFileId);
+  const tableSnap = (snapBefore.snapshot as {
+    tables: Record<string, { fieldOrder: string[]; fields: Record<string, unknown> }>;
+  }).tables[quiz.tableId];
+  const emptyIdx = tableSnap.fieldOrder.indexOf(emptyFieldId);
+  assert.ok(emptyIdx >= 0);
+
+  // (a) Deleting an empty field on a table with locked records via direct collaboration JSON1 MUST be refused!
+  await assert.rejects(
+    () => collaboration.submit(
+      adaCollabCaller,
+      quiz.baseFileId,
+      [{
+        id: "base.mutation.apply-base-json1",
+        params: {
+          unitId: quiz.baseFileId,
+          op: [
+            "tables",
+            quiz.tableId,
+            ["fieldOrder", emptyIdx, { r: emptyFieldId }],
+            ["fields", emptyFieldId, { r: tableSnap.fields[emptyFieldId] }],
+          ],
+        },
+      }],
+      snapBefore.revision,
+    ),
+    /locked|permission/i,
+    "deleting an empty field on a locked table via collaboration must be refused",
+  );
+
+  // (b) Editing the locked record directly via collaboration JSON1 MUST be refused!
+  await assert.rejects(
+    () => collaboration.submit(
+      adaCollabCaller,
+      quiz.baseFileId,
+      [{
+        id: "base.mutation.apply-base-json1",
+        params: {
+          unitId: quiz.baseFileId,
+          op: [
+            "tables",
+            quiz.tableId,
+            ["records", sub.response.baseRecordId, "values", quiz.questions[0].baseFieldId!, { r: "Initial answer", i: "Collab tampered" }],
+          ],
+        },
+      }],
+      snapBefore.revision,
+    ),
+    /locked|permission/i,
+    "editing a locked record via collaboration must be refused",
+  );
+
+  // (c) Raw cellData edit without unlocked record mutation MUST be refused!
+  await assert.rejects(
+    () => collaboration.submit(
+      adaCollabCaller,
+      quiz.baseFileId,
+      [{
+        id: "base.mutation.apply-base-json1",
+        params: {
+          unitId: quiz.baseFileId,
+          op: ["tables", quiz.tableId, "cellData", "0", "1", { i: { v: "CellData bypass", t: 1 } }],
+        },
+      }],
+      snapBefore.revision,
+    ),
+    /locked|permission/i,
+    "raw cellData edit on locked table must be refused",
+  );
+
+  // (d) Inserting AND editing an unlocked record whose text contains the locked record's 6-char ID SUCCEEDS!
+  const lockedSixCharId = sub.response.baseRecordId;
+  const insertedWithLockedMention = await ok<{ records: { id: string; values: Record<string, unknown> }[] }>(
+    "office.base.write",
+    {
+      id: quiz.baseFileId,
+      table: quiz.tableId,
+      records: [{ values: { Answer: `Follow-up referencing ${lockedSixCharId}` } }],
+    },
+    ada,
+  );
+  const unlockedRecId = insertedWithLockedMention.records[0].id;
+  assert.notEqual(unlockedRecId, lockedSixCharId);
+  const editedWithLockedMention = await ok<{ records: { id: string; values: Record<string, unknown> }[] }>(
+    "office.base.write",
+    {
+      id: quiz.baseFileId,
+      table: quiz.tableId,
+      records: [{ id: unlockedRecId, values: { Answer: `Edited note still mentioning ${lockedSixCharId}` } }],
+    },
+    ada,
+  );
+  assert.equal(editedWithLockedMention.records[0].values.Answer, `Edited note still mentioning ${lockedSixCharId}`);
+
+  // Round 2 Issue #4: Concurrent immediately-released quiz submissions (maxResponses: 1 AND limitOneResponse: true)
+  // MUST leave strictly 1 record in the bound smart table (zero locked orphans)!
+  const immediateQuiz = await ok<FormDefinition>("forms.form.create", {
+    title: "Immediate Release Concurrent Quiz",
+    sections: [{ id: "s1", title: "S1", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{
+      id: "q-mc", sectionId: "s1", order: 0, type: "multiple_choice", title: "2+2?", required: true,
+      options: [{ id: "o1", label: "4" }, { id: "o2", label: "5" }],
+      quiz: { points: 5, correctAnswers: ["4"] },
+    }],
+    quizConfig: { enabled: true, releaseMode: "immediately", lockRecordsOnGrade: true, showPointValues: true },
+    publishing: { audience: { kind: "organization" }, collectIdentity: "verified", maxResponses: 1, limitOneResponse: true },
+  }, ada);
+  await ok("forms.form.publish", { id: immediateQuiz.id, audience: { kind: "organization" } }, ada);
+
+  const quizBurst = await Promise.allSettled([
+    capability("forms.response.submit", { formId: immediateQuiz.id, answers: { "q-mc": "4" } }, bob),
+    capability("forms.response.submit", { formId: immediateQuiz.id, answers: { "q-mc": "4" } }, bob),
+    capability("forms.response.submit", { formId: immediateQuiz.id, answers: { "q-mc": "4" } }, carol),
+    capability("forms.response.submit", { formId: immediateQuiz.id, answers: { "q-mc": "4" } }, ada),
+  ]);
+  const quizStatuses = quizBurst.map((r) => (r.status === "fulfilled" ? r.value.status : -1));
+  assert.equal(quizStatuses.filter((s) => s === 200).length, 1, `strictly 1 immediate quiz submission may succeed, got ${JSON.stringify(quizStatuses)}`);
+  const immediateList = await ok<{ total: number }>("forms.response.list", { formId: immediateQuiz.id }, ada);
+  assert.equal(immediateList.total, 1);
+  const immediateBase = await ok<{ records: { id: string }[] }>("office.base.read", { id: immediateQuiz.baseFileId, table: immediateQuiz.tableId }, ada);
+  assert.equal(immediateBase.records.length, 1, "immediately-released quiz rollback must leave strictly 1 smart-table record (zero locked orphans)");
 
   // Finding #9: Graded quiz with lockRecordsOnGrade: false STILL refuses respondent edits + validates respondentInputEmail!
   const unlockedQuiz = await ok<FormDefinition>("forms.form.create", {
@@ -1330,6 +1490,21 @@ copilotScenario("BP56 Security C: challenge HMAC & rate-limited /challenge (#5),
   assert.equal((await call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/challenge`, undefined, chIp)).status, 200);
   assert.equal((await call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/challenge`, undefined, chIp)).status, 200);
   assert.equal((await call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/challenge`, undefined, chIp)).status, 429);
+
+  // Round 2 Issue #3: Concurrent unchallenged public burst MUST respect `publicChallengeAfter = 2`!
+  await setSetting("forms.public.challengeAfter", 2, 1);
+  await setSetting("forms.public.rateLimitPerIpPerMinute", 10, 1);
+  const burstIp = { "x-forwarded-for": "198.51.100.91" };
+  const burstResults = await Promise.allSettled(
+    Array.from({ length: 6 }, (_, idx) =>
+      call("POST", `/workspace-api/forms/public/${encodeURIComponent(token)}/responses`, { answers: { q1: `Burst ${idx}` } }, burstIp),
+    ),
+  );
+  const burstStatuses = burstResults.map((r) => (r.status === "fulfilled" ? r.value.status : -1));
+  const burstOk = burstStatuses.filter((s) => s === 200).length;
+  const burstChallenged = burstStatuses.filter((s) => s === 412).length;
+  assert.ok(burstOk <= 2 && burstOk >= 1, `at most 2 concurrent unchallenged submissions may succeed (got ${JSON.stringify(burstStatuses)})`);
+  assert.equal(burstOk + burstChallenged, 6, `all remaining burst submissions must require a challenge (got ${JSON.stringify(burstStatuses)})`);
 
   // Creator group policy sets `forms.public.allowed = false` for Bob -> uniform 404 on GET, /challenge, /responses!
   const restrictedGroup = await ok<{ id: string }>("organization.group.save", { name: "No Public Publishing" }, ada);

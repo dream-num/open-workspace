@@ -169,6 +169,31 @@ export function memoryForms(): FormsRepository {
       }
       return [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     },
+    async listLockedBaseRecordsByTable(workspaceId, baseFileId) {
+      const tableByForm = new Map<string, string>();
+      for (const f of forms.values()) {
+        if (f.workspaceId === workspaceId && f.baseFileId === baseFileId) {
+          tableByForm.set(f.id, f.tableId);
+        }
+      }
+      if (tableByForm.size === 0) return [];
+      const seen = new Set<string>();
+      const out: { tableId: string; baseRecordId: string }[] = [];
+      for (const r of responses.values()) {
+        const tableId = tableByForm.get(r.formId);
+        if (r.workspaceId === workspaceId && tableId && r.recordLocked) {
+          const pairKey = `${tableId}\0${r.baseRecordId}`;
+          if (!seen.has(pairKey)) {
+            seen.add(pairKey);
+            out.push({ tableId, baseRecordId: r.baseRecordId });
+          }
+        }
+      }
+      return out.sort((a, b) =>
+        (a.tableId < b.tableId ? -1 : a.tableId > b.tableId ? 1 : 0)
+        || (a.baseRecordId < b.baseRecordId ? -1 : a.baseRecordId > b.baseRecordId ? 1 : 0),
+      );
+    },
 
     async incrementRateLimit(workspaceId, formId, bucketKey, windowStart, now) {
       const key = k(workspaceId, formId, bucketKey, windowStart);

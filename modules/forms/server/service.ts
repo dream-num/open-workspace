@@ -256,6 +256,7 @@ export function createFormsService(options: FormsServiceOptions) {
   const now = options.now ?? Date.now;
   const submitRateLimiter = new FormsPublicRateLimiter();
   const challengeRateLimiter = new FormsPublicRateLimiter();
+  const inflightUnchallenged = new Map<string, number>();
   const uploadFolderLocks = new Map<string, Promise<string>>();
   let lastPrunedAt = 0;
 
@@ -1304,133 +1305,158 @@ export function createFormsService(options: FormsServiceOptions) {
 
       // Rate limit checks (bounded atomic LRU in-memory + DB persistence) & local HMAC-verified challenge.
       const ts = now();
-      await maybePrunePublicState(ts);
       const windowStart = Math.floor(ts / RATE_WINDOW_MS) * RATE_WINDOW_MS;
       const clientHash = hashClientIp(signingKey(), input.clientIp);
       const memIpKey = `${form.workspaceId}:${form.id}:ip:${clientHash}`;
       const memFormKey = `${form.workspaceId}:${form.id}:form:all`;
+
+      // Synchronously reserve in-flight unchallenged count BEFORE any further `await` so concurrent
+      // unchallenged bursts cannot race past `publicChallengeAfter`.
       const memIpHits = submitRateLimiter.count(memIpKey, ts);
       const memFormHits = submitRateLimiter.count(memFormKey, ts);
-
-      if (memIpHits >= pol.publicRateLimitPerIpPerMinute) {
-        throw new WorkspaceError("rate_limited", "Too many submissions from your network address. Please wait a minute and try again.", {
-          retryable: true,
-          retryAfter: 60,
-        });
-      }
-      if (memFormHits >= pol.publicRateLimitPerFormPerMinute) {
-        throw new WorkspaceError("rate_limited", "This form is receiving too many submissions right now. Please try again shortly.", {
-          retryable: true,
-          retryAfter: 60,
-        });
-      }
-
-      const dbIpHits = await repository.getRateLimitCount(form.workspaceId, form.id, `ip:${clientHash}`, windowStart);
-      const dbFormHits = await repository.getRateLimitCount(form.workspaceId, form.id, "form:all", windowStart);
-      const currentIpHits = Math.max(memIpHits, dbIpHits);
-      const currentFormHits = Math.max(memFormHits, dbFormHits);
-
-      if (currentIpHits >= pol.publicRateLimitPerIpPerMinute) {
-        throw new WorkspaceError("rate_limited", "Too many submissions from your network address. Please wait a minute and try again.", {
-          retryable: true,
-          retryAfter: 60,
-        });
-      }
-      if (currentFormHits >= pol.publicRateLimitPerFormPerMinute) {
-        throw new WorkspaceError("rate_limited", "This form is receiving too many submissions right now. Please try again shortly.", {
-          retryable: true,
-          retryAfter: 60,
-        });
+      let priorInflight = 0;
+      let reservedInflight = false;
+      const releaseInflight = () => {
+        if (!reservedInflight) return;
+        reservedInflight = false;
+        const cur = inflightUnchallenged.get(memIpKey) ?? 0;
+        if (cur <= 1) inflightUnchallenged.delete(memIpKey);
+        else inflightUnchallenged.set(memIpKey, cur - 1);
+      };
+      if (!input.challenge) {
+        priorInflight = inflightUnchallenged.get(memIpKey) ?? 0;
+        inflightUnchallenged.set(memIpKey, priorInflight + 1);
+        reservedInflight = true;
       }
 
-      const issueFreshChallenge = async (reason: "challenge_required" | "challenge_invalid", message: string): Promise<never> => {
-        const chCheck = challengeRateLimiter.checkTwo(
-          `${form.workspaceId}:${form.id}:ch-ip:${clientHash}`,
+      try {
+        if (memIpHits >= pol.publicRateLimitPerIpPerMinute) {
+          throw new WorkspaceError("rate_limited", "Too many submissions from your network address. Please wait a minute and try again.", {
+            retryable: true,
+            retryAfter: 60,
+          });
+        }
+        if (memFormHits >= pol.publicRateLimitPerFormPerMinute) {
+          throw new WorkspaceError("rate_limited", "This form is receiving too many submissions right now. Please try again shortly.", {
+            retryable: true,
+            retryAfter: 60,
+          });
+        }
+
+        await maybePrunePublicState(ts);
+        const dbIpHits = await repository.getRateLimitCount(form.workspaceId, form.id, `ip:${clientHash}`, windowStart);
+        const dbFormHits = await repository.getRateLimitCount(form.workspaceId, form.id, "form:all", windowStart);
+        const freshMemIpHits = submitRateLimiter.count(memIpKey, ts);
+        const freshMemFormHits = submitRateLimiter.count(memFormKey, ts);
+        const currentIpHits = Math.max(memIpHits + priorInflight, freshMemIpHits, dbIpHits);
+        const currentFormHits = Math.max(memFormHits, freshMemFormHits, dbFormHits);
+
+        if (currentIpHits >= pol.publicRateLimitPerIpPerMinute) {
+          throw new WorkspaceError("rate_limited", "Too many submissions from your network address. Please wait a minute and try again.", {
+            retryable: true,
+            retryAfter: 60,
+          });
+        }
+        if (currentFormHits >= pol.publicRateLimitPerFormPerMinute) {
+          throw new WorkspaceError("rate_limited", "This form is receiving too many submissions right now. Please try again shortly.", {
+            retryable: true,
+            retryAfter: 60,
+          });
+        }
+
+        const issueFreshChallenge = async (reason: "challenge_required" | "challenge_invalid", message: string): Promise<never> => {
+          const chCheck = challengeRateLimiter.checkTwo(
+            `${form.workspaceId}:${form.id}:ch-ip:${clientHash}`,
+            pol.publicRateLimitPerIpPerMinute,
+            `${form.workspaceId}:${form.id}:ch-form`,
+            pol.publicRateLimitPerFormPerMinute,
+            ts,
+          );
+          if (!chCheck.allowed) {
+            throw new WorkspaceError("rate_limited", "Too many verification challenge attempts. Please wait a minute and try again.", {
+              retryable: true,
+              retryAfter: chCheck.retryAfterSeconds,
+            });
+          }
+          const generated = generateLocalChallenge(signingKey(), form.workspaceId, form.id, clientHash, ts);
+          await repository.createChallenge({
+            workspaceId: form.workspaceId,
+            nonce: generated.payload.nonce,
+            formId: form.id,
+            clientHash,
+            expectedAnswer: generated.expectedAnswer,
+            expiresAt: generated.payload.expiresAt,
+            usedAt: null,
+          });
+          throw new WorkspaceError("precondition_failed", message, {
+            detail: {
+              reason,
+              challenge: {
+                nonce: generated.payload.nonce,
+                prompt: generated.payload.prompt,
+                token: generated.payload.token,
+                expiresAt: generated.payload.expiresAt,
+              },
+            },
+          });
+        };
+
+        if (currentIpHits >= pol.publicChallengeAfter) {
+          releaseInflight();
+          if (!input.challenge) {
+            await issueFreshChallenge("challenge_required", "Complete the verification challenge before submitting again.");
+          }
+          const sub = input.challenge!;
+          const hasValidShape = typeof sub.nonce === "string" && sub.nonce.length > 0
+            && typeof sub.token === "string" && sub.token.length > 0
+            && typeof sub.answer === "string" && sub.answer.trim().length > 0;
+          const storedChallenge = hasValidShape
+            ? await repository.getChallenge(form.workspaceId, sub.nonce)
+            : undefined;
+          const hmacOk = Boolean(
+            storedChallenge
+            && storedChallenge.formId === form.id
+            && storedChallenge.clientHash === clientHash
+            && storedChallenge.usedAt === null
+            && storedChallenge.expiresAt >= ts
+            && verifyChallengeToken(signingKey(), form.workspaceId, form.id, clientHash, storedChallenge.expiresAt, sub),
+          );
+          if (!hmacOk) {
+            await issueFreshChallenge("challenge_invalid", "The verification challenge token or answer was invalid or expired. Try the new challenge.");
+          }
+          // Atomically consume the single-use challenge nonce in DB (prevents concurrent replay).
+          const consumed = await repository.consumeChallenge(
+            form.workspaceId,
+            sub.nonce,
+            form.id,
+            clientHash,
+            sub.answer,
+            ts,
+          );
+          if (!consumed) {
+            await issueFreshChallenge("challenge_invalid", "The verification challenge answer was invalid or expired. Try the new challenge.");
+          }
+        }
+
+        // Atomically claim the submission rate-limit slot (and hand off from `inflightUnchallenged` synchronously).
+        const slot = submitRateLimiter.checkTwo(
+          memIpKey,
           pol.publicRateLimitPerIpPerMinute,
-          `${form.workspaceId}:${form.id}:ch-form`,
+          memFormKey,
           pol.publicRateLimitPerFormPerMinute,
           ts,
         );
-        if (!chCheck.allowed) {
-          throw new WorkspaceError("rate_limited", "Too many verification challenge attempts. Please wait a minute and try again.", {
+        releaseInflight();
+        if (!slot.allowed) {
+          throw new WorkspaceError("rate_limited", slot.bucket === "a"
+            ? "Too many submissions from your network address. Please wait a minute and try again."
+            : "This form is receiving too many submissions right now. Please try again shortly.", {
             retryable: true,
-            retryAfter: chCheck.retryAfterSeconds,
+            retryAfter: slot.retryAfterSeconds,
           });
         }
-        const generated = generateLocalChallenge(signingKey(), form.workspaceId, form.id, clientHash, ts);
-        await repository.createChallenge({
-          workspaceId: form.workspaceId,
-          nonce: generated.payload.nonce,
-          formId: form.id,
-          clientHash,
-          expectedAnswer: generated.expectedAnswer,
-          expiresAt: generated.payload.expiresAt,
-          usedAt: null,
-        });
-        throw new WorkspaceError("precondition_failed", message, {
-          detail: {
-            reason,
-            challenge: {
-              nonce: generated.payload.nonce,
-              prompt: generated.payload.prompt,
-              token: generated.payload.token,
-              expiresAt: generated.payload.expiresAt,
-            },
-          },
-        });
-      };
-
-      if (currentIpHits >= pol.publicChallengeAfter) {
-        if (!input.challenge) {
-          await issueFreshChallenge("challenge_required", "Complete the verification challenge before submitting again.");
-        }
-        const sub = input.challenge!;
-        const hasValidShape = typeof sub.nonce === "string" && sub.nonce.length > 0
-          && typeof sub.token === "string" && sub.token.length > 0
-          && typeof sub.answer === "string" && sub.answer.trim().length > 0;
-        const storedChallenge = hasValidShape
-          ? await repository.getChallenge(form.workspaceId, sub.nonce)
-          : undefined;
-        const hmacOk = Boolean(
-          storedChallenge
-          && storedChallenge.formId === form.id
-          && storedChallenge.clientHash === clientHash
-          && storedChallenge.usedAt === null
-          && storedChallenge.expiresAt >= ts
-          && verifyChallengeToken(signingKey(), form.workspaceId, form.id, clientHash, storedChallenge.expiresAt, sub),
-        );
-        if (!hmacOk) {
-          await issueFreshChallenge("challenge_invalid", "The verification challenge token or answer was invalid or expired. Try the new challenge.");
-        }
-        // Atomically consume the single-use challenge nonce in DB (prevents concurrent replay).
-        const consumed = await repository.consumeChallenge(
-          form.workspaceId,
-          sub.nonce,
-          form.id,
-          clientHash,
-          sub.answer,
-          ts,
-        );
-        if (!consumed) {
-          await issueFreshChallenge("challenge_invalid", "The verification challenge answer was invalid or expired. Try the new challenge.");
-        }
-      }
-
-      // Atomically claim the submission rate-limit slot before any DB writes (prevents burst TOCTOU).
-      const slot = submitRateLimiter.checkTwo(
-        memIpKey,
-        pol.publicRateLimitPerIpPerMinute,
-        memFormKey,
-        pol.publicRateLimitPerFormPerMinute,
-        ts,
-      );
-      if (!slot.allowed) {
-        throw new WorkspaceError("rate_limited", slot.bucket === "a"
-          ? "Too many submissions from your network address. Please wait a minute and try again."
-          : "This form is receiving too many submissions right now. Please try again shortly.", {
-          retryable: true,
-          retryAfter: slot.retryAfterSeconds,
-        });
+      } finally {
+        releaseInflight();
       }
 
       await repository.incrementRateLimit(form.workspaceId, form.id, `ip:${clientHash}`, windowStart, ts);
@@ -2086,15 +2112,11 @@ export function createFormsService(options: FormsServiceOptions) {
       context: publishContext,
     });
 
-    // 4. Auto-grade quiz if enabled & lock record if immediately released!
+    // 4. Auto-grade quiz if enabled; defer Bases record lock until AFTER atomic commit succeeds
+    // so concurrent dedup/maxResponses rollbacks can delete the extra Base record cleanly (no locked orphans).
     const ts = now();
     const grade = gradeQuizResponse(form, normalized, {}, path.reachableQuestionIds);
-    let recordLocked = false;
-    if (form.quizConfig.enabled && grade.gradeStatus === "released" && form.quizConfig.lockRecordsOnGrade !== false) {
-      const ownerCaller = callerOf(ownerContextOf(form.workspaceId, ownerId, publishContext));
-      await officeForms.setRecordsReadOnly(ownerCaller, form.baseFileId, form.tableId, [written.recordId], true).catch(() => undefined);
-      recordLocked = true;
-    }
+    const shouldLockRecord = form.quizConfig.enabled && grade.gradeStatus === "released" && form.quizConfig.lockRecordsOnGrade !== false;
 
     const responseId = randomUUID();
     const stored: StoredFormResponse = {
@@ -2111,7 +2133,7 @@ export function createFormsService(options: FormsServiceOptions) {
       gradeReleasedAt: form.quizConfig.enabled && grade.gradeStatus === "released" ? ts : null,
       manualGrades: {},
       answers: normalized,
-      recordLocked,
+      recordLocked: shouldLockRecord,
       version: 1,
       createdAt: ts,
       updatedAt: ts,
@@ -2182,13 +2204,18 @@ export function createFormsService(options: FormsServiceOptions) {
       throw new WorkspaceError("conflict", "You have already submitted a response to this form.");
     }
 
+    if (shouldLockRecord) {
+      const ownerCaller = callerOf(ownerContextOf(form.workspaceId, ownerId, publishContext));
+      await officeForms.setRecordsReadOnly(ownerCaller, form.baseFileId, form.tableId, [written.recordId], true).catch(() => undefined);
+    }
+
     await syncLinkedSheetIfConfigured(form, publishContext);
 
     return {
       response: sanitizeResponseForRespondent(form, toResponseView(form, stored), { isPublic: isPublicUnauthenticated }),
       confirmationMessage: form.postSubmit.confirmationMessage,
       showSubmitAnother: form.postSubmit.showSubmitAnother && !form.publishing.limitOneResponse,
-      allowEditAfterSubmit: form.publishing.allowEditAfterSubmit && !form.publishing.anonymousInternal && !recordLocked,
+      allowEditAfterSubmit: form.publishing.allowEditAfterSubmit && !form.publishing.anonymousInternal && !shouldLockRecord,
     };
   }
 }

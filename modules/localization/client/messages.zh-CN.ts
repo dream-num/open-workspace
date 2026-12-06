@@ -84,4 +84,12 @@ export default {
   "localization.packs.restores": "恢复版本 {version}",
   "localization.packs.restore": "重新发布",
   "localization.packs.restoreVersion": "重新发布版本 {version}",
+  "localization.learning.title": "AI 学习数据告知",
+  "localization.learning.contentOn": "你所在部门已对以下应用开启内容采集：{apps}。",
+  "localization.learning.contentOff": "你所在部门未开启内容采集。除非你选择退出，否则仅收集不含内容的结构化工作流信号。",
+  "localization.learning.optOutContent": "退出用于模型训练的内容采集",
+  "localization.learning.optOutStructure": "退出仅结构化工作流信号采集",
+  "localization.learning.requestErasure": "删除我的学习数据",
+  "localization.learning.saved": "学习数据隐私偏好已保存。",
+  "localization.learning.erased": "已记录你的学习数据删除请求。",
 };

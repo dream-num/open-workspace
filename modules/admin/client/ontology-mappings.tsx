@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import RecurringTopics from "./recurring-topics";
@@ -10,8 +10,27 @@ import {
 
 type Review = { changes: MappingPreview; version?: number };
 
+export interface OntologyFocusRequest {
+  termId: string;
+  kind: "type" | "relation";
+  createFromSource?: string;
+  seq: number;
+}
+
 /** Organization terms and field projections use the same checked graph as the example picker. */
-export default function OntologyMappings({ workspace, onPublished, suggestions }: { workspace: string; onPublished(revision: number): void; suggestions: boolean }) {
+export default function OntologyMappings({
+  workspace,
+  onPublished,
+  suggestions,
+  focusRequest,
+  externalRevision,
+}: {
+  workspace: string;
+  onPublished(revision: number): void;
+  suggestions: boolean;
+  focusRequest?: OntologyFocusRequest;
+  externalRevision?: number;
+}) {
   const t = useT();
   const [catalog, setCatalog] = useState<OntologyDescription>();
   const [state, setState] = useState<OntologyMappingState>();
@@ -22,6 +41,8 @@ export default function OntologyMappings({ workspace, onPublished, suggestions }
   const [term, setTerm] = useState("");
   const [busy, setBusy] = useState(false), [failure, setFailure] = useState("");
   const [reload, setReload] = useState(0);
+  const [focusedTermId, setFocusedTermId] = useState("");
+  const sectionRef = useRef<HTMLElement>(null);
   useEffect(() => {
     let current = true;
     void Promise.all([callCapability<OntologyMappingState>("knowledge.ontology.settings", {}),
@@ -29,7 +50,28 @@ export default function OntologyMappings({ workspace, onPublished, suggestions }
       if (current) { setState(settings); setMappings(settings.mappings); setCatalog(description); setFailure(""); setReview(undefined); setVersion(undefined); }
     }, err => { if (current) setFailure(errorText(err)); });
     return () => { current = false; };
-  }, [workspace, reload]);
+  }, [workspace, reload, externalRevision]);
+  useEffect(() => {
+    if (!focusRequest) return;
+    if (focusRequest.createFromSource) {
+      const base = focusRequest.createFromSource.replace(/[^A-Za-z0-9]/g, "");
+      const suggestedId = focusRequest.kind === "type"
+        ? `org.${base ? base[0].toUpperCase() + base.slice(1) : "Custom"}`
+        : `org.${base ? base[0].toLowerCase() + base.slice(1) : "custom"}`;
+      setMappings((prev) => {
+        if (prev.some((m) => m.id === suggestedId)) return prev;
+        return [...prev, { id: suggestedId, kind: focusRequest.kind, source: focusRequest.createFromSource!, description: "" }];
+      });
+      setFocusedTermId(suggestedId);
+    } else {
+      setFocusedTermId(focusRequest.termId);
+    }
+    requestAnimationFrame(() => {
+      const target = sectionRef.current?.querySelector<HTMLElement>(`[data-mapping-id="${CSS.escape(focusRequest.termId)}"]`) ?? sectionRef.current;
+      target?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      target?.querySelector<HTMLInputElement>("input")?.focus();
+    });
+  }, [focusRequest]);
   const dirty = JSON.stringify(state?.mappings) !== JSON.stringify(mappings);
   function edit(next: OntologyMapping[]) { setMappings(next); setReview(undefined); setFailure(""); }
   function update(at: number, patch: Partial<OntologyMapping>) { edit(mappings.map((item, i) => i === at ? { ...item, ...patch } : item)); }
@@ -51,19 +93,19 @@ export default function OntologyMappings({ workspace, onPublished, suggestions }
         ...(action === "draft" ? { mappings } : action === "restore" ? { version: review?.version } : {}) };
       const result = await callCapability<OntologyMappingState>("knowledge.ontology.change", input);
       setState(result); setMappings(result.mappings); setReview(undefined); setVersion(undefined);
-      if (action !== "draft") onPublished(result.revision);
+      onPublished(result.revision);
     } catch (err) { setFailure(errorText(err)); setReview(undefined); }
     finally { setBusy(false); }
   }
-  return <section aria-label={t("admin.mappings.title")}>
+  return <section ref={sectionRef} aria-label={t("admin.mappings.title")}>
     <h2>{t("admin.mappings.title")}</h2>
     {failure && <p className="ad-error" role="alert">{t(failure)} <button type="button" className="ad-button" onClick={() => setReload(n => n + 1)}>{t("admin.mappings.reload")}</button></p>}
     {suggestions && state && <RecurringTopics key={workspace + ":" + state.revision} workspace={workspace} revision={state.revision} dirty={dirty || busy} onDraft={next => {
-      setState(next); setMappings(next.mappings); setReview(undefined); setVersion(undefined); setFailure("");
+      setState(next); setMappings(next.mappings); setReview(undefined); setVersion(undefined); setFailure(""); onPublished(next.revision);
     }}/>}
     {state && catalog && <fieldset className="ad-card" disabled={busy}>
       <legend>{t("admin.mappings.revisions", { draft: state.revision, active: state.published })}</legend>
-      {mappings.map((item, i) => <fieldset key={i} className="ad-card">
+      {mappings.map((item, i) => <fieldset key={i} data-mapping-id={item.id} className={`ad-card${focusedTermId === item.id ? " ad-onto-focused" : ""}`}>
         <legend>{t(item.kind === "type" ? "admin.mappings.type" : "admin.mappings.relation")}</legend>
         <label>{t("admin.mappings.id")} <input className="ad-input" value={item.id} onChange={e => update(i, { id: e.target.value })}/></label>
         <label>{t("admin.mappings.source")} <select className="ad-input" value={item.source} onChange={e => update(i, { source: e.target.value, topic: undefined })}>

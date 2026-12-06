@@ -78,7 +78,7 @@ import { notificationTexts } from "./notification-texts.ts";
 import { AGENT_RESOURCE, workCapabilities, workEvents } from "./work-capabilities.ts";
 import { agentFeed } from "./feed.ts";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
-import { createWork, workSettings } from "./work.ts";
+import { createWork, validateWakeChange, workSettings } from "./work.ts";
 import { skillCapabilityList, skillEventDefinitions } from "./skill-capabilities.ts";
 import { createSkills, personalSkillsSetting } from "./skills.ts";
 import { approvalSetting, createFlowAgents } from "./flows.ts";
@@ -357,9 +357,10 @@ export const copilot: ServerModule = {
       },
     });
 
-    configuration.onChange("copilot", async (scope, _at, changes, _reader, context) => {
+    configuration.onChange("copilot", async (scope, at, changes, reader, context) => {
+      await validateWakeChange(scope, at, changes, reader);
       const rules = changes.map(({ key }) => key).filter((key) => agentRuleKeys.includes(key) || key === WAKE_MINUTES_SETTING || key === WAKE_SCHEDULE_SETTING);
-      if (rules.length && context && events && (scope === "user" || scope === "organization" || scope === "group")) {
+      if (rules.length && context && events && (scope === "user" || scope === "organization" || scope === "department" || scope === "group")) {
         await events.publish(context, "copilot.policy.changed", { scope: scope === "user" ? "person" : scope, rules, ...(scope === "user" ? { user: context.actor.id } : {}) });
       }
       const items = changes.map(({ key }) => key).filter((key) => key === "copilot.profile" || key.startsWith("copilot.profile.") || key === POLICY).map((key) => key === "copilot.profile" ? "instructions" : key.replace(/^copilot\.(profile\.)?/, ""));

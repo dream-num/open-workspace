@@ -4,7 +4,10 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import type { SettingTranslation } from "@open-workspace/core/configuration";
 import { errorText } from "@open-workspace/client-core/shell";
-import { APPOINTMENT_RULES, MEETING_POLICY_RULES, SPACE_POLICY_RULES, type AgentView } from "@open-workspace/copilot-contracts";
+import {
+  APPOINTMENT_RULES, MEETING_POLICY_RULES, SPACE_POLICY_RULES, WAKE_CONCURRENCY_SETTING, WAKE_MIN_MINUTES_SETTING, WAKE_MINUTES_SETTING,
+  type AgentView, type WakePreview,
+} from "@open-workspace/copilot-contracts";
 import { officeReviewCapabilities } from "@open-workspace/core/office-review";
 import {
   PENDING_CHANGES_AUTONOMOUS_SETTING,
@@ -31,7 +34,7 @@ import "./copilot.css";
  * - Activity: recent appointed agent actions, delegation IDs and link to the full Audit log.
  */
 
-const TABS = ["agents", "meetings", "spaces", "pending", "activity"] as const;
+const TABS = ["agents", "cadence", "meetings", "spaces", "pending", "activity"] as const;
 type Tab = (typeof TABS)[number];
 
 interface SettingEntry {
@@ -47,6 +50,7 @@ interface SettingEntry {
   own?: { value?: unknown; version: number; lock?: string };
 }
 interface GroupItem { id: string; name: string }
+interface DepartmentItem { id: string; name: string; displayPath?: string }
 interface FeatureItem {
   id: string; name: string; translations?: Record<string, { name?: string; description?: string }>;
   enabled: boolean; availability: { state: string; reason?: string };
@@ -424,6 +428,179 @@ function PendingSafetyPanel() {
   </>;
 }
 
+function WakeCadencePanel() {
+  const t = useT();
+  const [scope, setScope] = useState<"organization" | "department" | "group">("organization");
+  const [departments, setDepartments] = useState<DepartmentItem[]>([]);
+  const [groups, setGroups] = useState<GroupItem[]>([]);
+  const [targetId, setTargetId] = useState("");
+  const [wakeMinutes, setWakeMinutes] = useState("10");
+  const [minMinutes, setMinMinutes] = useState("1");
+  const [concurrency, setConcurrency] = useState("4");
+  const [versions, setVersions] = useState<Record<string, number>>({});
+  const [preview, setPreview] = useState<WakePreview>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    void callCapability<{ departments?: DepartmentItem[] } | DepartmentItem[]>("organization.department.list", {})
+      .then((res) => setDepartments(Array.isArray(res) ? res : res.departments ?? []))
+      .catch(() => setDepartments([]));
+    void callCapability<{ groups?: GroupItem[] } | GroupItem[]>("organization.group.list", {})
+      .then((res) => setGroups(Array.isArray(res) ? res : res.groups ?? []))
+      .catch(() => setGroups([]));
+  }, []);
+
+  const loadSettings = useCallback(async () => {
+    if (scope !== "organization" && !targetId) return;
+    setError("");
+    try {
+      const list = await callCapability<SettingEntry[]>("admin.setting.list", {
+        scope,
+        ...(scope === "department" ? { departmentId: targetId } : scope === "group" ? { groupId: targetId } : {}),
+      });
+      const map = new Map(list.map((entry) => [entry.key, entry]));
+      const wm = map.get(WAKE_MINUTES_SETTING);
+      const wmin = map.get(WAKE_MIN_MINUTES_SETTING);
+      const wcon = map.get(WAKE_CONCURRENCY_SETTING);
+      if (wm) setWakeMinutes(String(wm.own?.value ?? wm.effective.value ?? 10));
+      if (wmin) setMinMinutes(String(wmin.own?.value ?? wmin.effective.value ?? 1));
+      if (wcon) setConcurrency(String(wcon.own?.value ?? wcon.effective.value ?? 4));
+      setVersions({
+        [WAKE_MINUTES_SETTING]: wm?.own?.version ?? 0,
+        [WAKE_MIN_MINUTES_SETTING]: wmin?.own?.version ?? 0,
+        [WAKE_CONCURRENCY_SETTING]: wcon?.own?.version ?? 0,
+      });
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+  }, [scope, targetId]);
+
+  useEffect(() => { void loadSettings(); }, [loadSettings]);
+
+  const parsedMinutes = Number(wakeMinutes);
+  const parsedConcurrency = Number(concurrency);
+  useEffect(() => {
+    if (!Number.isInteger(parsedMinutes) || parsedMinutes < 1 || parsedMinutes > 1440) { setPreview(undefined); return; }
+    if (scope !== "organization" && !targetId) { setPreview(undefined); return; }
+    let cancelled = false;
+    void callCapability<WakePreview>("copilot.wake.preview", {
+      scope,
+      ...(scope !== "organization" ? { targetId } : {}),
+      wakeMinutes: parsedMinutes,
+      ...(Number.isInteger(parsedConcurrency) && parsedConcurrency >= 1 && parsedConcurrency <= 64 ? { concurrency: parsedConcurrency } : {}),
+    }).then((res) => { if (!cancelled) setPreview(res); }, () => { if (!cancelled) setPreview(undefined); });
+    return () => { cancelled = true; };
+  }, [scope, targetId, parsedMinutes, parsedConcurrency]);
+
+  async function saveCadence() {
+    if (!Number.isInteger(parsedMinutes) || parsedMinutes < 1 || parsedMinutes > 1440) {
+      setError(t("copilot.adminControls.cadence.invalidMinutes"));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const targetArgs = scope === "department" ? { departmentId: targetId } : scope === "group" ? { groupId: targetId } : {};
+      await callCapability("admin.setting.change", {
+        key: WAKE_MINUTES_SETTING,
+        scope,
+        ...targetArgs,
+        value: parsedMinutes,
+        expectedVersion: versions[WAKE_MINUTES_SETTING] ?? 0,
+      });
+      const parsedMin = Number(minMinutes);
+      if (Number.isInteger(parsedMin) && parsedMin >= 1 && parsedMin <= 1440) {
+        await callCapability("admin.setting.change", {
+          key: WAKE_MIN_MINUTES_SETTING,
+          scope,
+          ...targetArgs,
+          value: parsedMin,
+          expectedVersion: versions[WAKE_MIN_MINUTES_SETTING] ?? 0,
+        }).catch(() => undefined);
+      }
+      if (scope === "organization" && Number.isInteger(parsedConcurrency) && parsedConcurrency >= 1 && parsedConcurrency <= 64) {
+        await callCapability("admin.setting.change", {
+          key: WAKE_CONCURRENCY_SETTING,
+          scope: "organization",
+          value: parsedConcurrency,
+          expectedVersion: versions[WAKE_CONCURRENCY_SETTING] ?? 0,
+        });
+      }
+      await loadSettings();
+      setNotice(t("copilot.adminControls.saved"));
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section aria-label={t("copilot.adminControls.cadence.title")}>
+    <p className="ad-lead">{t("copilot.adminControls.cadence.lead")}</p>
+    <div className="ad-filters">
+      <label className="ad-field">{t("copilot.adminControls.scope")}
+        <select className="ad-input" aria-label={t("copilot.adminControls.scope")} value={scope}
+          onChange={(event) => { setScope(event.target.value as "organization" | "department" | "group"); setTargetId(""); }}>
+          <option value="organization">{t("copilot.adminControls.scope.organization")}</option>
+          {departments.length > 0 && <option value="department">{t("copilot.adminControls.cadence.scopeDepartment")}</option>}
+          {groups.length > 0 && <option value="group">{t("copilot.adminControls.scope.group")}</option>}
+        </select>
+      </label>
+      {scope === "department" && <label className="ad-field">{t("copilot.adminControls.cadence.department")}
+        <select className="ad-input" aria-label={t("copilot.adminControls.cadence.department")} value={targetId} onChange={(event) => setTargetId(event.target.value)}>
+          <option value="">{t("copilot.adminControls.cadence.chooseDepartment")}</option>
+          {departments.map((dept) => <option key={dept.id} value={dept.id}>{dept.displayPath ?? dept.name}</option>)}
+        </select>
+      </label>}
+      {scope === "group" && <label className="ad-field">{t("copilot.adminControls.group")}
+        <select className="ad-input" aria-label={t("copilot.adminControls.group")} value={targetId} onChange={(event) => setTargetId(event.target.value)}>
+          <option value="">{t("copilot.adminControls.chooseGroup")}</option>
+          {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+        </select>
+      </label>}
+    </div>
+    {error && <p className="ad-error" role="alert">{error}</p>}
+    {notice && <p className="ad-message" role="status">{notice}</p>}
+    <div className="ad-section">
+      <h2>{t("copilot.adminControls.cadence.settingsHeading")}</h2>
+      <div className="ad-filters">
+        <label className="ad-field">{t("copilot.adminControls.cadence.intervalLabel")}
+          <input className="ad-input" type="number" min={1} max={1440} value={wakeMinutes}
+            onChange={(event) => setWakeMinutes(event.target.value)} disabled={busy}/>
+        </label>
+        <label className="ad-field">{t("copilot.adminControls.cadence.minIntervalLabel")}
+          <input className="ad-input" type="number" min={1} max={1440} value={minMinutes}
+            onChange={(event) => setMinMinutes(event.target.value)} disabled={busy}/>
+        </label>
+        {scope === "organization" && <label className="ad-field">{t("copilot.adminControls.cadence.concurrencyLabel")}
+          <input className="ad-input" type="number" min={1} max={64} value={concurrency}
+            onChange={(event) => setConcurrency(event.target.value)} disabled={busy}/>
+        </label>}
+      </div>
+      <p><button type="button" className="ad-button" disabled={busy || (scope !== "organization" && !targetId)} onClick={() => void saveCadence()}>
+        {t("copilot.adminControls.save")}
+      </button></p>
+    </div>
+    {preview && <div className="ad-section" data-testid="wake-preview">
+      <h2>{t("copilot.adminControls.cadence.previewHeading")}</h2>
+      <p className="ad-hint">{t("copilot.adminControls.cadence.idleGuarantee")}</p>
+      <table className="ad-table" aria-label={t("copilot.adminControls.cadence.previewHeading")}>
+        <tbody>
+          <tr><th>{t("copilot.adminControls.cadence.affectedPeople")}</th><td>{preview.affectedPeople}</td></tr>
+          <tr><th>{t("copilot.adminControls.cadence.wakesPerMonth")}</th><td>{preview.totalWakesPerMonth}</td></tr>
+          <tr><th>{t("copilot.adminControls.cadence.estimatedSpend")}</th><td>${preview.estimatedMonthlySpendUsd.toFixed(2)}</td></tr>
+          <tr><th>{t("copilot.adminControls.cadence.peakRate")}</th><td>{preview.peakWakesPerMinute} / min</td></tr>
+          <tr><th>{t("copilot.adminControls.cadence.recommendedConcurrency")}</th><td>{preview.recommendedConcurrency}</td></tr>
+          <tr><th>{t("copilot.adminControls.cadence.queueWait")}</th><td>{preview.estimatedQueueWaitSeconds}s</td></tr>
+        </tbody>
+      </table>
+    </div>}
+  </section>;
+}
+
 function ActivityPanel() {
   const t = useT();
   const locale = useLocale();
@@ -498,6 +675,7 @@ export default function AdminAgents({ route = "" }: Partial<AdminPageProps>) {
         </tr>)}</tbody>
       </table>}
     </>}
+    {tab === "cadence" && <WakeCadencePanel/>}
     {tab === "meetings" && <PolicyControlsPanel area="meetings" ruleKeys={MEETING_RULE_KEYS} limitKeys={MEETING_LIMIT_KEYS} featureIds={MEETING_FEATURES}/>}
     {tab === "spaces" && <PolicyControlsPanel area="spaces" ruleKeys={SPACE_RULE_KEYS} limitKeys={SPACE_LIMIT_KEYS} featureIds={SPACE_FEATURES}/>}
     {tab === "pending" && <PendingSafetyPanel/>}

@@ -11,7 +11,7 @@ const DAY = 24 * 60 * MINUTE;
 export function normalizeWakeSchedule(value: unknown): string {
   if (typeof value !== "string") throw new WorkspaceError("invalid_input", "Choose a recurring interval.");
   const rule = parseRepeatInterval(value);
-  if (rule.freq === "MINUTELY" && rule.interval < 5) throw new WorkspaceError("invalid_input", "Allow at least five minutes between scheduled checks.");
+  if (rule.freq === "MINUTELY" && rule.interval < 1) throw new WorkspaceError("invalid_input", "Allow at least one minute between scheduled checks.");
   if (rule.freq === "YEARLY" && rule.interval > 100 || rule.freq === "MONTHLY" && rule.interval > 1200)
     throw new WorkspaceError("invalid_input", "The interval must be within 100 calendar years.");
   return formatRecurrence(rule);

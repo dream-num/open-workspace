@@ -725,7 +725,11 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       }
       return adminRoleAssignmentRow(getAdminRoleAssignment.get(entry.workspaceId, entry.id) as AdminRoleAssignmentRow);
     },
-    deleteAdminRoleAssignment: (workspace, id) => deleteAdminRoleAssignmentSql.run(workspace, id).changes > 0,
+    deleteAdminRoleAssignment: (workspace, id) => {
+      const removed = deleteAdminRoleAssignmentSql.run(workspace, id).changes > 0;
+      removeAdminScope.run(workspace, id);
+      return removed;
+    },
     orgRoles: (workspace) => (listOrgRoles.all(workspace) as OrgRoleRow[]).map(orgRoleRow),
     orgRole: (workspace, id) => {
       const row = getOrgRole.get(workspace, id) as OrgRoleRow | undefined;

@@ -744,9 +744,11 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       )).rows;
       return adminRoleAssignmentRow(row);
     },
-    deleteAdminRoleAssignment: async (on, workspace, id) => ((await on.query(
-      "DELETE FROM workspace_admin_role_assignments WHERE workspace_id = $1 AND id = $2", [workspace, id],
-    )).rowCount ?? 0) > 0,
+    async deleteAdminRoleAssignment(on, workspace, id) {
+      const removed = ((await on.query("DELETE FROM workspace_admin_role_assignments WHERE workspace_id = $1 AND id = $2", [workspace, id])).rowCount ?? 0) > 0;
+      await on.query("DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+      return removed;
+    },
     orgRoles: async (on, workspace) => (await on.query<OrgRoleRow>(
       `SELECT r.*, (SELECT COUNT(*)::integer FROM workspace_org_role_holders AS h WHERE h.workspace_id = r.workspace_id AND h.role_id = r.id) AS holder_count
        FROM workspace_org_roles AS r WHERE r.workspace_id = $1 ORDER BY lower(r.name), r.id`,

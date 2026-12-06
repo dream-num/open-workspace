@@ -53,6 +53,17 @@ export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
     requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS],
+    privileges: [
+      {
+        id: "knowledge.ontology.manage",
+        name: "Knowledge ontology & OCR",
+        description: "Configures knowledge ontology mappings, previews entity extraction, and tests OCR connectivity.",
+        acts: ["read", "set_policy"],
+        resourceKinds: ["knowledge.source", "knowledge.ontology", "knowledge.entity"],
+        settingPrefixes: ["knowledge."],
+        departmentScopable: false,
+      },
+    ],
     events: [{ type: "knowledge.expertise.changed", version: 1, resource: knowledgeProfile, audience: "actor", flowSubjectRead: true, description: "An employee changed their own expertise suggestions. No names or source text travel in the event.",
       data: { type: "object", required: ["hidden"], properties: { hidden: { type: "boolean" } } } }, { type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
       type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },

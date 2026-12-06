@@ -647,6 +647,8 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     },
     deleteAdminRoleAssignment: async (workspace, id) => {
       const existing = state.adminRoleAssignments.get(id);
+      const legacy = state.adminScopes.get(id);
+      if (legacy && legacy.workspaceId === workspace) state.adminScopes.delete(id);
       if (!existing || existing.workspaceId !== workspace) return false;
       return state.adminRoleAssignments.delete(id);
     },

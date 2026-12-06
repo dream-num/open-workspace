@@ -7,6 +7,7 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
+import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { AuditFilter, AuditRecord, AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -176,9 +177,10 @@ export function activityCsv(rows: readonly ActorActivityRow[]): string {
 export function reportCapabilities(options: {
   audit?: AuditRepository;
   memberships?: Memberships;
+  adminPrivileges?: AdminPrivilegeService;
   now?: () => number;
 }): Capability[] {
-  const { audit, memberships } = options;
+  const { audit, memberships, adminPrivileges } = options;
   if (!audit) return [];
   const now = options.now ?? Date.now;
   const make = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({
@@ -188,7 +190,10 @@ export function reportCapabilities(options: {
 
   const reportScope = async (context: ExecutionContext): Promise<Set<string> | undefined> => {
     if (administers(context.role) || context.scopes.includes("admin")) return undefined;
-    const scoped = await memberships?.scopedMemberIds?.(context.workspace, context.actor.id, "reports.read");
+    const byPrivilege = await adminPrivileges?.scopedMemberIdsForPrivilege(
+      context.workspace, context.actor.id, ["admin.reports.read", "reports.read", "audit.read"],
+    );
+    const scoped = byPrivilege ?? await memberships?.scopedMemberIds?.(context.workspace, context.actor.id, "reports.read");
     if (!scoped) throw new WorkspaceError("forbidden", "Only the organization's administrators or department administrators with reports.read see reports.");
     return new Set(scoped);
   };

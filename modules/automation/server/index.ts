@@ -273,6 +273,25 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
     aiFeatures: translateFeatures(automationFeatures, { "zh-CN": featuresZhCN }),
+    privileges: [
+      {
+        id: "automation.flows.manage",
+        name: "Flows & approvals administration",
+        description: "Supervises organization flows, pauses flows, prunes runs, creates data-sync templates, and decides administrative flow approvals.",
+        acts: ["read", "disable", "create", "delete", "respond"],
+        resourceKinds: ["automation.flow", "automation.approval", "automation.run"],
+        settingPrefixes: ["automation."],
+        departmentScopable: false,
+      },
+      {
+        id: "automation.connections.manage",
+        name: "Connections, connectors & data nodes",
+        description: "Manages organization automation connections, connectors, data connections, personal connection governance, and published data nodes and grants.",
+        acts: ["read", "create", "edit", "delete", "rotate", "test_connection", "connect", "disconnect", "use_connection"],
+        resourceKinds: ["automation.connection", "automation.connector", "automation.dataconnection", "automation.datanode"],
+        departmentScopable: false,
+      },
+    ],
   },
   async start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

@@ -164,6 +164,16 @@ export const authorization: ServerModule = {
   manifest: {
     id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, TRUSTED_DOMAINS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS, SERVER_SKILLS],
     provides: [AUTHORIZATION, AUDIENCES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
+    privileges: [
+      {
+        id: "authorization.grants.read",
+        name: "Access grants audit",
+        description: "Lists access grants across workspace resources for security and compliance review.",
+        acts: ["read"],
+        resourceKinds: ["authorization.grant"],
+        departmentScopable: false,
+      },
+    ],
     events: [protectionEvent, {
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",
       data: { type: "object", required: ["type", "resource"], properties: {

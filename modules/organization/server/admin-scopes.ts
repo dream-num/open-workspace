@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { DEPARTMENT_ADMIN_ROLE_ID, prebuiltAdminRoles } from "@open-workspace/core/admin-roles";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import {
   adminScopeCapabilities, DEFAULT_DEPARTMENT_ADMIN_ROLE, delegatableAdminPrivileges, departmentEvents, isDescendantPath,
@@ -6,6 +7,7 @@ import {
 } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
+import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
@@ -34,7 +36,9 @@ export function isOrgAdmin(context: ExecutionContext): boolean {
   return administers(context.role) || context.scopes.includes("admin");
 }
 
-/** Active delegated scopes currently held by `userId` in `workspace` (directly or via groups). */
+const prebuiltById = new Map<string, readonly string[]>(prebuiltAdminRoles.map((r) => [r.id, r.privileges]));
+
+/** Active delegated scopes currently held by `userId` in `workspace` (directly or via groups, merging legacy scopes and BP57 department-scoped role assignments). */
 export async function activeAdminScopesFor(
   store: OrganizationRepository,
   workspace: string,
@@ -42,15 +46,48 @@ export async function activeAdminScopesFor(
 ): Promise<AdminScope[]> {
   const member = await store.member(workspace, userId);
   if (!member || member.state !== "active" || member.role === "guest") return [];
-  const [allScopes, groups] = await Promise.all([
-    store.adminScopes(workspace),
-    store.groupsOf(workspace, userId),
-  ]);
+  // Sequential queries so callers running inside a single PostgreSQL transaction client never pipeline queries concurrently.
+  const allScopes = await store.adminScopes(workspace);
+  const assignments = await store.adminRoleAssignments(workspace);
+  const customRoles = await store.adminRoles(workspace);
+  const groups = await store.groupsOf(workspace, userId);
   const groupSet = new Set(groups);
-  return allScopes.filter((scope) =>
-    (scope.principalKind === "user" && scope.principalId === userId)
-    || (scope.principalKind === "group" && groupSet.has(scope.principalId)),
-  );
+  const customById = new Map(customRoles.map((r) => [r.id, r.privileges]));
+  const byId = new Map<string, AdminScope>();
+  for (const scope of allScopes) {
+    if ((scope.principalKind === "user" && scope.principalId === userId)
+      || (scope.principalKind === "group" && groupSet.has(scope.principalId))) {
+      byId.set(scope.id, scope);
+    }
+  }
+  for (const assignment of assignments) {
+    if (byId.has(assignment.id)) continue;
+    if (assignment.scopeKind !== "department" || !assignment.scopes.length) continue;
+    const applies = (assignment.principalKind === "user" && assignment.principalId === userId)
+      || (assignment.principalKind === "group" && groupSet.has(assignment.principalId));
+    if (!applies) continue;
+    const rawPrivs = assignment.privilegesOverride?.length
+      ? assignment.privilegesOverride
+      : (prebuiltById.get(assignment.roleId) ?? customById.get(assignment.roleId) ?? []);
+    const delegatable = rawPrivs.filter((p): p is DelegatableAdminPrivilege => VALID_PRIVILEGES.has(p));
+    if (!delegatable.length) continue;
+    byId.set(assignment.id, {
+      id: assignment.id,
+      workspaceId: assignment.workspaceId,
+      principalKind: assignment.principalKind,
+      principalId: assignment.principalId,
+      ...(assignment.principalName ? { principalName: assignment.principalName } : {}),
+      ...(assignment.principalEmail ? { principalEmail: assignment.principalEmail } : {}),
+      role: assignment.roleId,
+      scopes: assignment.scopes,
+      privileges: delegatable,
+      createdAt: assignment.createdAt,
+      createdBy: assignment.createdBy,
+      updatedAt: assignment.updatedAt,
+      version: assignment.version,
+    });
+  }
+  return [...byId.values()];
 }
 
 /** Whether a single `{ departmentId, includeDescendants }` target covers `targetDept`. */
@@ -357,9 +394,10 @@ function authorizeSubDelegation(
 export function createAdminScopes(options: {
   repository: OrganizationRepository;
   events?: Events;
+  adminPrivileges?: AdminPrivilegeService;
   now?: () => number;
 }): { capabilities: Capability[] } {
-  const { repository, events } = options;
+  const { repository, events, adminPrivileges } = options;
   const clock = options.now ?? Date.now;
 
   const capabilities: Capability[] = [
@@ -496,6 +534,20 @@ export function createAdminScopes(options: {
             updatedAt: now,
             version,
           });
+          await store.saveAdminRoleAssignment({
+            id,
+            workspaceId: context.workspace,
+            roleId: DEPARTMENT_ADMIN_ROLE_ID,
+            principalKind: input.principalKind,
+            principalId: input.principalId,
+            scopeKind: "department",
+            scopes: targets,
+            privilegesOverride: privileges,
+            createdAt: existing?.createdAt ?? now,
+            createdBy: existing?.createdBy ?? context.actor.id,
+            updatedAt: now,
+            version,
+          });
           await events?.publish(context, departmentEvents.adminScopeChanged.type, {
             action: existing ? "updated" : "assigned",
             scopeId: id,
@@ -506,7 +558,9 @@ export function createAdminScopes(options: {
             privileges,
             version,
           }, { subject: id });
-          return (await store.adminScope(context.workspace, id))!;
+          const saved = (await store.adminScope(context.workspace, id))!;
+          adminPrivileges?.invalidate(context.workspace);
+          return saved;
         });
       },
     },
@@ -538,6 +592,7 @@ export function createAdminScopes(options: {
           }
 
           await store.removeAdminScope(context.workspace, id);
+          await store.deleteAdminRoleAssignment(context.workspace, id);
           await events?.publish(context, departmentEvents.adminScopeChanged.type, {
             action: "revoked",
             scopeId: existing.id,
@@ -548,6 +603,7 @@ export function createAdminScopes(options: {
             privileges: existing.privileges,
             version: existing.version + 1,
           }, { subject: existing.id });
+          adminPrivileges?.invalidate(context.workspace);
           return { revoked: id };
         });
       },

@@ -299,8 +299,6 @@ interface WorkspaceSnapshot {
   rolesById: Map<string, AdminRole>;
   customRoles: AdminRole[];
   assignments: AdminRoleAssignment[];
-  departmentsById: Map<string, Department>;
-  activeDepartments: Department[];
 }
 
 export function createAdminPrivilegeService(options: {
@@ -355,19 +353,24 @@ export function createAdminPrivilegeService(options: {
     now: options.now,
     keysOf: (key) => key === "*" ? "all" : [key],
     async load(workspace) {
-      const [rawRoles, assignments, departments] = await Promise.all([
+      const [rawRoles, assignments] = await Promise.all([
         repository.adminRoles(workspace),
         repository.adminRoleAssignments(workspace),
-        directory.departments(workspace, { includeArchived: true }),
       ]);
       const customRoles = rawRoles.map(hydrateCustomRole);
       const rolesById = new Map<string, AdminRole>(prebuiltById);
       for (const role of customRoles) rolesById.set(role.id, role);
-      const departmentsById = new Map(departments.map((dept) => [dept.id, dept]));
-      const activeDepartments = departments.filter((dept) => dept.state === "active");
-      return { rolesById, customRoles, assignments, departmentsById, activeDepartments };
+      return { rolesById, customRoles, assignments };
     },
   });
+
+  async function loadDepartments(workspace: string): Promise<{ departmentsById: Map<string, Department>; activeDepartments: Department[] }> {
+    const departments = await directory.departments(workspace, { includeArchived: true });
+    return {
+      departmentsById: new Map(departments.map((dept) => [dept.id, dept])),
+      activeDepartments: departments.filter((dept) => dept.state === "active"),
+    };
+  }
 
   function resolveAssignmentPrivileges(
     assignment: AdminRoleAssignment,
@@ -542,13 +545,13 @@ export function createAdminPrivilegeService(options: {
       }
 
       if (context.actor.kind === "service") {
-        return { mode: "denied", reason: "Only an administrator holding the required privilege may perform this action." };
+        return { mode: "denied", reason: "Only the organization's administrators or members holding the required administrative privilege may perform this action." };
       }
 
       const snapshot = await cache.get(context.workspace);
       const active = await activeUserAssignments(context.workspace, context.actor.id, snapshot);
       if (!active.length) {
-        return { mode: "denied", reason: "Only an administrator holding the required privilege may perform this action." };
+        return { mode: "denied", reason: "Only the organization's administrators or members holding the required administrative privilege may perform this action." };
       }
 
       // 1. Check organization-wide role assignments first.
@@ -613,7 +616,8 @@ export function createAdminPrivilegeService(options: {
           return { mode: "denied", reason: "Your administrative privilege is scoped to specific departments and cannot change organization-wide settings." };
         }
         if (DEPARTMENT_FIELD_CHECKED.has(definition.id) && rawDeptId) {
-          matchedTarget = firstMatchingTarget(normalizedTargets, rawDeptId, snapshot.departmentsById);
+          const { departmentsById } = await loadDepartments(context.workspace);
+          matchedTarget = firstMatchingTarget(normalizedTargets, rawDeptId, departmentsById);
           if (!matchedTarget) {
             return { mode: "denied", reason: "This department is outside your assigned administrative scope." };
           }
@@ -704,6 +708,7 @@ export function createAdminPrivilegeService(options: {
         }
       }
 
+      const { departmentsById } = scopeKind === "department" ? await loadDepartments(context.workspace) : { departmentsById: new Map<string, Department>() };
       for (const privId of requiredPrivileges) {
         if (callerOrgPrivs.has(privId)) continue;
         if (scopeKind === "organization") {
@@ -711,7 +716,7 @@ export function createAdminPrivilegeService(options: {
         }
         const heldTargets = callerDeptTargetsByPriv.get(privId) ?? [];
         const allCovered = scopes.every((requested) =>
-          heldTargets.some((held) => targetContainsTarget(held, requested, snapshot.departmentsById)),
+          heldTargets.some((held) => targetContainsTarget(held, requested, departmentsById)),
         );
         if (!allCovered) {
           throw new WorkspaceError("forbidden", `You cannot grant privilege "${privId}" outside your own department scope.`);
@@ -753,6 +758,7 @@ export function createAdminPrivilegeService(options: {
       }
       const snapshot = await cache.get(context.workspace);
       const active = await activeUserAssignments(context.workspace, context.actor.id, snapshot);
+      const departmentsById = target.scope === "department" ? (await loadDepartments(context.workspace)).departmentsById : undefined;
       const prefixes = new Set<string>();
       for (const entry of active) {
         if (entry.assignment.scopeKind === "organization") {
@@ -763,7 +769,7 @@ export function createAdminPrivilegeService(options: {
             for (const p of priv.settingPrefixes ?? []) prefixes.add(p);
           }
         } else if (target.scope === "department" && entry.assignment.scopeKind === "department") {
-          const matched = firstMatchingTarget(entry.assignment.scopes, target.departmentId, snapshot.departmentsById);
+          const matched = firstMatchingTarget(entry.assignment.scopes, target.departmentId, departmentsById!);
           if (!matched) continue;
           for (const privId of entry.privileges) {
             const priv = catalogById.get(privId);
@@ -787,25 +793,26 @@ export function createAdminPrivilegeService(options: {
       }
       if (!targets.length) return undefined;
 
+      const { departmentsById, activeDepartments } = await loadDepartments(workspace);
       const covered = new Set<string>();
       for (const target of targets) {
-        const root = snapshot.departmentsById.get(target.departmentId);
+        const root = departmentsById.get(target.departmentId);
         if (!root || root.state !== "active") continue;
         if (!target.includeDescendants) {
           covered.add(root.id);
           continue;
         }
-        for (const dept of snapshot.activeDepartments) {
+        for (const dept of activeDepartments) {
           if (isDescendantPath(dept.path, root.path)) covered.add(dept.id);
         }
       }
 
       let filterSet = covered;
       if (departmentId) {
-        const requested = snapshot.departmentsById.get(departmentId);
+        const requested = departmentsById.get(departmentId);
         if (!requested || requested.state !== "active" || !covered.has(requested.id)) return [];
         filterSet = new Set<string>();
-        for (const dept of snapshot.activeDepartments) {
+        for (const dept of activeDepartments) {
           if (isDescendantPath(dept.path, requested.path) && covered.has(dept.id)) filterSet.add(dept.id);
         }
       }

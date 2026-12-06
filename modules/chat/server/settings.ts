@@ -18,6 +18,7 @@ const VOICE_MESSAGE_SECONDS_KEY = "models.voice.messageMaxSeconds";
 /** Identity's setting for grants without an end, which a space's appointment follows (AGP-032). */
 const GRANT_UNTIL_REVOKED_KEY = "identity.grantUntilRevoked";
 const organization = ["organization"] as const;
+const policyScopes = ["organization", "department", "group"] as const;
 const setting = (definition: Omit<ConfigDefinition, "version" | "scopes" | "effect"> & Partial<Pick<ConfigDefinition, "scopes" | "effect">>): ConfigDefinition =>
   ({ version: 1, scopes: [...organization], effect: "live", ...definition });
 
@@ -110,34 +111,34 @@ export const chatSettings: ConfigDefinition[] = [
     description: "How many days without reading or posting before a space's agent proposes a member to the managers for review: 90 days by default (AGH-226). The agent removes nobody." }),
   setting({ key: "chat.notifications.text", type: "boolean", default: true, label: "Text in notifications",
     description: "Whether a notification shows the message's text, or only who wrote where (CHAT-033). Push to phones carries no text either way until K3 says otherwise." }),
-  // BP33: organization Chat policies (CHT-BP-001 to CHT-BP-010).
-  setting({ key: "chat.historyDefault", type: "enum", options: [...historyDefaults], default: "on", label: "Default conversation history",
+  // BP33: organization & department-scopable Chat policies (CHT-BP-001 to CHT-BP-010; BP57 ROL-BP-004).
+  setting({ key: "chat.historyDefault", scopes: [...policyScopes], type: "enum", options: [...historyDefaults], default: "on", label: "Default conversation history",
     description: "Whether history is turned on or off by default for new Chat spaces and conversations (CHT-BP-001)." }),
-  setting({ key: "chat.historyDefaultLocked", type: "boolean", default: false, label: "Lock conversation history setting",
+  setting({ key: "chat.historyDefaultLocked", scopes: [...policyScopes], type: "boolean", default: false, label: "Lock conversation history setting",
     description: "When on, members and space managers cannot change whether history is on or off on individual conversations (CHT-BP-001, CHT-BP-002)." }),
-  setting({ key: "chat.messageExpiryDays", type: "integer", default: 0, minimum: 0, label: "Expire organization messages automatically (days)",
+  setting({ key: "chat.messageExpiryDays", scopes: [...policyScopes], type: "integer", default: 0, minimum: 0, label: "Expire organization messages automatically (days)",
     description: "Days after which organization Chat messages expire automatically through the retention port; 0 disables automatic expiry. Active legal holds and keep rules always preserve messages (CHT-BP-003)." }),
-  setting({ key: "chat.autoAcceptInvitations", type: "boolean", default: true, label: "Accept invitations automatically",
+  setting({ key: "chat.autoAcceptInvitations", scopes: [...policyScopes], type: "boolean", default: true, label: "Accept invitations automatically",
     description: "When on, internal organization members invited to Chat conversations join automatically. When off, invitations wait in a pending queue until explicitly accepted or declined (CHT-BP-004)." }),
-  setting({ key: "chat.externalMessaging", type: "enum", options: [...externalPolicies], default: "anyone", narrows: true, label: "External messaging policy",
+  setting({ key: "chat.externalMessaging", scopes: [...policyScopes], type: "enum", options: [...externalPolicies], default: "anyone", narrows: true, label: "External messaging policy",
     description: "Controls direct and group messages with external guests: off blocks all external messaging, trusted_domains allows only guests from trusted partner domains, anyone allows any admitted guest (CHT-BP-006, CHT-BP-008)." }),
-  setting({ key: "chat.externalSpaces", type: "enum", options: [...externalPolicies], default: "anyone", narrows: true, label: "External spaces policy",
+  setting({ key: "chat.externalSpaces", scopes: [...policyScopes], type: "enum", options: [...externalPolicies], default: "anyone", narrows: true, label: "External spaces policy",
     description: "Controls spaces with external members: off blocks external spaces, trusted_domains allows only guests from trusted partner domains, anyone allows any admitted guest (CHT-BP-007)." }),
-  setting({ key: "chat.fileSharing", type: "enum", options: [...fileSharingPolicies], default: "all", narrows: true, label: "File sharing in conversations",
+  setting({ key: "chat.fileSharing", scopes: [...policyScopes], type: "enum", options: [...fileSharingPolicies], default: "all", narrows: true, label: "File sharing in conversations",
     description: "Controls attaching, uploading and granting Drive files in Chat conversations: all allows everywhere, internal_only blocks external conversations, off disables file sharing in Chat (CHT-BP-009)." }),
-  setting({ key: "chat.externalFileSharing", type: "boolean", default: true, narrows: true, label: "Allow file sharing in external conversations",
+  setting({ key: "chat.externalFileSharing", scopes: [...policyScopes], type: "boolean", default: true, narrows: true, label: "Allow file sharing in external conversations",
     description: "When off, files cannot be attached, uploaded or granted in Chat conversations that include external members or allow guests (CHT-BP-009)." }),
-  setting({ key: "chat.thirdPartyApps", type: "enum", options: [...thirdPartyAppsPolicies], default: "allowed", narrows: true, label: "Third-party Chat applications",
+  setting({ key: "chat.thirdPartyApps", scopes: [...policyScopes], type: "enum", options: [...thirdPartyAppsPolicies], default: "allowed", narrows: true, label: "Third-party Chat applications",
     description: "Controls third-party Chat apps and connectors in spaces and conversations: allowed permits approved apps (respecting identity.appAccess), trusted_only permits only administrator-trusted apps, off disables third-party Chat apps (CHT-BP-010)." }),
-  setting({ key: "chat.thirdPartyApps.allowlist", type: "list", default: [], label: "Trusted third-party Chat apps",
+  setting({ key: "chat.thirdPartyApps.allowlist", scopes: [...policyScopes], type: "list", default: [], label: "Trusted third-party Chat apps",
     description: "Connector and third-party app ids explicitly trusted for Chat when chat.thirdPartyApps is trusted_only (CHT-BP-010)." }),
 ];
 
-/** How a module reads a setting for an organization. */
+/** How a module reads a setting for an organization or department. */
 export interface SettingsReader {
-  value<T extends ConfigValue>(key: string, at: { organization: string }): Promise<T | undefined>;
+  value<T extends ConfigValue>(key: string, at: { organization: string; department?: string }): Promise<T | undefined>;
   secret(key: string, at: { organization: string }): Promise<string | undefined>;
-  resolve?(key: string, at?: { organization: string }): Promise<{ locked?: unknown } | undefined>;
+  resolve?(key: string, at?: { organization: string; department?: string }): Promise<{ locked?: unknown } | undefined>;
 }
 
 const defaults = new Map(chatSettings.map((definition) => [definition.key, definition.default]));
@@ -201,23 +202,26 @@ export function chatSettingsOf(reader: SettingsReader) {
         messageExpiryDays: await value<number>(workspace, "chat.messageExpiryDays"),
       };
     },
-    async policies(workspace: string): Promise<ChatPolicyView> {
+    async policies(workspace: string, departmentId?: string): Promise<ChatPolicyView> {
+      const place = departmentId ? { organization: workspace, department: departmentId } : { organization: workspace };
+      const atValue = async <T extends ConfigValue>(key: string) =>
+        (await reader.value<T>(key, place)) ?? defaults.get(key) as T;
       const [
         historyDefault, historyDefaultLockedSetting, historyEffective, messageExpiryDays, autoAcceptInvitations,
         externalMessaging, externalSpaces, fileSharing, externalFileSharing, thirdPartyApps, thirdPartyAppsAllowlist,
         trustedDomainsOnly, identityAppAccess,
       ] = await Promise.all([
-        value<HistoryDefault>(workspace, "chat.historyDefault"),
-        value<boolean>(workspace, "chat.historyDefaultLocked"),
-        reader.resolve ? reader.resolve("chat.historyDefault", { organization: workspace }).catch(() => undefined) : Promise.resolve(undefined),
-        value<number>(workspace, "chat.messageExpiryDays"),
-        value<boolean>(workspace, "chat.autoAcceptInvitations"),
-        value<ExternalPolicy>(workspace, "chat.externalMessaging"),
-        value<ExternalPolicy>(workspace, "chat.externalSpaces"),
-        value<FileSharingPolicy>(workspace, "chat.fileSharing"),
-        value<boolean>(workspace, "chat.externalFileSharing"),
-        value<ThirdPartyAppsPolicy>(workspace, "chat.thirdPartyApps"),
-        value<string[]>(workspace, "chat.thirdPartyApps.allowlist"),
+        atValue<HistoryDefault>("chat.historyDefault"),
+        atValue<boolean>("chat.historyDefaultLocked"),
+        reader.resolve ? reader.resolve("chat.historyDefault", place).catch(() => undefined) : Promise.resolve(undefined),
+        atValue<number>("chat.messageExpiryDays"),
+        atValue<boolean>("chat.autoAcceptInvitations"),
+        atValue<ExternalPolicy>("chat.externalMessaging"),
+        atValue<ExternalPolicy>("chat.externalSpaces"),
+        atValue<FileSharingPolicy>("chat.fileSharing"),
+        atValue<boolean>("chat.externalFileSharing"),
+        atValue<ThirdPartyAppsPolicy>("chat.thirdPartyApps"),
+        atValue<string[]>("chat.thirdPartyApps.allowlist"),
         reader.value<boolean>("organization.trustedDomainsOnly", { organization: workspace }).catch(() => undefined),
         reader.value<string>("identity.appAccess", { organization: workspace }).catch(() => undefined),
       ]);

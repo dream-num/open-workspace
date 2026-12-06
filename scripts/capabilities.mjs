@@ -20,8 +20,10 @@
 // Usage: node --experimental-strip-types scripts/capabilities.mjs [--parity] [module …]
 // Each file named exports modules to add to the server's, to see what the check says about them.
 import { Ajv } from "ajv";
+import { PRIVILEGE_ID_PATTERN, prebuiltAdminRoles, privilegeCoversCapability } from "../platform/core/src/admin-roles.ts";
 import { actConditionProblems, actTargetProblems, capabilityActsSchema } from "../platform/core/src/capability.ts";
 import { grantVocabularyProblems, isFixtureGrantResourceKind } from "../platform/core/src/grant.ts";
+import { platformAdminPrivileges } from "../platform/server-core/src/admin-roles.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -122,6 +124,32 @@ export function eventProblems(definition) {
   return found.map((problem) => `${definition.type}: ${problem}`);
 }
 
+/** Every rule broken by the workspace administrative privilege catalog (BP57; ROL-BP-001). */
+export function privilegeProblems(privileges, capabilities) {
+  const found = [];
+  const seen = new Map();
+  for (const priv of privileges) {
+    if (!PRIVILEGE_ID_PATTERN.test(priv.id)) found.push(`${priv.id}: invalid privilege id (must be dotted identifier)`);
+    if (seen.has(priv.id)) found.push(`${priv.id}: declared twice (${seen.get(priv.id)} and ${priv.module})`);
+    else seen.set(priv.id, priv.module);
+    if (!priv.description?.trim()) found.push(`${priv.id}: missing description`);
+    if (!Array.isArray(priv.acts) || !priv.acts.length) found.push(`${priv.id}: must declare at least one act`);
+    if (!Array.isArray(priv.resourceKinds) || !priv.resourceKinds.length) found.push(`${priv.id}: must declare at least one resourceKind`);
+    if (typeof priv.departmentScopable !== "boolean") found.push(`${priv.id}: must declare departmentScopable boolean`);
+  }
+  for (const role of prebuiltAdminRoles) {
+    for (const privId of role.privileges) {
+      if (!seen.has(privId)) found.push(`prebuilt role ${role.id}: references unknown privilege ${privId}`);
+    }
+  }
+  for (const capability of capabilities) {
+    if (!capability.administrative) continue;
+    const covered = privileges.some((priv) => privilegeCoversCapability(priv, capability));
+    if (!covered) found.push(`${capability.id}: administrative capability is not covered by any declared privilege in module ${capability.module}`);
+  }
+  return found;
+}
+
 /** Whether an export is a server module: a manifest and a start. */
 const isModule = (value) => isObject(value) && isObject(value.manifest) && typeof value.start === "function";
 
@@ -141,6 +169,7 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
   let events;
   let skills;
   let settings;
+  let privileges = [];
   // Started like any module, it is handed the registry and the events the server built.
   const reader = {
     manifest: { id: "capabilitycheck", version: "0.0.0", platform: PLATFORM_API, requires: [CAPABILITIES, EVENTS, SERVER_SKILLS, CONFIGURATION] },
@@ -151,6 +180,10 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
       // Each setting with the part that declares it: a module by its manifest, and the platform's own as `workspace`.
       const declaredBy = new Map((context.modules ?? []).flatMap((manifest) => (manifest.configuration ?? []).map((definition) => [definition.key, manifest.id])));
       settings = services.get(CONFIGURATION).definitions().map((definition) => ({ key: definition.key, part: declaredBy.get(definition.key) ?? "workspace", variable: envName(definition) }));
+      privileges = [
+        ...platformAdminPrivileges.map((priv) => ({ ...priv, module: priv.module ?? "workspace" })),
+        ...(context.modules ?? []).flatMap((manifest) => (manifest.privileges ?? []).map((priv) => ({ ...priv, module: priv.module ?? manifest.id }))),
+      ];
       return {};
     },
   };
@@ -178,7 +211,7 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
       await server.app.ready();
       const httpRoutes = extractHttpRoutes(server.app.swagger());
       return {
-        capabilities: registry.definitions(), fixtureCapabilities, events: events.definitions(),
+        capabilities: registry.definitions(), fixtureCapabilities, events: events.definitions(), privileges,
         httpRoutes, skills: skills.all(), settings, variables: [...toolVariables, ...serviceVariables(root)], version,
       };
     } finally {
@@ -215,6 +248,12 @@ export async function checkCapabilities(extra = [], removeDirectory = removeTest
     return 1;
   }
   console.log(`Every capability and event is described for programs: ${catalog.capabilities.length} capabilities, ${catalog.events.length} events.`);
+  const brokenPrivileges = privilegeProblems(catalog.privileges, catalog.capabilities);
+  if (brokenPrivileges.length) {
+    console.error(`${brokenPrivileges.length} privilege catalog rule${brokenPrivileges.length === 1 ? " is" : "s are"} broken (BP57, ROL-BP-001):\n  ${brokenPrivileges.join("\n  ")}`);
+    return 1;
+  }
+  console.log(`Privilege catalog verified: ${catalog.privileges.length} declared privileges cover all ${catalog.capabilities.filter((c) => c.administrative).length} administrative capabilities.`);
   const { problems: broken } = checkSkills(catalog);
   if (broken.length) {
     console.error(`${broken.length} rule${broken.length === 1 ? " is" : "s are"} broken by the skills the server gives agents (scripts/skills.mjs, AGF-018):\n  ${broken.join("\n  ")}`);

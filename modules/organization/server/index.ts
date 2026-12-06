@@ -11,6 +11,7 @@ import {
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { DEPARTMENT_CHAT_SPACES, type DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
 import { ADDRESS_BOOK_DIRECTORY } from "@open-workspace/server-core/address-book";
+import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { AUDIT_LOG, noteAudit } from "@open-workspace/server-core/audit";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
@@ -455,8 +456,26 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     const locks = await transitiveGroupExceptions(workspace, entry.id);
     return locks.length ? { ...entry, membershipLocked: true, membershipLockSettings: locks } : { ...entry, membershipLocked: false };
   };
-  const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability =>
-    ({ definition, run: run as Capability["run"] });
+  const capability = <Input,>(
+    definition: CapabilityDefinition,
+    run: (input: Input, context: ExecutionContext) => unknown,
+    extra?: Partial<Pick<Capability<Input>, "explainAdminRefusal" | "availability">>,
+  ): Capability =>
+    ({ definition, run: run as Capability["run"], ...(extra as Partial<Capability>) });
+  const explainGroupMembershipRefusal = async (input: { id?: string }, context: ExecutionContext): Promise<string | undefined> => {
+    if (!context.role || context.role === "guest" || !input.id) return undefined;
+    const existing = await repository.group(context.workspace, input.id);
+    if (existing?.kind === "department") {
+      return "Department groups are managed automatically from the department tree and cannot be edited manually.";
+    }
+    if (existing) {
+      const locks = await transitiveGroupExceptions(context.workspace, input.id);
+      if (locks.length > 0) {
+        return `This group's membership is locked to IT administrators because it carries policy exceptions (${locks.join(", ")}).`;
+      }
+    }
+    return undefined;
+  };
 
   return [
     capability({
@@ -906,7 +925,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         });
         return store.groupMembers(context.workspace, id);
       });
-    }),
+    }, { explainAdminRefusal: explainGroupMembershipRefusal }),
     capability<{ id: string; kind: "user" | "group"; member: string }>({
       ...command, ...admin, id: "organization.group.remove", idempotent: true,
       acts: [{ act: "remove_member", resource: "organization.group" }],
@@ -941,7 +960,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         });
         return store.groupMembers(context.workspace, id);
       });
-    }),
+    }, { explainAdminRefusal: explainGroupMembershipRefusal }),
   ];
 }
 
@@ -949,7 +968,125 @@ export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, SCIM_DIRECTORY, DIRECTORY, ADDRESS_BOOK_DIRECTORY, TRUSTED_DOMAINS],
     configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings, ...groupBusinessSettings, ...seatSettings, ...directoryAdminSettings],
-    optional: [CAPABILITIES, CONFIGURATION, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, { ...ACCOUNT_PROVISIONING, lookup: "on-use" }, { ...DEPARTMENT_CHAT_SPACES, lookup: "on-use" }, POSTURE_SIGNALS, REGION_POLICY, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
+    privileges: [
+      // BP51's nine department-scopable privileges join the privilege catalog under organization (ROL-BP-001).
+      {
+        id: "people.manage",
+        name: "People & member management",
+        description: "Updates member profiles, manages member roles/suspension/removal, imports members by CSV, and manages invitations (org-wide or scoped to departments).",
+        acts: ["edit", "change_role", "remove_member", "import", "send_invitation", "read", "revoke"],
+        resourceKinds: ["organization.member", "organization.invitation"],
+        departmentScopable: true,
+      },
+      {
+        id: "departments.manage",
+        name: "Department tree management",
+        description: "Creates, renames, moves, archives, and imports departments and manages department Chat space bindings.",
+        acts: ["create", "edit", "move", "disable", "import"],
+        resourceKinds: ["organization.department"],
+        departmentScopable: true,
+      },
+      {
+        id: "departments.membership",
+        name: "Department membership assignment",
+        description: "Assigns and updates primary and secondary department memberships for people within scope.",
+        acts: ["edit"],
+        resourceKinds: ["organization.member"],
+        capabilities: ["organization.member.departments.set", "organization.member.import.csv"],
+        departmentScopable: true,
+      },
+      {
+        id: "settings.department",
+        name: "Unlocked department settings",
+        description: "Reads, previews, and changes unlocked department-level configuration settings within assigned departments.",
+        acts: ["read", "change"],
+        resourceKinds: ["admin.setting", "workspace.setting"],
+        settingPrefixes: ["*"],
+        capabilities: ["admin.setting.list", "admin.setting.preview", "admin.setting.change", "admin.setting.history"],
+        crossModule: true,
+        departmentScopable: true,
+      },
+      {
+        id: "reports.read",
+        name: "Department audit & reports",
+        description: "Reads audit logs and adoption/activity reports scoped to members within assigned departments.",
+        acts: ["read", "export"],
+        resourceKinds: ["admin.audit", "admin.report"],
+        capabilities: ["admin.audit.list", "admin.audit.export", "admin.report.activity", "admin.report.apps", "admin.report.trends"],
+        crossModule: true,
+        departmentScopable: true,
+      },
+      {
+        id: "groups.department",
+        name: "Department groups management",
+        description: "Manages department-scoped group settings and memberships where not IT-locked.",
+        acts: ["edit", "add_member", "remove_member"],
+        resourceKinds: ["organization.group"],
+        departmentScopable: true,
+      },
+      {
+        id: "adminscopes.manage",
+        name: "Department sub-delegation",
+        description: "Assigns and revokes delegated department admin scopes within the caller's own privilege and department ceiling.",
+        acts: ["change_role", "revoke"],
+        resourceKinds: ["organization.adminscope"],
+        departmentScopable: true,
+      },
+      {
+        id: "departments.connections",
+        name: "Department data connections",
+        description: "Grants and revokes data connection permissions for members inside assigned departments.",
+        acts: ["create", "edit", "delete", "read"],
+        resourceKinds: ["automation.datanode"],
+        capabilities: ["automation.datanode.grant.create", "automation.datanode.grant.revoke", "automation.datanode.grant.list"],
+        crossModule: true,
+        departmentScopable: true,
+      },
+      {
+        id: "departments.nodeGrants",
+        name: "Department data node grants",
+        description: "Sub-grants published data nodes to people inside assigned departments within the caller's grant ceiling.",
+        acts: ["create", "edit", "delete", "read"],
+        resourceKinds: ["automation.datanode"],
+        capabilities: ["automation.datanode.grant.create", "automation.datanode.grant.revoke", "automation.datanode.grant.list"],
+        crossModule: true,
+        departmentScopable: true,
+      },
+      {
+        id: "organization.directory.manage",
+        name: "Organization profile, domains & directory",
+        description: "Manages organization settings, seat limits, verified domains, custom directory attributes, and directory configuration.",
+        acts: ["read", "create", "edit", "delete", "set_policy", "verify_domain"],
+        resourceKinds: ["organization.directory", "organization.domain", "organization.organization"],
+        settingPrefixes: ["organization."],
+        departmentScopable: false,
+      },
+      {
+        id: "organization.groups.manage",
+        name: "Organization groups & target audiences",
+        description: "Creates, edits, deletes, and manages all organization groups, memberships, and preset sharing target audiences.",
+        acts: ["create", "edit", "delete", "add_member", "remove_member"],
+        resourceKinds: ["organization.group", "organization.audience"],
+        departmentScopable: false,
+      },
+      {
+        id: "organization.trusteddomains.manage",
+        name: "Trusted partner domains",
+        description: "Lists, adds, and removes organization trusted partner domains for external collaboration.",
+        acts: ["read", "create", "delete"],
+        resourceKinds: ["organization.trusteddomain"],
+        departmentScopable: false,
+      },
+      {
+        id: "organization.roles.manage",
+        name: "Functional organization roles & SoD",
+        description: "Creates and manages functional organization roles, approval limits, department holders, CSV imports, and Separation of Duties conflict rules.",
+        acts: ["read", "create", "edit", "delete", "change_role", "revoke"],
+        resourceKinds: ["organization.role"],
+        departmentScopable: false,
+      },
+    ],
+    optional: [CAPABILITIES, CONFIGURATION, ADMIN_PRIVILEGES, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, { ...ACCOUNT_PROVISIONING, lookup: "on-use" }, { ...DEPARTMENT_CHAT_SPACES, lookup: "on-use" }, POSTURE_SIGNALS, REGION_POLICY, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
     events: [
       ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), ...Object.values(groupBusinessEvents), ...seatEvents, ...directoryAdminEvents, memberCsvImportedEvent, invitationEntered,
       {
@@ -1182,7 +1319,7 @@ export const organization: ServerModule = {
     });
     const welcome = memberIntroduction(configuration, services.find(CAPABILITIES), () => services.find(SKILLS));
     const entered = async (caller: ExecutionContext, receipt: string) => { await events?.publish(caller, invitationEntered.type, { member: caller.actor.id }, { id: receipt, subject: caller.actor.id }); };
-    const adminScopes = createAdminScopes({ repository, events });
+    const adminScopes = createAdminScopes({ repository, events, adminPrivileges: services.find(ADMIN_PRIVILEGES) });
     const csvImport = memberCsvImportCapabilities({
       repository, configuration, events, memberNews: news,
       provisioning: () => services.find(ACCOUNT_PROVISIONING),

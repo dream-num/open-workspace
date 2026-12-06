@@ -399,6 +399,30 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
     assert.deepEqual(two.held("short").sort(), keys);
     await two.stop();
   });
+  test(`${name}: an unheld self-lease on a short-lease source is recovered even when share is already full`, async (t) => {
+    const { leases } = await store();
+    const keys = ["a", "b", "c", "d", "e", "f"];
+    // Start alone with 4 keys so `two` holds 4 connections cleanly.
+    const second = source(keys.slice(0, 4));
+    second.entry.name = "short";
+    second.entry.lease = { leaseMs, intervalMs: 60 };
+    const two = keptConnections({ leases, holder: "two", leaseMs: 60_000, intervalMs: 60_000, clock: () => 0 });
+    t.after(() => two.stop());
+    two.add(second.entry);
+    await two.round();
+    await until(() => second.open.size === 4, "the process holds four connections");
+    // Now add another live process so `share` (ceil(6 / 2) + 1 = 4) leaves `room === 0`, and simulate two remaining
+    // keys whose database leases belong to `two` (one still live, one expired) without a local holding—as after a
+    // stalled round that passed its local safety deadline or closed locally on timeout.
+    const at = await leases.now();
+    await leases.takeLease("kept-process:other", "other", at, at + 60_000);
+    await leases.takeLease("kept:short:e", "two", at, at + leaseMs);
+    await leases.takeLease("kept:short:f", "two", at - leaseMs - 10, at - 10);
+    second.wanted.push("e", "f");
+    await two.round();
+    await until(() => second.open.size === keys.length, "unheld self-leased connections are recovered even when room is 0");
+    assert.deepEqual(two.held("short").sort(), keys);
+  });
   test(`${name}: connections of a source with the keeper's lengths that a dead process left are divided by the share`, async () => {
     const { leases } = await store();
     const keys = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];

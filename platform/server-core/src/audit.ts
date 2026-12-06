@@ -123,6 +123,27 @@ export interface AuditRecord {
     };
     /** For a delegated department administrator's act: the admin scope id, role and matched department target (BP51; DEP-020). */
     adminScope?: { scopeId: string; role: string; departmentId: string; includeDescendants: boolean };
+    /** For a unified Pending Change decision (BP60; Part N.4–N.6): exact shown snapshot, fingerprint, and training label. */
+    pendingChange?: {
+      id: string;
+      fingerprint: string;
+      decisionLabel?: { kind: string; weight: string; sampledForReview?: boolean };
+      shownSummary?: string;
+      shownFacts?: string[];
+      requiresDetailReview?: boolean;
+      detailOpened?: boolean;
+      comparisonOpened?: boolean;
+    };
+    /** For a prompt-injection detection or human clearance (BP60; Part N.5). */
+    promptInjection?: {
+      flagId: string;
+      sourceKind: string;
+      sourceId: string;
+      outsideOrg: boolean;
+      matchedRules: string[];
+      action: "flagged" | "cleared";
+      clearReason?: string;
+    };
     /** For an act authorized via an assigned prebuilt or custom admin role (BP57; ROL-BP-004). */
     adminPrivilege?: {
       roleId: string;

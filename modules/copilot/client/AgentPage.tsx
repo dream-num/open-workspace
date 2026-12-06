@@ -2,6 +2,7 @@ import { lazy, useCallback, useEffect, useState } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { DailyReport } from "./DailyReport";
+import { PendingChangesPanel } from "./PendingChangesPanel";
 import { ScheduledActions } from "./ScheduledActions";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { repeatIntervalLabel } from "@open-workspace/intl/recurrence";
@@ -171,6 +172,8 @@ function WorkPage({ app }: AppPageProps) {
               onDecline={() => act(request.id, () => callCapability(requestOperations.decide.id, { id: request.id, decision: "decline" }))}/>)}</ul>
             : <p className="ag-empty">{t("copilot.work.noProposals")}</p>}
         </section>
+
+        <PendingChangesPanel/>
 
         {status.failures.length > 0 && <section className="ag-section" aria-labelledby="ag-failures">
           <h2 id="ag-failures">{t("copilot.work.failures")}</h2>

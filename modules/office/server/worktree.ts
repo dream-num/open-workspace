@@ -3,6 +3,7 @@ import { WORKTREES_OFFERED } from "@open-workspace/core/office-review";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENT_REVIEW } from "@open-workspace/server-core/document-review";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { OFFICE_REPOSITORY } from "./locale/repository.ts";
@@ -24,10 +25,15 @@ const setting: ServerConfigDefinition = {
 
 /** The organization's switch, and the answer other modules ask before they keep an agent's content (AGP-053). */
 export const documentFeatures: ServerModule = {
-  manifest: { id: "features", version: "0.2.0", platform: 1, essential: true, configuration: translateSettings([setting], { "zh-CN": settingsZhCN }), optional: [OFFICE_REPOSITORY, TASKS, CONFIGURATION], provides: [DOCUMENT_REVIEW] },
+  manifest: { id: "features", version: "0.2.0", platform: 1, essential: true, configuration: translateSettings([setting], { "zh-CN": settingsZhCN }), optional: [OFFICE_REPOSITORY, TASKS, CONFIGURATION, { ...DOCUMENTS, lookup: "on-use" }], provides: [DOCUMENT_REVIEW] },
   start(_context, services) {
     const repository = services.find(OFFICE_REPOSITORY);
-    services.provide(DOCUMENT_REVIEW, { holds: repository ? reviewHolds(repository, services.find(TASKS), worktreesOffered(services.find(CONFIGURATION))) : async () => false });
+    const configuration = services.find(CONFIGURATION);
+    services.provide(DOCUMENT_REVIEW, {
+      holds: repository
+        ? reviewHolds(repository, services.find(TASKS), worktreesOffered(configuration), configuration, () => services.find(DOCUMENTS))
+        : async () => false,
+    });
     return {};
   },
 };

@@ -180,6 +180,10 @@ async function setupWorkspace(context: TestContext, engine: (typeof engines)[num
   const carol = await srv.person("carol", "member");
   const dave = await srv.person("dave", "member");
   const gary = await srv.person("gary", "guest");
+  // Ensure 10 active non-guest members so Part S.1 minimum group size (default 10) allows org-level capture listing.
+  for (let i = 1; i <= 6; i++) {
+    await srv.person(`emp${i}`, "member");
+  }
 
   const ok = async <T = Record<string, unknown>>(id: string, input: object, who: Headers): Promise<T> => {
     const res = await srv.capability(id, input, who);
@@ -316,12 +320,13 @@ for (const engine of engines) {
       }
 
       // Real Copilot run as carol (Engineering) automatically leaves a structure-only trajectory capture with modelId & provider (Finding #10)!
+      // Under Part S.1, `models.learning.capture.list` strips per-person `userId` AND strips `departmentId` of suppressed (< minSize) departments.
       await ok<{ id: string }>("copilot.run.start", { prompt: "Summarize my day without disclosing content." }, carol);
-      let carolAutoCapture: { userId: string; kind: string; captureMode: string; modelId?: string; provider?: string; hasContent: boolean; content?: unknown } | undefined;
+      let carolAutoCapture: { id: string; kind: string; departmentId?: string; captureMode: string; modelId?: string; provider?: string; hasContent: boolean; content?: unknown; userId?: unknown } | undefined;
       for (let i = 0; i < 100; i++) {
-        const list = await ok<{ captures: { userId: string; kind: string; captureMode: string; modelId?: string; provider?: string; hasContent: boolean; content?: unknown }[] }>(
+        const list = await ok<{ captures: { id: string; kind: string; departmentId?: string; captureMode: string; modelId?: string; provider?: string; hasContent: boolean; content?: unknown; userId?: unknown }[] }>(
           "models.learning.capture.list", {}, ada);
-        const match = list.captures.find((c) => c.userId === "carol" && c.kind === "trajectory");
+        const match = list.captures.find((c) => c.id !== cap2.id && c.kind === "trajectory");
         if (match) {
           carolAutoCapture = match;
           break;
@@ -329,6 +334,8 @@ for (const engine of engines) {
         await new Promise((r) => setTimeout(r, 40));
       }
       assert.ok(carolAutoCapture, "Finished Copilot run must automatically push a structure-only trajectory capture");
+      assert.equal("userId" in carolAutoCapture, false, "models.learning.capture.list must never expose per-person userId (Part S.1)");
+      assert.equal("departmentId" in carolAutoCapture, false, "models.learning.capture.list must strip departmentId for suppressed < minSize departments (Part S.1)");
       assert.equal(carolAutoCapture.captureMode, "structure_only");
       assert.equal(carolAutoCapture.hasContent, false);
       assert.equal(carolAutoCapture.content, undefined);

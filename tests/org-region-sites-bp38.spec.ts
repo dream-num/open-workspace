@@ -88,7 +88,7 @@ test("BP38 ORG-BP-AT-02: Employee directory settings, custom attributes, member 
 
     // Update external sharing rule and save policy.
     await page.getByRole("radio", { name: /Name only/ }).check();
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.locator("form.og-card").first().getByRole("button", { name: "Save", exact: true }).click();
     await page.reload();
     await expect(page.getByRole("radio", { name: /Name only/ })).toBeChecked();
 

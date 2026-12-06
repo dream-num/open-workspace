@@ -1,0 +1,13 @@
+{
+  "name": "@open-workspace/forms-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Forms contracts: question types, sections, conditional branching, validation, quiz grading, prefilled links, templates, and events",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

@@ -18,6 +18,7 @@ import {
   privilegesOnDepartment,
 } from "./admin-scopes.ts";
 import { displayPathsMap, syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
+import { syncDynamicGroups } from "./dynamic-groups.ts";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
 
@@ -1104,6 +1105,7 @@ export async function runCsvDepartmentImport(options: {
       if (touchedDeptIds.size > 0) {
         await syncDepartmentGroups(store, context.workspace, touchedDeptIds, at);
       }
+      await syncDynamicGroups(store, context.workspace, at);
       if (!orgAdmin) {
         const scopes = await activeAdminScopesFor(store, context.workspace, context.actor.id);
         const first = scopes[0];
@@ -1283,6 +1285,7 @@ export async function applyScimEnterpriseUser(options: {
     if (touchedDeptIds.size > 0) {
       await syncDepartmentGroups(store, context.workspace, touchedDeptIds, at);
     }
+    await syncDynamicGroups(store, context.workspace, at);
 
     const updated = (await store.member(context.workspace, userId))!;
     let notifyKeys: string[] = [];

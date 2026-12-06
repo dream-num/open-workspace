@@ -440,7 +440,13 @@ for (const kind of ["sqlite", "postgres"] as const) {
       "office_worktree_review", "office_worktree_search", "office_worktree_submit",
     ]);
     assert.deepEqual(await ok("office.worktree.list", { id: sheet }, ada), []);
-    // With the setting off, an agent that may edit edits the main document, as before (AGP-051).
+    // Under Part N (BP60 revising AP5), autonomous/outside apps default to pending (worktree) once worktrees are offered.
+    const heldByDefault = await tool("office.sheet.write", { id: sheet, rows: [["Held", 50]] }, assistant.headers);
+    assert.equal(heldByDefault.refused, false, JSON.stringify(heldByDefault.output));
+    assert.equal((await ok("office.worktree.list", { id: sheet }, ada) as DocumentWorktree[]).length, 1);
+    assert.deepEqual((await ok("office.sheet.read", { id: sheet }, ada)).values, []);
+    // When the organization switches autonomous changes to direct and the document's strict setting is off, the app writes directly to main.
+    await ok("admin.setting.change", { key: "copilot.pendingChanges.autonomous", value: "direct", expectedVersion: 0 }, ada);
     const written = await tool("office.sheet.write", { id: sheet, rows: [["Desk", 100]] }, assistant.headers);
     assert.equal(written.refused, false, JSON.stringify(written.output));
     assert.deepEqual((await ok("office.sheet.read", { id: sheet }, ada)).values, [["Desk", 100]]);
@@ -457,6 +463,8 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const vera = await person("vera", "member");
     const assistant = await app("Ada's assistant", ada);
     await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
+    // Isolate the per-document strict setting (AGP-050) from the Part N autonomous-pending default tested in pending-changes-bp60.test.ts.
+    await ok("admin.setting.change", { key: "copilot.pendingChanges.autonomous", value: "direct", expectedVersion: 0 }, ada);
     const pricing = await serviceAccount(server, ok, ada, "Pricing");
 
     const quote = (await ok("office.document.create", { kind: "sheet", name: "Quote", rows: [["Item", "Price"], ["Desk", 100]] }, ada)).id as string;

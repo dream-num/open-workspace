@@ -1544,6 +1544,45 @@ export const teamDrives: ServerModule = {
         departmentScopable: false,
       },
     ],
+    resourceRoles: [
+      {
+        resourceKind: "drive.drive",
+        label: "Shared Drive",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "Reads files and folders in the Shared Drive." },
+          { role: "commenter", coreRole: "commenter", description: "Reads and comments on files in the Shared Drive." },
+          { role: "editor", coreRole: "editor", description: "Creates, edits, and organizes files in the Shared Drive." },
+          { role: "manager", coreRole: "manager", description: "Manages Shared Drive members, settings, moves, and deletion." },
+        ],
+      },
+      {
+        resourceKind: "drive.folder",
+        label: "Drive folder",
+        roles: [
+          { role: "viewer", coreRole: "viewer" },
+          { role: "commenter", coreRole: "commenter" },
+          { role: "editor", coreRole: "editor" },
+          { role: "manager", coreRole: "manager" },
+        ],
+      },
+      {
+        resourceKind: "drive.file",
+        label: "Drive file / Office document",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "Opens and reads the file." },
+          { role: "commenter", coreRole: "commenter", description: "Reads and comments on the file." },
+          { role: "editor", coreRole: "editor", description: "Edits file content and history." },
+          { role: "manager", coreRole: "manager", description: "Manages file access, sharing, moves, trash, and deletion." },
+        ],
+        notes: "Smart-table record and field permissions restrict editing only; read access is governed by the file grant.",
+      },
+      { resourceKind: "drive.draft", label: "Drive draft", roles: [{ role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "drive.source", label: "External Drive source", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "drive.upload", label: "Resumable Drive upload", roles: [{ role: "editor", coreRole: "editor" }] },
+      { resourceKind: "drive.label", label: "Classification label", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "drive.approval", label: "Drive file approval", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "commenter", coreRole: "commenter" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "drive.storage", label: "Drive storage summary", roles: [{ role: "viewer", coreRole: "viewer" }] },
+    ],
   },
   start(_context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

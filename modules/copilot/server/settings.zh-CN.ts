@@ -7,6 +7,11 @@ export default {
     description: "选择智能体在工作区外执行操作时应遵循的规则：禁止、先询问或允许。",
     options: { "allowed": "允许", "ask": "先询问", "forbidden": "禁止" },
   },
+  "copilot.agentSubmitForms": {
+    label: "智能体提交表单",
+    description: "选择智能体代表用户提交表单答复时的规则：默认先询问（提交前展示内容）、允许或禁止。",
+    options: { "allowed": "允许", "ask": "先询问", "forbidden": "禁止" },
+  },
   "copilot.agentHearsMeetings": {
     label: "允许智能体收听会议（规则）",
     description: "已委任的智能体是否可以收听实时通话。默认开启，除非上级将其关闭。",
@@ -152,5 +157,23 @@ export default {
   "copilot.retentionDays": {
     label: "对话保留天数",
     description: "与智能助手的对话在最后一轮之后保留多久。默认 548 天，即 Google 在个人未另行选择时保留 Gemini 应用活动的 18 个月。",
+  },
+  "copilot.pendingChanges.ownRequests": {
+    label: "个人直接请求的文档修改方式",
+    description: "与个人秘书在对话中直接请求的文档修改，默认直接写入主文档并支持一步撤销（direct），或写入工作树等待确认（pending）。下级范围只能更严格。",
+    options: { pending: "待确认更改（工作树）", direct: "直接修改并支持一步撤销" },
+  },
+  "copilot.pendingChanges.autonomous": {
+    label: "智能体自主运行的文档修改方式",
+    description: "智能体自主工作（定时任务、例行程序、工作流、提及任务、外部应用）对文档的修改，默认写入工作树等待确认（pending），或在规则允许时直接修改（direct）。组织以下级别只能更严格。",
+    options: { pending: "待确认更改（工作树）", direct: "规则允许时直接修改" },
+  },
+  "copilot.pendingChanges.detailDeleteCells": {
+    label: "强制查看详情的单元格删除阈值",
+    description: "待确认更改删除的电子表格单元格数量超过此值时（默认 50），必须先打开详情再确认。下级范围只能调低此阈值。",
+  },
+  "copilot.pendingChanges.detailDeleteParagraphs": {
+    label: "强制查看详情的段落删除阈值",
+    description: "待确认更改删除的文档段落数量超过此值时（默认 10），必须先打开详情再确认。下级范围只能调低此阈值。",
   },
 } satisfies Record<string, SettingTranslation>;

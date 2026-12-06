@@ -56,6 +56,7 @@ const tab = (page: Page, name: string) => page.getByRole("tab", { name, exact: t
 
 test("self-hosted services/llm connection discovers models, runs fast and private-only uses offline, and never exposes its key (AI-08)", async ({ page, request }) => {
   await openAiModels(page);
+  await tab(page, "Connections").click();
   await page.getByRole("button", { name: "Add connection" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Provider").selectOption("self-hosted");
@@ -85,13 +86,16 @@ test("self-hosted services/llm connection discovers models, runs fast and privat
   await expect(nomicRow).toContainText("Embeddings");
   await expect(nomicRow).toContainText("Stays in the company");
 
-  // Features tab: set defaults and enable the fast voice-tidying feature and document summaries feature.
-  await tab(page, "Features").click();
-  for (const [kind, model] of [["Fast", "qwen2.5-0.5b-instruct"], ["Chat", "qwen2.5-0.5b-instruct"], ["Embeddings", "nomic-embed-text-v1.5"]]) {
-    const select = page.getByRole("combobox", { name: `Default ${kind} model` });
-    await select.selectOption({ label: `${model} · Local LLM` });
-    await expect(select).toHaveValue(new RegExp(`/${model.replaceAll(".", "\\.")}$`));
+  // Roles tab: assign self-hosted models to roles, then enable features on Features tab.
+  await tab(page, "Roles").click();
+  for (const [roleName, model] of [["Fast model", "qwen2.5-0.5b-instruct"], ["Main model", "qwen2.5-0.5b-instruct"], ["Embeddings", "nomic-embed-text-v1.5"]]) {
+    await page.getByRole("button", { name: `Change ${roleName}` }).click();
+    const editRole = page.getByRole("dialog", { name: `Change ${roleName}` });
+    await editRole.getByLabel("Primary model").selectOption({ label: `${model} · Local LLM` });
+    await editRole.getByRole("button", { name: "Confirm and save" }).click();
+    await expect(editRole).toBeHidden();
   }
+  await tab(page, "Features").click();
 
   const tidyingRow = page.locator("tbody tr[data-feature='models.tidying']");
   await tidyingRow.getByRole("switch", { name: "Turn on Tidying what was said" }).click();

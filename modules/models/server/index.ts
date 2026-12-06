@@ -10,9 +10,10 @@ import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/serv
 import { EVENTS } from "@open-workspace/server-core/events";
 import { LEARNING_CAPTURE, LEARNING_GOVERNANCE, LEARNING_S3_UPLOADER, ONTOLOGY_INFO } from "@open-workspace/server-core/learning";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
-import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
+import { MODEL_ROLES_PORT, MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
@@ -26,6 +27,7 @@ import { createFeatures, declaredFeatures, featureEvents, featureSettings } from
 import { createLearningService } from "./learning.ts";
 import { LEARNING_REPOSITORY, memoryLearning } from "./learning-repository.ts";
 import { MODELS_REPOSITORY } from "./repository.ts";
+import { createRoles } from "./roles.ts";
 import { reading } from "./speech.ts";
 import { tidyFeature, tidying, tidyUse } from "./tidy.ts";
 import { LIVE_MAX_SECONDS, readingChoices, voiceKeys, voicePolicy, voiceSettings } from "./voice-settings.ts";
@@ -47,8 +49,8 @@ export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG],
-    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, ADMIN_PRIVILEGES, LEARNING_REPOSITORY, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
-    provides: [MODELS, LEARNING_CAPTURE],
+    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
+    provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT],
     events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents],
     configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings], { "zh-CN": settingsZhCN }),
     // The module's own use: the fast text model that tidies what was said, where an organization turned that on (V5).
@@ -66,7 +68,7 @@ export const models: ServerModule = {
       {
         id: "models.budget.manage",
         name: "AI model policies & budgets",
-        description: "Configures default model assignments, use routing, model usage reports, and AI budget policies.",
+        description: "Configures model roles, default model assignments, use routing, model usage reports, and AI budget policies.",
         acts: ["read", "edit", "set_policy"],
         resourceKinds: ["models.policy", "models.usage", "models.use"],
         settingPrefixes: ["models."],
@@ -88,6 +90,17 @@ export const models: ServerModule = {
         resourceKinds: ["models.learning"],
         departmentScopable: false,
       },
+    ],
+    resourceRoles: [
+      { resourceKind: "models.model", label: "AI model", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "models.connection", label: "AI model connection", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "models.use", label: "AI model use", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "models.feature", label: "Workspace AI feature", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "models.policy", label: "AI model policy", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "models.budget", label: "AI spending budget", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "models.usage", label: "AI model usage", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "models.preference", label: "Personal model preference", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "models.learning", label: "Learning data & model rollouts", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
     ],
     // Its steps of the first set-up (FR1): a model that works, one for speech where something listens, the features.
     setup: setupSteps,
@@ -121,6 +134,17 @@ export const models: ServerModule = {
       },
     });
     let evaluateModelRef: ((ref: { connection: string; model: string }, input: Parameters<typeof calls.evaluateModel>[1], caller: Parameters<typeof calls.evaluateModel>[2]) => ReturnType<typeof calls.evaluateModel>) | undefined;
+    const declaredFeatureMap = declaredFeatures(modules);
+    const roles = createRoles({
+      repository,
+      uses,
+      features: declaredFeatureMap,
+      configuration,
+      events,
+      adminPrivileges: services.find(ADMIN_PRIVILEGES),
+      ...(now ? { now } : {}),
+    });
+    services.provide(MODEL_ROLES_PORT, roles.port);
     const learning = createLearningService({
       repository: services.find(LEARNING_REPOSITORY) ?? memoryLearning(),
       modelsRepository: repository,
@@ -130,6 +154,7 @@ export const models: ServerModule = {
       events,
       notifications,
       adminPrivileges: services.find(ADMIN_PRIVILEGES),
+      minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE),
       memberships: services.find(MEMBERSHIPS),
       retention: services.find(RETENTION_PORT),
       ontology: () => services.find(ONTOLOGY_INFO),
@@ -137,6 +162,7 @@ export const models: ServerModule = {
       blobs: services.find(BLOB_STORAGE),
       s3Uploader: services.find(LEARNING_S3_UPLOADER),
       declaredUses: uses,
+      roleModelForUse: roles.roleModelForUse,
       evaluateModel: (ref, input, caller) => evaluateModelRef!(ref, input, caller),
       runsQueues: config.worker !== "off",
       testing: Boolean(config.testing),
@@ -150,6 +176,7 @@ export const models: ServerModule = {
     let featureRefusal: (use: DeclaredUse, workspace: string) => Promise<string | undefined> = async () => undefined;
     const calls = createCalls({
       repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy, audit, ...(now ? { now } : {}),
+      resolveBinding: (workspace, useId, caller) => roles.resolveBindingForCall(workspace, useId, caller),
       rollout: (use, caller) => learning.resolveRollout(use, caller),
       budgetLimits: (caller, meter, priority, place) => limitsForCall(configuration, caller, meter, priority, place),
       allowanceLimit: (caller, allowance, at) => allowanceLimitFor(configuration, caller.workspace, allowance, at),
@@ -169,7 +196,7 @@ export const models: ServerModule = {
       stores: false, processes: true, private: connection.private,
     })));
     if (events) tellPolicyChanges(configuration, events);
-    const features = createFeatures({ repository, uses, features: declaredFeatures(modules), configuration, calls, audit, events, setup: () => services.find(SETUP) });
+    const features = createFeatures({ repository, uses, features: declaredFeatureMap, configuration, calls, audit, events, setup: () => services.find(SETUP), roleModelForUse: roles.roleModelForUse });
     deriveSteps(services.find(SETUP_PROBES), repository);
     featureRefusal = features.refusal;
     const tidy = tidying({ models: calls.service, uses, configuration });
@@ -177,13 +204,24 @@ export const models: ServerModule = {
     const voice = serveVoice(context, { calls, uses, repository, configuration, audit, tidies: tidy.on });
     services.provide(MODELS, calls.service);
     // Each connection's queue is there before a task of it is taken, also one left over from before a restart.
-    // Features are introduced before anything is served: those that arrived, and what an upgraded organization used.
-    const ready = repository.connections().then((connections) => { for (const connection of connections) calls.queue(connection); }).then(() => features.introduce());
+    // Features are introduced before anything is served, followed by Part R's one-time use-to-role reconciliation.
+    const ready = repository.connections()
+      .then((connections) => { for (const connection of connections) calls.queue(connection); })
+      .then(() => features.introduce())
+      .then(() => roles.introduce());
     return ready.then(() => ({
-      capabilities: [...modelCapabilitiesOf({ repository, secrets, events, calls, uses, featureOf: features.featureOf, ...(now ? { now } : {}) }), ...features.capabilities, ...setupCapabilitiesOf({ repository, secrets, calls, ...(events ? { events } : {}), ...(now ? { now } : {}) }), ...voice.capabilities, ...tidy.capabilities, ...speech.capabilities,
+      capabilities: [
+        ...modelCapabilitiesOf({ repository, secrets, events, calls, uses, featureOf: features.featureOf, roleModelForUse: roles.roleModelForUse, ...(now ? { now } : {}) }),
+        ...roles.capabilities,
+        ...features.capabilities,
+        ...setupCapabilitiesOf({ repository, secrets, calls, ...(events ? { events } : {}), ...(now ? { now } : {}) }),
+        ...voice.capabilities,
+        ...tidy.capabilities,
+        ...speech.capabilities,
         ...policyCapabilitiesOf({ configuration, repository, calls, uses, policy, ...(now ? { now } : {}) }),
         ...allowanceCapabilitiesOf({ configuration, repository, ...(now ? { now } : {}) }),
-        ...learning.capabilities],
+        ...learning.capabilities,
+      ],
       close: () => voice.close(),
     }));
   },

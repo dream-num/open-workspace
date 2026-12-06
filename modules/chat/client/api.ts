@@ -244,6 +244,13 @@ export const chatApi = {
     callCapability<SpaceTodoBoardItem>("todos.item.confirm", { item, ...(expectedVersion !== undefined ? { expectedVersion } : {}) }),
   dismissTodo: (item: string) => callCapability<SpaceTodoBoardItem>("todos.item.dismiss", { item }),
   completeTodo: (item: string) => callCapability<{ item: SpaceTodoBoardItem }>("todos.item.complete", { item }),
+  decideApprovalCard: (conversation: string, message: string, decision: "approved" | "declined", comment?: string) =>
+    callCapability<import("@open-workspace/chat-contracts").ChatApprovalCard>("chat.approval.card.decide", {
+      conversation,
+      message,
+      decision,
+      ...(comment ? { comment } : {}),
+    }),
   reopenTodo: (item: string) => callCapability<SpaceTodoBoardItem>("todos.item.reopen", { item }),
   read: (conversation: string, thread?: string, message?: string) =>
     callCapability<{ moved: boolean }>("chat.read.mark", { conversation, ...(thread ? { thread } : {}), ...(message ? { message } : {}) }),

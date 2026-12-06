@@ -104,6 +104,28 @@ export interface ModelEntry {
 export interface KindDefault { kind: ModelKind; model: ModelRef; changedAt: number; changedBy: string }
 
 /**
+ * An organization's binding of one named model role (`ModelKind`) to a primary model and an optional
+ * fallback model (Part R, R.2; decision 0078). Every use following that role resolves dynamically through it.
+ */
+export interface ModelRoleBinding {
+  workspace: string;
+  role: ModelKind;
+  model?: ModelRef;
+  fallback?: ModelRef;
+  version: number;
+  updatedBy: string;
+  updatedAt: number;
+}
+
+/** Aggregated usage totals for one declared use since a timestamp, for role spend and cost-delta previews (Part R, R.3). */
+export interface UseUsageSummary {
+  calls: number;
+  costMicros: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/**
  * An organization's switch of one AI feature (decision 0054). A feature with no row is off: nothing is on until an
  * administrator turns it on and confirms its models, which are kept on its uses.
  */
@@ -128,16 +150,24 @@ export interface FeatureArrival { feature: string; arrivedAt: number; announced:
 
 /**
  * An organization's choices for one use. A use with no row is on within its feature and holds no model: its feature
- * is turned on with the model to confirm.
+ * is turned on confirming either role-following (`followsRole: true`) or an explicit override (`model`).
  */
 export interface UseSetting {
   workspace: string;
   use: string;
   enabled: boolean;
-  /** The model it is assigned, or none for its kind's default. */
+  /** When true, dynamically follows the organization's model role for this use's kind (Part R, decision 0078). */
+  followsRole?: boolean;
+  /** The model it is explicitly assigned when overriding its role, or none when following its role or unassigned. */
   model?: ModelRef;
   /** Tried in order when the model fails, is out of reach or rate-limited past the wait. */
   fallbacks: ModelRef[];
+  /** Optional explanation recorded when an administrator explicitly overrides the role for this use. */
+  overrideReason?: string;
+  /** Actor id who set the explicit override. */
+  overrideBy?: string;
+  /** Timestamp when the explicit override was set. */
+  overrideAt?: number;
   version: number;
   changedAt: number;
   changedBy: string;
@@ -227,6 +257,14 @@ export interface ModelsRepository {
   defaults(): Promise<KindDefault[]>;
   putDefault(entry: KindDefault): Promise<void>;
   removeDefault(kind: ModelKind): Promise<void>;
+  /** An organization's model role bindings (Part R, R.2). */
+  roles(workspace: string): Promise<ModelRoleBinding[]>;
+  role(workspace: string, role: ModelKind): Promise<ModelRoleBinding | undefined>;
+  putRole(binding: ModelRoleBinding): Promise<void>;
+  removeRole(workspace: string, role: ModelKind): Promise<void>;
+  /** Organizations queued by migration 652 for one-time use-to-role reconciliation on startup (Part R, R.2). */
+  pendingRoleMoves(): Promise<string[]>;
+  roleMoved(workspace: string): Promise<void>;
   uses(workspace: string): Promise<UseSetting[]>;
   use(workspace: string, use: string): Promise<UseSetting | undefined>;
   putUse(setting: UseSetting): Promise<void>;
@@ -237,6 +275,8 @@ export interface ModelsRepository {
   audioSeconds(workspace: string, since: number): Promise<number>;
   /** How many calls of each use an organization made since a time, attempts that answered or not. */
   calls(workspace: string, since: number): Promise<Record<string, number>>;
+  /** Aggregated call counts, cost and token usage per use since a time, for role spend and cost previews (Part R, R.3). */
+  usageSummaryByUse(workspace: string, since: number): Promise<Record<string, UseUsageSummary>>;
   /** An organization's switches of its features, by feature id. */
   features(workspace: string): Promise<FeatureSetting[]>;
   feature(workspace: string, feature: string): Promise<FeatureSetting | undefined>;
@@ -297,9 +337,10 @@ export function modelBudgetPart(method: string, input: readonly unknown[]): stri
     return part(value.workspace, value.at);
   }
   if (method === "allowanceUsed") return part(input[0] as string, input[3] as number);
-  // Other modules read the deployment defaults inside their own transactions. A shared part lock keeps
-  // two such readers from both attempting to upgrade the models store's lock to exclusive.
+  // Other modules read the deployment defaults and workspace role bindings inside their own transactions.
+  // Shared part locks keep concurrent readers from attempting to upgrade the models store's lock to exclusive.
   if (method === "defaults") return "deployment-defaults";
+  if (method === "role") return `role:${input[0] as string}`;
   if (method === "charge") {
     const usage = input[1] as UsageRecord;
     return part(usage.workspace, usage.at);

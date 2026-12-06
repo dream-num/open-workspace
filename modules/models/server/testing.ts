@@ -297,6 +297,69 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
     assert.equal(await store.reserveBudget(allowanceHold("allow-jan", { month: janStart, at: janStart + 100, expiresAt: febStart }), nextMonthLimit), undefined);
   });
 
+  test(`${name}: model role bindings, use role-following metadata, and per-use usage summaries round-trip cleanly (Part R)`, async () => {
+    const store = await make();
+    await store.putConnection(connection("c1"));
+    await store.putConnection(connection("c2"));
+    await store.putModel(model("c1", "main-a"));
+    await store.putModel(model("c2", "fallback-b"));
+
+    await store.putRole({
+      workspace: "default", role: "chat", model: { connection: "c1", model: "main-a" },
+      fallback: { connection: "c2", model: "fallback-b" }, version: 1, updatedBy: "ada", updatedAt: 500,
+    });
+    await store.putRole({
+      workspace: "other", role: "chat", model: { connection: "c2", model: "fallback-b" },
+      version: 1, updatedBy: "bob", updatedAt: 600,
+    });
+    assert.deepEqual(await store.role("default", "chat"), {
+      workspace: "default", role: "chat", model: { connection: "c1", model: "main-a" },
+      fallback: { connection: "c2", model: "fallback-b" }, version: 1, updatedBy: "ada", updatedAt: 500,
+    });
+    assert.deepEqual((await store.roles("default")).map((entry) => entry.role), ["chat"]);
+    assert.deepEqual((await store.roles("other")).map((entry) => entry.model?.model), ["fallback-b"]);
+
+    // Removing c1 clears primary on default's chat role while preserving c2 fallback; removing c2/fallback-b deletes
+    // only the role rows emptied by that removal, while intentionally unset roles in another workspace stay intact.
+    await store.putRole({ workspace: "other", role: "fast", version: 2, updatedBy: "bob", updatedAt: 610 });
+    await store.removeConnection("c1");
+    assert.deepEqual(await store.role("default", "chat"), {
+      workspace: "default", role: "chat", fallback: { connection: "c2", model: "fallback-b" },
+      version: 1, updatedBy: "ada", updatedAt: 500,
+    });
+    assert.deepEqual(await store.role("other", "fast"), {
+      workspace: "other", role: "fast", version: 2, updatedBy: "bob", updatedAt: 610,
+    });
+    await store.removeModel("c2", "fallback-b");
+    assert.equal(await store.role("default", "chat"), undefined);
+    assert.equal(await store.role("other", "chat"), undefined);
+    assert.deepEqual(await store.role("other", "fast"), {
+      workspace: "other", role: "fast", version: 2, updatedBy: "bob", updatedAt: 610,
+    });
+
+    // Role-following vs explicit override metadata on uses.
+    await store.putUse({ workspace: "default", use: "copilot.chat", enabled: true, followsRole: true, fallbacks: [], version: 1, changedAt: 700, changedBy: "ada" });
+    await store.putUse({
+      workspace: "default", use: "mail.writing", enabled: true, followsRole: false, model: { connection: "c2", model: "custom" },
+      fallbacks: [], overrideReason: "Compliance requirement", overrideBy: "ada", overrideAt: 710, version: 1, changedAt: 710, changedBy: "ada",
+    });
+    assert.equal((await store.use("default", "copilot.chat"))?.followsRole, true);
+    assert.equal((await store.use("default", "copilot.chat"))?.model, undefined);
+    assert.deepEqual(await store.use("default", "mail.writing"), {
+      workspace: "default", use: "mail.writing", enabled: true, model: { connection: "c2", model: "custom" },
+      fallbacks: [], overrideReason: "Compliance requirement", overrideBy: "ada", overrideAt: 710, version: 1, changedAt: 710, changedBy: "ada",
+    });
+
+    // Usage summary per use aggregates calls, cost, inputTokens, and outputTokens since timestamp.
+    await store.addUsage(record("sum-1", { at: 100, use: "copilot.chat", inputTokens: 100, outputTokens: 50, costMicros: 600 }));
+    await store.addUsage(record("sum-2", { at: 200, use: "copilot.chat", inputTokens: 200, outputTokens: 100, costMicros: 1200 }));
+    await store.addUsage(record("sum-3", { at: 250, use: "mail.writing", inputTokens: 50, outputTokens: 25, costMicros: 300 }));
+    assert.deepEqual(await store.usageSummaryByUse("default", 150), {
+      "copilot.chat": { calls: 1, costMicros: 1200, inputTokens: 200, outputTokens: 100 },
+      "mail.writing": { calls: 1, costMicros: 300, inputTokens: 50, outputTokens: 25 },
+    });
+  });
+
   test(`${name}: what is changed together is kept together, or not at all`, async () => {
     const store = await make();
     await assert.rejects(store.atomically(async (inside) => {

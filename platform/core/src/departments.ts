@@ -262,12 +262,13 @@ export interface DepartmentMember {
   costCenter?: string;
 }
 
-/** Organization profile fields attached to a member (BP51; DEP-010). */
+/** Organization profile fields attached to a member (BP51; DEP-010; BP57 Step C). */
 export interface MemberProfileFields {
   title?: string | null;
   managerId?: string | null;
   employeeId?: string | null;
   costCenter?: string | null;
+  employeeType?: string | null;
 }
 
 /** A member's department assignments: one primary and zero or more secondary departments. */
@@ -650,6 +651,7 @@ export const memberProfileFieldsSchema: JsonSchema = {
     managerId: { type: ["string", "null"], description: "User id of the member's manager in the same organization; null clears it." },
     employeeId: { type: ["string", "null"], maxLength: PROFILE_FIELD_MAX, description: "Employee identifier; null or empty string clears it." },
     costCenter: { type: ["string", "null"], maxLength: PROFILE_FIELD_MAX, description: "Cost center; null or empty string clears it." },
+    employeeType: { type: ["string", "null"], maxLength: PROFILE_FIELD_MAX, description: "Employee type (e.g. full_time, contractor); null or empty string clears it." },
   },
 };
 
@@ -745,6 +747,7 @@ const memberProfileOutputSchema: JsonSchema = {
     managerId: { type: "string" },
     employeeId: { type: "string" },
     costCenter: { type: "string" },
+    employeeType: { type: "string" },
     primaryDepartmentId: { type: "string" },
     secondaryDepartmentIds: { type: "array", items: { type: "string" } },
   },
@@ -885,6 +888,7 @@ export const departmentCapabilities = {
         managerId: { type: ["string", "null"], description: "Manager's user id in the same organization; null clears it." },
         employeeId: { type: ["string", "null"], maxLength: PROFILE_FIELD_MAX, description: "Employee identifier; null or empty clears it." },
         costCenter: { type: ["string", "null"], maxLength: PROFILE_FIELD_MAX, description: "Cost center; null or empty clears it." },
+        employeeType: { type: ["string", "null"], maxLength: PROFILE_FIELD_MAX, description: "Employee type (e.g. full_time, contractor); null or empty clears it." },
       },
     },
     output: memberProfileOutputSchema,

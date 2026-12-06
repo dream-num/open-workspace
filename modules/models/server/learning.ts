@@ -34,6 +34,7 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { GenerateInput, GenerateResult } from "@open-workspace/server-core/models";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { Notifications } from "@open-workspace/server-core/notifications";
+import { applyComplementarySuppression, getMinimumGroupSize, smallGroupMessage, suppressSmallGroup, type MinimumGroupSizeService } from "@open-workspace/server-core/privacy";
 import type { RetentionPort } from "@open-workspace/server-core/retention";
 import type { BlobStores } from "@open-workspace/server-core/storage";
 import { checkAddress, guardedLookup } from "@open-workspace/server-core/subscriptions/webhooks";
@@ -83,6 +84,7 @@ export interface LearningServiceOptions {
   events?: Events;
   notifications?: Notifications;
   adminPrivileges?: AdminPrivilegeService;
+  minimumGroupSize?: () => MinimumGroupSizeService | undefined;
   memberships?: Memberships;
   retention?: RetentionPort;
   ontology?: () => OntologyInfoPort | undefined;
@@ -90,6 +92,7 @@ export interface LearningServiceOptions {
   blobs?: BlobStores;
   s3Uploader?: LearningS3Uploader;
   declaredUses?: ReadonlyMap<string, DeclaredUse>;
+  roleModelForUse?(workspace: string, use: DeclaredUse): Promise<{ model?: ModelRef }>;
   evaluateModel?(ref: ModelRef, input: GenerateInput, context: ExecutionContext): Promise<GenerateResult>;
   runsQueues: boolean;
   testing: boolean;
@@ -467,7 +470,7 @@ function buildSampleFromCapture(capture: LearningCapture, targetKind: LearningDa
 }
 
 export function createLearningService(options: LearningServiceOptions): LearningService {
-  const { repository, modelsRepository, secrets, tasks, audit, events, notifications, adminPrivileges, memberships, retention, ontology, governance, blobs, s3Uploader, declaredUses, evaluateModel, runsQueues, testing } = options;
+  const { repository, modelsRepository, secrets, tasks, audit, events, notifications, adminPrivileges, minimumGroupSize, memberships, retention, ontology, governance, blobs, s3Uploader, declaredUses, roleModelForUse, evaluateModel, runsQueues, testing } = options;
   const now = options.now ?? Date.now;
   const providerFor = options.providerFor ?? sdkProvider;
 
@@ -1447,7 +1450,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
     cap<{ app?: string; departmentId?: string; captureMode?: LearningCaptureMode; outcome?: LearningOutcome; provider?: string; limit?: number }>({
       ...adminBase, id: "models.learning.capture.list", kind: "query", effect: "none", idempotent: true, audited: true,
       requires: { scopes: ["read"] }, acts: [{ act: "read", resource: "models.learning" }],
-      description: "Lists recorded learning capture metadata for the organization (with raw content redacted; inspect de-identified samples via dataset release review queues).",
+      description: "Lists recorded learning capture metadata for the organization (with raw content and per-person userId stripped; enforces organization.privacy.minimumGroupSize so cohorts smaller than the threshold return suppressed with no rows).",
       input: {
         type: "object", additionalProperties: false,
         properties: {
@@ -1456,15 +1459,92 @@ export function createLearningService(options: LearningServiceOptions): Learning
           provider: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 500 },
         },
       },
-      output: { type: "object", required: ["captures"], properties: { captures: { type: "array", items: { type: "object" } } } },
+      output: {
+        type: "object",
+        required: ["captures"],
+        properties: {
+          captures: { type: "array", items: { type: "object" } },
+          headcount: { type: "integer", minimum: 0 },
+          suppressed: { type: "boolean" },
+          minimumGroupSize: { type: "integer", minimum: 1 },
+          message: { type: "string" },
+        },
+      },
     }, async (input, context) => {
       requireAdmin(context);
+      const minSize = await getMinimumGroupSize(minimumGroupSize?.(), context.workspace);
+      let visibleDepartmentIds: Set<string> | undefined;
+      if (memberships) {
+        const departmentId = input.departmentId?.trim() || undefined;
+        const hasOrgMembers = Boolean(memberships.listMembersForReview || memberships.memberIds);
+        const allMembers = memberships.listMembersForReview
+          ? await memberships.listMembersForReview(context.workspace)
+          : [];
+        const activeMembers = allMembers.filter((m) => m.state === "active" && m.role !== "guest");
+        const orgPool = new Set(
+          activeMembers.length > 0
+            ? activeMembers.map((m) => m.userId)
+            : (await memberships.memberIds?.(context.workspace) ?? []),
+        );
+        const allDepts = memberships.listDepartments ? await memberships.listDepartments(context.workspace) : undefined;
+        let suppressedDeptIds: Set<string> | undefined;
+        if (allDepts !== undefined) {
+          type DeptMaskRow = { departmentId: string; headcount: number; suppressed: boolean; minimumGroupSize: number };
+          const rawEntries: { row: DeptMaskRow; userIds: Set<string>; suppress: () => DeptMaskRow }[] = [];
+          for (const dept of allDepts) {
+            const deptUsersRaw = await memberships.departmentMemberUserIds?.(context.workspace, dept.id, true) ?? [];
+            const deptUserSet = new Set(hasOrgMembers ? deptUsersRaw.filter((u) => orgPool.has(u)) : deptUsersRaw);
+            const suppressed = deptUserSet.size < minSize;
+            rawEntries.push({
+              row: { departmentId: dept.id, headcount: deptUserSet.size, suppressed, minimumGroupSize: minSize },
+              userIds: deptUserSet,
+              suppress: () => ({ departmentId: dept.id, headcount: deptUserSet.size, suppressed: true, minimumGroupSize: minSize }),
+            });
+          }
+          const evaluated = applyComplementarySuppression(orgPool, minSize, rawEntries);
+          suppressedDeptIds = new Set(evaluated.filter((r) => r.suppressed).map((r) => r.departmentId));
+          visibleDepartmentIds = new Set(evaluated.filter((r) => !r.suppressed).map((r) => r.departmentId));
+        }
+
+        if (departmentId) {
+          if (memberships.departmentExists && !(await memberships.departmentExists(context.workspace, departmentId))) {
+            throw notFound(`Department "${departmentId}" does not exist or is archived.`);
+          }
+          const deptUsers = await memberships.departmentMemberUserIds?.(context.workspace, departmentId, true) ?? [];
+          const headcount = new Set(hasOrgMembers ? deptUsers.filter((u) => orgPool.has(u)) : deptUsers).size;
+          if (headcount < minSize || suppressedDeptIds?.has(departmentId)) {
+            return {
+              captures: [],
+              headcount,
+              suppressed: true,
+              minimumGroupSize: minSize,
+              message: smallGroupMessage(minSize),
+            };
+          }
+        } else if (orgPool.size < minSize) {
+          return {
+            captures: [],
+            headcount: orgPool.size,
+            suppressed: true,
+            minimumGroupSize: minSize,
+            message: smallGroupMessage(minSize),
+          };
+        }
+      }
       const list = await repository.listCaptures(context.workspace, {
         ...input,
         ...(input.provider ? { provider: input.provider.trim().toLowerCase() } : {}),
       });
       return {
-        captures: list.map(({ content, ...metadata }) => ({ ...metadata, hasContent: Boolean(content) })),
+        suppressed: false,
+        minimumGroupSize: minSize,
+        captures: list.map(({ content, userId: _strippedUserId, ...metadata }) => {
+          const out = { ...metadata, hasContent: Boolean(content) };
+          if (visibleDepartmentIds && out.departmentId && !visibleDepartmentIds.has(out.departmentId)) {
+            delete out.departmentId;
+          }
+          return out;
+        }),
       };
     }),
 
@@ -2308,7 +2388,17 @@ export function createLearningService(options: LearningServiceOptions): Learning
       }
 
       const useSetting = await modelsRepository.use(workspace, input.useId);
-      const baselineModel = input.baselineModel ?? useSetting?.model;
+      const declaredUse = declaredUses?.get(input.useId);
+      let baselineModel = input.baselineModel;
+      if (!baselineModel) {
+        if (useSetting && !useSetting.followsRole && useSetting.model) {
+          baselineModel = useSetting.model;
+        } else if (declaredUse && roleModelForUse) {
+          baselineModel = (await roleModelForUse(workspace, declaredUse)).model ?? useSetting?.model;
+        } else {
+          baselineModel = useSetting?.model;
+        }
+      }
       if (!baselineModel) {
         throw invalid(`No baseline model was specified and use "${input.useId}" has no configured model.`);
       }
@@ -2615,6 +2705,287 @@ export function createLearningService(options: LearningServiceOptions): Learning
     }, async (input, context) => {
       requireAdmin(context);
       return { rollouts: await repository.listRollouts(context.workspace, input) };
+    }),
+
+    cap<{
+      departmentId?: string;
+      includeDescendants?: boolean;
+      groupId?: string;
+      role?: "all" | "admins" | "members";
+      app?: string;
+      from?: number;
+      to?: number;
+      byDepartment?: boolean;
+    }>({
+      ...adminBase, id: "models.learning.stats", kind: "query", effect: "none", idempotent: true,
+      requires: { scopes: ["read"] }, acts: [{ act: "read", resource: "models.learning" }],
+      description: "Returns aggregate learning capture statistics across the organization or a filtered cohort (department, group, role, app, date range) and optional per-department breakdown. Enforces organization.privacy.minimumGroupSize (Part S.1): any cohort or department with fewer people than the threshold is suppressed with no rates, counts, or raw rows returned.",
+      input: {
+        type: "object", additionalProperties: false,
+        properties: {
+          departmentId: { type: "string", minLength: 1, description: "Optional department id filter." },
+          includeDescendants: { type: "boolean", description: "Include descendant departments when filtering by departmentId (default true)." },
+          groupId: { type: "string", minLength: 1, description: "Optional group id filter." },
+          role: { enum: ["all", "admins", "members"], description: "Optional workspace role filter (all, admins, members)." },
+          app: { type: "string", minLength: 1, description: "Optional workspace app filter (e.g. drive, mail, chat)." },
+          from: { type: "number", description: "Optional start timestamp in epoch ms." },
+          to: { type: "number", description: "Optional end timestamp in epoch ms." },
+          byDepartment: { type: "boolean", description: "When true, include per-department breakdown with S.1 minimum group size applied per department." },
+        },
+      },
+      output: {
+        type: "object", additionalProperties: false,
+        required: ["workspace", "headcount", "suppressed", "minimumGroupSize"],
+        properties: {
+          workspace: { type: "string" },
+          headcount: { type: "integer", minimum: 0 },
+          suppressed: { type: "boolean" },
+          minimumGroupSize: { type: "integer", minimum: 1 },
+          message: { type: "string" },
+          cohort: {
+            type: "object", additionalProperties: false,
+            properties: {
+              departmentId: { type: "string" },
+              includeDescendants: { type: "boolean" },
+              groupId: { type: "string" },
+              role: { enum: ["all", "admins", "members"] },
+              app: { type: "string" },
+            },
+          },
+          totalCaptures: { type: "integer", minimum: 0 },
+          structureOnlyCaptures: { type: "integer", minimum: 0 },
+          contentCaptures: { type: "integer", minimum: 0 },
+          activeContributors: { type: "integer", minimum: 0 },
+          acceptanceRate: { type: "number", minimum: 0, maximum: 1 },
+          editRate: { type: "number", minimum: 0, maximum: 1 },
+          rejectionRate: { type: "number", minimum: 0, maximum: 1 },
+          retryRate: { type: "number", minimum: 0, maximum: 1 },
+          outcomes: { type: "object", additionalProperties: { type: "integer", minimum: 0 } },
+          byApp: {
+            type: "array",
+            items: {
+              type: "object", additionalProperties: false,
+              required: ["app", "captures", "activeContributors"],
+              properties: {
+                app: { type: "string" },
+                captures: { type: "integer", minimum: 0 },
+                activeContributors: { type: "integer", minimum: 0 },
+              },
+            },
+          },
+          byDepartment: {
+            type: "array",
+            items: {
+              type: "object", additionalProperties: false,
+              required: ["departmentId", "departmentName", "headcount", "suppressed", "minimumGroupSize"],
+              properties: {
+                departmentId: { type: "string" },
+                departmentName: { type: "string" },
+                headcount: { type: "integer", minimum: 0 },
+                suppressed: { type: "boolean" },
+                minimumGroupSize: { type: "integer", minimum: 1 },
+                message: { type: "string" },
+                totalCaptures: { type: "integer", minimum: 0 },
+                structureOnlyCaptures: { type: "integer", minimum: 0 },
+                contentCaptures: { type: "integer", minimum: 0 },
+                activeContributors: { type: "integer", minimum: 0 },
+                acceptanceRate: { type: "number", minimum: 0, maximum: 1 },
+                editRate: { type: "number", minimum: 0, maximum: 1 },
+              },
+            },
+          },
+        },
+      },
+    }, async (input, context) => {
+      if (!(await hasLearningAdmin(context))) {
+        throw forbidden("Only an organization administrator with models.learning.manage can read aggregate learning statistics.");
+      }
+      const departmentId = input.departmentId?.trim() || undefined;
+      const includeDescendants = departmentId ? (input.includeDescendants ?? true) : undefined;
+      const groupId = input.groupId?.trim() || undefined;
+      const roleFilter = input.role && input.role !== "all" ? input.role : undefined;
+      const appFilter = input.app?.trim() || undefined;
+
+      const allMembers = memberships?.listMembersForReview
+        ? await memberships.listMembersForReview(context.workspace)
+        : [];
+      const activeMembers = allMembers.filter((m) => m.state === "active" && m.role !== "guest");
+      let pool = new Set<string>(
+        activeMembers.length > 0
+          ? activeMembers.map((m) => m.userId)
+          : (await memberships?.memberIds?.(context.workspace) ?? []),
+      );
+      if (departmentId) {
+        if (memberships?.departmentExists && !(await memberships.departmentExists(context.workspace, departmentId))) {
+          throw notFound(`Department "${departmentId}" does not exist or is archived.`);
+        }
+        const deptUsers = new Set(await memberships?.departmentMemberUserIds?.(context.workspace, departmentId, includeDescendants) ?? []);
+        pool = new Set([...pool].filter((id) => deptUsers.has(id)));
+      }
+      if (groupId) {
+        if (memberships?.groupExists && !(await memberships.groupExists(context.workspace, groupId))) {
+          throw notFound(`Group "${groupId}" does not exist in this organization.`);
+        }
+        const groupUsers = new Set(await memberships?.groupMemberUsers?.(context.workspace, groupId) ?? []);
+        pool = new Set([...pool].filter((id) => groupUsers.has(id)));
+      }
+      if (roleFilter) {
+        const roleByUser = new Map(activeMembers.map((m) => [m.userId, m.role]));
+        pool = new Set([...pool].filter((id) => {
+          const r = roleByUser.get(id);
+          const isAdmin = r === "owner" || r === "admin";
+          return roleFilter === "admins" ? isAdmin : !isAdmin;
+        }));
+      }
+
+      const minSize = await getMinimumGroupSize(minimumGroupSize?.(), context.workspace);
+      const capturesAll = await repository.listCaptures(context.workspace, {
+        ...(appFilter ? { app: appFilter } : {}),
+        ...(input.from !== undefined ? { from: input.from } : {}),
+        ...(input.to !== undefined ? { to: input.to } : {}),
+        limit: 10_000,
+      });
+
+      const summarize = (list: readonly LearningCapture[]) => {
+        let structureOnlyCaptures = 0;
+        let contentCaptures = 0;
+        const contributors = new Set<string>();
+        const outcomes: Record<string, number> = {};
+        const appBuckets = new Map<string, { captures: number; contributors: Set<string> }>();
+        for (const capItem of list) {
+          if (capItem.captureMode === "content") contentCaptures++;
+          else structureOnlyCaptures++;
+          if (capItem.userId) contributors.add(capItem.userId);
+          outcomes[capItem.outcome] = (outcomes[capItem.outcome] ?? 0) + 1;
+          let appEntry = appBuckets.get(capItem.app);
+          if (!appEntry) {
+            appEntry = { captures: 0, contributors: new Set() };
+            appBuckets.set(capItem.app, appEntry);
+          }
+          appEntry.captures++;
+          if (capItem.userId) appEntry.contributors.add(capItem.userId);
+        }
+        const total = list.length;
+        const rate = (n: number) => total > 0 ? Math.round((n / total) * 10_000) / 10_000 : 0;
+        const accepted = (outcomes.accepted ?? 0) + (outcomes.approved ?? 0);
+        const edited = outcomes.edited ?? 0;
+        const rejected = (outcomes.rejected ?? 0) + (outcomes.declined ?? 0) + (outcomes.undone ?? 0);
+        const retried = outcomes.retried ?? 0;
+        const byApp = [...appBuckets.entries()]
+          .map(([app, stats]) => ({ app, captures: stats.captures, activeContributors: stats.contributors.size }))
+          .sort((a, b) => b.captures - a.captures || a.app.localeCompare(b.app));
+        return {
+          totalCaptures: total,
+          structureOnlyCaptures,
+          contentCaptures,
+          activeContributors: contributors.size,
+          acceptanceRate: rate(accepted),
+          editRate: rate(edited),
+          rejectionRate: rate(rejected),
+          retryRate: rate(retried),
+          outcomes,
+          byApp,
+        };
+      };
+
+      const cohort = (departmentId || groupId || roleFilter || appFilter)
+        ? {
+            ...(departmentId ? { departmentId, includeDescendants } : {}),
+            ...(groupId ? { groupId } : {}),
+            ...(roleFilter ? { role: roleFilter } : {}),
+            ...(appFilter ? { app: appFilter } : {}),
+          }
+        : undefined;
+
+      const allDepts = memberships?.listDepartments ? await memberships.listDepartments(context.workspace) : [];
+      const matchingDeptIds = new Set<string>();
+      if (departmentId) {
+        matchingDeptIds.add(departmentId);
+        if (includeDescendants !== false) {
+          const targetDept = allDepts.find((d) => d.id === departmentId);
+          if (targetDept) {
+            const prefix = `${targetDept.displayPath}/`;
+            for (const d of allDepts) {
+              if (d.id === departmentId || d.displayPath.startsWith(prefix)) matchingDeptIds.add(d.id);
+            }
+          }
+        }
+      }
+
+      let byDepartment: Record<string, unknown>[] | undefined;
+      if (input.byDepartment && allDepts.length > 0) {
+        const sortedDepts = [...allDepts].sort((a, b) => (a.displayPath || a.name).localeCompare(b.displayPath || b.name));
+        type DeptStatRow = {
+          departmentId: string;
+          departmentName: string;
+          headcount: number;
+          suppressed: boolean;
+          minimumGroupSize: number;
+          message?: string;
+          totalCaptures?: number;
+          structureOnlyCaptures?: number;
+          contentCaptures?: number;
+          activeContributors?: number;
+          acceptanceRate?: number;
+          editRate?: number;
+        };
+        const rawEntries: { row: DeptStatRow; userIds: Set<string>; suppress: () => DeptStatRow }[] = [];
+        for (const dept of sortedDepts) {
+          const deptUsersRaw = await memberships?.departmentMemberUserIds?.(context.workspace, dept.id, input.includeDescendants ?? true) ?? [];
+          const deptUserSet = new Set(deptUsersRaw.filter((u) => pool.has(u)));
+          const deptScopeIds = new Set<string>([dept.id]);
+          if (input.includeDescendants !== false) {
+            const prefix = `${dept.displayPath}/`;
+            for (const other of allDepts) {
+              if (other.displayPath.startsWith(prefix)) deptScopeIds.add(other.id);
+            }
+          }
+          const deptCaptures = capturesAll.filter((c) => (
+            c.userId
+              ? deptUserSet.has(c.userId)
+              : (!groupId && !roleFilter && Boolean(c.departmentId && deptScopeIds.has(c.departmentId)))
+          ));
+          const stats = summarize(deptCaptures);
+          const deptName = dept.displayPath || dept.name;
+          const gated = suppressSmallGroup(deptUserSet.size, minSize, {
+            totalCaptures: stats.totalCaptures,
+            structureOnlyCaptures: stats.structureOnlyCaptures,
+            contentCaptures: stats.contentCaptures,
+            activeContributors: stats.activeContributors,
+            acceptanceRate: stats.acceptanceRate,
+            editRate: stats.editRate,
+          });
+          rawEntries.push({
+            row: { departmentId: dept.id, departmentName: deptName, ...gated },
+            userIds: deptUserSet,
+            suppress: () => ({
+              departmentId: dept.id,
+              departmentName: deptName,
+              headcount: deptUserSet.size,
+              suppressed: true,
+              minimumGroupSize: minSize,
+              message: smallGroupMessage(minSize),
+            }),
+          });
+        }
+        byDepartment = applyComplementarySuppression(pool, minSize, rawEntries);
+      }
+
+      const poolCaptures = capturesAll.filter((c) => {
+        if (c.userId) return pool.has(c.userId);
+        // Never leak unattributed captures into group- or role-filtered cohorts; match department when filtered by department.
+        if (groupId || roleFilter) return false;
+        if (departmentId) return Boolean(c.departmentId && matchingDeptIds.has(c.departmentId));
+        return true;
+      });
+      const overallStats = summarize(poolCaptures);
+      const gatedOverall = suppressSmallGroup(pool.size, minSize, overallStats);
+      return {
+        workspace: context.workspace,
+        ...(cohort ? { cohort } : {}),
+        ...gatedOverall,
+        ...(byDepartment ? { byDepartment } : {}),
+      };
     }),
   ];
 

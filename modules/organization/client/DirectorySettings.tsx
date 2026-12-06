@@ -8,6 +8,11 @@ import {
   type DirectoryAttributeVisibility, type DirectoryProfileField, type DirectorySelfEditableField,
   type DirectorySharingMode, type ExternalDirectorySharingMode,
 } from "@open-workspace/core/directory-admin";
+import {
+  DEFAULT_MINIMUM_GROUP_SIZE,
+  HARD_FLOOR_MINIMUM_GROUP_SIZE,
+  type OrganizationPrivacySettings,
+} from "@open-workspace/core/privacy";
 import { capability, Failure, Heading, useAnswer, useReader, useRefusal } from "./shared";
 
 /*
@@ -22,6 +27,12 @@ export default function DirectorySettings() {
   const refusal = useRefusal();
   const settings = useAnswer<DirectoryAdminSettings>("organization.directory.settings.get");
   const departments = useAnswer<{ departments: Department[] }>("organization.department.list");
+  const privacy = useAnswer<OrganizationPrivacySettings>("organization.privacy.get");
+
+  const [minGroupSizeInput, setMinGroupSizeInput] = useState(String(DEFAULT_MINIMUM_GROUP_SIZE));
+  const [privacySaving, setPrivacySaving] = useState(false);
+  const [privacySaved, setPrivacySaved] = useState(false);
+  const [privacyFailure, setPrivacyFailure] = useState("");
 
   const [sharing, setSharing] = useState<DirectorySharingMode>("enabled");
   const [externalSharing, setExternalSharing] = useState<ExternalDirectorySharingMode>("organization_users");
@@ -50,6 +61,30 @@ export default function DirectorySettings() {
     setVisibleFields(settings.answer.visibleFields);
     setEditableFields(settings.answer.editableFields);
   }, [settings.answer]);
+
+  useEffect(() => {
+    if (!privacy.answer) return;
+    setMinGroupSizeInput(String(privacy.answer.minimumGroupSize));
+  }, [privacy.answer]);
+
+  const savePrivacy = async (event: FormEvent) => {
+    event.preventDefault();
+    setPrivacySaving(true);
+    setPrivacyFailure("");
+    setPrivacySaved(false);
+    const parsed = Number(minGroupSizeInput.trim());
+    try {
+      await capability<OrganizationPrivacySettings>("organization.privacy.update", {
+        minimumGroupSize: parsed,
+      });
+      setPrivacySaved(true);
+      privacy.reload();
+    } catch (error) {
+      setPrivacyFailure(refusal(error));
+    } finally {
+      setPrivacySaving(false);
+    }
+  };
 
   const toggleItem = <T extends string>(list: T[], value: T): T[] =>
     list.includes(value) ? list.filter((entry) => entry !== value) : [...list, value];
@@ -309,6 +344,43 @@ export default function DirectorySettings() {
           </button>
         </div>
       </form>}
+    </section>
+
+    <section className="og-section" aria-labelledby="og-privacy-heading">
+      <h2 id="og-privacy-heading">{t("organization.privacy.title")}</h2>
+      <p className="ad-hint">{t("organization.privacy.lead", { defaultSize: DEFAULT_MINIMUM_GROUP_SIZE, floor: HARD_FLOOR_MINIMUM_GROUP_SIZE })}</p>
+      <Failure text={privacyFailure}/>
+      {privacy.answer && (
+        <form className="og-card" noValidate onSubmit={(event) => void savePrivacy(event)}>
+          <div className="ad-setting">
+            <div className="ad-setting-head">
+              <h3>{t("organization.privacy.minimumGroupSize")}</h3>
+              <p>{t("organization.privacy.minimumGroupSizeLead", { floor: privacy.answer.hardFloor })}</p>
+            </div>
+            <div className="ad-setting-body">
+              <label className="og-field">
+                {t("organization.privacy.minimumGroupSizeLabel")}
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  className="ad-input"
+                  value={minGroupSizeInput}
+                  disabled={!reader.administers || privacySaving}
+                  onChange={(event) => { setMinGroupSizeInput(event.target.value); setPrivacySaved(false); }}
+                />
+              </label>
+            </div>
+          </div>
+          {reader.administers && (
+            <div className="og-form-actions">
+              {privacySaved && <span className="ad-hint" role="status">{t("organization.saved")}</span>}
+              <button type="submit" className="ad-button primary" disabled={privacySaving}>
+                {t("organization.save")}
+              </button>
+            </div>
+          )}
+        </form>
+      )}
     </section>
   </>;
 }

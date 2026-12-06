@@ -41,6 +41,20 @@ export interface OrganizationRolesPort {
   holdsRole(workspace: string, userId: string, roleId: string, departmentId?: string | null): Promise<boolean>;
   /** Returns the Separation of Duties conflict rule between `roleAId` and `roleBId`, if configured. */
   conflictsBetween(workspace: string, roleAId: string, roleBId: string): Promise<OrganizationRoleConflict | undefined>;
+  /**
+   * Lists all organization role holder assignments in `workspace` enriched with role name, department path,
+   * and holder user details, for cross-app Access Review explanation chains (`ROL-BP-AT-06`).
+   */
+  listHoldersForReview?(workspace: string): Promise<{
+    roleId: string;
+    roleName: string;
+    userId: string;
+    departmentId: string | null;
+    departmentName?: string;
+    departmentPath?: string;
+    scope: "department_only" | "department_and_below";
+    approvalLimit?: number | null;
+  }[]>;
 }
 
 /** Provided by `modules/organization`. Consumed on-use by authorization, automation, approvals and other modules. */

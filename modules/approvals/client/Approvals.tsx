@@ -1,0 +1,436 @@
+import { useEffect, useState } from "react";
+import { useSession } from "@open-workspace/client-core/account";
+import type { AppPageProps } from "@open-workspace/client-core/apps";
+import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { errorText } from "@open-workspace/client-core/shell";
+import {
+  Check, CircleCheckBig, Clock3, Copy, ExternalLink, LayoutTemplate, Plus, Send, Settings, X,
+} from "@open-workspace/client-core/ui/icons";
+import {
+  approvalRequestStatuses,
+  approvalSubjectKinds,
+  type ApprovalHubItem,
+  type ApprovalHubView,
+  type ApprovalRequestStatus,
+  type ApprovalStarterTemplate,
+  type ApprovalSubjectKind,
+  type ApprovalTemplateView,
+} from "@open-workspace/core/approvals";
+import { approvalsApi } from "./api";
+import { DelegationModal } from "./DelegationModal";
+import { RequestDetail } from "./RequestDetail";
+import { RequestModal } from "./RequestModal";
+import { TemplateDesigner } from "./TemplateDesigner";
+import "./approvals.css";
+
+function formatTime(ts: number, locale: string) {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(ts));
+}
+
+export default function Approvals({ app, route }: AppPageProps) {
+  const t = useT();
+  const locale = useLocale();
+  const session = useSession();
+  const role = session?.principal?.workspace?.role;
+  const baseCanManage =
+    role === "owner" ||
+    role === "admin" ||
+    Boolean(session?.principal?.scopes?.includes("admin"));
+  const [canManageFromServer, setCanManageFromServer] = useState(false);
+  const canManage = baseCanManage || canManageFromServer;
+
+  const [, , segment = ""] = route.split("?")[0].split("/");
+  const isTemplatesRoute = segment === "templates";
+  const detailId = segment && segment !== "templates" ? decodeURIComponent(segment) : "";
+
+  const [view, setView] = useState<ApprovalHubView>("awaiting_me");
+  const [kindFilter, setKindFilter] = useState<ApprovalSubjectKind | "">("");
+  const [stateFilter, setStateFilter] = useState<ApprovalRequestStatus | "">("");
+  const [templateFilter, setTemplateFilter] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+
+  const [items, setItems] = useState<ApprovalHubItem[]>([]);
+  const [awaitingCount, setAwaitingCount] = useState(0);
+  const [templates, setTemplates] = useState<ApprovalTemplateView[]>([]);
+  const [starters, setStarters] = useState<ApprovalStarterTemplate[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  const [newModalTemplateId, setNewModalTemplateId] = useState<string | null>(null);
+  const [delegationOpen, setDelegationOpen] = useState(false);
+
+  function go(hash: string) {
+    window.location.hash = hash;
+  }
+
+  function refreshAll() {
+    setRefreshTick((n) => n + 1);
+  }
+
+  // Load templates & starters once and on refresh
+  useEffect(() => {
+    let live = true;
+    void Promise.all([
+      approvalsApi.listTemplates({ includeAll: true }),
+      approvalsApi.listStarters(),
+      approvalsApi.listHub({ view: "awaiting_me", state: "pending", limit: 100 }),
+    ])
+      .then(([tplRes, starterRes, awaitingRes]) => {
+        if (!live) return;
+        setTemplates(tplRes.templates);
+        setCanManageFromServer(Boolean(tplRes.canManageTemplates));
+        setStarters(starterRes.starters);
+        setAwaitingCount(awaitingRes.items.length);
+      })
+      .catch(() => {
+        /* Handled by primary hub query */
+      });
+    return () => {
+      live = false;
+    };
+  }, [baseCanManage, refreshTick]);
+
+  // Load unified hub list whenever view/filters change
+  useEffect(() => {
+    if (isTemplatesRoute || detailId) return;
+    let live = true;
+    setLoading(true);
+    setError("");
+    const parsedFrom = dateFrom ? Date.parse(`${dateFrom}T00:00:00Z`) : undefined;
+    const parsedTo = dateTo ? Date.parse(`${dateTo}T23:59:59Z`) : undefined;
+    approvalsApi
+      .listHub({
+        view,
+        ...(kindFilter ? { kind: kindFilter } : {}),
+        ...(stateFilter ? { state: stateFilter } : {}),
+        ...(templateFilter ? { templateId: templateFilter } : {}),
+        ...(parsedFrom && !Number.isNaN(parsedFrom) ? { dateFrom: parsedFrom } : {}),
+        ...(parsedTo && !Number.isNaN(parsedTo) ? { dateTo: parsedTo } : {}),
+      })
+      .then((res) => {
+        if (live) {
+          setItems(res.items);
+          setLoading(false);
+        }
+      })
+      .catch((cause) => {
+        if (live) {
+          setError(errorText(cause));
+          setLoading(false);
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [view, kindFilter, stateFilter, templateFilter, dateFrom, dateTo, isTemplatesRoute, detailId, refreshTick]);
+
+  async function quickDecide(item: ApprovalHubItem, decision: "approved" | "declined") {
+    setBusyId(item.id);
+    setError("");
+    setNotice("");
+    try {
+      if (item.kind === "template") {
+        await approvalsApi.decideRequest({ id: item.id, decision });
+      } else if (item.kind === "file") {
+        await approvalsApi.decideFileApproval({ id: item.subjectRefId, decision });
+      } else if (item.kind === "flow") {
+        await approvalsApi.decideFlowApproval({ id: item.subjectRefId, decision });
+      } else {
+        await approvalsApi.decideWorkspaceRequest({
+          id: item.ap3RequestId ?? item.subjectRefId,
+          decision,
+        });
+      }
+      setNotice(decision === "approved" ? t("approvals.notice.approved") : t("approvals.notice.declined"));
+      refreshAll();
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  function openHubView(nextView: ApprovalHubView) {
+    setView(nextView);
+    setNotice("");
+    setError("");
+    if (isTemplatesRoute || detailId) go("#/approvals");
+  }
+
+  return (
+    <div className="ph ap-page">
+      <ProductBar app={app} />
+      <div className="ap-layout">
+        <nav className="ap-nav" aria-label={t("approvals.nav.label")}>
+          <button
+            type="button"
+            className="ap-create"
+            onClick={() => setNewModalTemplateId("")}
+          >
+            <Plus size={20} />
+            <span>{t("approvals.nav.newRequest")}</span>
+          </button>
+
+          <button
+            type="button"
+            className={!isTemplatesRoute && !detailId && view === "awaiting_me" ? "ap-active" : undefined}
+            onClick={() => openHubView("awaiting_me")}
+          >
+            <Clock3 size={18} />
+            <span>{t("approvals.view.awaiting_me")}</span>
+            {awaitingCount > 0 && <span className="ap-badge-count">{awaitingCount}</span>}
+          </button>
+
+          <button
+            type="button"
+            className={!isTemplatesRoute && !detailId && view === "sent" ? "ap-active" : undefined}
+            onClick={() => openHubView("sent")}
+          >
+            <Send size={18} />
+            <span>{t("approvals.view.sent")}</span>
+          </button>
+
+          <button
+            type="button"
+            className={!isTemplatesRoute && !detailId && view === "decided_by_me" ? "ap-active" : undefined}
+            onClick={() => openHubView("decided_by_me")}
+          >
+            <CircleCheckBig size={18} />
+            <span>{t("approvals.view.decided_by_me")}</span>
+          </button>
+
+          <button
+            type="button"
+            className={!isTemplatesRoute && !detailId && view === "copied_to_me" ? "ap-active" : undefined}
+            onClick={() => openHubView("copied_to_me")}
+          >
+            <Copy size={18} />
+            <span>{t("approvals.view.copied_to_me")}</span>
+          </button>
+
+          <button
+            type="button"
+            className={!isTemplatesRoute && !detailId && view === "all" ? "ap-active" : undefined}
+            onClick={() => openHubView("all")}
+          >
+            <Check size={18} />
+            <span>{t("approvals.view.all")}</span>
+          </button>
+
+          <div className="ap-nav-divider" />
+
+          <button
+            type="button"
+            className={isTemplatesRoute ? "ap-active" : undefined}
+            onClick={() => go("#/approvals/templates")}
+          >
+            <LayoutTemplate size={18} />
+            <span>{t("approvals.nav.templates")}</span>
+          </button>
+
+          <button type="button" onClick={() => setDelegationOpen(true)}>
+            <Settings size={18} />
+            <span>{t("approvals.nav.delegations")}</span>
+          </button>
+        </nav>
+
+        <main className="ap-panel">
+          {detailId ? (
+            <RequestDetail
+              id={detailId}
+              onBack={() => go("#/approvals")}
+              onChanged={refreshAll}
+            />
+          ) : isTemplatesRoute ? (
+            <TemplateDesigner
+              templates={templates}
+              starters={starters}
+              canManage={canManage}
+              onRefresh={refreshAll}
+              onStartRequest={(tplId) => setNewModalTemplateId(tplId)}
+            />
+          ) : (
+            <>
+              <div className="ap-panel-head">
+                <h1>{t(`approvals.view.${view}`)}</h1>
+                <button
+                  type="button"
+                  className="ap-primary ap-btn-inline"
+                  onClick={() => setNewModalTemplateId("")}
+                >
+                  <Plus size={16} />
+                  {t("approvals.nav.newRequest")}
+                </button>
+              </div>
+
+              <div className="ap-filters">
+                <label>
+                  <span>{t("approvals.filter.kind")}</span>
+                  <select value={kindFilter} onChange={(e) => setKindFilter(e.target.value as ApprovalSubjectKind | "")}>
+                    <option value="">{t("approvals.filter.all")}</option>
+                    {approvalSubjectKinds.map((k) => (
+                      <option key={k} value={k}>
+                        {t(`approvals.subject.${k}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label>
+                  <span>{t("approvals.filter.state")}</span>
+                  <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value as ApprovalRequestStatus | "")}>
+                    <option value="">{t("approvals.filter.all")}</option>
+                    {approvalRequestStatuses.map((s) => (
+                      <option key={s} value={s}>
+                        {t(`approvals.status.${s}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label>
+                  <span>{t("approvals.filter.template")}</span>
+                  <select value={templateFilter} onChange={(e) => setTemplateFilter(e.target.value)}>
+                    <option value="">{t("approvals.filter.all")}</option>
+                    {templates.map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>
+                        {tpl.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label>
+                  <span>{t("approvals.filter.from")}</span>
+                  <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+                </label>
+
+                <label>
+                  <span>{t("approvals.filter.to")}</span>
+                  <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+                </label>
+              </div>
+
+              {error && (
+                <p role="alert" className="ap-error">
+                  {error}
+                </p>
+              )}
+              {notice && <p className="ap-notice">{notice}</p>}
+
+              {loading ? (
+                <p className="ap-muted">{t("approvals.loading")}</p>
+              ) : items.length === 0 ? (
+                <div className="ap-empty">
+                  <h2>{t("approvals.empty.title")}</h2>
+                  <p className="ap-muted">{t("approvals.empty.body")}</p>
+                </div>
+              ) : (
+                <div className="ap-list">
+                  {items.map((item) => (
+                    <article key={item.id} className="ap-card">
+                      <div className="ap-card-top">
+                        <div className="ap-row">
+                          <span className="ap-pill">{t(`approvals.subject.${item.kind}`)}</span>
+                          <span className={`ap-pill ap-pill-status-${item.status}`}>
+                            {t(`approvals.status.${item.status}`)}
+                          </span>
+                          {item.kind === "template" ? (
+                            <a
+                              className="ap-card-title"
+                              href={`#/approvals/${encodeURIComponent(item.id)}`}
+                            >
+                              {item.title}
+                            </a>
+                          ) : (
+                            <a className="ap-card-title ap-btn-inline" href={item.link}>
+                              <span>{item.title}</span>
+                              <ExternalLink size={14} />
+                            </a>
+                          )}
+                        </div>
+
+                        <div className="ap-card-actions">
+                          {item.canDecide && (
+                            <>
+                              <button
+                                type="button"
+                                className="ap-primary ap-btn-inline"
+                                disabled={busyId === item.id}
+                                onClick={() => quickDecide(item, "approved")}
+                              >
+                                <Check size={14} />
+                                {t("approvals.action.approve")}
+                              </button>
+                              <button
+                                type="button"
+                                className="ap-danger ap-btn-inline"
+                                disabled={busyId === item.id}
+                                onClick={() => quickDecide(item, "declined")}
+                              >
+                                <X size={14} />
+                                {t("approvals.action.decline")}
+                              </button>
+                            </>
+                          )}
+                          {item.kind === "template" && (
+                            <button
+                              type="button"
+                              className="ap-secondary"
+                              onClick={() => go(`#/approvals/${encodeURIComponent(item.id)}`)}
+                            >
+                              {t("approvals.action.open")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="ap-card-meta">
+                        <span>{t("approvals.detail.requester", { name: item.requester.name })}</span>
+                        {item.templateName && <span>{item.templateName}</span>}
+                        {item.currentStepLabel && <span>{item.currentStepLabel}</span>}
+                        {item.amount !== undefined && (
+                          <strong>
+                            {item.currency ?? "USD"} {item.amount.toLocaleString()}
+                          </strong>
+                        )}
+                        <span>{formatTime(item.updatedAt, locale)}</span>
+                      </div>
+
+                      {item.summary && <p className="ap-muted">{item.summary}</p>}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </main>
+      </div>
+
+      {newModalTemplateId !== null && (
+        <RequestModal
+          templates={templates}
+          initialTemplateId={newModalTemplateId || undefined}
+          onClose={() => setNewModalTemplateId(null)}
+          onCreated={(created) => {
+            setNewModalTemplateId(null);
+            refreshAll();
+            go(`#/approvals/${encodeURIComponent(created.id)}`);
+          }}
+        />
+      )}
+
+      {delegationOpen && (
+        <DelegationModal
+          templates={templates}
+          onClose={() => setDelegationOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

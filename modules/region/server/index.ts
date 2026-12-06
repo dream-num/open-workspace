@@ -676,6 +676,11 @@ export const region: ServerModule = {
         deploymentOnly: true,
       },
     ],
+    resourceRoles: [
+      { resourceKind: "region.region", label: "Data region", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "region.assignment", label: "Organization region assignment", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "region.migration", label: "Region migration", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+    ],
   },
   async start(_context, services) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

@@ -71,8 +71,22 @@ export async function visibleFile(documents: Documents, context: ExecutionContex
   return file;
 }
 
-export function unitSessions(options: { documents: Documents; collaboration: Collaboration | undefined; license: string }) {
-  const { documents, collaboration, license } = options;
+export interface DirectEditCapture {
+  context: ExecutionContext;
+  file: WorkspaceFile;
+  capability: string;
+  beforeRevision: number;
+  afterRevision: number;
+  beforeSnapshot: unknown;
+}
+
+export function unitSessions(options: {
+  documents: Documents;
+  collaboration: Collaboration | undefined;
+  license: string;
+  onDirectEdit?: (capture: DirectEditCapture) => Promise<void>;
+}) {
+  const { documents, collaboration, license, onDirectEdit } = options;
 
   /** The file a call was pointed at, if the caller may read it and it is of a kind the tool works on. */
   async function fileOf(context: ExecutionContext, given: string, ...wanted: string[]) {
@@ -104,16 +118,20 @@ export function unitSessions(options: { documents: Documents; collaboration: Col
     if (collaboration) return withUniver(license, { id: file.id, type: kind.type }, async (api) => {
       const { snapshot: before, revision } = await collaboration.read(owner, file.id);
       checkRevision(revision);
+      const beforeSnapshot = onDirectEdit ? structuredClone(before) : before;
       const unit = await kind.open(api, file, before);
       const { result, mutations } = await recorded(api, () => work(api, unit));
       const changes = ofUnit(mutations, file.id);
       if (!capability || !changes.length) return { result };
-      return { result, revision: await submitToolChange(collaboration, context, file.id, changes, revision, { capability, kind: file.kind, expectedRevision }, result) };
+      const afterRevision = await submitToolChange(collaboration, context, file.id, changes, revision, { capability, kind: file.kind, expectedRevision }, result);
+      await onDirectEdit?.({ context, file, capability, beforeRevision: revision, afterRevision, beforeSnapshot });
+      return { result, revision: afterRevision };
     });
     return onLatest(() => withUniver(license, { id: file.id, type: kind.type }, async (api) => {
       // Read here, once it is this call's turn, so that it sees what the call before it saved.
       const { snapshot: before, revision } = await documents.read(owner, file.id);
       checkRevision(revision);
+      const beforeSnapshot = onDirectEdit ? structuredClone(before) : before;
       const unit = await kind.open(api, file, before);
       const { result, mutations } = await recorded(api, () => work(api, unit));
       if (!capability || !ofUnit(mutations, file.id).length) return { result };
@@ -121,7 +139,9 @@ export function unitSessions(options: { documents: Documents; collaboration: Col
         await savedResult(entry.id, result);
         await onSaved?.(entry);
       });
-      return { result, revision: contentRevision(saved) };
+      const afterRevision = contentRevision(saved);
+      await onDirectEdit?.({ context, file, capability, beforeRevision: revision, afterRevision, beforeSnapshot });
+      return { result, revision: afterRevision };
     }));
   }
 

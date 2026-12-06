@@ -12,6 +12,7 @@ import {
   type DirectoryAttributeValue, type DirectoryAttributeVisibility, type DirectoryProfileField,
   type DirectorySelfEditableField, type DirectorySharingMode, type ExternalDirectorySharingMode,
 } from "@open-workspace/core/directory-admin";
+import { RESERVED_CUSTOM_ATTRIBUTE_KEYS } from "@open-workspace/core/dynamic-groups";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { READING_LIMIT } from "@open-workspace/core/people";
@@ -20,6 +21,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import { matchMemberAdmin } from "./admin-scopes.ts";
+import { dynamicGroupReferencedAttributes, syncDynamicGroups } from "./dynamic-groups.ts";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
 
@@ -329,6 +331,15 @@ export function createDirectoryAdmin(options: {
         for (const field of input.editableFields) {
           if (!allowed.has(field)) throw new WorkspaceError("invalid_input", `Unknown self-editable profile field "${field}".`);
         }
+        const referenced = await dynamicGroupReferencedAttributes(repository, context.workspace);
+        for (const field of input.editableFields) {
+          if ((field === "title" || field === "location") && referenced.attributes.has(field)) {
+            throw new WorkspaceError(
+              "conflict",
+              `Field "${field}" is used by an active dynamic group rule and cannot be made self-editable.`,
+            );
+          }
+        }
         changes[directorySettingKeys.editableFields] = [...new Set(input.editableFields)];
         changedFields.push("editableFields");
       }
@@ -410,8 +421,8 @@ export function createDirectoryAdmin(options: {
         selfEditable?: boolean;
       };
       const attrKey = input.key.trim().toLowerCase();
-      if (!DIRECTORY_ATTRIBUTE_KEY.test(attrKey)) {
-        throw new WorkspaceError("invalid_input", "Attribute key must be 2 to 48 lower-case letters, digits or underscores starting with a letter.");
+      if (!DIRECTORY_ATTRIBUTE_KEY.test(attrKey) || RESERVED_CUSTOM_ATTRIBUTE_KEYS.has(attrKey)) {
+        throw new WorkspaceError("invalid_input", "Attribute key must be 2 to 48 lower-case letters, digits or underscores starting with a letter, and cannot be a reserved JavaScript property name.");
       }
       const label = input.label.trim();
       if (!label || label.length > 80) throw new WorkspaceError("invalid_input", "Attribute label is required (at most 80 characters).");
@@ -422,6 +433,15 @@ export function createDirectoryAdmin(options: {
       const selfEditable = Boolean(input.selfEditable);
 
       return repository.atomically(async (store) => {
+        if (selfEditable) {
+          const referenced = await dynamicGroupReferencedAttributes(store, context.workspace);
+          if (referenced.customKeys.has(attrKey)) {
+            throw new WorkspaceError(
+              "conflict",
+              `Custom attribute "${attrKey}" is used by an active dynamic group rule and cannot be made self-editable.`,
+            );
+          }
+        }
         const existing = await store.directoryAttribute(context.workspace, attrKey);
         if (!existing) {
           const current = await store.directoryAttributes(context.workspace);
@@ -442,6 +462,9 @@ export function createDirectoryAdmin(options: {
           updatedAt: timestamp,
         };
         await store.putDirectoryAttribute(saved);
+        if (existing?.selfEditable && !selfEditable) {
+          await syncDynamicGroups(store, context.workspace, timestamp);
+        }
         await events?.publish(context, directoryAdminEvents[1].type, { key: attrKey, action: "saved" }, { subject: attrKey });
         return saved;
       });
@@ -483,6 +506,13 @@ export function createDirectoryAdmin(options: {
       requireOrgAdmin(context, "Only organization administrators can delete custom directory attributes.");
       const attrKey = String((rawInput as { key: string }).key ?? "").trim().toLowerCase();
       return repository.atomically(async (store) => {
+        const referenced = await dynamicGroupReferencedAttributes(store, context.workspace);
+        if (referenced.customKeys.has(attrKey)) {
+          throw new WorkspaceError(
+            "conflict",
+            `Custom attribute "${attrKey}" is used by an active dynamic group rule and cannot be deleted.`,
+          );
+        }
         const removed = await store.removeDirectoryAttribute(context.workspace, attrKey);
         if (!removed) throw new WorkspaceError("not_found", `Custom directory attribute "${attrKey}" does not exist.`);
         await events?.publish(context, directoryAdminEvents[1].type, { key: attrKey, action: "deleted" }, { subject: attrKey });
@@ -565,17 +595,26 @@ export function createDirectoryAdmin(options: {
         if (input.hiddenFromDirectory !== undefined) {
           throw new WorkspaceError("forbidden", "Only administrators can hide or unhide a member in the employee directory.");
         }
+        const referenced = await dynamicGroupReferencedAttributes(repository, context.workspace);
         if (input.reading !== undefined && !editableSet.has("reading")) {
           throw new WorkspaceError("forbidden", "Your organization does not allow members to edit their own name reading.");
         }
-        if (input.title !== undefined && !editableSet.has("title")) {
+        if (input.title !== undefined && (!editableSet.has("title") || referenced.attributes.has("title"))) {
           throw new WorkspaceError("forbidden", "Your organization does not allow members to edit their own job title.");
         }
         if (input.phone !== undefined && !editableSet.has("phone")) {
           throw new WorkspaceError("forbidden", "Your organization does not allow members to edit their own phone number.");
         }
-        if (input.location !== undefined && !editableSet.has("location")) {
+        if (input.location !== undefined && (!editableSet.has("location") || referenced.attributes.has("location"))) {
           throw new WorkspaceError("forbidden", "Your organization does not allow members to edit their own work location.");
+        }
+        if (input.customAttributes !== undefined) {
+          for (const rawKey of Object.keys(input.customAttributes)) {
+            const attrKey = rawKey.trim().toLowerCase();
+            if (referenced.customKeys.has(attrKey)) {
+              throw new WorkspaceError("forbidden", `Custom attribute "${attrKey}" is used by a dynamic group rule and can only be edited by administrators.`);
+            }
+          }
         }
       }
 
@@ -623,6 +662,9 @@ export function createDirectoryAdmin(options: {
             ...(input.hiddenFromDirectory !== undefined ? { hiddenFromDirectory: input.hiddenFromDirectory } : {}),
             ...(nextCustom !== undefined ? { customAttributes: Object.keys(nextCustom).length > 0 ? nextCustom : null } : {}),
           });
+        }
+        if (title !== undefined || location !== undefined || nextCustom !== undefined) {
+          await syncDynamicGroups(store, context.workspace, now());
         }
 
         const updated = (await store.member(context.workspace, targetUserId))!;

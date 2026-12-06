@@ -13,6 +13,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Mentionable } from "@open-workspace/server-core/mentionable";
 import type { MentionTaskStart } from "@open-workspace/server-core/mention-tasks";
+import type { Requests } from "@open-workspace/server-core/requests";
 import { backoff, RetryLater, type Tasks, type TaskRun } from "@open-workspace/server-core/tasks";
 import { mentionReach, type startMentionDispatch } from "./mention-dispatch.ts";
 import { endedMention, mentionMessage, mentionViews, readableFiles, shareableFiles, taskReads } from "./mention-view.ts";
@@ -37,6 +38,7 @@ interface Dependencies {
   runs(): AgentRuns | undefined;
   memberships?: Memberships;
   notifications?: Notifications;
+  requests?: Requests;
   audit?: AuditRepository;
   dispatch: ReturnType<typeof startMentionDispatch>;
   now(): number;
@@ -447,7 +449,7 @@ export function startMentionTasks(deps: Dependencies) {
       if (error instanceof RetryLater) throw new WorkspaceError("conflict", "The question changed. Read the task before answering again.");
       throw error;
     }
-  }) };
+  }, deps.requests ? async (askId, context) => { await deps.requests!.get(context, askId).catch(() => undefined); } : undefined) };
 }
 
 function refusalReason(error: unknown) {

@@ -483,6 +483,7 @@ export function createCallVoice(options: CallVoiceOptions) {
     let hearingAbort: AbortController | undefined;
     let hearingTask: Promise<void> | undefined;
     let hearFormat: VoiceFormat = "opus";
+    let hearingFollowsChanges = false;
     let formatChosenResolve: (() => void) | undefined;
     let heardBacklog: Heard[] = [];
     let heardWake: (() => void) | undefined;
@@ -756,6 +757,7 @@ export function createCallVoice(options: CallVoiceOptions) {
       hearingAbort = abort;
       const hSignal = AbortSignal.any([signal, conn.done.signal, abort.signal]);
       hearFormat = "opus";
+      hearingFollowsChanges = false;
       heardBacklog = [];
       heardDropped = 0;
       let formatWaitDone = false;
@@ -805,6 +807,9 @@ export function createCallVoice(options: CallVoiceOptions) {
       hearingTask = (async () => {
         try {
           await formatChosen;
+          // Follow media changes only after the recognition part chose its audio format (or the wait timed out),
+          // so a media poke cannot prematurely open tracks as Opus and then close/reopen them as PCM.
+          if (!hSignal.aborted) hearingFollowsChanges = true;
           while (!hSignal.aborted && conn.stream.open) {
             if (!await followTracksOnce(conn).catch((error) => { log(error, "Following a call's microphones failed"); return true; })) {
               await closeConnection("epoch_changed");
@@ -824,7 +829,7 @@ export function createCallVoice(options: CallVoiceOptions) {
           if (!activeSpeech && !await hearing.needed(repository, workspace, call).catch(() => false)) {
             await closeConnection("not_needed").catch(() => undefined);
           }
-          if (hearingAbort === abort) { hearingAbort = undefined; hearingTask = undefined; }
+          if (hearingAbort === abort) { hearingAbort = undefined; hearingTask = undefined; hearingFollowsChanges = false; }
           if (!signal.aborted && await hearing.needed(repository, workspace, call).catch(() => false)) poke();
         }
       })();
@@ -1196,7 +1201,7 @@ export function createCallVoice(options: CallVoiceOptions) {
 
     let wakeLoop: (() => void) | undefined;
     const poke = () => wakeLoop?.();
-    const stopMedia = media.onChange((w, c) => { if (w === workspace && c === call) { poke(); if (connection && hearingAbort && !hearingAbort.signal.aborted) void followTracksOnce(connection).catch(() => false); } });
+    const stopMedia = media.onChange((w, c) => { if (w === workspace && c === call) { poke(); if (connection && hearingAbort && !hearingAbort.signal.aborted && hearingFollowsChanges) void followTracksOnce(connection).catch(() => false); } });
     signal.addEventListener("abort", () => poke(), { once: true });
 
     activeCalls.set(key, {

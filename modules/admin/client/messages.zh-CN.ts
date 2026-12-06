@@ -1124,6 +1124,7 @@ export default {
   "admin.retention.app.drive": "云端硬盘",
   "admin.retention.app.calendar": "日历",
   "admin.retention.app.meet": "会议",
+  "admin.retention.app.approvals": "审批",
   "admin.retention.app.all": "所有应用",
   "admin.retention.action.expire": "过期删除",
   "admin.retention.action.keep": "保留",

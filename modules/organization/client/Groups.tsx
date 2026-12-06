@@ -3,9 +3,10 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
-import { ArrowLeft, Building, Lock, Users as GroupIcon, UserMinus } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, Bolt, Building, Lock, RefreshCw, Users as GroupIcon, UserMinus } from "@open-workspace/client-core/ui/icons";
 import type { ExpandedGroupMember } from "@open-workspace/core/groups";
 import type { Group, GroupMember } from "@open-workspace/core/organization";
+import { DynamicGroupDialog, type DynamicGroupDetail } from "./DynamicGroupRuleEditor";
 import { capability, Failure, FormDialog, Heading, useAnswer, useReader, useRefusal } from "./shared";
 
 const here = "#/admin/p/organization.groups";
@@ -29,9 +30,13 @@ function GroupList() {
   const reader = useReader();
   const groups = useAnswer<Group[]>("organization.group.list");
   const [creating, setCreating] = useState(false);
+  const [creatingDynamic, setCreatingDynamic] = useState(false);
   return <>
     <Heading title={t("organization.groups.title")} lead={t("organization.groups.lead")}>
-      {reader.administers && <button type="button" className="ad-button primary" onClick={() => setCreating(true)}><GroupIcon size={18}/>{t("organization.groups.create")}</button>}
+      {reader.administers && <>
+        <button type="button" className="ad-button" onClick={() => setCreatingDynamic(true)}><Bolt size={18}/>{t("organization.dynamic.createAction")}</button>
+        <button type="button" className="ad-button primary" onClick={() => setCreating(true)}><GroupIcon size={18}/>{t("organization.groups.create")}</button>
+      </>}
     </Heading>
     <Failure text={groups.failure}/>
     {!groups.answer && !groups.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
@@ -44,14 +49,24 @@ function GroupList() {
             {group.kind === "department" && <span className="og-dept-badge og-dept-group-badge">
               <Building size={12}/>{t("organization.groups.departmentBadge")}
             </span>}
+            {group.kind === "dynamic" && <span className="og-dept-badge og-dynamic-group-badge">
+              <Bolt size={12}/>{t("organization.groups.dynamicBadge")}
+            </span>}
             {group.membershipLocked && <span className="og-dept-badge og-it-lock" title={group.membershipLockSettings?.join(", ")}>
               <Lock size={12}/>{t("organization.groups.itLockedBadge")}
             </span>}
           </td>
-          <td>{group.email ?? "—"}</td><td>{group.memberCount}</td><td>{group.description ?? ""}</td>
+          <td>{group.email ?? "—"}</td><td>{group.memberCount}</td>
+          <td>
+            {group.description ?? ""}
+            {group.kind === "dynamic" && group.ruleExpression && (
+              <span className="og-reading"><code className="ad-code">{group.ruleExpression}</code></span>
+            )}
+          </td>
         </tr>)}</tbody>
       </table></div>)}
     {creating && <GroupDialog onClose={() => setCreating(false)} onSaved={(saved) => { location.hash = `${here}/${encodeURIComponent(saved.id)}`; }}/>}
+    {creatingDynamic && <DynamicGroupDialog onClose={() => setCreatingDynamic(false)} onSaved={(saved) => { location.hash = `${here}/${encodeURIComponent(saved.id)}`; }}/>}
   </>;
 }
 
@@ -80,14 +95,23 @@ function GroupPage({ id }: { id: string }) {
   const expanded = useAnswer<{ effectiveCount: number; members: ExpandedGroupMember[] }>("organization.group.members.expanded", { id });
   const [showExpanded, setShowExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [editingDynamic, setEditingDynamic] = useState<DynamicGroupDetail | undefined>();
   const [deleting, setDeleting] = useState(false);
   const [failure, setFailure] = useState("");
   const group = groups.answer?.find((each) => each.id === id);
   const isDepartmentGroup = group?.kind === "department";
+  const isDynamicGroup = group?.kind === "dynamic";
+  const isAutomaticGroup = isDepartmentGroup || isDynamicGroup;
   const reload = () => { groups.reload(); members.reload(); expanded.reload(); };
   // The shared picker offers people and groups from the directory; those already in, and the group itself, are left out.
   const inside = [id, ...(members.answer ?? []).map((member) => member.id)];
   const act = (work: Promise<unknown>) => { setFailure(""); work.then(reload).catch((error: unknown) => setFailure(refusal(error))); };
+  const openDynamicEditor = () => {
+    setFailure("");
+    capability<DynamicGroupDetail>("organization.group.dynamic.get", { id })
+      .then((record) => setEditingDynamic(record))
+      .catch((error: unknown) => setFailure(refusal(error)));
+  };
 
   if (groups.answer && !group) return <>
     <a className="og-back" href={here}><ArrowLeft size={18}/>{t("organization.groups.title")}</a>
@@ -102,7 +126,12 @@ function GroupPage({ id }: { id: string }) {
         </a>
       )}
       {group && <a className="ad-button" href={`#/groups/${encodeURIComponent(group.id)}`}>{t("organization.groups.openInGroups")}</a>}
-      {reader.administers && group && !isDepartmentGroup && <>
+      {reader.administers && group && isDynamicGroup && <>
+        <button type="button" className="ad-button" onClick={openDynamicEditor}><Bolt size={16}/>{t("organization.dynamic.editAction")}</button>
+        <button type="button" className="ad-button" onClick={() => act(capability("organization.group.dynamic.recompute", { id }))}><RefreshCw size={16}/>{t("organization.dynamic.recomputeAction")}</button>
+        <button type="button" className="ad-button" onClick={() => setDeleting(true)}>{t("organization.groups.delete")}</button>
+      </>}
+      {reader.administers && group && !isAutomaticGroup && <>
         <button type="button" className="ad-button" onClick={() => setEditing(true)}>{t("organization.groups.edit")}</button>
         <button type="button" className="ad-button" onClick={() => setDeleting(true)}>{t("organization.groups.delete")}</button>
       </>}
@@ -112,11 +141,18 @@ function GroupPage({ id }: { id: string }) {
       <Building size={16}/>
       <span>{t("organization.groups.departmentManaged")}</span>
     </div>}
+    {isDynamicGroup && <div className="og-info-banner" role="status">
+      <Bolt size={16}/>
+      <span>
+        {t("organization.groups.dynamicManaged")}
+        {group?.ruleExpression && <>{" "}<code className="ad-code">{group.ruleExpression}</code></>}
+      </span>
+    </div>}
     {group?.membershipLocked && <div className="og-lock-banner" role="status">
       <Lock size={16}/>
       <span>{t("organization.groups.membershipLocked", { settings: (group.membershipLockSettings ?? []).join(", ") })}</span>
     </div>}
-    {reader.administers && !isDepartmentGroup && <div className="og-inline">
+    {reader.administers && !isAutomaticGroup && <div className="og-inline">
       <PeoplePicker label={t("organization.groups.addWho")} placeholder={t("organization.groups.choose")} kinds={["person", "group"]} exclude={inside}
         onPick={(entry) => act(capability("organization.group.add", { id, kind: entry.kind === "group" ? "group" : "user", member: entry.id }))}/>
     </div>}
@@ -140,18 +176,26 @@ function GroupPage({ id }: { id: string }) {
     {!showExpanded && members.answer && (members.answer.length === 0 ? <p className="ad-message">{t("organization.groups.empty")}</p>
       : <div className="ad-scroll"><table className="ad-table og-table" aria-label={t("organization.groups.members")}>
         <thead><tr><th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.groups.kind")}</th>
-          {reader.administers && !isDepartmentGroup && <th><span className="og-hidden">{t("organization.actions")}</span></th>}</tr></thead>
+          {reader.administers && !isAutomaticGroup && <th><span className="og-hidden">{t("organization.actions")}</span></th>}</tr></thead>
         <tbody>{members.answer.map((member) => <tr key={`${member.kind}:${member.id}`}>
           <td>{member.kind === "group" ? <a className="og-link" href={`${here}/${encodeURIComponent(member.id)}`}>{member.name}</a> : <PersonName id={member.id} entry={member}/>}</td>
           <td>{member.email ?? "—"}</td>
           <td>{t(`organization.groups.kind.${member.kind}`)}</td>
-          {reader.administers && !isDepartmentGroup && <td className="og-row-actions">
+          {reader.administers && !isAutomaticGroup && <td className="og-row-actions">
             <button type="button" className="ad-button og-icon" aria-label={t("organization.groups.removeName", { name: member.name })} title={t("organization.groups.remove")}
               onClick={() => act(capability("organization.group.remove", { id, kind: member.kind, member: member.id }))}><UserMinus size={18}/></button>
           </td>}
         </tr>)}</tbody>
       </table></div>)}
     {editing && group && <GroupDialog group={group} onClose={() => setEditing(false)} onSaved={reload}/>}
+    {editingDynamic && group && (
+      <DynamicGroupDialog
+        group={group}
+        initialRecord={editingDynamic}
+        onClose={() => setEditingDynamic(undefined)}
+        onSaved={() => { setEditingDynamic(undefined); reload(); }}
+      />
+    )}
     {deleting && group && <FormDialog title={t("organization.groups.deleteTitle", { name: group.name })} action={t("organization.groups.delete")} destructive
       onClose={() => setDeleting(false)} onSubmit={() => capability("organization.group.delete", { id }).then(() => { location.hash = here; })}>
       <p>{t("organization.groups.deleteLead")}</p>

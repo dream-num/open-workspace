@@ -118,6 +118,30 @@ export const meet: ServerModule = {
       { ...TRUSTED_DOMAINS, lookup: "on-use" },
     ],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events,
+    resourceRoles: [
+      {
+        resourceKind: "meet.meeting",
+        label: "Meeting",
+        roles: [
+          { role: "host", coreRole: "manager", description: "Starts, moderates, admits guests, configures access, and ends the meeting." },
+          { role: "participant", coreRole: "editor", description: "Joins the meeting, shares audio/video/screen, and posts in meeting chat." },
+          { role: "viewer", coreRole: "viewer", description: "Views meeting details without hosting controls." },
+        ],
+      },
+      {
+        resourceKind: "meet.session",
+        label: "Meeting session",
+        roles: [
+          { role: "host", coreRole: "manager", description: "Moderates the live session and controls recording and admission." },
+          { role: "participant", coreRole: "editor", description: "Participates in the live session and meeting chat." },
+        ],
+      },
+      {
+        resourceKind: "meet.preference",
+        label: "Meet preference",
+        roles: [{ role: "owner", coreRole: "manager" }],
+      },
+    ],
     models: [
       {
         id: MEET_AGENT_SPEECH_USE, kind: "speech", priority: "interactive", label: "Meeting host agent voice",

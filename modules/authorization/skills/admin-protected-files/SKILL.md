@@ -25,6 +25,10 @@ Two things to say before anything else. Protected content is refused to every pr
 - `capability:authorization.protection.list`: the protected places the caller manages (for an administrator every protected shared drive, folder and file), each with who approves browsers, how often a browser verifies again and how long an approval lasts.
 - `capability:authorization.approval.list`: the browsers waiting (`state` `pending`) and approved, each with its person, what it is, whether its key is hardware-bound and when it asked.
 - `capability:admin.access.explain` with a person and a file: for open, change, download and share, whether it is allowed and every reason, the protection and the person's approved browsers among them. It reads no content.
+- **Cross-app Access Review** (Admin › Security › Access review; requires `authorization.review.read` or organization-wide `audit.read`):
+  - `capability:authorization.review.byPerson`: lists every resource across every app one person can reach (via direct grants, nested groups, department groups, dynamic groups, functional organization roles, target audiences, workspace members, and admin roles) with structured explanation chains.
+  - `capability:authorization.review.bySubject`: lists every grant given to a `group`, `organization.role`, `department`, or `admin.role` and every active person it grants access to.
+  - `capability:authorization.review.export`: exports an access review by person or by subject as OWASP formula-neutralized CSV or structured JSON for compliance audits. Every review and export is audited.
 - Protection needs a deployment with accounts: people verify with a security key or the device's lock (WebAuthn), which a workspace of one's own does not have.
 
 ## Steps

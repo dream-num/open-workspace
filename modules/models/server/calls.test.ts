@@ -773,3 +773,65 @@ test("speakStream fails closed when an external TTS stream exceeds the maximum b
   assert.equal(usage.length, 1);
   assert.equal(usage[0].outcome, "failed");
 });
+
+test("queued model call polling stops cleanly when an in-flight tasks.get resolves after settlement", async () => {
+  const repository = memoryModels();
+  const secrets = sealedSecrets(memoryConfig(), randomBytes(32));
+  const rawTasks = createTasks({ repository: memoryTasks() });
+  let releaseGet!: () => void;
+  let getStarted!: () => void;
+  const firstGet = new Promise<void>((resolve) => { getStarted = resolve; });
+  const holdGet = new Promise<void>((resolve) => { releaseGet = resolve; });
+  let getCalls = 0;
+  const tasks = {
+    ...rawTasks,
+    async get(id: string) {
+      getCalls++;
+      if (getCalls === 1) {
+        getStarted();
+        await holdGet;
+      }
+      return rawTasks.get(id);
+    },
+  };
+  let releaseModel!: () => void;
+  const holdModel = new Promise<void>((resolve) => { releaseModel = resolve; });
+  const calls = createCalls({
+    repository,
+    secrets,
+    tasks,
+    uses,
+    runsQueues: true,
+    pollMs: 10,
+    providerFor: () => ({
+      async listModels() { return []; },
+      async embed() { return { embeddings: [] }; },
+      async generate() {
+        await holdModel;
+        return { text: "ok", toolCalls: [], finish: "stop" as const, usage: { inputTokens: 1, outputTokens: 1 } };
+      },
+    }),
+  });
+  const connection: ModelConnection = {
+    id: "c1", name: "Slow poll", preset: "openai-compatible", address: stub.url, keyRef: await secrets.write("stub-key-for-tests"), private: false,
+    limits: { concurrency: 2, timeoutMs: 10_000 }, enabled: true, version: 1, createdAt: 1, changedAt: 1, changedBy: "ada",
+  };
+  await repository.putConnection(connection);
+  await repository.putModel({ connection: "c1", model: "gpt-4.1", name: "gpt-4.1", capabilities: ["chat"], corrected: false, enabled: true });
+  await repository.putUse({ workspace: "default", use: "minutes.summary", enabled: true, model: { connection: "c1", model: "gpt-4.1" }, fallbacks: [], version: 1, changedAt: 1, changedBy: "ada" });
+  calls.queue(connection);
+  rawTasks.start(10);
+  try {
+    const answerPromise = calls.service.generate(ask("Hello"), context);
+    await firstGet;
+    releaseModel();
+    const answer = await answerPromise;
+    assert.equal(answer.text, "ok");
+    // Now resolve the in-flight tasks.get after the call has settled; no further polling timers may be scheduled.
+    releaseGet();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(getCalls, 1, "polling must stop once the call settles instead of rescheduling forever");
+  } finally {
+    await rawTasks.stop();
+  }
+});

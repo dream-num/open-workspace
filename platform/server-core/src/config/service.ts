@@ -330,7 +330,7 @@ export function createConfiguration(options: {
     return found;
   }
 
-  function combine(definition: ConfigDefinition, found: LayerValue[]): { effective: EffectiveSetting; hardDeploymentCeiling?: { layer: ConfigLayer; value: ConfigValue } } {
+  function combine(definition: ServerConfigDefinition, found: LayerValue[]): { effective: EffectiveSetting; hardDeploymentCeiling?: { layer: ConfigLayer; value: ConfigValue } } {
     let effective: EffectiveSetting = { key: definition.key, source: "default" };
     let current: ConfigValue | undefined;
     let hardDeploymentCeiling: { layer: ConfigLayer; value: ConfigValue } | undefined;
@@ -350,8 +350,12 @@ export function createConfiguration(options: {
           nextValue = value;
           takes = true;
         } else if (definition.floor) {
-          // Safety floors never loosen at any layer below deployment.
-          if (Array.isArray(upper) && Array.isArray(value)) {
+          // Safety floors never loosen below deployment, except when an organization explicitly opts out of a conservative
+          // code default (`organizationMayLoosenDefault`) and no deployment/file/installation override is set.
+          if (entry.layer === "organization" && definition.organizationMayLoosenDefault && !hardDeploymentCeiling) {
+            nextValue = value;
+            takes = true;
+          } else if (Array.isArray(upper) && Array.isArray(value)) {
             nextValue = value.filter((item) => upper.includes(item));
             takes = true;
           } else if (within(definition, upper, value)) {
@@ -430,7 +434,8 @@ export function createConfiguration(options: {
     if (request.value !== undefined) {
       value = check(definition, request.value);
       if (definition.floor) {
-        if (above.value !== undefined && !within(definition, above.value, value)) {
+        const orgMayLoosenDefault = scope === "organization" && definition.organizationMayLoosenDefault && !hardDeploymentCeiling;
+        if (!orgMayLoosenDefault && above.value !== undefined && !within(definition, above.value, value)) {
           throw new WorkspaceError("forbidden", `${key} is a safety floor and may only be made stricter here: the ${above.source} allows ${JSON.stringify(above.value)}.`);
         }
       } else if (definition.narrows) {
@@ -469,7 +474,7 @@ export function createConfiguration(options: {
     },
   });
 
-  const publicDefinition = ({ normalize: _normalize, minimumItems: _minimumItems, retainResetVersion: _retainResetVersion, ...definition }: ServerConfigDefinition): ConfigDefinition => definition;
+  const publicDefinition = ({ normalize: _normalize, minimumItems: _minimumItems, retainResetVersion: _retainResetVersion, organizationMayLoosenDefault: _organizationMayLoosenDefault, ...definition }: ServerConfigDefinition): ConfigDefinition => definition;
   const service: ConfigurationService = {
     ...readerOf(repository),
     definitions: () => [...byKey.values()].map(publicDefinition),

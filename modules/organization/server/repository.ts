@@ -1,5 +1,6 @@
 import type { AdminScope, Department, DepartmentHead, DepartmentMember, DepartmentState, MemberProfileFields } from "@open-workspace/core/departments";
 import type { DirectoryAttributeDefinition, DirectoryAttributeValue } from "@open-workspace/core/directory-admin";
+import type { DynamicGroupRuleRecord, MemberCustomAttribute } from "@open-workspace/core/dynamic-groups";
 import type { GroupJoinRequest, GroupJoinRequestState, GroupPost, GroupRole, GroupSettings, GroupTopic, TargetAudience } from "@open-workspace/core/groups";
 import type { OrganizationRole, OrganizationRoleConflict, OrganizationRoleHolder } from "@open-workspace/core/org-roles";
 import type {
@@ -95,8 +96,24 @@ export interface OrganizationRepository extends AdminRoleRepository {
   setGroupMemberRole(workspace: string, group: string, userId: string, role: GroupRole): Promise<boolean>;
   groupMemberRole(workspace: string, group: string, userId: string): Promise<GroupRole | undefined>;
   removeGroupMember(workspace: string, group: string, kind: GroupMember["kind"], id: string): Promise<void>;
-  /** Atomically replaces all direct user members of a system-managed department group (DEP-022). */
+  /** Atomically replaces all direct user members of a system-managed department or dynamic group (DEP-022; BP57 Step C). */
   setGroupUserMembers(workspace: string, group: string, userIds: string[]): Promise<void>;
+  /** All direct group membership edges in `workspace` (used for topological dynamic group sync and Access Review). */
+  allGroupMemberEdges(workspace: string): Promise<{ groupId: string; memberKind: "user" | "group"; memberId: string }[]>;
+  /** Lists all dynamic group rule definitions in `workspace` (BP57 Step C). */
+  dynamicGroupRules(workspace: string): Promise<DynamicGroupRuleRecord[]>;
+  /** Returns one dynamic group rule definition by group id (BP57 Step C). */
+  dynamicGroupRule(workspace: string, groupId: string): Promise<DynamicGroupRuleRecord | undefined>;
+  /** Creates or updates a dynamic group rule definition (BP57 Step C). */
+  putDynamicGroupRule(record: DynamicGroupRuleRecord): Promise<DynamicGroupRuleRecord>;
+  /** Updates `memberCount` and `lastEvaluatedAt` after recomputing a dynamic group (BP57 Step C). */
+  updateDynamicGroupEvaluation(workspace: string, groupId: string, memberCount: number, lastEvaluatedAt: number): Promise<void>;
+  /** Lists strictly administrator-managed member custom attributes (all members or one `userId`; BP57 Step C). */
+  memberCustomAttributes(workspace: string, userId?: string): Promise<MemberCustomAttribute[]>;
+  /** Creates or updates one administrator-managed member custom attribute (BP57 Step C). */
+  putMemberCustomAttribute(entry: MemberCustomAttribute): Promise<void>;
+  /** Removes one administrator-managed member custom attribute; returns whether a row was deleted. */
+  removeMemberCustomAttribute(workspace: string, userId: string, key: string): Promise<boolean>;
   /** Every group a person is in, directly or through the groups that hold their groups. */
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   /** Every group that holds a group, directly or further up: a group may not join one of these. */

@@ -1,6 +1,7 @@
 import type { AdminRole, AdminRoleAssignment, AdminRoleScopeKind } from "@open-workspace/core/admin-roles";
 import type { AdminScope, AdminScopeTarget, DelegatableAdminPrivilege, Department, DepartmentHead, DepartmentMember, DepartmentState } from "@open-workspace/core/departments";
 import type { DirectoryAttributeDefinition, DirectoryAttributeType, DirectoryAttributeValue, DirectoryAttributeVisibility } from "@open-workspace/core/directory-admin";
+import type { DynamicGroupRule, DynamicGroupRuleRecord, DynamicGroupScalar, MemberCustomAttribute } from "@open-workspace/core/dynamic-groups";
 import type {
   GroupArchiveVisibility, GroupJoinPolicy, GroupJoinRequest, GroupJoinRequestState, GroupModerationPolicy, GroupModerationState,
   GroupPost, GroupPostPolicy, GroupRole, GroupSettings, GroupTopic, GroupTopicStatus, TargetAudience, TargetAudienceDepartmentTarget,
@@ -444,6 +445,42 @@ const widenDataNodeGrantsSubjectPostgres = `
   ALTER TABLE automation_data_node_grants ADD CONSTRAINT automation_data_node_grants_subject_kind_check CHECK (subject_kind IN ('department', 'group', 'user', 'organization.role'));
 `;
 
+const dynamicGroupRulesTable = (big: string) => `
+  ALTER TABLE memberships ADD COLUMN employee_type TEXT;
+  CREATE TABLE workspace_dynamic_group_rules (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL,
+    rule_json TEXT NOT NULL,
+    expression TEXT NOT NULL,
+    last_evaluated_at ${big},
+    member_count INTEGER NOT NULL DEFAULT 0,
+    updated_at ${big} NOT NULL,
+    updated_by TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, group_id),
+    FOREIGN KEY (workspace_id, group_id) REFERENCES workspace_groups (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX workspace_dynamic_group_rules_workspace ON workspace_dynamic_group_rules (workspace_id);
+`;
+
+const memberCustomAttributesTable = (big: string) => `
+  CREATE TABLE workspace_member_custom_attributes (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    attr_key TEXT NOT NULL,
+    value_json TEXT NOT NULL,
+    updated_at ${big} NOT NULL,
+    updated_by TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, user_id, attr_key),
+    FOREIGN KEY (workspace_id, user_id) REFERENCES memberships (workspace_id, user_id) ON DELETE CASCADE
+  );
+  CREATE INDEX workspace_member_custom_attributes_workspace ON workspace_member_custom_attributes (workspace_id, attr_key);
+`;
+
+const dynamicAccessReviewIndexes = `
+  CREATE INDEX workspace_groups_workspace_kind ON workspace_groups (workspace_id, kind);
+  CREATE INDEX memberships_workspace_employee_type ON memberships (workspace_id, employee_type);
+`;
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
@@ -488,6 +525,21 @@ export const organizationMigrations: Migration[] = [{
     strategy: "copy-table",
     description: "Widen automation_data_node_grants.subject_kind CHECK constraint to allow organization.role while preserving all existing grants and parent-child hierarchy.",
   },
+}, {
+  id: 640,
+  name: "dynamic groups rule table and member employee_type",
+  sqlite: dynamicGroupRulesTable("INTEGER"),
+  postgres: dynamicGroupRulesTable("BIGINT"),
+}, {
+  id: 641,
+  name: "admin-managed member custom attributes for dynamic groups",
+  sqlite: memberCustomAttributesTable("INTEGER"),
+  postgres: memberCustomAttributesTable("BIGINT"),
+}, {
+  id: 642,
+  name: "dynamic groups and access review indexes",
+  sqlite: dynamicAccessReviewIndexes,
+  postgres: dynamicAccessReviewIndexes,
 }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
@@ -499,7 +551,7 @@ export const organizationRow = (row: OrganizationRow): Organization => ({
 
 export interface MemberRow {
   user_id: string; name: string; email: string | null; picture: string | null; reading?: string | null; role: string; state: string; source: string; joined_at: number;
-  title?: string | null; manager_id?: string | null; employee_id?: string | null; cost_center?: string | null;
+  title?: string | null; manager_id?: string | null; employee_id?: string | null; cost_center?: string | null; employee_type?: string | null;
   phone?: string | null; location?: string | null; directory_hidden?: number | null; custom_attributes?: string | null;
 }
 export const memberRow = (row: MemberRow): Member => {
@@ -509,6 +561,7 @@ export const memberRow = (row: MemberRow): Member => {
     ...(row.reading ? { reading: row.reading } : {}), role: row.role as WorkspaceRole, state: row.state as MembershipState, source: row.source, joinedAt: Number(row.joined_at),
     ...(row.title ? { title: row.title } : {}), ...(row.manager_id ? { managerId: row.manager_id } : {}),
     ...(row.employee_id ? { employeeId: row.employee_id } : {}), ...(row.cost_center ? { costCenter: row.cost_center } : {}),
+    ...(row.employee_type ? { employeeType: row.employee_type } : {}),
     ...(row.phone ? { phone: row.phone } : {}), ...(row.location ? { location: row.location } : {}),
     ...(Number(row.directory_hidden ?? 0) === 1 ? { hiddenFromDirectory: true } : {}),
     ...(customAttributes && Object.keys(customAttributes).length > 0 ? { customAttributes } : {}),
@@ -570,9 +623,10 @@ export const adminScopeRow = (row: AdminScopeRow): AdminScope => ({
 export interface GroupRow {
   id: string; workspace_id: string; name: string; email: string | null; description: string | null; created_at: number; member_count: number;
   kind?: string | null; department_id?: string | null; include_descendants?: number | null;
+  rule_expression?: string | null; last_evaluated_at?: number | null;
 }
 export const groupRow = (row: GroupRow): Group => {
-  const kind: GroupKind = row.kind === "department" ? "department" : "standard";
+  const kind: GroupKind = row.kind === "department" ? "department" : row.kind === "dynamic" ? "dynamic" : "standard";
   return {
     id: row.id, workspace: row.workspace_id, name: row.name, ...(row.email ? { email: row.email } : {}),
     ...(row.description ? { description: row.description } : {}), createdAt: Number(row.created_at), memberCount: Number(row.member_count),
@@ -582,9 +636,42 @@ export const groupRow = (row: GroupRow): Group => {
           ...(row.department_id ? { departmentId: row.department_id } : {}),
           includeDescendants: Number(row.include_descendants ?? 1) === 1,
         }
-      : {}),
+      : kind === "dynamic"
+        ? {
+            kind,
+            ...(row.rule_expression ? { ruleExpression: row.rule_expression } : {}),
+            ...(row.last_evaluated_at !== null && row.last_evaluated_at !== undefined ? { lastEvaluatedAt: Number(row.last_evaluated_at) } : {}),
+          }
+        : {}),
   };
 };
+
+export interface DynamicGroupRuleRow {
+  workspace_id: string; group_id: string; rule_json: string; expression: string;
+  last_evaluated_at: number | null; member_count: number; updated_at: number; updated_by: string;
+}
+export const dynamicGroupRuleRow = (row: DynamicGroupRuleRow): DynamicGroupRuleRecord => ({
+  workspaceId: row.workspace_id,
+  groupId: row.group_id,
+  rule: JSON.parse(row.rule_json) as DynamicGroupRule,
+  expression: row.expression,
+  ...(row.last_evaluated_at !== null && row.last_evaluated_at !== undefined ? { lastEvaluatedAt: Number(row.last_evaluated_at) } : {}),
+  memberCount: Number(row.member_count),
+  updatedAt: Number(row.updated_at),
+  updatedBy: row.updated_by,
+});
+
+export interface MemberCustomAttributeRow {
+  workspace_id: string; user_id: string; attr_key: string; value_json: string; updated_at: number; updated_by: string;
+}
+export const memberCustomAttributeRow = (row: MemberCustomAttributeRow): MemberCustomAttribute => ({
+  workspaceId: row.workspace_id,
+  userId: row.user_id,
+  key: row.attr_key,
+  value: JSON.parse(row.value_json) as DynamicGroupScalar,
+  updatedAt: Number(row.updated_at),
+  updatedBy: row.updated_by,
+});
 
 export interface DepartmentRow {
   id: string; workspace_id: string; parent_id: string | null; name: string; code: string | null;

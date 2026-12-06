@@ -1,7 +1,7 @@
 import type { User } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AdminScope, DelegatableAdminPrivilege, ScimEnterpriseUserInput } from "@open-workspace/core/departments";
-import type { InvitationDestination, PendingInvitation, WorkspaceRole, WorkspaceSummary } from "@open-workspace/core/organization";
+import type { GroupKind, InvitationDestination, PendingInvitation, WorkspaceRole, WorkspaceSummary } from "@open-workspace/core/organization";
 import { token } from "./module.ts";
 
 /*
@@ -120,6 +120,42 @@ export interface Memberships {
   audienceExists?(workspace: string, audienceId: string): Promise<boolean>;
   /** Display names of preset target audiences by id (BP25). */
   audienceNames?(workspace: string, audienceIds: string[]): Promise<Map<string, string>>;
+  /**
+   * Lists members with role, state and primary department path for cross-app Access Review and S.1 cohort reporting.
+   */
+  listMembersForReview?(workspace: string): Promise<{
+    userId: string;
+    name: string;
+    email?: string;
+    role: WorkspaceRole;
+    state: "active" | "suspended";
+    primaryDepartmentId?: string | null;
+    secondaryDepartmentIds?: string[];
+    primaryDepartmentPath?: string;
+  }[]>;
+  /**
+   * Lists groups with kind (`standard`, `department`, `dynamic`), department reference, rule expression,
+   * and direct child group IDs for transitive Access Review explanation chains (BP57 Step D).
+   */
+  listGroupsForReview?(workspace: string): Promise<{
+    id: string;
+    name: string;
+    kind: GroupKind;
+    departmentId?: string;
+    includeDescendants?: boolean;
+    ruleExpression?: string;
+    directUserIds: string[];
+    directChildGroupIds: string[];
+  }[]>;
+  /**
+   * Lists active member user IDs belonging to a department (either with descendants or direct only),
+   * for S.1 cohort reporting and Access Review (BP57 Step D / Part S.1).
+   */
+  departmentMemberUserIds?(workspace: string, departmentId: string, includeDescendants?: boolean): Promise<string[]>;
+  /**
+   * Lists active member user IDs belonging to a preset target audience, for Access Review (BP57 Step D).
+   */
+  audienceMemberUsers?(workspace: string, audienceId: string): Promise<string[]>;
   /**
    * Who these people are, as their organization shows them: name, address and picture. For the names beside a
    * comment, a version and a cursor. Someone who is not a member is left out.

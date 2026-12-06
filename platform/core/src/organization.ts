@@ -72,6 +72,8 @@ export interface Member {
   employeeId?: string;
   /** Organization cost center (BP51). */
   costCenter?: string;
+  /** Organization employee type, e.g. full_time, contractor, intern (BP57 Step C). */
+  employeeType?: string;
   /** Primary department id governing policy and delegated administration (BP51). */
   primaryDepartmentId?: string;
   /** Secondary department ids for directory and department groups (BP51). */
@@ -210,9 +212,9 @@ export interface OrganizationDomain {
   addedAt: number;
 }
 
-/** Whether a group is manually managed or automatically synchronized from a department (BP51; DEP-022). */
-export type GroupKind = "standard" | "department";
-export const groupKinds: readonly GroupKind[] = ["standard", "department"];
+/** Whether a group is manually managed, automatically synchronized from a department (BP51; DEP-022), or computed by a dynamic membership rule (BP57 Step C). */
+export type GroupKind = "standard" | "department" | "dynamic";
+export const groupKinds: readonly GroupKind[] = ["standard", "department", "dynamic"];
 
 /** A group of members, which can be given access as one and can hold other groups. */
 export interface Group {
@@ -224,12 +226,16 @@ export interface Group {
   createdAt: number;
   /** How many members it has directly. */
   memberCount: number;
-  /** `standard` for manually managed groups; `department` for automatic read-only department groups (BP51; DEP-022). */
+  /** `standard` for manually managed groups; `department` for automatic department groups (BP51); `dynamic` for rule-computed groups (BP57 Step C). */
   kind?: GroupKind;
   /** For `department` groups: the department id this group tracks. */
   departmentId?: string;
   /** For `department` groups: true for "this department and below", false for "this department only". */
   includeDescendants?: boolean;
+  /** For `dynamic` groups: canonical human-readable CEL-compatible membership rule expression. */
+  ruleExpression?: string;
+  /** For `dynamic` groups: epoch milliseconds when membership was last recomputed. */
+  lastEvaluatedAt?: number;
   /** True when one or more IT policy exceptions are attached to this group, locking membership to IT administrators (BP51, 7.8a). */
   membershipLocked?: boolean;
   /** Setting keys currently locking this group's membership to IT administrators. */

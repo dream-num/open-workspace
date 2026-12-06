@@ -94,14 +94,40 @@ export interface TrendBucket extends TrendMetrics {
   date: string;
 }
 
+export interface ReportCohortFilter {
+  departmentId?: string;
+  includeDescendants?: boolean;
+  groupId?: string;
+  role?: ActivityRoleFilter;
+}
+
 export interface OrganizationTrendReport {
   workspace: string;
   from: number;
   to: number;
   days: number;
   truncated: boolean;
-  totals: TrendMetrics;
-  series: TrendBucket[];
+  cohort?: ReportCohortFilter;
+  headcount?: number;
+  suppressed?: boolean;
+  minimumGroupSize?: number;
+  message?: string;
+  totals?: TrendMetrics;
+  series?: TrendBucket[];
+}
+
+export interface DepartmentAiAdoptionRow {
+  departmentId: string;
+  departmentName: string;
+  headcount: number;
+  suppressed: boolean;
+  minimumGroupSize?: number;
+  message?: string;
+  aiActiveUsers?: number;
+  aiAdoptionRate?: number;
+  aiActions?: number;
+  totalActiveUsers?: number;
+  totalAdoptionRate?: number;
 }
 
 export interface AppAdoptionRow {
@@ -120,9 +146,15 @@ export interface AppAdoptionReport {
   from: number;
   to: number;
   totalMembers: number;
-  activeMembers: number;
+  activeMembers?: number;
   truncated: boolean;
-  apps: AppAdoptionRow[];
+  cohort?: ReportCohortFilter;
+  headcount?: number;
+  suppressed?: boolean;
+  minimumGroupSize?: number;
+  message?: string;
+  apps?: AppAdoptionRow[];
+  byDepartment?: DepartmentAiAdoptionRow[];
 }
 
 export interface ActorActivityRow {
@@ -338,28 +370,65 @@ const securityAlertSchema: JsonSchema = {
   },
 };
 
+const reportCohortFilterSchema: JsonSchema = {
+  type: "object", additionalProperties: false,
+  properties: {
+    departmentId: { type: "string" },
+    includeDescendants: { type: "boolean" },
+    groupId: { type: "string" },
+    role: { type: "string", enum: [...activityRoleFilters] },
+  },
+};
+
+const departmentAiAdoptionRowSchema: JsonSchema = {
+  type: "object", additionalProperties: false,
+  required: ["departmentId", "departmentName", "headcount", "suppressed"],
+  properties: {
+    departmentId: { type: "string" },
+    departmentName: { type: "string" },
+    headcount: { type: "integer", minimum: 0 },
+    suppressed: { type: "boolean" },
+    minimumGroupSize: { type: "integer", minimum: 1 },
+    message: { type: "string" },
+    aiActiveUsers: { type: "integer", minimum: 0 },
+    aiAdoptionRate: { type: "number", minimum: 0, maximum: 1 },
+    aiActions: { type: "integer", minimum: 0 },
+    totalActiveUsers: { type: "integer", minimum: 0 },
+    totalAdoptionRate: { type: "number", minimum: 0, maximum: 1 },
+  },
+};
+
 export const adminReportCapabilities = {
   trends: {
     ...common, id: "admin.report.trends", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: ADMIN_REPORT_RESOURCE }],
-    description: "Aggregates daily and period-wide organization trend metrics from the workspace audit log: active users, files created, shared and downloaded, meetings held, messages sent, sign-ins, failed sign-ins, AI runs and administrative actions. Scoped to the caller's organization and administrators only.",
+    description: "Aggregates daily and period-wide organization trend metrics from the workspace audit log: active users, files created, shared and downloaded, meetings held, messages sent, sign-ins, failed sign-ins, AI runs and administrative actions. Supports optional departmentId, groupId and role cohort filters; filtered cohorts smaller than organization.privacy.minimumGroupSize are suppressed with no figures returned. Scoped to the caller's organization and administrators only.",
     input: {
       type: "object", additionalProperties: false,
       properties: {
         days: { type: "integer", minimum: 1, maximum: 90, description: "Number of trailing UTC days to aggregate when from/to are omitted (default 7, maximum 90)." },
         from: { type: "number", description: "Start of the reporting period in epoch milliseconds, inclusive." },
         to: { type: "number", description: "End of the reporting period in epoch milliseconds, exclusive." },
+        departmentId: { type: "string", minLength: 1, description: "Optional department id cohort filter; enforces minimum group size privacy threshold." },
+        includeDescendants: { type: "boolean", description: "When filtering by departmentId, include descendant departments (defaults to true)." },
+        groupId: { type: "string", minLength: 1, description: "Optional group id cohort filter; enforces minimum group size privacy threshold." },
+        role: { type: "string", enum: [...activityRoleFilters], description: "Optional role cohort filter (all, admins, members); enforces minimum group size privacy threshold when narrowed." },
       },
     },
     output: {
       type: "object", additionalProperties: false,
-      required: ["workspace", "from", "to", "days", "truncated", "totals", "series"],
+      required: ["workspace", "from", "to", "days", "truncated"],
       properties: {
         workspace: { type: "string" },
         from: { type: "number" },
         to: { type: "number" },
         days: { type: "integer", minimum: 1 },
         truncated: { type: "boolean" },
+        cohort: reportCohortFilterSchema,
+        headcount: { type: "integer", minimum: 0 },
+        suppressed: { type: "boolean" },
+        minimumGroupSize: { type: "integer", minimum: 1 },
+        message: { type: "string" },
         totals: trendMetricsSchema,
         series: { type: "array", items: trendBucketSchema },
       },
@@ -368,18 +437,23 @@ export const adminReportCapabilities = {
   apps: {
     ...common, id: "admin.report.apps", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: ADMIN_REPORT_RESOURCE }],
-    description: "Computes organization-level app adoption across Drive, Office, Chat, Meet, Calendar, Contacts, Mail, Sites, Flows, Copilot and Admin: active users, adoption rate against organization members, succeeded and refused actions, and latest activity timestamp per app. Administrators only.",
+    description: "Computes organization-level app and AI feature adoption across Drive, Office, Chat, Meet, Calendar, Contacts, Mail, Sites, Flows, Copilot and Admin: active users, adoption rate against organization members, succeeded and refused actions, latest activity timestamp per app, and optional department breakdown. Supports departmentId, groupId, role and byDepartment filters; any filtered cohort or department bucket smaller than organization.privacy.minimumGroupSize is suppressed with no figures returned. Administrators only.",
     input: {
       type: "object", additionalProperties: false,
       properties: {
         days: { type: "integer", minimum: 1, maximum: 90, description: "Number of trailing UTC days to evaluate when from/to are omitted (default 30, maximum 90)." },
         from: { type: "number", description: "Start of the reporting period in epoch milliseconds, inclusive." },
         to: { type: "number", description: "End of the reporting period in epoch milliseconds, exclusive." },
+        departmentId: { type: "string", minLength: 1, description: "Optional department id cohort filter; enforces minimum group size privacy threshold." },
+        includeDescendants: { type: "boolean", description: "When filtering by departmentId, include descendant departments (defaults to true)." },
+        groupId: { type: "string", minLength: 1, description: "Optional group id cohort filter; enforces minimum group size privacy threshold." },
+        role: { type: "string", enum: [...activityRoleFilters], description: "Optional role cohort filter (all, admins, members); enforces minimum group size privacy threshold when narrowed." },
+        byDepartment: { type: "boolean", description: "When true, includes per-department AI feature adoption rows with minimum group size privacy suppression." },
       },
     },
     output: {
       type: "object", additionalProperties: false,
-      required: ["workspace", "from", "to", "totalMembers", "activeMembers", "truncated", "apps"],
+      required: ["workspace", "from", "to", "totalMembers", "truncated"],
       properties: {
         workspace: { type: "string" },
         from: { type: "number" },
@@ -387,7 +461,13 @@ export const adminReportCapabilities = {
         totalMembers: { type: "integer", minimum: 0 },
         activeMembers: { type: "integer", minimum: 0 },
         truncated: { type: "boolean" },
+        cohort: reportCohortFilterSchema,
+        headcount: { type: "integer", minimum: 0 },
+        suppressed: { type: "boolean" },
+        minimumGroupSize: { type: "integer", minimum: 1 },
+        message: { type: "string" },
         apps: { type: "array", items: appAdoptionRowSchema },
+        byDepartment: { type: "array", items: departmentAiAdoptionRowSchema },
       },
     },
   },

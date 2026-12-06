@@ -231,7 +231,9 @@ const resourceKindFlags = {
   "organization.domain": true, // A domain registered or verified by the organization.
   "organization.trusteddomain": true, // A partner domain trusted for external sharing, guest invitations and outside messaging.
   "organization.directory": true, // Directory entries and mention cards for people, groups and agents.
+  "organization.privacy": true, // Organization privacy settings such as minimum group size for people dashboards (Part S.1).
   "authorization.grant": true, // An access grant on a resource under the authorization module's rules.
+  "authorization.review": true, // Cross-app access review queries and audit exports (BP57 Step D).
   "authorization.approval": true, // An approval request for access to protected content.
   "authorization.protection": true, // The protection rules attached to a workspace resource.
   "localization.catalog": true, // A language catalog, its text overrides and publication history.

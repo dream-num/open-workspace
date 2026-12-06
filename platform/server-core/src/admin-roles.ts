@@ -5,11 +5,15 @@ import {
   prebuiltAdminRoles,
   privilegeCoversCapability,
   privilegeCoversSettingKey,
+  type AdminMeResult,
+  type AdminMeRoleEntry,
   type AdminPrivilegeCatalogEntry,
   type AdminPrivilegeDefinition,
   type AdminRole,
   type AdminRoleAssignment,
   type AdminRoleScopeKind,
+  type AdminWhoCanHolder,
+  type AdminWhoCanResult,
 } from "@open-workspace/core/admin-roles";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -262,6 +266,15 @@ export interface AdminPrivilegeService {
   ): Promise<string[] | undefined>;
   /** Immediately drops cached role/assignment snapshots for `workspace` (or all) and notifies cluster nodes. */
   invalidate(workspace?: string): void;
+  /** Returns the signed-in caller's effective administrative standing (`admin.me`, SR-I.2 / Part O.1). */
+  myStanding(context: ExecutionContext): Promise<AdminMeResult>;
+  /** Returns any organization member's effective administrative standing (used by `admin.me` and Access Review). */
+  standingForUser(workspace: string, userId: string): Promise<AdminMeResult | undefined>;
+  /**
+   * Lists every active person holding `privilege` in `workspace` (organization-wide or over `options.departmentId`),
+   * with full explanation of whether held via baseline owner/admin role, direct assignment, or group assignment (`admin.whoCan`, Part O.6).
+   */
+  whoCan(workspace: string, privilege: string, options?: { departmentId?: string }): Promise<AdminWhoCanResult>;
   /**
    * Returns a transaction-bound view reading live sequential state directly from `store`
    * (preventing SQLite nested-transaction errors and PostgreSQL cross-client reads inside `atomically`).
@@ -357,6 +370,7 @@ const DEPARTMENT_FIELD_CHECKED = new Set([
   "admin.report.activity",
   "admin.report.apps",
   "admin.report.trends",
+  "admin.whoCan",
 ]);
 
 interface WorkspaceSnapshot {
@@ -954,6 +968,251 @@ export function createAdminPrivilegeService(options: {
           cache.drop();
           notices.notify(noticeTopics.permissions, "*");
         }
+      },
+
+      async standingForUser(workspace, userId) {
+        const member = await dir.member(workspace, userId);
+        if (!member) return undefined;
+        const snapshot = await getSnapshot(workspace);
+        const active = await activeUserAssignments(workspace, userId, snapshot);
+        const groups = active.some((entry) => entry.assignment.principalKind === "group")
+          ? await dir.groups(workspace)
+          : [];
+        const groupsById = new Map(groups.map((g) => [g.id, g]));
+
+        const roles: AdminMeRoleEntry[] = [];
+        const orgWide = new Set<string>();
+        const deptScopesByPriv = new Map<string, AdminScopeTarget[]>();
+        let unrestricted = false;
+
+        if (member.state === "active" && member.role === "owner") {
+          unrestricted = true;
+          for (const id of orgPrivilegeIds) orgWide.add(id);
+          roles.push({
+            roleId: "owner",
+            roleName: "Owner",
+            prebuilt: true,
+            source: "workspace_role",
+            scopeKind: "organization",
+            scopes: [],
+            privileges: [...orgPrivilegeIds].sort(),
+          });
+        } else if (member.state === "active" && member.role === "admin") {
+          unrestricted = true;
+          const superRole = prebuiltById.get(SUPER_ADMIN_ROLE_ID)!;
+          for (const id of superRole.privileges) orgWide.add(id);
+          roles.push({
+            roleId: SUPER_ADMIN_ROLE_ID,
+            roleName: superRole.name,
+            prebuilt: true,
+            source: "workspace_role",
+            scopeKind: "organization",
+            scopes: [],
+            privileges: [...superRole.privileges].sort(),
+          });
+        }
+
+        for (const entry of active) {
+          const roleName = entry.role?.name ?? entry.assignment.roleId;
+          const prebuilt = entry.role?.prebuilt ?? isPrebuiltAdminRoleId(entry.assignment.roleId);
+          const viaGroup = entry.assignment.principalKind === "group"
+            ? groupsById.get(entry.assignment.principalId)
+            : undefined;
+          if (entry.assignment.scopeKind === "organization") {
+            if (entry.role?.allPrivileges === true) unrestricted = true;
+            for (const privId of entry.privileges) orgWide.add(privId);
+          } else if (entry.assignment.scopeKind === "department") {
+            for (const privId of entry.privileges) {
+              if (!catalogById.get(privId)?.departmentScopable) continue;
+              const list = deptScopesByPriv.get(privId) ?? [];
+              list.push(...entry.assignment.scopes);
+              deptScopesByPriv.set(privId, list);
+            }
+          }
+          roles.push({
+            assignmentId: entry.assignment.id,
+            roleId: entry.assignment.roleId,
+            roleName,
+            prebuilt,
+            source: entry.assignment.principalKind === "user" ? "direct" : "group",
+            ...(viaGroup ? { viaGroupId: viaGroup.id, viaGroupName: viaGroup.name } : {}),
+            scopeKind: entry.assignment.scopeKind,
+            scopes: entry.assignment.scopes.map((s) => ({ ...s })),
+            privileges: [...entry.privileges].sort(),
+          });
+        }
+
+        const departmentScopes: { privilege: string; scopes: AdminScopeTarget[] }[] = [];
+        const allPrivs = new Set<string>(orgWide);
+        for (const [privilege, targets] of [...deptScopesByPriv.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+          allPrivs.add(privilege);
+          if (!orgWide.has(privilege)) {
+            departmentScopes.push({ privilege, scopes: normalizeTargetList(targets) });
+          }
+        }
+        const orgWidePrivileges = [...orgWide].sort();
+        const privileges = [...allPrivs].sort();
+        return {
+          workspace,
+          userId,
+          workspaceRole: member.role,
+          isUnrestrictedAdmin: unrestricted,
+          hasAnyAdminAccess: unrestricted || privileges.length > 0,
+          orgWidePrivileges,
+          privileges,
+          departmentScopes,
+          roles,
+        };
+      },
+
+      async myStanding(context) {
+        if (context.actor.kind === "system" || context.scopes.includes("admin")) {
+          const allPrivs = [...orgPrivilegeIds].sort();
+          return {
+            workspace: context.workspace,
+            userId: context.actor.id,
+            workspaceRole: originalWorkspaceRole(context) ?? "admin",
+            isUnrestrictedAdmin: true,
+            hasAnyAdminAccess: true,
+            orgWidePrivileges: allPrivs,
+            privileges: allPrivs,
+            departmentScopes: [],
+            roles: [{
+              roleId: context.actor.kind === "system" ? "system" : "deployment:admin",
+              roleName: context.actor.kind === "system" ? "System" : "Deployment administrator",
+              prebuilt: true,
+              source: "workspace_role",
+              scopeKind: "organization",
+              scopes: [],
+              privileges: allPrivs,
+            }],
+          };
+        }
+        if (context.actor.kind === "service") {
+          return {
+            workspace: context.workspace,
+            userId: context.actor.id,
+            workspaceRole: originalWorkspaceRole(context) ?? "member",
+            isUnrestrictedAdmin: false,
+            hasAnyAdminAccess: false,
+            orgWidePrivileges: [],
+            privileges: [],
+            departmentScopes: [],
+            roles: [],
+          };
+        }
+        const standing = await service.standingForUser(context.workspace, context.actor.id);
+        if (!standing) {
+          return {
+            workspace: context.workspace,
+            userId: context.actor.id,
+            workspaceRole: originalWorkspaceRole(context) ?? "guest",
+            isUnrestrictedAdmin: false,
+            hasAnyAdminAccess: false,
+            orgWidePrivileges: [],
+            privileges: [],
+            departmentScopes: [],
+            roles: [],
+          };
+        }
+        return standing;
+      },
+
+      async whoCan(workspace, privilegeId, whoOptions) {
+        const priv = catalogById.get(privilegeId);
+        if (!priv) {
+          throw new WorkspaceError("invalid_input", `Unknown administrative privilege: ${privilegeId}.`);
+        }
+        const departmentId = whoOptions?.departmentId?.trim() || undefined;
+        const { departmentsById } = departmentId ? await loadDepartments(workspace) : { departmentsById: new Map<string, Department>() };
+        if (departmentId) {
+          const dept = departmentsById.get(departmentId);
+          if (!dept || dept.state !== "active") {
+            throw new WorkspaceError("not_found", `Department not found: ${departmentId}.`);
+          }
+        }
+
+        const snapshot = await getSnapshot(workspace);
+        const allMembers = await dir.members(workspace);
+        const matchingAssignments: { assignment: AdminRoleAssignment; role: AdminRole | undefined; privileges: string[] }[] = [];
+        let needsGroups = false;
+        for (const assignment of snapshot.assignments) {
+          const resolved = resolveAssignmentPrivileges(assignment, snapshot.rolesById);
+          if (!resolved.privileges.includes(privilegeId)) continue;
+          if (assignment.scopeKind === "department") {
+            if (!priv.departmentScopable) continue;
+            if (departmentId && !firstMatchingTarget(assignment.scopes, departmentId, departmentsById)) continue;
+          }
+          matchingAssignments.push({ assignment, ...resolved });
+          if (assignment.principalKind === "group") needsGroups = true;
+        }
+
+        const groups = needsGroups ? await dir.groups(workspace) : [];
+        const groupsById = new Map(groups.map((g) => [g.id, g]));
+        const holders: AdminWhoCanHolder[] = [];
+
+        for (const member of allMembers) {
+          if (member.state !== "active" || member.role === "guest") continue;
+          const via: AdminWhoCanHolder["via"] = [];
+          let hasOrgWide = false;
+          const deptTargets: AdminScopeTarget[] = [];
+
+          if (!priv.deploymentOnly && administers(member.role)) {
+            hasOrgWide = true;
+            via.push({
+              source: "workspace_role",
+              roleId: member.role === "owner" ? "owner" : SUPER_ADMIN_ROLE_ID,
+              roleName: member.role === "owner" ? "Owner" : prebuiltById.get(SUPER_ADMIN_ROLE_ID)!.name,
+            });
+          }
+
+          let userGroups: Set<string> | undefined;
+          for (const entry of matchingAssignments) {
+            if (entry.assignment.principalKind === "user") {
+              if (entry.assignment.principalId !== member.userId) continue;
+            } else {
+              if (!userGroups) {
+                userGroups = new Set(await dir.groupsOf(workspace, member.userId));
+              }
+              if (!userGroups.has(entry.assignment.principalId)) continue;
+            }
+            if (entry.assignment.scopeKind === "organization") {
+              hasOrgWide = true;
+            } else {
+              deptTargets.push(...entry.assignment.scopes);
+            }
+            const group = entry.assignment.principalKind === "group"
+              ? groupsById.get(entry.assignment.principalId)
+              : undefined;
+            via.push({
+              source: entry.assignment.principalKind === "user" ? "direct" : "group",
+              roleId: entry.assignment.roleId,
+              roleName: entry.role?.name ?? entry.assignment.roleId,
+              assignmentId: entry.assignment.id,
+              ...(group ? { groupId: group.id, groupName: group.name } : {}),
+            });
+          }
+
+          if (via.length > 0) {
+            holders.push({
+              userId: member.userId,
+              name: member.name ?? member.userId,
+              ...(member.email ? { email: member.email } : {}),
+              workspaceRole: member.role,
+              scopeKind: hasOrgWide ? "organization" : "department",
+              scopes: hasOrgWide ? [] : normalizeTargetList(deptTargets),
+              via,
+            });
+          }
+        }
+
+        holders.sort((a, b) => a.name.localeCompare(b.name) || a.userId.localeCompare(b.userId));
+        return {
+          workspace,
+          privilege: privilegeId,
+          ...(departmentId ? { departmentId } : {}),
+          holders,
+        };
       },
 
       withStore(txStore) {

@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 624,
-  "migrationCount": 225,
+  "lastMigrationId": 642,
+  "migrationCount": 228,
   "migrations": {
     "1": {
       "name": "files",
@@ -902,9 +902,21 @@
     "624": {
       "name": "model evaluations and department rollout rules",
       "sha256": "5ce2065549a0fced7e3ea80985ef3a654b3ab74c1f7703dea3c5b9c1a722efe6"
+    },
+    "640": {
+      "name": "dynamic groups rule table and member employee_type",
+      "sha256": "523065bd4f3d91d5d9268a3cbebab10bde3c4ade3367bee7ae423faea0022661"
+    },
+    "641": {
+      "name": "admin-managed member custom attributes for dynamic groups",
+      "sha256": "1b8bc09259e0eb848baddb6f4a5c75e5743ec3cf3b8226e2e5d57be375cf01c2"
+    },
+    "642": {
+      "name": "dynamic groups and access review indexes",
+      "sha256": "55e4e673335022275a496135c23cc47aab4836ca2741bc0d9860433537c5493b"
     }
   },
-  "migrationsHash": "9ccb4bd78252c059aa3402b535a1911c61884dba6c88c28bb7dc1c021ae13b9d",
+  "migrationsHash": "2b5861fb1f4910668f5cae5937e24b9d7141f2f92a57356e320c83a9fac3b990",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -20094,6 +20106,13 @@
           "primaryKey": 0,
           "type": "TEXT"
         },
+        "employee_type": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
         "invitation_destination": {
           "default": null,
           "generated": false,
@@ -20206,6 +20225,10 @@
       "indexes": {
         "memberships_user": {
           "definition": "CREATE INDEX memberships_user ON memberships (user_id)",
+          "unique": false
+        },
+        "memberships_workspace_employee_type": {
+          "definition": "CREATE INDEX memberships_workspace_employee_type ON memberships (workspace_id, employee_type)",
           "unique": false
         },
         "memberships_workspace_manager": {
@@ -31279,6 +31302,103 @@
       ],
       "uniqueConstraints": []
     },
+    "workspace_dynamic_group_rules": {
+      "columns": {
+        "expression": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "group_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "last_evaluated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "member_count": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "rule_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "updated_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "group_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspace_groups",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "workspace_dynamic_group_rules_workspace": {
+          "definition": "CREATE INDEX workspace_dynamic_group_rules_workspace ON workspace_dynamic_group_rules (workspace_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "group_id"
+      ],
+      "uniqueConstraints": []
+    },
     "workspace_group_join_requests": {
       "columns": {
         "created_at": {
@@ -31944,6 +32064,10 @@
         "workspace_groups_department_kind": {
           "definition": "CREATE UNIQUE INDEX workspace_groups_department_kind ON workspace_groups (workspace_id, department_id, include_descendants) WHERE kind = 'department' AND department_id IS NOT NULL",
           "unique": true
+        },
+        "workspace_groups_workspace_kind": {
+          "definition": "CREATE INDEX workspace_groups_workspace_kind ON workspace_groups (workspace_id, kind)",
+          "unique": false
         }
       },
       "primaryKey": [
@@ -32072,6 +32196,90 @@
       "primaryKey": [
         "workspace_id",
         "id"
+      ],
+      "uniqueConstraints": []
+    },
+    "workspace_member_custom_attributes": {
+      "columns": {
+        "attr_key": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "TEXT"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "updated_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "value_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "user_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "memberships",
+          "to": [
+            "workspace_id",
+            "user_id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "workspace_member_custom_attributes_workspace": {
+          "definition": "CREATE INDEX workspace_member_custom_attributes_workspace ON workspace_member_custom_attributes (workspace_id, attr_key)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "user_id",
+        "attr_key"
       ],
       "uniqueConstraints": []
     },

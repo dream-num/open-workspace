@@ -6,6 +6,7 @@
   "description": "What page and server both need: routes, wire types, the contracts of capabilities, events, settings and localization, the file catalog's rules",
   "exports": {
     "./access": "./src/access.ts",
+    "./access-review": "./src/access-review.ts",
     "./address-book": "./src/address-book.ts",
     "./admin-reports": "./src/admin-reports.ts",
     "./admin-roles": "./src/admin-roles.ts",
@@ -42,6 +43,7 @@
     "./document-management": "./src/document-management.ts",
     "./drive-ai": "./src/drive-ai.ts",
     "./drive-approvals": "./src/drive-approvals.ts",
+    "./dynamic-groups": "./src/dynamic-groups.ts",
     "./embedding": "./src/embedding.ts",
     "./errors": "./src/errors.ts",
     "./event": "./src/event.ts",
@@ -68,6 +70,7 @@
     "./operations": "./src/operations.ts",
     "./organization": "./src/organization.ts",
     "./people": "./src/people.ts",
+    "./privacy": "./src/privacy.ts",
     "./protection": "./src/protection.ts",
     "./recipient": "./src/recipient.ts",
     "./request": "./src/request.ts",

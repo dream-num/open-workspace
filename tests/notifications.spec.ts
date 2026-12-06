@@ -173,6 +173,8 @@ test("the bell counts what is unread, shows it on the desktop where allowed, and
     const adaId = await userId(ada);
     const target = await call<{ id: string }>(ada, "drive.folder.create", { name: "Notification destination " + stamp });
     await watchDesktop(ada);
+    // Part K.4: desktop notifications default to P0 only plus the person's chosen kinds; opt mentions in here.
+    await call(ada, "notifications.attention.preferences.update", { desktopKinds: ["notifications.mention"] });
     await visit(ada, "#/files");
     // Nothing unread: the bell stands before the launcher, without a count.
     const bell = ada.getByRole("button", { name: "Notifications", exact: true });

@@ -30,7 +30,20 @@ export function requestNotification({ what, request, recipients }: RequestNews):
     link: requestPage(request.id), resource: { type: REQUEST_RESOURCE, id: request.id },
     ...(asking && request.asker.kind === "person" ? { actor: request.asker.id } : !asking && request.decidedBy ? { actor: request.decidedBy.id } : {}),
     // A decision someone waits for reaches a phone at once, until the deciders' turn ends; and their mailbox too.
-    ...(asking ? { urgency: "high" as const, expiresAt: request.expiresAt, mail: {} } : {}),
+    ...(asking ? {
+      urgency: "high" as const,
+      expiresAt: request.expiresAt,
+      mail: {},
+      attention: {
+        kind: "notifications.request.pending",
+        level: "P1" as const,
+        decision: true,
+        ...(request.expiresAt !== undefined ? { deadlineAt: request.expiresAt } : {}),
+        ...(about ? { account: about } : {}),
+        secondLevelLinks: [{ kind: "approval" as const, label: "Open request", href: requestPage(request.id) }],
+        canUndo: false,
+      },
+    } : {}),
   };
 }
 

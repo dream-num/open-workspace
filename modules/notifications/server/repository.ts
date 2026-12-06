@@ -1,3 +1,4 @@
+import type { AttentionDecidedVia, AttentionLevel, AttentionState } from "@open-workspace/core/attention";
 import type { NoticeAudience, NoticeChannel, NotificationCall, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
 import { token } from "@open-workspace/server-core/module";
 
@@ -112,6 +113,108 @@ export interface NotificationFilter {
   limit: number;
 }
 
+export interface StoredAttentionItem {
+  workspaceId: string;
+  id: string;
+  userId: string;
+  app: string;
+  kind: string;
+  level: AttentionLevel;
+  baseLevel: AttentionLevel;
+  levelReason?: string;
+  decision: boolean;
+  state: AttentionState;
+  snoozeUntil?: number;
+  deadlineAt?: number;
+  actionsJson: string;
+  requiresDetailReview: boolean;
+  accountText?: string;
+  factsJson?: string;
+  evidenceJson?: string;
+  effectJson?: string;
+  secondLevelLinksJson?: string;
+  canUndo: boolean;
+  provenanceJson?: string;
+  escalatedCount: number;
+  lastEscalatedAt?: number;
+  delegateUserId?: string;
+  onBehalfOfUserId?: string;
+  decidedVia?: AttentionDecidedVia;
+  decidedAction?: string;
+  decidedAt?: number;
+  openedAt?: number;
+  presentedAt?: number;
+  collapsedAt?: number;
+  digestedAt?: number;
+  popupSuppressed: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StoredAttentionHistory {
+  workspaceId: string;
+  id: string;
+  itemId: string;
+  at: number;
+  event: string;
+  actorId?: string;
+  actorName?: string;
+  via?: AttentionDecidedVia;
+  detailJson?: string;
+}
+
+export interface StoredAttentionPreferences {
+  workspaceId: string;
+  userId: string;
+  allowP0OutsideHours: boolean;
+  cardCollapseSeconds: number;
+  desktopKindsJson: string;
+  digestTimesJson: string;
+  digestMail: boolean;
+  mutedKindsJson: string;
+  kindAdjustmentsJson: string;
+  delegateUserId?: string;
+  updatedAt: number;
+}
+
+export type AttentionMetricEventType = "created" | "presented" | "opened" | "decided" | "snoozed" | "dismissed" | "expired" | "escalated";
+
+export interface StoredAttentionMetricEvent {
+  workspaceId: string;
+  id: string;
+  itemId: string;
+  userId: string;
+  departmentId?: string;
+  kind: string;
+  level: AttentionLevel;
+  eventType: AttentionMetricEventType;
+  decidedVia?: AttentionDecidedVia;
+  openedBeforeDecide: boolean;
+  timeToDecisionMs?: number;
+  day: string;
+  at: number;
+}
+
+export interface StoredP0CapAlert {
+  workspaceId: string;
+  id: string;
+  day: string;
+  userKey: string;
+  p0Count: number;
+  cap: number;
+  topKindsJson: string;
+  createdAt: number;
+  acknowledgedAt?: number;
+  acknowledgedBy?: string;
+}
+
+export interface AttentionItemFilter {
+  states?: readonly AttentionState[];
+  kind?: string;
+  level?: AttentionLevel;
+  limit?: number;
+}
+
 export interface NotificationsRepository {
   /** Keeps a notification unless its person was told under its key before; answers whether it was kept. */
   add(notification: StoredNotification): Promise<boolean>;
@@ -154,6 +257,30 @@ export interface NotificationsRepository {
   mailState(scope: string): Promise<StoredMailState | undefined>;
   /** Records that a message was handed over, or could not be: only the newer of each is kept. */
   recordMail(scope: string, outcome: { sentAt: number } | { failedAt: number; failure: string }): Promise<void>;
+
+  /* ---- Part K: Attention items, history, preferences, K.9 metrics, and P0 cap alerts ---- */
+  putAttentionItem(item: StoredAttentionItem): Promise<void>;
+  getAttentionItem(workspace: string, id: string): Promise<StoredAttentionItem | undefined>;
+  listAttentionItems(workspace: string, userId: string, filter?: AttentionItemFilter): Promise<StoredAttentionItem[]>;
+  /** Lists open P0 items needing escalation check plus snoozed items past snoozeUntil. */
+  listEscalationCandidates(workspace: string | undefined, nowMs: number, limit?: number): Promise<StoredAttentionItem[]>;
+  /** Lists undigested P3 items and collapsed-unseen items for a user. */
+  listDigestCandidates(workspace: string, userId: string): Promise<StoredAttentionItem[]>;
+  /** Counts P0 items created for a person within [dayStartMs, dayEndMs). */
+  countP0ForDay(workspace: string, userId: string, dayStartMs: number, dayEndMs: number): Promise<{ count: number; kinds: string[] }>;
+
+  addAttentionHistory(entry: StoredAttentionHistory): Promise<void>;
+  listAttentionHistory(workspace: string, itemId: string): Promise<StoredAttentionHistory[]>;
+
+  getAttentionPreferences(workspace: string, userId: string): Promise<StoredAttentionPreferences | undefined>;
+  putAttentionPreferences(prefs: StoredAttentionPreferences): Promise<void>;
+
+  addAttentionMetricEvent(entry: StoredAttentionMetricEvent): Promise<void>;
+  listAttentionMetricEvents(workspace: string, filter: { from: number; to: number; departmentId?: string; kind?: string }): Promise<StoredAttentionMetricEvent[]>;
+
+  upsertP0CapAlert(alert: StoredP0CapAlert): Promise<void>;
+  listP0CapAlerts(workspace: string, filter?: { unacknowledgedOnly?: boolean; limit?: number }): Promise<StoredP0CapAlert[]>;
+  acknowledgeP0CapAlert(workspace: string, id: string, actorId: string, at: number): Promise<StoredP0CapAlert | undefined>;
 
   atomically<T>(change: (store: NotificationsRepository) => Promise<T>): Promise<T>;
 }

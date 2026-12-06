@@ -22,6 +22,18 @@ export default {
     label: "Apple 团队 ID",
     description: "iOS 应用所属 Apple 开发者团队的 ID。",
   },
+  "notifications.attention.cardCollapseSeconds": {
+    label: "注意力卡片自动收起时长（秒）",
+    description: "未操作的 P1 或 P2 右下角卡片自动收起到铃铛（不标记已读）前的默认秒数。P0 卡片永不自动收起。默认 30 秒参考 Material/WCAG 非阻塞提示建议。",
+  },
+  "notifications.attention.p0DailyCap": {
+    label: "P0 每日打扰上限",
+    description: "每人每天立即弹窗的 P0 事项上限；超出后仍留在铃铛中但抑制弹窗，并向管理员发送调优告警。默认 5 参考 PagerDuty 告警疲劳行业建议。",
+  },
+  "notifications.attention.p0EscalationMinutes": {
+    label: "P0 升级间隔（分钟）",
+    description: "工作时间内未处理的 P0 再次推送到手机以及升级到日历代理人或下一处理人前的等待分钟数。默认 30 参考 ITIL 与 PagerDuty 升级惯例。",
+  },
   "notifications.fcm.endpoint": {
     label: "FCM 地址",
     description: "Firebase Cloud Messaging 的地址。仅在通过部署自己的中继访问该服务时更改。",

@@ -7,8 +7,9 @@ import {
 } from "@open-workspace/core/localization";
 import { administers } from "@open-workspace/core/organization";
 import {
-  addWorkingDays, businessCalendarRefSchema, businessCalendarRulesSchema, calendarChanges, checkedRules, type BusinessCalendarRules,
+  addWorkingDays, businessCalendarRefSchema, businessCalendarRulesSchema, calendarChanges, checkedRules, dayStatus, type BusinessCalendarRules,
 } from "@open-workspace/intl/business";
+import { expandSeries } from "@open-workspace/intl/recurrence";
 import { addDays, createTimeService, dateOf, epochMilliseconds, explainResolution, instant, localDateTime, parseLocalDateTime, parsePlainDate, plainDate, type ITimeService } from "@open-workspace/intl/time";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
@@ -440,6 +441,23 @@ export const calendar: ServerModule = {
       { resourceKind: "calendar.businesscalendar", label: "Business calendar", roles: [{ role: "details", coreRole: "viewer" }, { role: "manage", coreRole: "manager" }] },
       { resourceKind: "calendar.timezone", label: "Calendar time zone data", roles: [{ role: "details", coreRole: "viewer" }] },
     ],
+    attentionKinds: [
+      {
+        id: "calendar.invitation",
+        defaultLevel: "P1",
+        decision: true,
+        defaultActions: ["calendar.event.respond"],
+        p0Criteria: "Meeting invitation starting within 15 minutes awaiting attendee response.",
+        description: "A calendar event invitation awaiting accept, decline, or tentative response.",
+      },
+      {
+        id: "calendar.reminder",
+        defaultLevel: "P1",
+        decision: false,
+        p0Criteria: "Imminent meeting starting now.",
+        description: "Reminder before a scheduled calendar event begins.",
+      },
+    ],
   },
   start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -490,6 +508,101 @@ export const calendar: ServerModule = {
           }
         }
         return { outOfOffice: false };
+      },
+      async availability(workspace, userId, at) {
+        const cals = await repository.calendars(workspace, userId);
+        const primary = cals.find((c) => c.primary) ?? cals[0];
+        const hoursRec = await repository.businessCalendar(workspace, `person:${userId}`);
+        const hoursVer = hoursRec ? await repository.businessCalendarVersion(workspace, hoursRec.id, hoursRec.version) : undefined;
+        const resolvedLoc = await services.find(LOCALIZATION)?.resolve({ workspace, user: userId }).catch(() => undefined);
+        const timeZone = (hoursVer?.rules.timeZone ?? primary?.timeZone ?? resolvedLoc?.timeZone ?? "UTC") as TimeZoneId;
+
+        // Evaluate working hours (business calendar rules when configured, else Google Calendar default Mon–Fri 09:00–17:00).
+        const local = time.toLocal(instant(at), timeZone);
+        const localDate = dateOf(local);
+        const hmMatch = /T(\d{2}):(\d{2})/.exec(local);
+        const minuteOfDay = hmMatch ? Number(hmMatch[1]) * 60 + Number(hmMatch[2]) : 0;
+        const toMin = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
+        let withinWorkingHours = true;
+        if (hoursVer?.rules) {
+          const status = dayStatus(hoursVer.rules, localDate);
+          withinWorkingHours = status.working && status.hours.some((seg) => minuteOfDay >= toMin(seg.start) && minuteOfDay < toMin(seg.end));
+        } else {
+          // Weekday in timeZone via Intl.DateTimeFormat (Mon=1..Sun=7).
+          const wdText = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" }).format(new Date(at));
+          const isWeekday = ["Mon", "Tue", "Wed", "Thu", "Fri"].includes(wdText);
+          withinWorkingHours = isWeekday && minuteOfDay >= 9 * 60 && minuteOfDay < 17 * 60;
+        }
+
+        let outOfOffice = false;
+        let oooUntil: number | undefined;
+        let oooSummary: string | undefined;
+        let inFocusTime = false;
+        let inMeeting = false;
+
+        const calIds = cals.map((c) => c.id);
+        const [ownedEvents, invitedEvents] = await Promise.all([
+          calIds.length ? repository.events(workspace, calIds, at - 86_400_000, at + 86_400_000) : Promise.resolve([]),
+          repository.invitations(workspace, userId, at - 86_400_000, at + 86_400_000).catch(() => []),
+        ]);
+        const seenEventIds = new Set<string>();
+        const allEvents = [...ownedEvents, ...invitedEvents].filter((ev) => {
+          if (seenEventIds.has(ev.id)) return false;
+          seenEventIds.add(ev.id);
+          return true;
+        });
+
+        const window = { from: instant(at - 86_400_000), to: instant(at + 86_400_000), viewerZone: timeZone };
+        for (const ev of allEvents) {
+          const declined = ev.responses?.some((r) => r.person === userId && r.response === "declined");
+          if (declined) continue;
+          let occs: { startAt: Instant; endAt: Instant }[] = [];
+          try {
+            occs = expandSeries(time, ev.series, window).map((o) => ({ startAt: o.start, endAt: o.end }));
+          } catch {
+            if (ev.series.time.kind === "allDay") {
+              const s = Date.parse(`${ev.series.time.start}T00:00:00Z`);
+              const e = Date.parse(`${ev.series.time.end}T23:59:59Z`);
+              if (Number.isFinite(s) && Number.isFinite(e)) occs = [{ startAt: instant(s), endAt: instant(e) }];
+            } else {
+              const s = Date.parse(ev.series.time.start);
+              const e = Date.parse(ev.series.time.end);
+              if (Number.isFinite(s) && Number.isFinite(e)) occs = [{ startAt: instant(s), endAt: instant(e) }];
+            }
+          }
+          for (const occ of occs) {
+            const s = epochMilliseconds(occ.startAt);
+            const e = epochMilliseconds(occ.endAt);
+            if (at >= s && at < e) {
+              if (ev.eventKind === "outOfOffice") {
+                outOfOffice = true;
+                oooUntil = e;
+                oooSummary = ev.title;
+              } else if (ev.eventKind === "focusTime") {
+                inFocusTime = true;
+              } else if (ev.busy !== false) {
+                inMeeting = true;
+              }
+            }
+          }
+        }
+
+        const busyReason = outOfOffice ? "out_of_office"
+          : inMeeting ? "meeting"
+          : inFocusTime ? "focus_time"
+          : !withinWorkingHours ? "quiet_hours"
+          : undefined;
+        return {
+          free: !busyReason,
+          ...(busyReason ? { busyReason } : {}),
+          inMeeting,
+          inFocusTime,
+          outOfOffice,
+          ...(oooUntil !== undefined ? { oooUntil } : {}),
+          ...(oooSummary ? { oooSummary } : {}),
+          withinWorkingHours,
+          timeZone,
+        };
       },
     });
     // What else makes people busy, such as a to-do's planned block, is asked of the module that keeps it (CAL-023).

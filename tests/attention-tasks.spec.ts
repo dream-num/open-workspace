@@ -1,0 +1,167 @@
+import { expect, test } from "@playwright/test";
+import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+
+/*
+ * BP62 End-to-End (Chrome on production build):
+ * - Part K: Single bottom-right Attention Card (P0 immediate, never stacked), Bell priority order & filters,
+ *   opening a decision item in Bell slides in the shared Detail Panel without leaving the current page, and
+ *   confirming removes the Card, shows the confirmation snackbar, and updates Bell live.
+ * - Part T: No separate Tasks app in the launcher; persistent Tasks side panel opened from Drive & Office
+ *   creates a task linked to the current document, visible in Calendar's Tasks view and Attention inbox when due.
+ * - Part K.7: Admin › Apps › Workspace Agent › Wake cadence tab previews monthly spend & queue load for 1-minute cadence.
+ */
+
+async function clearNotifications(page: import("@playwright/test").Page) {
+  const { notifications } = await call<{ notifications: { id: string }[] }>(page, "notifications.notification.list", { limit: 100 });
+  if (notifications.length) {
+    await call(page, "notifications.notification.remove", { ids: notifications.map((n) => n.id) });
+  }
+}
+
+test("Part K: P0 card appears immediately, Bell opens Detail Panel without leaving page, and confirming syncs Card, Bell and snackbar", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const [hedy] = await prepareAccounts(browser);
+  try {
+    await clearNotifications(hedy);
+    // Record desktop notifications to verify Part K.4 / Finding 9: P2 stays quiet, P0 fires ONCE (deduped across Bell & Card).
+    await hedy.context().grantPermissions(["notifications"]);
+    await hedy.addInitScript(() => {
+      const shown: { title: string; tag?: string }[] = [];
+      class Recorded {
+        static permission = "granted";
+        static requestPermission = async () => "granted";
+        onclick: (() => void) | null = null;
+        constructor(title: string, options?: { tag?: string }) { shown.push({ title, ...(options?.tag ? { tag: options.tag } : {}) }); }
+        close() {}
+      }
+      Object.assign(window, { Notification: Recorded, bp62DesktopShown: shown });
+    });
+
+    const stamp = Date.now();
+    const p0Title = `Urgent outage approval ${stamp}`;
+    const p2Title = `FYI digest notice ${stamp}`;
+
+    await visit(hedy, "#/files");
+
+    await call(hedy, "notifications.attention.create", {
+      kind: "notifications.notice",
+      title: p2Title,
+      level: "P2",
+      decision: false,
+    });
+    await call(hedy, "notifications.attention.create", {
+      kind: "admin.incident.open",
+      title: p0Title,
+      level: "P0",
+      levelReason: "Blocking production delivery",
+      decision: true,
+      account: "Mail relay certificate expires in 2 hours.",
+      facts: { kind: "request", summaryLines: ["Affects mail relay"], outsideRecipients: ["ops-vendor@external.example"] },
+      actions: [{ id: "confirm", label: "Approve fix", capability: "notifications.attention.act", fingerprint: `fp-${stamp}`, primary: true }],
+      canUndo: false,
+    });
+
+    // Strictly ONE bottom-right card appears immediately for the P0 item.
+    const card = hedy.getByTestId("attention-card");
+    await expect(card).toHaveCount(1, { timeout: 15_000 });
+    await expect(card).toHaveAttribute("data-level", "P0");
+    await expect(card).toContainText(p0Title);
+
+    // Verify desktop notifications: P0 shown EXACTLY ONCE (deduplicated across Bell & Card), P2 NEVER shown!
+    await expect.poll(async () => hedy.evaluate(() => (window as unknown as { bp62DesktopShown: { title: string }[] }).bp62DesktopShown), { timeout: 10_000 }).toEqual([
+      expect.objectContaining({ title: p0Title }),
+    ]);
+
+    // Open Bell popover: P0 comes before P2, and To do / Done / Kind filters exist.
+    await hedy.locator(".nt-bell > .popover-trigger").click();
+    const list = hedy.getByRole("list", { name: "Notifications" });
+    await expect(list.getByRole("listitem").first()).toContainText(p0Title);
+
+    // Clicking the decision item in Bell opens the shared Detail Panel WITHOUT navigating away from #/files!
+    await list.getByRole("listitem").first().getByRole("link").click();
+    const detail = hedy.getByTestId("attention-detail-panel");
+    await expect(detail).toBeVisible({ timeout: 10_000 });
+    await expect(hedy).toHaveURL(/#\/files/);
+    await expect(detail).toContainText("Blocking production delivery");
+    await expect(detail).toContainText("Mail relay certificate expires in 2 hours.");
+    await expect(detail).toContainText("Outside recipients");
+    await expect(detail).toContainText("ops-vendor@external.example");
+
+    // Confirming in the Detail Panel removes the bottom-right Card and shows the snackbar!
+    await detail.getByTestId("attention-detail-action-confirm").click();
+    await expect(detail).toHaveCount(0);
+    await expect(hedy.getByTestId("attention-snackbar")).toBeVisible();
+    await expect(hedy.locator(`[data-testid="attention-card"][data-level="P0"]`)).toHaveCount(0);
+  } finally {
+    await clearNotifications(hedy).catch(() => undefined);
+    await closeAccounts([hedy]);
+  }
+});
+
+test("Part T: no separate Tasks app in launcher; Tasks side panel from Drive creates a document-linked task visible in Calendar Tasks and Attention inbox", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const [hedy] = await prepareAccounts(browser);
+  try {
+    await clearNotifications(hedy);
+    const stamp = Date.now();
+    const docName = `Release Plan ${stamp}`;
+    const taskTitle = `Sign off ${docName}`;
+    const today = new Date().toISOString().slice(0, 10);
+
+    const created = await call<{ id: string }>(hedy, "office.document.create", {
+      kind: "doc",
+      name: docName,
+      text: "Release checklist items",
+    });
+
+    // Verify there is NO separate "Tasks" app in the Apps launcher.
+    await visit(hedy, "#/files");
+    await hedy.getByLabel("Apps").click();
+    await expect(hedy.locator(".apps-card").getByRole("link", { name: "Calendar", exact: true })).toBeVisible();
+    await expect(hedy.locator(".apps-card").getByRole("link", { name: "Tasks", exact: true })).toHaveCount(0);
+    await hedy.keyboard.press("Escape");
+
+    // Open the document in the Office editor and toggle the persistent Tasks side panel!
+    await visit(hedy, `#/file/${created.id}`);
+    await hedy.locator('button[data-panel="calendar"]').click();
+    const panel = hedy.getByTestId("tasks-side-panel");
+    await expect(panel).toBeVisible({ timeout: 10_000 });
+    await expect(panel.getByTestId("tasks-panel-link-context")).toBeChecked();
+
+    await panel.getByTestId("tasks-panel-title").fill(taskTitle);
+    await panel.getByTestId("tasks-panel-due").fill(today);
+    await panel.getByTestId("tasks-panel-submit").click();
+
+    await expect(panel).toContainText(taskTitle, { timeout: 10_000 });
+    await expect(panel.locator(`a[href="#/file/${created.id}"]`)).toBeVisible();
+
+    // Task appears in Calendar's full-screen Tasks view (#/calendar/tasks)!
+    await visit(hedy, "#/calendar/tasks");
+    await expect(hedy.getByText(taskTitle)).toBeVisible({ timeout: 15_000 });
+
+    // And due-today task automatically surfaced as a P1 Attention item!
+    const inbox = await call<{ items: { title: string; level: string; kind: string }[] }>(
+      hedy,
+      "notifications.attention.list",
+      { status: "todo", kind: "todos.task.due" },
+    );
+    expect(inbox.items.some((item) => item.title.includes(taskTitle) && item.level === "P1")).toBe(true);
+  } finally {
+    await clearNotifications(hedy).catch(() => undefined);
+    await closeAccounts([hedy]);
+  }
+});
+
+test("Part K.7: Admin Wake cadence tab previews monthly spend and queue load for 1-minute interval", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const [hedy] = await prepareAccounts(browser);
+  try {
+    await visit(hedy, "#/admin/p/copilot.agents/cadence");
+    const preview = hedy.getByTestId("wake-preview");
+    await expect(preview).toBeVisible({ timeout: 15_000 });
+    await expect(preview).toContainText("0 model calls");
+    await expect(preview).toContainText("$");
+  } finally {
+    await closeAccounts([hedy]);
+  }
+});

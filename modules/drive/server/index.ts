@@ -1517,6 +1517,23 @@ export const teamDrives: ServerModule = {
     events: [...Object.values(teamDriveEvents), ...Object.values(driveLabelEvents), ...Object.values(driveAiEvents), ...Object.values(driveApprovalEvents)],
     models: [...driveModelUses],
     aiFeatures: translateFeatures(driveModelFeatures, { "zh-CN": featuresZhCN }),
+    attentionKinds: [
+      {
+        id: "drive.approval.pending",
+        defaultLevel: "P1",
+        decision: true,
+        defaultActions: ["drive.approval.decide"],
+        p0Criteria: "Document approval due today blocking an external or compliance release.",
+        description: "A version-bound Drive file approval waiting for review.",
+      },
+      {
+        id: "drive.file.shared",
+        defaultLevel: "P3",
+        decision: false,
+        p0Criteria: "Never P0; informational sharing notice.",
+        description: "Notice that a Drive file or folder was shared with the caller.",
+      },
+    ],
     privileges: [
       {
         id: "drive.sharing.manage",

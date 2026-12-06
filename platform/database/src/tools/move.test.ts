@@ -694,6 +694,34 @@ async function seeded() {
   await notifications.putPreference({ workspace: "default", user: "u-ada", app: "chat", inApp: true, push: false, changedAt: now });
   await notifications.putDevice({ id: "d1", workspace: "default", user: "u-ada", service: "apns", token: "token", voipToken: "voip", appId: "org.example.workspace", name: "Ada's iPhone", createdAt: now, seenAt: now });
   await notifications.putDelivery({ notification: "n1", device: "d1", state: "sent", at: now });
+  await notifications.putAttentionItem({
+    workspaceId: "default", id: "n1", userId: "u-ada", app: "office", kind: "notifications.mention",
+    level: "P1", baseLevel: "P2", levelReason: "Mentioned in Q4 budget review", decision: true, state: "presented",
+    deadlineAt: now + 3_600_000, actionsJson: JSON.stringify([{ id: "confirm", label: "Confirm", capability: "notifications.notification.read", fingerprint: "fp-move-1", primary: true }]),
+    requiresDetailReview: false, accountText: "Secretary summarized the comment.", factsJson: JSON.stringify({ kind: "request", summaryLines: ["1 comment waiting"] }),
+    evidenceJson: JSON.stringify([{ label: "Budget sheet", link: "/d/f1", status: "ok" }]),
+    effectJson: JSON.stringify({ canUndo: true, summary: "Marks comment handled" }),
+    secondLevelLinksJson: JSON.stringify([{ kind: "document", label: "Open the document", href: "/d/f1" }]),
+    canUndo: true, provenanceJson: JSON.stringify({ triggerKind: "person", outsideOrg: false, suggestedByContent: false }),
+    escalatedCount: 0, presentedAt: now + 5, popupSuppressed: false, createdAt: now, updatedAt: now + 5,
+  });
+  await notifications.addAttentionHistory({
+    workspaceId: "default", id: "att-hist-1", itemId: "n1", at: now, event: "created", actorId: "u-ada", actorName: "Ada", via: "app",
+    detailJson: JSON.stringify({ level: "P1" }),
+  });
+  await notifications.putAttentionPreferences({
+    workspaceId: "default", userId: "u-ada", allowP0OutsideHours: true, cardCollapseSeconds: 30,
+    desktopKindsJson: JSON.stringify(["approvals.request.pending"]), digestTimesJson: JSON.stringify(["09:00", "17:00"]),
+    digestMail: false, mutedKindsJson: JSON.stringify([]), kindAdjustmentsJson: JSON.stringify({}), delegateUserId: "u-grace", updatedAt: now,
+  });
+  await notifications.addAttentionMetricEvent({
+    workspaceId: "default", id: "att-met-1", itemId: "n1", userId: "u-ada", departmentId: "dept-eng",
+    kind: "notifications.mention", level: "P1", eventType: "presented", openedBeforeDecide: false, day: "2026-11-20", at: now + 5,
+  });
+  await notifications.upsertP0CapAlert({
+    workspaceId: "default", id: "p0-cap-1", day: "2026-11-20", userKey: "hash-u-ada", p0Count: 6, cap: 5,
+    topKindsJson: JSON.stringify(["admin.incident"]), createdAt: now + 10,
+  });
   await sqliteRecordings(database).atomically(store => store.add({ id: "recording", workspace: "default", call: "call", origin: { type: "meet.meeting", id: "meeting" },
     mode: "audio", quality: "screen_hd", state: "ready", startedBy: { id: "u-ada", name: "Ada" }, operationId: "capture", requestedAt: now, startedAt: now,
     originTimeZone: "Europe/Paris", endedAt: now + 1000, updatedAt: now + 1000, revision: 3, objects: [], tracks: [], marks: [], gaps: [] }));
@@ -908,7 +936,11 @@ function expectedTables() {
     { table: "copilot_skills", rows: 0 }, { table: "copilot_skill_states", rows: 0 },
     { table: "copilot_connectors", rows: 1 }, { table: "copilot_gems", rows: 1 }, { table: "copilot_research_reports", rows: 1 }, { table: "copilot_daily_briefings", rows: 1 },
     { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
-    { table: "notification_notices", rows: 0 }, { table: "notification_mail_state", rows: 0 }, { table: "organization_glossaries", rows: 1 },
+    { table: "notification_notices", rows: 0 }, { table: "notification_mail_state", rows: 0 },
+    { table: "notifications_attention_items", rows: 1 }, { table: "notifications_attention_history", rows: 1 },
+    { table: "notifications_attention_preferences", rows: 1 }, { table: "notifications_attention_metrics_events", rows: 1 },
+    { table: "notifications_p0_cap_alerts", rows: 1 },
+    { table: "organization_glossaries", rows: 1 },
     { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 }, { table: "knowledge_passage_people", rows: 1 },
     { table: "knowledge_entities", rows: 2 }, { table: "knowledge_relations", rows: 1 }, { table: "knowledge_provenance", rows: 1 },
@@ -1284,6 +1316,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await toldMoved.preferences("default", "u-ada"), await toldBefore.preferences("default", "u-ada"));
   assert.deepEqual(await toldMoved.devices("default", "u-ada"), await toldBefore.devices("default", "u-ada"));
   assert.deepEqual(await toldMoved.deliveries("n1"), await toldBefore.deliveries("n1"));
+  assert.deepEqual(await toldMoved.getAttentionItem("default", "n1"), await toldBefore.getAttentionItem("default", "n1"));
+  assert.deepEqual(await toldMoved.listAttentionHistory("default", "n1"), await toldBefore.listAttentionHistory("default", "n1"));
+  assert.deepEqual(await toldMoved.getAttentionPreferences("default", "u-ada"), await toldBefore.getAttentionPreferences("default", "u-ada"));
+  assert.deepEqual(await toldMoved.listAttentionMetricEvents("default", { from: 0, to: now + 1000 }), await toldBefore.listAttentionMetricEvents("default", { from: 0, to: now + 1000 }));
+  assert.deepEqual(await toldMoved.listP0CapAlerts("default"), await toldBefore.listP0CapAlerts("default"));
   const [quotaBefore, quotaMoved] = [sqliteStorageQuota(source), postgresStorageQuota(target)];
   assert.deepEqual(await quotaMoved.getConfig("default"), await quotaBefore.getConfig("default"));
   assert.deepEqual(await quotaMoved.listUserLimits("default"), await quotaBefore.listUserLimits("default"));

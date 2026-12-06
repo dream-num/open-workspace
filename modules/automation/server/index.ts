@@ -315,6 +315,23 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       { resourceKind: "automation.decision", label: "Flow decision step", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }] },
       { resourceKind: "automation.catalog", label: "Flow catalog", roles: [{ role: "viewer", coreRole: "viewer" }] },
     ],
+    attentionKinds: [
+      {
+        id: "automation.decision.pending",
+        defaultLevel: "P1",
+        decision: true,
+        defaultActions: ["automation.decision.answer"],
+        p0Criteria: "Flow decision expiring today or blocking an urgent downstream SLA.",
+        description: "A paused flow step waiting for human approval or judgment.",
+      },
+      {
+        id: "automation.flow.summary",
+        defaultLevel: "P3",
+        decision: false,
+        p0Criteria: "Never P0; informational batch summary of flow executions.",
+        description: "Informational summary of routine flow runs.",
+      },
+    ],
   },
   async start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

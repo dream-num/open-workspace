@@ -78,7 +78,7 @@ import { notificationTexts } from "./notification-texts.ts";
 import { AGENT_RESOURCE, workCapabilities, workEvents } from "./work-capabilities.ts";
 import { agentFeed } from "./feed.ts";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
-import { createWork, workSettings } from "./work.ts";
+import { createWork, validateWakeChange, workSettings } from "./work.ts";
 import { skillCapabilityList, skillEventDefinitions } from "./skill-capabilities.ts";
 import { createSkills, personalSkillsSetting } from "./skills.ts";
 import { approvalSetting, createFlowAgents } from "./flows.ts";
@@ -223,6 +223,39 @@ export const copilot: ServerModule = {
         ],
       },
     ],
+    attentionKinds: [
+      {
+        id: "copilot.pending_change",
+        defaultLevel: "P1",
+        decision: true,
+        defaultActions: ["copilot.pendingchange.confirm", "copilot.pendingchange.requestchanges", "copilot.pendingchange.discard"],
+        p0Criteria: "Never P0 from outside content; only P0 if explicitly escalated for urgent internal action.",
+        description: "A pending document worktree or external action proposed by the Workspace Agent awaiting confirmation.",
+      },
+      {
+        id: "copilot.proposal",
+        defaultLevel: "P2",
+        decision: true,
+        defaultActions: ["workspace.request.decide"],
+        p0Criteria: "Never P0 by default; only P0 when attached to an urgent same-day deadline.",
+        description: "A proactive proposal from the person's Workspace Agent such as turning repeated work into a flow.",
+      },
+      {
+        id: "copilot.worktree.stale",
+        defaultLevel: "P2",
+        decision: true,
+        defaultActions: ["copilot.pendingchange.confirm", "copilot.pendingchange.discard"],
+        p0Criteria: "Never P0; periodic staleness reminder before expiry.",
+        description: "Reminder that an unconfirmed agent worktree was re-synced and is nearing expiry.",
+      },
+      {
+        id: "copilot.agent.failure",
+        defaultLevel: "P1",
+        decision: false,
+        p0Criteria: "Only P0 when blocking a critical scheduled operational routine.",
+        description: "Notice that a background Workspace Agent routine failed or exhausted its budget.",
+      },
+    ],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
       description: "Answers a person in Copilot's panel and acts for them through the workspace's capabilities, as their assistant.",
@@ -324,9 +357,10 @@ export const copilot: ServerModule = {
       },
     });
 
-    configuration.onChange("copilot", async (scope, _at, changes, _reader, context) => {
+    configuration.onChange("copilot", async (scope, at, changes, reader, context) => {
+      await validateWakeChange(scope, at, changes, reader);
       const rules = changes.map(({ key }) => key).filter((key) => agentRuleKeys.includes(key) || key === WAKE_MINUTES_SETTING || key === WAKE_SCHEDULE_SETTING);
-      if (rules.length && context && events && (scope === "user" || scope === "organization" || scope === "group")) {
+      if (rules.length && context && events && (scope === "user" || scope === "organization" || scope === "department" || scope === "group")) {
         await events.publish(context, "copilot.policy.changed", { scope: scope === "user" ? "person" : scope, rules, ...(scope === "user" ? { user: context.actor.id } : {}) });
       }
       const items = changes.map(({ key }) => key).filter((key) => key === "copilot.profile" || key.startsWith("copilot.profile.") || key === POLICY).map((key) => key === "copilot.profile" ? "instructions" : key.replace(/^copilot\.(profile\.)?/, ""));

@@ -66,6 +66,11 @@ export interface ConfigDefinition {
    */
   narrows?: boolean;
   /**
+   * For a numeric narrowing setting where larger numbers are stricter/less frequent (such as wake interval minutes
+   * where 30 min is less frequent than 10 min), lower layers may only increase the value (>= parent).
+   */
+  higherIsStricter?: boolean;
+  /**
    * A safety floor (decision 0074, DEP-016): no layer below may loosen it — department settings and IT group
    * exceptions included — and across groups the strictest value always wins.
    */

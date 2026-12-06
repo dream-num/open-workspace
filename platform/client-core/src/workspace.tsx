@@ -10,6 +10,7 @@ import { useLiveEvents } from "./live";
 import { refreshLocalization, useLocalizationPreferences } from "./localization";
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { errorText, filePath } from "./shell";
+import { AttentionHost } from "./AttentionHost";
 import { PanelHost } from "./panels";
 import { provideSurface } from "./surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
@@ -224,7 +225,7 @@ function WorkspacePage({ route }: { route: string }) {
     const View = viewFor(kind, form) ?? EditorShell;
     return <><Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
       <View key={`${file.id}:${form}`} file={file} files={all} back={back} {...(returnTo ? { returnTo } : {})}/>
-    </Suspense><PanelHost/></>;
+    </Suspense><PanelHost/><AttentionHost/></>;
   }
   const shown = app ?? homeApp();
   const refused = off(shown);
@@ -237,6 +238,6 @@ function WorkspacePage({ route }: { route: string }) {
     }</PageIdentity>}
     <Suspense fallback={<main className="message" role="status"/>}>
       <Page key={shown.id} app={shown} route={route} files={all}/>
-    </Suspense><PanelHost/>
+    </Suspense><PanelHost/><AttentionHost/>
   </>;
 }

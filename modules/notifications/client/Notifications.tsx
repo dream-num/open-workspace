@@ -2,9 +2,26 @@ import { useEffect, useState } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { ATTENTION_FILTER_KINDS, type AttentionPreferencesView } from "@open-workspace/core/attention";
 import type { DeviceView, NotificationPreferences } from "@open-workspace/core/notification";
-import { desktopState, mark, prefer, readDevices, readPreferences, refresh, revokeDevice, sendTest, setDesktop, useUnread, useVersion, type DesktopState } from "./data";
-import { ago, NotificationList, sourceName } from "./List";
+import {
+  buildAttentionDigest,
+  desktopState,
+  getAttentionPreferences,
+  mark,
+  prefer,
+  readDevices,
+  readPreferences,
+  refresh,
+  revokeDevice,
+  sendTest,
+  setDesktop,
+  updateAttentionPreferences,
+  useUnread,
+  useVersion,
+  type DesktopState,
+} from "./data";
+import { ago, NotificationList, sourceName, type AttentionFilterStatus } from "./List";
 import "./notifications.css";
 
 /*
@@ -33,16 +50,30 @@ export default function Notifications({ app, route }: AppPageProps) {
 function ListView() {
   const t = useT();
   const unread = useUnread();
-  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [filter, setFilter] = useState<"all" | "unread" | AttentionFilterStatus>("all");
+  const [kind, setKind] = useState("");
+  const [digestNote, setDigestNote] = useState("");
+  const status: AttentionFilterStatus = filter === "unread" ? "all" : filter;
   return <section className="nt-card" aria-label={t("notifications.title")}>
     <div className="nt-head">
       <div className="nt-filter" role="group" aria-label={t("notifications.show")}>
-        <button type="button" aria-pressed={!unreadOnly} onClick={() => setUnreadOnly(false)}>{t("notifications.all")}</button>
-        <button type="button" aria-pressed={unreadOnly} onClick={() => setUnreadOnly(true)}>{t("notifications.unreadOnly")}</button>
+        <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>{t("notifications.all")}</button>
+        <button type="button" aria-pressed={filter === "unread"} onClick={() => setFilter("unread")}>{t("notifications.unreadOnly")}</button>
+        <button type="button" aria-pressed={filter === "todo"} onClick={() => setFilter("todo")}>{t("notifications.attention.filterTodo")}</button>
+        <button type="button" aria-pressed={filter === "done"} onClick={() => setFilter("done")}>{t("notifications.attention.filterDone")}</button>
       </div>
+      <select className="nt-kind-select" aria-label={t("notifications.attention.filterKind")} value={kind} onChange={(event) => setKind(event.target.value)}>
+        <option value="">{t("notifications.attention.allKinds")}</option>
+        {ATTENTION_FILTER_KINDS.map((entry) => <option key={entry.id} value={entry.id}>{t(`notifications.attention.kind.${entry.key}`)}</option>)}
+      </select>
+      <button type="button" className="nt-text-button" onClick={() => void buildAttentionDigest().then((res) => {
+        setDigestNote(res.itemCount > 0 ? t("notifications.attention.digestCreated", { count: res.itemCount }) : t("notifications.attention.digestEmpty"));
+        return refresh();
+      }, () => undefined)}>{t("notifications.attention.buildDigest")}</button>
       <button type="button" className="nt-text-button" disabled={!unread} onClick={() => void mark({ all: true }).then(refresh, refresh)}>{t("notifications.markAllRead")}</button>
     </div>
-    <NotificationList unreadOnly={unreadOnly} limit={20} more/>
+    {digestNote && <p className="nt-note" role="status">{digestNote}</p>}
+    <NotificationList unreadOnly={filter === "unread"} status={status} kind={kind || undefined} limit={20} more/>
   </section>;
 }
 
@@ -51,6 +82,7 @@ function SettingsView() {
   const locale = useLocale();
   const version = useVersion();
   const [preferences, setPreferences] = useState<NotificationPreferences>();
+  const [attentionPrefs, setAttentionPrefs] = useState<AttentionPreferencesView>();
   const [devices, setDevices] = useState<DeviceView[]>();
   const [savingPreference, setSavingPreference] = useState(false);
   const [desktop, setDesktopState] = useState<DesktopState>(desktopState);
@@ -60,9 +92,21 @@ function SettingsView() {
     if (savingPreference) return;
     let current = true;
     void readPreferences().then((result) => { if (current) setPreferences(result); }, (error: Error) => { if (current) failed(error); });
+    void getAttentionPreferences().then((result) => { if (current) setAttentionPrefs(result); }, () => undefined);
     void readDevices().then((result) => { if (current) setDevices(result); }, (error: Error) => { if (current) failed(error); });
     return () => { current = false; };
   }, [version, savingPreference]);
+
+  async function saveAttentionPref(patch: Parameters<typeof updateAttentionPreferences>[0]) {
+    setMessage(undefined);
+    try {
+      const saved = await updateAttentionPreferences(patch);
+      setAttentionPrefs(saved);
+      setMessage({ text: t("notifications.attention.settingsSaved") });
+    } catch (error) {
+      failed(error as Error);
+    }
+  }
 
   async function changePreference(app: string, value: { inApp?: boolean; push?: boolean }) {
     if (!preferences || savingPreference) return;
@@ -90,6 +134,37 @@ function SettingsView() {
           onChange={(event) => void setDesktop(event.target.checked).then(setDesktopState)}/>
       </label>
     </section>
+
+    {attentionPrefs && <section className="nt-card" aria-labelledby="nt-attention-prefs">
+      <h2 id="nt-attention-prefs">{t("notifications.attention.prefsTitle")}</h2>
+      <label className="nt-row">
+        <span><strong>{t("notifications.attention.allowP0OutsideHours")}</strong><small>{t("notifications.attention.allowP0OutsideHoursHint")}</small></span>
+        <input type="checkbox" role="switch" checked={attentionPrefs.allowP0OutsideHours}
+          onChange={(event) => void saveAttentionPref({ allowP0OutsideHours: event.target.checked })}/>
+      </label>
+      <label className="nt-row">
+        <span><strong>{t("notifications.attention.cardCollapseSeconds")}</strong><small>{t("notifications.attention.cardCollapseSecondsHint")}</small></span>
+        <input className="nt-num-input" type="number" min={5} max={300} value={attentionPrefs.cardCollapseSeconds}
+          onChange={(event) => {
+            const val = Number(event.target.value);
+            if (Number.isInteger(val) && val >= 5 && val <= 300) void saveAttentionPref({ cardCollapseSeconds: val });
+          }}/>
+      </label>
+      <label className="nt-row">
+        <span><strong>{t("notifications.attention.digestMail")}</strong><small>{t("notifications.attention.digestMailHint")}</small></span>
+        <input type="checkbox" role="switch" checked={attentionPrefs.digestMail}
+          onChange={(event) => void saveAttentionPref({ digestMail: event.target.checked })}/>
+      </label>
+      {attentionPrefs.mutedKinds.length > 0 && <div className="nt-muted-list">
+        <p className="nt-note">{t("notifications.attention.mutedKindsHeading")}</p>
+        <div className="nt-muted-chips">
+          {attentionPrefs.mutedKinds.map((kind) => <button key={kind} type="button" className="nt-text-button"
+            onClick={() => void saveAttentionPref({ mutedKinds: attentionPrefs.mutedKinds.filter((k) => k !== kind) })}>
+            {t("notifications.attention.unmuteKind", { kind })}
+          </button>)}
+        </div>
+      </div>}
+    </section>}
 
     <section className="nt-card" aria-labelledby="nt-apps">
       <h2 id="nt-apps">{t("notifications.apps.title")}</h2>

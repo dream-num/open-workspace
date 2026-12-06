@@ -1,13 +1,15 @@
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
-import { CalendarDays } from "@open-workspace/client-core/ui/icons";
+import { CalendarDays, ListChecks } from "@open-workspace/client-core/ui/icons";
 
 registerMessages("calendar", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
 /**
  * Calendar: calendars, events, free and busy and sharing on the workspace's own store (L1), laid out as Google
  * Calendar (docs/ui/calendar.md). Its page loads when it is opened: `#/calendar/<day|week|month>/<date>`.
+ * Tasks lives in Calendar's full-screen Tasks view (`#/calendar/tasks`) and as a persistent side panel across Drive,
+ * Office editors, Chat, and Mail (Part T — no separate Tasks app in the launcher).
  */
 export const calendar: AppManifest = {
   id: "calendar",
@@ -17,4 +19,5 @@ export const calendar: AppManifest = {
   description: "Calendars, events, availability and invitations.",
   Page: lazy(() => import("./Calendar")),
   publicPage: { path: "bookings", Page: lazy(() => import("./GuestBooking")) },
+  sidePanel: { label: "Tasks", icon: ListChecks, Panel: lazy(() => import("./TasksSidePanel")) },
 };

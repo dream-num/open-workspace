@@ -1,0 +1,265 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { appFor } from "@open-workspace/client-core/apps";
+import { notifyAttentionChanged, openAttentionDetail, showAttentionSnackbar } from "@open-workspace/client-core/attention";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { useT } from "@open-workspace/client-core/i18n";
+import { composing } from "@open-workspace/client-core/text";
+import { BellOff, Clock3, TriangleAlert, X } from "@open-workspace/client-core/ui/icons";
+import type { AttentionAction, AttentionItemView, AttentionNextCardResponse } from "@open-workspace/core/attention";
+import {
+  actAttention,
+  collapseAttention,
+  dismissAttention,
+  muteAttentionKind,
+  nextAttentionCard,
+  presentAttention,
+  refresh,
+  showOnDesktop,
+  snoozeAttention,
+  useVersion,
+} from "./data";
+
+/*
+ * Part K.4: Bottom-right Single Attention Card.
+ * - Strictly ONE card at a time — NEVER stacked!
+ * - P0 shows immediately with desktop notification (when granted) and NEVER auto-collapses (`role="alert"`, `aria-live="assertive"`).
+ * - P1/P2 shows only when the person is free (`nextcard` checks Calendar meetings/focus/working hours/OOO) and auto-collapses
+ *   back into the Bell without marking seen after `cardCollapseSeconds` (default 30s), pausing while hovered or focused.
+ * - Primary action button is OMITTED whenever `requiresDetailReview && !openedAt` (K.4 / N.4).
+ */
+
+export default function AttentionCard() {
+  const t = useT();
+  const version = useVersion();
+  const [card, setCard] = useState<AttentionNextCardResponse>();
+  const [busy, setBusy] = useState("");
+  const [showSnooze, setShowSnooze] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const presentedRef = useRef<Set<string>>(new Set());
+  const desktopNotifiedRef = useRef<Set<string>>(new Set());
+
+  const load = useCallback(async () => {
+    try {
+      const next = await nextAttentionCard();
+      setCard(next);
+      setShowSnooze(false);
+      if (next.item) {
+        if (next.item.state === "new" && !presentedRef.current.has(next.item.id)) {
+          presentedRef.current.add(next.item.id);
+          void presentAttention(next.item.id).catch(() => undefined);
+        }
+        if (next.item.level === "P0" && !next.item.popupSuppressed && !desktopNotifiedRef.current.has(next.item.id)) {
+          desktopNotifiedRef.current.add(next.item.id);
+          void showOnDesktop(next.item);
+        }
+      }
+    } catch {
+      setCard(undefined);
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load, version]);
+
+  // Gently poll every 30s so a waiting P1/P2 surfaces once a meeting ends or a snooze expires.
+  useEffect(() => {
+    const timer = window.setInterval(() => { void load(); }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const item = card?.item;
+  const collapseSeconds = card?.cardCollapseSeconds ?? 30;
+
+  // Auto-collapse untouched P1/P2 card into Bell WITHOUT marking seen (P0 NEVER auto-collapses).
+  useEffect(() => {
+    if (!item || item.level === "P0" || paused || showSnooze || busy !== "") return;
+    const timer = window.setTimeout(() => {
+      void collapseAttention(item.id).then(() => {
+        notifyAttentionChanged();
+        void load();
+      }, () => undefined);
+    }, Math.max(5, collapseSeconds) * 1000);
+    return () => window.clearTimeout(timer);
+  }, [item?.id, item?.level, collapseSeconds, paused, showSnooze, busy, load]);
+
+  // Escape collapses non-P0 card (ignoring IME composition).
+  useEffect(() => {
+    if (!item || item.level === "P0") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !composing(event)) {
+        void collapseAttention(item.id).then(() => {
+          notifyAttentionChanged();
+          void load();
+        }, () => undefined);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [item, load]);
+
+  if (!item) return null;
+
+  const primaryAction: AttentionAction | undefined = item.actions.find((a) => a.primary) ?? item.actions[0];
+  // Strictly omit primary action on card when mandatory detail review hasn't been opened yet (K.4 / N.4).
+  const canConfirmFromCard = Boolean(primaryAction) && (!item.requiresDetailReview || Boolean(item.openedAt));
+  const AgentMark = appFor("agent")?.Mark;
+
+  async function onPrimary(action: AttentionAction) {
+    if (!item) return;
+    setBusy(action.id);
+    try {
+      const res = await actAttention({ id: item.id, actionId: action.id, via: "card" });
+      notifyAttentionChanged();
+      void refresh();
+      showAttentionSnackbar({
+        text: t("notifications.attention.actionDone", { action: action.label }),
+        ...(res.item.canUndo && action.capability === "todos.item.complete" && typeof action.input?.item === "string"
+          ? {
+            undoLabel: t("notifications.attention.undo"),
+            onUndo: async () => {
+              await callCapability("todos.item.reopen", { item: action.input!.item });
+              notifyAttentionChanged();
+            },
+          }
+          : {}),
+      });
+      await load();
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function onSnooze(minutes: number) {
+    if (!item) return;
+    setBusy("snooze");
+    try {
+      await snoozeAttention(item.id, Date.now() + minutes * 60_000);
+      notifyAttentionChanged();
+      void refresh();
+      showAttentionSnackbar({ text: t("notifications.attention.snoozed") });
+      await load();
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function onMuteKind() {
+    if (!item) return;
+    setBusy("mute");
+    try {
+      await muteAttentionKind(item.kind, item.id);
+      notifyAttentionChanged();
+      void refresh();
+      showAttentionSnackbar({ text: t("notifications.attention.mutedKind") });
+      await load();
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function onDismiss() {
+    if (!item) return;
+    setBusy("dismiss");
+    try {
+      await dismissAttention(item.id);
+      notifyAttentionChanged();
+      void refresh();
+      await load();
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const isP0 = item.level === "P0";
+  const factsText = formatFacts(item, t);
+
+  return <section
+    className={`nt-at-card nt-at-card-${item.level.toLowerCase()}`}
+    role={isP0 ? "alert" : "region"}
+    aria-live={isP0 ? "assertive" : "polite"}
+    aria-label={item.title}
+    data-testid="attention-card"
+    data-level={item.level}
+    data-item-id={item.id}
+    onMouseEnter={() => setPaused(true)}
+    onMouseLeave={() => setPaused(false)}
+    onFocus={() => setPaused(true)}
+    onBlur={() => setPaused(false)}
+  >
+    <div className="nt-at-card-head">
+      <div className="nt-at-card-badges">
+        {item.personalAgent && AgentMark && <AgentMark size={24} state={item.personalAgent.state}/>}
+        <span className={`nt-level nt-level-${item.level.toLowerCase()}`}>{item.level}</span>
+        {item.onBehalfOfUserName && <span className="nt-state-pill">{t("notifications.attention.onBehalfOf", { name: item.onBehalfOfUserName })}</span>}
+        {item.provenance?.outsideOrg && <span className="nt-state-pill nt-state-warn"><TriangleAlert size={12}/> {t("notifications.attention.externalContent")}</span>}
+      </div>
+      <button type="button" className="nt-at-card-close" aria-label={t("notifications.attention.dismiss")} title={t("notifications.attention.dismiss")} disabled={busy !== ""} onClick={() => void onDismiss()}>
+        <X size={16}/>
+      </button>
+    </div>
+
+    <div className="nt-at-card-title">{item.title}</div>
+    {(item.body || item.levelReason) && <div className="nt-at-card-body">{item.body ?? item.levelReason}</div>}
+    {factsText && <div className="nt-at-card-facts">{factsText}</div>}
+    {item.decision && !item.canUndo && <div className="nt-at-card-warn"><TriangleAlert size={12}/> {t("notifications.attention.cannotUndo")}</div>}
+    {item.requiresDetailReview && !item.openedAt && <div className="nt-at-card-warn"><TriangleAlert size={12}/> {t("notifications.attention.reviewRequired")}</div>}
+
+    <div className="nt-at-card-actions">
+      {canConfirmFromCard && primaryAction && <button
+        type="button"
+        className="nt-at-btn nt-at-btn-primary"
+        data-testid="attention-card-primary"
+        disabled={busy !== ""}
+        onClick={() => void onPrimary(primaryAction)}
+      >
+        {primaryAction.label}
+      </button>}
+      <button
+        type="button"
+        className="nt-at-btn"
+        data-testid="attention-card-details"
+        disabled={busy !== ""}
+        onClick={() => openAttentionDetail(item.id)}
+      >
+        {t("notifications.attention.viewDetails")}
+      </button>
+      <button
+        type="button"
+        className="nt-at-btn"
+        data-testid="attention-card-later"
+        disabled={busy !== ""}
+        onClick={() => setShowSnooze((v) => !v)}
+      >
+        <Clock3 size={14}/> {t("notifications.attention.later")}
+      </button>
+      <button
+        type="button"
+        className="nt-at-btn nt-at-btn-subtle"
+        data-testid="attention-card-mute"
+        disabled={busy !== ""}
+        title={t("notifications.attention.stopSuggesting")}
+        onClick={() => void onMuteKind()}
+      >
+        <BellOff size={14}/> {t("notifications.attention.stopSuggesting")}
+      </button>
+    </div>
+
+    {showSnooze && <div className="nt-at-card-snooze">
+      <button type="button" className="nt-at-btn" disabled={busy !== ""} onClick={() => void onSnooze(15)}>{t("notifications.attention.snooze15m")}</button>
+      <button type="button" className="nt-at-btn" disabled={busy !== ""} onClick={() => void onSnooze(60)}>{t("notifications.attention.snooze1h")}</button>
+      <button type="button" className="nt-at-btn" disabled={busy !== ""} onClick={() => void onSnooze(24 * 60)}>{t("notifications.attention.snoozeTomorrow")}</button>
+    </div>}
+  </section>;
+}
+
+function formatFacts(item: AttentionItemView, t: ReturnType<typeof useT>): string {
+  const parts: string[] = [];
+  if (item.facts?.summaryLines?.length) parts.push(...item.facts.summaryLines);
+  if (typeof item.facts?.cellsRemoved === "number" && item.facts.cellsRemoved > 0) {
+    parts.push(t("notifications.attention.factsCellsDeleted", { count: item.facts.cellsRemoved }));
+  }
+  if (typeof item.facts?.paragraphsRemoved === "number" && item.facts.paragraphsRemoved > 0) {
+    parts.push(t("notifications.attention.factsParagraphsDeleted", { count: item.facts.paragraphsRemoved }));
+  }
+  if (item.facts?.reachesExternal) parts.push(t("notifications.attention.factsExternal"));
+  return parts.join(" · ");
+}

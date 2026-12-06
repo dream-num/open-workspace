@@ -1,0 +1,125 @@
+import { useSyncExternalStore, type ReactNode } from "react";
+import type { AttentionItemView } from "@open-workspace/core/attention";
+
+/*
+ * Part K (K.4, K.5, K.8): Shared Attention Detail Panel store, snackbar with Undo,
+ * and contribution point allowing app modules to render app-specific content inside
+ * the shared Detail Panel without leaving the current page.
+ */
+
+export interface AttentionSnackbarNotice {
+  id: number;
+  text: string;
+  undoLabel?: string;
+  onUndo?: () => Promise<void> | void;
+}
+
+export type AttentionDetailRenderer = (item: AttentionItemView) => ReactNode;
+
+let openDetailId: string | undefined;
+const detailListeners = new Set<() => void>();
+
+/** Opens the shared Attention Detail Panel on the right without navigating away from the current page. */
+export function openAttentionDetail(id: string): void {
+  openDetailId = id;
+  for (const listener of detailListeners) listener();
+}
+
+/** Closes the shared Attention Detail Panel. */
+export function closeAttentionDetail(): void {
+  if (openDetailId === undefined) return;
+  openDetailId = undefined;
+  for (const listener of detailListeners) listener();
+}
+
+export function useOpenAttentionDetailId(): string | undefined {
+  return useSyncExternalStore(
+    (listener) => {
+      detailListeners.add(listener);
+      return () => { detailListeners.delete(listener); };
+    },
+    () => openDetailId,
+  );
+}
+
+/* ---- Local cross-surface sync (Bell <-> Card <-> Detail Panel) ---- */
+
+const changeListeners = new Set<() => void>();
+
+export function notifyAttentionChanged(): void {
+  for (const listener of changeListeners) listener();
+}
+
+export function subscribeAttentionChanged(listener: () => void): () => void {
+  changeListeners.add(listener);
+  return () => { changeListeners.delete(listener); };
+}
+
+/* ---- Bottom-centre confirmation snackbar with optional Undo ---- */
+
+let snackbarSeq = 0;
+let currentSnackbar: AttentionSnackbarNotice | undefined;
+let snackbarTimer: number | undefined;
+const snackbarListeners = new Set<() => void>();
+
+function emitSnackbar(): void {
+  for (const listener of snackbarListeners) listener();
+}
+
+export function dismissAttentionSnackbar(): void {
+  if (snackbarTimer !== undefined) {
+    window.clearTimeout(snackbarTimer);
+    snackbarTimer = undefined;
+  }
+  if (!currentSnackbar) return;
+  currentSnackbar = undefined;
+  emitSnackbar();
+}
+
+export function showAttentionSnackbar(notice: Omit<AttentionSnackbarNotice, "id">, durationMs = 8000): void {
+  if (snackbarTimer !== undefined) {
+    window.clearTimeout(snackbarTimer);
+    snackbarTimer = undefined;
+  }
+  currentSnackbar = { ...notice, id: ++snackbarSeq };
+  emitSnackbar();
+  if (typeof window !== "undefined") {
+    snackbarTimer = window.setTimeout(() => {
+      snackbarTimer = undefined;
+      currentSnackbar = undefined;
+      emitSnackbar();
+    }, durationMs);
+  }
+}
+
+export function useAttentionSnackbar(): AttentionSnackbarNotice | undefined {
+  return useSyncExternalStore(
+    (listener) => {
+      snackbarListeners.add(listener);
+      return () => { snackbarListeners.delete(listener); };
+    },
+    () => currentSnackbar,
+  );
+}
+
+/* ---- Contribution point for app-specific Detail Panel content (K.5, K.8) ---- */
+
+const detailRenderers = new Map<string, AttentionDetailRenderer>();
+
+/** Registers an app-specific renderer for an exact attention kind id or prefix (e.g. `"copilot."`). */
+export function registerAttentionDetailRenderer(kindOrPrefix: string, renderer: AttentionDetailRenderer): () => void {
+  detailRenderers.set(kindOrPrefix, renderer);
+  return () => {
+    if (detailRenderers.get(kindOrPrefix) === renderer) detailRenderers.delete(kindOrPrefix);
+  };
+}
+
+/** Finds the most specific registered renderer for an attention item, if any. */
+export function findAttentionDetailRenderer(item: AttentionItemView): AttentionDetailRenderer | undefined {
+  const exact = detailRenderers.get(item.kind);
+  if (exact) return exact;
+  for (const [prefix, renderer] of detailRenderers) {
+    if (prefix.endsWith(".") && item.kind.startsWith(prefix)) return renderer;
+  }
+  return undefined;
+}

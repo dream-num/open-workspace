@@ -716,6 +716,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       return cookie(sessionCookie, "", { seconds: 0, secure });
     },
     requireEncrypted,
+    trustedProxies: config.trustedProxies ?? [],
   });
   /**
    * Ends every session of a person and every token their apps hold, as the provider's back-channel logout asks, and

@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
+import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { Modal } from "@open-workspace/client-core/shell";
 import { Pencil, Plus, Search, Trash2, Upload } from "@open-workspace/client-core/ui/icons";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-roles";
@@ -51,6 +52,14 @@ export default function OrgRoles({ roleAssignments }: AdminPageProps) {
   const [resolved, setResolved] = useState<ResolvedRoleHolders>();
   const [resolveError, setResolveError] = useState("");
   const [resolving, setResolving] = useState(false);
+
+  const orgRolesHref = "#/admin/p/organization.orgRoles";
+  useEffect(() => provideAdminSurface({
+    app: "admin",
+    page: orgRolesHref.slice("#/admin/p/".length),
+    ...(editingRole ? { selectedRoleId: editingRole.id } : resolveRoleId ? { selectedRoleId: resolveRoleId } : {}),
+    ...(resolveDeptId ? { selectedDepartmentId: resolveDeptId } : {}),
+  }, orgRolesHref, "editor"), [editingRole, resolveRoleId, resolveDeptId]);
 
   const canManage = reader.administers
     || Boolean(roleAssignments?.some((a) => a.effectivePrivileges?.includes(adminPrivilegeIds.organizationRolesManage)));

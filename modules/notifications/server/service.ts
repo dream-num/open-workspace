@@ -18,11 +18,42 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import type { Requests } from "@open-workspace/server-core/requests";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
+import { safeAttentionHref, type AttentionAction } from "@open-workspace/core/attention";
 import type { PushMessage, PushProvider, PushSettings } from "./push/provider.ts";
 import { checkManufacturerGateway, sendManufacturerCall } from "./push/makers.ts";
 import { personalSenders } from "./personal-agent.ts";
 import type { Renderer } from "./render.ts";
-import type { DeviceRevocation, NotificationsRepository, StoredDevice, StoredNotification } from "./repository.ts";
+import type { DeviceRevocation, NotificationsRepository, StoredAttentionItem, StoredDevice, StoredNotification } from "./repository.ts";
+
+/** Pre-resolved cross-repository inputs gathered outside `notifications.atomically` so joined transactions never nest reads. */
+export interface PreparedNotificationAttention {
+  p0DailyCap: number;
+  delegates: Map<string, { delegateUserId?: string; delegatedTo?: { userId: string; onBehalfOf: string } }>;
+}
+
+/** Optional Part K attention hook attached by `modules/notifications/server/index.ts`. */
+export interface NotificationAttentionHook {
+  prepareForNotification?(
+    workspace: string,
+    recipients: readonly string[],
+    request: NotificationRequest,
+    at: number,
+  ): Promise<PreparedNotificationAttention>;
+  createForNotification(
+    store: NotificationsRepository,
+    context: ExecutionContext,
+    notification: StoredNotification,
+    request: NotificationRequest,
+    departmentId?: string,
+    prepared?: PreparedNotificationAttention,
+  ): Promise<{ item: StoredAttentionItem; suppressPush: boolean; delegatedTo?: { userId: string; onBehalfOf: string } }>;
+  afterNotify(
+    context: ExecutionContext,
+    notification: StoredNotification,
+    request: NotificationRequest,
+    created: { item: StoredAttentionItem; delegatedTo?: { userId: string; onBehalfOf: string } },
+  ): Promise<void>;
+}
 
 /*
  * The notifications service (K3): what the port, the capabilities and the worker's tasks all run.
@@ -90,6 +121,10 @@ export interface NotificationsService extends Notifications {
   testDeliveries(context: ExecutionContext, id: string): Promise<PushTestDelivery[]>;
   /** Stops a call's ringing, as `notify` does for a stopped call, and answers the notifications that rang. */
   stop(context: ExecutionContext, request: NotificationRequest): Promise<{ user: string; actor?: { id: string; name: string }; at: number }[]>;
+  /** Attaches the Part K attention engine once constructed. */
+  attachAttention?(hook: NotificationAttentionHook): void;
+  /** Renders stored notifications in one recipient's language and time zone, keyed by notification id. */
+  renderNotifications?(workspace: string, stored: StoredNotification[], user: string): Promise<Map<string, NotificationView>>;
 }
 
 export interface ServiceOptions {
@@ -135,6 +170,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
   const providers = new Map(options.providers.map((provider) => [provider.service, provider]));
   const sources = new Set<string>();
   const swept = new Map<string, number>();
+  let attentionHook: NotificationAttentionHook | undefined;
 
   const systemContext = (workspace: string, from?: ExecutionContext): ExecutionContext => ({
     workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID(),
@@ -190,15 +226,27 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       } catch (error) { log(error); }
     }
     const senders = await personalSenders(stored, options.personalIdentity, options.requests);
+    const attentionItems = attentionHook
+      ? new Map(
+          (await Promise.all(stored.map(async (entry) => [entry.id, await repository.getAttentionItem(workspace, entry.id)] as const)))
+            .filter((pair): pair is readonly [string, StoredAttentionItem] => Boolean(pair[1])),
+        )
+      : undefined;
     return stored.map((entry) => {
       const personalAgent = senders.get(entry.id);
       const title = personalAgent ? { ...entry.title, params: { ...entry.title.params, [entry.app === "requests" ? "who" : "agent"]: personalAgent.name } } : entry.title;
+      const attn = attentionItems?.get(entry.id);
+      const safeLink = safeAttentionHref(entry.link);
       return {
         id: entry.id, app: entry.app, category: entry.category, title: renderer.text(title, reader, kept), ...(personalAgent ? { personalAgent } : {}),
-        ...(entry.body ? { body: renderer.text(entry.body, reader, kept) } : {}), ...(entry.link ? { link: entry.link } : {}),
+        ...(entry.body ? { body: renderer.text(entry.body, reader, kept) } : {}), ...(safeLink ? { link: safeLink } : {}),
         ...(entry.resource ? { resource: entry.resource } : {}),
         ...(entry.actor ? { actor: { id: entry.actor.id, name: kept.get(entry.actor.id) ?? entry.actor.name, ...(pictures.has(entry.actor.id) ? { picture: pictures.get(entry.actor.id)! } : {}) } } : {}),
         at: entry.at, ...(entry.readAt !== undefined ? { readAt: entry.readAt } : {}), urgency: entry.urgency,
+        ...(attn ? {
+          level: attn.level, kind: attn.kind, state: attn.state, decision: attn.decision, requiresDetailReview: attn.requiresDetailReview,
+          ...(attn.popupSuppressed ? { popupSuppressed: true } : {}),
+        } : {}),
       };
     });
   }
@@ -287,7 +335,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
   tasks.define({
     kind: PUSH_SEND, queue: PUSH_QUEUE, maxAttempts: 8,
     description: "Sends one notification to its person's phones, in their language and time zone.",
-    async run(input: { notification: string }, { context }) {
+    async run(input: { notification: string; escalation?: number }, { context }) {
       const stored = await repository.get(context.workspace, input.notification);
       // Taken back, removed, or read in the page before it left: there is nothing to tell a phone.
       if (!stored) return { skipped: "The notification is no longer kept." };
@@ -303,17 +351,31 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       const ttl = await configuration.value<number>("notifications.push.ttlSeconds", placesOf(context.workspace)) ?? 2_419_200;
       const ends = stored.call?.expiresAt ?? stored.expiresAt;
       const payload = payloadOf(stored, unread, view.actor && { id: view.actor.id, name: view.actor.name });
+      if (attentionHook) {
+        const attn = await repository.getAttentionItem(context.workspace, stored.id);
+        if (attn) {
+          payload.level = attn.level;
+          try {
+            const actions = JSON.parse(attn.actionsJson) as AttentionAction[];
+            const primary = actions.find((a) => a.primary) ?? actions[0];
+            if (primary && !attn.requiresDetailReview) {
+              payload.primaryAction = { id: primary.id, label: primary.label, capability: primary.capability };
+            }
+          } catch { /* ignore malformed action json */ }
+        }
+      }
       if (view.personalAgent) {
         const { face, state } = view.personalAgent;
         const image = face && agentArtworkUrl(options.origin?.(), face, state);
         payload.personalAgent = { ...view.personalAgent, ...(image && { image }) };
       }
+      const deliveryKey = input.escalation ? `escalate:${input.escalation}:${stored.id}` : stored.id;
       const message: PushMessage = {
         ...notificationAlert(view), payload,
         urgency: stored.urgency, collapse: stored.call ? `call-${stored.call.id}` : stored.id, thread: stored.app, badge: unread,
         ttlSeconds: ends !== undefined ? Math.max(stored.call ? RING_FLOOR_SECONDS : 60, Math.min(ttl, Math.ceil((ends - now()) / 1000))) : ttl,
       };
-      return send(context, stored.id, devices, message);
+      return send(context, deliveryKey, devices, message);
     },
   });
   tasks.define({
@@ -391,6 +453,13 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
 
   return {
     available: async workspace => await options.isOn?.(workspace) ?? true,
+    attachAttention(hook) { attentionHook = hook; },
+    async renderNotifications(workspace, stored, user) {
+      if (!stored.length) return new Map();
+      const reader = await options.localization?.resolve({ workspace, user }) ?? productLocalization;
+      const rendered = await views(workspace, stored, reader);
+      return new Map(rendered.map((view) => [view.id, view]));
+    },
     catalog(module, messages) {
       renderer.catalog(module, messages);
       sources.add(module);
@@ -406,6 +475,28 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       const actor = request.actor ? { id: request.actor, name: request.actor === context.actor.id ? context.actor.name : request.actor } : undefined;
       const at = now();
       const told: string[] = [];
+      const postCommit: { stored: StoredNotification; created: Awaited<ReturnType<NotificationAttentionHook["createForNotification"]>> }[] = [];
+      // Resolve recipients' primary departments BEFORE opening the notifications transaction (cross-repo reads cannot run inside atomically).
+      let recipientDepartments: Map<string, string | undefined> | undefined;
+      if (attentionHook && recipients.length > 0 && options.memberships?.memberProfiles) {
+        try {
+          const profiles = await options.memberships.memberProfiles(context.workspace, recipients);
+          recipientDepartments = new Map(
+            [...profiles.entries()].map(([uid, profile]) => [uid, profile.primaryDepartmentId ?? undefined]),
+          );
+        } catch {
+          // May be called from inside another module's transaction; omit departmentId safely.
+        }
+      }
+      let preparedAttention: PreparedNotificationAttention | undefined;
+      if (attentionHook?.prepareForNotification && recipients.length > 0 && (delivery.list !== false || request.attention)) {
+        try {
+          preparedAttention = await attentionHook.prepareForNotification(context.workspace, recipients, request, at);
+        } catch {
+          // May be called from inside another module's transaction; fall back safely to defaults without cross-repo reads.
+          preparedAttention = { p0DailyCap: 5, delegates: new Map() };
+        }
+      }
       await repository.atomically(async (store) => {
         for (const user of recipients) {
           const preference = await preferenceOf(store, context.workspace, user, request.app);
@@ -422,9 +513,15 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
           if (!await store.add(stored)) continue;
           delivery.stored?.(stored.id);
           told.push(user);
+          let suppressPush = false;
+          if (attentionHook && (delivery.list !== false || request.attention)) {
+            const created = await attentionHook.createForNotification(store, context, stored, request, recipientDepartments?.get(user), preparedAttention);
+            suppressPush = created.suppressPush;
+            postCommit.push({ stored, created });
+          }
           // Kept only for phones or mail, it does not show in the list, so the pages are not told of it.
           if (delivery.list !== false) await tell(context, "notifications.notification.created", user, { notification: stored.id, app: stored.app, category: stored.category, urgency: stored.urgency });
-          if (preference.push && delivery.push !== false) {
+          if (preference.push && delivery.push !== false && !suppressPush) {
             await tasks.enqueue(PUSH_SEND, { notification: stored.id }, systemContext(context.workspace, context),
               { priority: stored.urgency === "high" ? "interactive" : "batch", idempotencyKey: `${PUSH_SEND}:${stored.id}` });
           }
@@ -435,6 +532,11 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
           }
         }
       });
+      if (attentionHook) {
+        for (const entry of postCommit) {
+          await attentionHook.afterNotify(context, entry.stored, request, entry.created);
+        }
+      }
       sources.add(request.app);
       return { told };
     },
@@ -468,8 +570,19 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       const user = person(context);
       if (!input.all && !input.ids?.length) throw new WorkspaceError("invalid_input", "Name the notifications to mark, or say all.", { detail: { fields: ["ids", "all"] }, hint: "Give `ids`, as `notifications.notification.list` answers them, or set `all` to true." });
       const state = input.read === false ? "unread" : "read";
+      const stamp = now();
       return repository.atomically(async (store) => {
-        const changed = await store.mark(context.workspace, user, input.all ? undefined : input.ids, state === "read" ? now() : null);
+        const changed = await store.mark(context.workspace, user, input.all ? undefined : input.ids, state === "read" ? stamp : null);
+        if (attentionHook && state === "read" && changed.length) {
+          for (const id of changed) {
+            const attn = await store.getAttentionItem(context.workspace, id);
+            // Non-decision notices marked read transition to seen; decision items stay in their to-do state until decided or dismissed.
+            if (attn && !attn.decision && (attn.state === "new" || attn.state === "presented")) {
+              await store.putAttentionItem({ ...attn, state: "seen", openedAt: attn.openedAt ?? stamp, updatedAt: stamp });
+              await tell(context, "notifications.attention.updated", user, { itemId: attn.id, state: "seen", level: attn.level, via: "bell" });
+            }
+          }
+        }
         if (changed.length) await tell(context, "notifications.notification.read", user, { ...(input.all ? {} : { notifications: changed }), state });
         return { changed, unread: await store.unread(context.workspace, user) };
       });

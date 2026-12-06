@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import { errorForChannel, isWorkspaceError, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
 import type { AuthenticateTaskBearer } from "@open-workspace/server-core/task-credentials";
 import { contextFor, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -68,6 +69,8 @@ export interface McpOptions {
   /** The server's skills, which each part adds its own to; asked with the caller for every request. */
   skills: ServerSkills;
   results: ReturnType<typeof createResultStore>;
+  /** Optional check for BP57 org-wide specialist admin standing when resolving admin-only server skills. */
+  hasAdminAccess?: (context: ExecutionContext) => Promise<boolean>;
   /** Optional headers added to hijacked MCP responses (for example HSTS on encrypted transport). */
   responseHeaders?: (request: IncomingMessage, workspace: string) => Promise<Record<string, string>>;
 }
@@ -139,7 +142,11 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         if (error instanceof UnknownToolset) return reply.code(400).send(failure(error.message, message.id ?? null, -32602));
         throw error;
       }
-      const skills = skillsFor({ scopes: principal.scopes, role: principal.workspace.role, ...(principal.via ? { delegation: principal.via } : {}) });
+      const context = contextFor(principal, "mcp", request.id);
+      const baseSkillReader: SkillReader = { scopes: principal.scopes, role: principal.workspace.role, ...(principal.via ? { delegation: principal.via } : {}) };
+      const specialistAdmin = (!principal.via || principal.via.administer === true)
+        && Boolean(options.hasAdminAccess && await options.hasAdminAccess(context).catch(() => false));
+      const skills = skillsFor(specialistAdmin ? { ...baseSkillReader, adminAccess: true } : baseSkillReader);
       // The skills extension's methods, which the SDK does not know: answered here, as the extension defines them.
       if (message.method === "skills/list") {
         return reply.send({ jsonrpc: "2.0", id: message.id ?? null, result: { skills: skills.map(({ entry }) => entry) } });
@@ -152,7 +159,6 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
       const [{ Server }, { StreamableHTTPServerTransport }, { CallToolRequestSchema, ErrorCode, ListResourcesRequestSchema, ListToolsRequestSchema, McpError, ReadResourceRequestSchema }] = await sdk().catch(() => []);
       if (!Server) return reply.code(503).send(failure("The MCP SDK is not installed. Run `pnpm install` and start the server again."));
 
-      const context = contextFor(principal, "mcp", request.id);
       const catalog = await registry.catalog(context);
       const offered = toolsOf(catalog);
       const listed = offered.filter((tool) => listedIn(catalog.find((entry) => entry.id === tool.id)!, chosen));

@@ -32,3 +32,28 @@ export interface Notifications {
 
 /** The notifications module provides it. */
 export const NOTIFICATIONS = token<Notifications>("workspace.notifications", "telling people, in their list and on their phones");
+
+/** Aggregate K.9 attention measures returned for release rollout guardrails (Part K.9 + M.5). */
+export interface AttentionGuardrailSummary {
+  p0PerPersonPerDay: number;
+  discardRate: number;
+  sampleCount: number;
+}
+
+/**
+ * Cross-module port exposing strictly aggregate K.9 attention metrics (never per-person, L.6;
+ * respects S.1 minimum group size) so M.5 release guardrails can inspect live attention health.
+ */
+export interface AttentionMetricsPort {
+  guardrailSummary(input: {
+    workspace: string;
+    from: number;
+    to: number;
+    departmentIds?: readonly string[];
+  }): Promise<AttentionGuardrailSummary | undefined>;
+}
+
+export const ATTENTION_METRICS_PORT = token<AttentionMetricsPort>(
+  "workspace.attention-metrics",
+  "aggregate K.9 attention metrics summary (P0/person/day and discard rate) for M.5 release guardrails",
+);

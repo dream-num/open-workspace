@@ -187,6 +187,11 @@ const resourceKindFlags = {
   "models.usage": true, // Recorded model usage and cost.
   "models.preference": true, // A person's model or voice preferences.
   "models.learning": true, // Learning capture policies, dataset definitions, releases, exports, erasures, evaluations and rollouts.
+  "models.release": true, // AI configuration release, sandbox replay, department rollout, A/B experiment, promotion and rollback (BP59 Part M).
+  "models.trace": true, // Automatic redacted model call trace for process diagnosis and specialist evaluation (BP59 Part M.6).
+  "models.task": true, // Task card under a model use, with schema, metric, specialist binding and training readiness (BP59 Part M.7 / L.4).
+  "models.process": true, // Discovered or declared business process, outcome measures, SLOs and process map (BP59 Part M.2).
+  "models.asset": true, // Organization-owned trained specialist model or adapter asset with license and sensitivity governance (BP59 Part L.7).
   "copilot.agent": true, // A person's or organization's Workspace Agent and its operating state.
   "copilot.profile": true, // The assistant profile and instructions for a person or organization.
   "copilot.policy": true, // Rules governing an agent's actions and automatic approvals.
@@ -212,6 +217,9 @@ const resourceKindFlags = {
   "admin.indexing": true, // An indexing control for one module or place.
   "admin.role": true, // A prebuilt or custom administrative role definition built from declared module privileges (BP57).
   "admin.role.assignment": true, // A scoped assignment of an administrative role to a user or group over the organization or departments (BP57).
+  "admin.incident": true, // Correlated operational incidents, secretary diagnosis, remediation actions, and runbook effectiveness tracking (Part O).
+  "admin.patrol": true, // Daily operational patrol runs, health checks, and predictive resource warnings (Part O).
+  "admin.emergencystop": true, // Organization-wide emergency stop state pausing proactive agent wakes and automatic remediations (Part O).
   "identity.account": true, // A workspace sign-in account and its recovery options.
   "identity.credential": true, // An account's password, passkey or second factor.
   "identity.session": true, // A sign-in or embedded session and its permitted resources.
@@ -256,6 +264,7 @@ const resourceKindFlags = {
   "notifications.notification": true, // An individual notification delivered to a recipient.
   "notifications.preference": true, // The recipient's notification preferences.
   "notifications.notice": true, // An announcement sent to a selected workspace audience.
+  "notifications.attention": true, // Unified attention items, preferences, escalation sweeps, P0 cap alerts, and aggregate K.9 metrics.
   "outbound.sender": true, // The configured outbound mail sender and its test delivery.
   "nextcloud.account": true, // A person's workspace connection to a Nextcloud account.
   "translation.preference": true, // The caller's automatic translation settings.

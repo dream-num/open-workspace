@@ -282,7 +282,14 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: APT-0
     windows: [{ weekday: new Date(`${date}T12:00:00Z`).getUTCDay() || 7, startMinute: 540, endMinute: 570 }],
   } }, hedy);
   const live = await ok<{ publicId: string; version: number }>("calendar.appointment.publish", { calendar, id, expectedVersion: version }, hedy);
-  const guest = { requestId: randomUUID(), expectedVersion: live.version, start: `${date}T09:00:00Z`, name: "Bob", email: "bob@openworkspace.test" };
+  const issued = await call("POST", `/workspace-api/bookings/${live.publicId}/challenge`, {});
+  assert.equal(issued.status, 200);
+  const challengeMatch = /What is (\d+) \+ (\d+)\?/.exec(String(issued.body.prompt ?? ""));
+  assert.ok(challengeMatch);
+  const guest = {
+    requestId: randomUUID(), expectedVersion: live.version, start: `${date}T09:00:00Z`, name: "Bob", email: "bob@openworkspace.test",
+    challenge: { nonce: String(issued.body.nonce), token: String(issued.body.token), answer: String(Number(challengeMatch![1]) + Number(challengeMatch![2])) },
+  };
   const reserve = () => call("POST", `/workspace-api/bookings/${live.publicId}`, guest);
   const tasks = async () => (await store.work.tasks.list({ workspace: "default", limit: 100 })).filter(task => task.kind === "outbound.message.send");
   const before = new Set((await tasks()).map(task => task.id));

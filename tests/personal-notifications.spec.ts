@@ -36,6 +36,8 @@ test("the bell and full inbox follow the employee's renamed secretary and chosen
     const named = await call("copilot.agent.update", { name: "Juniper", face: { ...agent.face, shape: "book" }, expectedVersion: agent.version });
     await page.goto(server.origin + "/#/notifications");
     await expect(page.locator(".nt-bell button").first()).toBeVisible();
+    // BP62 Part K.4 keeps non-P0 desktop notifications opt-in per kind; opt in to verify the personal agent's live SVG face icon on desktop.
+    await call("notifications.attention.preferences.update", { desktopKinds: ["notifications.notice"] });
     await call("notifications.notification.test");
     const { calling } = await call("copilot.agent.conversation.get");
     await call("copilot.agent.call.configure", { expectedVersion: calling.version, enabled: false, onProposal: false, at: Date.now() + 1_500 });

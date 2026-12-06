@@ -39,7 +39,7 @@ export interface ChangeRequest {
 }
 
 export interface ConfigReader {
-  resolve(key: string, at?: ConfigContext): Promise<EffectiveSetting>;
+  resolve(key: string, at?: ConfigContext, below?: ConfigScope): Promise<EffectiveSetting>;
   stored(key: string, scope: ConfigScope, at: ConfigContext): Promise<StoredSettingState>;
 }
 
@@ -459,12 +459,12 @@ export function createConfiguration(options: {
     orderLookup: OrderLookup = (org, key) => repository.exceptionOrder(org, key),
     transactional = false,
   ): ConfigReader => ({
-    async resolve(key, at = {}) {
+    async resolve(key, at = {}, below) {
       const definition = known(key);
-      const { effective } = combine(definition, await layers(definition, at, undefined, store, lookup, deptLookup, orderLookup, transactional));
+      const { effective } = combine(definition, await layers(definition, at, below, store, lookup, deptLookup, orderLookup, transactional));
       if (effective.value !== undefined || !definition.repeatInterval) return effective;
       const fallback = known(definition.repeatInterval.fallbackMinutes);
-      const { effective: minutes } = combine(fallback, await layers(fallback, at, undefined, store, lookup, deptLookup, orderLookup, transactional));
+      const { effective: minutes } = combine(fallback, await layers(fallback, at, below, store, lookup, deptLookup, orderLookup, transactional));
       if (typeof minutes.value !== "number") return effective;
       return { ...effective, source: minutes.source, value: `FREQ=MINUTELY;INTERVAL=${minutes.value}` };
     },

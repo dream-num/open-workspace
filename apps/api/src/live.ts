@@ -7,7 +7,7 @@ import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Events } from "@open-workspace/server-core/events";
 import { createLiveHub, type LiveHub } from "@open-workspace/server-core/events/live";
 import type { ServerContext } from "@open-workspace/server-core/module";
-import { parseTrustedProxies, requestTransport } from "@open-workspace/server-core/transport";
+import { isAllowedOrigin, parseTrustedProxies } from "@open-workspace/server-core/transport";
 import { acceptWebSocket, closeCodes, type WebSocketConnection } from "@open-workspace/server-core/websocket";
 
 /*
@@ -28,15 +28,7 @@ const CLOSING_MS = 1_000;
  * could otherwise read what a workspace of one's own, which has no sign-in, sends. Programs send no origin.
  */
 function fromOwnPage(request: IncomingMessage, page: string | undefined, trustedProxy: ReturnType<typeof parseTrustedProxies>) {
-  const origin = request.headers.origin;
-  if (!origin) return true;
-  if (page) return origin === page;
-  const rawHost = request.headers.host;
-  if (!URL.canParse(origin) || !rawHost || /[\s/@?#]/.test(rawHost)) return false;
-  const parsed = new URL(origin);
-  const scheme = requestTransport(request, trustedProxy).encrypted ? "https:" : "http:";
-  const expected = URL.parse(`${scheme}//${rawHost}`);
-  return Boolean(expected && parsed.origin === expected.origin);
+  return isAllowedOrigin(request, page, trustedProxy);
 }
 
 const pathOf = (url = "") => url.split("?")[0];

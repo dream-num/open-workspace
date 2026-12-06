@@ -44,6 +44,7 @@ import { DATA_EXPORT_RESOURCE, dataExportEvents, type DataExportScope } from "@o
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, dataExporters, purgeExpiredExports } from "@open-workspace/server-core/data-export";
 import { EXPORT_IMPORT_AREA, EXPORT_IMPORT_REPOSITORY, purgeExpiredImportPreviews } from "@open-workspace/server-core/export-import/repository";
 import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
+import { AIOPS_REPOSITORY, createEmergencyStopPort, EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
 import { POSTURE_SIGNALS, postureSignals } from "@open-workspace/server-core/security-posture";
 import { ACCOUNT_PROVISIONING } from "@open-workspace/server-core/scim";
 import { createRetentionService, RETENTION_PORT, RETENTION_REPOSITORY } from "@open-workspace/server-core/retention";
@@ -52,6 +53,7 @@ import { createStorageQuotaService, STORAGE_QUOTA_PORT, STORAGE_QUOTA_REPOSITORY
 import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { LEARNING_REPOSITORY } from "@open-workspace/models-server/learning-repository";
+import { PROCESS_OPS_REPOSITORY } from "@open-workspace/models-server/process-ops-repository";
 import { LEARNING_GOVERNANCE, LEARNING_S3_UPLOADER } from "@open-workspace/server-core/learning";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
 import { FORMS_REPOSITORY } from "@open-workspace/forms-server/repository";
@@ -121,7 +123,7 @@ import { DEFAULT_WORKSPACE, SYSTEM_ACTOR, type ExecutionContext } from "@open-wo
 import { taskEvents } from "@open-workspace/core/task";
 import { errorForChannel, isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { transportSettingKeys } from "@open-workspace/core/transport";
-import { parseTrustedProxies, requestTransport } from "@open-workspace/server-core/transport";
+import { isAllowedOrigin, parseTrustedProxies, requestTransport } from "@open-workspace/server-core/transport";
 import { administers, type Member } from "@open-workspace/core/organization";
 import { createContext, SERVICE_LABELS, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { MONITORING_HEALTH } from "@open-workspace/server-core/monitoring";
@@ -566,6 +568,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(DATA_EXPORT_REPOSITORY, database.dataExports)
     .bind(EXPORT_IMPORT_REPOSITORY, database.exportImports)
     .bind(SECURITY_ALERT_REPOSITORY, database.securityAlerts)
+    .bind(AIOPS_REPOSITORY, database.aiops)
+    .bind(EMERGENCY_STOP_PORT, createEmergencyStopPort(database.aiops))
     .bind(POSTURE_SIGNALS, postureSignals())
     .bind(RETENTION_REPOSITORY, database.retention)
     .bind(RETENTION_PORT, createRetentionService({ repository: database.retention, events, audit: database.work.audit, now: machine.clock }))
@@ -586,6 +590,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(LANGUAGE_PACK_REPOSITORY, database.languagePacks)
     .bind(MODELS_REPOSITORY, database.models)
     .bind(LEARNING_REPOSITORY, database.learning)
+    .bind(PROCESS_OPS_REPOSITORY, database.processOps)
     .bind(LEARNING_GOVERNANCE, {
       async isSourceDeleted(workspace, resourceType, resourceId) {
         if (resourceType === "drive.file" || resourceType === "file") {
@@ -854,16 +859,6 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // SAML 2.0 ACS and OIDC RP-Initiated Logout accept cross-origin browser form POSTs and perform their own validation.
   const crossOriginFormPost = (path: string) =>
     /^\/workspace-api\/auth\/saml\/[^/]+\/acs$/.test(path) || path === "/workspace-api/oauth/logout";
-  const allowedOrigin = (raw: IncomingMessage, origin: string) => {
-    if (pageOrigin && origin === pageOrigin) return true;
-    if (hasAccounts) return false;
-    const rawHost = raw.headers.host;
-    if (!URL.canParse(origin) || !rawHost || /[\s/@?#]/.test(rawHost)) return false;
-    const parsed = new URL(origin);
-    const scheme = requestTransport(raw, trustedProxy).encrypted ? "https:" : "http:";
-    const expected = URL.parse(`${scheme}//${rawHost}`);
-    return Boolean(expected && parsed.origin === expected.origin);
-  };
   // Reject cross-origin browser state-changing requests across both accounts and local deployments (ASVS V4.2.2).
   app.addHook("onRequest", async (request, reply) => {
     if (!stateChanging.has(request.method)) return;
@@ -871,7 +866,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     if (typeof origin !== "string" || !origin) return;
     const path = request.url.split("?", 1)[0];
     if (crossOriginFormPost(path)) return;
-    if (!allowedOrigin(request.raw, origin)) {
+    if (!isAllowedOrigin(request.raw, pageOrigin, trustedProxy, { strictConfigured: hasAccounts })) {
       return reply.code(403).header("Cache-Control", "no-store").send({ code: "forbidden", message: "Cross-origin state-changing requests are not allowed." });
     }
   });
@@ -1057,7 +1052,11 @@ export async function compose(config: Config, available: ServerModule[] = instal
       delegation: async (grant, user, since) => await identity?.delegation?.(grant, user, undefined, since) ?? null, modulesOff, apps: Boolean(identity?.delegation),
       enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],
     });
-    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...requestCapabilities(requests), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), enableCapability(config, keys, () => events), ...certificateCapabilities(certificates), ...skillCapabilities(skills, version), ...resultCapabilities(() => registry, results)]);
+    const hasSpecialistAdminAccess = async (ctx: ExecutionContext) => {
+      const standing = await adminPrivileges.myStanding(ctx);
+      return standing.orgWidePrivileges.length > 0;
+    };
+    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...requestCapabilities(requests), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), enableCapability(config, keys, () => events), ...certificateCapabilities(certificates), ...skillCapabilities(skills, version, hasSpecialistAdminAccess), ...resultCapabilities(() => registry, results)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
@@ -1165,6 +1164,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   serveCapabilities(context, registry, taskBearer);
   serveTools(context, registry, {
     version, ...guidance, results, taskBearer,
+    hasAdminAccess: async (ctx) => (await adminPrivileges.myStanding(ctx)).orgWidePrivileges.length > 0,
     responseHeaders: async (raw, workspace) => {
       const hsts = await hstsFor(raw, workspace);
       const headers: Record<string, string> = { ...apiSecurityHeaders };

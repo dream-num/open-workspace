@@ -3,8 +3,11 @@ import { combinedPolicy, limitsForCall, organizationPolicy, policyKeys, policySe
 import { policyCapabilitiesOf, policyEvents, tellPolicyChanges } from "./policies.ts";
 import { translateSettings } from "@open-workspace/core/configuration";
 import { learningEvents } from "@open-workspace/core/learning";
+import { processOpsEvents } from "@open-workspace/core/process-ops";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
+import { EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
+import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -12,7 +15,7 @@ import { LEARNING_CAPTURE, LEARNING_GOVERNANCE, LEARNING_S3_UPLOADER, ONTOLOGY_I
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODEL_ROLES_PORT, MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
-import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { ATTENTION_METRICS_PORT, NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
@@ -25,7 +28,10 @@ import { modelCapabilitiesOf, modelEvents } from "./admin.ts";
 import { createCalls, type DeclaredUse } from "./calls.ts";
 import { createFeatures, declaredFeatures, featureEvents, featureSettings } from "./features.ts";
 import { createLearningService } from "./learning.ts";
+import { createLearningLoopService } from "./learning-loop.ts";
 import { LEARNING_REPOSITORY, memoryLearning } from "./learning-repository.ts";
+import { createProcessOpsService, processOpsSettings } from "./process-ops.ts";
+import { PROCESS_OPS_REPOSITORY, memoryProcessOps } from "./process-ops-repository.ts";
 import { MODELS_REPOSITORY } from "./repository.ts";
 import { createRoles } from "./roles.ts";
 import { reading } from "./speech.ts";
@@ -49,10 +55,10 @@ export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG],
-    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
+    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
     provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT],
-    events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents],
-    configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings], { "zh-CN": settingsZhCN }),
+    events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents, ...processOpsEvents],
+    configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings, ...processOpsSettings], { "zh-CN": settingsZhCN }),
     // The module's own use: the fast text model that tidies what was said, where an organization turned that on (V5).
     models: [tidyUse],
     aiFeatures: translateFeatures([tidyFeature], { "zh-CN": featuresZhCN }),
@@ -86,8 +92,40 @@ export const models: ServerModule = {
         id: "models.learning.manage",
         name: "Learning data, evaluations & model rollouts",
         description: "Configures learning data capture policies, curates and approves dataset releases, exports training packages, runs model evaluations, and manages gradual model rollouts.",
-        acts: ["read", "create", "edit", "delete", "set_policy", "approve", "export", "run_once", "restore"],
+        acts: ["read", "create", "edit", "delete", "set_policy", "approve", "decline", "export", "run_once", "restore"],
         resourceKinds: ["models.learning"],
+        departmentScopable: false,
+      },
+      {
+        id: "models.release.promote",
+        name: "AI configuration releases & rollouts",
+        description: "Proposes AI configuration releases, runs isolated sandbox replays, manages department and A/B rollouts with guardrails, promotes releases organization-wide, and rolls back changes.",
+        acts: ["read", "create", "edit", "approve", "publish", "restore", "run_once"],
+        resourceKinds: ["models.release"],
+        departmentScopable: false,
+      },
+      {
+        id: "models.trace.read",
+        name: "Redacted AI call trace inspection",
+        description: "Reads automatic ontology-redacted model call traces for process diagnosis and specialist task evaluation with audited access and zero per-person queries.",
+        acts: ["read"],
+        resourceKinds: ["models.trace"],
+        departmentScopable: false,
+      },
+      {
+        id: "models.process.manage",
+        name: "Process catalog, SLOs & AI task cards",
+        description: "Discovers and registers business processes, configures process SLOs, views Process Maps, and manages AI task cards and specialist overrides.",
+        acts: ["read", "create", "edit", "delete", "run_once", "set_policy"],
+        resourceKinds: ["models.process", "models.task"],
+        departmentScopable: false,
+      },
+      {
+        id: "models.assets.manage",
+        name: "Trained specialist model assets",
+        description: "Registers, validates licenses for, promotes, exports, and retires organization-owned trained specialist model and adapter assets.",
+        acts: ["read", "create", "edit", "approve", "export", "delete"],
+        resourceKinds: ["models.asset"],
         departmentScopable: false,
       },
     ],
@@ -101,6 +139,42 @@ export const models: ServerModule = {
       { resourceKind: "models.usage", label: "AI model usage", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "models.preference", label: "Personal model preference", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "models.learning", label: "Learning data & model rollouts", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "models.release", label: "AI configuration release", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "models.trace", label: "Redacted AI model call trace", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "models.task", label: "AI model task card", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "models.process", label: "Workspace business process", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "models.asset", label: "Trained specialist model asset", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+    ],
+    attentionKinds: [
+      {
+        id: "models.release.guardrail.breach",
+        defaultLevel: "P0",
+        decision: false,
+        p0Criteria: "Always P0 when a live process or attention guardrail breaches and triggers an automatic department rollout rollback.",
+        description: "An automatic rollout rollback triggered by a process or attention guardrail breach.",
+      },
+      {
+        id: "models.learning.proposal",
+        defaultLevel: "P2",
+        decision: true,
+        defaultActions: ["models.learning.proposals.decide"],
+        p0Criteria: "Never P0; proactive skill or recurring flow suggestion from repeated confirmed trajectories.",
+        description: "A learning loop proposal offering to turn a repeated pattern into a reusable skill or scheduled flow.",
+      },
+      {
+        id: "models.provider.degraded",
+        defaultLevel: "P1",
+        decision: false,
+        p0Criteria: "Never P0; informational notice that model providers for a use failed and workspace degraded cleanly to rules-only routines.",
+        description: "Notice that model providers are unavailable and routines degraded cleanly to rules-only mode.",
+      },
+      {
+        id: "models.learning.erasure",
+        defaultLevel: "P1",
+        decision: false,
+        p0Criteria: "Never P0; compliance notice that a contributor requested erasure of learning data included in exported dataset releases.",
+        description: "Notice to administrators that a contributor erasure affects exported learning dataset releases.",
+      },
     ],
     // Its steps of the first set-up (FR1): a model that works, one for speech where something listens, the features.
     setup: setupSteps,
@@ -127,10 +201,22 @@ export const models: ServerModule = {
       "en-US": {
         "models.learning.erasure.notify.title": "Learning data erasure affects exported dataset releases",
         "models.learning.erasure.notify.body": "A contributor requested erasure of learning data included in {count, plural, one {# exported release} other {# exported releases}} ({releases}). Future releases exclude them; external trained models require retraining.",
+        "models.release.guardrail.breach.title": "P0: AI release {release} automatically rolled back",
+        "models.release.guardrail.breach.body": "A process or attention guardrail was breached and the department rollout was rolled back in one step: {reason}.",
+        "models.learning.proposal.flow.title": "You assemble {label} every {weekday}. Make it a flow?",
+        "models.learning.proposal.flow.body": "Observed {count} consecutive {weekday}s running {label}. Review and accept in Your learning data to draft a scheduled Flow.",
+        "models.provider.degraded.title": "AI model unavailable — degraded to rules-only mode",
+        "models.provider.degraded.body": "Model providers for {use} are currently unavailable ({reason}). Routine rules continue running without AI models.",
       },
       "zh-CN": {
         "models.learning.erasure.notify.title": "学习数据删除请求涉及已导出的数据集版本",
         "models.learning.erasure.notify.body": "一位贡献者请求删除其学习数据，涉及 {count} 个已导出发布版本（{releases}）。后续构建将自动排除该用户；已训练的外部模型需重新训练。",
+        "models.release.guardrail.breach.title": "P0：AI 发布版本 {release} 已自动回滚",
+        "models.release.guardrail.breach.body": "触发流程或注意力护栏阈值，部门灰度发布已一步回滚：{reason}。",
+        "models.learning.proposal.flow.title": "你每逢{weekday}都会整理 {label}，是否生成自动化流程？",
+        "models.learning.proposal.flow.body": "已连续 {count} 个{weekday}检测到 {label} 的重复操作，可在“我的学习数据”中接受并生成流程草稿。",
+        "models.provider.degraded.title": "AI 模型暂不可用 — 已降级为仅规则模式",
+        "models.provider.degraded.body": "用途 {use} 的模型服务商暂不可用（{reason}），工作区已平稳降级为仅规则例程。",
       },
     });
     let evaluateModelRef: ((ref: { connection: string; model: string }, input: Parameters<typeof calls.evaluateModel>[1], caller: Parameters<typeof calls.evaluateModel>[2]) => ReturnType<typeof calls.evaluateModel>) | undefined;
@@ -145,8 +231,10 @@ export const models: ServerModule = {
       ...(now ? { now } : {}),
     });
     services.provide(MODEL_ROLES_PORT, roles.port);
+    const learningRepo = services.find(LEARNING_REPOSITORY) ?? memoryLearning();
+    const processOpsRepo = services.find(PROCESS_OPS_REPOSITORY) ?? memoryProcessOps();
     const learning = createLearningService({
-      repository: services.find(LEARNING_REPOSITORY) ?? memoryLearning(),
+      repository: learningRepo,
       modelsRepository: repository,
       secrets,
       tasks,
@@ -164,12 +252,50 @@ export const models: ServerModule = {
       declaredUses: uses,
       roleModelForUse: roles.roleModelForUse,
       evaluateModel: (ref, input, caller) => evaluateModelRef!(ref, input, caller),
+      recordConsentAck: (ack) => processOpsRepo.putConsentAck(ack),
       runsQueues: config.worker !== "off",
       testing: Boolean(config.testing),
       ...(now ? { now } : {}),
     });
     services.provide(LEARNING_CAPTURE, learning.capturePort);
     learning.serve(context);
+    const processOps = createProcessOpsService({
+      repository: processOpsRepo,
+      modelsRepository: repository,
+      learningRepository: learningRepo,
+      rolesPort: roles.port,
+      configuration,
+      audit,
+      events,
+      notifications,
+      adminPrivileges: services.find(ADMIN_PRIVILEGES),
+      minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE),
+      memberships: services.find(MEMBERSHIPS),
+      retention: services.find(RETENTION_PORT),
+      ontology: () => services.find(ONTOLOGY_INFO),
+      governance: services.find(LEARNING_GOVERNANCE),
+      capturePort: learning.capturePort,
+      attentionMetrics: () => services.find(ATTENTION_METRICS_PORT),
+      emergencyStop: () => services.find(EMERGENCY_STOP_PORT),
+      declaredUses: uses,
+      evaluateModel: (ref, input, caller) => evaluateModelRef!(ref, input, caller),
+      ...(now ? { now } : {}),
+    });
+    const learningLoop = createLearningLoopService({
+      processOpsRepository: processOpsRepo,
+      learningRepository: learningRepo,
+      modelsRepository: repository,
+      audit,
+      events,
+      notifications,
+      adminPrivileges: services.find(ADMIN_PRIVILEGES),
+      minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE),
+      memberships: services.find(MEMBERSHIPS),
+      capabilitiesRegistry: () => services.find(CAPABILITIES),
+      capturePort: learning.capturePort,
+      emergencyStop: () => services.find(EMERGENCY_STOP_PORT),
+      ...(now ? { now } : {}),
+    });
     // The organization's policy (A2) beside voice input's own (V1): the first refusal holds, every warning is told.
     const policy = withPrivateConnections(combinedPolicy(voicePolicy(configuration, repository), organizationPolicy({ configuration, repository, region, ...(now ? { now } : {}) })), configuration);
     // A use is served only while its feature is on (A6, decision 0054): the calls ask the features before the policy.
@@ -178,6 +304,9 @@ export const models: ServerModule = {
       repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy, audit, ...(now ? { now } : {}),
       resolveBinding: (workspace, useId, caller) => roles.resolveBindingForCall(workspace, useId, caller),
       rollout: (use, caller) => learning.resolveRollout(use, caller),
+      onCallTrace: async (trace) => { await processOps.recordCallTrace(trace); },
+      onFallbackSucceeded: async (fallback) => { await processOps.handleModelFallback(fallback); },
+      onProviderUnavailable: async (caller, useId, reason) => { await processOps.notifyProviderDegraded(caller, useId, reason); },
       budgetLimits: (caller, meter, priority, place) => limitsForCall(configuration, caller, meter, priority, place),
       allowanceLimit: (caller, allowance, at) => allowanceLimitFor(configuration, caller.workspace, allowance, at),
       reading: (caller) => readingChoices(configuration, caller), feature: (use, workspace) => featureRefusal(use, workspace),
@@ -221,6 +350,8 @@ export const models: ServerModule = {
         ...policyCapabilitiesOf({ configuration, repository, calls, uses, policy, ...(now ? { now } : {}) }),
         ...allowanceCapabilitiesOf({ configuration, repository, ...(now ? { now } : {}) }),
         ...learning.capabilities,
+        ...processOps.capabilities,
+        ...learningLoop.capabilities,
       ],
       close: () => voice.close(),
     }));

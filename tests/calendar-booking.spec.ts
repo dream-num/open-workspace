@@ -82,12 +82,22 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     expect(measures).toEqual([{ panel: 864, slot: 44 }, { panel: 366, slot: 44 }]);
     await info.attach("public-booking-measures", { body: JSON.stringify(measures), contentType: "application/json" });
     expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    async function solveVerification(visitor: typeof page) {
+      const label = visitor.locator("label", { hasText: /What is \d+ \+ \d+\?/ });
+      await expect(label).toBeVisible();
+      const text = await label.textContent() ?? "";
+      const match = /What is (\d+) \+ (\d+)\?/.exec(text);
+      expect(match, text).not.toBeNull();
+      const answer = String(Number(match![1]) + Number(match![2]));
+      await label.locator("input").fill(answer);
+    }
     async function selectTime(visitor: typeof page, email: string) {
       await visitor.locator(".cb-slots button").focus();
       await visitor.keyboard.press("Enter");
       await expect(visitor.getByLabel("Your name")).toBeFocused();
       await visitor.getByLabel("Your name").fill("A guest");
       await visitor.getByLabel("Email address").fill(email);
+      await solveVerification(visitor);
     }
     await selectTime(guest, "guest@example.test");
     const longer = { ...settings, durationMinutes: 60, windows: [{ weekday, startMinute: 540, endMinute: 600 }] };
@@ -97,6 +107,7 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await expect(guest.getByText("60 minutes")).toBeVisible();
     expect(relay.received.filter(mail => mail.to === "guest@example.test")).toHaveLength(0);
     await guest.locator(".cb-slots button").click();
+    await solveVerification(guest);
     await phone.reload();
     await phone.getByLabel("Date", { exact: true }).fill(target);
     await expect(phone.getByText("60 minutes")).toBeVisible();

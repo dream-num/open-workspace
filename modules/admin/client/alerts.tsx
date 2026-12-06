@@ -3,11 +3,14 @@ import { callCapability as capability } from "@open-workspace/client-core/capabi
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
+import { Sparkles } from "@open-workspace/client-core/ui/icons";
 import {
   securityAlertCapabilities, securityAlertKinds, securityAlertSeverities, securityAlertStatuses,
   type AlertEvaluationResult, type SecurityAlert, type SecurityAlertKind,
   type SecurityAlertSeverity, type SecurityAlertStatus,
 } from "@open-workspace/core/admin-reports";
+import { IncidentsSection } from "./incidents";
 import "./alerts.css";
 
 /*
@@ -45,9 +48,17 @@ export default function AlertCenter() {
   const [failure, setFailure] = useState("");
   const [notice, setNotice] = useState("");
   const [selected, setSelected] = useState<SecurityAlert>();
+  const [openIncidentId, setOpenIncidentId] = useState<string>();
   const [triageStatus, setTriageStatus] = useState<SecurityAlertStatus>("acknowledged");
   const [assignee, setAssignee] = useState("");
   const [resolutionNote, setResolutionNote] = useState("");
+
+  useEffect(() => provideAdminSurface({
+    app: "admin",
+    page: "console.alerts",
+    ...(openIncidentId ? { openIncidentId } : {}),
+    ...(selected ? { openAlertId: selected.id } : {}),
+  }, "#/admin/p/console.alerts", "editor"), [openIncidentId, selected]);
 
   const formatDateTime = useCallback(
     (ms: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(ms),
@@ -125,6 +136,9 @@ export default function AlertCenter() {
     <h1>{t("admin.alerts.title")}</h1>
     <p className="ad-lead">{t("admin.alerts.lead")}</p>
 
+    <IncidentsSection onOpenIncident={setOpenIncidentId}/>
+
+    <h2>{t("admin.alerts.securityHeading")}</h2>
     <div className="al-toolbar">
       <label className="ad-field">
         {t("admin.alerts.status")}
@@ -186,6 +200,17 @@ export default function AlertCenter() {
                   <div className="al-row-actions">
                     <button type="button" className="ad-button" onClick={() => openTriage(alert)}>{t("admin.alerts.triage")}</button>
                     <a className="ad-button" href={investigationHref(alert)}>{t("admin.alerts.investigate")}</a>
+                    <button
+                      type="button"
+                      className="ad-button"
+                      onClick={() => askSecretary({
+                        adminContext: { app: "admin", page: "console.alerts", openAlertId: alert.id },
+                        surfaceId: "#/admin/p/console.alerts",
+                        prompt: t("admin.aiops.askSecretaryAlertPrompt", { title: alert.title }),
+                      })}
+                    >
+                      <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -223,6 +248,17 @@ export default function AlertCenter() {
             <textarea className="ad-input" aria-label={t("admin.alerts.resolutionNote")} placeholder={t("admin.alerts.resolutionNoteHint")} value={resolutionNote} onChange={(event) => setResolutionNote(event.target.value)} />
           </label>
           <div className="al-dialog-actions">
+            <button
+              type="button"
+              className="ad-button"
+              onClick={() => askSecretary({
+                adminContext: { app: "admin", page: "console.alerts", openAlertId: selected.id },
+                surfaceId: "#/admin/p/console.alerts",
+                prompt: t("admin.aiops.askSecretaryAlertPrompt", { title: selected.title }),
+              })}
+            >
+              <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
+            </button>
             <a className="ad-button" href={investigationHref(selected)} onClick={() => setSelected(undefined)}>{t("admin.alerts.openAudit")}</a>
             <button type="button" className="ad-button" onClick={() => setSelected(undefined)}>{t("admin.cancel")}</button>
             <button type="submit" className="ad-button primary" disabled={busy}>{t("admin.save")}</button>

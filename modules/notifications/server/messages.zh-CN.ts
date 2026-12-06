@@ -21,4 +21,8 @@ export default {
   "notifications.notice.body": "{text}",
   "notifications.outbound.test.subject": "来自{organization}的测试邮件",
   "notifications.outbound.test.text": "这封邮件用于检查{organization}的工作区如何发送邮件。它从 {from} {route, select, server {经由组织自己的邮件服务器} other {经由 SMTP 中继 {host}}}发出。\n\n如果你收到了它，工作区的邀请、通知邮件和公告也会以同样的方式送达。无需其他操作。",
+  "notifications.attention.custom": "{text}",
+  "notifications.attention.handover.title": "已转交：{title}",
+  "notifications.digest.title": "注意力摘要（共 {count} 项）",
+  "notifications.digest.body": "{summary}",
 } satisfies Record<string, string>;

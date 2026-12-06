@@ -41,7 +41,16 @@ export interface PublicAppointmentPage {
   slots: AppointmentSlot[];
 }
 
-export interface GuestBookingInput { requestId: string; expectedVersion: number; start: Instant; name: string; email: string }
+export interface BookingChallengePayload { nonce: string; prompt: string; token: string; expiresAt: number }
+export interface BookingChallengeSubmission { nonce: string; token: string; answer: string }
+export interface GuestBookingInput {
+  requestId: string;
+  expectedVersion: number;
+  start: Instant;
+  name: string;
+  email: string;
+  challenge?: BookingChallengeSubmission;
+}
 export interface GuestBookingReceipt extends AppointmentSlot { title: string; timeZone: TimeZoneId }
 export interface ManagedBooking extends GuestBookingReceipt { cancelled: boolean }
 
@@ -63,6 +72,11 @@ const settings = {
 };
 const requiredSettings = ["title", "timeZone", "windows", "durationMinutes", "minimumLeadMinutes", "advanceDays", "bufferMinutes"];
 const interval = { start: instantSchema, end: instantSchema };
+const challengeSubmission = object({
+  nonce: { type: "string", pattern: "^[0-9a-f]{32}$" },
+  token: { type: "string", minLength: 16, maxLength: 200 },
+  answer: { type: "string", minLength: 1, maxLength: 32 },
+});
 export const appointmentSchemas = {
   settings: object(settings, requiredSettings),
   schedule: object({ ...settings, id: appointmentIdSchema, calendar: text(200), version: whole(1), publicId: appointmentIdSchema }, [...requiredSettings, "id", "calendar", "version"]),
@@ -70,7 +84,16 @@ export const appointmentSchemas = {
   page: object({ version: whole(1), title: settings.title, description: settings.description, timeZone: timeZoneSchema, viewerTimeZone: timeZoneSchema,
     date: plainDateSchema, durationMinutes: settings.durationMinutes, slots: { type: "array", items: object(interval) } },
   ["version", "title", "timeZone", "viewerTimeZone", "date", "durationMinutes", "slots"]),
-  book: object({ requestId: appointmentIdSchema, expectedVersion: whole(1), start: instantSchema, name: text(200), email: guestAddress }),
+  challengeResponse: object({
+    nonce: { type: "string", pattern: "^[0-9a-f]{32}$" },
+    prompt: text(200),
+    token: { type: "string", minLength: 16, maxLength: 200 },
+    expiresAt: whole(1),
+  }),
+  book: object(
+    { requestId: appointmentIdSchema, expectedVersion: whole(1), start: instantSchema, name: text(200), email: guestAddress, challenge: challengeSubmission },
+    ["requestId", "expectedVersion", "start", "name", "email"],
+  ),
   receipt: object({ ...interval, title: settings.title, timeZone: timeZoneSchema }),
   manage: object({ token: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" } }),
   reference: object({ booking: appointmentIdSchema }),

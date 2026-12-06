@@ -18,14 +18,20 @@ import type { Migration } from "./migration.ts";
 
 /** Summarize only scheduling columns, one row per active organization, for the queue position snapshot. */
 export function taskPositionCountsSql(at: string, id: string) {
+  // Split waiting states from running via UNION ALL so SQLite and PostgreSQL use tasks_due (queue, state, ...)
+  // and never scan historical done/failed/cancelled rows as the table grows (BP64 Step S.2).
   return `WITH target AS (
     SELECT queue, priority, created_at, id, CAST(${at} AS BIGINT) AS at FROM tasks WHERE id = ${id}
   ), entries AS (
-    SELECT t.workspace_id, CASE WHEN t.state = 'running' AND t.lease_until >= target.at THEN 1 ELSE 0 END AS live,
+    SELECT t.workspace_id, 0 AS live,
       CASE WHEN (t.priority, t.created_at, t.id) < (target.priority, target.created_at, target.id) THEN 1 ELSE 0 END AS earlier
-    FROM target JOIN tasks t ON t.queue = target.queue
-    WHERE (t.state IN ('queued', 'waiting', 'retrying') AND t.run_after <= target.at)
-      OR (t.state = 'running' AND t.lease_until IS NOT NULL)
+    FROM target JOIN tasks t ON t.queue = target.queue AND t.state IN ('queued', 'waiting', 'retrying')
+    WHERE t.run_after <= target.at
+    UNION ALL
+    SELECT t.workspace_id, CASE WHEN t.lease_until >= target.at THEN 1 ELSE 0 END AS live,
+      CASE WHEN (t.priority, t.created_at, t.id) < (target.priority, target.created_at, target.id) THEN 1 ELSE 0 END AS earlier
+    FROM target JOIN tasks t ON t.queue = target.queue AND t.state = 'running'
+    WHERE t.lease_until IS NOT NULL
   ) SELECT workspace_id AS workspace, CAST(SUM(live) AS INTEGER) AS live, CAST(COUNT(*) - SUM(live) AS INTEGER) AS pending,
     CAST(SUM((1 - live) * earlier) AS INTEGER) AS earlier FROM entries GROUP BY workspace_id`;
 }

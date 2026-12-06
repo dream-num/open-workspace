@@ -102,6 +102,12 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
   authorizeResult?(input: Input, context: ExecutionContext, output: unknown): void | Promise<void>;
   /** A private, live result must be read and authorized again, even when the caller repeats a key. */
   retainResult?: false;
+  /**
+   * When true, any agent or delegated app call MUST pass server-verified human confirmation (either an approved
+   * confirmation request or an approved `ask_for_plan` step), never bypassed by default policy or trusted-terminal
+   * approval (BP63 Part O.4).
+   */
+  alwaysRequireConfirmation?: true;
   run(input: Input, context: ExecutionContext, signal?: AbortSignal): Output | Promise<Output>;
   /** Reconnects a pending client idempotency key to work already admitted to a durable queue. */
   resumePending?(input: Input, context: ExecutionContext): Promise<{ output: Output } | undefined>;
@@ -167,7 +173,7 @@ export interface CapabilityRegistry {
   registerAgentResources(resources: AgentResources): void;
   registerAgentPolicy(policy: AgentPolicy): void;
   /** Registers the central administrative privilege evaluator enforced on every `administrative: true` capability (BP57). */
-  registerAdminPrivileges(service: Pick<AdminPrivilegeService, "evaluate">): void;
+  registerAdminPrivileges(service: Pick<AdminPrivilegeService, "evaluate"> & Partial<Pick<AdminPrivilegeService, "myStanding">>): void;
   /** What a run shows before it starts an act. Execution always checks the current rule again. */
   agentDecision: AgentPolicy["decide"];
 
@@ -437,6 +443,24 @@ export function callOf(context: ExecutionContext): object | undefined {
 /** Where a confirmed call carries what it was approved to do, server-side only. */
 const confirmedActKey = Symbol("confirmedAct");
 
+/** Server-verified human confirmation metadata attached exclusively by the capability pipeline. */
+export interface VerifiedConfirmation {
+  requestId: string;
+  confirmedBy?: string;
+  kind: "confirmation" | "plan";
+}
+
+const verifiedConfirmationKey = Symbol("verifiedConfirmation");
+
+/**
+ * Returns the server-verified human confirmation (approved confirmation request or approved `ask_for_plan` step)
+ * attached by the capability pipeline for this call, or `undefined` when the call was not confirmed through the
+ * pipeline's request store. Never inherited by nested capability calls.
+ */
+export function verifiedConfirmationOf(context: ExecutionContext): VerifiedConfirmation | undefined {
+  return (context as { [verifiedConfirmationKey]?: VerifiedConfirmation })[verifiedConfirmationKey];
+}
+
 /**
  * What a call that runs under a person's confirmation was approved to do (AGP-031), as its capability's
  * `confirmation` resolved it just before the act: the recipients, members, files and versions it may reach and write.
@@ -453,14 +477,14 @@ export function readForConfirmation(registry: Pick<CapabilityRegistry, "definiti
   const source = registry.definitions().find(entry => entry.id === id);
   if (!source) throw new WorkspaceError("not_found", "This source capability is unavailable.");
   if (source.kind !== "query" || source.effect !== "none") throw new WorkspaceError("forbidden", "Resolving a confirmation requires a read-only source.");
-  const { [forcedAsk]: _outerRequest, [confirmedActKey]: _outerApproval, idempotencyKey: _outerKey, ...reader } = context as GrantContext & { [confirmedActKey]?: ConfirmedAct };
+  const { [forcedAsk]: _outerRequest, [confirmedActKey]: _outerApproval, [verifiedConfirmationKey]: _outerVerified, idempotencyKey: _outerKey, ...reader } = context as GrantContext & { [confirmedActKey]?: ConfirmedAct; [verifiedConfirmationKey]?: VerifiedConfirmation };
   return registry.execute(id, input, reader);
 }
 
 /** The context as a call that was not confirmed runs with: without the approval of a call that made this one. */
 function withoutConfirmed(context: ExecutionContext, operation: NonNullable<AuditRecord["operation"]>): ExecutionContext {
-  if (!(confirmedActKey in context)) return context;
-  const { [confirmedActKey]: _inherited, ...rest } = context as ExecutionContext & { [confirmedActKey]?: ConfirmedAct };
+  if (!(confirmedActKey in context) && !(verifiedConfirmationKey in context)) return context;
+  const { [confirmedActKey]: _inherited, [verifiedConfirmationKey]: _inheritedVerified, ...rest } = context as ExecutionContext & { [confirmedActKey]?: ConfirmedAct; [verifiedConfirmationKey]?: VerifiedConfirmation };
   return withAuditNotes(rest, operation);
 }
 
@@ -525,7 +549,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   let grants: GrantStore | undefined;
   let resources: AgentResources | undefined;
   let appointments: AppointmentRules | undefined;
-  let adminPrivileges: Pick<AdminPrivilegeService, "evaluate"> | undefined;
+  let adminPrivileges: (Pick<AdminPrivilegeService, "evaluate"> & Partial<Pick<AdminPrivilegeService, "myStanding">>) | undefined;
   const auditedRule = (ruling: AgentDecision) => ({ ...ruling.rule, decision: ruling.decision as "ask" | "forbidden" });
 
   /** The refusal of an act an appointment forbids, or that no appointment in force covers (AGH-103, HAT-02, HAT-28). */
@@ -565,7 +589,14 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (!definition.administrative || definition.channels.includes("mcp")) return definition.channels;
     return administrationOpened ? [...definition.channels, "mcp"] : definition.channels;
   }
-  const opened = async (context: ExecutionContext) => administratorsOwnAgent(context) || (await options.administrationOverMcp?.(context.workspace) ?? false);
+  /** Whether `context` is an unrestricted or BP57 specialist administrator's own Workspace Agent in conversation. */
+  async function isOwnAdminAgent(context: ExecutionContext): Promise<boolean> {
+    if (administratorsOwnAgent(context)) return true;
+    if (!isInOwnConversation(context) || !adminPrivileges?.myStanding) return false;
+    const standing = await adminPrivileges.myStanding(context);
+    return standing.hasAnyAdminAccess;
+  }
+  const opened = async (context: ExecutionContext) => await isOwnAdminAgent(context) || (await options.administrationOverMcp?.(context.workspace) ?? false);
   const offFor = async (context: ExecutionContext) => await options.modulesOff?.(context.workspace) ?? nothingOff;
 
   return {
@@ -734,7 +765,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
 
     async planned(id, input, context) {
       // A plan is a set of administration acts of an administrator's own agent in a conversation with them (13.1).
-      if (!administratorsOwnAgent(context)) throw new WorkspaceError("forbidden", "Only an administrator's own agent, in a conversation with them, asks for a plan.");
+      if (!await isOwnAdminAgent(context)) throw new WorkspaceError("forbidden", "Only an administrator's own agent, in a conversation with them, asks for a plan.");
       if (!entries.get(id)?.definition.administrative) throw new WorkspaceError("invalid_input", `${id} is not administration: a plan holds administration acts alone, and anything else is asked about on its own.`);
       const { definition, planned } = await admitted(id, input, context, undefined, true, false, true);
       return { definition, act: planned!, fingerprint: fingerprintOfAct(planned!) };
@@ -837,9 +868,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       // What its module asks its person about whatever the rules say, and an administrator's own agent's
       // administration act, are asked first unless a rule forbids them (section 13.1).
       const forced = (context as GrantContext)[forcedAsk];
+      const ownAdminAgent = await isOwnAdminAgent(context);
       // Under an appointment it is the appointment's asking, by its rule, of whom the role says (the lead's reading, 2026-12-04).
       if (ruling.decision !== "forbidden" && forced) ruling = { decision: "ask", rule: appointment?.delegation && appointment.ruling !== "never" ? { ...APPOINTMENT_RULE } : forced.rule ?? ruling.rule, because: forced.because };
-      else if (ruling.decision === "allowed" && definition.administrative && definition.effect !== "none" && administratorsOwnAgent(context)) {
+      else if (ruling.decision !== "forbidden" && capability.alwaysRequireConfirmation) {
+        ruling = { decision: "ask", rule: { ...ADMINISTRATION_RULE }, because: "This remediation action requires explicit human confirmation or an approved plan before executing." };
+      } else if (ruling.decision === "allowed" && definition.administrative && definition.effect !== "none" && ownAdminAgent) {
         ruling = { decision: "ask", rule: { ...ADMINISTRATION_RULE }, because: "Your agent asks you before each administration act, or once for a whole plan of them." };
       }
       // Every agent's act, a person's own agent's too, is asked about by a request: it is made once the act is known,
@@ -875,10 +909,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       // ran so once the call goes on (`trusted` in run). A rule that forbids still forbids, above; nothing else is
       // skipped. A task's credential (a mention's) and a service account are never trusted.
       const trustedUntil = context.delegation?.trustedUntil;
-      // A terminal's trust is its person's word on their own app's calls, never on what an appointment asks.
-      if (ruling.decision === "ask" && !confirmedInput && !own && !appointment && context.actor.kind !== "service" && !context.delegation?.task && trustedUntil !== undefined && trustedUntil > now()) {
+      // A terminal's trust is its person's word on their own app's calls, never on what an appointment asks or a
+      // capability that strictly requires human confirmation per invocation (BP63 Part O.4).
+      const effectiveConfirmedInput = capability.alwaysRequireConfirmation && (context as GrantContext)[inPerson] ? undefined : confirmedInput;
+      if (ruling.decision === "ask" && !effectiveConfirmedInput && !own && !appointment && !capability.alwaysRequireConfirmation && context.actor.kind !== "service" && !context.delegation?.task && trustedUntil !== undefined && trustedUntil > now()) {
         trusting?.({ rule: ruling.rule.key, level: ruling.rule.level, until: trustedUntil });
-      } else if (ruling.decision === "ask" && !confirmedInput) {
+      } else if (ruling.decision === "ask" && !effectiveConfirmedInput) {
         operation.rule = auditedRule(ruling);
         if (!options.requests) throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
         asks = ruling;
@@ -1094,6 +1130,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     // Everything else holds: now the one act is asked about, bound to its fingerprint (AGP-031). Approved, it goes
     // on under the confirmation's own key, so that approving twice, a retry and a resumed task run it once.
     let confirmation: RequestRecord | undefined;
+    let verifiedConfirmation: VerifiedConfirmation | undefined;
     let askAgain: ((resolved?: ConfirmedAct) => Promise<WorkspaceError>) | undefined;
     let foreseen: ConfirmedAct | undefined;
     let unresolved: unknown;
@@ -1115,19 +1152,20 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       await foresee();
       if (unresolved !== undefined) throw unresolved;
       const act: Act = foreseen ? { ...called, resolved: foreseen } : called;
-      return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey, trusted, planned: act, answered: undefined };
+      return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, verifiedConfirmation, askAgain, callerKey, trusted, planned: act, answered: undefined };
     }
     // An act the approved plan of an administrator's own agent holds is what its administrator approved: it runs
     // without being asked again, once, under the plan's key for its place. Any other act is asked about on its own,
     // and a plan holds administration alone.
     const plan = (context as GrantContext)[planOf];
-    if (!pinned && plan && asks?.decision === "ask" && options.requests && agentCall(context) && definition.administrative && administratorsOwnAgent(context)) {
+    if (!pinned && plan && asks?.decision === "ask" && options.requests && agentCall(context) && definition.administrative && await isOwnAdminAgent(context)) {
       await foresee();
       const step = unresolved === undefined ? await options.requests.planStep(context, plan.request, fingerprintOfAct(foreseen ? { ...called, resolved: foreseen } : called), plan.index) : undefined;
       if (step) {
         asks = undefined;
         delete operation.rule;
         operation.confirmedBy = step.request.id;
+        verifiedConfirmation = { requestId: step.request.id, ...(step.request.decidedBy?.id ? { confirmedBy: step.request.decidedBy.id } : {}), kind: "plan" };
         context = { ...context, idempotencyKey: `plan:${step.request.id}:${step.index}` };
       }
     }
@@ -1141,7 +1179,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         const there = await options.idempotency.get(context.workspace, context.actor.id, receiptKeyOf(context, callerKey), now());
         if (there) {
           const answered = await keptAnswer(there, id, given, capability, context);
-          return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey, trusted, planned: undefined, answered };
+          return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, verifiedConfirmation, askAgain, callerKey, trusted, planned: undefined, answered };
         }
       }
       await foresee();
@@ -1192,6 +1230,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       }
       confirmation = found;
       operation.confirmedBy = found.id;
+      verifiedConfirmation = { requestId: found.id, ...(found.decidedBy?.id ? { confirmedBy: found.decidedBy.id } : {}), kind: "confirmation" };
       confirmedInput = fingerprintOf(id, given);
       askAgain = async (again?: ConfirmedAct) => {
         if (pinned) return stale();
@@ -1209,7 +1248,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         ...(context.delegation?.trust && { trust: context.delegation.trust }),
         ...(confirmation && asks?.decision === "forbidden" ? { exceptedRule: asks.rule.key } : context[admittedReach]?.exceptedRule && confirmedInput ? { exceptedRule: context[admittedReach].exceptedRule } : {}) } };
     }
-    return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey, trusted, planned: undefined as Act | undefined, answered: undefined as { value: unknown } | undefined };
+    return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, verifiedConfirmation, askAgain, callerKey, trusted, planned: undefined as Act | undefined, answered: undefined as { value: unknown } | undefined };
   }
 
   /**
@@ -1321,7 +1360,13 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       if (!resumed && !context.preview) await grantCheck(true);
       // The capability is handed what was confirmed, which equals what it resolves to now, so that it acts on that and
       // not on what it reads again later (issue #479); a call it makes in turn is not handed this one's.
-      const acting = held ? withAuditNotes(Object.assign({ ...context }, { [confirmedActKey]: held }), operation) : withoutConfirmed(context, operation);
+      const baseActing = withoutConfirmed(context, operation);
+      const acting = held || admission.verifiedConfirmation
+        ? withAuditNotes(Object.assign({ ...baseActing }, {
+            ...(held ? { [confirmedActKey]: held } : {}),
+            ...(admission.verifiedConfirmation ? { [verifiedConfirmationKey]: admission.verifiedConfirmation } : {}),
+          }), operation)
+        : baseActing;
       const invoke = () => capability.run(given as Record<string, unknown>, acting, signal);
       output = resumed ? resumed.output : await (context.delegation?.task ? taskPrincipal.run(acting, invoke) : invoke());
     } catch (caught) {

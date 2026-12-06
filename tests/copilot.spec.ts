@@ -263,7 +263,8 @@ async function officeModelContext() {
   const requests: { tools: string[]; messages: { role: string; content: string }[] }[] =
     await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json();
   const first = requests.find(entry => entry.messages?.some(message => message.role === "user"))!;
-  const context = first.messages.find(message => message.content?.includes("<context>"))!.content.split("<context>")[1].split("</context>")[0];
+  const contextMessage = first.messages.find(message => /<context-[0-9a-f]+>/.test(message.content ?? ""))!.content;
+  const context = /<context-([0-9a-f]+)>([\s\S]*?)<\/context-\1>/.exec(contextMessage)![2];
   return { requests, first, context: JSON.parse(context) };
 }
 
@@ -353,7 +354,8 @@ test("the assistant summarizes the selected Docs passage without reading its nei
   const requests: { messages: { role: string; content: string }[] }[] =
     await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json();
   const messages = requests.find(entry => entry.messages?.some(message => message.role === "user"))!.messages;
-  const context = messages.find(message => message.content?.includes("<context>"))!.content.split("<context>")[1].split("</context>")[0];
+  const contextMessage = messages.find(message => /<context-[0-9a-f]+>/.test(message.content ?? ""))!.content;
+  const context = /<context-([0-9a-f]+)>([\s\S]*?)<\/context-\1>/.exec(contextMessage)![2];
   expect(JSON.parse(context)).toMatchObject({ provider: "office.doc", readOnDemand: [{ tool: "office_doc_read", input: { id, range } }] });
   expect(JSON.stringify(messages)).not.toContain(selected);
   expect(requests.some(entry => entry.messages?.some(message => message.role === "tool" && message.content.includes(selected)))).toBe(true);
@@ -705,7 +707,7 @@ test.describe("voice input in the composer (V2)", () => {
     const { run } = (await capability(request, "copilot.run.read", { id })).body;
     expect([run.input, run.prompt, run.target.resource.id, run.context.sight]).toEqual(["voice", "What do the costs add up to?", sheet, "content"]);
     const [asked] = await modelAsked();
-    expect(asked.messages[0].content).toMatch(/<context>[\s\S]*"name": "Budget"/);
+    expect(asked.messages[0].content).toMatch(/<context-[0-9a-f]+>[\s\S]*"name": "Budget"/);
     expect(asked.messages.at(-1)).toEqual({ role: "user", content: "What do the costs add up to?" });
 
     // A typed turn carries no mark, and the conversation found again in the history still shows which was spoken.

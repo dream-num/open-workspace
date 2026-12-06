@@ -453,9 +453,10 @@ export const defaultPostSubmit = (): FormPostSubmit => ({
 });
 
 /**
- * Evaluates Google Forms mandatory sign-in rules (BP56 C.3, Part F):
+ * Evaluates Google Forms mandatory sign-in rules (BP56 C.3, Part F, S3-L2):
  * Any of `limitOneResponse`, `allowEditAfterSubmit`, `collectIdentity === "verified"`,
- * `anonymousInternal`, or any `file_upload` question requires sign-in and refuses unauthenticated access.
+ * `anonymousInternal`, `file_upload`, `person`, or `department` questions requires sign-in
+ * and refuses unauthenticated access.
  */
 export function evaluateSignInRequirement(form: Pick<FormDefinition, "publishing" | "questions">): {
   required: boolean;
@@ -467,5 +468,6 @@ export function evaluateSignInRequirement(form: Pick<FormDefinition, "publishing
   if (form.publishing.collectIdentity === "verified") reasons.push("verified_identity");
   if (form.publishing.anonymousInternal) reasons.push("anonymous_internal");
   if (form.questions.some((q) => q.type === "file_upload")) reasons.push("file_upload_question");
+  if (form.questions.some((q) => q.type === "person" || q.type === "department")) reasons.push("directory_question");
   return { required: reasons.length > 0, reasons };
 }

@@ -1,4 +1,5 @@
 import { agentFaceSchema } from "@open-workspace/core/agent-face";
+import { attentionLevels, attentionStates } from "@open-workspace/core/attention";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { PUSH_PAYLOAD_VERSION, pushServices, type DeviceRegistration } from "@open-workspace/core/notification";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -23,6 +24,11 @@ const notification = answer({
   resource: answer({ type: { type: "string" }, id: { type: "string" } }), actor: person, at: { type: "integer", description: "When it happened, in milliseconds since 1970." },
   personalAgent: answer({ id: { type: "string" }, name: { type: "string" }, face: agentFaceSchema, state: { type: "string", enum: ["waiting", "done", "blocked"] } }, ["id", "name", "state"]),
   readAt: { type: "integer" }, urgency: { type: "string", enum: ["normal", "high"] },
+  level: { type: "string", enum: [...attentionLevels] },
+  kind: { type: "string" },
+  state: { type: "string", enum: [...attentionStates] },
+  decision: { type: "boolean" },
+  requiresDetailReview: { type: "boolean" },
 }, ["id", "app", "category", "title", "at", "urgency"]);
 const unread = { type: "integer", description: "How many of the caller's notifications are unread, in all." };
 const preferences = answer({

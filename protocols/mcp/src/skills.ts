@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { WorkspaceError, type HintChannel } from "@open-workspace/core/errors";
-import { skillText, type ServerSkill, type ServerSkills, type SkillReader } from "@open-workspace/server-core/server-skills";
+import { mayAdminister, skillText, type ServerSkill, type ServerSkills, type SkillReader } from "@open-workspace/server-core/server-skills";
 
 /*
  * The way to work with the workspace, given to agents by the server itself and versioned with it (AGF-018, decision
@@ -41,7 +42,11 @@ export function skillEntry(skill: ServerSkill) {
 const channelOf = (channel: string): HintChannel => channel === "mcp" ? "mcp" : "http";
 
 /** The skills as capabilities: the same bytes for clients that read no skills, and for the command line. */
-export function skillCapabilities(skills: ServerSkills, version: string): Capability[] {
+export function skillCapabilities(
+  skills: ServerSkills,
+  version: string,
+  hasAdminAccess?: (context: ExecutionContext) => Promise<boolean>,
+): Capability[] {
   const base = {
     version: 1, module: "workspace", kind: "query", effect: "none", idempotent: true, openWorld: false, execution: "inline",
     channels: ["http", "mcp", "cli"], requires: { scopes: ["read"] }, toolsets: ["core"],
@@ -53,7 +58,12 @@ export function skillCapabilities(skills: ServerSkills, version: string): Capabi
     audience: { enum: ["everyone", "administrators"], description: "Who it is for. A skill for administrators is listed only for a caller who may administer." },
   } } as const;
   const summaryOf = ({ name, description, audience }: ServerSkill) => ({ name, description, version, uri: skillUri(name), audience });
-  const reader = (context: SkillReader): SkillReader => ({ scopes: context.scopes, ...(context.role ? { role: context.role } : {}), ...(context.delegation ? { delegation: context.delegation } : {}) });
+  const reader = async (context: ExecutionContext): Promise<SkillReader> => {
+    const baseReader: SkillReader = { scopes: context.scopes, ...(context.role ? { role: context.role } : {}), ...(context.delegation ? { delegation: context.delegation } : {}) };
+    if (mayAdminister(baseReader) || !hasAdminAccess || (context.delegation && context.delegation.administer !== true)) return baseReader;
+    const adminAccess = await hasAdminAccess(context).catch(() => false);
+    return adminAccess ? { ...baseReader, adminAccess: true } : baseReader;
+  };
   return [{
     definition: {
       ...base, id: "workspace.skills.list", acts: [{ act: "read", resource: "workspace.skill" }],
@@ -61,7 +71,7 @@ export function skillCapabilities(skills: ServerSkills, version: string): Capabi
       input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "array", items: summary },
     },
-    run: (_input, context) => skills.for(reader(context)).map(summaryOf),
+    run: async (_input, context) => skills.for(await reader(context)).map(summaryOf),
   }, {
     definition: {
       ...base, id: "workspace.skills.get", acts: [{ act: "read", resource: "workspace.skill" }],
@@ -69,13 +79,14 @@ export function skillCapabilities(skills: ServerSkills, version: string): Capabi
       input: { type: "object", required: ["name"], examples: [{ name: "core" }], additionalProperties: false, properties: { format: { enum: ["http", "cli", "mcp"] }, name: { type: "string", description: "The skill's name, such as core.", examples: ["core"] } } },
       output: { type: "object", required: [...summary.required, "text"], properties: { ...summary.properties, text: { type: "string", description: "The skill, as Markdown with its frontmatter." } } },
     },
-    run: (input, context) => {
+    run: async (input, context) => {
       const { name, format } = input as { name: string; format?: HintChannel };
-      const skill = skills.find(name, reader(context));
+      const resolvedReader = await reader(context);
+      const skill = skills.find(name, resolvedReader);
       if (!skill) {
         // A skill that is not for the caller answers exactly as a name nobody has, and the names allowed are the caller's.
         throw new WorkspaceError("not_found", `There is no skill ${name}.`, {
-          detail: { fields: ["name"], allowed: { name: skills.for(reader(context)).map((each) => each.name) } }, hintCapabilities: ["workspace.skills.list"], hint: "List the skills with `workspace.skills.list`.",
+          detail: { fields: ["name"], allowed: { name: skills.for(resolvedReader).map((each) => each.name) } }, hintCapabilities: ["workspace.skills.list"], hint: "List the skills with `workspace.skills.list`.",
         });
       }
       return { ...summaryOf(skill), text: skillText(skill.text, format ?? channelOf(context.channel)) };

@@ -3,6 +3,7 @@ import { indexPdf } from "./knowledge-pdf.ts";
 import { addPassage, officePassages } from "./knowledge.ts";
 import { officeCanonicalPassages } from "./knowledge-canonical.ts";
 import { mkdir } from "node:fs/promises";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { resolve } from "node:path";
 import { UniverInstanceType } from "@univerjs/core";
@@ -48,6 +49,7 @@ import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { peopleOf } from "./people.ts";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { SettingError, turnedOffReason, WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
+import { isAllowedOrigin, parseTrustedProxies, requestTransport } from "@open-workspace/server-core/transport";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import type { UnitAction } from "@univerjs/protocol";
 import { checklistCommitDatabase, checklistSubmission } from "./checklist-commit.ts";
@@ -182,9 +184,26 @@ export const exchange: ServerModule = {
     // On several machines the endpoint shares its rooms and session tickets through the bus (N4, cluster.ts).
     const nodes = collaborationNodes(service, bus, { log: (message) => app.log.warn(message) });
     const transport = createNodeTransport();
+    const trustedProxy = parseTrustedProxies(config.trustedProxies ?? []);
+    const stateChanging = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+    const setSecurityHeaders = (req: IncomingMessage, res: ServerResponse) => {
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      res.setHeader("X-Frame-Options", "DENY");
+      res.setHeader("Cache-Control", "private, no-store");
+      if (requestTransport(req, trustedProxy).encrypted) {
+        res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+      }
+    };
     // The SDK's routes are told who is asking the same way the workspace's own are, and in which organization:
     // every check behind them asks the workspace with that context (collaboration.ts).
     transport.use(async (context, next) => {
+      setSecurityHeaders(context.incomingMessage, context.response);
+      if (stateChanging.has(context.incomingMessage.method ?? "") && !isAllowedOrigin(context.incomingMessage, config.url, trustedProxy)) {
+        context.response.writeHead(403, { "Content-Type": "application/json", "Cache-Control": "no-store" })
+          .end(JSON.stringify({ code: "forbidden", message: "Cross-origin state-changing requests are not allowed." }));
+        return;
+      }
       const principal = await identify(context.incomingMessage);
       if (!principal || !principal.workspace) {
         context.response.writeHead(principal ? 403 : 401, { "Content-Type": "application/json" })
@@ -212,7 +231,13 @@ export const exchange: ServerModule = {
     // editors reconnect, through the way in, to a collab process that stays, from the revision they had (N4).
     const upgraded = new Set<Socket>();
     transport.useUpgrade(async (context, next) => {
-      if (!await identify(context.incomingMessage)) return context.reject(401, "Sign in to use the workspace.");
+      if (!isAllowedOrigin(context.incomingMessage, config.url, trustedProxy)) {
+        return context.reject(403, "Cross-origin collaboration connections are not allowed.");
+      }
+      const principal = await identify(context.incomingMessage);
+      if (!principal) return context.reject(401, "Sign in to use the workspace.");
+      if (!principal.workspace) return context.reject(403, "You are not a member of an organization in this workspace yet.");
+      if (!await isOn(principal.workspace.id)) return context.reject(403, turnedOffReason("exchange"));
       const busy = nodes.refusal(context.incomingMessage.url);
       if (busy) return context.reject(503, busy.body.message);
       const socket = context.incomingMessage.socket;
@@ -489,7 +514,12 @@ export const exchange: ServerModule = {
         const pptx = await exportToBuffer(request.body, { type: UniverInstanceType.UNIVER_BOARD, format: ExchangeFormat.PPTX });
         return reply.type("application/vnd.openxmlformats-officedocument.presentationml.presentation").send(Buffer.from(pptx));
       } catch (error) {
-        return reply.code(422).send({ message: error instanceof Error ? error.message : String(error) });
+        app.log.warn({ err: error }, "Whiteboard export failed");
+        const raw = error instanceof Error ? error.message : String(error);
+        const message = /nothing to export|empty|no (?:exportable )?elements|no page/i.test(raw)
+          ? "This whiteboard has nothing to export yet."
+          : "The whiteboard could not be exported.";
+        return reply.code(422).send({ message });
       }
     });
 

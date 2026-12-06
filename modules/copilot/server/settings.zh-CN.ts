@@ -98,6 +98,18 @@ export default {
     description: "空间智能体提议个人待办及发送待办提醒的最高权限：从不、先询问，或允许。",
     options: { "ask": "先询问", "free": "允许（由管理员决定）", "never": "从不" },
   },
+  "copilot.agentWakeConcurrency": {
+    label: "每组织并发主动唤醒数",
+    description: "本组织在 copilot.agents 队列上可同时运行的主动唤醒任务上限（默认 4，最高 64）。当团队采用 1 分钟唤醒频率时可按需提高。",
+  },
+  "copilot.agentWakeMinMinutes": {
+    label: "允许的最短唤醒间隔（分钟）",
+    description: "下级范围可选择的最快主动检查间隔（1 至 1440 分钟，默认 10 分钟）。下级范围只能收紧（调大），不可放宽；在组织级别显式配置（如设为 1）后，才允许部门、群组或个人在该下限内提高频率。",
+  },
+  "copilot.agentWakeMinutes": {
+    label: "秘书检查间隔（分钟）",
+    description: "个人秘书在工作时段内主动检查的间隔分钟数（1 至 1440 分钟，默认 10 分钟）。下级范围只能选择更低频，除非上级允许。",
+  },
   "copilot.agentWakeSchedule": {
     label: "秘书定期检查",
     description: "设置个人秘书在员工工作时段内检查待办的频率。与员工相关的事件也能唤起秘书。",

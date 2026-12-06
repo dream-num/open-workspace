@@ -17,6 +17,7 @@ import type { BusySource } from "@open-workspace/server-core/busy";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { SharedPlaces } from "@open-workspace/server-core/directory";
 import type { Events } from "@open-workspace/server-core/events";
+import type { LearningCapturePort } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { SpaceTodoItem, SpaceTodoProposal, SpaceTodos } from "@open-workspace/server-core/space-todos";
@@ -87,6 +88,8 @@ export function todoService(options: {
   repository: TodoRepository; events: Events; time: ITimeService; authorization?: Authorization; memberships?: Memberships; notifications?: Notifications;
   checkMinutes?: (context: ExecutionContext, id: string) => Promise<void>;
   canReadMessage?: (context: ExecutionContext, conversation: string, message: string, thread?: string) => Promise<boolean>;
+  canReadMailbox?: (context: ExecutionContext, mailbox: string) => Promise<boolean>;
+  learningCapture?: () => LearningCapturePort | undefined;
   agentWork?: ReturnType<typeof todoAgentWork>;
   /** Asks for a reminder at an instant (milliseconds), as a task. Without tasks there are no reminders. */
   schedule?: (context: ExecutionContext, item: string, dueAt: number) => Promise<void>;
@@ -306,6 +309,7 @@ export function todoService(options: {
     let open = cache.get(key);
     if (open === undefined) {
       if (message) open = !!options.canReadMessage && await options.canReadMessage(context, source.id, message.id, message.thread);
+      else if (source.type === "mail.mailbox") open = !!options.canReadMailbox && await options.canReadMailbox(context, source.id);
       else open = source.type === "minutes.summary" ? !!options.checkMinutes && await options.checkMinutes(context, source.id).then(() => true, () => false) : authorization
         ? await authorization.check(context, ref(context.workspace, source.type, source.id), "read").then(() => true, () => false)
         : record.createdBy.for === context.actor.id || record.createdBy.id === context.actor.id;
@@ -390,8 +394,60 @@ export function todoService(options: {
   }
   async function remindLater(context: ExecutionContext, before: TodoRecord | undefined, after: TodoRecord) {
     const due = after.state === "open" ? dueAt(after.due) : undefined;
-    if (!schedule || due === undefined || (before && before.state === "open" && dueAt(before.due) === due)) return;
-    await schedule(context, after.id, due).catch(() => undefined);
+    if (schedule && due !== undefined && !(before && before.state === "open" && dueAt(before.due) === due)) {
+      await schedule(context, after.id, due).catch(() => undefined);
+    }
+    await notifyDueAttention(context, before, after);
+  }
+  /** Surfaces tasks due today or overdue into the Part K Attention inbox (P1 by default; P0 for process deadlines). */
+  async function notifyDueAttention(context: ExecutionContext, before: TodoRecord | undefined, after: TodoRecord) {
+    if (!notifications || after.state !== "open" || !after.due) return;
+    const zone = context.localization?.timeZone ?? "UTC";
+    const today = time.today(zone);
+    const isOverdue = overdue(after, zone);
+    const isDueToday = after.due.date === today;
+    if (!isOverdue && !isDueToday) return;
+    if (before && before.state === "open" && before.due?.date === after.due.date && dueAt(before.due) === dueAt(after.due)) return;
+    const isProcessDeadline = after.source?.type === "approvals.request" || after.source?.type === "forms.form" || after.source?.type === "automation.run";
+    const deadlineAt = dueAt(after.due) ?? Date.parse(`${after.due.date}T23:59:59.000Z`);
+    const fingerprint = createHash("sha256").update(`todos.item.complete:${after.id}:${after.version}`).digest("hex").slice(0, 16);
+    await notifications.notify(context, {
+      recipients: [after.owner],
+      includeActor: true,
+      app: "todos",
+      category: "reminder",
+      key: `todos:${after.id}:due:${after.due.date}`,
+      link: `/#/calendar/tasks/item/${after.id}`,
+      resource: { type: TODO, id: after.id },
+      title: isOverdue
+        ? { id: "todos.notify.overdue", params: { title: after.title, date: after.due.date } }
+        : { id: "todos.notify.dueToday", params: { title: after.title } },
+      urgency: isProcessDeadline ? "high" : "normal",
+      attention: {
+        kind: "todos.task.due",
+        level: isProcessDeadline ? "P0" : "P1",
+        levelReason: isProcessDeadline
+          ? "Process deadline task due today or overdue"
+          : isOverdue
+            ? `Task overdue since ${after.due.date}`
+            : "Task due today",
+        decision: true,
+        deadlineAt,
+        actions: [
+          {
+            id: "complete",
+            label: "Mark completed",
+            capability: "todos.item.complete",
+            input: { item: after.id },
+            fingerprint,
+            primary: true,
+          },
+        ],
+        account: after.notes ?? `Task "${after.title}" is ${isOverdue ? "overdue" : "due today"} (${after.due.date}).`,
+        secondLevelLinks: [{ kind: "task", label: "Open in Tasks", href: `/#/calendar/tasks/item/${after.id}` }],
+        canUndo: true,
+      },
+    }).catch(() => undefined);
   }
   function checkVersion(record: TodoRecord, expected: number | undefined) {
     if (expected !== undefined && record.version !== expected) throw new WorkspaceError("conflict", `This to-do is at version ${record.version}. Read it again and make the change from there.`);
@@ -408,6 +464,12 @@ export function todoService(options: {
   async function checkedSource(context: ExecutionContext, source: TodoSource): Promise<TodoSource> {
     if (source.type === "chat.conversation" && source.anchor?.kind === "message" && !await options.canReadMessage?.(context, source.id, source.anchor.id, source.anchor.thread))
       throw new WorkspaceError("not_found", "The source message is no longer readable.");
+    if (source.type === "mail.mailbox") {
+      if (!await options.canReadMailbox?.(context, source.id)) {
+        throw new WorkspaceError("not_found", "There is no such mailbox, or you cannot read it: a to-do keeps only a source its maker may read.");
+      }
+      return { type: source.type, id: source.id, ...(source.anchor ? { anchor: source.anchor } : {}) };
+    }
     if (authorization) {
       await authorization.check(context, ref(context.workspace, source.type, source.id), "read").catch(() => {
         throw new WorkspaceError("not_found", "There is no such source, or you cannot read it: a to-do keeps only a source its maker may read.");
@@ -488,6 +550,20 @@ export function todoService(options: {
     });
     if (result.next) await remindLater(context, undefined, result.next);
     if (input.skip) await remindLater(context, record, result.item);
+    if (!input.skip) {
+      const zone = context.localization?.timeZone ?? "UTC";
+      const onTime = !overdue(record, zone);
+      if (onTime) {
+        await options.learningCapture?.()?.recordAiOutcome(context, {
+          app: "todos",
+          outcome: "accepted",
+          capabilityIds: ["todos.item.complete"],
+          objectTypes: [TODO, ...(record.source ? [record.source.type] : [])],
+          sourceResourceType: record.source?.type ?? TODO,
+          sourceResourceId: record.source?.id ?? record.id,
+        }).catch(() => undefined);
+      }
+    }
     return { item: await one(context, result.item, level), ...(result.next ? { next: await one(context, result.next, level) } : {}) };
   }
 
@@ -1125,10 +1201,33 @@ export function todoService(options: {
       const record = await repository.todo(context.workspace, input.item);
       if (!record || record.state !== "open" || dueAt(record.due) !== input.at || !notifications) return { told: [] };
       const due = record.due as { date: PlainDate; time: string; timeZone: TimeZoneId };
+      const isProcessDeadline = record.source?.type === "approvals.request" || record.source?.type === "forms.form" || record.source?.type === "automation.run";
+      const fingerprint = createHash("sha256").update(`todos.item.complete:${record.id}:${record.version}`).digest("hex").slice(0, 16);
       return notifications.notify(context, {
         recipients: [record.owner], app: "todos", category: "reminder", key: `todos:${record.id}:reminder:${input.at}`, includeActor: true,
         link: `/#/calendar/tasks/item/${record.id}`, resource: { type: TODO, id: record.id },
         title: { id: "todos.notify.reminder", params: { title: record.title, at: { instant: instant(input.at), timeZone: due.timeZone, style: "time" } } },
+        urgency: isProcessDeadline ? "high" : "normal",
+        attention: {
+          kind: "todos.task.due",
+          level: isProcessDeadline ? "P0" : "P1",
+          levelReason: isProcessDeadline ? "Process deadline task reminder" : "Task due reminder",
+          decision: true,
+          deadlineAt: input.at,
+          actions: [
+            {
+              id: "complete",
+              label: "Mark completed",
+              capability: "todos.item.complete",
+              input: { item: record.id },
+              fingerprint,
+              primary: true,
+            },
+          ],
+          account: record.notes ?? `Task "${record.title}" is due soon.`,
+          secondLevelLinks: [{ kind: "task", label: "Open in Tasks", href: `/#/calendar/tasks/item/${record.id}` }],
+          canUndo: true,
+        },
       });
     },
   };

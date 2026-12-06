@@ -361,6 +361,10 @@ export interface AppsRepository {
 
   /** Drops codes that ran out and tokens that ended long ago. */
   sweep(now: number): Promise<void>;
+  /** Deletes stale ungranted dynamically registered clients older than `olderThan` (S3-H3). */
+  pruneUnusedClients(olderThan: number): Promise<number>;
+  /** Counts ungranted dynamically registered clients currently retained in `oauth_clients` (S3-H3). */
+  countUnusedClients(): Promise<number>;
   atomically<T>(change: (store: AppsRepository) => Promise<T>): Promise<T>;
   /**
    * Agents' appointments to one place (AX1), where the store keeps them: beside the grants, with transactions of

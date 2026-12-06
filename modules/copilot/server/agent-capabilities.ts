@@ -81,7 +81,7 @@ export const agentEvents: EventDefinition[] = [
   },
   {
     type: "copilot.policy.changed", version: 1, description: "A rule of people's agents changed at a level: the organization's, a group's or a person's own. It applies from the next call, also inside a run that is going.",
-    data: { type: "object", required: ["scope", "rules"], properties: { scope: { type: "string", enum: ["organization", "group", "person"] }, rules: { type: "array", items: { type: "string" } }, user: { type: "string", description: "Whose rules, for a person's." } } },
+    data: { type: "object", required: ["scope", "rules"], properties: { scope: { type: "string", enum: ["organization", "department", "group", "person"] }, rules: { type: "array", items: { type: "string" } }, user: { type: "string", description: "Whose rules, for a person's." } } },
   },
 ];
 

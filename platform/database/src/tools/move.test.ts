@@ -38,6 +38,7 @@ import { postgresFiles } from "../postgres/files.ts";
 import type { ModelBudgetReservation } from "@open-workspace/models-server/repository";
 import { postgresModels } from "../postgres/models.ts";
 import { postgresLearning } from "../postgres/learning.ts";
+import { postgresProcessOps } from "../postgres/process-ops.ts";
 import { postgresPendingChanges } from "../postgres/pending-changes.ts";
 import { sqlitePendingChanges } from "../sqlite/pending-changes.ts";
 import { postgresApprovals } from "../postgres/approvals.ts";
@@ -67,6 +68,7 @@ import { postgresKnowledge } from "../postgres/knowledge.ts";
 import { sqliteKnowledge } from "../sqlite/knowledge.ts";
 import { sqliteModels } from "../sqlite/models.ts";
 import { sqliteLearning } from "../sqlite/learning.ts";
+import { sqliteProcessOps } from "../sqlite/process-ops.ts";
 import { sqliteApprovals } from "../sqlite/approvals.ts";
 import { sqliteSites } from "../sqlite/sites.ts";
 import { sqliteNotifications } from "../sqlite/notifications.ts";
@@ -82,6 +84,8 @@ import { defaultSpecialCases, defaultTimeoutConfig } from "@open-workspace/core/
 import { sqliteOffice } from "../sqlite/office.ts";
 import { sqliteSecurityAlerts } from "../sqlite/security-alerts.ts";
 import { postgresSecurityAlerts } from "../postgres/security-alerts.ts";
+import { sqliteAiops } from "../sqlite/aiops.ts";
+import { postgresAiops } from "../postgres/aiops.ts";
 import { sqliteRetention } from "../sqlite/retention.ts";
 import { postgresRetention } from "../postgres/retention.ts";
 import { sqliteStorageQuota } from "../sqlite/storage-quota.ts";
@@ -502,6 +506,70 @@ async function seeded() {
     baselineModel: { connection: "c1", model: "small" }, candidateModel: { connection: "c1", model: "small" },
     evaluationId: "eval-move-1", percentage: 50, status: "active", version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
   });
+  // BP59 Process Operations + Learning Loop tables (migrations 665-674).
+  const processOps = sqliteProcessOps(database);
+  await processOps.putAiRelease({
+    id: "airel-move-1", workspace: "default", versionNumber: 1, name: "Baseline Release v1", description: "Initial snapshot",
+    status: "active",
+    config: {
+      roles: { chat: { model: { connection: "c1", model: "small" } } },
+      useOverrides: {}, taskOverrides: {}, skills: {}, prompts: { "expense.pre_review": "v1" },
+      secretaryRules: {}, pendingChangePolicy: {}, attentionPolicy: {}, softwareVersion: "0.1.0",
+    },
+    createdBy: "u-ada", createdAt: now, promotedAt: now,
+  });
+  await processOps.putReplay({
+    id: "rep-move-1", workspace: "default", releaseId: "airel-move-1", status: "passed",
+    budgetEstimateUsd: 0.25, actualCostUsd: 0.21, caseCount: 7,
+    tolerance: { maxAccuracyDrop: 0.02, maxRubricDrop: 0.05, maxOutcomeDrop: 0.02, minPairwiseWinOrTieRate: 0.45 },
+    scores: {
+      overallBaselineAccuracy: 0.95, overallCandidateAccuracy: 0.96, overallBaselineRubric: 0.9, overallCandidateRubric: 0.91,
+      overallBaselineOutcome: 0.95, overallCandidateOutcome: 0.96, candidateWins: 2, baselineWins: 0, ties: 5,
+      interceptedSideEffects: 7, realSideEffectsExecuted: 0, capturedCasesCount: 0, simulatedCasesCount: 7, byProcess: [],
+    },
+    failingCases: [], passed: true, ranBy: "u-ada", ranAt: now,
+  });
+  await processOps.putReleaseRollout({
+    id: "rroll-move-1", workspace: "default", releaseId: "airel-move-1", mode: "department", departmentIds: ["dept-eng"],
+    guardrails: { processSlug: "expense-claim", minFirstPassYield: 0.85 }, status: "promoted",
+    startedBy: "u-ada", startedAt: now, endedAt: now + 10,
+  });
+  await processOps.addCallTrace({
+    id: "trace-move-1", workspace: "default", useId: "copilot.chat", taskId: "task-move-1", processId: "proc-move-1",
+    stepName: "pre_review", correlationId: "corr-move-1", releaseId: "airel-move-1", connectionId: "c1", modelId: "small",
+    departmentId: "dept-eng", latencyMs: 120, tokensIn: 100, tokensOut: 40, costUsd: 0.001, status: "done",
+    fallbackUsed: false, redactedIo: { promptSummary: "Check [MONEY_1]", outputSummary: "approve", redacted: true }, createdAt: now,
+  });
+  await processOps.putTask({
+    id: "task-move-1", workspace: "default", useId: "copilot.chat", name: "Expense Pre-Review", description: "Checks expense policy",
+    inputSchema: { type: "object" }, outputSchema: { type: "object" }, metricName: "routing_accuracy",
+    ownerUserId: "u-ada", constraints: { privateOnly: false, costCeilingUsd: 0.05 }, createdAt: now, updatedAt: now,
+  });
+  await processOps.putProcess({
+    id: "proc-move-1", workspace: "default", slug: "expense-claim", name: "Expense Claim", sourceKind: "declared",
+    sourceRefId: "tmpl-move-1", slo: { maxCycleTimeMs: 86_400_000, minFirstPassYield: 0.9 },
+    steps: [{ id: "pre_review", name: "Pre-Review", app: "approvals", aiTaskId: "task-move-1", transitionsTo: ["approve"] }],
+    createdAt: now, updatedAt: now,
+  });
+  await processOps.addProcessInstance({
+    id: "pinst-move-1", workspace: "default", correlationId: "corr-move-1", processId: "proc-move-1", departmentId: "dept-eng",
+    participantCount: 1, startedAt: now, completedAt: now + 60_000, dueAt: now + 3_600_000, reworkCount: 0,
+    modelCostUsd: 0.001, satisfactionScore: 4.8, outcome: "completed", stepDurationsMs: { pre_review: 15_000 },
+  });
+  await processOps.putProposal({
+    id: "prop-move-1", workspace: "default", kind: "flow", targetScope: "personal", targetUserId: "u-ada",
+    patternKey: "monday:weekly-sales-report", title: "Automate weekly sales report", description: "4 Mondays running",
+    draftPayload: { schedule: "FREQ=WEEKLY;BYDAY=MO" }, evidenceCount: 4, status: "proposed", createdAt: now,
+  });
+  await processOps.putConsentAck({
+    workspace: "default", departmentId: "dept-eng", acknowledgedBy: "u-ada",
+    euWorksCouncilConfirmed: true, jpAppiNoticeConfirmed: true, acknowledgedAt: now,
+  });
+  await processOps.putTrainedAsset({
+    id: "asset-move-1", workspace: "default", name: "Expense Pre-Review LoRA v1", baseModel: "Qwen2.5-7B-Instruct",
+    baseLicense: "Apache-2.0", sensitivityLabelId: "label-restricted", encryptedRef: "enc://models/asset-move-1",
+    status: "evaluated", registeredBy: "u-ada", evaluatedBy: "u-ada", evaluatedAt: now + 5, evaluationRef: "rep-move-1", createdAt: now,
+  });
   // BP55 Step 2 approvals tables (migrations 635-639): templates, versions, requests, steps, comments, chat cards, away delegates, agent delegations.
   const approvals = sqliteApprovals(database);
   await approvals.putTemplate({
@@ -694,6 +762,34 @@ async function seeded() {
   await notifications.putPreference({ workspace: "default", user: "u-ada", app: "chat", inApp: true, push: false, changedAt: now });
   await notifications.putDevice({ id: "d1", workspace: "default", user: "u-ada", service: "apns", token: "token", voipToken: "voip", appId: "org.example.workspace", name: "Ada's iPhone", createdAt: now, seenAt: now });
   await notifications.putDelivery({ notification: "n1", device: "d1", state: "sent", at: now });
+  await notifications.putAttentionItem({
+    workspaceId: "default", id: "n1", userId: "u-ada", app: "office", kind: "notifications.mention",
+    level: "P1", baseLevel: "P2", levelReason: "Mentioned in Q4 budget review", decision: true, state: "presented",
+    deadlineAt: now + 3_600_000, actionsJson: JSON.stringify([{ id: "confirm", label: "Confirm", capability: "notifications.notification.read", fingerprint: "fp-move-1", primary: true }]),
+    requiresDetailReview: false, accountText: "Secretary summarized the comment.", factsJson: JSON.stringify({ kind: "request", summaryLines: ["1 comment waiting"] }),
+    evidenceJson: JSON.stringify([{ label: "Budget sheet", link: "/d/f1", status: "ok" }]),
+    effectJson: JSON.stringify({ canUndo: true, summary: "Marks comment handled" }),
+    secondLevelLinksJson: JSON.stringify([{ kind: "document", label: "Open the document", href: "/d/f1" }]),
+    canUndo: true, provenanceJson: JSON.stringify({ triggerKind: "person", outsideOrg: false, suggestedByContent: false }),
+    escalatedCount: 0, presentedAt: now + 5, popupSuppressed: false, createdAt: now, updatedAt: now + 5,
+  });
+  await notifications.addAttentionHistory({
+    workspaceId: "default", id: "att-hist-1", itemId: "n1", at: now, event: "created", actorId: "u-ada", actorName: "Ada", via: "app",
+    detailJson: JSON.stringify({ level: "P1" }),
+  });
+  await notifications.putAttentionPreferences({
+    workspaceId: "default", userId: "u-ada", allowP0OutsideHours: true, cardCollapseSeconds: 30,
+    desktopKindsJson: JSON.stringify(["approvals.request.pending"]), digestTimesJson: JSON.stringify(["09:00", "17:00"]),
+    digestMail: false, mutedKindsJson: JSON.stringify([]), kindAdjustmentsJson: JSON.stringify({}), delegateUserId: "u-grace", updatedAt: now,
+  });
+  await notifications.addAttentionMetricEvent({
+    workspaceId: "default", id: "att-met-1", itemId: "n1", userId: "u-ada", departmentId: "dept-eng",
+    kind: "notifications.mention", level: "P1", eventType: "presented", openedBeforeDecide: false, day: "2026-11-20", at: now + 5,
+  });
+  await notifications.upsertP0CapAlert({
+    workspaceId: "default", id: "p0-cap-1", day: "2026-11-20", userKey: "hash-u-ada", p0Count: 6, cap: 5,
+    topKindsJson: JSON.stringify(["admin.incident"]), createdAt: now + 10,
+  });
   await sqliteRecordings(database).atomically(store => store.add({ id: "recording", workspace: "default", call: "call", origin: { type: "meet.meeting", id: "meeting" },
     mode: "audio", quality: "screen_hd", state: "ready", startedBy: { id: "u-ada", name: "Ada" }, operationId: "capture", requestedAt: now, startedAt: now,
     originTimeZone: "Europe/Paris", endedAt: now + 1000, updatedAt: now + 1000, revision: 3, objects: [], tracks: [], marks: [], gaps: [] }));
@@ -761,6 +857,29 @@ async function seeded() {
     resourceType: "identity.ssoprovider", resourceId: "idp-move", eventCount: 2,
     firstSeenAt: now, lastSeenAt: now + 200, assignee: "u-ada", resolutionNote: "Reviewing certificate.",
     updatedBy: "u-ada", updatedAt: now + 300, auditFilter: { kind: "identity.saml.", resource: "idp-move" },
+  });
+  const aiops = sqliteAiops(database);
+  await aiops.saveIncident({
+    id: "inc-move-1", workspaceId: "default", title: "Mail delivery degraded", severity: "p0", state: "investigating",
+    component: "mail.delivery", requiredPrivilege: "mail.policy.manage", ownerUserId: "u-ada", routedUserIds: ["u-ada"],
+    runbookSkill: "ops-mail-delivery", correlationKey: "mail.delivery", diagnosisSummary: "DKIM mismatch and expiring TLS cert.",
+    timeline: [{ id: "tl-1", at: now, kind: "opened", actorId: "u-ada", summary: "Opened incident from correlated signals." }],
+    evidence: [{ id: "ev-1", kind: "mail.bounce_spike", title: "Rising bounces", summary: "Bounce rate 12%", source: "mail", observedAt: now }],
+    actions: [{ id: "act-1", at: now + 100, actorId: "u-ada", runbookSkill: "ops-mail-delivery", stepId: "verify-dns", title: "Verify DNS", status: "verified", verified: true, verificationSummary: "DNS verified" }],
+    linkedAlertIds: ["alert-move-1"], createdAt: now, updatedAt: now + 100,
+  });
+  await aiops.saveRunbookStat({
+    workspaceId: "default", runbookSkill: "ops-mail-delivery", attempts: 3, successes: 2, failures: 1,
+    successRate: 0.6667, updatedAt: now + 100,
+  });
+  await aiops.savePatrolRun({
+    id: "patrol-move-1", workspaceId: "default", ranAt: now + 200,
+    checks: [{ id: "chk-disk", area: "disk", status: "warning", title: "Disk usage", summary: "75% used", requiredPrivilege: "admin.storage.manage", runbookSkill: "ops-disk-and-storage", routedUserIds: ["u-ada"] }],
+    predictions: [{ id: "pred-disk", kind: "disk_full", title: "Disk full projection", summary: "Disk full in about 20 days at this rate.", daysRemaining: 20, projectedAt: "2026-12-26T00:00:00.000Z", requiredPrivilege: "admin.storage.manage", runbookSkill: "ops-disk-and-storage", routedUserIds: ["u-ada"], severity: "p1" }],
+    incidentsOpened: 1, status: "incidents_opened",
+  });
+  await aiops.saveEmergencyStop({
+    workspaceId: "default", active: true, reason: "Containment drill", activatedBy: "u-ada", activatedAt: now + 300, updatedAt: now + 300,
   });
   const retention = sqliteRetention(database);
   await retention.saveRule({
@@ -899,6 +1018,10 @@ function expectedTables() {
     { table: "models_learning_datasets", rows: 1 }, { table: "models_learning_releases", rows: 1 }, { table: "models_learning_release_samples", rows: 1 },
     { table: "models_learning_release_contributors", rows: 1 }, { table: "models_learning_exports", rows: 1 }, { table: "models_learning_erasures", rows: 1 },
     { table: "models_learning_evaluations", rows: 1 }, { table: "models_learning_rollouts", rows: 1 },
+    { table: "models_ai_releases", rows: 1 }, { table: "models_release_replays", rows: 1 }, { table: "models_release_rollouts", rows: 1 },
+    { table: "models_call_traces", rows: 1 }, { table: "models_tasks", rows: 1 }, { table: "models_process_catalog", rows: 1 },
+    { table: "models_process_instances", rows: 1 }, { table: "models_learning_proposals", rows: 1 },
+    { table: "models_learning_consent_acks", rows: 1 }, { table: "models_trained_assets", rows: 1 },
     { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 }, { table: "drive_minutes_documents", rows: 1 }, { table: "drive_ai_organize_plans", rows: 0 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
@@ -908,7 +1031,11 @@ function expectedTables() {
     { table: "copilot_skills", rows: 0 }, { table: "copilot_skill_states", rows: 0 },
     { table: "copilot_connectors", rows: 1 }, { table: "copilot_gems", rows: 1 }, { table: "copilot_research_reports", rows: 1 }, { table: "copilot_daily_briefings", rows: 1 },
     { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
-    { table: "notification_notices", rows: 0 }, { table: "notification_mail_state", rows: 0 }, { table: "organization_glossaries", rows: 1 },
+    { table: "notification_notices", rows: 0 }, { table: "notification_mail_state", rows: 0 },
+    { table: "notifications_attention_items", rows: 1 }, { table: "notifications_attention_history", rows: 1 },
+    { table: "notifications_attention_preferences", rows: 1 }, { table: "notifications_attention_metrics_events", rows: 1 },
+    { table: "notifications_p0_cap_alerts", rows: 1 },
+    { table: "organization_glossaries", rows: 1 },
     { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 }, { table: "knowledge_passage_people", rows: 1 },
     { table: "knowledge_entities", rows: 2 }, { table: "knowledge_relations", rows: 1 }, { table: "knowledge_provenance", rows: 1 },
@@ -1003,6 +1130,10 @@ function expectedTables() {
     { table: "approvals_chat_cards", rows: 1 },
     { table: "approvals_away_delegates", rows: 1 },
     { table: "approvals_agent_delegations", rows: 1 },
+    { table: "admin_incidents", rows: 1 },
+    { table: "admin_incident_runbook_stats", rows: 1 },
+    { table: "admin_patrol_runs", rows: 1 },
+    { table: "admin_emergency_stops", rows: 1 },
   ];
 }
 
@@ -1092,6 +1223,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresDataExports(target).get("default", "export-1"), await sqliteDataExports(source).get("default", "export-1"));
   assert.deepEqual(await postgresExportImports(target).getJob("default", "import-move-1", true), await sqliteExportImports(source).getJob("default", "import-move-1", true));
   assert.deepEqual(await postgresSecurityAlerts(target).get("default", "alert-move-1"), await sqliteSecurityAlerts(source).get("default", "alert-move-1"));
+  const [aiopsBefore, aiopsMoved] = [sqliteAiops(source), postgresAiops(target)];
+  assert.deepEqual(await aiopsMoved.getIncident("default", "inc-move-1"), await aiopsBefore.getIncident("default", "inc-move-1"));
+  assert.deepEqual(await aiopsMoved.getRunbookStat("default", "ops-mail-delivery"), await aiopsBefore.getRunbookStat("default", "ops-mail-delivery"));
+  assert.deepEqual(await aiopsMoved.listPatrolRuns("default", 10), await aiopsBefore.listPatrolRuns("default", 10));
+  assert.deepEqual(await aiopsMoved.getEmergencyStop("default"), await aiopsBefore.getEmergencyStop("default"));
   assert.deepEqual(await postgresRetention(target).getRule("default", "rule-move-1"), await sqliteRetention(source).getRule("default", "rule-move-1"));
   assert.deepEqual(await postgresRetention(target).getHold("default", "hold-move-1"), await sqliteRetention(source).getHold("default", "hold-move-1"));
   assert.deepEqual(await postgresMail(target).externalSync("default", "u-ada", "ada@gmail.test"), await sqliteMail(source).externalSync("default", "u-ada", "ada@gmail.test"));
@@ -1156,6 +1292,17 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await learningMoved.listErasures("default"), await learningBefore.listErasures("default"));
   assert.deepEqual(await learningMoved.listEvaluations("default"), await learningBefore.listEvaluations("default"));
   assert.deepEqual(await learningMoved.listRollouts("default"), await learningBefore.listRollouts("default"));
+  const [poBefore, poMoved] = [sqliteProcessOps(source), postgresProcessOps(target)];
+  assert.deepEqual(await poMoved.listAiReleases("default"), await poBefore.listAiReleases("default"));
+  assert.deepEqual(await poMoved.listReplays("default"), await poBefore.listReplays("default"));
+  assert.deepEqual(await poMoved.listReleaseRollouts("default"), await poBefore.listReleaseRollouts("default"));
+  assert.deepEqual(await poMoved.listCallTraces("default"), await poBefore.listCallTraces("default"));
+  assert.deepEqual(await poMoved.listTasks("default"), await poBefore.listTasks("default"));
+  assert.deepEqual(await poMoved.listProcesses("default"), await poBefore.listProcesses("default"));
+  assert.deepEqual(await poMoved.listProcessInstances("default"), await poBefore.listProcessInstances("default"));
+  assert.deepEqual(await poMoved.listProposals("default"), await poBefore.listProposals("default"));
+  assert.deepEqual(await poMoved.listConsentAcks("default"), await poBefore.listConsentAcks("default"));
+  assert.deepEqual(await poMoved.listTrainedAssets("default"), await poBefore.listTrainedAssets("default"));
   const [approvalsBefore, approvalsMoved] = [sqliteApprovals(source), postgresApprovals(target)];
   assert.deepEqual(await approvalsMoved.listTemplates("default"), await approvalsBefore.listTemplates("default"));
   assert.deepEqual(await approvalsMoved.listTemplateVersions("default", "tmpl-move-1"), await approvalsBefore.listTemplateVersions("default", "tmpl-move-1"));
@@ -1284,6 +1431,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await toldMoved.preferences("default", "u-ada"), await toldBefore.preferences("default", "u-ada"));
   assert.deepEqual(await toldMoved.devices("default", "u-ada"), await toldBefore.devices("default", "u-ada"));
   assert.deepEqual(await toldMoved.deliveries("n1"), await toldBefore.deliveries("n1"));
+  assert.deepEqual(await toldMoved.getAttentionItem("default", "n1"), await toldBefore.getAttentionItem("default", "n1"));
+  assert.deepEqual(await toldMoved.listAttentionHistory("default", "n1"), await toldBefore.listAttentionHistory("default", "n1"));
+  assert.deepEqual(await toldMoved.getAttentionPreferences("default", "u-ada"), await toldBefore.getAttentionPreferences("default", "u-ada"));
+  assert.deepEqual(await toldMoved.listAttentionMetricEvents("default", { from: 0, to: now + 1000 }), await toldBefore.listAttentionMetricEvents("default", { from: 0, to: now + 1000 }));
+  assert.deepEqual(await toldMoved.listP0CapAlerts("default"), await toldBefore.listP0CapAlerts("default"));
   const [quotaBefore, quotaMoved] = [sqliteStorageQuota(source), postgresStorageQuota(target)];
   assert.deepEqual(await quotaMoved.getConfig("default"), await quotaBefore.getConfig("default"));
   assert.deepEqual(await quotaMoved.listUserLimits("default"), await quotaBefore.listUserLimits("default"));

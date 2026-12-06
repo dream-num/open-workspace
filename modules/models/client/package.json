@@ -5,7 +5,8 @@
   "type": "module",
   "description": "AI models in Admin: connections, models, uses and usage",
   "exports": {
-    ".": "./admin.tsx"
+    ".": "./admin.tsx",
+    "./my-learning": "./my-learning.tsx"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
@@ -18,6 +19,13 @@
         "export": "modelsPages",
         "many": true,
         "order": 30
+      }
+    ],
+    "client": [
+      {
+        "export": "myLearning",
+        "from": "./my-learning",
+        "order": 115
       }
     ]
   }

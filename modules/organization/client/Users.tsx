@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { OWN_ACCOUNTS } from "@open-workspace/core/accounts";
 import { useSession } from "@open-workspace/client-core/account";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
 import { useT } from "@open-workspace/client-core/i18n";
+import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { forgetCards } from "@open-workspace/client-core/people/directory";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { MailPlus, PenLine, UserMinus } from "@open-workspace/client-core/ui/icons";
@@ -31,6 +32,12 @@ export default function Users() {
   const [reading, setReading] = useState<Member>();
   const [profiling, setProfiling] = useState<Member>();
   const [failure, setFailure] = useState("");
+  const usersHref = "#/admin/p/organization.users";
+  useEffect(() => provideAdminSurface({
+    app: "admin",
+    page: usersHref.slice("#/admin/p/".length),
+    ...(profiling ? { selectedUserId: profiling.userId } : reading ? { selectedUserId: reading.userId } : removing ? { selectedUserId: removing.userId } : {}),
+  }, usersHref, "editor"), [profiling, reading, removing]);
   // A link shown once: an invitation's, or a recovery link for a member who lost their way in (K7).
   const [shown, setShown] = useState<{ title: string; lead: string; link: string }>();
   const own = Boolean(useSession()?.methods.some((method) => method.id === OWN_ACCOUNTS));

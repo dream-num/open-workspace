@@ -107,6 +107,7 @@ const resourceKindFlags = {
   "drive.source": true, // An outside file source that Drive can browse or mount.
   "drive.upload": true, // A resumable upload to Drive.
   "drive.label": true, // An organization-defined classification label and its fields.
+  "drive.approval": true, // A version-bound approval request on a Drive file.
   "drive.storage": true, // A person's own pooled storage usage and effective quota summary.
   "office.input": false, // Content supplied by the caller without a stored Office file.
   "office.worktree": true, // A branch of an Office document that can be edited and submitted for merge.

@@ -65,6 +65,10 @@ export interface Memberships {
   departmentChain?(workspace: string, target: { department?: string; user?: string }): Promise<string[]>;
   /** Lists active departments with parent references and display paths for cross-module policies such as data regions (BP38). */
   listDepartments?(workspace: string): Promise<{ id: string; parentId: string | null; name: string; displayPath: string }[]>;
+  /** Returns the active manager's user id for `userId` in `workspace`, or undefined when none is assigned or active (BP51/BP55). */
+  managerOf?(workspace: string, userId: string): Promise<string | undefined>;
+  /** Returns the ordered active department head user ids for `departmentId` in `workspace` (BP51/BP55). */
+  departmentHeadsOf?(workspace: string, departmentId: string): Promise<string[]>;
   /** Active delegated department admin scopes held by a user (directly or via groups). */
   adminScopesFor?(workspace: string, userId: string): Promise<AdminScope[]>;
   /** Checks whether `userId` has delegated `privilege` over `departmentId`; returns the matching scope for audit, or undefined. */

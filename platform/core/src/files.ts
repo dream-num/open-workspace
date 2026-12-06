@@ -6,6 +6,7 @@
  */
 import type { FileCapabilities, Role } from "./access.ts";
 import type { FileLabelSummary } from "./document-management.ts";
+import type { FileLockSummary } from "./drive-approvals.ts";
 import type { EventDefinition } from "./event.ts";
 import type { ResourceRef } from "./resource.ts";
 
@@ -95,6 +96,8 @@ export interface WorkspaceFile {
   protected?: boolean;
   /** Organization classification labels attached to this file (BP30, DOCM-002). */
   labels?: FileLabelSummary[];
+  /** Present when the file is currently locked for or after approval (BP55 Step 1). */
+  lock?: FileLockSummary;
 }
 
 /** The version of a file's content, for anything derived from it. Renaming or moving a file does not change it. */
@@ -330,6 +333,19 @@ export const fileEntrySchema = {
           updatedAt: { type: "number" },
           updatedBy: { type: "string" },
         },
+      },
+    },
+    lock: {
+      type: "object",
+      description: "Present when the file is locked for or after approval.",
+      properties: {
+        locked: { type: "boolean" },
+        lockReason: { enum: ["pending_approval", "approved", "manual"] },
+        lockedBy: { type: "string" },
+        lockedByName: { type: "string" },
+        lockedAt: { type: "number" },
+        lockedForApprovalId: { type: "string" },
+        note: { type: "string" },
       },
     },
   },

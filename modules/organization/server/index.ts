@@ -1023,6 +1023,21 @@ export const organization: ServerModule = {
     services.provide(MEMBERSHIPS, {
       ...memberships,
       memberIds: async (workspace) => (await repository.members(workspace)).map((entry) => entry.userId),
+      managerOf: async (workspace, userId) => {
+        const member = await repository.member(workspace, userId);
+        if (!member?.managerId) return undefined;
+        const manager = await repository.member(workspace, member.managerId);
+        return manager && manager.state === "active" ? manager.userId : undefined;
+      },
+      departmentHeadsOf: async (workspace, departmentId) => {
+        const heads = await repository.departmentHeads(workspace, departmentId);
+        if (!heads.length) return [];
+        const roles = await memberships.roles!(workspace, heads.map((h) => h.memberId));
+        return heads
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+          .map((h) => h.memberId)
+          .filter((id) => roles.has(id));
+      },
       applyScimEnterpriseUser: (caller, userId, input) => departments.applyScimEnterpriseUser(caller, userId, input),
       groupMemberUsers: groupsBusiness.groupMemberUsers,
       canSeeGroupMembers: groupsBusiness.canSeeGroupMembers,

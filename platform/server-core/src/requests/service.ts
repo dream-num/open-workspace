@@ -79,6 +79,8 @@ export interface RequestDraft {
   message?: string;
   fingerprint?: string;
   payload?: unknown;
+  /** Optional custom expiry timestamp in ms (e.g. a file approval's due date); falls back to organization request lifetime. */
+  expiresAt?: number;
   /**
    * When the newest request with the same key was made. The new one is made after it, so that it is the newest
    * however soon it follows: a request taken back and asked anew in the same millisecond is still found as the new one.
@@ -86,11 +88,19 @@ export interface RequestDraft {
   after?: number;
 }
 
+/** Module-registered hook invoked when a matching AP3 request is decided via `workspace.request.decide` (e.g. phone/link). */
+export interface RequestDecisionHandler {
+  capability: string;
+  decide(request: RequestRecord, decider: ExecutionContext, decision: "approve" | "decline", reason?: string): Promise<void>;
+}
+
 export interface Requests {
   registerManagers(provider: ManagersProvider): void;
   /** Notify current reviewers of still-pending requests after a manager assignment changes. */
   refreshManagers(workspace: string, type: string, id: string): Promise<void>;
   registerAccess(provider: AccessProvider): void;
+  /** Registers a handler invoked after a request for `capability` is decided via `workspace.request.decide` (e.g. phone/link). */
+  registerDecisionHandler?(handler: RequestDecisionHandler): void;
   /** This capability requires its displayable input to be available before a person can approve it. */
   registerReviewInput(capability: string, project: (input: Record<string, unknown>) => Record<string, unknown> | undefined): void;
   requiresReviewInput(capability: string): boolean;
@@ -221,6 +231,7 @@ export function createRequests(options: RequestsOptions): Requests {
   const managers = new Map<string, ManagersProvider>();
   let actsOf: ((id: string) => Pick<CapabilityDefinition, "administrative"> | undefined) | undefined;
   const accesses = new Map<string, AccessProvider>();
+  const decisionHandlers = new Map<string, RequestDecisionHandler>();
   const reviewInputs = new Map<string, (input: Record<string, unknown>) => Record<string, unknown> | undefined>();
   const listeners: ((news: RequestNews) => Promise<void>)[] = [];
   const lifeOf = async (workspace: string) => await options.lifeMs?.(workspace) ?? REQUEST_LIFE_DAYS * DAY_MS;
@@ -440,6 +451,10 @@ export function createRequests(options: RequestsOptions): Requests {
       if (accesses.has(provider.type)) throw new Error(`Two modules answer requests for access to ${provider.type}.`);
       accesses.set(provider.type, provider);
     },
+    registerDecisionHandler(handler) {
+      if (decisionHandlers.has(handler.capability)) throw new Error(`Two modules register a decision handler for ${handler.capability}.`);
+      decisionHandlers.set(handler.capability, handler);
+    },
     requiresReviewInput: capability => reviewInputs.has(capability),
     registerReviewInput(capability, project) {
       if (reviewInputs.has(capability)) throw new Error(`Two modules provide the approval preview for ${capability}.`);
@@ -448,14 +463,15 @@ export function createRequests(options: RequestsOptions): Requests {
     listen(listener) { listeners.push(listener); },
 
     async ask(context, draft) {
-      const { route, after, reviewInput, ...rest } = draft;
+      const { route, after, reviewInput, expiresAt, ...rest } = draft;
       const at = Math.max(now(), after === undefined ? -Infinity : after + 1);
       const lifeMs = await lifeOf(context.workspace);
       const record: RequestRecord = {
         id: randomUUID(), workspace: context.workspace, state: "waiting", ...rest,
         asker: { id: context.actor.id, name: context.actor.name, kind: context.actor.kind },
         ...(throughOf(context) ? { app: throughOf(context)! } : {}),
-        route: await settled(context.workspace, route, administratorsLast(draft.kind, context)), stage: 0, lifeMs, createdAt: at, expiresAt: at + lifeMs,
+        route: await settled(context.workspace, route, administratorsLast(draft.kind, context)), stage: 0, lifeMs, createdAt: at,
+        expiresAt: expiresAt !== undefined && expiresAt > at ? expiresAt : at + lifeMs,
         ...(context.taskId ? { task: context.taskId } : {}),
       };
       const kept = await repository.atomically(async (store) => {
@@ -721,6 +737,10 @@ export function createRequests(options: RequestsOptions): Requests {
       }
       await wake(ended);
       await tell(wanted, ended);
+      if (ended.capability) {
+        const handler = decisionHandlers.get(ended.capability);
+        if (handler) await handler.decide(ended, context, decision, reason);
+      }
       return viewOf(ended, keys, context, alone);
     },
 

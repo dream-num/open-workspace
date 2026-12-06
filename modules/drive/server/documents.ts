@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Action } from "@open-workspace/core/access";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ContentUse } from "@open-workspace/core/protection";
-import { CatalogError, contentRevision, isTrashed, planCreate, planSave } from "@open-workspace/core/files";
+import { CatalogError, contentRevision, isTrashed, planCreate, planSave, planUpdate } from "@open-workspace/core/files";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { newBlobKey } from "./blobs.ts";
@@ -159,6 +159,43 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         throw error;
       }
     },
+    putUpload: async (caller, file, bytes, options) => {
+      const id = randomUUID();
+      await uploads.checkCreation?.(caller, "upload");
+      if (file.parentId) await access.check(caller, file.parentId, "create_child");
+      const orgLargest = await uploads.largest(caller);
+      const limit = options?.maxBytes !== undefined ? Math.min(orgLargest, options.maxBytes) : orgLargest;
+      if (bytes.byteLength > limit) {
+        throw new WorkspaceError("invalid_input", `The file exceeds the maximum allowed upload size of ${Math.max(1, Math.floor(limit / 1048576))} MB.`);
+      }
+      await uploads.checkQuota?.(caller, { parentId: file.parentId }, bytes.byteLength, "upload");
+      const driveLimits = file.parentId && uploads.readSharedDriveLimits ? await uploads.readSharedDriveLimits(caller.workspace) : undefined;
+      const key = newBlobKey(id);
+      const pending = await uploads.blobs.begin(key);
+      let committed = false;
+      try {
+        await pending.write([bytes], { final: true });
+        const facts = await pending.commit({ size: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex") });
+        committed = true;
+        return await repository.atomically(async (store) => {
+          const { workspace } = caller;
+          const catalog = await store.catalog(workspace);
+          if (driveLimits) {
+            assertSharedDrivePlacementLimits(catalog, file.parentId, { items: 1, folderDepth: 0 }, driveLimits);
+          }
+          const entry = planCreate(catalog, { ...file, id, kind: "upload", size: bytes.byteLength }, Date.now());
+          await putNewFile(store, caller, entry);
+          await store.putContent(workspace, entry.id, { kind: "bytes", mediaType: file.mediaType, blob: key, ...facts });
+          await announce(caller, "files.file.created", { id: entry.id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, entry.id);
+          await options?.onCreated?.(entry);
+          return entry;
+        });
+      } catch (error) {
+        if (committed) await uploads.release([key]);
+        else await pending.abort().catch(() => undefined);
+        throw error;
+      }
+    },
     async allowed(caller, id, action) {
       if (!await access.may(caller, id, action)) return false;
       const use = contentUse(action);
@@ -191,6 +228,18 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         ...(sharedDriveId ? { sharedDriveId } : {}),
         inTrash: isTrashed(catalog, file),
       };
+    },
+    async trash(caller, id) {
+      await access.check(caller, id, "trash");
+      await repository.atomically(async (store) => {
+        const catalog = await store.catalog(caller.workspace);
+        const target = catalog.find((entry) => entry.id === id);
+        if (!target || target.trashedAt !== undefined) return;
+        const ts = Date.now();
+        const updated = planUpdate(catalog, id, { trashedAt: ts }, ts);
+        await store.put(caller.workspace, target.owner, updated);
+        await announce(caller, "files.file.changed", { id: updated.id, kind: updated.kind, fields: ["trashedAt"] }, updated.id, updated.parentId);
+      });
     },
     async bytes(caller, id) {
       const file = await find(caller, id);

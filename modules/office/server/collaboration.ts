@@ -24,6 +24,7 @@ import { reviewHeld, type DocumentReview } from "@open-workspace/server-core/doc
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import { isPresentableKind } from "@open-workspace/core/call-presentation";
 import type { CallPresentations, PresentationCollab, PresentationPageContent } from "@open-workspace/server-core/call-presentations";
+import type { BaseRecordLocks } from "@open-workspace/server-core/office-tables";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { peopleOf } from "./people.ts";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
@@ -133,6 +134,8 @@ export interface CollaborationOptions {
   pipeline?: SessionPipeline;
   /** Active call presentations for temporary view-only access (MA4; AGH-131). */
   presentations?: () => CallPresentations | undefined;
+  /** Authoritative locked Base record IDs from Forms (BP56 C.3). */
+  baseRecordLocks?: () => BaseRecordLocks | undefined;
   /** Optional organization-branded initial snapshot builder for newly opened blank documents (BP30, DOCM-003). */
   brandedBlank?: (workspace: string, kind: string, id: string, name: string) => Promise<unknown | undefined>;
   log(error: unknown): void;
@@ -158,6 +161,333 @@ export async function reviewedRevision(context: { customData: CustomData; expect
 }
 
 const denied = (message: string) => new CollabError("PERMISSION_DENIED", message);
+
+interface Json1Leaf {
+  path: (string | number)[];
+  op: Record<string, unknown>;
+}
+
+/** Flattens a JSON1 operation tree into leaf path+component entries; returns false if malformed so callers fail closed. */
+function collectJson1Leaves(node: unknown, prefix: (string | number)[], out: Json1Leaf[]): boolean {
+  if (!Array.isArray(node) || node.length === 0) return false;
+  const currentPath = [...prefix];
+  let i = 0;
+  while (i < node.length && (typeof node[i] === "string" || typeof node[i] === "number")) {
+    currentPath.push(node[i] as string | number);
+    i += 1;
+  }
+  if (i >= node.length) return false;
+  for (; i < node.length; i += 1) {
+    const item = node[i];
+    if (Array.isArray(item)) {
+      if (!collectJson1Leaves(item, currentPath, out)) return false;
+    } else if (item !== null && typeof item === "object") {
+      out.push({ path: currentPath, op: item as Record<string, unknown> });
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (isPlainObject(value)) {
+    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${stableJson(value[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * Checks whether replacing a `config.options` array is strictly additive: every existing option
+ * (by exact string or unique `id` + identical `name`, `color`, and full object shape) is preserved
+ * unchanged and `nextOptions` introduces no duplicate option IDs.
+ */
+function isStrictlyAdditiveOptionsArray(prevOptions: unknown, nextOptions: unknown): boolean {
+  if (!Array.isArray(prevOptions) || !Array.isArray(nextOptions)) return false;
+  if (nextOptions.length < prevOptions.length) return false;
+  const nextById = new Map<string, Record<string, unknown>>();
+  for (const cand of nextOptions) {
+    if (typeof cand === "string") continue;
+    if (!isPlainObject(cand) || typeof cand.id !== "string" || cand.id.length === 0) return false;
+    if (nextById.has(cand.id)) return false;
+    nextById.set(cand.id, cand);
+  }
+  for (const prevOpt of prevOptions) {
+    if (typeof prevOpt === "string") {
+      if (!nextOptions.includes(prevOpt)) return false;
+      continue;
+    }
+    if (!isPlainObject(prevOpt) || typeof prevOpt.id !== "string") return false;
+    const matched = nextById.get(prevOpt.id);
+    if (!matched) return false;
+    if (matched.name !== prevOpt.name || matched.color !== prevOpt.color || stableJson(matched) !== stableJson(prevOpt)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Checks whether a `["tables", tableId, "fields", fieldId, "config"]` replacement is a strictly additive
+ * `config.options` append (used when `allowOther: true` submits a new choice on a form whose table already
+ * has locked records): every non-`options` key must be identical, and `options` must be strictly additive.
+ */
+function isStrictlyAdditiveConfigOptions(comp: Record<string, unknown>): boolean {
+  const keys = Object.keys(comp);
+  if (keys.length !== 2 || !("r" in comp) || !("i" in comp)) return false;
+  if (!isPlainObject(comp.r) || !isPlainObject(comp.i)) return false;
+  const prev = comp.r;
+  const next = comp.i;
+  const prevNonOpt = Object.keys(prev).filter((k) => k !== "options").sort();
+  const nextNonOpt = Object.keys(next).filter((k) => k !== "options").sort();
+  if (prevNonOpt.length !== nextNonOpt.length) return false;
+  for (let idx = 0; idx < prevNonOpt.length; idx += 1) {
+    const k = prevNonOpt[idx];
+    if (k !== nextNonOpt[idx] || stableJson(prev[k]) !== stableJson(next[k])) return false;
+  }
+  return isStrictlyAdditiveOptionsArray(prev.options, next.options);
+}
+
+function parseJson1Op(mutation: { data?: string; params?: unknown }): { ok: true; op: unknown } | { ok: false } {
+  if (typeof mutation.data === "string") {
+    try {
+      const parsed = JSON.parse(mutation.data) as { op?: unknown } | null;
+      if (!parsed || typeof parsed !== "object" || !("op" in parsed)) return { ok: false };
+      return { ok: true, op: parsed.op };
+    } catch {
+      return { ok: false };
+    }
+  }
+  if (mutation.params && typeof mutation.params === "object" && "op" in (mutation.params as Record<string, unknown>)) {
+    return { ok: true, op: (mutation.params as { op?: unknown }).op };
+  }
+  return { ok: false };
+}
+
+/**
+ * Structurally checks (after JSON decoding, so unicode escapes like `\u0044` cannot bypass detection)
+ * whether any Base JSON1 mutation touches `tables.<tableId>.cellData`.
+ */
+function mutationsTouchCellData(mutations: readonly { id?: string; data?: string; params?: unknown }[]): boolean {
+  for (const mutation of mutations) {
+    if ((mutation.id ?? "").toLowerCase() !== "base.mutation.apply-base-json1") continue;
+    const parsed = parseJson1Op(mutation);
+    if (!parsed.ok || parsed.op === null) continue;
+    const leaves: Json1Leaf[] = [];
+    if (!collectJson1Leaves(parsed.op, [], leaves)) continue;
+    if (leaves.some((leaf) => leaf.path.length >= 3 && String(leaf.path[0]) === "tables" && String(leaf.path[2]) === "cellData")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function lockedCellRowsFromSnapshot(
+  snapshot: unknown,
+  lockedByTable: ReadonlyMap<string, ReadonlySet<string>>,
+): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const tables = isPlainObject(snapshot) && isPlainObject(snapshot.tables)
+    ? snapshot.tables as Record<string, unknown>
+    : undefined;
+  for (const [tableId, lockedSet] of lockedByTable) {
+    const rowIndices = new Set<string>();
+    const table = tables && isPlainObject(tables[tableId]) ? tables[tableId] as Record<string, unknown> : undefined;
+    if (table) {
+      if (Array.isArray(table.recordOrder)) {
+        for (let idx = 0; idx < table.recordOrder.length; idx += 1) {
+          if (lockedSet.has(String(table.recordOrder[idx]))) rowIndices.add(String(idx));
+        }
+      }
+      if (isPlainObject(table.rowIndex)) {
+        for (const recId of lockedSet) {
+          const idx = table.rowIndex[recId];
+          if (idx !== undefined && idx !== null) rowIndices.add(String(idx));
+        }
+      }
+      if (isPlainObject(table.rowId)) {
+        for (const [rowIdx, recId] of Object.entries(table.rowId)) {
+          if (lockedSet.has(String(recId))) rowIndices.add(String(rowIdx));
+        }
+      }
+    }
+    out.set(tableId, rowIndices);
+  }
+  return out;
+}
+
+/**
+ * Structurally checks whether any Base collaboration mutation attempts to edit/delete a locked form response
+ * record, delete/change fields or schema on a table containing locked records, delete a locked table, or
+ * perform raw/piggybacked `cellData` or index edits targeting locked rows.
+ *
+ * Fails closed on unparseable or unrecognized non-permission Base mutations while allowing edits/inserts to
+ * unlocked records (even if their text values happen to mention a locked record's 6-character ID) and strictly
+ * additive `config.options` appends for `allowOther` choice fields.
+ */
+export function changesetTouchesLockedBaseRecords(
+  mutations: readonly { id?: string; data?: string; params?: unknown }[],
+  lockedByTable: ReadonlyMap<string, ReadonlySet<string>>,
+  lockedCellRowsByTable?: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean {
+  if (lockedByTable.size === 0 || !mutations.length) return false;
+  for (const mutation of mutations) {
+    const mid = (mutation.id ?? "").toLowerCase();
+    if (mid === "base.mutation.set-permission-rule" || mid === "base.mutation.set-permission-rules" || mid.includes("permission")) {
+      continue;
+    }
+    if (mid !== "base.mutation.apply-base-json1") {
+      // Fail closed on any unrecognized non-permission edit mutation targeting a Base with locked records.
+      return true;
+    }
+
+    const parsed = parseJson1Op(mutation);
+    if (!parsed.ok) return true;
+    const { op } = parsed;
+
+    if (op === null) continue;
+    const leaves: Json1Leaf[] = [];
+    if (!collectJson1Leaves(op, [], leaves)) return true;
+
+    const touchedUnlockedRecords = new Map<string, Set<string>>();
+    const touchedCellDataRows = new Map<string, Set<string>>();
+    const pickedRecordOrderSlots = new Map<string, Set<number>>();
+    const droppedRecordOrderSlots = new Map<string, Set<number>>();
+
+    for (const { path, op: comp } of leaves) {
+      if (path.length === 0) return true;
+      const rootKey = String(path[0]);
+
+      if (rootKey === "tableOrder") {
+        if (path.length === 1) return true;
+        if (typeof comp.r === "string" && lockedByTable.has(comp.r)) return true;
+        if (comp.p !== undefined) return true;
+        continue;
+      }
+
+      if (rootKey !== "tables") continue;
+      if (path.length === 1) return true;
+
+      const tableId = String(path[1]);
+      const lockedSet = lockedByTable.get(tableId);
+      if (!lockedSet || lockedSet.size === 0) continue;
+
+      // Removing or replacing the entire locked table (`["tables", tableId, { r: ... }]`).
+      if (path.length === 2) return true;
+
+      const section = String(path[2]);
+      if (section === "fieldOrder") {
+        if (path.length === 3) return true;
+        if (comp.r !== undefined || comp.p !== undefined || comp.d !== undefined) return true;
+        continue;
+      }
+
+      if (section === "fields") {
+        if (path.length === 3) return true;
+        // Allow strictly additive insertion of a brand-new field OR strictly additive `config.options` append
+        // (preserving all non-options config keys and all existing options unchanged for `allowOther: true`),
+        // and refuse deleting, renaming, retyping, or removing/editing existing options on a locked table.
+        const keys = Object.keys(comp);
+        const isPureNewFieldInsert = path.length === 4 && keys.length === 1 && keys[0] === "i";
+        const isAdditiveConfigUpdate = path.length === 5 && String(path[4]) === "config" && isStrictlyAdditiveConfigOptions(comp);
+        const isAdditiveOptionsArrayUpdate = path.length === 6
+          && String(path[4]) === "config"
+          && String(path[5]) === "options"
+          && keys.length === 2
+          && "r" in comp
+          && "i" in comp
+          && isStrictlyAdditiveOptionsArray(comp.r, comp.i);
+        const isPureOptionElementInsert = path.length === 7
+          && String(path[4]) === "config"
+          && String(path[5]) === "options"
+          && typeof path[6] === "number"
+          && Number.isInteger(path[6])
+          && path[6] >= 0
+          && keys.length === 1
+          && keys[0] === "i";
+        if (!isPureNewFieldInsert && !isAdditiveConfigUpdate && !isAdditiveOptionsArrayUpdate && !isPureOptionElementInsert) return true;
+        continue;
+      }
+
+      if (section === "primaryFieldId" || section === "rowIndex" || section === "rowId" || section === "colIndex" || section === "colId") {
+        return true;
+      }
+
+      if (section === "records") {
+        if (path.length === 3) return true;
+        const recId = String(path[3]);
+        if (lockedSet.has(recId)) return true;
+        let set = touchedUnlockedRecords.get(tableId);
+        if (!set) {
+          set = new Set<string>();
+          touchedUnlockedRecords.set(tableId, set);
+        }
+        set.add(recId);
+        continue;
+      }
+
+      if (section === "recordOrder") {
+        if (path.length === 3) return true;
+        if (comp.r !== undefined) {
+          if (typeof comp.r !== "string" || lockedSet.has(comp.r)) return true;
+        }
+        if (typeof comp.p === "number") {
+          let set = pickedRecordOrderSlots.get(tableId);
+          if (!set) {
+            set = new Set<number>();
+            pickedRecordOrderSlots.set(tableId, set);
+          }
+          set.add(comp.p);
+        }
+        if (typeof comp.d === "number") {
+          let set = droppedRecordOrderSlots.get(tableId);
+          if (!set) {
+            set = new Set<number>();
+            droppedRecordOrderSlots.set(tableId, set);
+          }
+          set.add(comp.d);
+        }
+        continue;
+      }
+
+      if (section === "cellData") {
+        if (path.length < 4) return true;
+        const rowKey = String(path[3]);
+        const lockedRows = lockedCellRowsByTable?.get(tableId);
+        if (lockedRows) {
+          if (!/^(0|[1-9]\d*)$/.test(rowKey) || lockedRows.has(rowKey)) return true;
+        }
+        let set = touchedCellDataRows.get(tableId);
+        if (!set) {
+          set = new Set<string>();
+          touchedCellDataRows.set(tableId, set);
+        }
+        set.add(rowKey);
+        continue;
+      }
+    }
+
+    // Reject raw `cellData` edits unless exclusively accompanying unlocked record mutations on the same table.
+    for (const [tableId, cellRows] of touchedCellDataRows) {
+      const unlocked = touchedUnlockedRecords.get(tableId);
+      if (!unlocked || unlocked.size === 0 || cellRows.size > unlocked.size) return true;
+    }
+
+    // Reject JSON1 pick-without-drop removals from `recordOrder` on a locked table.
+    for (const [tableId, picked] of pickedRecordOrderSlots) {
+      const dropped = droppedRecordOrderSlots.get(tableId);
+      for (const slot of picked) {
+        if (!dropped?.has(slot)) return true;
+      }
+    }
+  }
+  return false;
+}
 /** Strictly view-only capabilities for a participant viewing a file presented in a call (AGH-131). */
 const presentationViewCapabilities: FileCapabilities = {
   canRead: true, canComment: false, canEdit: false, canCreateChild: false,
@@ -251,6 +581,28 @@ export function setUpCollaboration(options: CollaborationOptions) {
       if (unitInfo?.file && documents?.lockState) {
         const lock = await documents.lockState(unitInfo.file.workspace, changeset.unitID);
         if (lock?.locked) throw new CollabError("OT_CONFLICT", fileLockRefusalMessage(lock), { retryable: false });
+      }
+      if (unitInfo?.file?.kind === "base" && options.baseRecordLocks) {
+        const lockedByTable = await options.baseRecordLocks()?.lockedRecordsByTable(unitInfo.file.workspace, changeset.unitID);
+        if (lockedByTable && lockedByTable.size > 0) {
+          const mutations = changeset.mutations ?? [];
+          let lockedCellRowsByTable: Map<string, Set<string>> | undefined;
+          if (mutationsTouchCellData(mutations)) {
+            try {
+              const loaded = await service.getUnitLoadDataWithBlocks(
+                { unitID: changeset.unitID, type: unitInfo.unit.type, revision: 0 },
+                { userID: "workspace", customData: { trusted: true } },
+              );
+              const snapshot = await dataOf(unitInfo.unit.type, loaded);
+              lockedCellRowsByTable = lockedCellRowsFromSnapshot(snapshot, lockedByTable);
+            } catch {
+              throw denied("Locked form response records cannot be edited or deleted.");
+            }
+          }
+          if (changesetTouchesLockedBaseRecords(mutations, lockedByTable, lockedCellRowsByTable)) {
+            throw denied("Locked form response records cannot be edited or deleted.");
+          }
+        }
       }
       if (context && options.reviewHolds && unitInfo?.file) {
         // Where the organization offers no worktrees the rule refuses with its own reason, which the session is told.

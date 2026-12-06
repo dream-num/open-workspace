@@ -53,6 +53,7 @@ import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { LEARNING_REPOSITORY } from "@open-workspace/models-server/learning-repository";
 import { LEARNING_GOVERNANCE, LEARNING_S3_UPLOADER } from "@open-workspace/server-core/learning";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
+import { FORMS_REPOSITORY } from "@open-workspace/forms-server/repository";
 import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repository";
 import { MEETING_SUMMARIES } from "@open-workspace/minutes-server/repository";
 import { TRANSCRIPTS } from "@open-workspace/transcription-server/repository";
@@ -738,6 +739,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(MEET_REPOSITORY, database.meet)
     .bind(BLOB_STORAGE, storage.stores)
     .bind(SITES_REPOSITORY, database.sites)
+    .bind(FORMS_REPOSITORY, database.forms)
     .bind(TRANSLATION_REPOSITORY, database.translations)
     .bind(RECORDING_REPOSITORY, database.recordings)
     .bind(TRANSCRIPTS, database.transcripts)

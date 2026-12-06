@@ -87,6 +87,9 @@ import { sqliteTodos } from "../sqlite/todos.ts";
 import { postgresTodos } from "../postgres/todos.ts";
 import { sqliteMail } from "../sqlite/mail.ts";
 import { postgresMail } from "../postgres/mail.ts";
+import { sqliteForms } from "../sqlite/forms.ts";
+import { postgresForms } from "../postgres/forms.ts";
+import { defaultPostSubmit, defaultPublishing, defaultQuizConfig, defaultTheme } from "@open-workspace/forms-contracts";
 import { databaseHolds, moveToPostgres } from "./move.ts";
 
 /* Moving an installation from SQLite to PostgreSQL (move.ts): what was kept is there afterwards, read the same way. */
@@ -777,13 +780,47 @@ async function seeded() {
     importedKeys: ["k-1", "k-2"], messagesCopied: 4, messagesSkipped: 1, messagesFailed: 0, errors: [], attempts: 1,
     createdAt: now, updatedAt: now + 5,
   });
+  // BP56 Forms bound to smart table (migrations 630–634).
+  await files.put("default", "u-ada", { id: "form-move", name: "Feedback", kind: "form", parentId: null, createdAt: now + 6, modifiedAt: now + 6 });
+  await files.put("default", "u-ada", { id: "base-move", name: "Feedback (Responses)", kind: "base", parentId: null, createdAt: now + 7, modifiedAt: now + 7 });
+  const formsRepo = sqliteForms(database);
+  await formsRepo.createForm({
+    id: "form-move", workspaceId: "default", fileId: "form-move", baseFileId: "base-move", tableId: "tbl-move",
+    tableName: "Responses", linkedSheetFileId: "sheet", uploadFolderId: "folder", publicToken: "pub-move-tok",
+    status: "published", title: "Feedback", description: "Share feedback", theme: defaultTheme(),
+    sections: [{ id: "s1", title: "Main", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{ id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Comment", required: true, baseFieldId: "f1" }],
+    quizConfig: defaultQuizConfig(), publishing: defaultPublishing(), postSubmit: defaultPostSubmit(),
+    templateId: null, version: 1, createdBy: "u-ada", createdAt: now + 6, updatedAt: now + 6, publishedAt: now + 6, closedAt: null,
+  });
+  await formsRepo.putDedupKey({ workspaceId: "default", formId: "form-move", sealedKey: "sealed-key-move", createdAt: now + 6 });
+  await formsRepo.createResponse({
+    id: "resp-move", workspaceId: "default", formId: "form-move", baseRecordId: "rec-move", respondentUserId: "u-ada",
+    dedupHash: "dedup-move", respondentInputEmail: null, scoreEarned: null, scorePossible: null, gradeStatus: "none",
+    gradeReleasedAt: null, manualGrades: {}, answers: { q1: "Great!" }, recordLocked: false, version: 1,
+    createdAt: now + 7, updatedAt: now + 7,
+  });
+  await formsRepo.incrementRateLimit("default", "form-move", "ip:move", 1000, now + 7);
+  await formsRepo.createChallenge({
+    workspaceId: "default", nonce: "nonce-move", formId: "form-move", clientHash: "ip:move",
+    expectedAnswer: "9", expiresAt: now + 60_000, usedAt: null,
+  });
+  await formsRepo.createUpload({
+    id: "fup-move", workspaceId: "default", formId: "form-move", responseId: "resp-move", questionId: "q1",
+    driveFileId: "upload", fileName: "notes.txt", mediaType: "text/plain", sizeBytes: 12,
+    scanStatus: "clean", uploadedBy: "u-ada", createdAt: now + 7,
+  });
+  await formsRepo.putSheetSyncState({
+    workspaceId: "default", formId: "form-move", sheetFileId: "sheet",
+    lastSyncedAt: now + 8, syncedCount: 1, rowMap: { "resp-move": 2 },
+  });
   database.close();
   return { directory, now };
 }
 
 function expectedTables() {
   return [
-    { table: "workspaces", rows: 1 }, { table: "files", rows: 6 }, { table: "file_contents", rows: 3 }, { table: "users", rows: 2 },
+    { table: "workspaces", rows: 1 }, { table: "files", rows: 8 }, { table: "file_contents", rows: 3 }, { table: "users", rows: 2 },
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 },
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
@@ -899,6 +936,13 @@ function expectedTables() {
     { table: "pending_changes", rows: 1 },
     { table: "prompt_injection_flags", rows: 1 },
     { table: "office_direct_secretary_edits", rows: 1 },
+    { table: "forms_definitions", rows: 1 },
+    { table: "forms_dedup_keys", rows: 1 },
+    { table: "forms_responses", rows: 1 },
+    { table: "forms_public_rate_limits", rows: 1 },
+    { table: "forms_public_challenges", rows: 1 },
+    { table: "forms_response_uploads", rows: 1 },
+    { table: "forms_sheet_sync_state", rows: 1 },
   ];
 }
 
@@ -938,6 +982,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   // The targets read the same, with their references into the secrets, which moved beside them.
   const movedTargets = await postgresChatTargets(target).list("default");
   assert.deepEqual(movedTargets, await sqliteChatTargets(source).list("default"));
+  assert.deepEqual(await postgresForms(target).getForm("default", "form-move"), await sqliteForms(source).getForm("default", "form-move"));
+  assert.deepEqual(await postgresForms(target).listResponses("default", "form-move"), await sqliteForms(source).listResponses("default", "form-move"));
   assert.deepEqual(movedTargets.find(row => row.id === "target-hook")?.secrets, { address: { ref: "secret:00000000-0000-4000-8000-000000000004" }, signingSecret: { ref: "secret:00000000-0000-4000-8000-000000000005" } });
   assert.equal(movedTargets.find(row => row.id === "target-hook")?.addressKey, "a".repeat(64));
   assert.equal(movedTargets.find(row => row.id === "target-channel")?.write, undefined);

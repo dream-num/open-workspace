@@ -723,6 +723,9 @@ importers:
       '@open-workspace/drive-server':
         specifier: workspace:*
         version: link:../../modules/drive/server
+      '@open-workspace/forms-server':
+        specifier: workspace:*
+        version: link:../../modules/forms/server
       '@open-workspace/identity-server':
         specifier: workspace:*
         version: link:../../modules/identity/server
@@ -842,6 +845,9 @@ importers:
       '@open-workspace/drive-client':
         specifier: workspace:*
         version: link:../../modules/drive/client
+      '@open-workspace/forms-client':
+        specifier: workspace:*
+        version: link:../../modules/forms/client
       '@open-workspace/identity-client':
         specifier: workspace:*
         version: link:../../modules/identity/client
@@ -1230,6 +1236,42 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/server-core
 
+  modules/forms/client:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../../platform/client-core
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/forms-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
+
+  modules/forms/contracts:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+
+  modules/forms/server:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/forms-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../../platform/server-core
+
   modules/identity/client:
     dependencies:
       '@open-workspace/client-core':
@@ -1605,6 +1647,12 @@ importers:
       '@open-workspace/drive-server':
         specifier: workspace:*
         version: link:../../modules/drive/server
+      '@open-workspace/forms-contracts':
+        specifier: workspace:*
+        version: link:../../modules/forms/contracts
+      '@open-workspace/forms-server':
+        specifier: workspace:*
+        version: link:../../modules/forms/server
       '@open-workspace/identity-server':
         specifier: workspace:*
         version: link:../../modules/identity/server

@@ -1,14 +1,23 @@
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { BaseRecordLocks } from "@open-workspace/server-core/office-tables";
 import { baseChanges, fieldTypes, MOST, openBase, PAGE, previewOf, readTable, reshapeBase, writeRecords, type Base, type BaseChange, type RecordInput } from "./bases.ts";
+import { findLockedTargetRecords, readLockedRecords } from "./forms-port.ts";
 import { capability, command, id, kinds, present, query } from "./define.ts";
 import type { ToolKit } from "./kit.ts";
 import type { UnitKind } from "./session.ts";
 
 /* The tools for smart tables (T1): what a person does in a Base's grid, its tables and its fields. */
 
+const snapshotOf = new WeakMap<Base, unknown>();
+
 const bases: UnitKind<Base> = {
   type: kinds.base,
-  open: (api, file, snapshot) => openBase(api, file.id, file.name, snapshot),
+  open: (api, file, snapshot) => {
+    const unit = openBase(api, file.id, file.name, snapshot);
+    snapshotOf.set(unit, snapshot);
+    return unit;
+  },
   save: (base) => base.save(),
   preview: previewOf,
 };
@@ -36,7 +45,7 @@ const record = {
   },
 };
 
-export function baseTools(kit: ToolKit): Capability[] {
+export function baseTools(kit: ToolKit, baseRecordLocks?: () => BaseRecordLocks | undefined): Capability[] {
   return [
     capability<{ id: string; table?: string; offset?: number; limit?: number }>({
       ...query, id: "office.base.read",
@@ -82,7 +91,28 @@ export function baseTools(kit: ToolKit): Capability[] {
       },
     }, async ({ id: given, table: which, records, delete: remove }, context) => {
       const file = await kit.fileOf(context, given, "base");
-      return kit.change(context, "office.base.write", file, bases, (_api, base) => writeRecords(base, present(which), records, remove));
+      return kit.change(context, "office.base.write", file, bases, async (_api, base) => {
+        const snapshot = snapshotOf.get(base) ?? base.save();
+        const tables = base.getTables();
+        const tableName = present(which);
+        const targetTable = tableName === undefined
+          ? tables[0]
+          : (base.getTableById(tableName) ?? base.getTableByName(tableName) ?? tables.find((t) => t.getName().toLowerCase() === tableName.toLowerCase()));
+        if (targetTable) {
+          const snapLocked = findLockedTargetRecords(snapshot, targetTable.getId(), records ?? [], remove ?? []);
+          const dbLocked = await baseRecordLocks?.()?.lockedRecordIds(context.workspace, file.id, targetTable.getId()) ?? [];
+          const dbLockedSet = new Set(dbLocked);
+          const touched = [
+            ...(records ?? []).map((r) => r.id).filter((recId): recId is string => typeof recId === "string"),
+            ...(remove ?? []),
+          ];
+          const hit = snapLocked[0] ?? touched.find((recId) => dbLockedSet.has(recId));
+          if (hit) {
+            throw new WorkspaceError("forbidden", `Record ${hit} is locked read-only (graded quiz or closed form) and cannot be edited or deleted.`);
+          }
+        }
+        return writeRecords(base, tableName, records, remove);
+      });
     }),
     capability<{ id: string; change: BaseChange; table?: string; field?: string; name?: string; type?: string; options?: string[] }>({
       ...command, id: "office.base.reshape", idempotent: false,
@@ -101,7 +131,24 @@ export function baseTools(kit: ToolKit): Capability[] {
       output: { type: "object", required: ["tables", "table", "fields"], properties: { tables, table: { type: "string" }, fields } },
     }, async ({ id: given, change, table: which, field, name, type, options }, context) => {
       const file = await kit.fileOf(context, given, "base");
-      return kit.change(context, "office.base.reshape", file, bases, (_api, base) => reshapeBase(base, change, { table: present(which), field, name, type, options }));
+      return kit.change(context, "office.base.reshape", file, bases, async (_api, base) => {
+        const tableName = present(which);
+        if (change === "delete_table" || change === "delete_field") {
+          const snapshot = snapshotOf.get(base) ?? base.save();
+          const tables = base.getTables();
+          const targetTable = tableName === undefined
+            ? tables[0]
+            : (base.getTableById(tableName) ?? base.getTableByName(tableName) ?? tables.find((t) => t.getName().toLowerCase() === tableName.toLowerCase()));
+          if (targetTable) {
+            const snapLocked = readLockedRecords(snapshot)[targetTable.getId()] ?? [];
+            const dbLocked = await baseRecordLocks?.()?.lockedRecordIds(context.workspace, file.id, targetTable.getId()) ?? [];
+            if (snapLocked.length > 0 || dbLocked.length > 0) {
+              throw new WorkspaceError("forbidden", `Cannot ${change} on table "${targetTable.getName()}" while it contains locked form response records.`);
+            }
+          }
+        }
+        return reshapeBase(base, change, { table: tableName, field, name, type, options });
+      });
     }),
   ];
 }

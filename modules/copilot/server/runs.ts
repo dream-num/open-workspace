@@ -105,6 +105,9 @@ function mentionsCalendar(prompt: string): boolean {
   const scheduling = /\b(?:schedule|reschedule|book|arrange|invite|set\s+up)\b|\u5b89\u6392|\u9080\u8bf7|\u9080\u8acb|\u7ea6|\u7d04/iu;
   return meeting.test(prompt) && scheduling.test(prompt);
 }
+function mentionsForms(prompt: string): boolean {
+  return /\b(?:forms?|surveys?|questionnaires?|quizzes?|quiz)\b|\u8868\u5355|\u95ee\u5377|\u6d4b\u9a8c/iu.test(prompt);
+}
 /** How much of a tool's answer the model reads, in characters. */
 const TOOL_TEXT = 16_000;
 /** How many earlier turns of the conversation a run is given. */
@@ -531,6 +534,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // A person may answer a Mail draft with just "send it" in the next turn.
     const mailPriority = mentionsMail(live.record.prompt) ? 1 : mentionsMail(previousPrompt) ? 2 : undefined;
     const calendarPriority = mentionsCalendar(live.record.prompt) ? 1 : mentionsCalendar(previousPrompt) ? 2 : undefined;
+    const formsPriority = mentionsForms(live.record.prompt) ? 1 : mentionsForms(previousPrompt) ? 2 : undefined;
     const searching = /\b(?:find|search|locate|look\s+(?:up|for))\b|[\u627e\u67e5\u641c]|[\u68c0\u6aa2]\u7d22/iu.test(live.record.prompt);
     const searchFiles = searching && /\b(?:drive|files?|documents?)\b|\u6587[\u4ef6\u6863\u6a94]|\u6a94\u6848/iu.test(live.record.prompt);
     const searchChat = searching && /\b(?:chats?|messages?|threads?|conversations?)\b|\u804a\u5929|[\u5bf9\u5c0d][\u8bdd\u8a71]|\u6d88\u606f|\u8a0a\u606f/iu.test(live.record.prompt);
@@ -562,13 +566,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           (entry.id === "office.document.create" || documentKinds.includes(entry.id.split(".")[1]))) return 1;
       if (crowded && mailPriority && /^mail\.(?:mailbox\.list|message\.(?:search|reply|forward|send)|draft\.(?:get|save|send)|thread\.get)$/.test(entry.id)) return mailPriority;
       if (crowded && calendarPriority && /^(?:calendar\.(?:event\.(?:create|get|list|update)|freebusy\.query|scheduling\.suggest)|organization\.people\.search)$/.test(entry.id)) return calendarPriority;
+      if (crowded && formsPriority && entry.module === "forms") return formsPriority;
       if (crowded && ((entry.id === "drive.file.search" && searchFiles) || (entry.id === "chat.message.search" && searchChat))) return 1;
       if (crowded && named(entry)) return 1;
       if (!crowded && entry.module === "drive") return 2;
       // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.
       if (crowded && live.background && /^notifications\.(?:device\.|preference\.|status\.|notification\.test$)/.test(entry.id)) return 4;
-      // Bulk archive migration, personal Takeout utilities and Drive file approval/lock workflows wait behind daily app tools unless the prompt names them.
-      if (crowded && /^(?:admin\.(?:import|export\.personal)\.|calendar\.ics\.import$|drive\.(?:approval\.|file\.(?:lock|unlock|versions)$|policy\.approvals\.))/.test(entry.id)) return 4;
+      // Bulk archive migration, personal Takeout utilities, Drive file approval/lock workflows, and Forms wait behind daily app tools unless the prompt names them (keeps MAX_TOOLS=128 headroom for office.sheet.write etc.).
+      if (crowded && /^(?:admin\.(?:import|export\.personal)\.|calendar\.ics\.import$|drive\.(?:approval\.|file\.(?:lock|unlock|versions)$|policy\.approvals\.)|forms\.)/.test(entry.id)) return 4;
       return 3;
     };
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({

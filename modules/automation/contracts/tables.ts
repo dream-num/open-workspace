@@ -23,15 +23,17 @@ export const TABLE_RECORD_ADDED = "automation.table.record.added";
 const cell: JsonSchema = { type: ["string", "number", "boolean", "null"] };
 const id = { type: "string", minLength: 1 };
 
-/** Where a table is: the spreadsheet, the worksheet, and a table or a named range of it, each by an id that stays through renames. */
+/** Where a table is: a spreadsheet's table/named range, or a Univer Bases smart table (`isBase: true`). */
 export interface TableTarget {
-  /** The spreadsheet's file id. */
+  /** The spreadsheet or smart table (`base`) file id. */
   file: string;
-  /** The worksheet's id, as office.range.list gives it. */
+  /** The worksheet's id, as office.range.list gives it; empty string for a smart table (`base`). */
   sheet: string;
-  /** A table's id; or `name`, a named range's id. One of the two. */
+  /** A table's id (or name for a smart table); or `name`, a named range's id. One of the two. */
   table?: string;
   name?: string;
+  /** True when watching a Univer Bases smart table (`office.base.read`) rather than a spreadsheet range. */
+  isBase?: boolean;
 }
 
 /** The target a definition's table starter names, when its starter is one and names one fully; nothing otherwise. */
@@ -40,8 +42,11 @@ export function tableStarterOf(definition: { schedule?: unknown } | undefined): 
   if (filter?.type !== TABLE_RECORD_ADDED) return undefined;
   const data = filter.data ?? {};
   const text = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
-  const file = text(data.file), sheet = text(data.sheet), table = text(data.table), name = text(data.name);
-  if (!file || !sheet || (!table && !name) || (table && name)) return undefined;
+  const file = text(data.file), sheet = text(data.sheet), table = text(data.table), name = text(data.name), baseTable = text(data.baseTable);
+  if (!file) return undefined;
+  if (baseTable && !sheet && !name) return { file, sheet: "", table: baseTable, isBase: true };
+  if (!sheet && table && !name) return { file, sheet: "", table, isBase: true };
+  if (!sheet || (!table && !name) || (table && name)) return undefined;
   return { file, sheet, ...(table ? { table } : { name: name! }) };
 }
 

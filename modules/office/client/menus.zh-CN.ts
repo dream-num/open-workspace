@@ -96,6 +96,7 @@ export default {
   "office.menu.file.new.base": "智能表格",
   "office.menu.file.new.board": "白板",
   "office.menu.file.new.doc": "文档",
+  "office.menu.file.new.form": "表单",
   "office.menu.file.new.pdf": "PDF",
   "office.menu.file.new.sheet": "电子表格",
   "office.menu.file.new.site": "网站",

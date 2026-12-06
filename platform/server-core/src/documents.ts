@@ -39,6 +39,11 @@ export interface Documents {
    */
   upload(caller: Caller, source: string, file: { name: string; parentId: string | null; mediaType: string }, bytes: Uint8Array, publication: { created(entry: WorkspaceFile): Promise<void>; previous(): Promise<string | undefined> }): Promise<WorkspaceFile>;
   /**
+   * Stores direct bytes as an uploaded Drive file owned by `caller` inside `parentId` (e.g., Form file-upload
+   * question responses placed into the form owner's dedicated uploads folder). Enforces quotas and size limits.
+   */
+  putUpload?(caller: Caller, file: { name: string; parentId: string | null; mediaType: string }, bytes: Uint8Array, options?: { maxBytes?: number; onCreated?: (entry: WorkspaceFile) => Promise<void> }): Promise<WorkspaceFile>;
+  /**
    * Stores new content for a file, the way an editor's save does. `base` is the revision the content was
    * made from: when the file has been saved by someone else since, this fails with a CatalogError whose
    * message is CHANGED_ELSEWHERE (platform/core/src/files.ts) and stores nothing.
@@ -53,6 +58,8 @@ export interface Documents {
   capabilities(caller: Caller, id: string): Promise<FileCapabilities | undefined>;
   /** The file, whoever may see it: for what works on a file on behalf of the people who may (W8). */
   entry(workspace: string, id: string): Promise<(WorkspaceFile & { accessOwner?: string; owner?: string; sharedDriveId?: string; inTrash?: boolean }) | undefined>;
+  /** Moves a file to Trash through the Drive catalog as `caller`, checking trash/edit permission. */
+  trash?(caller: Caller, id: string): Promise<void>;
   /** Current bytes of an uploaded file that the caller may read and export. The storage key stays inside the server. */
   bytes?(caller: Caller, id: string): Promise<{ key: string; size?: number; sha256?: string; type: string } | undefined>;
   /**

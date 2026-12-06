@@ -26,8 +26,11 @@ test("Admin previews, publishes and restores an organization ontology mapping", 
   await expect(catalog.getByText("A reviewed report.")).toBeVisible();
   await editor.getByLabel("Meaning").fill("A revised report.");
   await editor.getByRole("button", { name: "Save mapping draft" }).click();
+  await expect(editor.getByText("Draft revision 3, published version 2")).toBeVisible();
   await editor.getByRole("button", { name: "Preview changes" }).click();
+  await expect(editor.getByText("Changed terms: org.Report")).toBeVisible();
   await editor.getByRole("button", { name: "Publish this draft" }).click();
+  await expect(editor.getByText("Draft revision 4, published version 4")).toBeVisible();
   await editor.getByLabel("Published versions").selectOption("2");
   await expect(catalog.getByText("A revised report.")).toBeVisible();
   await editor.getByRole("button", { name: "Preview rollback" }).click();

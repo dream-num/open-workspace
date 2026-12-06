@@ -14,6 +14,7 @@ import { postgresAccounts } from "./accounts.ts";
 import { defaultSpaceSettings } from "@open-workspace/chat-contracts";
 import type { StoredConversation } from "@open-workspace/chat-server/repository";
 import { postgresChat } from "./chat.ts";
+import { postgresConfig } from "./config.ts";
 import { compareReleases, openPostgres, repositoryOf, withTransactionReads, type PostgresDatabase, type PostgresOptions, type Queryable } from "./database.ts";
 import { postgresFiles } from "./files.ts";
 import { postgresModels } from "./models.ts";
@@ -632,4 +633,30 @@ test("postgres: reads a repository names as ones that may be late go to the repl
   const { database: alone } = await fresh({ replica: "postgres://workspace@127.0.0.1:1/none" });
   await postgresAudit(alone).add(record);
   assert.deepEqual((await postgresAudit(alone).list({ workspace: "default", limit: 10 })).map((entry) => entry.id), ["a-1"]);
+});
+
+test("postgres: concurrent organization and config transactions that cross-read each other do not deadlock", { timeout: LIMIT }, async () => {
+  const { database } = await fresh();
+  const organization = postgresOrganization(database);
+  const config = postgresConfig(database);
+  const entered = gate();
+  const release = gate();
+  const configTx = config.atomically(async (store) => {
+    await store.put({ scope: "organization", scopeId: "default", key: "org.seats.limit", value: "50", lock: "none", version: 1, changedBy: "ada", changedAt: 1 });
+    entered.open();
+    await release.opened;
+    return await organization.withTransactionReads!(() => organization.members("default"));
+  });
+  await entered.opened;
+  // Organization transactions read config (seat limits, policy exception locks) inside atomically():
+  // declaring reads: ["config"] orders both stores as (config, organization) so neither waits in a cycle.
+  const orgTx = organization.atomically(async (store) => {
+    const limit = await config.get("organization", "default", "org.seats.limit");
+    const members = await store.members("default");
+    return { limit: limit?.value, count: members.length };
+  });
+  assert.ok(await pending(orgTx), "organization waits for the in-flight config writer before entering");
+  release.open();
+  const [, orgResult] = await Promise.all([configTx, orgTx]);
+  assert.deepEqual(orgResult, { limit: "50", count: 0 });
 });

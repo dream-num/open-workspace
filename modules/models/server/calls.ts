@@ -607,6 +607,8 @@ export function createCalls(options: CallsOptions): Calls {
       throw new WorkspaceError(outcome.outcome === "rate_limited" ? "rate_limited" : "unavailable", outcome.detail);
     });
     const timers: NodeJS.Timeout[] = [];
+    let settledRace = false;
+    let onAbort: (() => void) | undefined;
     try {
       let task;
       try {
@@ -617,20 +619,35 @@ export function createCalls(options: CallsOptions): Calls {
         await record(call, candidate, index, started, "waited", detail);
         return { ok: false, outcome: "waited", detail };
       }
-      const late = new Promise<"late">((resolve) => timers.push(setTimeout(() => resolve("late"), budget + Math.max(0, (until ?? 0) - started))));
+      const late = new Promise<"late">((resolve) => {
+        const timer = setTimeout(() => resolve("late"), budget + Math.max(0, (until ?? 0) - started));
+        timer.unref?.();
+        timers.push(timer);
+      });
       const stopped = new Promise<"stopped">((resolve) => {
         if (call.signal?.aborted) resolve("stopped");
-        call.signal?.addEventListener("abort", () => resolve("stopped"), { once: true });
+        else if (call.signal) {
+          onAbort = () => resolve("stopped");
+          call.signal.addEventListener("abort", onAbort, { once: true });
+        }
       });
       // A task that ended without its call being made, refused by its queue or turned off, says so here.
       const ended = new Promise<Attempted>((resolve) => {
+        const scheduleLook = () => {
+          if (settledRace) return;
+          const timer = setTimeout(() => void look(), pollMs);
+          timer.unref?.();
+          timers.push(timer);
+        };
         const look = async () => {
+          if (settledRace) return;
           const seen = await tasks.get(task.id).catch(() => undefined);
+          if (settledRace) return;
           if (seen && !ran && (seen.state === "failed" || seen.state === "cancelled" || seen.state === "done")) {
             resolve({ ok: false, outcome: "failed", detail: seen.error?.message ?? "The queue ended the call before it was made." });
-          } else timers.push(setTimeout(() => void look(), pollMs));
+          } else scheduleLook();
         };
-        timers.push(setTimeout(() => void look(), pollMs));
+        scheduleLook();
       });
       const first = await Promise.race([settled, ended, late, stopped]);
       if (first === "late" || first === "stopped") {
@@ -644,7 +661,9 @@ export function createCalls(options: CallsOptions): Calls {
       if (!first.ok && !ran) await record(call, candidate, index, started, "failed", first.detail);
       return first;
     } finally {
+      settledRace = true;
       for (const timer of timers) clearTimeout(timer);
+      if (onAbort) call.signal?.removeEventListener("abort", onAbort);
       waiting.delete(id);
     }
   }
@@ -993,7 +1012,7 @@ export function createCalls(options: CallsOptions): Calls {
       } catch (error) {
         return await giveUp(undefined, error instanceof Error ? error.message : String(error));
       }
-      const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), wait); });
+      const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), wait); timer.unref?.(); });
       const stopped = new Promise<"stopped">((resolve) => { stop = () => resolve("stopped"); if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true }); });
       const first = await Promise.race([granted, late, stopped]);
       if (first === "late") return await giveUp(task.id, `${connection.name} is busy: no place came free within ${Math.round(streamWaitMs / 1000)} s.`);

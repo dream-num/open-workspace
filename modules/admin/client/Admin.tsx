@@ -437,6 +437,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const locale = useLocale();
   const phone = useFormFactor() === "mobile";
   const [ontologyRevision, setOntologyRevision] = useState(0);
+  const [ontologyExternalRevision, setOntologyExternalRevision] = useState(0);
   const [ontologyFocus, setOntologyFocus] = useState<OntologyFocusRequest>();
   const [settings, setSettings] = useState<Setting[]>();
   const [failure, setFailure] = useState<string>();
@@ -553,14 +554,14 @@ function OrganizationConsole({ app, route }: AppPageProps) {
           workspace={principal.workspace.id}
           revision={ontologyRevision}
           onOpenMapping={(termId, kind, createFromSource) => setOntologyFocus((prev) => ({ termId, kind, ...(createFromSource ? { createFromSource } : {}), seq: (prev?.seq ?? 0) + 1 }))}
-          onDraftCreated={(rev) => setOntologyRevision(rev)}
+          onDraftCreated={(rev) => { setOntologyRevision(rev); setOntologyExternalRevision(rev); }}
         />
         <OntologyMappings
           workspace={principal.workspace.id}
           onPublished={setOntologyRevision}
           suggestions={settings.some(setting => setting.key === ontologySuggestionSetting && setting.effective.value === true)}
           focusRequest={ontologyFocus}
-          externalRevision={ontologyRevision}
+          externalRevision={ontologyExternalRevision}
         />
       </div>}
       {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}

@@ -126,6 +126,28 @@ export interface CallsOptions {
   rollout?(use: string, context: ExecutionContext): Promise<ModelRef | undefined>;
   /** Role-based and release-aware model resolution hook (Part R, R.2). */
   resolveBinding?(workspace: string, useId: string, context?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>): Promise<ResolvedModelBinding>;
+  /** Automatic private call tracing hook (BP59 Part M.6). */
+  onCallTrace?(trace: {
+    workspace: string;
+    useId: string;
+    taskId?: string;
+    processId?: string;
+    stepName?: string;
+    correlationId?: string;
+    releaseId?: string;
+    connectionId: string;
+    modelId: string;
+    latencyMs: number;
+    tokensIn: number;
+    tokensOut: number;
+    costUsd: number;
+    status: "done" | "failed" | "fallback_done" | "degraded_rules_only";
+    fallbackUsed: boolean;
+    promptText?: string;
+    outputText?: string;
+  }): Promise<void>;
+  /** Rules-only degradation notifier when primary and all fallbacks fail (BP59 Part M.8). */
+  onProviderUnavailable?(context: ExecutionContext, useId: string, reason: string): Promise<void>;
   /** Where a call refused by the policy or the budget is recorded, with which of the two it was. */
   audit?: AuditRepository;
   now?(): number;
@@ -155,6 +177,8 @@ interface Call {
   draw?: { prompt: string; shape: ImageShape; sourceImage?: { bytes: Uint8Array; mediaType: string }; transparentBackground?: boolean; authorize?: DrawInput["authorize"] };
   /** The per-person AI allowance this call counts against, if any (BP19, GEN-013). */
   allowance?: ModelAllowance;
+  /** Active AI configuration release that resolved this call (BP59 Part M.3/M.6). */
+  releaseId?: string;
   selected?: (candidate: Candidate) => void;
   /** Text has reached the caller: the call can no longer fall back. */
   delivered: boolean;
@@ -299,11 +323,13 @@ export function createCalls(options: CallsOptions): Calls {
     let primary = setting?.model;
     let fallbacks = setting?.fallbacks ?? [];
     let bindingSource: ResolvedModelBinding["source"] = primary ? "use_override" : "none";
+    let releaseId: string | undefined;
     if (options.resolveBinding) {
       const bound = await options.resolveBinding(context.workspace, id, context);
       primary = bound.primary;
       fallbacks = bound.fallbacks;
       bindingSource = bound.source;
+      releaseId = bound.releaseId;
     }
     const wanted = [...use.declaration.needs ?? [], ...needs];
     // A person's own choice goes first; then any active BP54 rollout when no Part R/M release override applies; then the resolved model and fallbacks.
@@ -318,7 +344,7 @@ export function createCalls(options: CallsOptions): Calls {
       const candidate = await candidateOf(ref, kind, wanted);
       if (candidate) list.push(candidate);
     }
-    return { use, setting, list, ...(own.notice ? { notice: own.notice } : {}) };
+    return { use, setting, list, ...(releaseId ? { releaseId } : {}), ...(own.notice ? { notice: own.notice } : {}) };
   }
 
   function unavailable(use: DeclaredUse, setting: UseSetting | undefined, found: number, durable = false): Availability | undefined {
@@ -341,7 +367,7 @@ export function createCalls(options: CallsOptions): Calls {
    * the budget is used up, with which of the reasons it is as its `detail.state`.
    */
   async function admitted(id: string, context: ExecutionContext, needs: ModelNeed[] = [], how: { priority?: "interactive" | "batch"; check?: boolean; asking?: boolean; durable?: boolean; allowance?: ModelAllowance } = {}) {
-    const { use, setting, list, notice } = await resolve(id, context, needs);
+    const { use, setting, list, notice, releaseId } = await resolve(id, context, needs);
     // The feature's switch first (A6, decision 0054), then the use's own, then the policy for every model it could try (A2).
     const off = await options.feature?.(use, context.workspace);
     if (off) throw new WorkspaceError("not_enabled", off, { detail: { state: "off" } });
@@ -350,7 +376,7 @@ export function createCalls(options: CallsOptions): Calls {
     const notices = notice ? [notice] : [];
     if (!options.policy) {
       if (use.declaration.privateConnectionSetting) throw new WorkspaceError("forbidden", "This use needs its organization model policy.");
-      return { use, list, notices, kept: [] as string[] };
+      return { use, list, notices, kept: [] as string[], ...(releaseId ? { releaseId } : {}) };
     }
     const allowed: Candidate[] = [];
     const kept: string[] = [];
@@ -384,7 +410,7 @@ export function createCalls(options: CallsOptions): Calls {
         throw allowanceRefused(lim.id, lim.limit, used, at, false);
       }
     }
-    return { use, list: allowed, notices, kept };
+    return { use, list: allowed, notices, kept, ...(releaseId ? { releaseId } : {}) };
   }
 
   /** A call the policy, budget or allowance refused, in the audit log beside the capability that asked: which use, and why. */
@@ -400,8 +426,8 @@ export function createCalls(options: CallsOptions): Calls {
     }).catch(() => undefined);
   }
 
-  async function record(call: Pick<Call, "context" | "use" | "operation" | "allowance">, candidate: Candidate, attempt: number, started: number, outcome: UsageOutcome, detail?: string,
-    tokens: { inputTokens?: number; outputTokens?: number; audioSeconds?: number } = {}, budget?: AttemptBudget, unbilled = false) {
+  async function record(call: Pick<Call, "context" | "use" | "operation" | "allowance" | "releaseId" | "generate">, candidate: Candidate, attempt: number, started: number, outcome: UsageOutcome, detail?: string,
+    tokens: { inputTokens?: number; outputTokens?: number; audioSeconds?: number } = {}, budget?: AttemptBudget, unbilled = false, outputText?: string) {
     const { connection, model } = candidate;
     const atPlace = appointmentPlace(call.context);
     const entry: UsageRecord = {
@@ -417,6 +443,29 @@ export function createCalls(options: CallsOptions): Calls {
     }
     // The call happened either way: a record that cannot be written does not undo it.
     await (budget ? budget.settle(entry, unbilled) : repository.addUsage(entry)).catch(() => undefined);
+    if (options.onCallTrace) {
+      const promptMsg = call.generate?.messages.findLast((m) => m.role === "user");
+      const promptText = promptMsg
+        ? (typeof promptMsg.content === "string" ? promptMsg.content : promptMsg.content.map((p) => (p.type === "text" ? p.text : "")).join(" "))
+        : undefined;
+      await options.onCallTrace({
+        workspace: call.context.workspace,
+        useId: call.use.declaration.id,
+        ...(call.context.taskId ? { taskId: call.context.taskId } : {}),
+        ...(call.context.correlationId ? { correlationId: call.context.correlationId } : {}),
+        ...(call.releaseId ? { releaseId: call.releaseId } : {}),
+        connectionId: connection.id,
+        modelId: model.model,
+        latencyMs: entry.durationMs,
+        tokensIn: tokens.inputTokens ?? 0,
+        tokensOut: tokens.outputTokens ?? 0,
+        costUsd: (entry.costMicros ?? 0) / 1_000_000,
+        status: outcome === "done" ? (attempt > 0 ? "fallback_done" : "done") : "failed",
+        fallbackUsed: attempt > 0,
+        ...(promptText ? { promptText } : {}),
+        ...(outputText ? { outputText } : {}),
+      }).catch(() => undefined);
+    }
   }
 
   async function budgetFor(call: Pick<Call, "context" | "use" | "priority" | "allowance">, model: ModelEntry, at: number, onDispatch?: () => void) {
@@ -490,8 +539,8 @@ export function createCalls(options: CallsOptions): Calls {
     }
     const budget = await budgetFor(call, model, started, () => { call.dispatched = true; });
     const provider = budget ? budget.provider(base) : base;
-    const finish = (outcome: UsageOutcome, detail?: string, tokens?: { inputTokens?: number; outputTokens?: number; audioSeconds?: number }, unbilled = false) =>
-      record(call, candidate, attempt, started, outcome, detail, tokens, budget, unbilled);
+    const finish = (outcome: UsageOutcome, detail?: string, tokens?: { inputTokens?: number; outputTokens?: number; audioSeconds?: number }, unbilled = false, outputText?: string) =>
+      record(call, candidate, attempt, started, outcome, detail, tokens, budget, unbilled, outputText);
     try {
       if (!budget) call.dispatched = true;
       else if (call.operation === "transcribe" || call.operation === "speak" || call.operation === "draw" || (call.operation === "translate" && endpoint.family === "deepl")) await budget.reserveUnmetered();
@@ -548,7 +597,7 @@ export function createCalls(options: CallsOptions): Calls {
           return { ok: false, outcome: "failed", detail, invalidOutput: answer.finish === "stop" };
         }
       }
-      await finish("done", undefined, answer.usage);
+      await finish("done", undefined, answer.usage, false, answer.text);
       return { ok: true, result: { ...answer, source: { connection: connection.id, model: model.model, provider: connection.preset } } };
     } catch (error) {
       if (budgetDenied(error) || allowanceDenied(error)) return { ok: false, outcome: "rate_limited", detail: error.message, denied: error };
@@ -678,14 +727,14 @@ export function createCalls(options: CallsOptions): Calls {
     const allowance: ModelAllowance | undefined = operation === "draw"
       ? ((input as { allowance?: ModelAllowance }).allowance ?? "imageGeneration")
       : (input as { allowance?: ModelAllowance }).allowance;
-    const { use, list, notices, kept } = await admitted(useId, context, needsOf(generate), { priority, check: true, ...(allowance ? { allowance } : {}) });
+    const { use, list, notices, kept, releaseId } = await admitted(useId, context, needsOf(generate), { priority, check: true, ...(allowance ? { allowance } : {}) });
     if (operation !== "translate" && use.declaration.kind === "translation") throw new WorkspaceError("invalid_input", "A translation use must be called through translate.");
     if (operation !== "draw" && use.declaration.kind === "image") throw new WorkspaceError("invalid_input", "An image use must be called through draw.");
     if (!list.length) throw new WorkspaceError("unavailable", `None of the models of ${nameOf(use)} answered.`);
     if (generate && !generate.messages.length) throw new WorkspaceError("invalid_input", "A call needs at least one message.");
     if (operation === "embed" && !(input as EmbedInput).values.length) throw new WorkspaceError("invalid_input", "There is nothing to embed.");
     const current: Call = {
-      operation, use, context, selected, priority, ...(allowance ? { allowance } : {}),
+      operation, use, context, selected, priority, ...(allowance ? { allowance } : {}), ...(releaseId ? { releaseId } : {}),
       delivered: false, ...(input.signal ? { signal: input.signal } : {}),
       ...(generate ? { generate } : operation === "embed" ? { embed: input as EmbedInput } : operation === "translate" ? { translate: input as TranslateInput }
         : operation === "speak" ? { speak: input as NonNullable<Call["speak"]> } : operation === "draw" ? { draw: input as NonNullable<Call["draw"]> } : { transcribe: input as Recording }),
@@ -734,6 +783,8 @@ export function createCalls(options: CallsOptions): Calls {
     }
     const message = `None of the models of ${nameOf(use)} answered. The last: ${last}${kept.length ? ` ${kept.join(" ")}` : ""}`;
     if (onlyInvalidOutput) throw new WorkspaceError("invalid_input", "The available models returned values outside the requested schema.");
+    // M.8: When primary and all fallbacks fail, record degradation and notify the person once.
+    await options.onProviderUnavailable?.(context, useId, message).catch(() => undefined);
     if (retryAt !== undefined) throw new WorkspaceError("rate_limited", message, { retryable: true, retryAfter: Math.max(0, Math.ceil((retryAt - now()) / 1000)) });
     throw new WorkspaceError("unavailable", message, temporary ? { retryable: true } : {});
   }

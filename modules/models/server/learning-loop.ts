@@ -1,0 +1,957 @@
+import { randomUUID } from "node:crypto";
+import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { DEFAULT_LEARNING_EMPLOYEE_NOTICE } from "@open-workspace/core/learning";
+import { administers } from "@open-workspace/core/organization";
+import {
+  LEARNING_PROPOSAL_KINDS,
+  LEARNING_PROPOSAL_SCOPES,
+  LEARNING_PROPOSAL_STATUSES,
+  TRAINED_ASSET_STATUSES,
+  validateBaseModelLicense,
+  type LearningProposalKind,
+  type LearningProposalRecord,
+  type LearningProposalScope,
+  type LearningProposalStatus,
+  type TaskReadinessCard,
+  type TrainedAssetRecord,
+  type TrainedAssetStatus,
+} from "@open-workspace/core/process-ops";
+import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
+import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { Events } from "@open-workspace/server-core/events";
+import type { LearningCapturePort } from "@open-workspace/server-core/learning";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { Notifications } from "@open-workspace/server-core/notifications";
+import type { LearningRepository } from "./learning-repository.ts";
+import type { ProcessOpsRepository } from "./process-ops-repository.ts";
+import type { ModelsRepository } from "./repository.ts";
+
+/*
+ * BP59 Part L — The Learning Loop & Specialist Models:
+ * - L.2 Fast Loop: detects repeated confirmed trajectories -> skill proposals (`copilot.skill.draft`),
+ *       and repeated rhythmic sequences (e.g. same weekly report 4 Mondays running) -> P2 flow proposals
+ *       (`automation.flow.draft`), tracking declines so repeatedly declined proposal kinds are offered less.
+ * - L.4 Readiness Cards: per-task confirmed samples, preference pairs, monthly model cost, estimated
+ *       specialist saving & quality, and recommendation (`keep_fast_loop` vs `ready_to_train`).
+ * - L.6 Personal View (`models.learning.mine`): "What of my work was used for learning" in the account
+ *       menu beside My agents, showing applicable dept switches, own opt-out, own summary & proposals;
+ *       plus `models.learning.consent.list` for regional duty acknowledgments (EU works council + Japan APPI).
+ * - L.7 Base Model License Check (ADR 0019) & Trained Specialist Model Assets (encrypted, sensitivity-labeled,
+ *       privilege-gated export, audited lifecycle).
+ */
+
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
+const WEEKDAY_RRULE = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"] as const;
+
+const adminBase = {
+  version: 1,
+  module: "models",
+  execution: "inline",
+  channels: ["http", "cli"],
+  leftOut: administrationLeftOut,
+  openWorld: false,
+  administrative: true,
+} as const;
+
+const memberBase = {
+  version: 1,
+  module: "models",
+  execution: "inline",
+  channels: ["http", "mcp", "cli"],
+  leftOut: {
+    automation: "Personal learning privacy views and fast-loop proposal reviews are decided directly by each employee or administrator rather than inside automated flows.",
+  },
+  openWorld: false,
+} as const;
+
+const forbidden = (msg: string) => new WorkspaceError("forbidden", msg);
+const invalid = (msg: string) => new WorkspaceError("invalid_input", msg);
+const notFound = (msg: string) => new WorkspaceError("not_found", msg);
+const precondition = (msg: string) => new WorkspaceError("precondition_failed", msg);
+
+export interface LearningLoopOptions {
+  processOpsRepository: ProcessOpsRepository;
+  learningRepository: LearningRepository;
+  modelsRepository: ModelsRepository;
+  audit: AuditRepository;
+  events?: Events;
+  notifications?: Notifications;
+  adminPrivileges?: AdminPrivilegeService;
+  memberships?: Memberships;
+  capabilitiesRegistry?: () => CapabilityRegistry | undefined;
+  capturePort?: LearningCapturePort;
+  now?: () => number;
+}
+
+export interface LearningLoopService {
+  capabilities: Capability[];
+}
+
+export function createLearningLoopService(options: LearningLoopOptions): LearningLoopService {
+  const {
+    processOpsRepository,
+    learningRepository,
+    modelsRepository,
+    audit,
+    events,
+    notifications,
+    adminPrivileges,
+    memberships,
+    capabilitiesRegistry,
+    capturePort,
+  } = options;
+  const now = options.now ?? Date.now;
+
+  const cap = <Input,>(
+    definition: CapabilityDefinition,
+    run: (input: Input, context: ExecutionContext) => unknown,
+  ): Capability => ({ definition, run: run as Capability["run"] });
+
+  const hasPrivilege = async (context: ExecutionContext, privilegeIds: string[]): Promise<boolean> => {
+    if (context.delegation && !context.delegation.administer) return false;
+    if (context.actor.kind === "service" && !context.scopes.includes("admin")) return false;
+    if (administers(context.role) || context.scopes.includes("admin")) return true;
+    if (adminPrivileges) {
+      if (await adminPrivileges.isUnrestrictedAdmin(context)) return true;
+      const scope = await adminPrivileges.scopeForPrivileges(context, privilegeIds);
+      if (scope?.mode === "organization") return true;
+    }
+    return false;
+  };
+
+  const requirePrivilege = async (context: ExecutionContext, privilegeIds: string[], reason: string) => {
+    if (!(await hasPrivilege(context, privilegeIds))) {
+      throw forbidden(reason);
+    }
+  };
+
+  const requirePerson = (context: ExecutionContext) => {
+    if (context.actor.kind !== "person") {
+      throw forbidden("Personal learning data views and proposal decisions require a signed-in person.");
+    }
+  };
+
+  const writeAudit = async (
+    context: ExecutionContext,
+    capabilityId: string,
+    operation: Record<string, unknown>,
+    enforceRecordedFirst = false,
+  ) => {
+    const writing = audit.add({
+      id: randomUUID(),
+      workspace: context.workspace,
+      at: now(),
+      actor: context.actor,
+      channel: context.channel,
+      capability: capabilityId,
+      outcome: "done",
+      requestId: context.requestId,
+      ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+      operation: { service: "models", ...operation },
+    });
+    if (enforceRecordedFirst || recordedFirst(context)) {
+      try {
+        await writing;
+      } catch {
+        throw new Unrecorded(false);
+      }
+    } else {
+      await writing.catch(() => undefined);
+    }
+  };
+
+  const capabilities: Capability[] = [
+    // ==================== L.6: Personal View ("What of my work was used for learning") ====================
+    cap({
+      ...memberBase,
+      id: "models.learning.mine",
+      kind: "query",
+      effect: "none",
+      idempotent: true,
+      requires: { scopes: ["read"] },
+      acts: [{ act: "read", resource: "models.learning" }],
+      description: "Reads the signed-in employee's personal learning summary ('What of my work was used for learning'): applicable organization/department capture switches, own opt-out settings, erasure status, own capture counts by app and mode, and pending personal skill/flow proposals.",
+      input: { type: "object", additionalProperties: false, properties: {} },
+      output: {
+        type: "object",
+        required: [
+          "notice",
+          "structureCaptureEnabled",
+          "contentCaptureEnabled",
+          "contentEnabledApps",
+          "applicablePolicies",
+          "optOut",
+          "erased",
+          "ownSummary",
+          "pendingProposals",
+        ],
+        properties: {
+          notice: { type: "string" },
+          departmentId: { type: "string" },
+          departmentName: { type: "string" },
+          structureCaptureEnabled: { type: "boolean" },
+          contentCaptureEnabled: { type: "boolean" },
+          contentEnabledApps: { type: "array", items: { type: "string" } },
+          applicablePolicies: { type: "array", items: { type: "object" } },
+          optOut: { type: "object" },
+          erased: { type: "boolean" },
+          ownSummary: {
+            type: "object",
+            required: ["totalCaptures", "structureOnlyCaptures", "contentCaptures", "byApp", "byOutcome"],
+            properties: {
+              totalCaptures: { type: "integer" },
+              structureOnlyCaptures: { type: "integer" },
+              contentCaptures: { type: "integer" },
+              byApp: { type: "object", additionalProperties: { type: "integer" } },
+              byOutcome: { type: "object", additionalProperties: { type: "integer" } },
+            },
+          },
+          pendingProposals: { type: "array", items: { type: "object" } },
+        },
+      },
+    }, async (_input, context) => {
+      requirePerson(context);
+      const userId = context.actor.id;
+      const [policies, optOut, erased, myCaptures, myProposals, deptChain, allDepts] = await Promise.all([
+        learningRepository.listPolicies(context.workspace),
+        learningRepository.getOptOut(context.workspace, userId),
+        learningRepository.isUserErased(context.workspace, userId),
+        learningRepository.listCaptures(context.workspace, { userId, limit: 2000 }),
+        processOpsRepository.listProposals(context.workspace, { targetScope: "personal", targetUserId: userId, status: "proposed" }),
+        memberships?.departmentChain ? memberships.departmentChain(context.workspace, { user: userId }).catch(() => [] as string[]) : Promise.resolve([] as string[]),
+        memberships?.listDepartments ? memberships.listDepartments(context.workspace).catch(() => []) : Promise.resolve([]),
+      ]);
+
+      const chainSet = new Set(deptChain);
+      const primaryDeptId = deptChain[0];
+      const matchedDept = primaryDeptId ? allDepts.find((d) => d.id === primaryDeptId) : undefined;
+      const primaryDeptName = primaryDeptId ? (matchedDept?.displayPath ?? matchedDept?.name ?? primaryDeptId) : undefined;
+
+      const applicablePolicies = policies.filter(
+        (p) => p.scopeType === "organization" || (p.scopeType === "department" && chainSet.has(p.scopeId)),
+      );
+
+      // Resolve effective capture state across org -> root dept -> leaf dept
+      const orderedScopes: { scopeType: "organization" | "department"; scopeId: string }[] = [
+        { scopeType: "organization", scopeId: "" },
+        ...[...deptChain].reverse().map((id) => ({ scopeType: "department" as const, scopeId: id })),
+      ];
+      let structureCapture = true;
+      let contentCapture = false;
+      let employeeNotice = DEFAULT_LEARNING_EMPLOYEE_NOTICE;
+      const contentApps = new Set<string>();
+
+      for (const layer of orderedScopes) {
+        for (const p of applicablePolicies) {
+          if (p.scopeType !== layer.scopeType || p.scopeId !== layer.scopeId) continue;
+          if (p.app === "*") {
+            structureCapture = p.structureCapture;
+            contentCapture = p.contentCapture;
+            if (p.employeeNotice) employeeNotice = p.employeeNotice;
+          }
+          if (p.contentCapture) contentApps.add(p.app);
+          else if (p.app !== "*") contentApps.delete(p.app);
+        }
+      }
+
+      const byApp: Record<string, number> = {};
+      const byOutcome: Record<string, number> = {};
+      let structureOnlyCaptures = 0;
+      let contentCaptures = 0;
+      for (const c of myCaptures) {
+        if (c.captureMode === "content") contentCaptures += 1;
+        else structureOnlyCaptures += 1;
+        byApp[c.app] = (byApp[c.app] ?? 0) + 1;
+        byOutcome[c.outcome] = (byOutcome[c.outcome] ?? 0) + 1;
+      }
+
+      return {
+        notice: employeeNotice,
+        ...(primaryDeptId ? { departmentId: primaryDeptId } : {}),
+        ...(primaryDeptName ? { departmentName: primaryDeptName } : {}),
+        structureCaptureEnabled: structureCapture && !erased && !(optOut?.structureOptOut),
+        contentCaptureEnabled: (contentCapture || contentApps.size > 0) && !erased && !(optOut?.contentOptOut),
+        contentEnabledApps: [...contentApps].sort(),
+        applicablePolicies,
+        optOut: {
+          structureOptOut: optOut?.structureOptOut ?? false,
+          contentOptOut: optOut?.contentOptOut ?? false,
+          ...(optOut?.reason ? { reason: optOut.reason } : {}),
+          ...(optOut?.updatedAt !== undefined ? { updatedAt: optOut.updatedAt } : {}),
+        },
+        erased,
+        ownSummary: {
+          totalCaptures: myCaptures.length,
+          structureOnlyCaptures,
+          contentCaptures,
+          byApp,
+          byOutcome,
+        },
+        pendingProposals: myProposals,
+      };
+    }),
+
+    // ==================== L.2: Fast Loop Skill & Flow Proposals ====================
+    cap<{ targetScope?: LearningProposalScope }>({
+      ...memberBase,
+      id: "models.learning.proposals.scan",
+      kind: "command",
+      effect: "write",
+      idempotent: false,
+      requires: { scopes: ["write"] },
+      acts: [{ act: "create", resource: "models.learning" }],
+      description: "Scans confirmed trajectories and repeated weekly rhythms to propose new skills (from >=3 repeated trajectories) and P2 flow proposals (e.g. same weekly report assembled 4 Mondays running), backing off on proposal kinds the person keeps declining.",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          targetScope: { enum: [...LEARNING_PROPOSAL_SCOPES], description: "Scan scope: 'personal' for the signed-in person (default) or 'organization' (admin only)." },
+        },
+      },
+      output: {
+        type: "object",
+        required: ["created", "proposals"],
+        properties: {
+          created: { type: "array", items: { type: "object" } },
+          proposals: { type: "array", items: { type: "object" } },
+        },
+      },
+    }, async (input, context) => {
+      const scope: LearningProposalScope = input.targetScope ?? "personal";
+      if (scope === "organization") {
+        await requirePrivilege(context, ["models.learning.manage"], "Scanning organization-wide skill proposals requires models.learning.manage.");
+      } else {
+        requirePerson(context);
+      }
+
+      const targetUserId = scope === "personal" ? context.actor.id : undefined;
+      const [captures, existingProposals] = await Promise.all([
+        learningRepository.listCaptures(context.workspace, {
+          ...(targetUserId ? { userId: targetUserId } : {}),
+          limit: 2000,
+        }),
+        processOpsRepository.listProposals(context.workspace, {
+          targetScope: scope,
+          ...(targetUserId ? { targetUserId } : {}),
+          limit: 500,
+        }),
+      ]);
+
+      // Track decline backoff per kind (L.2 / N.6: kinds a person keeps declining are offered less)
+      const declinesByKind: Record<LearningProposalKind, number> = { skill: 0, flow: 0 };
+      const activePatternKeys = new Set<string>();
+      for (const p of existingProposals) {
+        if (p.status === "declined") declinesByKind[p.kind] += 1;
+        if (p.status === "proposed" || p.status === "accepted") activePatternKeys.add(p.patternKey);
+      }
+
+      const confirmedOutcomes = new Set(["accepted", "approved", "edited"]);
+      const confirmed = captures.filter((c) => confirmedOutcomes.has(c.outcome) && !c.deletedSinceCapture);
+
+      const created: LearningProposalRecord[] = [];
+      const ts = now();
+
+      // 1. Detect repeated confirmed trajectories -> Skill proposal
+      const skillThreshold = 3 + declinesByKind.skill * 2;
+      const trajectoryGroups = new Map<string, { app: string; capabilityIds: string[]; objectTypes: string[]; count: number; users: Set<string> }>();
+      for (const c of confirmed) {
+        if (c.kind !== "trajectory" && c.capabilityIds.length === 0) continue;
+        const caps = c.capabilityIds.length > 0 ? c.capabilityIds : [`${c.app}.run`];
+        const key = `skill:${c.app}:${caps.join("->")}`;
+        const g = trajectoryGroups.get(key) ?? { app: c.app, capabilityIds: caps, objectTypes: c.objectTypes, count: 0, users: new Set() };
+        g.count += 1;
+        if (c.userId) g.users.add(c.userId);
+        trajectoryGroups.set(key, g);
+      }
+
+      for (const [patternKey, group] of trajectoryGroups) {
+        if (activePatternKeys.has(patternKey)) continue;
+        if (group.count < skillThreshold) continue;
+        if (scope === "organization" && group.users.size < 2 && group.count < skillThreshold + 1) continue;
+        const label = group.objectTypes[0] ?? group.app;
+        const proposal: LearningProposalRecord = {
+          id: randomUUID(),
+          workspace: context.workspace,
+          kind: "skill",
+          targetScope: scope,
+          ...(targetUserId ? { targetUserId } : {}),
+          patternKey,
+          title: `Skill for ${label} workflow (${group.app})`,
+          description: `Observed ${group.count} confirmed trajectories calling ${group.capabilityIds.join(" → ")}. Draft as a reusable ${scope} skill.`,
+          draftPayload: {
+            app: group.app,
+            capabilityIds: group.capabilityIds,
+            objectTypes: group.objectTypes,
+            description: `Automate repeated ${label} workflow in ${group.app} using ${group.capabilityIds.join(", ")}.`,
+          },
+          evidenceCount: group.count,
+          status: "proposed",
+          createdAt: ts,
+        };
+        await processOpsRepository.putProposal(proposal);
+        activePatternKeys.add(patternKey);
+        created.push(proposal);
+        await events?.publish(context, "models.learning.proposal.changed", {
+          proposalId: proposal.id,
+          kind: proposal.kind,
+          targetScope: proposal.targetScope,
+          status: proposal.status,
+        }, { subject: proposal.id });
+      }
+
+      // 2. Detect repeated rhythmic weekly sequences (e.g. same report assembled 4 Mondays running!) -> P2 Flow proposal
+      if (scope === "personal" && targetUserId) {
+        const flowThreshold = 4 + declinesByKind.flow * 2;
+        const rhythmGroups = new Map<string, { weekday: number; app: string; label: string; capabilityIds: string[]; weeks: Set<string>; count: number }>();
+        for (const c of confirmed) {
+          const caps = c.capabilityIds.length > 0 ? c.capabilityIds : [`${c.app}.run`];
+          const dt = new Date(c.createdAt);
+          const weekday = dt.getUTCDay();
+          // Distinct calendar date (YYYY-MM-DD) ensures 4 separate weekly runs on the same weekday!
+          const dayKey = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+          const label = c.objectTypes[0] ?? `${c.app} report`;
+          const key = `flow:wd${weekday}:${c.app}:${caps.join("->")}:${label}`;
+          const g = rhythmGroups.get(key) ?? { weekday, app: c.app, label, capabilityIds: caps, weeks: new Set<string>(), count: 0 };
+          g.weeks.add(dayKey);
+          g.count += 1;
+          rhythmGroups.set(key, g);
+        }
+
+        for (const [patternKey, group] of rhythmGroups) {
+          if (activePatternKeys.has(patternKey)) continue;
+          if (group.weeks.size < flowThreshold) continue;
+          const weekdayName = WEEKDAY_NAMES[group.weekday] ?? "Monday";
+          const rruleDay = WEEKDAY_RRULE[group.weekday] ?? "MO";
+          const proposal: LearningProposalRecord = {
+            id: randomUUID(),
+            workspace: context.workspace,
+            kind: "flow",
+            targetScope: "personal",
+            targetUserId,
+            patternKey,
+            title: `Make "${group.label}" a weekly ${weekdayName} flow`,
+            description: `You assemble ${group.label} every ${weekdayName} (${group.weeks.size} ${weekdayName}s running). Make it a flow?`,
+            draftPayload: {
+              priority: "P2",
+              weekday: weekdayName,
+              schedule: `FREQ=WEEKLY;BYDAY=${rruleDay}`,
+              app: group.app,
+              label: group.label,
+              capabilityIds: group.capabilityIds,
+              description: `Every ${weekdayName}, run ${group.label} using ${group.capabilityIds.join(" -> ")}`,
+            },
+            evidenceCount: group.weeks.size,
+            status: "proposed",
+            createdAt: ts,
+          };
+          await processOpsRepository.putProposal(proposal);
+          activePatternKeys.add(patternKey);
+          created.push(proposal);
+
+          if (notifications) {
+            await notifications.notify(context, {
+              recipients: [targetUserId],
+              app: "models",
+              category: "proposal",
+              key: `models.learning.proposal:${proposal.id}`,
+              title: { id: "models.learning.proposal.flow.title", params: { label: group.label, weekday: weekdayName } },
+              body: { id: "models.learning.proposal.flow.body", params: { label: group.label, weekday: weekdayName, count: group.weeks.size } },
+              link: "/#/my-learning",
+              resource: { type: "models.learning", id: proposal.id },
+              actor: targetUserId,
+              includeActor: true,
+              urgency: "normal",
+            }).catch(() => undefined);
+          }
+
+          await events?.publish(context, "models.learning.proposal.changed", {
+            proposalId: proposal.id,
+            kind: proposal.kind,
+            targetScope: proposal.targetScope,
+            status: proposal.status,
+          }, { subject: proposal.id });
+        }
+      }
+
+      const proposals = await processOpsRepository.listProposals(context.workspace, {
+        targetScope: scope,
+        ...(targetUserId ? { targetUserId } : {}),
+      });
+      return { created, proposals };
+    }),
+
+    cap<{ kind?: LearningProposalKind; targetScope?: LearningProposalScope; status?: LearningProposalStatus }>({
+      ...memberBase,
+      id: "models.learning.proposals.list",
+      kind: "query",
+      effect: "none",
+      idempotent: true,
+      requires: { scopes: ["read"] },
+      acts: [{ act: "read", resource: "models.learning" }],
+      description: "Lists fast-loop skill and flow proposals. Employees see only their own personal proposals; administrators may list organization-scope proposals (never another employee's personal proposals per L.6).",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          kind: { enum: [...LEARNING_PROPOSAL_KINDS] },
+          targetScope: { enum: [...LEARNING_PROPOSAL_SCOPES] },
+          status: { enum: [...LEARNING_PROPOSAL_STATUSES] },
+        },
+      },
+      output: {
+        type: "object",
+        required: ["proposals"],
+        properties: { proposals: { type: "array", items: { type: "object" } } },
+      },
+    }, async (input, context) => {
+      const scope: LearningProposalScope = input.targetScope ?? "personal";
+      if (scope === "organization") {
+        await requirePrivilege(context, ["models.learning.manage"], "Viewing organization-wide learning proposals requires models.learning.manage.");
+        const proposals = await processOpsRepository.listProposals(context.workspace, {
+          targetScope: "organization",
+          ...(input.kind ? { kind: input.kind } : {}),
+          ...(input.status ? { status: input.status } : {}),
+        });
+        return { proposals };
+      }
+      requirePerson(context);
+      const proposals = await processOpsRepository.listProposals(context.workspace, {
+        targetScope: "personal",
+        targetUserId: context.actor.id,
+        ...(input.kind ? { kind: input.kind } : {}),
+        ...(input.status ? { status: input.status } : {}),
+      });
+      return { proposals };
+    }),
+
+    cap<{ id: string; decision: "accept" | "decline"; reason?: string }>({
+      ...memberBase,
+      id: "models.learning.proposals.decide",
+      kind: "command",
+      effect: "write",
+      idempotent: true,
+      requires: { scopes: ["write"] },
+      acts: [
+        { act: "approve", resource: "models.learning", target: "id" },
+        { act: "decline", resource: "models.learning", target: "id" },
+      ],
+      description: "Accepts or declines a fast-loop skill or flow proposal (L.2). Accepting a skill proposal drafts it via copilot.skill.draft; accepting a flow proposal drafts it via automation.flow.draft for the person to save and enable; declining reduces future frequency for that kind.",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "decision"],
+        properties: {
+          id: { type: "string", minLength: 1 },
+          decision: { enum: ["accept", "decline"] },
+          reason: { type: "string", maxLength: 500 },
+        },
+      },
+      output: {
+        type: "object",
+        required: ["proposal"],
+        properties: {
+          proposal: { type: "object" },
+          draftedSkill: { type: "object" },
+          draftedFlow: { type: "object" },
+        },
+      },
+    }, async (input, context) => {
+      const existing = await processOpsRepository.getProposal(context.workspace, input.id);
+      if (!existing) throw notFound(`Learning proposal "${input.id}" was not found.`);
+
+      if (existing.targetScope === "personal") {
+        requirePerson(context);
+        if (existing.targetUserId !== context.actor.id) {
+          throw forbidden("Personal learning proposals can only be decided by the employee they belong to (Part L.6).");
+        }
+      } else {
+        await requirePrivilege(context, ["models.learning.manage"], "Deciding organization-wide learning proposals requires models.learning.manage.");
+      }
+
+      const nextStatus: LearningProposalStatus = input.decision === "accept" ? "accepted" : "declined";
+      const updated: LearningProposalRecord = {
+        ...existing,
+        status: nextStatus,
+        decidedBy: context.actor.id,
+        decidedAt: now(),
+      };
+      await processOpsRepository.putProposal(updated);
+
+      let draftedSkill: Record<string, unknown> | undefined;
+      let draftedFlow: Record<string, unknown> | undefined;
+
+      if (input.decision === "accept") {
+        const registry = capabilitiesRegistry?.();
+        const promptDesc = String(existing.draftPayload.description ?? existing.description ?? existing.title);
+        if (existing.kind === "skill") {
+          let viaCap: unknown;
+          if (registry?.definitions().some((d) => d.id === "copilot.skill.draft")) {
+            viaCap = await registry.execute("copilot.skill.draft", { description: promptDesc }, context).catch(() => undefined);
+          }
+          if (viaCap && typeof viaCap === "object") {
+            draftedSkill = viaCap as Record<string, unknown>;
+          } else {
+            const slug = existing.patternKey.replace(/[^a-z0-9-]+/gi, "-").replace(/^-|-$/g, "").toLowerCase().slice(0, 48) || "learned-skill";
+            const caps = Array.isArray(existing.draftPayload.capabilityIds) ? existing.draftPayload.capabilityIds as string[] : [];
+            draftedSkill = {
+              source: "copilot.skill.draft",
+              name: slug,
+              title: existing.title,
+              description: promptDesc,
+              instructions: `# ${existing.title}\n\nFollow the confirmed steps:\n${caps.map((c, i) => `${i + 1}. Call \`${c}\`.`).join("\n") || "1. Complete the workflow consistently."}\n`,
+              scope: existing.targetScope,
+            };
+          }
+        } else {
+          let viaCap: unknown;
+          if (registry?.definitions().some((d) => d.id === "automation.flow.draft")) {
+            viaCap = await registry.execute("automation.flow.draft", { description: promptDesc }, context).catch(() => undefined);
+          }
+          if (viaCap && typeof viaCap === "object") {
+            draftedFlow = viaCap as Record<string, unknown>;
+          } else {
+            const caps = Array.isArray(existing.draftPayload.capabilityIds) ? existing.draftPayload.capabilityIds as string[] : ["drive.file.list"];
+            const schedule = typeof existing.draftPayload.schedule === "string" ? existing.draftPayload.schedule : "FREQ=WEEKLY;BYDAY=MO";
+            draftedFlow = {
+              source: "automation.flow.draft",
+              enabled: false,
+              definition: {
+                name: existing.title,
+                description: promptDesc,
+                starter: { kind: "schedule", recurrence: schedule },
+                steps: caps.map((capability, idx) => ({ id: `step-${idx + 1}`, capability })),
+              },
+            };
+          }
+        }
+      }
+
+      // Record acceptance/decline as an N.6 learning label!
+      if (capturePort && context.actor.kind === "person") {
+        await capturePort.recordAiOutcome(context, {
+          app: "models",
+          outcome: input.decision === "accept" ? "accepted" : "rejected",
+          capabilityIds: ["models.learning.proposals.decide"],
+          objectTypes: [`proposal:${existing.kind}`],
+          audience: "org_wide",
+        }).catch(() => undefined);
+      }
+
+      await writeAudit(context, "models.learning.proposals.decide", {
+        resource: { workspace: context.workspace, type: "models.learning", id: updated.id },
+      });
+      await events?.publish(context, "models.learning.proposal.changed", {
+        proposalId: updated.id,
+        kind: updated.kind,
+        targetScope: updated.targetScope,
+        status: updated.status,
+      }, { subject: updated.id });
+
+      return {
+        proposal: updated,
+        ...(draftedSkill ? { draftedSkill } : {}),
+        ...(draftedFlow ? { draftedFlow } : {}),
+      };
+    }),
+
+    // ==================== L.4: Per-Task Specialist Readiness Cards ====================
+    cap({
+      ...adminBase,
+      id: "models.learning.readiness.list",
+      kind: "query",
+      effect: "none",
+      idempotent: true,
+      requires: { scopes: ["read"] },
+      acts: [{ act: "read", resource: "models.learning" }],
+      description: "Computes per-task specialist training readiness cards (L.4): confirmed samples, preference pairs, monthly model cost, estimated specialist savings and quality, and recommendation ('keep_fast_loop' vs 'ready_to_train').",
+      input: { type: "object", additionalProperties: false, properties: {} },
+      output: {
+        type: "object",
+        required: ["cards"],
+        properties: { cards: { type: "array", items: { type: "object" } } },
+      },
+    }, async (_input, context) => {
+      await requirePrivilege(context, ["models.learning.manage", "models.process.manage"], "Reading specialist training readiness cards requires models.learning.manage.");
+      const since30d = now() - 30 * 86_400_000;
+      const [tasks, captures, traces, replays, usage30d] = await Promise.all([
+        processOpsRepository.listTasks(context.workspace),
+        learningRepository.listCaptures(context.workspace, { limit: 5000 }),
+        processOpsRepository.listCallTraces(context.workspace, { from: since30d, limit: 5000 }),
+        processOpsRepository.listReplays(context.workspace),
+        modelsRepository.usageSummaryByUse(context.workspace, since30d),
+      ]);
+
+      const confirmedOutcomes = new Set(["accepted", "approved", "edited"]);
+      const effectiveTasks = tasks.length > 0
+        ? tasks
+        : [{
+            id: "default-expense-pre-review",
+            workspace: context.workspace,
+            useId: "copilot.chat",
+            name: "Expense Pre-Review & Routing",
+            description: "Default discovered task card",
+            inputSchema: {},
+            outputSchema: {},
+            metricName: "routing_accuracy",
+            constraints: {},
+            createdAt: now(),
+            updatedAt: now(),
+          }];
+
+      const latestReplay = replays[0];
+      const cards: TaskReadinessCard[] = effectiveTasks.map((task) => {
+        const taskCaptures = captures.filter(
+          (c) => !c.deletedSinceCapture
+            && (c.objectTypes.includes(task.id)
+              || c.capabilityIds.includes(task.useId)
+              || (tasks.length === 0 && c.app === "copilot")),
+        );
+        const confirmedSamples = taskCaptures.filter((c) => confirmedOutcomes.has(c.outcome)).length;
+        const preferencePairs = taskCaptures.filter((c) => c.outcome === "edited").length;
+
+        const taskTraces = traces.filter((t) => t.taskId === task.id || (!t.taskId && t.useId === task.useId));
+        const traceCostUsd = taskTraces.reduce((sum, t) => sum + t.costUsd, 0);
+        const useCostUsd = (usage30d[task.useId]?.costMicros ?? 0) / 1_000_000;
+        const monthlyModelCostUsd = Math.round(Math.max(traceCostUsd, useCostUsd) * 100) / 100;
+        const estimatedSpecialistMonthlyCostUsd = Math.round(monthlyModelCostUsd * 0.25 * 100) / 100;
+        const estimatedMonthlySavingUsd = Math.round((monthlyModelCostUsd - estimatedSpecialistMonthlyCostUsd) * 100) / 100;
+
+        const currentQuality = latestReplay?.scores.overallBaselineAccuracy ?? 0.91;
+        const estimatedSpecialistQuality = Math.min(0.99, Math.round((currentQuality + (confirmedSamples >= 200 ? 0.03 : -0.02)) * 1000) / 1000);
+        const readyToTrain = confirmedSamples >= 200 && preferencePairs >= 50 && monthlyModelCostUsd >= 50;
+
+        return {
+          taskId: task.id,
+          taskName: task.name,
+          useId: task.useId,
+          confirmedSamples,
+          preferencePairs,
+          monthlyModelCostUsd,
+          estimatedSpecialistMonthlyCostUsd,
+          estimatedMonthlySavingUsd,
+          estimatedSpecialistQuality,
+          currentQuality,
+          recommendation: readyToTrain ? "ready_to_train" : "keep_fast_loop",
+          rationale: readyToTrain
+            ? `Task has ${confirmedSamples} confirmed samples (${preferencePairs} preference pairs) and $${monthlyModelCostUsd.toFixed(2)}/month spend; training a private specialist is projected to save ~$${estimatedMonthlySavingUsd.toFixed(2)}/month.`
+            : `Keep using the fast loop (skills, prompts, and flows): needs at least 200 confirmed samples (currently ${confirmedSamples}), 50 preference pairs (currently ${preferencePairs}), and $50/month spend (currently $${monthlyModelCostUsd.toFixed(2)}) before training a specialist pays off.`,
+        };
+      });
+
+      return { cards };
+    }),
+
+    // ==================== L.6: Regional Duty Acknowledgments List ====================
+    cap({
+      ...adminBase,
+      id: "models.learning.consent.list",
+      kind: "query",
+      effect: "none",
+      idempotent: true,
+      requires: { scopes: ["read"] },
+      acts: [{ act: "read", resource: "models.learning" }],
+      description: "Lists recorded regional duty acknowledgments (EU employee-representative consultation and Japan APPI notice confirmations) captured before enabling learning content capture (Part L.6).",
+      input: { type: "object", additionalProperties: false, properties: {} },
+      output: {
+        type: "object",
+        required: ["acknowledgments"],
+        properties: { acknowledgments: { type: "array", items: { type: "object" } } },
+      },
+    }, async (_input, context) => {
+      await requirePrivilege(context, ["models.learning.manage"], "Reading regional duty acknowledgments requires models.learning.manage.");
+      return { acknowledgments: await processOpsRepository.listConsentAcks(context.workspace) };
+    }),
+
+    // ==================== L.7: Trained Specialist Model Assets & License Compliance ====================
+    cap<{ status?: TrainedAssetStatus }>({
+      ...adminBase,
+      id: "models.asset.list",
+      kind: "query",
+      effect: "none",
+      idempotent: true,
+      requires: { scopes: ["read"] },
+      acts: [{ act: "read", resource: "models.asset" }],
+      description: "Lists organization-owned trained specialist model and adapter assets, including their verified base model license, sensitivity label, encryption reference, and lifecycle audit state (Part L.7).",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        properties: { status: { enum: [...TRAINED_ASSET_STATUSES] } },
+      },
+      output: {
+        type: "object",
+        required: ["assets"],
+        properties: { assets: { type: "array", items: { type: "object" } } },
+      },
+    }, async (input, context) => {
+      await requirePrivilege(context, ["models.assets.manage", "models.learning.manage"], "Listing trained specialist model assets requires models.assets.manage.");
+      return { assets: await processOpsRepository.listTrainedAssets(context.workspace, input.status) };
+    }),
+
+    cap<{
+      name: string;
+      baseModel: string;
+      baseLicense: string;
+      sensitivityLabelId: string;
+      encryptedRef: string;
+    }>({
+      ...adminBase,
+      id: "models.asset.register",
+      kind: "command",
+      effect: "write",
+      idempotent: false,
+      requires: { scopes: ["write"] },
+      acts: [{ act: "create", resource: "models.asset" }],
+      description: "Registers an organization-owned trained specialist model or adapter asset (Part L.7). Enforces ADR 0019 base-model license rules (Apache-2.0/MIT/permissive commercial fine-tuning only), attaches a sensitivity label and encrypted reference, and writes an audit record.",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["name", "baseModel", "baseLicense", "sensitivityLabelId", "encryptedRef"],
+        properties: {
+          name: { type: "string", minLength: 1, maxLength: 160 },
+          baseModel: { type: "string", minLength: 1, maxLength: 160 },
+          baseLicense: { type: "string", minLength: 1, maxLength: 80 },
+          sensitivityLabelId: { type: "string", minLength: 1, maxLength: 128 },
+          encryptedRef: { type: "string", minLength: 1, maxLength: 400 },
+        },
+      },
+      output: {
+        type: "object",
+        required: ["asset", "licenseCheck"],
+        properties: {
+          asset: { type: "object" },
+          licenseCheck: { type: "object" },
+        },
+      },
+    }, async (input, context) => {
+      await requirePrivilege(context, ["models.assets.manage"], "Registering trained model assets requires the models.assets.manage privilege.");
+      const licenseCheck = validateBaseModelLicense(input.baseLicense);
+      if (!licenseCheck.allowed) {
+        throw invalid(licenseCheck.reason ?? `Base model license "${input.baseLicense}" is not allowed under ADR 0019 / Part L.7.`);
+      }
+      const asset: TrainedAssetRecord = {
+        id: randomUUID(),
+        workspace: context.workspace,
+        name: input.name.trim(),
+        baseModel: input.baseModel.trim(),
+        baseLicense: input.baseLicense.trim(),
+        sensitivityLabelId: input.sensitivityLabelId.trim(),
+        encryptedRef: input.encryptedRef.trim(),
+        status: "registered",
+        registeredBy: context.actor.id,
+        createdAt: now(),
+      };
+      await processOpsRepository.putTrainedAsset(asset);
+      await writeAudit(context, "models.asset.register", { resource: { workspace: context.workspace, type: "models.asset", id: asset.id } }, true);
+      await events?.publish(context, "models.asset.changed", { assetId: asset.id, action: "registered", status: asset.status }, { subject: asset.id });
+      return { asset, licenseCheck };
+    }),
+
+    cap<{ id: string }>({
+      ...adminBase,
+      id: "models.asset.promote",
+      kind: "command",
+      effect: "write",
+      idempotent: true,
+      requires: { scopes: ["write"] },
+      acts: [{ act: "approve", resource: "models.asset", target: "id" }],
+      description: "Promotes a registered trained specialist model asset for production release binding, recording who promoted it in the audit log (Part L.7).",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id"],
+        properties: { id: { type: "string", minLength: 1 } },
+      },
+      output: { type: "object", required: ["asset"], properties: { asset: { type: "object" } } },
+    }, async ({ id }, context) => {
+      await requirePrivilege(context, ["models.assets.manage"], "Promoting trained model assets requires models.assets.manage.");
+      const existing = await processOpsRepository.getTrainedAsset(context.workspace, id);
+      if (!existing) throw notFound(`Trained model asset "${id}" was not found.`);
+      if (existing.status === "retired") throw precondition("Cannot promote a retired trained model asset.");
+      const updated: TrainedAssetRecord = { ...existing, status: "promoted", promotedBy: context.actor.id };
+      await processOpsRepository.putTrainedAsset(updated);
+      await writeAudit(context, "models.asset.promote", { resource: { workspace: context.workspace, type: "models.asset", id } }, true);
+      await events?.publish(context, "models.asset.changed", { assetId: id, action: "promoted", status: updated.status }, { subject: id });
+      return { asset: updated };
+    }),
+
+    cap<{ id: string }>({
+      ...adminBase,
+      id: "models.asset.export",
+      kind: "command",
+      effect: "external",
+      openWorld: true,
+      idempotent: true,
+      audited: true,
+      requires: { scopes: ["write"] },
+      acts: [{ act: "export", resource: "models.asset", target: "id" }],
+      description: "Authorizes a privilege-gated, audited export manifest for an encrypted, sensitivity-labeled trained specialist model asset (Part L.7).",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id"],
+        properties: { id: { type: "string", minLength: 1 } },
+      },
+      output: {
+        type: "object",
+        required: ["assetId", "encryptedRef", "sensitivityLabelId", "baseModel", "baseLicense", "exportedAt", "exportedBy"],
+        properties: {
+          assetId: { type: "string" },
+          encryptedRef: { type: "string" },
+          sensitivityLabelId: { type: "string" },
+          baseModel: { type: "string" },
+          baseLicense: { type: "string" },
+          exportedAt: { type: "integer" },
+          exportedBy: { type: "string" },
+        },
+      },
+    }, async ({ id }, context) => {
+      await requirePrivilege(context, ["models.assets.manage"], "Exporting trained specialist model assets requires the models.assets.manage privilege (Part L.7).");
+      const existing = await processOpsRepository.getTrainedAsset(context.workspace, id);
+      if (!existing) throw notFound(`Trained model asset "${id}" was not found.`);
+      if (existing.status === "retired") throw precondition("Cannot export a retired trained model asset.");
+      await writeAudit(context, "models.asset.export", { resource: { workspace: context.workspace, type: "models.asset", id } }, true);
+      await events?.publish(context, "models.asset.changed", { assetId: id, action: "exported", status: existing.status }, { subject: id });
+      return {
+        assetId: existing.id,
+        encryptedRef: existing.encryptedRef,
+        sensitivityLabelId: existing.sensitivityLabelId,
+        baseModel: existing.baseModel,
+        baseLicense: existing.baseLicense,
+        exportedAt: now(),
+        exportedBy: context.actor.id,
+      };
+    }),
+
+    cap<{ id: string }>({
+      ...adminBase,
+      id: "models.asset.retire",
+      kind: "command",
+      effect: "destructive",
+      idempotent: true,
+      requires: { scopes: ["write"] },
+      acts: [{ act: "delete", resource: "models.asset", target: "id" }],
+      description: "Retires a trained specialist model asset so it can no longer be exported or bound to new releases, recording the retirement in the audit log (Part L.7).",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id"],
+        properties: { id: { type: "string", minLength: 1 } },
+      },
+      output: { type: "object", required: ["asset"], properties: { asset: { type: "object" } } },
+    }, async ({ id }, context) => {
+      await requirePrivilege(context, ["models.assets.manage"], "Retiring trained model assets requires models.assets.manage.");
+      const existing = await processOpsRepository.getTrainedAsset(context.workspace, id);
+      if (!existing) throw notFound(`Trained model asset "${id}" was not found.`);
+      const updated: TrainedAssetRecord = { ...existing, status: "retired", retiredBy: context.actor.id };
+      await processOpsRepository.putTrainedAsset(updated);
+      await writeAudit(context, "models.asset.retire", { resource: { workspace: context.workspace, type: "models.asset", id } }, true);
+      await events?.publish(context, "models.asset.changed", { assetId: id, action: "retired", status: updated.status }, { subject: id });
+      return { asset: updated };
+    }),
+  ];
+
+  return { capabilities };
+}

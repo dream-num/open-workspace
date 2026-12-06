@@ -134,49 +134,49 @@ export function sqliteProcessOps(database: SqliteDatabase): ProcessOpsRepository
       status = excluded.status, promoted_by = excluded.promoted_by, retired_by = excluded.retired_by`);
 
   return repositoryOf<ProcessOpsRepository>(database, {
-    listAiReleases: async (workspace, status) =>
+    listAiReleases: (workspace, status) =>
       ((status ? listAiReleasesStatus.all(workspace, status) : listAiReleasesAll.all(workspace)) as AiReleaseRow[]).map(aiReleaseFromRow),
-    getAiRelease: async (workspace, id) => {
+    getAiRelease: (workspace, id) => {
       const row = getAiRelease.get(workspace, id) as AiReleaseRow | undefined;
       return row ? aiReleaseFromRow(row) : undefined;
     },
-    getActiveAiRelease: async (workspace) => {
+    getActiveAiRelease: (workspace) => {
       const row = getActiveAiRelease.get(workspace) as AiReleaseRow | undefined;
       return row ? aiReleaseFromRow(row) : undefined;
     },
-    nextAiReleaseVersion: async (workspace) => {
+    nextAiReleaseVersion: (workspace) => {
       const row = nextAiReleaseVersion.get(workspace) as { max_ver: number | string } | undefined;
       return Number(row?.max_ver ?? 0) + 1;
     },
-    putAiRelease: async (release) => { putAiRelease.run(...aiReleaseValues(release)); },
+    putAiRelease: (release) => { putAiRelease.run(...aiReleaseValues(release)); },
 
-    listReplays: async (workspace, releaseId) =>
+    listReplays: (workspace, releaseId) =>
       ((releaseId ? listReplaysRel.all(workspace, releaseId) : listReplaysAll.all(workspace)) as ReleaseReplayRow[]).map(releaseReplayFromRow),
-    getReplay: async (workspace, id) => {
+    getReplay: (workspace, id) => {
       const row = getReplay.get(workspace, id) as ReleaseReplayRow | undefined;
       return row ? releaseReplayFromRow(row) : undefined;
     },
-    putReplay: async (replay) => { putReplay.run(...releaseReplayValues(replay)); },
+    putReplay: (replay) => { putReplay.run(...releaseReplayValues(replay)); },
 
-    listReleaseRollouts: async (workspace, filter = {}) => {
+    listReleaseRollouts: (workspace, filter = {}) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (filter.releaseId) { where.push("release_id = ?"); values.push(filter.releaseId); }
       if (filter.status) { where.push("status = ?"); values.push(filter.status); }
       return (database.prepare(`SELECT * FROM models_release_rollouts WHERE ${where.join(" AND ")} ORDER BY started_at DESC, id ASC`).all(...values) as ReleaseRolloutRow[]).map(releaseRolloutFromRow);
     },
-    getReleaseRollout: async (workspace, id) => {
+    getReleaseRollout: (workspace, id) => {
       const row = getReleaseRollout.get(workspace, id) as ReleaseRolloutRow | undefined;
       return row ? releaseRolloutFromRow(row) : undefined;
     },
-    putReleaseRollout: async (rollout) => { putReleaseRollout.run(...releaseRolloutValues(rollout)); },
+    putReleaseRollout: (rollout) => { putReleaseRollout.run(...releaseRolloutValues(rollout)); },
 
-    addCallTrace: async (trace) => { addCallTrace.run(...callTraceValues(trace)); },
-    getCallTrace: async (workspace, id) => {
+    addCallTrace: (trace) => { addCallTrace.run(...callTraceValues(trace)); },
+    getCallTrace: (workspace, id) => {
       const row = getCallTrace.get(workspace, id) as CallTraceRow | undefined;
       return row ? callTraceFromRow(row) : undefined;
     },
-    listCallTraces: async (workspace, filter = {}) => {
+    listCallTraces: (workspace, filter = {}) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (filter.useId) { where.push("use_id = ?"); values.push(filter.useId); }
@@ -191,30 +191,30 @@ export function sqliteProcessOps(database: SqliteDatabase): ProcessOpsRepository
       values.push(filter.limit ?? 200);
       return (database.prepare(`SELECT * FROM models_call_traces WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id ASC LIMIT ?`).all(...values) as CallTraceRow[]).map(callTraceFromRow);
     },
-    purgeOldCallTraces: async (workspace, olderThan) => Number(purgeOldCallTraces.run(workspace, olderThan).changes ?? 0),
+    purgeOldCallTraces: (workspace, olderThan) => Number(purgeOldCallTraces.run(workspace, olderThan).changes ?? 0),
 
-    listTasks: async (workspace, useId) =>
+    listTasks: (workspace, useId) =>
       ((useId ? listTasksUse.all(workspace, useId) : listTasksAll.all(workspace)) as ModelTaskRow[]).map(modelTaskFromRow),
-    getTask: async (workspace, id) => {
+    getTask: (workspace, id) => {
       const row = getTask.get(workspace, id) as ModelTaskRow | undefined;
       return row ? modelTaskFromRow(row) : undefined;
     },
-    putTask: async (task) => { putTask.run(...modelTaskValues(task)); },
-    deleteTask: async (workspace, id) => Number(deleteTask.run(workspace, id).changes ?? 0) > 0,
+    putTask: (task) => { putTask.run(...modelTaskValues(task)); },
+    deleteTask: (workspace, id) => Number(deleteTask.run(workspace, id).changes ?? 0) > 0,
 
-    listProcesses: async (workspace) => (listProcesses.all(workspace) as ProcessCatalogRow[]).map(processCatalogFromRow),
-    getProcess: async (workspace, id) => {
+    listProcesses: (workspace) => (listProcesses.all(workspace) as ProcessCatalogRow[]).map(processCatalogFromRow),
+    getProcess: (workspace, id) => {
       const row = getProcess.get(workspace, id) as ProcessCatalogRow | undefined;
       return row ? processCatalogFromRow(row) : undefined;
     },
-    getProcessBySlug: async (workspace, slug) => {
+    getProcessBySlug: (workspace, slug) => {
       const row = getProcessBySlug.get(workspace, slug) as ProcessCatalogRow | undefined;
       return row ? processCatalogFromRow(row) : undefined;
     },
-    putProcess: async (process) => { putProcess.run(...processCatalogValues(process)); },
+    putProcess: (process) => { putProcess.run(...processCatalogValues(process)); },
 
-    addProcessInstance: async (instance) => { addProcessInstance.run(...processInstanceValues(instance)); },
-    listProcessInstances: async (workspace, filter = {}) => {
+    addProcessInstance: (instance) => { addProcessInstance.run(...processInstanceValues(instance)); },
+    listProcessInstances: (workspace, filter = {}) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (filter.processId) { where.push("process_id = ?"); values.push(filter.processId); }
@@ -225,7 +225,7 @@ export function sqliteProcessOps(database: SqliteDatabase): ProcessOpsRepository
       return (database.prepare(`SELECT * FROM models_process_instances WHERE ${where.join(" AND ")} ORDER BY started_at DESC, id ASC LIMIT ?`).all(...values) as ProcessInstanceRow[]).map(processInstanceFromRow);
     },
 
-    listProposals: async (workspace, filter = {}) => {
+    listProposals: (workspace, filter = {}) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (filter.kind) { where.push("kind = ?"); values.push(filter.kind); }
@@ -235,25 +235,25 @@ export function sqliteProcessOps(database: SqliteDatabase): ProcessOpsRepository
       values.push(filter.limit ?? 200);
       return (database.prepare(`SELECT * FROM models_learning_proposals WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id ASC LIMIT ?`).all(...values) as LearningProposalRow[]).map(learningProposalFromRow);
     },
-    getProposal: async (workspace, id) => {
+    getProposal: (workspace, id) => {
       const row = getProposal.get(workspace, id) as LearningProposalRow | undefined;
       return row ? learningProposalFromRow(row) : undefined;
     },
-    putProposal: async (proposal) => { putProposal.run(...learningProposalValues(proposal)); },
+    putProposal: (proposal) => { putProposal.run(...learningProposalValues(proposal)); },
 
-    listConsentAcks: async (workspace) => (listConsentAcks.all(workspace) as LearningConsentAckRow[]).map(learningConsentAckFromRow),
-    getConsentAck: async (workspace, departmentId) => {
+    listConsentAcks: (workspace) => (listConsentAcks.all(workspace) as LearningConsentAckRow[]).map(learningConsentAckFromRow),
+    getConsentAck: (workspace, departmentId) => {
       const row = getConsentAck.get(workspace, departmentId) as LearningConsentAckRow | undefined;
       return row ? learningConsentAckFromRow(row) : undefined;
     },
-    putConsentAck: async (ack) => { putConsentAck.run(...learningConsentAckValues(ack)); },
+    putConsentAck: (ack) => { putConsentAck.run(...learningConsentAckValues(ack)); },
 
-    listTrainedAssets: async (workspace, status) =>
+    listTrainedAssets: (workspace, status) =>
       ((status ? listAssetsStatus.all(workspace, status) : listAssetsAll.all(workspace)) as TrainedAssetRow[]).map(trainedAssetFromRow),
-    getTrainedAsset: async (workspace, id) => {
+    getTrainedAsset: (workspace, id) => {
       const row = getAsset.get(workspace, id) as TrainedAssetRow | undefined;
       return row ? trainedAssetFromRow(row) : undefined;
     },
-    putTrainedAsset: async (asset) => { putAsset.run(...trainedAssetValues(asset)); },
+    putTrainedAsset: (asset) => { putAsset.run(...trainedAssetValues(asset)); },
   });
 }

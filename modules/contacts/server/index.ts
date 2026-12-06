@@ -25,6 +25,8 @@ import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
+import { CONTACTS_IMPORT_PORT } from "@open-workspace/server-core/export-import/ports";
+import { createContactsImportPort } from "./import-port.ts";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { IDENTITY, LOCAL_USER } from "@open-workspace/server-core/identity";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
@@ -1307,7 +1309,7 @@ export const contacts: ServerModule = {
     platform: PLATFORM_API,
     requires: [CONTACTS_REPOSITORY, EVENTS, AUTHORIZATION, MEMBERSHIPS],
     optional: [ACCOUNT_ADDRESSES, ADDRESS_BOOK_DIRECTORY, CAPABILITIES, CONFIGURATION, IDENTITY, PASSAGE_SOURCES, DATA_EXPORTERS, SERVER_SKILLS],
-    provides: [ADDRESS_BOOK],
+    provides: [ADDRESS_BOOK, CONTACTS_IMPORT_PORT],
     configuration: contactsSettings,
     events: changes,
   },
@@ -1370,6 +1372,7 @@ export const contacts: ServerModule = {
       now,
     });
     services.provide(ADDRESS_BOOK, addressBook);
+    services.provide(CONTACTS_IMPORT_PORT, createContactsImportPort({ repository: contactsRepository, events, now }));
 
     // Mount RFC 6352 CardDAV endpoints on Fastify.
     registerCardDavRoutes({ host, repository: contactsRepository, events, configuration, now });

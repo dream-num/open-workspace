@@ -1,18 +1,31 @@
 # Running a local-network trial
 
-How to run Open Workspace on one machine on a private network (for example `192.168.1.20`) with no public domain, trusted HTTPS on desktops and phones, internal team mail, and local-network Meet calls — and how to move the same installation to a public domain later.
+How to run Open Workspace on one machine on a private network (for example `192.168.1.20`) with no public domain, trusted HTTPS on desktops and phones, internal team mail, local-network Meet calls, push notifications, and AI features — and how to move the same installation to a public domain later.
 
-This guide covers [OPS-001 to OPS-006](../requirements-business-plus.md#install-and-first-run-bp41). For full production deployment options (PostgreSQL, S3, clustering, native packages), see [installation.md](installation.md).
+This guide covers [OPS-001 to OPS-006](../requirements-business-plus.md#install-and-first-run-bp41) and [decision 0075](../decisions/0075-trial-internet-stored-data-imports-data-nodes.md). For full production deployment options (PostgreSQL, S3, clustering, native packages), see [installation.md](installation.md).
 
-## What works on a local network vs. what waits for a public domain
+## What works LAN-only, with outbound internet, or with a public domain
 
-| Capability | Private LAN IP (`192.168.x.x`) | Public domain (later) |
-| --- | --- | --- |
-| Drive, Docs, Sheets, Slides, Base, Board, PDF | Works out of the box | Same |
-| Chat, Calendar, Contacts, Departments, Copilot | Works out of the box | Same |
-| Local-network Meet audio & video calls | Works directly on the LAN (no TURN relay needed) | Add a TURN relay for remote/restricted networks (BP43) |
-| Internal team mail | Works on an internal mail domain chosen at setup | Add DNS records (MX, SPF, DKIM, DMARC) for internet mail (BP42) |
-| Browser camera, microphone & passkeys | Works once devices trust the local CA root | Automatic via Let's Encrypt ACME |
+The local-network trial server has **no public inbound domain**, but its private network **reaches the internet outbound** ([decision 0075](../decisions/0075-trial-internet-stored-data-imports-data-nodes.md)). That means browser push notifications and external AI model providers work right away during the trial, while features that require an inbound public domain wait until you move to a public domain later.
+
+| Capability | LAN-only (no internet) | Local-network trial (LAN + outbound internet) | Public domain (later) |
+| --- | --- | --- | --- |
+| Drive, Docs, Sheets, Slides, Base, Board, PDF | Works out of the box | Works out of the box | Same |
+| Chat, Calendar, Contacts, Departments, Groups, Flows, Sites | Works out of the box | Works out of the box | Same |
+| Local-network Meet audio & video calls | Works directly on the LAN (no TURN relay needed) | Works directly on the LAN | Add a TURN relay for remote/restricted networks (`BP43`) |
+| Internal team mail | Works on an internal mail domain chosen at setup | Works on an internal mail domain chosen at setup | Add DNS records (MX, SPF, DKIM, DMARC, MTA-STS, rDNS) for internet mail (`BP42`) |
+| Browser camera, microphone & passkeys | Works once devices trust the local CA root | Works once devices trust the local CA root | Automatic via Let's Encrypt ACME |
+| **Push notifications (phones & desktops)** | Unavailable (needs browser push services) | **Works** via browsers' push services once HTTPS is trusted (**on iPhone / iOS, add the workspace page to the Home Screen first**) | Same |
+| **AI features (Copilot, Docs/Sheets/Slides/Mail/Calendar/Meet AI)** | Works only with a LAN self-hosted model server | **Works** via configured external or self-hosted model providers (`Admin › Apps › AI models`) | Same |
+| External internet mail (sending to/from outside domains) | Waits for a public domain | Waits for a public domain | Works once domain DNS & deliverability (`BP42`) are configured |
+| External mail deliverability checks (`BP42`) | Waits for a public domain | Waits for a public domain | Works on your public mail domain |
+| TURN relay for remote/NAT/443-only corporate networks (`BP43`) | Waits for a public domain | Waits for a public domain | Works with public `coturn` + TLS hostname |
+| Managed public ACME HTTPS (Let's Encrypt) | Waits for a public domain | Waits for a public domain | Automatic via DNS-01 challenge |
+
+### Enabling push notifications and AI during the trial
+
+- **Push notifications:** Once devices trust the local HTTPS root CA (Step 4), desktop browsers (Chrome, Edge, Firefox, Safari) and Android browsers can subscribe to Web Push immediately because the trial network reaches browser push services (FCM, Apple Push, Mozilla autopush) outbound. **On an iPhone (iOS / iPadOS Safari), Web Push works only after opening the trusted HTTPS workspace URL in Safari and choosing Share › Add to Home Screen, then opening the app from the Home Screen icon.**
+- **AI features:** In **Admin › Apps › AI models › Connections**, configure any reachable external model provider (OpenAI, Anthropic, Google, OpenAI-compatible) or LAN self-hosted model server, test the connection, and switch on the features you want under **Features** ([installation.md](installation.md#connect-an-existing-model-for-ai-features)).
 
 ## 1. Prepare the host and initialize local HTTPS
 

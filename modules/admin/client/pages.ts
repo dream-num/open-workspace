@@ -18,6 +18,8 @@ export const reportPages: AdminPage[] = [
   // Organization data export (Takeout; BP18, ADP-050): queued per-app ZIP archive with SHA-256 manifest.
   { id: "console.dataExport", section: "security", name: "Data export", messages: "admin", order: 29, Page: lazy(() => import("./data-export")),
     managedSettings: Object.values(dataExportSettingKeys) },
+  // File-based export importers (BP53): Google Takeout, Feishu, DingTalk, and generic files with dry-run preview & queued execution.
+  { id: "console.dataImport", section: "security", name: "Data import", messages: "admin", order: 30, Page: lazy(() => import("./data-import")) },
   // Organization retention rules and legal holds (BP21; RET-001 to RET-006).
   { id: "console.retention", section: "security", name: "Retention", messages: "admin", order: 28, Page: lazy(() => import("./retention")) },
   // Organization pooled storage, quotas and cleanup recommendations (BP26; STG-001 to STG-005).

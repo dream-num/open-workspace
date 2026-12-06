@@ -28,16 +28,20 @@ import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { SETUP, SETUP_PROBES, SETUP_REPOSITORY } from "@open-workspace/server-core/setup";
 import { setupStepChanged } from "@open-workspace/core/setup";
 import { dataExportEvents } from "@open-workspace/core/data-export";
+import { exportImportEvents } from "@open-workspace/core/export-import";
 import { retentionEvents } from "@open-workspace/core/retention";
 import { storageEvents } from "@open-workspace/core/storage-quota";
 import { securityAlertEvents } from "@open-workspace/core/admin-reports";
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
+import { CALENDAR_IMPORT_PORT, CONTACTS_IMPORT_PORT, DRIVE_IMPORT_PORT } from "@open-workspace/server-core/export-import/ports";
+import { EXPORT_IMPORT_AREA, EXPORT_IMPORT_REPOSITORY } from "@open-workspace/server-core/export-import/repository";
 import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { STORAGE_QUOTA_PORT } from "@open-workspace/server-core/storage-quota";
 import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
 import { POSTURE_SIGNALS } from "@open-workspace/server-core/security-posture";
 import { setupService } from "./setup.ts";
 import { dataExportService, dataExportSettings } from "./data-export.ts";
+import { exportImportService } from "./export-import.ts";
 import { retentionServiceCapabilities } from "./retention.ts";
 import { storageAdminCapabilities } from "./storage.ts";
 import { reportCapabilities } from "./reports.ts";
@@ -390,9 +394,9 @@ export const admin: ServerModule = {
     id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [CONFIGURATION, SETUP_REPOSITORY],
     provides: [SETUP],
-    optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, SECURITY_ALERT_REPOSITORY, POSTURE_SIGNALS, RETENTION_PORT, STORAGE_QUOTA_PORT, SERVICE_LABELS, MONITORING_HEALTH, REGION_POLICY],
+    optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, EXPORT_IMPORT_REPOSITORY, { ...DRIVE_IMPORT_PORT, lookup: "on-use" }, { ...CALENDAR_IMPORT_PORT, lookup: "on-use" }, { ...CONTACTS_IMPORT_PORT, lookup: "on-use" }, SECURITY_ALERT_REPOSITORY, POSTURE_SIGNALS, RETENTION_PORT, STORAGE_QUOTA_PORT, SERVICE_LABELS, MONITORING_HEALTH, REGION_POLICY],
     configuration: translateSettings(dataExportSettings, { "zh-CN": settingsZhCN }),
-    events: [departmentSettingChanged, groupSettingChanged, groupExceptionOrderChanged, brandChanged, setupStepChanged, ...Object.values(dataExportEvents), ...Object.values(securityAlertEvents), ...Object.values(retentionEvents), ...Object.values(storageEvents)],
+    events: [departmentSettingChanged, groupSettingChanged, groupExceptionOrderChanged, brandChanged, setupStepChanged, ...Object.values(dataExportEvents), ...Object.values(exportImportEvents), ...Object.values(securityAlertEvents), ...Object.values(retentionEvents), ...Object.values(storageEvents)],
   },
   start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -428,6 +432,20 @@ export const admin: ServerModule = {
       },
     });
     dataExport.serve(context);
+    // File-based export importers (BP53): dry-run preview + queued background worker execution across Drive, Calendar, Contacts.
+    const exportImport = exportImportService({
+      repository: services.find(EXPORT_IMPORT_REPOSITORY),
+      tasks: services.find(TASKS),
+      blobs: services.find(BLOB_STORAGE)?.area(EXPORT_IMPORT_AREA),
+      memberships: services.find(MEMBERSHIPS),
+      storageQuota: services.find(STORAGE_QUOTA_PORT),
+      audit: services.find(AUDIT_LOG),
+      events: services.find(EVENTS),
+      drivePort: () => services.find(DRIVE_IMPORT_PORT),
+      calendarPort: () => services.find(CALENDAR_IMPORT_PORT),
+      contactsPort: () => services.find(CONTACTS_IMPORT_PORT),
+      now: context.now,
+    });
     // The first set-up's steps, as the loaded modules declare them, and each organization's state of each (FR1).
     const setup = setupService({ repository: services.get(SETUP_REPOSITORY), modules: context.modules ?? [], probes: services.find(SETUP_PROBES), events: services.find(EVENTS),
       memberships: services.find(MEMBERSHIPS), identity: () => services.find(IDENTITY) });
@@ -451,7 +469,7 @@ export const admin: ServerModule = {
       retention: services.find(RETENTION_PORT),
       now: context.now,
     });
-    return { capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS), labels), ...work, ...reports, ...alerts.capabilities, ...posture, ...dataExport.capabilities, ...retentionServiceCapabilities(services.find(RETENTION_PORT)), ...storageAdminCapabilities(services.find(STORAGE_QUOTA_PORT)), ...indexingCapabilities(services.find(INDEXING_CONTROLS), labels), ...brand.capabilities, ...monitoring,
+    return { capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS), labels), ...work, ...reports, ...alerts.capabilities, ...posture, ...dataExport.capabilities, ...exportImport.capabilities, ...retentionServiceCapabilities(services.find(RETENTION_PORT)), ...storageAdminCapabilities(services.find(STORAGE_QUOTA_PORT)), ...indexingCapabilities(services.find(INDEXING_CONTROLS), labels), ...brand.capabilities, ...monitoring,
       ...accessCapabilities({ authorization: () => services.find(AUTHORIZATION), memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS), reasons: services.find(ACCESS_REASONS) })] };
   },
 };

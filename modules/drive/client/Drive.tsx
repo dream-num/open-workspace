@@ -1,5 +1,5 @@
 import {
-  ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, Clock3, Cloud, Copy, Download,
+  Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, Clock3, Cloud, Copy, Download,
   EllipsisVertical, ExternalLink, Eye, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban,
   FolderPlus, FolderUp, HardDrive, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, RotateCcw, Search,
   Settings, Star, Trash2, X,
@@ -11,7 +11,7 @@ import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState,
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { Cover } from "@open-workspace/client-core/covers";
 import { readPreference, useFileLayout } from "@open-workspace/client-core/home/preferences";
-import { HelpDialog, PhoneDrawer, SettingsDialog } from "@open-workspace/client-core/home/dialogs";
+import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "@open-workspace/client-core/home/dialogs";
 import { appName, appOfKind, describe, fileKinds, kindById, type AppPageProps } from "@open-workspace/client-core/apps";
 import { DetailsDialog, formatSize, typeLabel } from "@open-workspace/client-core/FileDetails";
 import { WorkspaceSearch } from "@open-workspace/client-core/knowledge";
@@ -75,6 +75,7 @@ type Entry = MenuEntry;
 const menus = import("./menus");
 const FloatingMenu = lazy(() => menus.then((module) => ({ default: module.FloatingMenu })));
 const TeamDriveDialog = lazy(() => import("./TeamDrive"));
+const ImportWizard = lazy(() => import("@open-workspace/client-core/export-import"));
 
 const isTeamDrive = (file: WorkspaceFile) => file.kind === "project" && file.driveId === file.id;
 const mayManageDrive = (file: WorkspaceFile) => isTeamDrive(file) && can(file, "canManageAccess");
@@ -184,6 +185,7 @@ export function Drive({ route, files }: AppPageProps) {
   const [labelDefs, setLabelDefs] = useState<LabelDefinition[]>([]);
   const [creationPolicy, setCreationPolicy] = useState<CreationPolicy>();
   const [orgTemplatesOpen, setOrgTemplatesOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [sort, setSort] = useState<{ key: SortKey; reverse: boolean }>({ key: "name", reverse: false });
   const [selection, setSelection] = useState<string[]>([]);
   const root = useRef<HTMLDivElement>(null);
@@ -611,6 +613,7 @@ export function Drive({ route, files }: AppPageProps) {
       { id: "action:upload", type: "action", item: { id: "upload", label: t("drive.fileUpload"), icon: <FileUp size={20}/>, ...(uploadReason ? { disabled: true, title: uploadReason } : {}), run: () => fileInput.current?.click() } },
       { id: "action:upload-folder", type: "action", item: { id: "upload-folder", label: t("drive.folderUpload"), icon: <FolderUp size={20}/>, ...(uploadReason || folderReason ? { disabled: true, title: uploadReason || folderReason } : {}), run: () => folderInput.current?.click() } },
       ...(sharingHere() ? [{ id: "action:org-templates", type: "action" as const, item: { id: "org-templates", label: t("drive.orgTemplates.fromTemplate"), icon: <LayoutGrid size={20}/>, ...(orgTemplateReason ? { disabled: true, title: orgTemplateReason } : {}), run: () => setOrgTemplatesOpen(true) } }] : []),
+      ...(sharingHere() && principal?.workspace?.role !== "guest" ? [{ id: "action:import-tools", type: "action" as const, item: { id: "import-tools", label: t("drive.importFromTools"), icon: <Archive size={20}/>, run: () => setImportOpen(true) } }] : []),
       ...(mayCreateDrive ? [{ id: "action:project", type: "action" as const, item: { id: "project", label: t("drive.newProject"), icon: <FolderKanban size={20}/>, run: () => setAction({ type: "project" }) } }] : []),
       ...fileKinds().filter((kind) => kind.creatable !== false).map(({ id }) => {
         const reason = creationRefusal(id);
@@ -1056,6 +1059,14 @@ export function Drive({ route, files }: AppPageProps) {
     </DetailsDialog>}
     {orgTemplatesOpen && <OrgTemplatesModal parentId={parentId} creationPolicy={creationPolicy} onClose={() => setOrgTemplatesOpen(false)}
       onCreated={(file) => { setOrgTemplatesOpen(false); filesChanged(); open(file); }}/>}
+    {importOpen && <Dialog title={t("drive.importFromTools")} className="ow-iw-dialog" onClose={() => setImportOpen(false)}>
+      <Suspense fallback={null}>
+        <ImportWizard mode="member" onCompleted={() => { filesChanged(); }} />
+      </Suspense>
+      <div className="dialog-actions">
+        <button type="button" className="text-button" onClick={() => setImportOpen(false)}>{t("drive.close")}</button>
+      </div>
+    </Dialog>}
     {sharing && files.some((file) => file.id === sharing) && <ShareDialog file={files.find((file) => file.id === sharing)!} files={files} onClose={() => setSharing(undefined)}/>}
     {managedDrive && files.some((file) => file.id === managedDrive.id && (mayManageDrive(file) || memberLabel(file) !== undefined)) && <Suspense fallback={null}>
       <TeamDriveDialog key={managedDrive.id} id={managedDrive.id} name={managedDrive.name} onClose={() => setManagedDrive(undefined)}/>

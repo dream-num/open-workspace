@@ -1,0 +1,347 @@
+{
+  "organization": {
+    "members": [
+      {
+        "userId": "ada",
+        "name": "Ada Lovelace",
+        "email": "ada@acme.example",
+        "role": "owner",
+        "state": "active",
+        "title": null,
+        "managerId": null,
+        "employeeId": null,
+        "costCenter": null
+      },
+      {
+        "userId": "grace",
+        "name": "Grace Hopper",
+        "email": "grace@acme.example",
+        "role": "member",
+        "state": "active",
+        "title": "Principal Engineer",
+        "managerId": "ada",
+        "employeeId": "EMP-102",
+        "costCenter": "CC-ENG"
+      },
+      {
+        "userId": "linus",
+        "name": "Linus Kernel",
+        "email": "linus@acme.example",
+        "role": "member",
+        "state": "active",
+        "title": null,
+        "managerId": null,
+        "employeeId": null,
+        "costCenter": null
+      }
+    ],
+    "departments": [
+      {
+        "name": "Engineering",
+        "code": "ENG",
+        "parentName": null,
+        "displayPath": "/Engineering",
+        "sortOrder": 1,
+        "state": "active",
+        "headIds": [
+          "ada"
+        ],
+        "directMembers": [
+          {
+            "userId": "ada",
+            "isPrimary": true
+          }
+        ]
+      },
+      {
+        "name": "Platform",
+        "code": "ENG-PLAT",
+        "parentName": "Engineering",
+        "displayPath": "/Engineering/Platform",
+        "sortOrder": 1,
+        "state": "active",
+        "headIds": [
+          "grace"
+        ],
+        "directMembers": [
+          {
+            "userId": "grace",
+            "isPrimary": true
+          }
+        ]
+      },
+      {
+        "name": "Sales",
+        "code": "SALES",
+        "parentName": null,
+        "displayPath": "/Sales",
+        "sortOrder": 2,
+        "state": "active",
+        "headIds": [],
+        "directMembers": [
+          {
+            "userId": "grace",
+            "isPrimary": false
+          }
+        ]
+      },
+      {
+        "name": "East",
+        "code": "SALES-EAST",
+        "parentName": "Sales",
+        "displayPath": "/Sales/East",
+        "sortOrder": 1,
+        "state": "active",
+        "headIds": [],
+        "directMembers": [
+          {
+            "userId": "linus",
+            "isPrimary": true
+          }
+        ]
+      }
+    ],
+    "releaseGroup": {
+      "name": "Release Team",
+      "description": "Coordinates trial upgrades and release checklists",
+      "collaborativeInbox": true,
+      "postPolicy": "members",
+      "membershipLocked": false,
+      "members": [
+        {
+          "kind": "user",
+          "id": "ada",
+          "role": "owner"
+        },
+        {
+          "kind": "user",
+          "id": "grace",
+          "role": "member"
+        },
+        {
+          "kind": "user",
+          "id": "linus",
+          "role": "member"
+        }
+      ],
+      "topics": [
+        {
+          "subject": "Trial Launch Checklist",
+          "status": "open"
+        }
+      ]
+    },
+    "settings": {
+      "brandName": "Acme Trial Corp",
+      "mcpAdministration": true
+    },
+    "retentionRules": [
+      {
+        "app": "chat",
+        "name": "90-day chat retention",
+        "retentionDays": 90,
+        "action": "keep",
+        "enabled": true
+      }
+    ]
+  },
+  "driveAndOffice": {
+    "q4FileNames": [
+      "doc:Trial Runbook",
+      "sheet:Trial Budget",
+      "slide:Trial Kickoff"
+    ],
+    "runbookText": "# Trial Runbook\nStored data survives every upgrade from the first trial version.\n## Checklist\nRun schema snapshot checks and upgrade drills on both SQLite and PostgreSQL.",
+    "runbookReadableBySharedViewer": true,
+    "budget": {
+      "values": [
+        [
+          "Item",
+          "Amount"
+        ],
+        [
+          "Hosting",
+          1500
+        ],
+        [
+          "Storage",
+          2000
+        ],
+        [
+          "Total",
+          3500
+        ]
+      ],
+      "formulas": {
+        "B4": "=SUM(B2:B3)"
+      }
+    },
+    "kickoff": {
+      "width": 960,
+      "height": 540,
+      "slides": [
+        {
+          "number": 1,
+          "layout": "title",
+          "notes": "Opening remarks for the trial.",
+          "texts": [
+            "Internal Trial Kickoff",
+            "Wave 2 Readiness"
+          ]
+        },
+        {
+          "number": 2,
+          "layout": "title_and_body",
+          "notes": "Review BP45 checks.",
+          "texts": [
+            "Upgrade Guarantees",
+            "SQLite and PostgreSQL baselines\nOld Univer documents verified"
+          ]
+        }
+      ]
+    }
+  },
+  "chat": {
+    "space": {
+      "name": "Trial Operations",
+      "description": "Internal trial rollout coordination",
+      "historyEnabled": true
+    },
+    "messages": [
+      {
+        "sender": "grace",
+        "text": "All migration snapshots and upgrade drills are verified."
+      },
+      {
+        "sender": "ada",
+        "text": "Welcome to the Open Workspace trial space."
+      }
+    ]
+  },
+  "calendar": {
+    "teamCalendarName": "Engineering Releases",
+    "events": [
+      {
+        "title": "Weekly Stability Review",
+        "location": "Room 4A",
+        "start": "2026-12-10T14:00:00.000Z",
+        "end": "2026-12-10T15:00:00.000Z"
+      },
+      {
+        "title": "Trial Launch Day",
+        "location": "Main Hall",
+        "start": "2026-12-15T09:00:00.000Z",
+        "end": "2026-12-15T10:30:00.000Z"
+      }
+    ]
+  },
+  "contacts": {
+    "labels": [
+      {
+        "name": "Strategic Vendors",
+        "color": "#1a73e8",
+        "contactCount": 1
+      }
+    ],
+    "contacts": [
+      {
+        "fullName": "Elena Vendor",
+        "emails": [
+          "elena@vendor.example"
+        ],
+        "phones": [
+          "+1 415 555 0199"
+        ],
+        "company": "Vendor Labs",
+        "title": "Account Director",
+        "notes": "Primary infrastructure vendor",
+        "labels": [
+          "Strategic Vendors"
+        ]
+      },
+      {
+        "fullName": "Marcus Advisor",
+        "emails": [
+          "marcus@advisor.example"
+        ],
+        "phones": [],
+        "company": "Advisory Co",
+        "title": "Security Reviewer",
+        "notes": null,
+        "labels": []
+      }
+    ]
+  },
+  "mail": {
+    "accessPolicy": {
+      "imapEnabled": true,
+      "popEnabled": false
+    },
+    "securityPolicy": {
+      "spamFilterEnabled": true,
+      "spamThreshold": 6,
+      "spamAction": "quarantine",
+      "virusScanEnabled": true,
+      "blockExecutableAttachments": true,
+      "legalSignature": "Confidential — Acme Trial Corp"
+    },
+    "aliases": [
+      {
+        "alias": "ops@acme.example",
+        "mailbox": "ada@acme.example",
+        "createdBy": "ada"
+      }
+    ],
+    "orgRules": [
+      {
+        "name": "Tag External Invoices",
+        "direction": "inbound",
+        "enabled": true,
+        "priority": 10,
+        "conditions": {
+          "subjectContains": "Invoice"
+        },
+        "action": {
+          "type": "tag",
+          "tag": "external-invoice"
+        }
+      }
+    ]
+  },
+  "flows": {
+    "name": "Weekly Upgrade Digest",
+    "document": {
+      "dsl": "1.0.0",
+      "namespace": "acme",
+      "name": "weekly-upgrade-digest",
+      "version": "1.0.0",
+      "title": "Weekly Upgrade Digest"
+    },
+    "stepCount": 1
+  },
+  "sites": {
+    "name": "Internal Status Portal",
+    "indexHtml": "<!doctype html><html><body><h1>Acme Trial Status</h1><p>All systems operational.</p></body></html>",
+    "releases": [
+      {
+        "version": 2,
+        "address": null
+      }
+    ]
+  },
+  "models": {
+    "connections": [
+      {
+        "name": "Trial Local Gateway",
+        "preset": "openai-compatible",
+        "address": "https://models.acme.example/v1",
+        "keySet": true,
+        "region": "local-primary",
+        "private": true,
+        "enabled": true,
+        "models": 1
+      }
+    ],
+    "hasPolicy": true
+  }
+}

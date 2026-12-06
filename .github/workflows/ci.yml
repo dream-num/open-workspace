@@ -2,7 +2,9 @@ name: Verify
 # Only this title is eligible as proof for an identical merge on main.
 run-name: >-
   ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !github.event.pull_request.draft &&
-      (github.event.action != 'edited' || github.event.changes.base) && format('Verify main PR #{0} on {1}', github.event.number, github.event.pull_request.base.sha) ||
+      (github.event.action != 'edited' || github.event.changes.base) &&
+      ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'migration') &&
+      format('Verify main PR #{0} on {1}', github.event.number, github.event.pull_request.base.sha) ||
       format('Verify {0} {1}', github.event_name, github.ref_name) }}
 
 # Pull requests and the main line run what every change needs; the slower checks (the end-to-end suite on
@@ -11,7 +13,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited, labeled, unlabeled]
   schedule:
     - cron: "17 18 * * *"
   workflow_dispatch:
@@ -27,9 +29,9 @@ on:
 
 # A newer push to the same pull request cancels the run it makes stale; the main line's runs all finish.
 concurrency:
-  # Ready main edits wait for the current run. Draft and stacked metadata have no required checks.
-  group: verify-${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base || (github.base_ref == 'main' && !github.event.pull_request.draft)) && github.event.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
+  # Ready main edits wait for the current run. Draft, stacked metadata, and non-migration labels have no required checks.
+  group: verify-${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base || (github.base_ref == 'main' && !github.event.pull_request.draft)) && ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'migration') && github.event.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) && ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'migration') }}
 
 permissions:
   contents: read
@@ -40,7 +42,7 @@ jobs:
   changes:
     name: >-
       ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !github.event.pull_request.draft && 'changes' || 'additional changes' }}
-    if: github.event.action != 'edited' || github.event.changes.base || (github.base_ref == 'main' && !github.event.pull_request.draft)
+    if: (github.event.action != 'edited' || github.event.changes.base || (github.base_ref == 'main' && !github.event.pull_request.draft)) && ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'migration')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -149,6 +151,8 @@ jobs:
           --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -158,6 +162,19 @@ jobs:
         run: node --test .github/scripts/verified-pr-tree.test.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+        env:
+          WORKSPACE_TEST_DATABASE_URL: ${{ needs.changes.outputs.full == 'true' && 'postgres://workspace:workspace@127.0.0.1:5432/postgres' || '' }}
+      - name: Schema snapshot and destructive-change migration label gate (BP45)
+        if: github.event_name == 'pull_request'
+        env:
+          WORKSPACE_TEST_DATABASE_URL: ${{ needs.changes.outputs.full == 'true' && 'postgres://workspace:workspace@127.0.0.1:5432/postgres' || '' }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: >-
+          node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/schema-snapshot.mjs --check
+          --base-ref "$PR_BASE_SHA"
+          --pr-labels "$PR_LABELS"
+          --require-migration-label
       - name: The optional media service runs on its own dependencies
         if: needs.changes.outputs.full == 'true'
         run: |
@@ -288,6 +305,16 @@ jobs:
           node --experimental-strip-types --test --test-reporter=tap apps/api/src/backup-restore-drill.test.ts | tee "$RUNNER_TEMP/backup-drill.tap"
           grep -Eq '^# pass [1-9][0-9]*$' "$RUNNER_TEMP/backup-drill.tap"
           grep -Fx '# skipped 0' "$RUNNER_TEMP/backup-drill.tap"
+      - name: Stored-data upgrade drill and Univer document compatibility suite (BP45, SQLite & PostgreSQL)
+        if: matrix.shard == 1
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/unit-node-compile-cache
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+        run: |
+          node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/schema-snapshot.mjs --check --require-postgres
+          node --experimental-strip-types --test --test-reporter=tap apps/api/src/upgrade-drill.test.ts apps/api/src/univer-compat.test.ts | tee "$RUNNER_TEMP/bp45-upgrade-drill.tap"
+          grep -Eq '^# pass [1-9][0-9]*$' "$RUNNER_TEMP/bp45-upgrade-drill.tap"
+          grep -Fx '# skipped 0' "$RUNNER_TEMP/bp45-upgrade-drill.tap"
 
   # A clean hosted machine runs the selected native protocols while the ordinary unit shards are running.
   native-mail:

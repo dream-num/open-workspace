@@ -32,6 +32,7 @@
     "./context": "./src/context.ts",
     "./csv-import": "./src/csv-import.ts",
     "./data-export": "./src/data-export.ts",
+    "./export-import": "./src/export-import.ts",
     "./departments": "./src/departments.ts",
     "./directory-admin": "./src/directory-admin.ts",
     "./developer": "./src/developer.ts",

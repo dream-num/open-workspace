@@ -1342,4 +1342,7 @@ export default {
   "admin.regions.tester.allowed": "Allowed",
   "admin.regions.tester.refused": "Refused",
   "admin.regions.tester.allowedDetail": "Permitted in region {region}.",
+  "admin.dataImport.title": "Data import",
+  "admin.dataImport.lead": "Move files, calendars, and contacts from Google Takeout, Feishu, DingTalk, or export files into any active member's workspace account. Every import previews first, skips chat history, and records an audit trail.",
+  "admin.dataImport.viewAudit": "View import audit log",
 } satisfies Record<string, string>;

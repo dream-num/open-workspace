@@ -52,11 +52,14 @@ before(async () => {
 after(() => stub.stop());
 beforeEach(() => fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" }));
 
-const script = (responses: object[]) =>
+const script = (responses: object[], promptIncludes?: string) =>
   fetch(`http://127.0.0.1:${stub.port}/stub/script`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "gpt-4.1", responses }),
+    body: JSON.stringify({
+      model: "gpt-4.1",
+      responses: promptIncludes ? responses.map((response) => ({ promptIncludes, ...response })) : responses,
+    }),
   });
 
 function probePending() {
@@ -145,7 +148,7 @@ async function configureCopilot(server: Server, ok: ReturnType<typeof helpers>["
   const made = await ok<{ id: string }>("models.connection.create", { preset: "openai-compatible", name: "Stand-in", address: stub.url, key: KEY }, ada);
   await ok("models.connection.test", { id: made.id }, ada);
   await ok("models.default.set", { kind: "chat", model: { connection: made.id, model: "gpt-4.1" } }, ada);
-  await turnOnWithDefaults((id, input) => server.capability(id, input, ada));
+  await turnOnWithDefaults((id, input) => server.capability(id, input, ada), ["copilot.assistant"]);
 }
 
 async function waitRun(ok: ReturnType<typeof helpers>["ok"], ada: Headers, prompt: string, fileId: string) {
@@ -189,7 +192,7 @@ dualDb("PND-BP-AT-01: own secretary writes directly with 'by your secretary' ver
   await script([
     { toolCalls: [{ name: "office_sheet_write", arguments: { id: quote, cell: "A3", rows: [["Chair", 75]] } }] },
     { text: "Added Chair at 75 directly to Q4 Budget." },
-  ]);
+  ], "Add Chair at 75 to Q4 Budget");
   const run = await waitRun(ok, ada, "Add Chair at 75 to Q4 Budget", quote);
   assert.equal(run.state, "done", JSON.stringify(run));
   assert.deepEqual(await ok("office.worktree.list", { id: quote }, ada), [], "own request should not open a worktree by default");
@@ -223,12 +226,12 @@ dualDb("PND-BP-AT-01: own secretary writes directly with 'by your secretary' ver
   await script([
     { toolCalls: [{ name: "office_sheet_write", arguments: { id: quote, cell: "A3", rows: [["Lamp", 45]] } }] },
     { text: "Prepared Lamp at 45 in a worktree for review." },
-  ]);
+  ], "Add Lamp at 45");
   const strictRun = await waitRun(ok, ada, "Add Lamp at 45", quote);
   assert.equal(strictRun.state, "done", JSON.stringify(strictRun));
   assert.doesNotMatch(JSON.stringify((await ok<{ values: unknown }>("office.sheet.read", { id: quote }, ada)).values), /Lamp/);
   const worktrees = await ok<DocumentWorktree[]>("office.worktree.list", { id: quote }, ada);
-  assert.equal(worktrees.length, 1);
+  assert.equal(worktrees.length, 1, JSON.stringify({ strictRun, worktrees }));
 });
 
 dualDb("PND-BP-AT-02 & PND-BP-AT-03: autonomous worktree -> one-click confirm, AGP-052 refusal, and mandatory high-impact detail gates", async (context, _engine, vars) => {
@@ -721,7 +724,7 @@ dualDb("Security regressions #2, #4, #5: routing bypasses, Shared Drive quota, d
   await script([
     { toolCalls: [{ name: "office_sheet_write", arguments: { id: bobSheet, cell: "A3", rows: [["GPU", 900]] } }] },
     { text: "Prepared GPU update on Bob's sheet." },
-  ]);
+  ], "Add GPU at 900 to Bob's budget");
   const crossOwnerRun = await waitRun(ok, ada, "Add GPU at 900 to Bob's budget", bobSheet);
   assert.equal(crossOwnerRun.state, "done", JSON.stringify(crossOwnerRun));
   assert.doesNotMatch(JSON.stringify((await ok<{ values: unknown }>("office.sheet.read", { id: bobSheet }, bob)).values), /GPU/, "Another person's secretary MUST be held on Bob's personal doc");
@@ -821,7 +824,7 @@ dualDb("Security regressions #2, #4, #5: routing bypasses, Shared Drive quota, d
   await script([
     { toolCalls: [{ name: "office_sheet_write", arguments: { id: undoSheet, cell: "A3", rows: [["Notebook", 12]] } }] },
     { text: "Added Notebook directly." },
-  ]);
+  ], "Add Notebook at 12");
   await waitRun(ok, ada, "Add Notebook at 12", undoSheet);
   const directList = await ok<{ directEdits?: DirectSecretaryEditView[] }>(pcIds.list, { includeDirectEdits: true, targetId: undoSheet }, ada);
   const directEdit = directList.directEdits![0];

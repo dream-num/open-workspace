@@ -164,6 +164,8 @@ const resourceKindFlags = {
   "automation.flow": true, // A flow definition, its revisions, triggers and continuous execution setting.
   "automation.run": true, // One execution of a flow, including its steps and waiting state.
   "automation.connection": true, // A particular connection with its credentials, allowed users and operations.
+  "automation.dataconnection": true, // A layered database or HTTP data sync connection (organization, department or personal).
+  "automation.datanode": true, // A published data sync node, its immutable versions and hierarchical access grants.
   "automation.connector": true, // A connector definition describing an outside service and how it is accessed.
   "automation.approval": true, // An administrator's approval for a flow to use a connection.
   "automation.decision": true, // A decision or judgment requested or recorded during a flow.

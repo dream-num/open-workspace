@@ -747,4 +747,12 @@ export default {
   "workspace.templates.organization": "Organization templates",
   "workspace.templates.organizationEmpty": "No organization templates have been published for this product yet.",
   "workspace.creationDisabled": "Creating new files is turned off by your organization.",
+  "workspace.sync.freshnessLabel": "Data sync freshness",
+  "workspace.sync.lastSynced": "Last synced {time} by {flow}",
+  "workspace.sync.rowCount": "{count} rows",
+  "workspace.sync.pausedDrift": "Paused (schema drift)",
+  "workspace.sync.failed": "Last sync failed",
+  "workspace.sync.syncNow": "Sync now",
+  "workspace.sync.syncing": "Syncing…",
+  "workspace.sync.started": "Data sync triggered.",
 } satisfies Record<string, string>;

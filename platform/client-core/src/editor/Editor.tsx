@@ -2,7 +2,9 @@ import { openedPartnerPlace } from "../account";
 import { ArrowLeft, CircleAlert, CloudCheck, CloudUpload, EllipsisVertical, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
+import type { FileSyncFreshness } from "@open-workspace/core/data-sync";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
+import { callCapability } from "../capabilities";
 import { AccountMenu, Avatar } from "../AccountMenu";
 import { AppPanels } from "../panels";
 import { declareMessages, getLocale, loadLocale, nounParams, translate, translateText, useLocale } from "../i18n";
@@ -220,6 +222,32 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     return () => { live = false; window.clearInterval(timer); };
   }, [file.id, file.role, permissions]);
   const [note, setNote] = useState("");
+  // BP52 section 4.2: sync freshness bar on synced spreadsheets and smart tables (last synced time, flow name, and Sync now).
+  const [freshness, setFreshness] = useState<FileSyncFreshness>();
+  const [syncingNow, setSyncingNow] = useState(false);
+  useEffect(() => {
+    if (!sharingHere() || (kind !== "sheet" && kind !== "base")) { setFreshness(undefined); return; }
+    let live = true;
+    void callCapability<{ synced: boolean; freshness?: FileSyncFreshness }>("automation.sync.freshness.get", { fileId: file.id })
+      .then((res) => { if (live) setFreshness(res.synced ? res.freshness : undefined); })
+      .catch(() => { if (live) setFreshness(undefined); });
+    return () => { live = false; };
+  }, [file.id, kind]);
+  const triggerSyncNow = async () => {
+    if (!freshness || syncingNow) return;
+    setSyncingNow(true);
+    setActionError("");
+    try {
+      await callCapability("automation.sync.now", { fileId: file.id });
+      setNote("workspace.sync.started");
+      const updated = await callCapability<{ synced: boolean; freshness?: FileSyncFreshness }>("automation.sync.freshness.get", { fileId: file.id }).catch(() => undefined);
+      if (updated?.synced && updated.freshness) setFreshness(updated.freshness);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSyncingNow(false);
+    }
+  };
   // A draft of the person's beside the file (ENT-001): found when the file opens, or kept on a conflict here.
   const [unsaved, setUnsaved] = useState<Unsaved>();
   const [offered, setOffered] = useState<FileDraft>();
@@ -790,8 +818,19 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     // Products that keep the SDK's own layout, such as Base and Board, define no application toolbar.
     toolbar={context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.searchable} context={context} run={run} label={t("workspace.editingToolbar")} messages={messages}
       modes={loaded?.product.modes} collapsed={menusHidden} onCollapse={setMenusHidden}/>}
-    error={(actionError || (offered && !unsaved?.open && !lost)) && <>
+    error={(actionError || (offered && !unsaved?.open && !lost) || (freshness && !lost)) && <>
       {actionError && <p className="editor-error" role="alert">{t(actionError)}</p>}
+      {freshness && !lost && <div className="editor-freshness" role="region" aria-label={t("workspace.sync.freshnessLabel")}>
+        <span>
+          {translate("workspace.sync.lastSynced", locale, { time: formatActivity(freshness.syncedAt, locale), flow: freshness.flowName })}
+          {" · "}
+          {translate("workspace.sync.rowCount", locale, { count: String(freshness.rowCount) })}
+          {freshness.status === "paused_schema_drift" ? ` · ${t("workspace.sync.pausedDrift")}` : freshness.status === "failed" ? ` · ${t("workspace.sync.failed")}` : ""}
+        </span>
+        {freshness.canSyncNow && <button type="button" className="text-button" disabled={syncingNow} onClick={() => void triggerSyncNow()}>
+          {t(syncingNow ? "workspace.sync.syncing" : "workspace.sync.syncNow")}
+        </button>}
+      </div>}
       {offered && !unsaved?.open && !lost && <div className="editor-draft" role="region" aria-label={t("workspace.draft.label")}>
         <span>{translate("workspace.draft.offered", locale, { time: formatActivity(offered.keptAt, locale) })}</span>
         <button type="button" className="text-button" onClick={drafts.review}>{t("workspace.draft.review")}</button>

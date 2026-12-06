@@ -7,6 +7,10 @@ import type {
 import type { DstPolicy } from "@open-workspace/core/localization";
 import type { FlowDiscover, FlowDraft } from "@open-workspace/automation-contracts/ai";
 import type { ApprovalView, ConnectionView, ConnectionWithSecret, UsableConnection } from "@open-workspace/automation-contracts/connections";
+import type {
+  DataConnectionView, DataNodeAdminView, DataNodeGrantView, DataNodeVersionView,
+  DataSyncSchemaView, PersonalConnectionPolicy, PersonalOutboundWritePolicy, UsableDataNode,
+} from "@open-workspace/automation-contracts/data-sync";
 import type { FlowDecision } from "@open-workspace/automation-contracts/durable";
 import type { FlowJudgmentView } from "@open-workspace/automation-contracts/judgment";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -107,6 +111,33 @@ export const api = {
   decisions: () => callCapability<FlowDecision[]>("automation.decision.list", {}),
   answer: (id: string, approved: boolean, note?: string) => callCapability<FlowDecision>("automation.decision.answer", { id, approved, ...(note ? { note } : {}) }),
   decide: (id: string, decision: "approve" | "decline", note?: string) => callCapability<ApprovalView>("automation.admin.approval.decide", { id, decision, ...(note ? { note } : {}) }),
+  // BP52 Data Sync: three-layer connections, published nodes, grants, schema drift & run detail pruning.
+  personalDataPolicy: () => callCapability<{ allowed: boolean; policy: PersonalConnectionPolicy; outboundWritePolicy: PersonalOutboundWritePolicy; reason?: string }>("automation.dataconnection.personal.policy", {}),
+  dataConnections: (layer?: "organization" | "department" | "personal") =>
+    callCapability<{ connections: DataConnectionView[] }>("automation.dataconnection.list", layer ? { layer } : {}),
+  createDataConnection: (input: object) => callCapability<DataConnectionView>("automation.dataconnection.create", input),
+  updateDataConnection: (input: object) => callCapability<DataConnectionView>("automation.dataconnection.update", input),
+  deleteDataConnection: (id: string) => callCapability<{ deleted: string }>("automation.dataconnection.delete", { id }),
+  testDataConnection: (id: string) => callCapability<{ ok: boolean; message: string }>("automation.dataconnection.test", { id }),
+  adminDataNodes: (layer?: "organization" | "department") =>
+    callCapability<{ nodes: DataNodeAdminView[] }>("automation.datanode.admin.list", layer ? { layer } : {}),
+  dataNodes: () => callCapability<{ nodes: UsableDataNode[] }>("automation.datanode.list", {}),
+  createDataNode: (input: object) => callCapability<DataNodeAdminView>("automation.datanode.create", input),
+  updateDataNode: (input: object) => callCapability<DataNodeAdminView>("automation.datanode.update", input),
+  dataNodeVersions: (nodeId: string) => callCapability<{ versions: DataNodeVersionView[] }>("automation.datanode.versions", { nodeId }),
+  deleteDataNode: (id: string) => callCapability<{ deleted: string }>("automation.datanode.delete", { id }),
+  dataNodeGrants: (nodeId: string) => callCapability<{ grants: DataNodeGrantView[] }>("automation.datanode.grant.list", { nodeId }),
+  createDataNodeGrant: (input: object) => callCapability<DataNodeGrantView>("automation.datanode.grant.create", input),
+  revokeDataNodeGrant: (grantId: string) => callCapability<{ nodeId: string; revokedIds: string[] }>("automation.datanode.grant.revoke", { grantId }),
+  dataSyncSchemas: (flowId: string) => callCapability<{ schemas: DataSyncSchemaView[] }>("automation.datasync.schema.list", { flowId }),
+  acknowledgeSchemaDrift: (input: { flowId: string; stepKey: string; resume?: boolean }) =>
+    callCapability<{ schema: DataSyncSchemaView; resumed: boolean }>("automation.datasync.schema.acknowledge", input),
+  pruneRunDetails: (retentionDays?: number) =>
+    callCapability<{ prunedSteps: number; retentionDays: number; cutoffAt: number }>("automation.runs.prune", retentionDays !== undefined ? { retentionDays } : {}),
+  departments: () => callCapability<{ departments: { id: string; name: string; displayPath?: string }[] }>("organization.department.list", {}).then((r) => r.departments ?? []).catch(() => []),
+  groups: () => callCapability<{ id: string; name: string }[]>("organization.group.list", {}).catch(() => []),
+  members: () => callCapability<{ userId: string; name: string; email?: string }[]>("organization.member.list", {}).catch(() => []),
+  labels: () => callCapability<{ id: string; name: string; color?: string; state: string }[]>("drive.label.definition.list", { includeArchived: false }).catch(() => []),
 };
 
 /** An answer read when a page opens and again on `reload`; a newer reading wins over an older one. */

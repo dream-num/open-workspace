@@ -7,6 +7,15 @@ import {
   connectorColumns, connectorRow, connectorValues, connectorLinkColumns, connectorLinkRow, connectorLinkValues, type ConnectorRow, type ConnectorLinkRow,
   type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow, type WatchRow, type AgentWatchRow,
 } from "../schema/automation.ts";
+import {
+  dataConnectionColumns, dataConnectionFromRow, dataConnectionValues,
+  dataNodeColumns, dataNodeFromRow, dataNodeValues,
+  dataNodeGrantColumns, dataNodeGrantFromRow, dataNodeGrantValues,
+  dataNodeVersionColumns, dataNodeVersionFromRow, dataNodeVersionValues,
+  dataSyncSchemaColumns, dataSyncSchemaFromRow, dataSyncSchemaValues,
+  fileSyncFreshnessColumns, fileSyncFreshnessFromRow, fileSyncFreshnessValues,
+  type DataConnectionRow, type DataNodeGrantRow, type DataNodeRow, type DataNodeVersionRow, type DataSyncSchemaRow, type FileSyncFreshnessRow,
+} from "../schema/data-sync.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
 export function sqliteAutomation(database: SqliteDatabase): AutomationRepository {
@@ -233,6 +242,128 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
     runsSince: (flowId, since) => (runsSince.get(flowId, since) as { n: number }).n,
     runs: (workspace, { flow: flowId, limit }) => (database.prepare(`SELECT * FROM automation_runs WHERE workspace_id = ? ${flowId ? "AND flow_id = ?" : ""} ORDER BY at DESC, id DESC LIMIT ?`)
       .all(...(flowId ? [workspace, flowId, limit] : [workspace, limit])) as RunRow[]).map(runRow),
+
+    dataConnections(workspace, filter = {}) {
+      const where = ["workspace_id = ?"];
+      const params: unknown[] = [workspace];
+      if (filter.layer) { where.push("layer = ?"); params.push(filter.layer); }
+      if (filter.ownerUserId) { where.push("owner_user_id = ?"); params.push(filter.ownerUserId); }
+      if (filter.departmentId) { where.push("department_id = ?"); params.push(filter.departmentId); }
+      return (database.prepare(`SELECT * FROM automation_data_connections WHERE ${where.join(" AND ")} ORDER BY name, id`).all(...params as never[]) as DataConnectionRow[]).map(dataConnectionFromRow);
+    },
+    dataConnection(workspace, id) {
+      const row = sql("SELECT * FROM automation_data_connections WHERE workspace_id = ? AND id = ?").get(workspace, id) as DataConnectionRow | undefined;
+      return row && dataConnectionFromRow(row);
+    },
+    putDataConnection(entry, expectedVersion) {
+      if (expectedVersion !== undefined) {
+        const existing = sql("SELECT version FROM automation_data_connections WHERE workspace_id = ? AND id = ?").get(entry.workspace, entry.id) as { version: number } | undefined;
+        if (!existing || existing.version !== expectedVersion) return false;
+      }
+      sql(`INSERT INTO automation_data_connections (${dataConnectionColumns}) VALUES (${places(dataConnectionColumns)})
+        ON CONFLICT (workspace_id, id) DO UPDATE SET ${updates(dataConnectionColumns, ["workspace_id", "id"])}`).run(...dataConnectionValues(entry) as never[]);
+      return true;
+    },
+    recordDataConnectionUsage(workspace, id, at) {
+      sql("UPDATE automation_data_connections SET last_used_at = ?, run_count = run_count + 1 WHERE workspace_id = ? AND id = ?").run(at, workspace, id);
+    },
+    removeDataConnection(workspace, id) {
+      return sql("DELETE FROM automation_data_connections WHERE workspace_id = ? AND id = ?").run(workspace, id).changes > 0;
+    },
+    dataNodes(workspace, filter = {}) {
+      const where = ["workspace_id = ?"];
+      const params: unknown[] = [workspace];
+      if (filter.connectionId) { where.push("connection_id = ?"); params.push(filter.connectionId); }
+      if (filter.layer) { where.push("layer = ?"); params.push(filter.layer); }
+      if (filter.departmentId) { where.push("department_id = ?"); params.push(filter.departmentId); }
+      return (database.prepare(`SELECT * FROM automation_data_nodes WHERE ${where.join(" AND ")} ORDER BY name, id`).all(...params as never[]) as DataNodeRow[]).map(dataNodeFromRow);
+    },
+    dataNode(workspace, id) {
+      const row = sql("SELECT * FROM automation_data_nodes WHERE workspace_id = ? AND id = ?").get(workspace, id) as DataNodeRow | undefined;
+      return row && dataNodeFromRow(row);
+    },
+    putDataNode(entry) {
+      sql(`INSERT INTO automation_data_nodes (${dataNodeColumns}) VALUES (${places(dataNodeColumns)})
+        ON CONFLICT (workspace_id, id) DO UPDATE SET ${updates(dataNodeColumns, ["workspace_id", "id"])}`).run(...dataNodeValues(entry) as never[]);
+    },
+    removeDataNode(workspace, id) {
+      return sql("DELETE FROM automation_data_nodes WHERE workspace_id = ? AND id = ?").run(workspace, id).changes > 0;
+    },
+    dataNodeVersions(workspace, nodeId) {
+      return (sql("SELECT * FROM automation_data_node_versions WHERE workspace_id = ? AND node_id = ? ORDER BY version ASC").all(workspace, nodeId) as DataNodeVersionRow[]).map(dataNodeVersionFromRow);
+    },
+    dataNodeVersion(workspace, nodeId, version) {
+      const row = sql("SELECT * FROM automation_data_node_versions WHERE workspace_id = ? AND node_id = ? AND version = ?").get(workspace, nodeId, version) as DataNodeVersionRow | undefined;
+      return row && dataNodeVersionFromRow(row);
+    },
+    putDataNodeVersion(entry) {
+      sql(`INSERT INTO automation_data_node_versions (${dataNodeVersionColumns}) VALUES (${places(dataNodeVersionColumns)})
+        ON CONFLICT (workspace_id, node_id, version) DO UPDATE SET ${updates(dataNodeVersionColumns, ["workspace_id", "node_id", "version"])}`).run(...dataNodeVersionValues(entry) as never[]);
+    },
+    dataNodeGrants(workspace, filter = {}) {
+      const where = ["workspace_id = ?"];
+      const params: unknown[] = [workspace];
+      if (filter.nodeId) { where.push("node_id = ?"); params.push(filter.nodeId); }
+      if (filter.subjectKind) { where.push("subject_kind = ?"); params.push(filter.subjectKind); }
+      if (filter.subjectId) { where.push("subject_id = ?"); params.push(filter.subjectId); }
+      return (database.prepare(`SELECT * FROM automation_data_node_grants WHERE ${where.join(" AND ")} ORDER BY granted_at, id`).all(...params as never[]) as DataNodeGrantRow[]).map(dataNodeGrantFromRow);
+    },
+    dataNodeGrant(workspace, id) {
+      const row = sql("SELECT * FROM automation_data_node_grants WHERE workspace_id = ? AND id = ?").get(workspace, id) as DataNodeGrantRow | undefined;
+      return row && dataNodeGrantFromRow(row);
+    },
+    putDataNodeGrant(entry) {
+      sql(`INSERT INTO automation_data_node_grants (${dataNodeGrantColumns}) VALUES (${places(dataNodeGrantColumns)})
+        ON CONFLICT (workspace_id, id) DO UPDATE SET ${updates(dataNodeGrantColumns, ["workspace_id", "id"])}`).run(...dataNodeGrantValues(entry) as never[]);
+    },
+    revokeDataNodeGrantCascade(workspace, grantId) {
+      const rows = sql(`
+        WITH RECURSIVE tree(id) AS (
+          SELECT id FROM automation_data_node_grants WHERE workspace_id = ? AND id = ?
+          UNION ALL
+          SELECT g.id FROM automation_data_node_grants g JOIN tree t ON g.parent_grant_id = t.id WHERE g.workspace_id = ?
+        )
+        SELECT id FROM tree ORDER BY id
+      `).all(workspace, grantId, workspace) as { id: string }[];
+      const ids = rows.map((row) => row.id);
+      if (!ids.length) return [];
+      sql("DELETE FROM automation_data_node_grants WHERE workspace_id = ? AND id = ?").run(workspace, grantId);
+      // Defensive cleanup for any child rows if foreign_keys pragma were disabled.
+      for (const id of ids) {
+        sql("DELETE FROM automation_data_node_grants WHERE workspace_id = ? AND id = ?").run(workspace, id);
+      }
+      return ids;
+    },
+    dataSyncSchemas(workspace, flowId) {
+      return (sql("SELECT * FROM automation_data_sync_schemas WHERE workspace_id = ? AND flow_id = ? ORDER BY step_key").all(workspace, flowId) as DataSyncSchemaRow[]).map(dataSyncSchemaFromRow);
+    },
+    dataSyncSchema(workspace, flowId, stepKey) {
+      const row = sql("SELECT * FROM automation_data_sync_schemas WHERE workspace_id = ? AND flow_id = ? AND step_key = ?").get(workspace, flowId, stepKey) as DataSyncSchemaRow | undefined;
+      return row && dataSyncSchemaFromRow(row);
+    },
+    putDataSyncSchema(entry) {
+      sql(`INSERT INTO automation_data_sync_schemas (${dataSyncSchemaColumns}) VALUES (${places(dataSyncSchemaColumns)})
+        ON CONFLICT (workspace_id, flow_id, step_key) DO UPDATE SET ${updates(dataSyncSchemaColumns, ["workspace_id", "flow_id", "step_key"])}`).run(...dataSyncSchemaValues(entry) as never[]);
+    },
+    fileSyncFreshness(workspace, fileId) {
+      const row = sql("SELECT * FROM automation_file_sync_freshness WHERE workspace_id = ? AND file_id = ?").get(workspace, fileId) as FileSyncFreshnessRow | undefined;
+      return row && fileSyncFreshnessFromRow(row);
+    },
+    putFileSyncFreshness(entry) {
+      sql(`INSERT INTO automation_file_sync_freshness (${fileSyncFreshnessColumns}) VALUES (${places(fileSyncFreshnessColumns)})
+        ON CONFLICT (workspace_id, file_id) DO UPDATE SET ${updates(fileSyncFreshnessColumns, ["workspace_id", "file_id"])}`).run(...fileSyncFreshnessValues(entry) as never[]);
+    },
+    pruneExpiredRunDetails(workspace, cutoffAt) {
+      return sql(`
+        UPDATE automation_steps
+        SET input = NULL, output = NULL
+        WHERE (input IS NOT NULL OR output IS NOT NULL)
+          AND run_id IN (
+            SELECT id FROM automation_document_runs
+            WHERE workspace_id = ? AND at < ? AND state IN ('done', 'failed', 'cancelled', 'suppressed')
+          )
+      `).run(workspace, cutoffAt).changes;
+    },
   }, { readJoins: ["documentFlow", "documentRun"] });
   return { ...store, withTransactionReads: read => withTransactionReads(database, read) };
 }

@@ -1342,4 +1342,5 @@ export default {
   "admin.regions.tester.allowed": "Allowed",
   "admin.regions.tester.refused": "Refused",
   "admin.regions.tester.allowedDetail": "Permitted in region {region}.",
+  "admin.dataSync.title": "Data connections & nodes",
 } satisfies Record<string, string>;

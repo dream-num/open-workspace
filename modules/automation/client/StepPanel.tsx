@@ -8,6 +8,10 @@ import {
   addPath, listFilterOf, readFlow, removePath, replaceTask, schemaOfValue, setPathCondition, slotOf, taskAt, variablesAt, withListFilter, type FlowNode, type FunctionShape, type ListFilter, type Slot, type Variable,
 } from "@open-workspace/automation-contracts/tree";
 import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
+import {
+  DATA_NODE_READ_STEP, DATA_NODE_WRITE_STEP, DATA_SYNC_STEP,
+  type UsableDataNode,
+} from "@open-workspace/automation-contracts/data-sync";
 import { durationParts, waitUntilStep } from "@open-workspace/automation-contracts/durable";
 import { TABLE_RECORD_ADDED, tableSteps } from "@open-workspace/automation-contracts/tables";
 import { isSheetRangeEvent, sheetWatch, withSheetWatch, type SheetWatch } from "@open-workspace/automation-contracts/sheet-ranges";
@@ -413,6 +417,110 @@ function TableChoice({ value, onChange, problem }: { value: TableValue; onChange
   </>;
 }
 
+/**
+ * Published Data Sync Node picker for Flow authors (BP52 section 4.1):
+ * Displays ONLY the node's name, description, sensitivity label badge, version, and user form fields —
+ * NEVER connection addresses, credentials, or SQL queries.
+ */
+function DataNodeStepForm({
+  capabilityId,
+  input,
+  variables,
+  onChange,
+  problem,
+}: {
+  capabilityId: string;
+  input: Record<string, unknown>;
+  variables: Variable[];
+  onChange(next: Record<string, unknown>): void;
+  problem?: FlowFinding;
+}) {
+  const t = useT();
+  const id = useId();
+  const isSync = capabilityId === DATA_SYNC_STEP;
+  const isWrite = capabilityId === DATA_NODE_WRITE_STEP;
+  const nodes = useLoaded(() => api.dataNodes().then((r) => r.nodes, () => [] as UsableDataNode[]), []);
+  const files = useLoaded(
+    () => isSync ? api.folders().then((list) => list.filter((f) => f.kind === "sheet" || f.kind === "base"), () => [] as { id: string; name: string; kind: string }[]) : Promise.resolve([] as { id: string; name: string; kind: string }[]),
+    [isSync],
+  );
+  const eligible = (nodes.value ?? []).filter((n) => (isWrite ? n.accessMode === "write" : n.accessMode === "read"));
+  const selectedId = typeof input.nodeId === "string" ? input.nodeId : "";
+  const chosen = eligible.find((n) => n.id === selectedId);
+  const params = (input.parameters && typeof input.parameters === "object" && !Array.isArray(input.parameters))
+    ? (input.parameters as Record<string, unknown>)
+    : {};
+
+  const pickNode = (nodeId: string) => {
+    const found = eligible.find((n) => n.id === nodeId);
+    const next: Record<string, unknown> = { ...input };
+    if (!nodeId) {
+      delete next.nodeId;
+      delete next.nodeVersion;
+    } else {
+      next.nodeId = nodeId;
+      if (found) next.nodeVersion = found.currentVersion;
+      delete next.connectionId;
+    }
+    onChange(next);
+  };
+
+  const setParam = (key: string, value: unknown) => {
+    const nextParams = { ...params };
+    if (value === undefined || value === "") delete nextParams[key];
+    else nextParams[key] = value;
+    onChange({ ...input, parameters: nextParams });
+  };
+
+  return <div className="fl-ds-step-form">
+    <div className={`fl-field ${problem ? "invalid" : ""}`}>
+      <label htmlFor={`${id}-node`}>{t("flows.datasync.step.node")} *</label>
+      <select id={`${id}-node`} value={selectedId} onChange={(e) => pickNode(e.target.value)}>
+        <option value="">{t("flows.panel.choose")}</option>
+        {selectedId && !chosen && <option value={selectedId}>{selectedId}</option>}
+        {eligible.map((node) => <option key={node.id} value={node.id}>
+          {node.name} (v{node.currentVersion})
+        </option>)}
+      </select>
+      {eligible.length === 0 && nodes.value && <p className="fl-field-hint">{t("flows.datasync.step.noNodes")}</p>}
+      {problem && <p className="fl-field-problem" role="note">{problem.message} {problem.fix}</p>}
+    </div>
+
+    {chosen && <div className="fl-ds-node-card">
+      <div className="fl-ds-node-card-head">
+        <strong>{chosen.name}</strong>
+        <span className="fl-badge">v{typeof input.nodeVersion === "number" ? input.nodeVersion : chosen.currentVersion}</span>
+        {chosen.sensitivityLabelName && <span className="fl-badge">{t("flows.datasync.labelBadge", { name: chosen.sensitivityLabelName })}</span>}
+      </div>
+      {chosen.description && <p className="fl-field-hint">{chosen.description}</p>}
+      {chosen.callerBoundFields.length > 0 && <p className="fl-field-hint">
+        {t("flows.datasync.step.callerBound", { fields: chosen.callerBoundFields.join(", ") })}
+      </p>}
+    </div>}
+
+    {chosen && chosen.parameterSchema.map((field) => {
+      const schema: Schema = field.type === "number" || field.type === "integer"
+        ? { type: field.type, ...(field.description ? { description: field.description } : {}) }
+        : field.type === "boolean"
+          ? { type: "boolean", ...(field.description ? { description: field.description } : {}) }
+          : field.options?.length
+            ? { type: "string", enum: field.options, ...(field.description ? { description: field.description } : {}) }
+            : { type: "string", ...(field.description ? { description: field.description } : {}) };
+      return <Field key={field.name} name={field.label || field.name} schema={schema} value={params[field.name]}
+        required={field.required} variables={variables} onChange={(value) => setParam(field.name, value)}/>;
+    })}
+
+    {isSync && <div className="fl-field">
+      <label htmlFor={`${id}-target`}>{t("flows.datasync.step.targetFile")} *</label>
+      <select id={`${id}-target`} value={typeof input.targetFileId === "string" ? input.targetFileId : ""}
+        onChange={(e) => onChange({ ...input, targetFileId: e.target.value || undefined })}>
+        <option value="">{t("flows.panel.choose")}</option>
+        {(files.value ?? []).map((f) => <option key={f.id} value={f.id}>{f.name} ({f.kind})</option>)}
+      </select>
+    </div>}
+  </div>;
+}
+
 /** Whether other agents may start a manual flow over A2A, and what they are told it does (F4). */
 function AgentOffer({ definition, onChange }: { definition: FlowDocument; onChange(definition: FlowDocument): void }) {
   const t = useT();
@@ -510,14 +618,16 @@ export function StepPanel(props: PanelProps) {
     const input = ((node.task as { with?: Record<string, unknown> }).with ?? {});
     const properties = ((fn?.input.properties ?? {}) as Record<string, Schema>);
     const required = (fn?.input.required ?? []) as string[];
-    const until = node.function.split(":")[0] === waitUntilStep.id;
-    const outside = connectionStepIds.includes(node.function.split(":")[0]);
-    const finds = node.function.split(":")[0] === tableSteps.find.id;
+    const capId = node.function.split(":")[0];
+    const until = capId === waitUntilStep.id;
+    const outside = connectionStepIds.includes(capId);
+    const dataNodeStep = capId === DATA_NODE_READ_STEP || capId === DATA_NODE_WRITE_STEP || capId === DATA_SYNC_STEP;
+    const finds = capId === tableSteps.find.id;
     // The agent's step (WA4): the shape of its answer is a JSON Schema, written as one.
-    const chatSend = node.function.split(":")[0] === chatFlowSend;
-    const asks = node.function.split(":")[0] === AGENT_STEP;
+    const chatSend = capId === chatFlowSend;
+    const asks = capId === AGENT_STEP;
     // The Ask step's skills are chosen by name among the owner's, not typed (FLW-016).
-    const skilled = node.function.split(":")[0] === "automation.ai.ask";
+    const skilled = capId === "automation.ai.ask";
     const change = (next: Record<string, unknown>) => replace({ ...node.task, with: next } as FlowTask);
     return <div className="fl-panel-form">
       <div className="fl-panel-head"><h2>{stepName(node.function, t)}</h2>{actions}</div>
@@ -531,6 +641,7 @@ export function StepPanel(props: PanelProps) {
             schema={{ type: "string" }} label={t("flows.chatMessage.text")}/>}
           memberControl={onPick => <VariablePicker variables={variables} schema={{ type: "string" }} onPick={onPick}/>}/>}
         {outside && <ConnectionChoice input={input} onChange={change} problem={problemAt(`${node.pointer}/with/connection`) ?? problemAt(`${node.pointer}/with/operation`)}/>}
+        {dataNodeStep && <DataNodeStepForm capabilityId={capId} input={input} variables={variables} onChange={change} problem={problemAt(`${node.pointer}/with/nodeId`) ?? problemAt(node.pointer)}/>}
         {finds && <TableChoice value={input as TableValue} problem={problemAt(`${node.pointer}/with/file`)} onChange={(next) => {
           const { file: _file, sheet: _sheet, table: _table, name: _name, ...rest } = input;
           change({ ...rest, ...next });
@@ -544,7 +655,7 @@ export function StepPanel(props: PanelProps) {
             }}/><VariablePicker variables={variables} schema={properties.at} onPick={(reference) => change({ at: `\${ ${writePath(reference)} }` })}/></>}
           {problemAt(`${node.pointer}/with/at`) && <p className="fl-field-problem">{problemAt(`${node.pointer}/with/at`)?.message}</p>}
         </div>}
-        {!chatSend && !until && Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills").map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
+        {!chatSend && !until && !dataNodeStep && Object.entries(properties).filter(([key]) => !outside || (key !== "connection" && key !== "operation" && key !== "schema")).filter(([key]) => !finds || !["file", "sheet", "table", "name"].includes(key)).filter(([key]) => !asks || key !== "output").filter(([key]) => !skilled || key !== "skills").map(([key, schema]) => <Field key={key} name={key} schema={schema} value={input[key]} variables={variables} required={required.includes(key)}
           problem={problemAt(`${node.pointer}/with/${key}`)}
           onChange={(value) => { const next = { ...input }; if (value === undefined) delete next[key]; else next[key] = value; replace({ ...node.task, with: next } as FlowTask); }}/>)}
         {asks && <JsonField name={t("flows.agentStep.output")} hint={t("flows.agentStep.outputHint")} value={input.output}

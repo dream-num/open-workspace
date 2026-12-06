@@ -6,6 +6,11 @@ import type { FlowStepWait } from "@open-workspace/automation-contracts";
 import type {
   AgentCard, CardReview, ConnectionUses, ConnectorAudience, ConnectorConnectionState, ConnectorData, ConnectorHealth, ConnectorKind, ConnectorOperation, ConnectorSignIn, OrganizationUsers,
 } from "@open-workspace/automation-contracts/connectors";
+import type {
+  AllowedRunWindow, CallerBindingTarget, DataConnectionAccessMode, DataConnectionConfig, DataConnectionKind, DataConnectionLayer,
+  DataNodeAccessMode, DataNodeGrantSubjectKind, DataNodeKind, DataNodeParameterField, DataNodeSpec, DataSyncColumnSchema,
+  FileSyncFreshnessStatus, SchemaDriftDiff,
+} from "@open-workspace/automation-contracts/data-sync";
 import type { FlowStepAwait } from "@open-workspace/automation-contracts/durable";
 import type { FlowAgentStarter, FlowJudgmentView } from "@open-workspace/automation-contracts/judgment";
 import type { TableTarget } from "@open-workspace/automation-contracts/tables";
@@ -584,7 +589,150 @@ export interface AutomationRepository {
   runsSince(flow: string, since: number): Promise<number>;
   /** An organization's runs, newest first, of one flow or all. */
   runs(workspace: string, filter: { flow?: string; limit: number }): Promise<FlowRun[]>;
+
+  // BP52 Data Sync in Flows (migration 585)
+  dataConnections(workspace: string, filter?: { layer?: DataConnectionLayer; ownerUserId?: string; departmentId?: string }): Promise<StoredDataConnection[]>;
+  dataConnection(workspace: string, id: string): Promise<StoredDataConnection | undefined>;
+  putDataConnection(connection: StoredDataConnection, expectedVersion?: number): Promise<boolean>;
+  recordDataConnectionUsage(workspace: string, id: string, at: number): Promise<void>;
+  removeDataConnection(workspace: string, id: string): Promise<boolean>;
+
+  dataNodes(workspace: string, filter?: { connectionId?: string; layer?: "organization" | "department"; departmentId?: string }): Promise<StoredDataNode[]>;
+  dataNode(workspace: string, id: string): Promise<StoredDataNode | undefined>;
+  putDataNode(node: StoredDataNode): Promise<void>;
+  removeDataNode(workspace: string, id: string): Promise<boolean>;
+
+  dataNodeVersions(workspace: string, nodeId: string): Promise<StoredDataNodeVersion[]>;
+  dataNodeVersion(workspace: string, nodeId: string, version: number): Promise<StoredDataNodeVersion | undefined>;
+  putDataNodeVersion(record: StoredDataNodeVersion): Promise<void>;
+
+  dataNodeGrants(workspace: string, filter?: { nodeId?: string; subjectKind?: DataNodeGrantSubjectKind; subjectId?: string }): Promise<StoredDataNodeGrant[]>;
+  dataNodeGrant(workspace: string, id: string): Promise<StoredDataNodeGrant | undefined>;
+  putDataNodeGrant(grant: StoredDataNodeGrant): Promise<void>;
+  /** Atomically revokes `grantId` and every downstream grant descended via `parentGrantId`, returning all revoked grant ids. */
+  revokeDataNodeGrantCascade(workspace: string, grantId: string): Promise<string[]>;
+
+  dataSyncSchemas(workspace: string, flowId: string): Promise<StoredDataSyncSchema[]>;
+  dataSyncSchema(workspace: string, flowId: string, stepKey: string): Promise<StoredDataSyncSchema | undefined>;
+  putDataSyncSchema(record: StoredDataSyncSchema): Promise<void>;
+
+  fileSyncFreshness(workspace: string, fileId: string): Promise<StoredFileSyncFreshness | undefined>;
+  putFileSyncFreshness(record: StoredFileSyncFreshness): Promise<void>;
+
+  /** Prunes stored step inputs/outputs for finished runs older than `cutoffAt` (BP52 retention safeguard). */
+  pruneExpiredRunDetails(workspace: string, cutoffAt: number): Promise<number>;
+
   atomically<T>(change: (store: AutomationRepository) => Promise<T>): Promise<T>;
+}
+
+/** Stored three-layer data connection (BP52; migration 585). Credentials live sealed in SECRETS, never here. */
+export interface StoredDataConnection {
+  workspace: string;
+  id: string;
+  layer: DataConnectionLayer;
+  departmentId?: string;
+  ownerUserId?: string;
+  name: string;
+  description: string;
+  kind: DataConnectionKind;
+  address: string;
+  config: DataConnectionConfig;
+  secretRef?: string;
+  accessMode: DataConnectionAccessMode;
+  allowAdhocSql: boolean;
+  maxConcurrentQueries: number;
+  allowedRunWindow?: AllowedRunWindow;
+  enabled: boolean;
+  disabledReason?: string;
+  disabledBy?: string;
+  disabledAt?: number;
+  lastUsedAt?: number;
+  runCount: number;
+  version: number;
+  createdAt: number;
+  createdBy: string;
+  updatedAt: number;
+  updatedBy: string;
+}
+
+/** Stored published data node header (BP52; migration 585). */
+export interface StoredDataNode {
+  workspace: string;
+  id: string;
+  connectionId: string;
+  layer: "organization" | "department";
+  departmentId?: string;
+  name: string;
+  icon: string;
+  description: string;
+  kind: DataNodeKind;
+  accessMode: DataNodeAccessMode;
+  currentVersion: number;
+  enabled: boolean;
+  disabledReason?: string;
+  adminContact?: string;
+  createdAt: number;
+  createdBy: string;
+  updatedAt: number;
+  updatedBy: string;
+}
+
+/** Stored immutable version of a published data node (BP52; migration 585). */
+export interface StoredDataNodeVersion {
+  workspace: string;
+  nodeId: string;
+  version: number;
+  spec: DataNodeSpec;
+  parameterSchema: DataNodeParameterField[];
+  callerBindings: Record<string, CallerBindingTarget>;
+  allowedTables: string[];
+  allowedColumns: string[];
+  rowLimit: number;
+  sensitivityLabelId?: string;
+  sensitivityLabelValues?: Record<string, string | number | boolean>;
+  createdAt: number;
+  createdBy: string;
+}
+
+/** Stored hierarchical grant on a published data node (BP52; migration 585). */
+export interface StoredDataNodeGrant {
+  workspace: string;
+  id: string;
+  nodeId: string;
+  parentGrantId?: string;
+  subjectKind: DataNodeGrantSubjectKind;
+  subjectId: string;
+  includeDescendants: boolean;
+  canRegrant: boolean;
+  allowAdhocSql: boolean;
+  grantedBy: string;
+  grantedAt: number;
+}
+
+/** Stored schema snapshot and any pending schema-drift diff for a flow's data-sync step (BP52; migration 585). */
+export interface StoredDataSyncSchema {
+  workspace: string;
+  flowId: string;
+  stepKey: string;
+  columns: DataSyncColumnSchema[];
+  updatedAt: number;
+  acknowledgedAt?: number;
+  acknowledgedBy?: string;
+  drift?: SchemaDriftDiff;
+}
+
+/** Stored freshness metadata for a synced spreadsheet or smart table (BP52; migration 585). */
+export interface StoredFileSyncFreshness {
+  workspace: string;
+  fileId: string;
+  flowId: string;
+  flowName: string;
+  nodeId?: string;
+  nodeName?: string;
+  syncedAt: number;
+  rowCount: number;
+  status: FileSyncFreshnessStatus;
+  message?: string;
 }
 
 export const AUTOMATION_REPOSITORY = token<AutomationRepository>("automation.repository", "where flows and their runs are kept");

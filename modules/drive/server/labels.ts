@@ -3,9 +3,10 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import type { ExecutionContext } from "@open-workspace/core/context";
 import {
   driveLabelEvents, LABEL_COLOR_TOKENS, LABEL_FIELD_TYPES, MAX_LABEL_DESCRIPTION, MAX_LABEL_NAME,
-  validateLabelColor, validateLabelFields, validateLabelFieldValues,
-  type FileLabelSummary, type LabelDefinition, type LabelFieldValue,
+  validateLabelColor, validateLabelFields, validateLabelFieldValues, validateLabelRules,
+  type FileLabelSummary, type LabelDefinition, type LabelFieldValue, type LabelPolicyRules,
 } from "@open-workspace/core/document-management";
+import type { FileLabelsPort } from "@open-workspace/server-core/data-sync";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { FileView } from "@open-workspace/core/files";
 import { administers } from "@open-workspace/core/organization";
@@ -50,6 +51,15 @@ const fieldDefinitionSchema: JsonSchema = {
     options: { type: "array", items: fieldOptionSchema, description: "Allowed options when type is selection." },
   },
 };
+const labelRulesSchema: JsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  description: "Optional sensitivity enforcement rules that follow files carrying this label (BP52).",
+  properties: {
+    noExternalSharing: { type: "boolean", description: "Refuses sharing labelled files with guests or users outside the organization." },
+    noDownload: { type: "boolean", description: "Refuses downloading, exporting or printing labelled files." },
+  },
+};
 const labelDefinitionSchema: JsonSchema = {
   type: "object",
   required: ["id", "name", "description", "fields", "state", "version", "createdAt", "createdBy", "updatedAt", "updatedBy"],
@@ -59,6 +69,7 @@ const labelDefinitionSchema: JsonSchema = {
     description: { type: "string" },
     color: colorSchema,
     fields: { type: "array", items: fieldDefinitionSchema },
+    rules: labelRulesSchema,
     state: { enum: ["active", "archived"] },
     version: { type: "integer" },
     createdAt: { type: "number" },
@@ -74,6 +85,7 @@ export const fileLabelSummarySchema: JsonSchema = {
     labelId: { type: "string", description: "Classification label definition id." },
     labelName: { type: "string", description: "Display name of the label definition." },
     color: colorSchema,
+    rules: labelRulesSchema,
     state: { enum: ["active", "archived"] },
     values: { type: "object", additionalProperties: true, description: "Typed field values keyed by field id." },
     updatedAt: { type: "number" },
@@ -119,6 +131,7 @@ function summarize(record: StoredFileLabel, defs: Map<string, LabelDefinition>):
     labelId: def.id,
     labelName: def.name,
     ...(def.color ? { color: def.color } : {}),
+    ...(def.rules ? { rules: def.rules } : {}),
     state: def.state,
     values: record.values,
     updatedAt: record.updatedAt,
@@ -205,12 +218,12 @@ export function labelCapabilities(options: {
       return repository.labelDefinitions(context.workspace, showArchived);
     }),
 
-    cap<{ name: string; description?: string; color?: string; fields?: unknown[] }>({
+    cap<{ name: string; description?: string; color?: string; fields?: unknown[]; rules?: LabelPolicyRules }>({
       ...adminCommand,
       id: "drive.label.definition.create",
       idempotent: false,
       acts: [{ act: "create", resource: "drive.label" }],
-      description: "Creates an organization-defined classification label with optional description, badge color token and typed fields (selection, text, integer, date, boolean). For organization owners and administrators. Publishes drive.label.definition.changed.",
+      description: "Creates an organization-defined classification label with optional description, badge color token, policy rules (noExternalSharing, noDownload) and typed fields (selection, text, integer, date, boolean). For organization owners and administrators. Publishes drive.label.definition.changed.",
       input: {
         type: "object",
         required: ["name"],
@@ -220,6 +233,7 @@ export function labelCapabilities(options: {
           description: { type: "string", maxLength: MAX_LABEL_DESCRIPTION, description: "Optional guidance explaining when to apply the label." },
           color: colorSchema,
           fields: { type: "array", items: fieldDefinitionSchema, description: "Typed fields carried by this label." },
+          rules: labelRulesSchema,
         },
       },
       output: labelDefinitionSchema,
@@ -229,6 +243,7 @@ export function labelCapabilities(options: {
       const description = checkedDescription(input.description);
       const color = validateLabelColor(input.color);
       const fields = validateLabelFields(input.fields);
+      const rules = validateLabelRules(input.rules);
       const now = Date.now();
       const caller = callerOf(context);
       return repository.atomically(async (store) => {
@@ -237,7 +252,7 @@ export function labelCapabilities(options: {
           throw new WorkspaceError("conflict", `An active label named "${name}" already exists.`);
         }
         const definition: LabelDefinition = {
-          id: randomUUID(), name, description, ...(color ? { color } : {}), fields,
+          id: randomUUID(), name, description, ...(color ? { color } : {}), fields, ...(rules ? { rules } : {}),
           state: "active", version: 1, createdAt: now, createdBy: context.actor.id, updatedAt: now, updatedBy: context.actor.id,
         };
         await store.createLabelDefinition(context.workspace, definition);
@@ -246,12 +261,12 @@ export function labelCapabilities(options: {
       });
     }),
 
-    cap<{ id: string; expectedVersion: number; name?: string; description?: string; color?: string | null; fields?: unknown[]; state?: "active" | "archived" }>({
+    cap<{ id: string; expectedVersion: number; name?: string; description?: string; color?: string | null; fields?: unknown[]; rules?: LabelPolicyRules | null; state?: "active" | "archived" }>({
       ...adminCommand,
       id: "drive.label.definition.update",
       idempotent: true,
       acts: [{ act: "edit", resource: "drive.label", target: "id" }],
-      description: "Updates an organization classification label definition's name, description, badge color, fields or active/archived state using optimistic concurrency (expectedVersion). For organization owners and administrators. Publishes drive.label.definition.changed.",
+      description: "Updates an organization classification label definition's name, description, badge color, policy rules, fields or active/archived state using optimistic concurrency (expectedVersion). For organization owners and administrators. Publishes drive.label.definition.changed.",
       input: {
         type: "object",
         required: ["id", "expectedVersion"],
@@ -263,6 +278,7 @@ export function labelCapabilities(options: {
           description: { type: "string", maxLength: MAX_LABEL_DESCRIPTION, description: "Updated description." },
           color: { anyOf: [{ type: "null" }, colorSchema], description: "Updated badge color token, or null to clear." },
           fields: { type: "array", items: fieldDefinitionSchema, description: "Replacement list of typed fields." },
+          rules: { anyOf: [{ type: "null" }, labelRulesSchema], description: "Updated policy rules, or null to clear." },
           state: { enum: ["active", "archived"], description: "Whether the label is active or archived." },
         },
       },
@@ -281,6 +297,7 @@ export function labelCapabilities(options: {
         const description = input.description !== undefined ? checkedDescription(input.description) : current.description;
         const color = input.color === undefined ? current.color : input.color === null ? undefined : validateLabelColor(input.color);
         const fields = input.fields !== undefined ? validateLabelFields(input.fields) : current.fields;
+        const rules = input.rules === undefined ? current.rules : input.rules === null ? undefined : validateLabelRules(input.rules);
         const state = input.state ?? current.state;
         if (state === "active") {
           const active = await store.labelDefinitions(context.workspace, false);
@@ -289,10 +306,11 @@ export function labelCapabilities(options: {
           }
         }
         const next: LabelDefinition = {
-          ...current, name, description, ...(color ? { color } : {}), fields, state,
+          ...current, name, description, ...(color ? { color } : {}), fields, ...(rules ? { rules } : {}), state,
           version: current.version + 1, updatedAt: now, updatedBy: context.actor.id,
         };
         if (!color) delete next.color;
+        if (!rules) delete next.rules;
         const ok = await store.updateLabelDefinition(context.workspace, next, input.expectedVersion);
         if (!ok) throw new WorkspaceError("conflict", "This label was changed by someone else. Read it again and retry.");
         await announce(caller, driveLabelEvents.definitionChanged.type, {
@@ -394,6 +412,7 @@ export function labelCapabilities(options: {
         await announce(caller, driveLabelEvents.fileLabelChanged.type, { fileId: id, labelId: definition.id, action: "set" }, id);
         return {
           labelId: definition.id, labelName: definition.name, ...(definition.color ? { color: definition.color } : {}),
+          ...(definition.rules ? { rules: definition.rules } : {}),
           state: definition.state, values: checkedValues, updatedAt: now, updatedBy: context.actor.id,
         };
       });
@@ -435,6 +454,48 @@ export function labelCapabilities(options: {
       });
     }),
   ];
+}
+
+export function fileLabelsPort(options: {
+  repository: FilesRepository;
+  access: FilesAccess;
+  announce: Announce;
+}): FileLabelsPort {
+  const { repository, access, announce } = options;
+  return {
+    async listDefinitions(workspace) {
+      const defs = await repository.labelDefinitions(workspace, false);
+      return defs.map((def) => ({
+        id: def.id,
+        name: def.name,
+        ...(def.color ? { color: def.color } : {}),
+        ...(def.rules ? { rules: def.rules } : {}),
+      }));
+    },
+    async attachLabel(caller, fileId, labelId, values) {
+      await access.check(caller, fileId, "edit");
+      const now = Date.now();
+      return repository.atomically(async (store) => {
+        const definition = await store.labelDefinition(caller.workspace, labelId);
+        if (!definition) throw new WorkspaceError("not_found", `Sensitivity label ${labelId} does not exist in this organization.`);
+        if (definition.state !== "active") throw new WorkspaceError("invalid_input", `Sensitivity label "${definition.name}" is archived.`);
+        // Validate explicitly supplied values; if a data node propagates a label without filling optional/required
+        // manual fields, preserve validated values so automated label propagation never fails silently.
+        const checkedValues: Record<string, LabelFieldValue> = values && Object.keys(values).length
+          ? validateLabelFieldValues(definition, values)
+          : {};
+        await store.putFileLabel(caller.workspace, {
+          fileId,
+          labelId: definition.id,
+          values: checkedValues,
+          updatedAt: now,
+          updatedBy: caller.user,
+        });
+        await announce(caller, driveLabelEvents.fileLabelChanged.type, { fileId, labelId: definition.id, action: "set" }, fileId);
+        return { labelId: definition.id, labelName: definition.name, ...(definition.rules ? { rules: definition.rules } : {}) };
+      });
+    },
+  };
 }
 
 export type LabelCapabilitiesCaller = Caller;

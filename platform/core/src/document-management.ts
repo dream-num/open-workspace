@@ -80,12 +80,21 @@ export interface LabelFieldDefinition {
 
 export type LabelState = "active" | "archived";
 
+/** Policy safeguards carried by a classification/sensitivity label (BP30 + BP52 section 4.2). */
+export interface LabelPolicyRules {
+  /** Refuses sharing files carrying this label with guests or users outside the organization. */
+  noExternalSharing?: boolean;
+  /** Refuses downloading, exporting, or printing files carrying this label. */
+  noDownload?: boolean;
+}
+
 export interface LabelDefinition {
   id: string;
   name: string;
   description: string;
   color?: LabelColorToken;
   fields: LabelFieldDefinition[];
+  rules?: LabelPolicyRules;
   state: LabelState;
   version: number;
   createdAt: number;
@@ -100,6 +109,7 @@ export interface FileLabelSummary {
   labelId: string;
   labelName: string;
   color?: LabelColorToken;
+  rules?: LabelPolicyRules;
   state: LabelState;
   values: Record<string, LabelFieldValue>;
   updatedAt: number;
@@ -132,6 +142,24 @@ export function validateLabelColor(color: unknown): LabelColorToken | undefined 
     throw new WorkspaceError("invalid_input", `Label color must be one of: ${LABEL_COLOR_TOKENS.join(", ")}.`);
   }
   return color as LabelColorToken;
+}
+
+export function validateLabelRules(raw: unknown): LabelPolicyRules | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new WorkspaceError("invalid_input", "Label rules must be an object with boolean flags.");
+  }
+  const input = raw as Record<string, unknown>;
+  const rules: LabelPolicyRules = {};
+  if (input.noExternalSharing !== undefined) {
+    if (typeof input.noExternalSharing !== "boolean") throw new WorkspaceError("invalid_input", "rules.noExternalSharing must be true or false.");
+    if (input.noExternalSharing) rules.noExternalSharing = true;
+  }
+  if (input.noDownload !== undefined) {
+    if (typeof input.noDownload !== "boolean") throw new WorkspaceError("invalid_input", "rules.noDownload must be true or false.");
+    if (input.noDownload) rules.noDownload = true;
+  }
+  return Object.keys(rules).length ? rules : undefined;
 }
 
 export function validateLabelFields(rawFields: unknown): LabelFieldDefinition[] {

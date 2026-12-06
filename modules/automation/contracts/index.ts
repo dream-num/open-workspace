@@ -1,5 +1,6 @@
 import { CAPABILITY_ID, type CapabilityDefinition, type CatalogEntry, type JsonSchema } from "@open-workspace/core/capability";
 import { agentFaceSchema, type AgentFace } from "@open-workspace/core/agent-face";
+import type { NodeUpgradeNotice } from "./data-sync.ts";
 import { errorCodes, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { dstPolicySchema, instantSchema, localDateTimeSchema, timeZoneSchema, type DstPolicy, type Instant, type LocalDateTime, type TimeZoneId } from "@open-workspace/core/localization";
@@ -151,6 +152,10 @@ export interface FlowView {
   service?: { id: string; name: string; face?: AgentFace; by: { id: string; name: string }; at: number; taskOwner?: string; taskOwnerVersion: number };
   /** Present when this caller may propose a delivery using the active, governed report template. */
   reportDelivery?: { senders: string[]; reviewer?: { id: string; name: string } };
+  /** True when any published data node pinned in this flow has a newer immutable version available (BP52). */
+  newerVersionAvailable?: boolean;
+  /** Details of published data nodes in this flow that have newer versions available (BP52). */
+  nodeUpgrades?: NodeUpgradeNotice[];
 }
 
 export interface FlowDraftUpdate { id: string; expectedRevision: number; definition: FlowDocument }
@@ -314,6 +319,8 @@ const flowView = shape({
   schedule: flowSchedule,
   service: shape({ id, name: text, face: agentFaceSchema, by: person, at: time, taskOwner: id, taskOwnerVersion: integer }, ["id", "name", "by", "at", "taskOwnerVersion"]),
   reportDelivery: shape({ senders: { type: "array", items: text }, reviewer: person }, ["senders"]),
+  newerVersionAvailable: { type: "boolean" },
+  nodeUpgrades: list(shape({ stepName: text, pointer, nodeId: id, nodeName: text, pinnedVersion: integer, latestVersion: integer }, ["stepName", "pointer", "nodeId", "nodeName", "pinnedVersion", "latestVersion"])),
 }, ["id", "name", "owner", "createdAt", "enabled", "definition", "draftRevision"]);
 
 const finding = shape({

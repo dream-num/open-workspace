@@ -93,6 +93,53 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       // A mount keeps no place of its own in a Drive: its line replaces whatever the folders above would give.
       if (file.source) placed.set(file.id, { owner: file.owner, parents: placed.get(file.id)?.parents ?? [], boundary: { ...mountBoundary(file, caller), ...(mountRefusal ? { refusal: () => mountRefusal(file) } : {}) } });
     }
+    // Enforce BP30/BP52 sensitivity label policy rules (noExternalSharing, noDownload) on labelled files.
+    const labelDefs = store.labelDefinitions ? await store.labelDefinitions(caller.workspace, false) : [];
+    const enforcingDefs = new Map(labelDefs.filter((def) => def.rules?.noExternalSharing || def.rules?.noDownload).map((def) => [def.id, def]));
+    if (enforcingDefs.size > 0 && store.allFileLabels) {
+      const assigned = await store.allFileLabels(caller.workspace);
+      const byFile = new Map<string, { noExternalSharing: boolean; noDownload: boolean; names: string[] }>();
+      for (const row of assigned) {
+        const def = enforcingDefs.get(row.labelId);
+        if (!def || !placed.has(row.fileId)) continue;
+        const current = byFile.get(row.fileId) ?? { noExternalSharing: false, noDownload: false, names: [] };
+        if (def.rules?.noExternalSharing) current.noExternalSharing = true;
+        if (def.rules?.noDownload) current.noDownload = true;
+        if (!current.names.includes(def.name)) current.names.push(def.name);
+        byFile.set(row.fileId, current);
+      }
+      for (const [fileId, rule] of byFile) {
+        const existing = placed.get(fileId);
+        if (!existing) continue;
+        const labelList = rule.names.join(", ");
+        placed.set(fileId, {
+          ...existing,
+          restrictions: {
+            ...(rule.noDownload ? { actions: { download: false, export: false, print: false } } : {}),
+            ...(rule.noExternalSharing ? {
+              async permitsGrant(subject) {
+                if (subject.kind === "members" || subject.kind === "group") return true;
+                if (subject.kind !== "user") return true;
+                if (memberships) {
+                  const membership = memberships.membership
+                    ? await memberships.membership(caller.workspace, subject.id)
+                    : (await memberships.of(subject.id)).find((entry) => entry.id === caller.workspace);
+                  if (membership) return membership.role !== "guest";
+                }
+                const account = await serviceAccounts?.of(subject.id);
+                return Boolean(account?.active && account.workspace === caller.workspace);
+              },
+            } : {}),
+            refusal(action) {
+              if (action === "share") {
+                return new WorkspaceError("forbidden", `Sensitivity label "${labelList}" prohibits sharing this file outside the organization.`);
+              }
+              return new WorkspaceError("forbidden", `Sensitivity label "${labelList}" prohibits downloading, exporting, or printing this file.`);
+            },
+          },
+        });
+      }
+    }
     return placed;
   }
   async function placedInDrives(caller: Caller, catalog: OwnedFile[], store: FilesRepository) {

@@ -749,4 +749,12 @@ export default {
   "workspace.templates.organization": "组织模板",
   "workspace.templates.organizationEmpty": "尚未为此产品发布任何组织模板。",
   "workspace.creationDisabled": "你的组织已关闭新建文件功能。",
+  "workspace.sync.freshnessLabel": "数据同步状态",
+  "workspace.sync.lastSynced": "上次由「{flow}」同步于 {time}",
+  "workspace.sync.rowCount": "{count} 行",
+  "workspace.sync.pausedDrift": "已暂停（结构漂移）",
+  "workspace.sync.failed": "上次同步失败",
+  "workspace.sync.syncNow": "立即同步",
+  "workspace.sync.syncing": "正在同步…",
+  "workspace.sync.started": "已触发数据同步。",
 } satisfies Record<string, string>;

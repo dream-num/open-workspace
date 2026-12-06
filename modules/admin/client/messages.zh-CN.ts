@@ -1379,4 +1379,5 @@ export default {
   "admin.regions.tester.allowed": "允许",
   "admin.regions.tester.refused": "拒绝",
   "admin.regions.tester.allowedDetail": "允许在区域 {region} 中执行。",
+  "admin.dataSync.title": "数据连接与发布节点",
 } satisfies Record<string, string>;

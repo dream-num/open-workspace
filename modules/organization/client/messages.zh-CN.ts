@@ -239,6 +239,8 @@ export default {
   "organization.adminscopes.priv.reports.read": "查看范围内审计与报告",
   "organization.adminscopes.priv.groups.department": "管理部门群组与群聊",
   "organization.adminscopes.priv.adminscopes.manage": "委派下级部门管理员",
+  "organization.adminscopes.priv.departments.connections": "管理部门数据连接与节点",
+  "organization.adminscopes.priv.departments.nodeGrants": "向下转授组织数据节点",
   "organization.admin.organization.csvImport.name": "批量 CSV 导入",
   "organization.csv.title": "批量 CSV 导入",
   "organization.csv.lead": "上传或粘贴 CSV 文件以批量导入或更新组织成员、职位、部门路径、群组、角色和状态。应用前可先试运行预览变更。",

@@ -267,7 +267,9 @@ export async function readBodyWithLimit(
 export class WebhookRateLimiter {
   private readonly buckets = new Map<string, number[]>();
   private lastSweep = 0;
+  private sweeps = 0;
   private readonly windowMs = 60_000;
+  private readonly sweepCooldownMs = 5_000;
   private readonly maxBuckets: number;
 
   constructor(maxBuckets = DEFAULT_MAX_RATE_LIMIT_BUCKETS) {
@@ -278,8 +280,13 @@ export class WebhookRateLimiter {
     return this.buckets.size;
   }
 
+  get sweepCount(): number {
+    return this.sweeps;
+  }
+
   private sweep(cutoff: number, nowMs: number): void {
     this.lastSweep = nowMs;
+    this.sweeps += 1;
     for (const [bucketKey, stamps] of this.buckets) {
       const fresh = stamps.filter((t) => t > cutoff);
       if (fresh.length) this.buckets.set(bucketKey, fresh);
@@ -289,7 +296,10 @@ export class WebhookRateLimiter {
 
   check(key: string, limit: number, nowMs: number): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
     const cutoff = nowMs - this.windowMs;
-    if (nowMs - this.lastSweep > this.windowMs || this.buckets.size >= this.maxBuckets) {
+    if (
+      nowMs - this.lastSweep > this.windowMs
+      || (this.buckets.size >= this.maxBuckets && nowMs - this.lastSweep >= this.sweepCooldownMs)
+    ) {
       this.sweep(cutoff, nowMs);
     }
     const existing = this.buckets.get(key);
@@ -317,6 +327,8 @@ export class WebhookRateLimiter {
 
   reset(): void {
     this.buckets.clear();
+    this.lastSweep = 0;
+    this.sweeps = 0;
   }
 }
 

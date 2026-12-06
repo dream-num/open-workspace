@@ -412,11 +412,14 @@ const DATA_ONLY_KEYWORDS = new Set(["enum", "const", "default", "examples"]);
 const SUBSCHEMA_MAP_KEYWORDS = new Set(["properties", "dependentSchemas"]);
 
 const MAX_REGEX_QUANTIFIER_BOUND = 100;
+const MAX_REGEX_UNBOUNDED_QUANTIFIERS = 4;
 
 /**
  * Stack-based static check rejecting ReDoS-prone regular expression constructs in user-supplied schema patterns:
- * backreferences, lookarounds, quantified groups containing nested quantifiers or alternation at any depth,
- * excessive `{m,n}` bounds (> 100), stacked quantifiers, and multiple unbounded wildcards (`.*` / `.+`).
+ * numeric and named backreferences (`\1`–`\9`, `\k<name>`), lookarounds, quantified groups containing nested
+ * quantifiers or alternation at any depth, excessive `{m,n}` bounds (> 100), stacked quantifiers, adjacent
+ * unbounded quantifiers (even across optional atoms such as `a+b?a+` or `\w+\w+`), multiple unbounded wildcards
+ * (`.` or negated classes `[^...]`), and more than 4 unbounded quantifiers per pattern.
  */
 export function isSafeRegexPattern(pattern: string): boolean {
   if (pattern.length > 256) return false;
@@ -429,25 +432,42 @@ export function isSafeRegexPattern(pattern: string): boolean {
   interface GroupFrame {
     hasQuantifier: boolean;
     hasAlternation: boolean;
+    afterUnbounded: boolean;
+    parentPrevUnbounded: boolean;
   }
-  const stack: GroupFrame[] = [{ hasQuantifier: false, hasAlternation: false }];
+  const stack: GroupFrame[] = [{ hasQuantifier: false, hasAlternation: false, afterUnbounded: false, parentPrevUnbounded: false }];
   let inClass = false;
+  let currentClassNegated = false;
   let lastAtomWasGroup: GroupFrame | undefined;
-  let lastAtomWasDot = false;
+  let lastAtomWasWildcard = false;
   let lastWasQuantifier = false;
+  let pendingPrevUnbounded = false;
   let unboundedWildcards = 0;
+  let totalUnboundedQuantifiers = 0;
 
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i];
+    const current = stack[stack.length - 1];
 
-    // Escaped character or backreference.
+    // Escaped character, anchor (\b/\B), or backreference (\1-\9, \k<name>).
     if (ch === "\\") {
       const next = pattern[i + 1];
       if (next === undefined) return false;
-      if (!inClass && next >= "1" && next <= "9") return false; // backreference
-      lastAtomWasGroup = undefined;
-      lastAtomWasDot = false;
-      lastWasQuantifier = false;
+      if (!inClass && ((next >= "1" && next <= "9") || next === "k")) return false; // numeric or named backreference
+      if (!inClass) {
+        if (next === "b" || next === "B") {
+          // Zero-width word-boundary anchor preserves afterUnbounded.
+          lastAtomWasGroup = undefined;
+          lastAtomWasWildcard = false;
+          lastWasQuantifier = false;
+        } else {
+          pendingPrevUnbounded = current.afterUnbounded;
+          current.afterUnbounded = false;
+          lastAtomWasGroup = undefined;
+          lastAtomWasWildcard = false;
+          lastWasQuantifier = false;
+        }
+      }
       i += 1;
       continue;
     }
@@ -455,8 +475,11 @@ export function isSafeRegexPattern(pattern: string): boolean {
     if (inClass) {
       if (ch === "]") {
         inClass = false;
+        pendingPrevUnbounded = current.afterUnbounded;
+        current.afterUnbounded = false;
         lastAtomWasGroup = undefined;
-        lastAtomWasDot = false;
+        lastAtomWasWildcard = currentClassNegated;
+        currentClassNegated = false;
         lastWasQuantifier = false;
       }
       continue;
@@ -464,8 +487,17 @@ export function isSafeRegexPattern(pattern: string): boolean {
 
     if (ch === "[") {
       inClass = true;
+      currentClassNegated = pattern[i + 1] === "^";
       lastAtomWasGroup = undefined;
-      lastAtomWasDot = false;
+      lastAtomWasWildcard = false;
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (ch === "^" || ch === "$") {
+      // Zero-width line anchors preserve afterUnbounded.
+      lastAtomWasGroup = undefined;
+      lastAtomWasWildcard = false;
       lastWasQuantifier = false;
       continue;
     }
@@ -488,9 +520,14 @@ export function isSafeRegexPattern(pattern: string): boolean {
           i = closeFlag;
         }
       }
-      stack.push({ hasQuantifier: false, hasAlternation: false });
+      stack.push({
+        hasQuantifier: false,
+        hasAlternation: false,
+        afterUnbounded: false,
+        parentPrevUnbounded: current.afterUnbounded,
+      });
       lastAtomWasGroup = undefined;
-      lastAtomWasDot = false;
+      lastAtomWasWildcard = false;
       lastWasQuantifier = false;
       continue;
     }
@@ -501,16 +538,20 @@ export function isSafeRegexPattern(pattern: string): boolean {
       const parent = stack[stack.length - 1];
       if (closed.hasQuantifier) parent.hasQuantifier = true;
       if (closed.hasAlternation) parent.hasAlternation = true;
+      pendingPrevUnbounded = closed.parentPrevUnbounded;
+      parent.afterUnbounded = closed.afterUnbounded;
       lastAtomWasGroup = closed;
-      lastAtomWasDot = false;
+      lastAtomWasWildcard = false;
       lastWasQuantifier = false;
       continue;
     }
 
     if (ch === "|") {
-      stack[stack.length - 1].hasAlternation = true;
+      current.hasAlternation = true;
+      current.afterUnbounded = false;
+      pendingPrevUnbounded = false;
       lastAtomWasGroup = undefined;
-      lastAtomWasDot = false;
+      lastAtomWasWildcard = false;
       lastWasQuantifier = false;
       continue;
     }
@@ -527,12 +568,15 @@ export function isSafeRegexPattern(pattern: string): boolean {
       }
 
       let isUnbounded = ch === "+" || ch === "*";
+      let isOptional = ch === "?" || ch === "*";
       if (ch === "{") {
         const match = /^\{(\d+)(?:,(\d*))?\}/.exec(pattern.slice(i));
         if (!match) {
           // Literal `{` in regex
+          pendingPrevUnbounded = current.afterUnbounded;
+          current.afterUnbounded = false;
           lastAtomWasGroup = undefined;
-          lastAtomWasDot = false;
+          lastAtomWasWildcard = false;
           lastWasQuantifier = false;
           continue;
         }
@@ -542,28 +586,40 @@ export function isSafeRegexPattern(pattern: string): boolean {
           return false;
         }
         isUnbounded = !Number.isFinite(max);
+        isOptional = min === 0;
         i += match[0].length - 1;
       }
 
-      if (lastAtomWasDot && isUnbounded) {
-        unboundedWildcards += 1;
-        if (unboundedWildcards > 1) return false;
+      if (lastAtomWasGroup && (lastAtomWasGroup.hasQuantifier || lastAtomWasGroup.hasAlternation)) {
+        return false;
       }
 
-      if (lastAtomWasGroup) {
-        if (lastAtomWasGroup.hasQuantifier || lastAtomWasGroup.hasAlternation) {
-          return false;
+      if (isUnbounded) {
+        if (pendingPrevUnbounded) return false; // adjacent unbounded quantifiers (even across optional atoms)
+        totalUnboundedQuantifiers += 1;
+        if (totalUnboundedQuantifiers > MAX_REGEX_UNBOUNDED_QUANTIFIERS) return false;
+        if (lastAtomWasWildcard) {
+          unboundedWildcards += 1;
+          if (unboundedWildcards > 1) return false;
         }
+        current.afterUnbounded = true;
+      } else if (isOptional) {
+        current.afterUnbounded = pendingPrevUnbounded;
+      } else {
+        current.afterUnbounded = false;
       }
-      stack[stack.length - 1].hasQuantifier = true;
+
+      current.hasQuantifier = true;
       lastAtomWasGroup = undefined;
-      lastAtomWasDot = false;
+      lastAtomWasWildcard = false;
       lastWasQuantifier = true;
       continue;
     }
 
+    pendingPrevUnbounded = current.afterUnbounded;
+    current.afterUnbounded = false;
     lastAtomWasGroup = undefined;
-    lastAtomWasDot = ch === ".";
+    lastAtomWasWildcard = ch === ".";
     lastWasQuantifier = false;
   }
 

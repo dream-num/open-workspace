@@ -300,18 +300,25 @@ test("validateWebhookPayload validates JSON Schema rules and blocks prototype po
 });
 
 test("payloadSchemaProblem rejects ReDoS patterns, $id/$defs/patternProperties, and forbidden keys while allowing safe schemas and 'id' properties", () => {
-  // Safe schemas (including a payload property literally named "id" and non-capturing alternation without outer quantifier).
+  // Safe schemas: email, URL, order ID, payload property literally named "id", and enum data.
   assert.equal(payloadSchemaProblem({
     type: "object",
     required: ["id"],
     properties: {
       id: { type: "string", pattern: "^(?:ORD|INV)-[0-9]{1,10}$" },
+      email: { type: "string", pattern: "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$" },
+      url: { type: "string", pattern: "^https?://[a-z0-9.-]+/[a-zA-Z0-9/_.-]*$" },
       status: { type: "string", enum: ["id", "$id", "open"] },
     },
   }), undefined);
 
-  // Finding #3: ReDoS patterns rejected.
-  for (const unsafe of ["(a+)+", "(a|aa)+$", "((a)+)+$", "((a|b)c)*", "(a)\\1", "(?=a)b", "(?<=a)b", "a{1,500}", ".*.*", ".+.+"]) {
+  // Finding #3 & Round 2: exponential + polynomial ReDoS patterns and numeric/named backreferences rejected.
+  for (const unsafe of [
+    "(a+)+", "(a|aa)+$", "((a)+)+$", "((a|b)c)*", "(a)\\1", "^(?<x>a+)\\k<x>+$",
+    "(?=a)b", "(?<=a)b", "a{1,500}", ".*.*", ".+.+",
+    "\\w+\\w+\\w+\\w+\\w+!$", "[a-z]+[a-z]+[a-z]+[a-z]+[a-z]+!$", "[^\\n]+[^\\n]+[^\\n]+[^\\n]+!$",
+    "a+b?a+", "a+b*a+", "a+(?:b)?a+", "[^\\n]+x[^\\n]+", "^a+-b+-c+-d+-e+$",
+  ]) {
     assert.match(payloadSchemaProblem({ type: "object", properties: { s: { type: "string", pattern: unsafe } } }) ?? "", /pattern/i, `expected rejection for ${unsafe}`);
   }
 
@@ -356,6 +363,27 @@ test("WebhookRateLimiter enforces sliding 60-second window, Retry-After, and bou
 
   // Once oldest timestamp exits the 60s window, traffic resumes.
   assert.equal(limiter.check("webhook:1", 2, t0 + 60_001).allowed, true);
+
+  // Round 2 Finding #1: steady-state unique-key flood at maxBuckets stays O(1) without resweeping every call.
+  const flood = new WebhookRateLimiter(500);
+  const startMs = 1_800_000_000_000;
+  for (let i = 0; i < 500; i++) {
+    assert.equal(flood.check(`ip:init:${i}`, 10, startMs + i).allowed, true);
+  }
+  const sweepsAtFull = flood.sweepCount;
+  assert.equal(flood.size, 500);
+  const tBefore = performance.now();
+  for (let i = 0; i < 3000; i++) {
+    // All within the 5-second sweep cooldown window -> O(1) LRU eviction with zero full-table sweeps.
+    assert.equal(flood.check(`ip:flood:${i}`, 10, startMs + 500 + (i % 4000)).allowed, true);
+  }
+  const elapsedMs = performance.now() - tBefore;
+  assert.equal(flood.size, 500);
+  assert.equal(flood.sweepCount, sweepsAtFull, "steady-state eviction within cooldown must NOT resweep every call");
+  assert.ok(elapsedMs < 1000, `expected O(1) steady-state eviction (<1s), took ${elapsedMs.toFixed(1)}ms`);
+  // Once the 5-second cooldown elapses, a single sweep is permitted again.
+  assert.equal(flood.check("ip:after-cooldown", 10, startMs + 6_000).allowed, true);
+  assert.equal(flood.sweepCount, sweepsAtFull + 1);
 });
 
 test("resolveWebhookClientIp honors X-Forwarded-For right-to-left ONLY behind trusted proxies (Finding #4)", () => {

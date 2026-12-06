@@ -16,6 +16,7 @@ import type { OrganizationRolesPort } from "@open-workspace/server-core/org-role
 import type { CalendarOooPort } from "@open-workspace/server-core/approvals";
 import { resolveApprovalChain, resolveEffectiveTemplateConfig, type EffectiveTemplateRules } from "./chain.ts";
 import { memoryApprovals } from "./memory.ts";
+import { createApprovalsService } from "./service.ts";
 
 /*
  * Unit tests for BP55 Step 2 chain engine (Part B.3, B.3a):
@@ -579,4 +580,261 @@ test("per-department route override matches nearest ancestor with includeDescend
   );
   assert.equal(effective.appliedOverrideDepartmentId, "d-eng");
   assert.equal(effective.chainSpec.nodes[0].id, "s-eng");
+});
+
+test("security regressions: no allSkipped auto-approval, DoA FX fail-closed, negative amounts, inactive manager, fallback away/SoD, depth & empty-string guards", async () => {
+  const { repository, deps } = makeFixture(
+    [
+      { id: "u-emp", name: "Alice", managerId: "u-mgr", primaryDepartmentId: "d-sub", deptChain: ["d-root", "d-sub"] },
+      { id: "u-mgr", name: "Bob Mgr", managerId: "u-vp", primaryDepartmentId: "d-sub", deptChain: ["d-root", "d-sub"], roles: ["r-purchasing", "r-finance"] },
+      { id: "u-vp", name: "Carol VP", managerId: null, primaryDepartmentId: "d-root", deptChain: ["d-root"] },
+      { id: "u-del", name: "Dana Delegate", primaryDepartmentId: "d-sub", deptChain: ["d-root", "d-sub"] },
+      { id: "u-admin", name: "Admin", primaryDepartmentId: "d-root", deptChain: ["d-root"] },
+    ],
+    {
+      deptHeads: { "d-root": ["u-vp"] },
+      roleHolders: {
+        "r-purchasing": { roleName: "Purchasing", userIds: ["u-mgr"] },
+        "r-finance": { roleName: "Finance", userIds: ["u-mgr"] },
+        "r-empty": { roleName: "Missing Role", userIds: [] },
+      },
+      sodConflicts: [{ roleAId: "r-purchasing", roleBId: "r-finance", reason: "Conflicting roles" }],
+    },
+  );
+
+  // 1. Submitter-as-approver fallback & rejection (Finding #1):
+  //    NEVER return zero active non-submitter approval steps!
+  const skipWithFallback = await resolveApprovalChain(
+    deps,
+    WORKSPACE,
+    "u-mgr",
+    makeRules(
+      { nodes: [{ id: "s1", kind: "step", label: "Self step", mode: "any_one", target: { kind: "users", userIds: ["u-mgr"] } }] },
+      { specialCases: { approverIsSubmitter: "skip", noApproverFound: "route_to_template_admins" }, templateAdminIds: ["u-admin"] },
+    ),
+    { title: "Skip self fallback" },
+  );
+  assert.equal(skipWithFallback.blockingErrors.length, 0);
+  const activeFallback = skipWithFallback.steps.filter((s) => !s.skippedReason && s.approvers.length > 0);
+  assert.equal(activeFallback.length, 1, "must append a non-submitter fallback step instead of auto-approving");
+  assert.equal(activeFallback[0].approvers[0].userId, "u-admin");
+
+  const skipBlocked = await resolveApprovalChain(
+    deps,
+    WORKSPACE,
+    "u-mgr",
+    makeRules(
+      { nodes: [{ id: "s1", kind: "step", label: "Self step", mode: "any_one", target: { kind: "users", userIds: ["u-mgr"] } }] },
+      { specialCases: { approverIsSubmitter: "skip", noApproverFound: "stop_with_reason" }, templateAdminIds: ["u-mgr"] },
+    ),
+    { title: "Skip self blocked" },
+  );
+  assert.ok(skipBlocked.blockingErrors.length > 0, "must fail closed when no non-submitter approver remains");
+
+  // 2. DoA currency conversion, currency mismatch fail-closed, and negative amount rejection (Finding #2)
+  const doaFixture = makeFixture(
+    [
+      { id: "u-emp", name: "Alice", managerId: "u-mgr", primaryDepartmentId: "d-eng", deptChain: ["d-root", "d-eng"] },
+      { id: "u-mgr", name: "Bob Mgr", managerId: "u-dir", primaryDepartmentId: "d-eng", deptChain: ["d-root", "d-eng"], roles: ["r-fin-mgr"] },
+      { id: "u-dir", name: "Carol Dir", managerId: "u-cfo", primaryDepartmentId: "d-eng", deptChain: ["d-root", "d-eng"], roles: ["r-fin-dir"] },
+      { id: "u-cfo", name: "Eve CFO", managerId: null, primaryDepartmentId: "d-root", deptChain: ["d-root"], roles: ["r-cfo"] },
+    ],
+    {
+      roleHolders: {
+        "r-fin-mgr": { roleName: "Finance Manager", limit: { amount: 10000, currency: "USD" }, userIds: ["u-mgr"] },
+        "r-fin-dir": { roleName: "Finance Director", limit: { amount: 50000, currency: "USD" }, userIds: ["u-dir"] },
+        "r-cfo": { roleName: "CFO", limit: { amount: 250000, currency: "USD" }, userIds: ["u-cfo"] },
+      },
+    },
+  );
+  // 48,000 EUR * 1.1 = 52,800 USD -> MUST exceed Finance Director ($50k) and escalate to CFO ($250k)!
+  const doaConverted = await resolveApprovalChain(
+    doaFixture.deps,
+    WORKSPACE,
+    "u-emp",
+    makeRules({
+      nodes: [{
+        id: "doa-eur",
+        kind: "step",
+        label: "Finance DoA",
+        mode: "any_one",
+        target: {
+          kind: "manager_chain",
+          stopRule: {
+            kind: "until_approval_limit",
+            source: "role_holders",
+            roleIds: ["r-fin-mgr", "r-fin-dir", "r-cfo"],
+            currency: "USD",
+            exchangeRates: { USD: 1, EUR: 1.1 },
+          },
+        },
+      }],
+    }),
+    { title: "EU Purchase", totalAmount: 48000, currency: "EUR" },
+  );
+  assert.equal(doaConverted.blockingErrors.length, 0);
+  assert.deepEqual(doaConverted.steps.map((s) => s.approvers.map((a) => a.userId)), [["u-mgr"], ["u-dir"], ["u-cfo"]]);
+
+  // Missing exchange rate when stop.currency differs -> MUST fail closed with blockingError!
+  const doaMissingRate = await resolveApprovalChain(
+    doaFixture.deps,
+    WORKSPACE,
+    "u-emp",
+    makeRules({
+      nodes: [{
+        id: "doa-no-rate",
+        kind: "step",
+        label: "Finance DoA",
+        mode: "any_one",
+        target: {
+          kind: "manager_chain",
+          stopRule: {
+            kind: "until_approval_limit",
+            source: "role_holders",
+            roleIds: ["r-fin-mgr", "r-fin-dir", "r-cfo"],
+            currency: "USD",
+          },
+        },
+      }],
+    }),
+    { title: "EU Purchase no FX", totalAmount: 48000, currency: "EUR" },
+  );
+  assert.ok(doaMissingRate.blockingErrors.some((e) => /exchange rate/i.test(e)), "missing FX rate must produce blocking error");
+
+  // Missing exchange rate when stop.currency is unset and role limits are in USD while request is EUR -> fail closed!
+  const doaImplicitMismatch = await resolveApprovalChain(
+    doaFixture.deps,
+    WORKSPACE,
+    "u-emp",
+    makeRules({
+      nodes: [{
+        id: "doa-implicit",
+        kind: "step",
+        label: "Manager DoA",
+        mode: "any_one",
+        target: {
+          kind: "manager_chain",
+          stopRule: { kind: "until_approval_limit", source: "manager_chain" },
+        },
+      }],
+    }),
+    { title: "EUR vs USD limits", totalAmount: 20000, currency: "EUR" },
+  );
+  assert.ok(doaImplicitMismatch.blockingErrors.some((e) => /exchange rate/i.test(e)), "unconvertible role limits must produce blocking error");
+
+  // Negative currency values and negative line-item currency amounts MUST be rejected!
+  const expense = approvalStarterTemplates.find((s) => s.slug === "expense-claim")!;
+  const negLineItem = validateAndComputeFormValues(expense.formSchema, {
+    title: "Negative line item attempt",
+    currency: "USD",
+    items: [
+      { description: "Laptop", category: "Hardware", amount: 25000 },
+      { description: "Fake credit", category: "Hardware", amount: -24999 },
+    ],
+  });
+  assert.ok(negLineItem.errors.some((e) => /must not be negative/i.test(e)), "negative currency line item must be rejected");
+
+  // 3. Inactive/guest manager filtered out + fallback away-delegate & SoD (Finding #10)
+  const inactiveRoles = new Map<string, "member" | "admin" | "guest">([
+    ["u-emp", "member"],
+    ["u-guest-mgr", "guest"],
+    ["u-admin", "admin"],
+  ]);
+  const inactiveFixture = makeFixture([
+    { id: "u-emp", name: "Alice", managerId: "u-inactive-mgr", primaryDepartmentId: "d-sub", deptChain: ["d-root", "d-sub"] },
+    { id: "u-inactive-mgr", name: "Deactivated Bob", managerId: null },
+    { id: "u-admin", name: "Admin" },
+  ]);
+  inactiveFixture.deps.memberships.roles = async (_ws, ids) => {
+    const out = new Map<string, "owner" | "admin" | "member" | "guest">();
+    for (const id of ids) {
+      const r = inactiveRoles.get(id);
+      if (r) out.set(id, r);
+    }
+    return out;
+  };
+  const inactiveRes = await resolveApprovalChain(
+    inactiveFixture.deps,
+    WORKSPACE,
+    "u-emp",
+    makeRules(
+      { nodes: [{ id: "s1", kind: "step", label: "Manager", mode: "any_one", target: { kind: "manager", level: 1 } }] },
+      { specialCases: { noApproverFound: "route_to_template_admins" }, templateAdminIds: ["u-admin"] },
+    ),
+    { title: "Inactive manager test" },
+  );
+  assert.equal(inactiveRes.steps[0].approvers[0].userId, "u-admin", "inactive manager must be filtered out and fall back");
+
+  // Fallback candidate respects away delegate & SoD!
+  await repository.putAwayDelegate({
+    workspaceId: WORKSPACE,
+    userId: "u-admin",
+    delegateUserId: "u-del",
+    startsAt: 1_699_000_000_000,
+    endsAt: 1_701_000_000_000,
+    reason: "Out",
+    active: true,
+    updatedAt: 1_699_000_000_000,
+  });
+  const fallbackAway = await resolveApprovalChain(
+    deps,
+    WORKSPACE,
+    "u-emp",
+    makeRules(
+      { nodes: [{ id: "s1", kind: "step", label: "Missing role", mode: "any_one", target: { kind: "role", roleId: "r-empty" } }] },
+      { specialCases: { noApproverFound: "route_to_template_admins" }, templateAdminIds: ["u-admin"] },
+    ),
+    { title: "Fallback away delegate" },
+  );
+  assert.equal(fallbackAway.steps[0].approvers[0].userId, "u-del", "fallback candidate must honor away delegate");
+  assert.equal(fallbackAway.steps[0].approvers[0].delegatedFromUserId, "u-admin");
+
+  // Fallback candidate violating SoD with earlier step is excluded (Finding #10)!
+  const fallbackSod = await resolveApprovalChain(
+    deps,
+    WORKSPACE,
+    "u-emp",
+    makeRules(
+      {
+        nodes: [
+          { id: "s1", kind: "step", label: "Purchasing", mode: "any_one", target: { kind: "role", roleId: "r-purchasing" } },
+          { id: "s2", kind: "step", label: "Missing role", mode: "any_one", target: { kind: "role", roleId: "r-empty" } },
+        ],
+      },
+      {
+        specialCases: {
+          noApproverFound: "route_to_template_admins",
+          separationOfDuties: { enforceRoleConflicts: true, blockSubmitterAsApprover: true },
+        },
+        templateAdminIds: ["u-mgr"],
+      },
+    ),
+    { title: "Fallback SoD block" },
+  );
+  assert.ok(fallbackSod.blockingErrors.length > 0, "fallback candidate with SoD conflict must be excluded and block submission");
+
+  // 4. Empty-string numeric coercion & max depth guard (Finding #15)
+  assert.equal(evaluateCondition({ kind: "leaf", field: "amount", op: "lt", value: 100 }, { amount: "" }), false);
+  assert.equal(evaluateCondition({ kind: "leaf", field: "amount", op: "lte", value: 0 }, { amount: null }), false);
+  assert.equal(evaluateCondition({ kind: "leaf", field: "amount", op: "gt", value: -1 }, { amount: "   " }), false);
+  let deepExpr: import("@open-workspace/core/approvals").ApprovalConditionExpr = { kind: "leaf", field: "x", op: "eq", value: 1 };
+  for (let i = 0; i < 24; i++) deepExpr = { kind: "and", conditions: [deepExpr] };
+  assert.equal(evaluateCondition(deepExpr, { x: 1 }), false, "depth > 16 fails closed without stack overflow");
+});
+
+test("sweepRetention fails closed with not_configured when BP21 retention port is unavailable (Finding #8)", async () => {
+  const repository = memoryApprovals();
+  const service = createApprovalsService({
+    repository,
+    events: { publish: async () => ({ id: "ev-1", workspace: WORKSPACE, type: "test", version: 1, at: Date.now(), data: {} }), subscribe() {} } as never,
+    retention: undefined,
+  });
+  await assert.rejects(
+    service.sweepRetention(
+      { workspace: WORKSPACE, role: "admin", actor: { id: "u-admin", name: "Admin", kind: "person" }, scopes: ["read", "write", "admin"], channel: "http", requestId: "req-1" },
+      { olderThanDays: 1, dryRun: false },
+    ),
+    (err: { code?: string }) => err.code === "not_configured",
+    "sweepRetention must fail closed rather than purging records when retention service is absent",
+  );
 });

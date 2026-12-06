@@ -9,6 +9,7 @@ import {
 } from "@open-workspace/core/learning";
 import type { KnowledgeSearchPage, OntologyGraphView } from "@open-workspace/core/knowledge";
 import { serviceAccountCapabilities as saOps, type ServiceAccountIssue } from "@open-workspace/core/service-account";
+import { teamDriveOperations } from "@open-workspace/core/team-drives";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import { readZipArchive } from "@open-workspace/server-core/data-export";
 import { validateLearningExportPackage } from "@open-workspace/models-server/learning-export-format";
@@ -224,7 +225,7 @@ for (const engine of engines) {
   test(`${engine}: BP54 full lifecycle + security regressions (D.6 #1–#7 + Findings #1–#16)`,
     { skip: needsPostgres(engine), timeout: 180_000 }, async (context) => {
       const ws = await setupWorkspace(context, engine);
-      const { ada, bob, carol, dave, gary, sales, entSales, eng, conn, ok, call, capability, mcp, server, waitExportDone } = ws;
+      const { ada, bob, carol, dave, gary, sales, entSales, eng, conn, ok, call, capability, database, mcp, server, waitExportDone } = ws;
 
       // =========================================================================
       // Finding #6: Guest & Service-Account access blocked on member self-service learning APIs
@@ -453,6 +454,45 @@ for (const engine of engines) {
       }, bob);
       assert.equal(spoofedCap.captureMode, "structure_only", "Unshared Drive file spoofing org_wide must drop content");
 
+      // Round 2 #3: isFileOrgWide rejects restricted Team Drive (allowNonMembers=false), trashed Team Drive, and mounted external files!
+      const restrictedTd = await ok<{ id: string }>(teamDriveOperations.create.id, { name: "Restricted Team Drive" }, ada);
+      const tdRestrictedDoc = await ok<{ id: string }>("office.document.create", { name: "Restricted TD File", kind: "doc", folder: restrictedTd.id }, ada);
+      await ok("drive.access.grant", { id: tdRestrictedDoc.id, subject: { kind: "members" }, role: "viewer" }, ada);
+      await ok(teamDriveOperations.update.id, { id: restrictedTd.id, settings: { allowNonMembers: false }, expectedVersion: 0 }, ada);
+      const tdRestrictedCap = await ok<{ captured: boolean; captureMode: string }>("models.learning.capture.record", {
+        kind: "ai_outcome", app: "copilot", outcome: "edited", provider: "openai-compatible", audience: "org_wide",
+        sourceResourceType: "drive.file", sourceResourceId: tdRestrictedDoc.id,
+        content: { prompt: "Restricted TD", draft: "RESTRICTED_TD_DRAFT", edited: "RESTRICTED_TD_EDITED" },
+      }, bob);
+      assert.equal(tdRestrictedCap.captureMode, "structure_only", "File inside Team Drive with allowNonMembers=false must NOT be treated as org_wide");
+
+      const trashedTd = await ok<{ id: string }>(teamDriveOperations.create.id, { name: "Trashed Team Drive" }, ada);
+      const tdTrashedDoc = await ok<{ id: string }>("office.document.create", { name: "Trashed TD File", kind: "doc", folder: trashedTd.id }, ada);
+      await ok("drive.access.grant", { id: tdTrashedDoc.id, subject: { kind: "members" }, role: "viewer" }, ada);
+      await ok("drive.file.trash", { id: trashedTd.id }, ada);
+      const tdTrashedCap = await ok<{ captured: boolean; captureMode: string }>("models.learning.capture.record", {
+        kind: "ai_outcome", app: "copilot", outcome: "edited", provider: "openai-compatible", audience: "org_wide",
+        sourceResourceType: "drive.file", sourceResourceId: tdTrashedDoc.id,
+        content: { prompt: "Trashed TD", draft: "TRASHED_TD_DRAFT", edited: "TRASHED_TD_EDITED" },
+      }, bob);
+      assert.equal(tdTrashedCap.captureMode, "structure_only", "File inside trashed Team Drive must NOT be treated as org_wide");
+
+      const mountedId = "mounted-nextcloud-doc-1";
+      const mountedNow = Date.now();
+      await database.files.put("default", "ada", {
+        id: mountedId, name: "Mounted External Doc", kind: "doc", parentId: null, createdAt: mountedNow, modifiedAt: mountedNow,
+        source: { provider: "nextcloud", id: "remote-1" },
+      });
+      await database.access.putGrant("default", {
+        type: "drive.file", resource: mountedId, subject: { kind: "members" }, role: "viewer", grantedBy: "ada", grantedAt: mountedNow,
+      });
+      const mountedCap = await ok<{ captured: boolean; captureMode: string }>("models.learning.capture.record", {
+        kind: "ai_outcome", app: "copilot", outcome: "edited", provider: "openai-compatible", audience: "org_wide",
+        sourceResourceType: "drive.file", sourceResourceId: mountedId,
+        content: { prompt: "Mounted file", draft: "MOUNTED_FILE_DRAFT", edited: "MOUNTED_FILE_EDITED" },
+      }, bob);
+      assert.equal(mountedCap.captureMode, "structure_only", "Mounted external file (found.source) must NOT be treated as org_wide");
+
       // Excluded provider capture with mixed casing/whitespace (Finding #10 provider normalization!)
       await ok("models.learning.capture.record", {
         kind: "ai_outcome", app: "copilot", outcome: "edited", provider: " OpenAI ", audience: "org_wide",
@@ -561,11 +601,14 @@ for (const engine of engines) {
         content: { templateTitle: "Quarterly Memo", documentText: "Executive Summary prepared by Alice Johnson for $25,000 budget." },
       }, ada);
 
-      // Finding #11: Live Knowledge Graph citedQaCandidates pulls org-wide indexed Drive docs and NEVER private docs!
+      // Finding #11 + Round 2 #4: Live Knowledge Graph citedQaCandidates pulls org-wide indexed Drive docs,
+      // respects dataset.apps & period bounds, tracks contributorIds for erasure, and NEVER pulls private docs!
       const orgWideKgFolder = await ok<{ id: string }>("drive.folder.create", { name: "OrgWideKnowledgePolicyHandbook2026" }, ada);
       await shareOrgWide(orgWideKgFolder.id);
+      const bobOrgWideKgFolder = await ok<{ id: string }>("drive.folder.create", { name: "BobOrgWidePlaybookKnowledgeNote2026" }, bob);
+      await ok("drive.access.grant", { id: bobOrgWideKgFolder.id, subject: { kind: "members" }, role: "viewer" }, bob);
       const privateKgFolder = await ok<{ id: string }>("drive.folder.create", { name: "PrivateUnsharedExecutiveMemo2026" }, ada);
-      for (const query of ["OrgWideKnowledgePolicyHandbook2026", "PrivateUnsharedExecutiveMemo2026"]) {
+      for (const query of ["OrgWideKnowledgePolicyHandbook2026", "BobOrgWidePlaybookKnowledgeNote2026", "PrivateUnsharedExecutiveMemo2026"]) {
         const deadline = Date.now() + 25_000;
         let found = false;
         while (Date.now() < deadline) {
@@ -578,13 +621,32 @@ for (const engine of engines) {
       const kgOnlyDataset = await ok<{ id: string }>("models.learning.dataset.create", {
         name: "Live Knowledge Graph Cited QA",
         kinds: ["cited_qa"],
-        apps: ["nonexistent-capture-app"], // forces samples to come strictly from live Knowledge Graph citedQaCandidates!
+        apps: ["drive"],
       }, ada);
       const kgRel = await ok<LearningRelease>("models.learning.release.build", { datasetId: kgOnlyDataset.id }, ada);
       const kgSamples = (await ok<{ samples: LearningReleaseSample[] }>("models.learning.sample.list", { releaseId: kgRel.id }, ada)).samples;
       const kgSerialized = JSON.stringify(kgSamples);
       assert.ok(kgSerialized.includes("OrgWideKnowledgePolicyHandbook2026"), "Live Knowledge Graph cited_qa must include org-wide indexed Drive resource (Finding #11)");
+      assert.ok(kgSerialized.includes("BobOrgWidePlaybookKnowledgeNote2026"), "Live Knowledge Graph cited_qa must include bob's org-wide indexed Drive resource before erasure");
       assert.ok(!kgSerialized.includes("PrivateUnsharedExecutiveMemo2026"), "Live Knowledge Graph cited_qa must NEVER include unshared private Drive resource (Finding #11)");
+
+      // Round 2 #4: dataset.apps=["chat"] skips live Knowledge/Drive citedQaCandidates, and out-of-period periodEnd excludes newer passages!
+      const kgWrongAppDataset = await ok<{ id: string }>("models.learning.dataset.create", {
+        name: "Chat Only Cited QA",
+        kinds: ["cited_qa"],
+        apps: ["chat"],
+      }, ada);
+      const kgWrongAppRel = await ok<LearningRelease>("models.learning.release.build", { datasetId: kgWrongAppDataset.id }, ada);
+      assert.equal(kgWrongAppRel.stats.includedCount, 0, "dataset.apps=['chat'] must NOT pull Drive/Knowledge citedQaCandidates");
+
+      const kgOldPeriodDataset = await ok<{ id: string }>("models.learning.dataset.create", {
+        name: "Historical Period Cited QA",
+        kinds: ["cited_qa"],
+        apps: ["drive"],
+        periodEnd: 1000,
+      }, ada);
+      const kgOldPeriodRel = await ok<LearningRelease>("models.learning.release.build", { datasetId: kgOldPeriodDataset.id }, ada);
+      assert.equal(kgOldPeriodRel.stats.includedCount, 0, "dataset.periodEnd must filter out newer Knowledge Graph candidates");
 
       // Publish an ontology version so release records non-zero ontologyVersion!
       const ontoState0 = await ok<{ revision: number }>("knowledge.ontology.settings", {}, ada);
@@ -692,11 +754,13 @@ for (const engine of engines) {
       assert.equal(expTrl.status, "completed");
       assert.ok(expTrl.downloadUrl);
 
-      // Finding #13: reviewing a sample on an already-exported release is rejected with 409!
+      // Finding #13 + Round 2 #1: post-export sample review AND release.approve are rejected with 409!
       const postExportReview = await capability("models.learning.sample.review", {
         releaseId: prefRel.id, sampleId: prefSamples[0].id, decision: "rejected",
       }, ada);
       assert.equal(postExportReview.status, 409, "Post-export sample mutation must be rejected with 409 (Finding #13)");
+      const postExportApprove = await capability("models.learning.release.approve", { id: prefRel.id }, ada);
+      assert.equal(postExportApprove.status, 409, "Re-approving an already-exported release must be rejected with 409 (Round 2 #1)");
 
       // Finding #3: non-admin download refused (403); delegated OAuth app download refused (403); admin person succeeds with CSP + CORP!
       const bobDownload = await server.app.inject({ method: "GET", url: expTrl.downloadUrl!, headers: { host: new URL(PAGE).host, ...bob } });
@@ -743,6 +807,9 @@ for (const engine of engines) {
       assert.equal((await capability("models.learning.export.create", {
         releaseId: rel1.id, target: "s3", format: "trl_jsonl", bucket: "external-org-bucket",
       }, ada)).status, 400, "External S3 custom bucket without explicit credentials must be rejected");
+      assert.equal((await capability("models.learning.export.create", {
+        releaseId: rel1.id, target: "s3", format: "trl_jsonl", region: "us-east-1;invalid!",
+      }, ada)).status, 400, "Invalid S3 region must be rejected (Round 2 #2)");
 
       // 3b. S3 target export through deployment BLOB_STORAGE fallback (safe storage:// location without host path!)
       const expS3Created = await ok<LearningExportJob>("models.learning.export.create", {
@@ -810,9 +877,22 @@ for (const engine of engines) {
       assert.match(erasure.adminNotice, /cannot be untrained/i);
       assert.ok(erasure.capturesPurged >= 1);
 
-      // Unexported release containing bob was superseded by erasure!
+      // Unexported release containing bob was superseded by erasure, AND kgRel (which pulled bob's org-wide Drive doc) is also superseded!
       const unexportedAfterErasure = await ok<LearningRelease>("models.learning.release.get", { id: unexportedBobRel.id }, ada);
       assert.equal(unexportedAfterErasure.status, "superseded", "Erasure must mark unexported releases containing the erased user as superseded (Finding #4)");
+      const kgRelAfterErasure = await ok<LearningRelease>("models.learning.release.get", { id: kgRel.id }, ada);
+      assert.equal(kgRelAfterErasure.status, "superseded", "Erasure must supersede unexported KG cited_qa release containing erased contributor (Round 2 #4)");
+
+      // Round 2 #1: re-approving an erasure-superseded release is rejected with 409!
+      assert.equal((await capability("models.learning.release.approve", { id: unexportedBobRel.id }, ada)).status, 409,
+        "Re-approving an erasure-superseded release must be rejected with 409 (Round 2 #1)");
+
+      // Round 2 #4: rebuilding KG cited_qa dataset after bob's erasure excludes bob's org-wide Drive resource!
+      const kgPostErasureRel = await ok<LearningRelease>("models.learning.release.build", { datasetId: kgOnlyDataset.id }, ada);
+      assert.ok(kgPostErasureRel.stats.excludedByOptOutOrErasure >= 1, "Rebuilt KG cited_qa release must exclude erased contributor passages (Round 2 #4)");
+      const kgPostErasureSamples = (await ok<{ samples: LearningReleaseSample[] }>("models.learning.sample.list", { releaseId: kgPostErasureRel.id }, ada)).samples;
+      assert.ok(!JSON.stringify(kgPostErasureSamples).includes("BobOrgWidePlaybookKnowledgeNote2026"), "Erased user's KG passage must never appear in post-erasure release");
+      assert.ok(JSON.stringify(kgPostErasureSamples).includes("OrgWideKnowledgePolicyHandbook2026"), "Non-erased org-wide KG passage remains eligible");
 
       // Exporting either the superseded release or re-exporting rel1 (which has erased bob) is refused with 409!
       assert.equal((await capability("models.learning.export.create", { releaseId: unexportedBobRel.id, target: "download", format: "trl_jsonl" }, ada)).status, 409);

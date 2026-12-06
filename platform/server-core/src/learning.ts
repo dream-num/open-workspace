@@ -70,6 +70,7 @@ export interface CitedQaCandidate {
   question: string;
   answer: string;
   departmentId?: string;
+  contributorIds?: string[];
   audience: LearningAudience;
   citations: { resourceType: string; resourceId: string; quote: string }[];
   sourceResourceType: string;
@@ -108,6 +109,8 @@ export interface LearningGovernancePort {
   fileAncestors?(workspace: string, fileId: string): Promise<string[]>;
   /** Returns true only when a Drive file (or an ancestor folder) has an active org-wide (`members`) read grant. */
   isFileOrgWide?(workspace: string, fileId: string): Promise<boolean>;
+  /** Returns the owning user ID of a Drive file so contributor provenance and erasure apply to Knowledge Graph candidates. */
+  fileOwner?(workspace: string, fileId: string): Promise<string | undefined>;
   /** Returns BP30 sensitivity labels attached to a Drive file, marking restricted labels (noDownload / noExternalSharing / Confidential). */
   fileSensitivityLabels(workspace: string, fileId: string): Promise<LearningSensitivityTag[]>;
   /** Returns published organization-wide templates for `org_style` datasets. */

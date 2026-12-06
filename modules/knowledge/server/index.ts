@@ -207,6 +207,7 @@ export const knowledge: ServerModule = {
         const passages = rows.map((r) => r.passage);
         const visibleIds = await index.visible(context, passages);
         const orgWideCache = new Map<string, boolean>();
+        const ownerCache = new Map<string, string | undefined>();
         const results: CitedQaCandidate[] = [];
         for (const passage of passages) {
           if (results.length >= limit) break;
@@ -222,9 +223,18 @@ export const knowledge: ServerModule = {
           if (!isOrgWide) continue;
           const text = passage.text.trim();
           if (text.length < 24) continue;
+          const contributors = new Set<string>(passage.people ?? []);
+          if (governance.fileOwner) {
+            let owner = ownerCache.get(resId);
+            if (!ownerCache.has(resId)) {
+              owner = await governance.fileOwner(context.workspace, resId);
+              ownerCache.set(resId, owner);
+            }
+            if (owner) contributors.add(owner);
+          }
           let departmentId: string | undefined;
-          if (passage.people?.length && memberships?.departmentChain) {
-            for (const personId of passage.people) {
+          if (contributors.size && memberships?.departmentChain) {
+            for (const personId of contributors) {
               const chain = await memberships.departmentChain(context.workspace, { user: personId }).catch(() => []);
               const primary = chain.at(-1);
               if (primary) {
@@ -241,6 +251,7 @@ export const knowledge: ServerModule = {
             question: `What does "${title}" state regarding this organization topic?`,
             answer: text.slice(0, 1200),
             ...(departmentId ? { departmentId } : {}),
+            ...(contributors.size ? { contributorIds: [...contributors] } : {}),
             audience: "org_wide",
             citations: [{ resourceType: resType, resourceId: resId, quote: text.slice(0, 320) }],
             sourceResourceType: resType,

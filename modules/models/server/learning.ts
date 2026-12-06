@@ -68,6 +68,7 @@ const RESTRICTED_LABEL_RE = /\b(confidential|restricted|secret|private|internal[
 const ID_SAFE = /^[A-Za-z0-9_-]{1,128}$/;
 const S3_BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 const S3_PREFIX_RE = /^[A-Za-z0-9._/-]{1,200}$/;
+const S3_REGION_RE = /^[a-z0-9-]{1,64}$/i;
 const MAX_UPLOAD_RESPONSE_BYTES = 64 * 1024;
 const EXTERNAL_UPLOAD_TIMEOUT_MS = 60_000;
 const MAX_INLINE_EVAL_SAMPLES = 25;
@@ -155,6 +156,14 @@ function validateS3Prefix(raw: string): string {
     throw invalid("S3 prefix must not start with '/', contain '..', backslashes, or control characters.");
   }
   return trimmed;
+}
+
+function validateS3Region(raw: string): string {
+  const region = raw.trim();
+  if (!S3_REGION_RE.test(region)) {
+    throw invalid("S3 region must contain 1-64 ASCII letters, digits, or hyphens.");
+  }
+  return region;
 }
 
 function validateHfRepoId(raw?: string): string {
@@ -781,10 +790,14 @@ export function createLearningService(options: LearningServiceOptions): Learning
 
       if (job.target === "s3") {
         const hasCustomExternalS3 = Boolean(job.targetConfig.bucket || job.targetConfig.endpoint);
-        if (hasCustomExternalS3 && s3Uploader) {
+        if (hasCustomExternalS3) {
+          if (!s3Uploader) {
+            throw new WorkspaceError("not_configured", "External S3 export uploader is not configured.");
+          }
           if (!job.targetConfig.bucket) throw invalid("External S3 export requires a valid bucket name.");
           const bucket = validateS3Bucket(job.targetConfig.bucket);
           const prefix = validateS3Prefix(job.targetConfig.prefix?.trim() || `${EXPORT_S3_AREA}/${workspace}/${release.id}/${job.id}`);
+          const region = job.targetConfig.region?.trim() ? validateS3Region(job.targetConfig.region) : undefined;
           if (job.targetConfig.endpoint) {
             await assertSafeUploadUrl(job.targetConfig.endpoint, testing);
           }
@@ -802,7 +815,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
           const uploaded = await s3Uploader.upload({
             bucket,
             ...(job.targetConfig.endpoint ? { endpoint: job.targetConfig.endpoint } : {}),
-            ...(job.targetConfig.region ? { region: job.targetConfig.region } : {}),
+            ...(region ? { region } : {}),
             prefix,
             accessKeyId,
             secretAccessKey,
@@ -884,7 +897,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
         let remoteId = uploadUrl.toString();
         try {
           const parsed = JSON.parse(response.body) as { id?: string; url?: string };
-          if (typeof parsed.url === "string" && parsed.url.startsWith(baseUrl.origin)) remoteId = parsed.url;
+          if (typeof parsed.url === "string" && URL.parse(parsed.url)?.origin === baseUrl.origin) remoteId = parsed.url;
           else if (typeof parsed.id === "string" && ID_SAFE.test(parsed.id)) remoteId = `${uploadUrl.toString()}/${parsed.id}`;
         } catch { /* keep URL */ }
         deliveryLocation = remoteId;
@@ -1809,12 +1822,21 @@ export function createLearningService(options: LearningServiceOptions): Learning
       }
 
       // 2. Pull live cited Q&A candidates from Knowledge Graph if `cited_qa` or `eval_set` requested
+      //    and dataset.apps allows knowledge/drive (or is unfiltered). Respects period bounds and contributor erasure/opt-out.
       const ontologyPort = ontology?.();
-      if ((dataset.kinds.includes("cited_qa") || dataset.kinds.includes("eval_set")) && ontologyPort?.citedQaCandidates) {
+      const allowKnowledgeSource = !dataset.apps.length || dataset.apps.includes("knowledge") || dataset.apps.includes("drive");
+      if (allowKnowledgeSource && (dataset.kinds.includes("cited_qa") || dataset.kinds.includes("eval_set")) && ontologyPort?.citedQaCandidates) {
         const candidates = await ontologyPort.citedQaCandidates(context, { departments: [...allowedDepartmentIds], limit: 100 });
         for (const qa of candidates) {
+          if (dataset.periodStart !== undefined && qa.createdAt < dataset.periodStart) continue;
+          if (dataset.periodEnd !== undefined && qa.createdAt > dataset.periodEnd) continue;
           stats.totalCandidates++;
           if (qa.audience !== "org_wide") { stats.excludedByAudience++; continue; }
+          const qaContributors = qa.contributorIds ?? [];
+          if (qaContributors.some((uid) => erasedSet.has(uid) || optOutMap.get(uid)?.structureOptOut || optOutMap.get(uid)?.contentOptOut)) {
+            stats.excludedByOptOutOrErasure++;
+            continue;
+          }
           const qaCheck = await checkResourceGovernance("knowledge", undefined, qa.sourceResourceType, qa.sourceResourceId);
           if (qaCheck === "hold_or_deleted") { stats.excludedByHoldOrDeletion++; continue; }
           if (qaCheck === "sensitivity") { stats.excludedBySensitivity++; continue; }
@@ -1844,14 +1866,20 @@ export function createLearningService(options: LearningServiceOptions): Learning
             captureMode: "content", payload: deidentified.value, placeholders: deidentified.placeholders,
             reviewStatus: "pending", createdAt,
           });
+          for (const uid of qaContributors) {
+            contributorCounts.set(uid, (contributorCounts.get(uid) ?? 0) + 1);
+          }
         }
       }
 
-      // 3. Pull published org-wide templates if `org_style` requested (enforcing BP21 holds/deletions + BP30 sensitivity on sourceFileId)
-      if (dataset.kinds.includes("org_style") && governance) {
+      // 3. Pull published org-wide templates if `org_style` requested and dataset.apps allows office (or is unfiltered).
+      const allowOfficeSource = !dataset.apps.length || dataset.apps.includes("office");
+      if (allowOfficeSource && dataset.kinds.includes("org_style") && governance) {
         const templates = await governance.listOrgTemplates(workspace);
         for (const tpl of templates) {
           if (!tpl.preview.trim()) continue;
+          if (dataset.periodStart !== undefined && tpl.updatedAt < dataset.periodStart) continue;
+          if (dataset.periodEnd !== undefined && tpl.updatedAt > dataset.periodEnd) continue;
           stats.totalCandidates++;
           if (tpl.sourceFileId) {
             const tplCheck = await checkResourceGovernance("office", undefined, "drive.file", tpl.sourceFileId);
@@ -2041,32 +2069,46 @@ export function createLearningService(options: LearningServiceOptions): Learning
     }, async (input, context) => {
       requireAdmin(context);
       const workspace = context.workspace;
-      const release = await repository.getRelease(workspace, input.id);
-      if (!release) throw notFound(`There is no dataset release ${input.id}.`);
-      const samples = await repository.listSamples(workspace, release.id, { limit: 10_000 });
-      const approvedCount = samples.filter((s) => s.reviewStatus === "approved").length;
-      if (approvedCount === 0) {
-        throw new WorkspaceError("conflict", "Approve at least one sample in the human review queue before approving the release for export.");
-      }
-      const approvedAt = now();
-      const reviewers = release.reviewers.some((r) => r.userId === context.actor.id)
-        ? release.reviewers
-        : [...release.reviewers, { userId: context.actor.id, name: context.actor.name, reviewedAt: approvedAt }];
-      const updated: LearningRelease = {
-        ...release,
-        status: "approved",
-        approvedAt,
-        reviewers,
-        stats: {
-          ...release.stats,
-          approvedSamples: approvedCount,
-          rejectedSamples: samples.filter((s) => s.reviewStatus === "rejected").length,
-          pendingSamples: samples.filter((s) => s.reviewStatus === "pending").length,
-        },
-      };
-      await repository.putRelease(updated);
-      await recordAudit(context, "models.learning.release.approve", "done", { releaseId: release.id, approvedCount });
-      await announce(context, "models.learning.release.reviewed", { releaseId: release.id, status: "approved" }, release.id);
+      const { updated, approvedCount } = await repository.atomically(async (store) => {
+        const release = await store.getRelease(workspace, input.id);
+        if (!release) throw notFound(`There is no dataset release ${input.id}.`);
+        if (release.status !== "in_review" && release.status !== "approved") {
+          throw new WorkspaceError("conflict", `Release ${release.id} is ${release.status} and cannot be approved.`);
+        }
+        const [contributors, erasedIds] = await Promise.all([
+          store.listContributors(workspace, release.id),
+          store.erasedUserIds(workspace),
+        ]);
+        const erasedSet = new Set(erasedIds);
+        if (contributors.some((c) => erasedSet.has(c.userId))) {
+          throw new WorkspaceError("conflict", "This release contains samples from a contributor who requested erasure. Build a new release before approving or exporting.");
+        }
+        const samples = await store.listSamples(workspace, release.id, { limit: 10_000 });
+        const approvedCount = samples.filter((s) => s.reviewStatus === "approved").length;
+        if (approvedCount === 0) {
+          throw new WorkspaceError("conflict", "Approve at least one sample in the human review queue before approving the release for export.");
+        }
+        const approvedAt = release.approvedAt ?? now();
+        const reviewers = release.reviewers.some((r) => r.userId === context.actor.id)
+          ? release.reviewers
+          : [...release.reviewers, { userId: context.actor.id, name: context.actor.name, reviewedAt: approvedAt }];
+        const next: LearningRelease = {
+          ...release,
+          status: "approved",
+          approvedAt,
+          reviewers,
+          stats: {
+            ...release.stats,
+            approvedSamples: approvedCount,
+            rejectedSamples: samples.filter((s) => s.reviewStatus === "rejected").length,
+            pendingSamples: samples.filter((s) => s.reviewStatus === "pending").length,
+          },
+        };
+        await store.putRelease(next);
+        return { updated: next, approvedCount };
+      });
+      await recordAudit(context, "models.learning.release.approve", "done", { releaseId: updated.id, approvedCount });
+      await announce(context, "models.learning.release.reviewed", { releaseId: updated.id, status: "approved" }, updated.id);
       return updated;
     }),
 
@@ -2111,9 +2153,13 @@ export function createLearningService(options: LearningServiceOptions): Learning
       let cleanBucket: string | undefined;
       let cleanPrefix: string | undefined;
       let cleanEndpoint: string | undefined;
+      let cleanRegion: string | undefined;
       if (input.target === "s3") {
         if (input.prefix !== undefined && input.prefix.trim()) {
           cleanPrefix = validateS3Prefix(input.prefix);
+        }
+        if (input.region !== undefined && input.region.trim()) {
+          cleanRegion = validateS3Region(input.region);
         }
         if (input.bucket !== undefined || input.endpoint !== undefined) {
           if (!input.bucket?.trim()) throw invalid("External S3 export requires a valid bucket name.");
@@ -2149,7 +2195,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
         ...(cleanPrefix ? { prefix: cleanPrefix } : {}),
         ...(cleanBucket ? { bucket: cleanBucket } : {}),
         ...(cleanEndpoint ? { endpoint: cleanEndpoint } : {}),
-        ...(input.region ? { region: input.region.trim() } : {}),
+        ...(cleanRegion ? { region: cleanRegion } : {}),
         ...(input.repoId ? { repoId: input.repoId.trim() } : {}),
         ...(input.hubUrl ? { hubUrl: input.hubUrl.trim() } : {}),
         ...(input.connectionId ? { connectionId: input.connectionId.trim() } : {}),

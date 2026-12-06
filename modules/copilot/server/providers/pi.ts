@@ -239,6 +239,7 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
               messages: [...messages, { role: "user", content: "Write the actual email reply to the sender in the text field. Return only the proposed email body in that field." }],
               output: replyBody,
             }, task.context);
+            if (result.source) task.onModelSource?.(result.source);
             body = result.output;
           }
           requireReplyBody(body);

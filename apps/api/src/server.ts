@@ -8,7 +8,8 @@ import { checkExtensionId, extensionInstallations } from "@open-workspace/server
 import { developerCapabilities } from "@open-workspace/core/developer";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import type { IncomingMessage } from "node:http";
+import { Agent as HttpAgent, type IncomingMessage } from "node:http";
+import { Agent as HttpsAgent } from "node:https";
 import type { Socket } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
@@ -65,7 +66,7 @@ import { CHAT_TARGET_REPOSITORY } from "@open-workspace/identity-server/chat-tar
 import { CHAT_PLATFORM_REPOSITORY, purgeChatDeliveries } from "@open-workspace/identity-server/chat-platform-repository";
 import { OUTSIDE_TRANSPORT, type GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { guardOutsideSocket, KEPT_CONNECTIONS, keptConnections, OUTSIDE_SOCKET, openPublicSocket, type OpenOutsideSocket } from "@open-workspace/server-core/kept-connections";
-import { checkAddress, sendPublic } from "@open-workspace/server-core/subscriptions/webhooks";
+import { checkAddress, guardedLookup, sendPublic } from "@open-workspace/server-core/subscriptions/webhooks";
 import { CHAT_PLATFORMS, chatPlatforms } from "@open-workspace/server-core/chat-platforms";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
@@ -614,15 +615,24 @@ export async function compose(config: Config, available: ServerModule[] = instal
           if (seen.has(targetId)) break;
           seen.add(targetId);
           const found = (await database.files.catalog(workspace, [targetId])).find((f) => f.id === targetId);
-          if (!found || Boolean(found.trashedAt)) return false;
+          if (!found || Boolean(found.trashedAt) || Boolean(found.source)) return false;
           chain.push(targetId);
           if (found.driveId) driveId = found.driveId;
+          if (found.kind === "project" && !driveId) driveId = found.id;
           currentId = found.parentId;
         }
-        if (driveId && !seen.has(driveId)) chain.push(driveId);
+        if (driveId) {
+          const drive = (await database.files.teamDrives(workspace, "")).find((d) => d.id === driveId);
+          if (!drive || Boolean(drive.trashedAt) || !drive.settings.allowNonMembers) return false;
+          if (!seen.has(driveId)) chain.push(driveId);
+        }
         if (!chain.length) return false;
         const grants = await database.access.grants(workspace, "drive.file", chain);
         return grants.some((g) => g.subject.kind === "members");
+      },
+      async fileOwner(workspace, fileId) {
+        const found = (await database.files.catalog(workspace, [fileId])).find((f) => f.id === fileId);
+        return found?.owner;
       },
       async fileSensitivityLabels(workspace, fileId) {
         const [attached, definitions] = await Promise.all([
@@ -652,6 +662,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
         if (!input.prefix || input.prefix.startsWith("/") || input.prefix.includes("..") || input.prefix.includes("\\") || /[\u0000-\u001f\u007f]/.test(input.prefix)) {
           throw new WorkspaceError("invalid_input", "Invalid S3 export prefix.");
         }
+        if (input.region !== undefined && !/^[a-z0-9-]{1,64}$/i.test(input.region)) {
+          throw new WorkspaceError("invalid_input", "Invalid S3 region.");
+        }
         if (input.endpoint) {
           const parsed = URL.parse(input.endpoint);
           if (!parsed || parsed.search || parsed.hash || parsed.username || parsed.password) {
@@ -672,6 +685,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
         const accessKeyId = allowDeploymentCreds ? s3Config?.accessKeyId : input.accessKeyId;
         const secretAccessKey = allowDeploymentCreds ? s3Config?.secretAccessKey : input.secretAccessKey;
         const endpoint = allowDeploymentCreds ? s3Config?.endpoint : input.endpoint;
+        const lookup = guardedLookup({ privateNetworks: false, loopback: Boolean(input.testing) });
+        const httpAgent = new HttpAgent({ keepAlive: false, lookup });
+        const httpsAgent = new HttpsAgent({ keepAlive: false, lookup });
         const client = s3Client({
           bucket: input.bucket,
           prefix: input.prefix,
@@ -680,7 +696,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
           accessKeyId,
           secretAccessKey,
           pathStyle: true,
-        });
+        }, { httpAgent, httpsAgent, requestTimeoutMs: 60_000 });
         const stores = s3BlobStores({ client, bucket: input.bucket, prefix: input.prefix, ...(endpoint ? { endpoint } : {}), owned: true });
         try {
           const area = stores.area("package");
@@ -694,7 +710,12 @@ export async function compose(config: Config, available: ServerModule[] = instal
           }
           return { location: `s3://${input.bucket}/${input.prefix}`, uploadedFiles };
         } finally {
-          await stores.close();
+          try {
+            await stores.close();
+          } finally {
+            httpAgent.destroy();
+            httpsAgent.destroy();
+          }
         }
       },
     })

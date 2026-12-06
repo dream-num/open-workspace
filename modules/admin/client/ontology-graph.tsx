@@ -174,13 +174,14 @@ export default function OntologyGraph({
     setBusyTopic(node.topic);
     setFailure("");
     try {
-      const updated = await callCapability<{ revision: number }>("knowledge.ontology.propose", {
+      const updated = await callCapability<{ revision: number; mappings?: { id: string; topic?: string }[] }>("knowledge.ontology.propose", {
         label: node.topic,
         expectedWorkspace: workspace,
         expectedRevision: graph.draftRevision,
       });
+      const createdId = updated.mappings?.find((m) => m.topic === node.topic)?.id ?? node.id;
       onDraftCreated(updated.revision);
-      onOpenMapping(node.id, "type");
+      onOpenMapping(createdId, "type");
     } catch (error) {
       setFailure(errorText(error));
     } finally {

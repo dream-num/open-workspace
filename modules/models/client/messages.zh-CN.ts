@@ -349,4 +349,8 @@ export default {
   "models.learning.filterAppsPlaceholder": "copilot, office",
   "models.learning.filterDepartmentsPlaceholder": "部门 ID",
   "models.learning.evalNamePlaceholder": "候选模型评测",
+  "models.learning.exportHfRepo": "Hugging Face 仓库（owner/dataset）",
+  "models.learning.exportS3Prefix": "S3 前缀",
+  "models.learning.exportConnection": "服务商连接",
+  "models.learning.selectConnection": "选择连接",
 } satisfies Record<string, string>;

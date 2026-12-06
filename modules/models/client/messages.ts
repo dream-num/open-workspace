@@ -348,4 +348,8 @@ export default {
   "models.learning.filterAppsPlaceholder": "copilot, office",
   "models.learning.filterDepartmentsPlaceholder": "Department ID",
   "models.learning.evalNamePlaceholder": "Candidate model evaluation",
+  "models.learning.exportHfRepo": "Hugging Face repository (owner/dataset)",
+  "models.learning.exportS3Prefix": "S3 prefix",
+  "models.learning.exportConnection": "Provider connection",
+  "models.learning.selectConnection": "Choose a connection",
 } satisfies Record<string, string>;

@@ -53,6 +53,7 @@ export default function OntologyMappings({
   }, [workspace, reload, externalRevision]);
   useEffect(() => {
     if (!focusRequest) return;
+    let targetId = focusRequest.termId;
     if (focusRequest.createFromSource) {
       const base = focusRequest.createFromSource.replace(/[^A-Za-z0-9]/g, "");
       const suggestedId = focusRequest.kind === "type"
@@ -62,12 +63,13 @@ export default function OntologyMappings({
         if (prev.some((m) => m.id === suggestedId)) return prev;
         return [...prev, { id: suggestedId, kind: focusRequest.kind, source: focusRequest.createFromSource!, description: "" }];
       });
+      targetId = suggestedId;
       setFocusedTermId(suggestedId);
     } else {
       setFocusedTermId(focusRequest.termId);
     }
     requestAnimationFrame(() => {
-      const target = sectionRef.current?.querySelector<HTMLElement>(`[data-mapping-id="${CSS.escape(focusRequest.termId)}"]`) ?? sectionRef.current;
+      const target = sectionRef.current?.querySelector<HTMLElement>(`[data-mapping-id="${CSS.escape(targetId)}"]`) ?? sectionRef.current;
       target?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       target?.querySelector<HTMLInputElement>("input")?.focus();
     });

@@ -11,6 +11,7 @@ import {
 } from "@open-workspace/core/learning";
 
 interface DeptSummary { id: string; name: string; displayPath?: string }
+interface ConnectionEntry { id: string; name: string; preset: string; enabled: boolean }
 interface ModelEntry { connection: string; connectionName: string; model: string; name: string; enabled: boolean }
 interface UseEntry { id: string; label: string; model?: { connection: string; model: string } }
 
@@ -25,6 +26,7 @@ export default function LearningDataTab() {
   const [evaluations, setEvaluations] = useState<ModelEvaluationRecord[]>([]);
   const [rollouts, setRollouts] = useState<ModelRolloutRule[]>([]);
   const [departments, setDepartments] = useState<DeptSummary[]>([]);
+  const [connections, setConnections] = useState<ConnectionEntry[]>([]);
   const [models, setModels] = useState<ModelEntry[]>([]);
   const [uses, setUses] = useState<UseEntry[]>([]);
 
@@ -55,6 +57,7 @@ export default function LearningDataTab() {
   const [exportFormat, setExportFormat] = useState<LearningExportFormat>("trl_jsonl");
   const [exportTarget, setExportTarget] = useState<LearningExportTarget>("download");
   const [exportRepoOrPrefix, setExportRepoOrPrefix] = useState("");
+  const [exportConnectionId, setExportConnectionId] = useState("");
 
   // Eval & rollout form state
   const [evalName, setEvalName] = useState("");
@@ -66,7 +69,7 @@ export default function LearningDataTab() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [polRes, dsRes, relRes, expRes, eraRes, evalRes, rollRes, deptRes, modRes, useRes] = await Promise.all([
+      const [polRes, dsRes, relRes, expRes, eraRes, evalRes, rollRes, deptRes, connRes, modRes, useRes] = await Promise.all([
         capability<{ policies: LearningCapturePolicy[]; defaultNotice: string }>("models.learning.policy.list", {}),
         capability<{ datasets: LearningDatasetDefinition[] }>("models.learning.dataset.list", {}),
         capability<{ releases: LearningRelease[] }>("models.learning.release.list", {}),
@@ -75,6 +78,7 @@ export default function LearningDataTab() {
         capability<{ evaluations: ModelEvaluationRecord[] }>("models.learning.evaluation.list", {}),
         capability<{ rollouts: ModelRolloutRule[] }>("models.learning.rollout.list", {}),
         capability<{ departments: DeptSummary[] }>("organization.department.list", {}).catch(() => ({ departments: [] as DeptSummary[] })),
+        capability<ConnectionEntry[]>("models.connection.list", {}).catch(() => [] as ConnectionEntry[]),
         capability<ModelEntry[]>("models.model.list", {}).catch(() => [] as ModelEntry[]),
         capability<{ uses: UseEntry[] }>("models.use.list", {}).catch(() => ({ uses: [] as UseEntry[] })),
       ]);
@@ -87,6 +91,7 @@ export default function LearningDataTab() {
       setEvaluations(evalRes.evaluations);
       setRollouts(rollRes.rollouts);
       setDepartments(deptRes.departments ?? []);
+      setConnections(Array.isArray(connRes) ? connRes.filter((c) => c.enabled) : []);
       setModels(Array.isArray(modRes) ? modRes.filter((m) => m.enabled) : []);
       setUses(Array.isArray(useRes?.uses) ? useRes.uses : []);
       setFailure("");
@@ -195,6 +200,7 @@ export default function LearningDataTab() {
         format: exportFormat,
         ...(exportTarget === "s3" && exportRepoOrPrefix.trim() ? { prefix: exportRepoOrPrefix.trim() } : {}),
         ...(exportTarget === "huggingface" && exportRepoOrPrefix.trim() ? { repoId: exportRepoOrPrefix.trim() } : {}),
+        ...(exportTarget === "provider_api" && exportConnectionId ? { connectionId: exportConnectionId } : {}),
       });
       setStatusNote(t("models.learning.exportStarted"));
       await loadAll();
@@ -441,13 +447,22 @@ export default function LearningDataTab() {
           </label>
           {(exportTarget === "s3" || exportTarget === "huggingface") && (
             <label className="md-field">
-              <span>{exportTarget === "huggingface" ? "owner/dataset" : "S3 prefix"}</span>
+              <span>{exportTarget === "huggingface" ? t("models.learning.exportHfRepo") : t("models.learning.exportS3Prefix")}</span>
               <input value={exportRepoOrPrefix} onChange={(e) => setExportRepoOrPrefix(e.target.value)}/>
+            </label>
+          )}
+          {exportTarget === "provider_api" && (
+            <label className="md-field">
+              <span>{t("models.learning.exportConnection")}</span>
+              <select value={exportConnectionId} onChange={(e) => setExportConnectionId(e.target.value)}>
+                <option value="">{t("models.learning.selectConnection")}</option>
+                {connections.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.preset})</option>)}
+              </select>
             </label>
           )}
         </div>
         <div className="ad-actions">
-          <button type="submit" className="ad-button primary" disabled={busy || !exportReleaseId}>{t("models.learning.startExport")}</button>
+          <button type="submit" className="ad-button primary" disabled={busy || !exportReleaseId || (exportTarget === "provider_api" && !exportConnectionId)}>{t("models.learning.startExport")}</button>
         </div>
       </form>
       {exportsList.length > 0 && <table className="ad-table md-table">

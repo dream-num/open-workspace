@@ -221,7 +221,7 @@ export const chat: ServerModule = {
       todoReminders: async (context, messages) => await todosCardReader?.(context, messages) ?? new Map(),
       pollCards: async (context, messages) => await pollCardReader?.(context, messages) ?? new Map(),
       surveyCards: async (context, messages) => await surveyCardReader?.(context, messages) ?? new Map(),
-      approvalCards: async (context, messages) => {
+      approvalCards: async (context, conversationId, messages) => {
         const cardActions = services.find(APPROVAL_CARD_ACTIONS);
         const cards = new Map<string, import("@open-workspace/chat-contracts").ChatApprovalCard>();
         if (!cardActions) return cards;
@@ -229,7 +229,7 @@ export const chat: ServerModule = {
           if (!msgId.startsWith("approval-card:")) continue;
           const requestId = msgId.split(":")[1];
           if (!requestId) continue;
-          const state = await cardActions.cardState(context, requestId).catch(() => undefined);
+          const state = await cardActions.cardState(context, { requestId, messageId: msgId, conversationId }).catch(() => undefined);
           if (state) cards.set(msgId, state);
         }
         return cards;
@@ -361,6 +361,8 @@ export const chat: ServerModule = {
         if (!requestId) throw new WorkspaceError("invalid_input", "Invalid approval card reference.");
         return cardActions.decideFromCard(context, {
           requestId,
+          messageId: input.message,
+          conversationId: input.conversation,
           decision: input.decision,
           ...(input.comment ? { comment: input.comment } : {}),
         });

@@ -72,7 +72,11 @@ export function memoryApprovals(): ApprovalsRepository {
       return found ? clone(found) : undefined;
     },
     async putTemplateVersion(version) {
-      versions.set(k(version.workspaceId, version.templateId, version.versionNumber), clone(version));
+      const key = k(version.workspaceId, version.templateId, version.versionNumber);
+      if (versions.has(key)) {
+        throw new Error(`Approval template version ${version.versionNumber} is immutable and cannot be overwritten.`);
+      }
+      versions.set(key, clone(version));
     },
 
     async listRequests(workspaceId, filter: ApprovalRequestFilter = {}) {
@@ -125,15 +129,26 @@ export function memoryApprovals(): ApprovalsRepository {
       return found ? clone(found) : undefined;
     },
     async getStepByAp3Request(workspaceId, ap3RequestId) {
-      const found = [...steps.values()].find((s) => s.workspaceId === workspaceId && s.ap3RequestId === ap3RequestId);
+      const found = [...steps.values()].find(
+        (s) =>
+          s.workspaceId === workspaceId &&
+          (s.ap3RequestId === ap3RequestId || s.assignedMeta.some((m) => m.ap3RequestId === ap3RequestId)),
+      );
       return found ? clone(found) : undefined;
     },
     async listActiveStepsDue(workspaceId, beforeMs, limit = 100) {
       return [...steps.values()]
         .filter((s) => s.workspaceId === workspaceId && s.status === "active" && s.dueAt !== null && s.dueAt <= beforeMs)
-        .sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0))
+        .sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0) || a.id.localeCompare(b.id))
         .slice(0, limit)
         .map(clone);
+    },
+    async listWorkspacesWithActiveSteps() {
+      const set = new Set<string>();
+      for (const step of steps.values()) {
+        if (step.status === "active") set.add(step.workspaceId);
+      }
+      return [...set].sort((a, b) => a.localeCompare(b));
     },
     async putStep(step) {
       steps.set(k(step.workspaceId, step.id), clone(step));
@@ -170,6 +185,7 @@ export function memoryApprovals(): ApprovalsRepository {
     async listChatCardsForRequest(workspaceId, requestId) {
       return [...chatCards.values()]
         .filter((c) => c.workspaceId === workspaceId && c.requestId === requestId)
+        .sort((a, b) => a.createdAt - b.createdAt || a.messageId.localeCompare(b.messageId))
         .map(clone);
     },
 

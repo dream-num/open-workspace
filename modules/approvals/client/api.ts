@@ -118,7 +118,11 @@ export const approvalsApi = {
     callCapability<unknown>("drive.approval.decide", input),
 
   decideFlowApproval: (input: { id: string; decision: "approved" | "declined"; note?: string }) =>
-    callCapability<unknown>("automation.decision.answer", input),
+    callCapability<unknown>("automation.decision.answer", {
+      id: input.id,
+      approved: input.decision === "approved",
+      ...(input.note ? { note: input.note } : {}),
+    }),
 
   decideWorkspaceRequest: (input: { id: string; decision: "approved" | "declined"; note?: string }) =>
     callCapability<unknown>("workspace.request.decide", {
@@ -131,7 +135,7 @@ export const approvalsApi = {
   listStarters: () => callCapability<{ starters: ApprovalStarterTemplate[] }>("approvals.template.starters", {}),
 
   listTemplates: (input: { status?: ApprovalTemplateStatus; category?: string; includeAll?: boolean } = {}) =>
-    callCapability<{ templates: ApprovalTemplateView[] }>("approvals.template.list", input),
+    callCapability<{ templates: ApprovalTemplateView[]; canManageTemplates?: boolean }>("approvals.template.list", input),
 
   getTemplate: (id: string) =>
     callCapability<{ template: ApprovalTemplateView; versions: ApprovalTemplateVersionView[] }>("approvals.template.get", { id }),

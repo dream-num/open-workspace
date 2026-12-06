@@ -198,7 +198,10 @@ export async function resolveApprovalChain(
   };
   const managerOf = async (userId: string): Promise<string | undefined> => {
     if (!memberships?.managerOf) return undefined;
-    return memberships.managerOf(workspaceId, userId).catch(() => undefined);
+    const mgr = await memberships.managerOf(workspaceId, userId).catch(() => undefined);
+    if (!mgr) return undefined;
+    const valid = await activeNonGuest([mgr]);
+    return valid[0];
   };
   const deptHeadsOf = async (deptId: string): Promise<string[]> => {
     if (!memberships?.departmentHeadsOf) return [];
@@ -230,6 +233,7 @@ export async function resolveApprovalChain(
     userId: string,
     targetCurrency: string,
     exchangeRates?: Record<string, number>,
+    unconvertibleCurrencies?: Set<string>,
   ): Promise<{ roleId: string; roleName: string; approvalLimit: { amount: number; currency: string }; converted: number } | undefined> => {
     if (!orgRoles) return undefined;
     const heldIds = await orgRoles.rolesHeldBy(workspaceId, userId).catch(() => []);
@@ -241,7 +245,10 @@ export async function resolveApprovalChain(
       const effectiveHere = await orgRoles.holdsRole(workspaceId, userId, rid, primaryDeptId).catch(() => false);
       if (!effectiveHere) continue;
       const converted = convertCurrencyAmount(role.approvalLimit.amount, role.approvalLimit.currency, targetCurrency, exchangeRates);
-      if (converted === undefined) continue;
+      if (converted === undefined) {
+        unconvertibleCurrencies?.add(role.approvalLimit.currency.trim().toUpperCase());
+        continue;
+      }
       if (!best || converted > best.converted) {
         best = { roleId: role.id, roleName: role.name, approvalLimit: role.approvalLimit, converted };
       }
@@ -467,10 +474,28 @@ export async function resolveApprovalChain(
         if (stop.source === "role_holders") {
           await expandDoaRoleChain(spec, stop);
         } else {
-          // Walk up manager chain until first manager holds an approvalLimit >= amount!
+          // Walk up manager chain until first manager holds an approvalLimit >= amount (converted to DoA currency)!
           const maxLevels = Math.max(1, Math.min(stop.maxLevels ?? 10, 15));
-          const reqCurrency = stop.currency ?? currency;
-          const reqAmount = amount ?? 0;
+          const actualCurrency = currency;
+          const evalCurrency = stop.currency ?? actualCurrency;
+          if (amount !== undefined && amount < 0) {
+            blockingErrors.push(`Step "${spec.label}": monetary amount must not be negative for DoA approval limit checks.`);
+            rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
+            continue;
+          }
+          let reqAmount = 0;
+          if (amount !== undefined) {
+            const converted = convertCurrencyAmount(amount, actualCurrency, evalCurrency, stop.exchangeRates);
+            if (converted === undefined) {
+              blockingErrors.push(
+                `Step "${spec.label}": cannot convert request amount from ${actualCurrency} to DoA currency ${evalCurrency} without configured exchange rates.`,
+              );
+              rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
+              continue;
+            }
+            reqAmount = converted;
+          }
+          const unconvertible = new Set<string>();
           let cur = requesterId;
           const visited = new Set<string>([requesterId]);
           let added = 0;
@@ -481,7 +506,7 @@ export async function resolveApprovalChain(
             if (!mgr || visited.has(mgr)) break;
             visited.add(mgr);
             cur = mgr;
-            const limitInfo = await bestApprovalLimitForUser(mgr, reqCurrency, stop.exchangeRates);
+            const limitInfo = await bestApprovalLimitForUser(mgr, evalCurrency, stop.exchangeRates, unconvertible);
             added++;
             const covers = limitInfo !== undefined && limitInfo.converted >= reqAmount;
             rawSteps.push({
@@ -496,8 +521,8 @@ export async function resolveApprovalChain(
                 ...(limitInfo ? { roleId: limitInfo.roleId, roleName: limitInfo.roleName, approvalLimit: limitInfo.approvalLimit } : {}),
               }],
               notes: limitInfo
-                ? [`Approval limit ${limitInfo.approvalLimit.amount} ${limitInfo.approvalLimit.currency} (${covers ? "covers" : "below"} ${reqAmount} ${reqCurrency})`]
-                : [`No DoA approval limit held; escalating for ${reqAmount} ${reqCurrency}`],
+                ? [`Approval limit ${limitInfo.approvalLimit.amount} ${limitInfo.approvalLimit.currency} (${covers ? "covers" : "below"} ${reqAmount} ${evalCurrency})`]
+                : [`No DoA approval limit held; escalating for ${reqAmount} ${evalCurrency}`],
             });
             if (covers || amount === undefined) {
               authorityMet = true;
@@ -507,7 +532,7 @@ export async function resolveApprovalChain(
 
           // If manager chain ran out without reaching sufficient authority, check if any org role holder covers it!
           if (!authorityMet && amount !== undefined && orgRoles) {
-            const orderedRoles = selectRolesByLimit(stop.roleIds, stop.roleId, reqCurrency, stop.exchangeRates);
+            const orderedRoles = selectRolesByLimit(stop.roleIds, stop.roleId, evalCurrency, stop.exchangeRates, unconvertible);
             const coveringRole = orderedRoles.find((r) => r.converted >= reqAmount);
             if (coveringRole) {
               const resolved = await orgRoles.resolveHolders(workspaceId, coveringRole.role.id, primaryDeptId).catch(() => undefined);
@@ -526,16 +551,22 @@ export async function resolveApprovalChain(
                     roleName: coveringRole.role.name,
                     approvalLimit: coveringRole.role.approvalLimit!,
                   })),
-                  notes: [`DoA role limit ${coveringRole.role.approvalLimit!.amount} ${coveringRole.role.approvalLimit!.currency} covers ${reqAmount} ${reqCurrency}`],
+                  notes: [`DoA role limit ${coveringRole.role.approvalLimit!.amount} ${coveringRole.role.approvalLimit!.currency} covers ${reqAmount} ${evalCurrency}`],
                 });
               }
             }
           }
 
+          if (amount !== undefined && !authorityMet && unconvertible.size > 0) {
+            blockingErrors.push(
+              `Step "${spec.label}": cannot compare ${amount} ${actualCurrency} against DoA role limits in ${[...unconvertible].join(", ")} (missing exchange rate).`,
+            );
+          }
+
           if (added === 0) {
             rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
           } else if (!authorityMet && amount !== undefined) {
-            warnings.push(`No approver in chain holds DoA approval limit >= ${reqAmount} ${reqCurrency}.`);
+            warnings.push(`No approver in chain holds DoA approval limit >= ${reqAmount} ${evalCurrency}.`);
           }
         }
       }
@@ -547,6 +578,7 @@ export async function resolveApprovalChain(
     startRoleId: string | undefined,
     targetCurrency: string,
     exchangeRates?: Record<string, number>,
+    unconvertibleCurrencies?: Set<string>,
   ) {
     const baseList = explicitRoleIds?.length
       ? explicitRoleIds.map((id) => roleById.get(id)).filter((r): r is NonNullable<typeof r> => Boolean(r))
@@ -556,6 +588,9 @@ export async function resolveApprovalChain(
         const converted = role.approvalLimit
           ? convertCurrencyAmount(role.approvalLimit.amount, role.approvalLimit.currency, targetCurrency, exchangeRates)
           : undefined;
+        if (role.approvalLimit && converted === undefined) {
+          unconvertibleCurrencies?.add(role.approvalLimit.currency.trim().toUpperCase());
+        }
         return { role, converted: converted ?? -1 };
       })
       .filter((entry) => entry.converted >= 0)
@@ -571,13 +606,31 @@ export async function resolveApprovalChain(
     spec: ApprovalStepSpec,
     stop: Extract<import("@open-workspace/core/approvals").ApprovalChainStopRule, { kind: "until_approval_limit" }>,
   ) {
-    const reqCurrency = stop.currency ?? currency;
-    const reqAmount = amount ?? 0;
+    const actualCurrency = currency;
+    const evalCurrency = stop.currency ?? actualCurrency;
+    if (amount !== undefined && amount < 0) {
+      blockingErrors.push(`Step "${spec.label}": monetary amount must not be negative for DoA approval limit checks.`);
+      rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
+      return;
+    }
+    let reqAmount = 0;
+    if (amount !== undefined) {
+      const converted = convertCurrencyAmount(amount, actualCurrency, evalCurrency, stop.exchangeRates);
+      if (converted === undefined) {
+        blockingErrors.push(
+          `Step "${spec.label}": cannot convert request amount from ${actualCurrency} to DoA currency ${evalCurrency} without configured exchange rates.`,
+        );
+        rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
+        return;
+      }
+      reqAmount = converted;
+    }
     if (!orgRoles) {
       rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
       return;
     }
-    const ordered = selectRolesByLimit(stop.roleIds, stop.roleId, reqCurrency, stop.exchangeRates);
+    const unconvertible = new Set<string>();
+    const ordered = selectRolesByLimit(stop.roleIds, stop.roleId, evalCurrency, stop.exchangeRates, unconvertible);
     let added = 0;
     let authorityMet = false;
     for (const entry of ordered) {
@@ -605,10 +658,15 @@ export async function resolveApprovalChain(
         if (authorityMet) break;
       }
     }
+    if (amount !== undefined && !authorityMet && unconvertible.size > 0) {
+      blockingErrors.push(
+        `Step "${spec.label}": cannot compare ${amount} ${actualCurrency} against DoA role limits in ${[...unconvertible].join(", ")} (missing exchange rate).`,
+      );
+    }
     if (added === 0) {
       rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
     } else if (!authorityMet && amount !== undefined) {
-      warnings.push(`Role DoA escalation did not find an active holder with approval limit >= ${reqAmount} ${reqCurrency}.`);
+      warnings.push(`Role DoA escalation did not find an active holder with approval limit >= ${reqAmount} ${evalCurrency}.`);
     }
   }
 
@@ -669,8 +727,38 @@ export async function resolveApprovalChain(
     };
   };
 
+  /** Applies away-delegate substitution and SoD filtering to a candidate list (also excluding submitter). */
+  const filterFallbackCandidates = async (
+    rawCandidates: CandidateApprover[],
+    notes: string[],
+    stepLabel: string,
+  ): Promise<CandidateApprover[]> => {
+    const afterAway: CandidateApprover[] = [];
+    const seen = new Set<string>();
+    for (const c of rawCandidates) {
+      if (c.userId === requesterId) continue;
+      const substituted = await resolveAwayDelegate(c, notes);
+      if (substituted.userId === requesterId) continue;
+      if (!seen.has(substituted.userId)) {
+        seen.add(substituted.userId);
+        afterAway.push(substituted);
+      }
+    }
+    const afterSod: CandidateApprover[] = [];
+    for (const c of afterAway) {
+      const sodProblem = await hasSodConflict(c.userId, c.roleId);
+      if (sodProblem) {
+        warnings.push(`Step "${stepLabel}": excluded fallback candidate ${c.userId} due to ${sodProblem}.`);
+        notes.push(`Excluded fallback candidate due to ${sodProblem}`);
+      } else {
+        afterSod.push(c);
+      }
+    }
+    return afterSod;
+  };
+
   /** Escalates up the department tree or to template admins when no eligible approver exists. */
-  const resolveNoApproverFallback = async (notes: string[]): Promise<CandidateApprover[]> => {
+  const resolveNoApproverFallback = async (notes: string[], stepLabel: string): Promise<CandidateApprover[]> => {
     const mode = rules.specialCases.noApproverFound;
     if (mode === "stop_with_reason") return [];
 
@@ -678,15 +766,23 @@ export async function resolveApprovalChain(
       for (let i = deptChain.length - 1; i >= 0; i--) {
         const heads = (await activeNonGuest(await deptHeadsOf(deptChain[i]))).filter((uid) => uid !== requesterId);
         if (heads.length > 0) {
-          notes.push(`Fallback: escalated up department tree to department ${deptChain[i]} head`);
-          return heads.map((userId) => ({ userId }));
+          const tierNotes: string[] = [];
+          const eligible = await filterFallbackCandidates(heads.map((userId) => ({ userId })), tierNotes, stepLabel);
+          if (eligible.length > 0) {
+            notes.push(`Fallback: escalated up department tree to department ${deptChain[i]} head`, ...tierNotes);
+            return eligible;
+          }
         }
       }
-      // Also check requester's manager if not already tried
+      // Also check requester's active manager if not already tried
       const mgr = await managerOf(requesterId);
       if (mgr && mgr !== requesterId) {
-        notes.push("Fallback: escalated to requester's manager");
-        return [{ userId: mgr }];
+        const tierNotes: string[] = [];
+        const eligible = await filterFallbackCandidates([{ userId: mgr }], tierNotes, stepLabel);
+        if (eligible.length > 0) {
+          notes.push("Fallback: escalated to requester's manager", ...tierNotes);
+          return eligible;
+        }
       }
     }
 
@@ -697,8 +793,12 @@ export async function resolveApprovalChain(
         : (await memberships?.administrators?.(workspaceId).catch(() => []) ?? []),
     )).filter((uid) => uid !== requesterId);
     if (admins.length > 0) {
-      notes.push("Fallback: routed to template administrators");
-      return admins.map((userId) => ({ userId }));
+      const tierNotes: string[] = [];
+      const eligible = await filterFallbackCandidates(admins.map((userId) => ({ userId })), tierNotes, stepLabel);
+      if (eligible.length > 0) {
+        notes.push("Fallback: routed to template administrators", ...tierNotes);
+        return eligible;
+      }
     }
     return [];
   };
@@ -772,7 +872,7 @@ export async function resolveApprovalChain(
           `Step "${raw.label}" has no eligible approver. Assign a manager, role holder, or update the template routing rules before submitting.`,
         );
       } else {
-        const fallback = await resolveNoApproverFallback(notes);
+        const fallback = await resolveNoApproverFallback(notes, raw.label);
         if (fallback.length > 0) {
           candidates = fallback;
           warnings.push(`Step "${raw.label}" had no direct approver and used fallback routing.`);
@@ -837,6 +937,44 @@ export async function resolveApprovalChain(
       ...(skippedReason ? { skippedReason } : {}),
       ...(notes.length ? { notes } : {}),
     });
+  }
+
+  // Never allow a request to proceed with zero active non-submitter approval steps (Finding #1).
+  const hasActiveApprovalStep = resolvedSteps.some((step) => !step.skippedReason && step.approvers.length > 0);
+  if (!hasActiveApprovalStep && blockingErrors.length === 0) {
+    const fallbackNotes: string[] = [];
+    const fallbackCandidates = await resolveNoApproverFallback(fallbackNotes, "Approval fallback");
+    if (fallbackCandidates.length > 0) {
+      await loadProfiles(fallbackCandidates.flatMap((c) => [c.userId, ...(c.delegatedFromUserId ? [c.delegatedFromUserId] : [])]));
+      warnings.push("All configured steps were skipped; routed to a non-submitter fallback approver.");
+      resolvedSteps.push({
+        stepOrder: stepOrder++,
+        stepSpecId: "fallback-non-submitter",
+        label: "Fallback approval",
+        mode: "any_one",
+        target: { kind: "template_admins" },
+        approvers: fallbackCandidates.map((c) => {
+          const prof = profileCache.get(c.userId);
+          const origProf = c.delegatedFromUserId ? profileCache.get(c.delegatedFromUserId) : undefined;
+          return {
+            userId: c.userId,
+            name: prof?.name ?? c.userId,
+            ...(prof?.email ? { email: prof.email } : {}),
+            ...(c.roleId ? { roleId: c.roleId } : {}),
+            ...(c.roleName ? { roleName: c.roleName } : {}),
+            ...(c.approvalLimit ? { approvalLimit: c.approvalLimit } : {}),
+            ...(c.delegatedFromUserId ? { delegatedFromUserId: c.delegatedFromUserId, delegatedFromName: origProf?.name ?? c.delegatedFromUserId } : {}),
+          };
+        }),
+        notes: fallbackNotes.length
+          ? fallbackNotes
+          : ["Fallback approver required because all configured steps were skipped (self-approval forbidden)."],
+      });
+    } else {
+      blockingErrors.push(
+        "No eligible non-submitter approver remains after resolving the approval chain. Self-approval is not allowed.",
+      );
+    }
   }
 
   // Resolve copy-to recipients (direct users + copyToRoleIds)

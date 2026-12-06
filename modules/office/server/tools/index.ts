@@ -485,8 +485,8 @@ export const office: ServerModule = {
     services.provide(BASE_REPORTING_PORT, {
       async syncApprovalRecords(context, input) {
         const file = await kit.fileOf(context, input.fileId, "base");
-        const result = await kit.change(context, "office.base.write", file, reportingBaseKind, async (_api, base) =>
-          syncReportingRecords(base, input),
+        const result = await kit.change(context, "office.base.write", file, reportingBaseKind, async (api, base) =>
+          syncReportingRecords(api, base, input),
         );
         return { fileId: file.id, ...result };
       },

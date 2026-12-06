@@ -86,7 +86,7 @@ export interface ChatDeps {
   /** Live survey cards attached to short survey messages (CA7, AGH-261). */
   surveyCards?(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, ChatSurveyView>>;
   /** Live interactive approval cards attached to approval messages (BP55, B.2). */
-  approvalCards?(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, ChatApprovalCard>>;
+  approvalCards?(context: ExecutionContext, conversationId: string, messages: readonly string[]): Promise<Map<string, ChatApprovalCard>>;
   now?: () => number;
 }
 
@@ -479,7 +479,7 @@ export function createChat(deps: ChatDeps) {
       conversation.kind === "space" ? repository.spaceMeetingsByMessages(context.workspace, messageIds) : [],
       deps.pollCards ? deps.pollCards(context, messageIds).catch(() => new Map<string, ChatPollView>()) : new Map<string, ChatPollView>(),
       deps.surveyCards ? deps.surveyCards(context, messageIds).catch(() => new Map<string, ChatSurveyView>()) : new Map<string, ChatSurveyView>(),
-      deps.approvalCards ? deps.approvalCards(context, messageIds).catch(() => new Map<string, ChatApprovalCard>()) : new Map<string, ChatApprovalCard>(),
+      deps.approvalCards ? deps.approvalCards(context, conversation.id, messageIds).catch(() => new Map<string, ChatApprovalCard>()) : new Map<string, ChatApprovalCard>(),
     ]);
     const proposalByMessage = new Map(proposals.filter((entry) => entry.pollMessageId).map((entry) => [entry.pollMessageId!, meetingViewOf(entry)]));
     const [threads, unread, follows, reactions, quotes] = await Promise.all([

@@ -878,4 +878,10 @@ export default {
   "chat.approvalCard.approve": "批准",
   "chat.approvalCard.decline": "拒绝",
   "chat.approvalCard.open": "查看详情",
+  "chat.approvalCard.status.pending": "待审批",
+  "chat.approvalCard.status.approved": "已批准",
+  "chat.approvalCard.status.declined": "已拒绝",
+  "chat.approvalCard.status.returned": "已退回",
+  "chat.approvalCard.status.withdrawn": "已撤回",
+  "chat.approvalCard.status.expired": "已过期",
 } satisfies Record<string, string>;

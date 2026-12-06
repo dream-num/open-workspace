@@ -8,9 +8,11 @@ import {
   approvalsEvents,
   approvalTemplateStatuses,
 } from "@open-workspace/core/approvals";
-import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
+import { administrationLeftOut, type Availability, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
+import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import {
   APPROVAL_CARD_ACTIONS,
   APPROVAL_CHAT_CARDS,
@@ -79,6 +81,9 @@ const requireMember: AccessGuard = (context) => {
   if (context.role === "guest") {
     throw new WorkspaceError("forbidden", "Guests cannot access organization approval workflows.");
   }
+  if (context.actor.kind === "service") {
+    throw new WorkspaceError("forbidden", "Service accounts cannot access personal or member approval workflows.");
+  }
 };
 
 const requireHumanMember: AccessGuard = (context) => {
@@ -89,6 +94,18 @@ const requireHumanMember: AccessGuard = (context) => {
     throw new WorkspaceError("forbidden", "Service accounts cannot configure personal approval delegations.");
   }
 };
+
+const memberAvailability = (context: ExecutionContext): Availability => {
+  if (context.role === "guest") {
+    return { state: "unsupported", reason: "Guests cannot access organization approval workflows." };
+  }
+  if (context.actor.kind === "service") {
+    return { state: "unsupported", reason: "Service accounts cannot access personal or member approval workflows." };
+  }
+  return { state: "ready" };
+};
+
+const TIMEOUT_SWEEP_MS = 60_000;
 
 export const approvals: ServerModule = {
   manifest: {
@@ -104,6 +121,8 @@ export const approvals: ServerModule = {
       NOTIFICATIONS,
       RETENTION_PORT,
       SERVER_SKILLS,
+      { ...ADMIN_PRIVILEGES, lookup: "on-use" },
+      { ...AGENT_ACCOUNTS, lookup: "on-use" },
       { ...ORGANIZATION_ROLES, lookup: "on-use" },
       { ...DRIVE_APPROVALS_PORT, lookup: "on-use" },
       { ...APPROVAL_FLOW_PORT, lookup: "on-use" },
@@ -129,24 +148,28 @@ export const approvals: ServerModule = {
           "approvals.template.archive",
           "approvals.reporting.sync",
           "approvals.retention.sweep",
+          "approvals.timeouts.sweep",
         ],
       },
     ],
   },
 
-  start(_server, services) {
+  start(server, services) {
     services.find(SERVER_SKILLS)?.add("approvals", new URL("../skills/", import.meta.url));
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("approvals", notificationTexts);
 
+    const repository = services.get(APPROVALS_REPOSITORY);
     const service = createApprovalsService({
-      repository: services.get(APPROVALS_REPOSITORY),
+      repository,
       events: services.get(EVENTS),
       authorization: services.find(AUTHORIZATION),
       memberships: services.find(MEMBERSHIPS),
       requests: services.find(REQUESTS),
       notifications,
       retention: services.find(RETENTION_PORT),
+      adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+      agentAccounts: () => services.find(AGENT_ACCOUNTS),
       orgRoles: () => services.find(ORGANIZATION_ROLES),
       driveApprovals: () => services.find(DRIVE_APPROVALS_PORT),
       flowApprovals: () => services.find(APPROVAL_FLOW_PORT),
@@ -155,9 +178,25 @@ export const approvals: ServerModule = {
       calendarOoo: () => services.find(CALENDAR_OOO_PORT),
       todos: () => services.find(APPROVAL_TODOS_PORT),
       learning: () => services.find(LEARNING_CAPTURE),
+      now: server.now,
     });
 
     services.provide(APPROVAL_CARD_ACTIONS, service.cardActionsPort);
+
+    let timeoutSweeper: NodeJS.Timeout | undefined;
+    if (server.config.worker !== "off") {
+      timeoutSweeper = setInterval(() => {
+        void repository
+          .listWorkspacesWithActiveSteps()
+          .then(async (workspaces) => {
+            for (const workspaceId of workspaces) {
+              await service.sweepTimeouts(workspaceId).catch(() => undefined);
+            }
+          })
+          .catch(() => undefined);
+      }, TIMEOUT_SWEEP_MS);
+      timeoutSweeper.unref();
+    }
 
     const cap = <Input,>(
       definition: CapabilityDefinition,
@@ -165,6 +204,7 @@ export const approvals: ServerModule = {
       guard: AccessGuard = requireMember,
     ): Capability => ({
       definition,
+      availability: memberAvailability,
       run: (async (input: Input, context: ExecutionContext) => {
         guard(context);
         return run(input, context);
@@ -616,10 +656,16 @@ export const approvals: ServerModule = {
             type: "object",
             additionalProperties: false,
             required: ["templates"],
-            properties: { templates: { type: "array", items: anyObjectSchema } },
+            properties: {
+              templates: { type: "array", items: anyObjectSchema },
+              canManageTemplates: { type: "boolean" },
+            },
           },
         },
-        async (input, context) => ({ templates: await service.listTemplates(context, input) }),
+        async (input, context) => ({
+          templates: await service.listTemplates(context, input),
+          canManageTemplates: await service.canManageAnyTemplate(context),
+        }),
       ),
 
       cap<{ id: string }>(
@@ -863,6 +909,41 @@ export const approvals: ServerModule = {
         async (input, context) => service.sweepRetention(context, input),
       ),
 
+      cap<{ atMs?: number }>(
+        {
+          ...base,
+          id: "approvals.timeouts.sweep",
+          kind: "command",
+          effect: "write",
+          idempotent: true,
+          administrative: true,
+          audited: true,
+          requires: { scopes: ["write"] },
+          channels: ["http", "cli"],
+          leftOut: administrationLeftOut,
+          acts: [{ act: "edit", resource: APPROVAL_TEMPLATE_RESOURCE }],
+          description: "For organization administrators: executes the approval SLA timeout sweep to send reminder notifications and escalate or expire overdue pending approval steps while cleaning up stale AP3 requests and To-dos.",
+          input: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              atMs: { type: "integer", minimum: 0, description: "Optional evaluation timestamp in milliseconds (defaults to server current time)." },
+            },
+          },
+          output: {
+            type: "object",
+            additionalProperties: false,
+            required: ["reminded", "escalated", "expired"],
+            properties: {
+              reminded: { type: "integer" },
+              escalated: { type: "integer" },
+              expired: { type: "integer" },
+            },
+          },
+        },
+        async (input, context) => service.sweepTimeoutsForContext(context, input),
+      ),
+
       // -----------------------------------------------------------------------
       // Away Delegates & AX1 Template-Scoped Agent Delegations
       cap<Record<string, never>>(
@@ -912,9 +993,14 @@ export const approvals: ServerModule = {
               active: { type: "boolean", description: "Set false to clear the away delegate." },
             },
           },
-          output: anyObjectSchema,
+          output: {
+            type: "object",
+            additionalProperties: false,
+            required: ["delegate"],
+            properties: { delegate: { type: ["object", "null"], additionalProperties: true } },
+          },
         },
-        async (input, context) => service.setAwayDelegate(context, input),
+        async (input, context) => ({ delegate: await service.setAwayDelegate(context, input) }),
         requireHumanMember,
       ),
 
@@ -987,6 +1073,12 @@ export const approvals: ServerModule = {
 
     return {
       capabilities,
+      close() {
+        if (timeoutSweeper) {
+          clearInterval(timeoutSweeper);
+          timeoutSweeper = undefined;
+        }
+      },
     };
   },
 };

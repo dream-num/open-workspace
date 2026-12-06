@@ -60,12 +60,7 @@ export function sqliteApprovals(database: SqliteDatabase): ApprovalsRepository {
       workspace_id, id, template_id, version_number, name, description, form_schema_json, chain_spec_json,
       special_cases_json, timeout_config_json, department_overrides_json, submitter_audience_json,
       flow_id, created_by, created_at
-    ) VALUES (${marks(15)})
-    ON CONFLICT (workspace_id, template_id, version_number) DO UPDATE SET
-      name = excluded.name, description = excluded.description, form_schema_json = excluded.form_schema_json,
-      chain_spec_json = excluded.chain_spec_json, special_cases_json = excluded.special_cases_json,
-      timeout_config_json = excluded.timeout_config_json, department_overrides_json = excluded.department_overrides_json,
-      submitter_audience_json = excluded.submitter_audience_json, flow_id = excluded.flow_id`);
+    ) VALUES (${marks(15)})`);
 
   const getRequest = sql("SELECT * FROM approvals_requests WHERE workspace_id = ? AND id = ?");
   const putRequest = sql(`INSERT INTO approvals_requests (
@@ -85,7 +80,9 @@ export function sqliteApprovals(database: SqliteDatabase): ApprovalsRepository {
   const listSteps = sql("SELECT * FROM approvals_steps WHERE workspace_id = ? AND request_id = ? ORDER BY step_order ASC, id ASC");
   const getStep = sql("SELECT * FROM approvals_steps WHERE workspace_id = ? AND id = ?");
   const getStepByAp3 = sql("SELECT * FROM approvals_steps WHERE workspace_id = ? AND ap3_request_id = ? LIMIT 1");
-  const listActiveStepsDue = sql("SELECT * FROM approvals_steps WHERE workspace_id = ? AND status = 'active' AND due_at IS NOT NULL AND due_at <= ? ORDER BY due_at ASC LIMIT ?");
+  const getStepsByAp3Meta = sql("SELECT * FROM approvals_steps WHERE workspace_id = ? AND assigned_meta_json LIKE ?");
+  const listActiveStepsDue = sql("SELECT * FROM approvals_steps WHERE workspace_id = ? AND status = 'active' AND due_at IS NOT NULL AND due_at <= ? ORDER BY due_at ASC, id ASC LIMIT ?");
+  const listWorkspacesWithActiveSteps = sql("SELECT DISTINCT workspace_id FROM approvals_steps WHERE status = 'active' ORDER BY workspace_id ASC");
   const putStep = sql(`INSERT INTO approvals_steps (
       workspace_id, id, request_id, step_order, label, mode, status, target_spec_json,
       assigned_user_ids_json, assigned_meta_json, active_at, due_at, reminded_at, escalated_at,
@@ -109,7 +106,7 @@ export function sqliteApprovals(database: SqliteDatabase): ApprovalsRepository {
     ON CONFLICT (workspace_id, message_id) DO UPDATE SET
       step_id = excluded.step_id, recipient_user_id = excluded.recipient_user_id`);
   const getChatCard = sql("SELECT * FROM approvals_chat_cards WHERE workspace_id = ? AND message_id = ?");
-  const listChatCardsForRequest = sql("SELECT * FROM approvals_chat_cards WHERE workspace_id = ? AND request_id = ? ORDER BY created_at ASC");
+  const listChatCardsForRequest = sql("SELECT * FROM approvals_chat_cards WHERE workspace_id = ? AND request_id = ? ORDER BY created_at ASC, message_id ASC");
 
   const getAwayDelegate = sql("SELECT * FROM approvals_away_delegates WHERE workspace_id = ? AND user_id = ?");
   const listAwayDelegates = sql("SELECT * FROM approvals_away_delegates WHERE workspace_id = ? ORDER BY user_id ASC");
@@ -198,11 +195,20 @@ export function sqliteApprovals(database: SqliteDatabase): ApprovalsRepository {
       return row ? approvalStepFromRow(row) : undefined;
     },
     getStepByAp3Request(workspaceId, ap3RequestId) {
-      const row = getStepByAp3.get(workspaceId, ap3RequestId) as ApprovalStepRow | undefined;
-      return row ? approvalStepFromRow(row) : undefined;
+      const direct = getStepByAp3.get(workspaceId, ap3RequestId) as ApprovalStepRow | undefined;
+      if (direct) return approvalStepFromRow(direct);
+      const candidates = getStepsByAp3Meta.all(workspaceId, `%${ap3RequestId}%`) as ApprovalStepRow[];
+      for (const row of candidates) {
+        const parsed = approvalStepFromRow(row);
+        if (parsed.assignedMeta.some((m) => m.ap3RequestId === ap3RequestId)) return parsed;
+      }
+      return undefined;
     },
     listActiveStepsDue(workspaceId, beforeMs, limit = 100) {
       return (listActiveStepsDue.all(workspaceId, beforeMs, limit) as ApprovalStepRow[]).map(approvalStepFromRow);
+    },
+    listWorkspacesWithActiveSteps() {
+      return (listWorkspacesWithActiveSteps.all() as { workspace_id: string }[]).map((row) => row.workspace_id);
     },
     putStep(step) { putStep.run(...approvalStepValues(step)); },
     deleteStepsForRequest(workspaceId, requestId) { deleteStepsForRequest.run(workspaceId, requestId); },

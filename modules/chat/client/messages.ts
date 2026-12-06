@@ -875,4 +875,10 @@ export default {
   "chat.approvalCard.approve": "Approve",
   "chat.approvalCard.decline": "Decline",
   "chat.approvalCard.open": "Open",
+  "chat.approvalCard.status.pending": "Pending",
+  "chat.approvalCard.status.approved": "Approved",
+  "chat.approvalCard.status.declined": "Declined",
+  "chat.approvalCard.status.returned": "Returned",
+  "chat.approvalCard.status.withdrawn": "Withdrawn",
+  "chat.approvalCard.status.expired": "Expired",
 } satisfies Record<string, string>;

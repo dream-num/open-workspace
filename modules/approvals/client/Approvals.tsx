@@ -33,10 +33,12 @@ export default function Approvals({ app, route }: AppPageProps) {
   const locale = useLocale();
   const session = useSession();
   const role = session?.principal?.workspace?.role;
-  const canManage =
+  const baseCanManage =
     role === "owner" ||
     role === "admin" ||
     Boolean(session?.principal?.scopes?.includes("admin"));
+  const [canManageFromServer, setCanManageFromServer] = useState(false);
+  const canManage = baseCanManage || canManageFromServer;
 
   const [, , segment = ""] = route.split("?")[0].split("/");
   const isTemplatesRoute = segment === "templates";
@@ -74,13 +76,14 @@ export default function Approvals({ app, route }: AppPageProps) {
   useEffect(() => {
     let live = true;
     void Promise.all([
-      approvalsApi.listTemplates({ includeAll: canManage }),
+      approvalsApi.listTemplates({ includeAll: true }),
       approvalsApi.listStarters(),
       approvalsApi.listHub({ view: "awaiting_me", state: "pending", limit: 100 }),
     ])
       .then(([tplRes, starterRes, awaitingRes]) => {
         if (!live) return;
         setTemplates(tplRes.templates);
+        setCanManageFromServer(Boolean(tplRes.canManageTemplates));
         setStarters(starterRes.starters);
         setAwaitingCount(awaitingRes.items.length);
       })
@@ -90,7 +93,7 @@ export default function Approvals({ app, route }: AppPageProps) {
     return () => {
       live = false;
     };
-  }, [canManage, refreshTick]);
+  }, [baseCanManage, refreshTick]);
 
   // Load unified hub list whenever view/filters change
   useEffect(() => {

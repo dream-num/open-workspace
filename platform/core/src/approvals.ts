@@ -68,6 +68,8 @@ export interface ApprovalLineItemColumn {
   label: string;
   type: "text" | "number" | "currency" | "date";
   required?: boolean;
+  min?: number;
+  max?: number;
 }
 
 export interface ApprovalFormField {
@@ -516,6 +518,15 @@ export function validateAndComputeFormValues(
               if (!Number.isFinite(num)) {
                 errors.push(`Field "${field.label}" row ${i + 1} "${col.label}" must be a valid number.`);
               } else {
+                if (col.type === "currency" && num < 0 && (col.min === undefined || col.min >= 0)) {
+                  errors.push(`Field "${field.label}" row ${i + 1} "${col.label}" must not be negative.`);
+                }
+                if (col.min !== undefined && num < col.min) {
+                  errors.push(`Field "${field.label}" row ${i + 1} "${col.label}" must be at least ${col.min}.`);
+                }
+                if (col.max !== undefined && num > col.max) {
+                  errors.push(`Field "${field.label}" row ${i + 1} "${col.label}" must be at most ${col.max}.`);
+                }
                 clean[col.id] = num;
                 if (field.sumColumnId === col.id) sum += num;
               }
@@ -548,6 +559,9 @@ export function validateAndComputeFormValues(
       if (!Number.isFinite(num)) {
         errors.push(`Field "${field.label}" must be a valid number.`);
       } else {
+        if (field.type === "currency" && num < 0 && (field.min === undefined || field.min >= 0)) {
+          errors.push(`Field "${field.label}" must not be negative.`);
+        }
         if (field.min !== undefined && num < field.min) errors.push(`Field "${field.label}" must be at least ${field.min}.`);
         if (field.max !== undefined && num > field.max) errors.push(`Field "${field.label}" must be at most ${field.max}.`);
         values[field.id] = num;
@@ -584,6 +598,13 @@ export function validateAndComputeFormValues(
       const parsed = Number(rawAmount);
       if (Number.isFinite(parsed)) amount = parsed;
     }
+    if (amount !== undefined && amount < 0) {
+      const amountField = schema.fields.find((f) => f.id === schema.amountFieldId);
+      if (!amountField || amountField.min === undefined || amountField.min >= 0) {
+        const msg = `Field "${amountField?.label ?? schema.amountFieldId}" must not be negative.`;
+        if (!errors.includes(msg)) errors.push(msg);
+      }
+    }
   }
   const currency =
     (schema.currencyFieldId && typeof values[schema.currencyFieldId] === "string" && String(values[schema.currencyFieldId]).trim()) ||
@@ -593,15 +614,31 @@ export function validateAndComputeFormValues(
   return { values, errors, ...(amount !== undefined ? { amount } : {}), currency };
 }
 
+/** Maximum nesting depth allowed when evaluating approval condition trees and branch chains. */
+export const MAX_APPROVAL_CHAIN_DEPTH = 16;
+
+function toStrictFiniteNumber(value: unknown): number | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") return undefined;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
 /** Evaluates a potentially nested condition expression against form values and requester context. */
 export function evaluateCondition(
   expr: ApprovalConditionExpr,
   values: Record<string, unknown>,
   contextData: Record<string, unknown> = {},
+  depth = 0,
 ): boolean {
-  if (expr.kind === "and") return expr.conditions.every((child) => evaluateCondition(child, values, contextData));
-  if (expr.kind === "or") return expr.conditions.some((child) => evaluateCondition(child, values, contextData));
-  if (expr.kind === "not") return !evaluateCondition(expr.condition, values, contextData);
+  if (depth > MAX_APPROVAL_CHAIN_DEPTH) return false;
+  if (expr.kind === "and") return expr.conditions.every((child) => evaluateCondition(child, values, contextData, depth + 1));
+  if (expr.kind === "or") return expr.conditions.some((child) => evaluateCondition(child, values, contextData, depth + 1));
+  if (expr.kind === "not") return !evaluateCondition(expr.condition, values, contextData, depth + 1);
 
   const actual = expr.field.startsWith("$") ? contextData[expr.field] : values[expr.field];
   const expected = expr.value;
@@ -610,14 +647,26 @@ export function evaluateCondition(
       return actual === expected || String(actual ?? "").toLowerCase() === String(expected ?? "").toLowerCase();
     case "neq":
       return !(actual === expected || String(actual ?? "").toLowerCase() === String(expected ?? "").toLowerCase());
-    case "gt":
-      return Number(actual) > Number(expected);
-    case "gte":
-      return Number(actual) >= Number(expected);
-    case "lt":
-      return Number(actual) < Number(expected);
-    case "lte":
-      return Number(actual) <= Number(expected);
+    case "gt": {
+      const a = toStrictFiniteNumber(actual);
+      const b = toStrictFiniteNumber(expected);
+      return a !== undefined && b !== undefined && a > b;
+    }
+    case "gte": {
+      const a = toStrictFiniteNumber(actual);
+      const b = toStrictFiniteNumber(expected);
+      return a !== undefined && b !== undefined && a >= b;
+    }
+    case "lt": {
+      const a = toStrictFiniteNumber(actual);
+      const b = toStrictFiniteNumber(expected);
+      return a !== undefined && b !== undefined && a < b;
+    }
+    case "lte": {
+      const a = toStrictFiniteNumber(actual);
+      const b = toStrictFiniteNumber(expected);
+      return a !== undefined && b !== undefined && a <= b;
+    }
     case "in":
       return Array.isArray(expected) && expected.some((item) => item === actual || String(item).toLowerCase() === String(actual ?? "").toLowerCase());
     case "contains":
@@ -633,7 +682,9 @@ export function flattenChainNodes(
   nodes: readonly ApprovalChainNode[],
   values: Record<string, unknown>,
   contextData: Record<string, unknown> = {},
+  depth = 0,
 ): ApprovalStepSpec[] {
+  if (depth > MAX_APPROVAL_CHAIN_DEPTH) return [];
   const result: ApprovalStepSpec[] = [];
   for (const node of nodes) {
     if (node.kind === "step") {
@@ -641,14 +692,14 @@ export function flattenChainNodes(
     } else if (node.kind === "branch") {
       let matched = false;
       for (const branch of node.branches) {
-        if (evaluateCondition(branch.when, values, contextData)) {
-          result.push(...flattenChainNodes(branch.steps, values, contextData));
+        if (evaluateCondition(branch.when, values, contextData, depth + 1)) {
+          result.push(...flattenChainNodes(branch.steps, values, contextData, depth + 1));
           matched = true;
           break;
         }
       }
       if (!matched && node.defaultSteps?.length) {
-        result.push(...flattenChainNodes(node.defaultSteps, values, contextData));
+        result.push(...flattenChainNodes(node.defaultSteps, values, contextData, depth + 1));
       }
     }
   }

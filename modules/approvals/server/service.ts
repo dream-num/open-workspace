@@ -33,8 +33,13 @@ import {
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { requestPage } from "@open-workspace/core/request";
-import { grantedAdminPrivilege, isUnrestrictedOrgAdmin } from "@open-workspace/server-core/admin-roles";
-import { agentCall } from "@open-workspace/server-core/agents";
+import {
+  grantedAdminPrivilege,
+  isUnrestrictedOrgAdmin,
+  type AdminPrivilegeService,
+} from "@open-workspace/server-core/admin-roles";
+import type { AdminScopeTarget } from "@open-workspace/core/departments";
+import { agentCall, type AgentAccounts } from "@open-workspace/server-core/agents";
 import type {
   ApprovalCardActionsPort,
   ApprovalChatCardView,
@@ -94,6 +99,8 @@ export interface ApprovalsServiceOptions {
   requests?: Requests;
   notifications?: Notifications;
   retention?: RetentionPort;
+  adminPrivileges?: () => AdminPrivilegeService | undefined;
+  agentAccounts?: () => AgentAccounts | undefined;
   orgRoles?: () => OrganizationRolesPort | undefined;
   driveApprovals?: () => DriveApprovalsPort | undefined;
   flowApprovals?: () => ApprovalFlowPort | undefined;
@@ -192,6 +199,10 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
           placements.set(id, { owner: req.requesterId, parents: [] });
           continue;
         }
+        if (context.role === "guest" || context.actor.kind === "service") {
+          placements.set(id, { owner: req.requesterId, parents: [], boundary: { id, hidden: true } });
+          continue;
+        }
         const audience = readAudienceOf(context.actor.id, req, steps, tmpl);
         if (!audience) {
           // Hidden boundary ensures authorization.check fails closed with 404/not_found even if any grant existed.
@@ -224,14 +235,17 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       for (const id of ids) {
         const tmpl = await repository.getTemplate(workspace, id);
         if (!tmpl) continue;
-        const isAdmin =
-          context.actor.kind === "system" ||
-          isUnrestrictedOrgAdmin(context) ||
-          tmpl.templateAdminIds.includes(context.actor.id) ||
-          Boolean(grantedAdminPrivilege(context));
-        if (isAdmin) {
+        if (context.actor.kind === "system") {
           placements.set(id, { owner: tmpl.createdBy, parents: [], boundary: { id, role: "manager" } });
-        } else if (tmpl.status === "published" && context.role !== "guest") {
+          continue;
+        }
+        if (context.role === "guest" || context.actor.kind === "service") {
+          placements.set(id, { owner: tmpl.createdBy, parents: [], boundary: { id, hidden: true } });
+          continue;
+        }
+        if (await canManageTemplateRecord(context, tmpl)) {
+          placements.set(id, { owner: tmpl.createdBy, parents: [], boundary: { id, role: "manager" } });
+        } else if (await canSubmitTemplate(context, tmpl)) {
           placements.set(id, { owner: tmpl.createdBy, parents: [], boundary: { id, role: "viewer" } });
         } else {
           placements.set(id, { owner: tmpl.createdBy, parents: [], boundary: { id, hidden: true } });
@@ -272,9 +286,57 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
   // ---------------------------------------------------------------------------
   // Admin scope authorization for templates (org admin vs department admin)
 
+  type ResolvedAdminScope = { mode: "organization" } | { mode: "department"; targets: AdminScopeTarget[] };
+
+  async function resolveTemplateManageScope(context: ExecutionContext): Promise<ResolvedAdminScope | undefined> {
+    if (context.role === "guest" || context.actor.kind === "service") return undefined;
+    if (context.actor.kind === "system" || isUnrestrictedOrgAdmin(context)) return { mode: "organization" };
+    const ctxGrant = grantedAdminPrivilege(context);
+    if (ctxGrant) return ctxGrant;
+    const privs = options.adminPrivileges?.();
+    if (!privs) return undefined;
+    return privs.scopeForPrivileges(context, ["approvals.templates.manage"]).catch(() => undefined);
+  }
+
+  async function scopeCoversDepartment(
+    workspaceId: string,
+    scope: ResolvedAdminScope,
+    scopeDepartmentId: string | null,
+  ): Promise<boolean> {
+    if (scope.mode === "organization") return true;
+    if (!scopeDepartmentId) return false;
+    const deptChain = memberships?.departmentChain
+      ? await memberships.departmentChain(workspaceId, { department: scopeDepartmentId }).catch(() => [])
+      : [scopeDepartmentId];
+    if (!deptChain.length) return false;
+    return scope.targets.some((target) => {
+      if (target.departmentId === scopeDepartmentId) return true;
+      return target.includeDescendants && deptChain.includes(target.departmentId);
+    });
+  }
+
+  async function canManageTemplateRecord(context: ExecutionContext, template: StoredApprovalTemplate): Promise<boolean> {
+    if (context.role === "guest" || context.actor.kind === "service") return false;
+    if (context.actor.kind === "system" || isUnrestrictedOrgAdmin(context)) return true;
+    if (template.templateAdminIds.includes(context.actor.id)) return true;
+    const scope = await resolveTemplateManageScope(context);
+    if (!scope) return false;
+    return scopeCoversDepartment(context.workspace, scope, template.scopeDepartmentId);
+  }
+
+  async function canManageAnyTemplate(context: ExecutionContext): Promise<boolean> {
+    if (context.role === "guest" || context.actor.kind === "service") return false;
+    if (await resolveTemplateManageScope(context)) return true;
+    const all = await repository.listTemplates(context.workspace);
+    return all.some((t) => t.templateAdminIds.includes(context.actor.id));
+  }
+
   async function assertCanManageTemplate(context: ExecutionContext, scopeDepartmentId: string | null): Promise<void> {
     if (context.actor.kind === "system" || isUnrestrictedOrgAdmin(context)) return;
-    const grant = grantedAdminPrivilege(context);
+    if (context.role === "guest" || context.actor.kind === "service") {
+      throw new WorkspaceError("forbidden", "Managing approval templates requires the approvals.templates.manage privilege.");
+    }
+    const grant = await resolveTemplateManageScope(context);
     if (grant?.mode === "organization") return;
     if (grant?.mode === "department") {
       if (!scopeDepartmentId) {
@@ -304,8 +366,12 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     throw new WorkspaceError("forbidden", "Managing approval templates requires the approvals.templates.manage privilege.");
   }
 
-  async function canSubmitTemplate(context: ExecutionContext, template: StoredApprovalTemplate): Promise<boolean> {
-    if (context.role === "guest") return false;
+  async function canSubmitTemplate(
+    context: ExecutionContext,
+    template: StoredApprovalTemplate,
+    audienceOverride?: ApprovalSubmitterAudience,
+  ): Promise<boolean> {
+    if (context.role === "guest" || context.actor.kind === "service") return false;
     if (template.status !== "published") return false;
     const userId = context.actor.id;
 
@@ -317,7 +383,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       if (!deptChain.includes(template.scopeDepartmentId)) return false;
     }
 
-    const aud = template.submitterAudience;
+    const aud = audienceOverride ?? template.submitterAudience;
     if (!aud || aud.kind === "everyone") return true;
     const ids = aud.ids ?? [];
     if (!ids.length) return true;
@@ -445,7 +511,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       description: input.description?.trim() ?? "",
       category: input.category?.trim() || "general",
       status: shouldPublish ? "published" : "draft",
-      activeVersion: 1,
+      activeVersion: shouldPublish ? 1 : 0,
       scopeDepartmentId: scopeDeptId,
       departmentOverrides: input.departmentOverrides ?? [],
       submitterAudience: input.submitterAudience ?? { kind: "everyone" },
@@ -467,28 +533,30 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       stored.flowId = await syncTemplateBackingFlow(context, stored, 1);
     }
 
-    const versionRow: StoredApprovalTemplateVersion = {
-      id: randomUUID(),
-      workspaceId: context.workspace,
-      templateId: id,
-      versionNumber: 1,
-      name: stored.name,
-      description: stored.description,
-      formSchema: stored.formSchema,
-      chainSpec: stored.chainSpec,
-      specialCases: stored.specialCases,
-      timeoutConfig: stored.timeoutConfig,
-      departmentOverrides: stored.departmentOverrides,
-      submitterAudience: stored.submitterAudience,
-      flowId: stored.flowId,
-      createdBy: context.actor.id,
-      createdAt: at,
-    };
+    const versionRow: StoredApprovalTemplateVersion | undefined = shouldPublish
+      ? {
+          id: randomUUID(),
+          workspaceId: context.workspace,
+          templateId: id,
+          versionNumber: 1,
+          name: stored.name,
+          description: stored.description,
+          formSchema: stored.formSchema,
+          chainSpec: stored.chainSpec,
+          specialCases: stored.specialCases,
+          timeoutConfig: stored.timeoutConfig,
+          departmentOverrides: stored.departmentOverrides,
+          submitterAudience: stored.submitterAudience,
+          flowId: stored.flowId,
+          createdBy: context.actor.id,
+          createdAt: at,
+        }
+      : undefined;
 
     await repository.atomically(async (store) => {
       await store.putTemplate(stored);
-      await store.putTemplateVersion(versionRow);
-      if (shouldPublish) {
+      if (versionRow) {
+        await store.putTemplateVersion(versionRow);
         await events.publish(context, approvalsEvents.templatePublished.type, {
           templateId: stored.id,
           slug: stored.slug,
@@ -502,7 +570,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
 
     noteAudit(context, {
       resource: { workspace: context.workspace, type: APPROVAL_TEMPLATE_RESOURCE, id: stored.id },
-      resourceRevision: 1,
+      resourceRevision: stored.activeVersion,
     });
 
     return templateViewOf(stored);
@@ -548,11 +616,14 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       ? [...new Set([context.actor.id, ...input.templateAdminIds])]
       : existing.templateAdminIds;
 
-    // Changing a published template bumps version when published so in-flight requests stay locked on their old version!
+    // Every published version in `approvals_template_versions` is strictly immutable (Finding #3):
+    // - Publishing ALWAYS allocates `maxVersion + 1` (even when re-publishing an archived template).
+    // - Saving draft edits (`publish: false`) updates `approvals_templates` ONLY, keeping `activeVersion`
+    //   and all existing published rows in `approvals_template_versions` completely untouched!
     const existingVersions = await repository.listTemplateVersions(context.workspace, existing.id);
-    const maxVersion = existingVersions.reduce((acc, v) => Math.max(acc, v.versionNumber), existing.activeVersion);
+    const maxVersion = existingVersions.reduce((acc, v) => Math.max(acc, v.versionNumber), 0);
     const shouldPublish = input.publish === true || (input.publish === undefined && existing.status === "published");
-    const nextVersion = existing.status === "published" && shouldPublish ? maxVersion + 1 : existing.activeVersion;
+    const nextVersion = shouldPublish ? maxVersion + 1 : existing.activeVersion;
 
     const updated: StoredApprovalTemplate = {
       ...existing,
@@ -578,28 +649,30 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       updated.flowId = await syncTemplateBackingFlow(context, updated, nextVersion);
     }
 
-    const snapshot: StoredApprovalTemplateVersion = {
-      id: randomUUID(),
-      workspaceId: context.workspace,
-      templateId: updated.id,
-      versionNumber: nextVersion,
-      name: updated.name,
-      description: updated.description,
-      formSchema: updated.formSchema,
-      chainSpec: updated.chainSpec,
-      specialCases: updated.specialCases,
-      timeoutConfig: updated.timeoutConfig,
-      departmentOverrides: updated.departmentOverrides,
-      submitterAudience: updated.submitterAudience,
-      flowId: updated.flowId,
-      createdBy: context.actor.id,
-      createdAt: at,
-    };
+    const snapshot: StoredApprovalTemplateVersion | undefined = shouldPublish
+      ? {
+          id: randomUUID(),
+          workspaceId: context.workspace,
+          templateId: updated.id,
+          versionNumber: nextVersion,
+          name: updated.name,
+          description: updated.description,
+          formSchema: updated.formSchema,
+          chainSpec: updated.chainSpec,
+          specialCases: updated.specialCases,
+          timeoutConfig: updated.timeoutConfig,
+          departmentOverrides: updated.departmentOverrides,
+          submitterAudience: updated.submitterAudience,
+          flowId: updated.flowId,
+          createdBy: context.actor.id,
+          createdAt: at,
+        }
+      : undefined;
 
     await repository.atomically(async (store) => {
       await store.putTemplate(updated);
-      await store.putTemplateVersion(snapshot);
-      if (shouldPublish) {
+      if (snapshot) {
+        await store.putTemplateVersion(snapshot);
         await events.publish(context, approvalsEvents.templatePublished.type, {
           templateId: updated.id,
           slug: updated.slug,
@@ -626,8 +699,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
 
     const at = now();
     const existingVersions = await repository.listTemplateVersions(context.workspace, existing.id);
-    const maxVersion = existingVersions.reduce((acc, v) => Math.max(acc, v.versionNumber), existing.activeVersion);
-    const nextVersion = existing.publishedAt !== null ? maxVersion + 1 : Math.max(1, existing.activeVersion);
+    const maxVersion = existingVersions.reduce((acc, v) => Math.max(acc, v.versionNumber), 0);
+    const nextVersion = maxVersion + 1;
 
     const flowId = await syncTemplateBackingFlow(context, existing, nextVersion);
     const updated: StoredApprovalTemplate = {
@@ -693,17 +766,47 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     context: ExecutionContext,
     filter: { status?: ApprovalTemplateStatus; category?: string; includeAll?: boolean } = {},
   ): Promise<ApprovalTemplateView[]> {
-    const isAdmin = context.actor.kind === "system" || isUnrestrictedOrgAdmin(context) || Boolean(grantedAdminPrivilege(context));
+    const manageScope = await resolveTemplateManageScope(context);
     const all = await repository.listTemplates(context.workspace, {
-      ...(filter.status ? { status: filter.status } : !filter.includeAll && !isAdmin ? { status: "published" } : {}),
+      ...(filter.status ? { status: filter.status } : {}),
       ...(filter.category ? { category: filter.category } : {}),
     });
     const out: ApprovalTemplateView[] = [];
     for (const tmpl of all) {
-      if (isAdmin || tmpl.templateAdminIds.includes(context.actor.id)) {
-        out.push(templateViewOf(tmpl));
-      } else if (await canSubmitTemplate(context, tmpl)) {
-        out.push(templateViewOf(tmpl));
+      const canManage =
+        context.actor.kind === "system" ||
+        isUnrestrictedOrgAdmin(context) ||
+        tmpl.templateAdminIds.includes(context.actor.id) ||
+        Boolean(manageScope && (await scopeCoversDepartment(context.workspace, manageScope, tmpl.scopeDepartmentId)));
+      if (canManage) {
+        if (filter.status || filter.includeAll !== false) {
+          out.push(templateViewOf(tmpl));
+        } else if (tmpl.status === "published") {
+          out.push(templateViewOf(tmpl));
+        }
+        continue;
+      }
+      if (tmpl.status === "published") {
+        const publishedSnap = tmpl.activeVersion > 0
+          ? await repository.getTemplateVersion(context.workspace, tmpl.id, tmpl.activeVersion)
+          : undefined;
+        if (await canSubmitTemplate(context, tmpl, publishedSnap?.submitterAudience)) {
+          out.push(
+            publishedSnap
+              ? templateViewOf({
+                  ...tmpl,
+                  name: publishedSnap.name,
+                  description: publishedSnap.description,
+                  formSchema: publishedSnap.formSchema,
+                  chainSpec: publishedSnap.chainSpec,
+                  specialCases: publishedSnap.specialCases,
+                  timeoutConfig: publishedSnap.timeoutConfig,
+                  departmentOverrides: publishedSnap.departmentOverrides,
+                  submitterAudience: publishedSnap.submitterAudience,
+                })
+              : templateViewOf(tmpl),
+          );
+        }
       }
     }
     return out;
@@ -715,16 +818,29 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
   ): Promise<{ template: ApprovalTemplateView; versions: ApprovalTemplateVersionView[] }> {
     const tmpl = await repository.getTemplate(context.workspace, id);
     if (!tmpl) throw new WorkspaceError("not_found", "Approval template not found.");
-    const isAdmin =
-      context.actor.kind === "system" ||
-      isUnrestrictedOrgAdmin(context) ||
-      Boolean(grantedAdminPrivilege(context)) ||
-      tmpl.templateAdminIds.includes(context.actor.id);
-    if (!isAdmin && !(await canSubmitTemplate(context, tmpl))) {
+    const canManage = await canManageTemplateRecord(context, tmpl);
+    const versions = await repository.listTemplateVersions(context.workspace, tmpl.id);
+    const activeSnap = tmpl.activeVersion > 0
+      ? versions.find((v) => v.versionNumber === tmpl.activeVersion)
+      : undefined;
+    if (!canManage && !(await canSubmitTemplate(context, tmpl, activeSnap?.submitterAudience))) {
       throw new WorkspaceError("not_found", "Approval template not found.");
     }
-    const versions = await repository.listTemplateVersions(context.workspace, tmpl.id);
-    return { template: templateViewOf(tmpl), versions: versions.map(templateVersionViewOf) };
+    const view =
+      !canManage && activeSnap
+        ? templateViewOf({
+            ...tmpl,
+            name: activeSnap.name,
+            description: activeSnap.description,
+            formSchema: activeSnap.formSchema,
+            chainSpec: activeSnap.chainSpec,
+            specialCases: activeSnap.specialCases,
+            timeoutConfig: activeSnap.timeoutConfig,
+            departmentOverrides: activeSnap.departmentOverrides,
+            submitterAudience: activeSnap.submitterAudience,
+          })
+        : templateViewOf(tmpl);
+    return { template: view, versions: versions.map(templateVersionViewOf) };
   }
 
   function listStarterTemplates() {
@@ -753,8 +869,11 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
   ): Promise<ApprovalRoutePreview> {
     const template = await repository.getTemplate(context.workspace, input.templateId);
     if (!template) throw new WorkspaceError("not_found", "Approval template not found.");
-    const isAdmin = isUnrestrictedOrgAdmin(context) || Boolean(grantedAdminPrivilege(context)) || template.templateAdminIds.includes(context.actor.id);
-    if (!isAdmin && !(await canSubmitTemplate(context, template))) {
+    const canManage = await canManageTemplateRecord(context, template);
+    const activeSnap = template.activeVersion > 0
+      ? await repository.getTemplateVersion(context.workspace, template.id, template.activeVersion)
+      : undefined;
+    if (!canManage && !(await canSubmitTemplate(context, template, activeSnap?.submitterAudience))) {
       throw new WorkspaceError("forbidden", "You are not permitted to submit requests under this approval template.");
     }
     const ver = input.templateVersion ?? template.activeVersion;
@@ -780,52 +899,103 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     return parts.join(" · ") || request.title;
   }
 
+  function allStepAp3Ids(step: StoredApprovalStep): string[] {
+    const ids = new Set<string>();
+    if (step.ap3RequestId) ids.add(step.ap3RequestId);
+    for (const m of step.assignedMeta) {
+      if (m.ap3RequestId) ids.add(m.ap3RequestId);
+    }
+    return [...ids];
+  }
+
+  async function withdrawStepAp3Requests(
+    workspaceId: string,
+    step: StoredApprovalStep,
+    reason: string,
+    excludeAp3Id?: string,
+  ): Promise<void> {
+    if (!requests) return;
+    for (const ap3Id of allStepAp3Ids(step)) {
+      if (excludeAp3Id && ap3Id === excludeAp3Id) continue;
+      await requests.withdraw(workspaceId, ap3Id, reason).catch(() => undefined);
+    }
+  }
+
   async function notifyStepAssigned(
     context: ExecutionContext,
     request: StoredApprovalRequest,
     step: StoredApprovalStep,
     templateName?: string | null,
+    onlyUserIds?: string[],
   ): Promise<void> {
     if (step.status !== "active" || !step.assignedUserIds.length) return;
-    const people = await peopleMap(request.workspaceId, [request.requesterId, ...step.assignedUserIds]);
+    const recipients = (onlyUserIds ? step.assignedUserIds.filter((uid) => onlyUserIds.includes(uid)) : step.assignedUserIds).filter(
+      (uid) => !step.decisions.some((d) => d.userId === uid && d.decision === "approved"),
+    );
+    if (!recipients.length) return;
+    const people = await peopleMap(request.workspaceId, [request.requesterId, ...recipients]);
     const requesterName = nameOf(people, request.requesterId);
     const summary = summaryTextOf(request, templateName);
     const link = `/#/approvals/${request.id}`;
 
-    // 1. Issue AP3 confirmation request so approvers can decide directly from a phone or link!
-    let ap3Id = step.ap3RequestId ?? undefined;
-    if (requests && !ap3Id) {
-      try {
-        const askContext: ExecutionContext = {
-          workspace: request.workspaceId,
-          role: "member",
-          actor: { id: request.requesterId, name: requesterName, kind: "person" },
-          scopes: ["read", "write"],
-          channel: context.channel,
-          requestId: randomUUID(),
-        };
-        const ap3 = await requests.ask(askContext, {
-          kind: "confirmation",
-          key: `approvals.request:${request.id}:${step.id}:r${request.resubmissionCount}:u${step.assignedUserIds.join(",")}`,
-          route: [step.assignedUserIds.map((id) => ({ kind: "person" as const, id }))],
-          escalateToAdministrators: false,
-          capability: "approvals.request.decide",
-          description: `Approval needed: ${request.title} (${step.label})`,
-          resource: { type: APPROVAL_REQUEST_RESOURCE, id: request.id, name: request.title },
-          shown: {
-            audience: `${step.label} — ${summary}`,
-          },
-          payload: {
-            approvalRequestId: request.id,
-            stepId: step.id,
-            templateId: request.templateId,
-          },
-          ...(step.dueAt ? { expiresAt: step.dueAt } : {}),
-        });
-        ap3Id = ap3.id;
-        await repository.putStep({ ...step, ap3RequestId: ap3.id });
-      } catch {
-        // AP3 phone/link creation is best-effort and must not fail the committed approval step.
+    // 1. Issue per-approver AP3 confirmation requests so every approver (including `"all"`-mode & dynamically added approvers)
+    //    has their own independent phone/link decision token without breaking co-approvers! (Finding #6)
+    const updatedMeta: StoredStepAssigneeMeta[] = step.assignedMeta.map((m) => ({ ...m }));
+    let metaChanged = false;
+    const ap3ByUser = new Map<string, string>();
+    for (const m of updatedMeta) {
+      if (m.ap3RequestId) ap3ByUser.set(m.userId, m.ap3RequestId);
+    }
+
+    if (requests) {
+      for (const uid of recipients) {
+        let meta = updatedMeta.find((m) => m.userId === uid);
+        if (!meta) {
+          meta = { userId: uid };
+          updatedMeta.push(meta);
+        }
+        if (meta.ap3RequestId) {
+          ap3ByUser.set(uid, meta.ap3RequestId);
+          continue;
+        }
+        try {
+          const askContext: ExecutionContext = {
+            workspace: request.workspaceId,
+            role: "member",
+            actor: { id: request.requesterId, name: requesterName, kind: "person" },
+            scopes: ["read", "write"],
+            channel: context.channel,
+            requestId: randomUUID(),
+          };
+          const ap3 = await requests.ask(askContext, {
+            kind: "confirmation",
+            key: `approvals.request:${request.id}:${step.id}:r${request.resubmissionCount}:e${step.escalatedAt ?? 0}:u${uid}`,
+            route: [[{ kind: "person" as const, id: uid }]],
+            escalateToAdministrators: false,
+            capability: "approvals.request.decide",
+            description: `Approval needed: ${request.title} (${step.label})`,
+            resource: { type: APPROVAL_REQUEST_RESOURCE, id: request.id, name: request.title },
+            shown: {
+              audience: `${step.label} — ${summary}`,
+            },
+            payload: {
+              approvalRequestId: request.id,
+              stepId: step.id,
+              approverUserId: uid,
+              templateId: request.templateId,
+            },
+            ...(step.dueAt ? { expiresAt: step.dueAt } : {}),
+          });
+          meta.ap3RequestId = ap3.id;
+          ap3ByUser.set(uid, ap3.id);
+          metaChanged = true;
+        } catch {
+          // AP3 phone/link creation is best-effort and must not fail the committed approval step.
+        }
+      }
+      if (metaChanged) {
+        const firstAp3 = updatedMeta.find((m) => m.ap3RequestId)?.ap3RequestId ?? step.ap3RequestId ?? null;
+        await repository.putStep({ ...step, assignedMeta: updatedMeta, ap3RequestId: firstAp3 });
       }
     }
 
@@ -834,9 +1004,10 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     if (chatCards) {
       try {
         if (await chatCards.available(request.workspaceId)) {
+          const firstAp3 = updatedMeta.find((m) => m.ap3RequestId)?.ap3RequestId ?? step.ap3RequestId ?? undefined;
           const delivered = await chatCards.postApprovalCard({
             workspace: request.workspaceId,
-            recipients: step.assignedUserIds,
+            recipients,
             requestId: request.id,
             stepId: step.id,
             title: request.title,
@@ -845,7 +1016,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
             summary,
             link,
             ...(step.dueAt ? { dueAt: step.dueAt } : {}),
-            ...(ap3Id ? { ap3RequestId: ap3Id } : {}),
+            ...(firstAp3 ? { ap3RequestId: firstAp3 } : {}),
           });
           const at = now();
           for (const d of delivered.deliveries) {
@@ -868,11 +1039,11 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     // 3. Push + mail notification
     if (notifications) {
       await notifications.notify(context, {
-        recipients: step.assignedUserIds,
+        recipients,
         includeActor: true,
         app: "approvals",
         category: "approval",
-        key: `approvals.assigned:${request.id}:${step.id}`,
+        key: `approvals.assigned:${request.id}:${step.id}:${onlyUserIds ? recipients.join(",") : step.escalatedAt ?? 0}`,
         title: { id: "approvals.notify.assigned", params: { title: request.title, step: step.label, requester: requesterName } },
         body: { id: "approvals.notify.summary", params: { summary } },
         link,
@@ -887,7 +1058,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     // 4. To-do reminders for each active approver
     const todos = options.todos?.();
     if (todos) {
-      for (const uid of step.assignedUserIds) {
+      for (const uid of recipients) {
         await todos.upsertApprovalTodo(context, {
           assigneeId: uid,
           approvalId: request.id,
@@ -1012,7 +1183,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
           userName: d.userName ?? nameOf(people, d.userId),
           ...(d.onBehalfOfUserId ? { onBehalfOfName: d.onBehalfOfName ?? nameOf(people, d.onBehalfOfUserId) } : {}),
         })),
-        ap3RequestId: s.ap3RequestId,
+        ap3RequestId: metaByUser.get(actorId)?.ap3RequestId ?? s.ap3RequestId,
         ...(s.notes.length ? { notes: s.notes } : {}),
       };
     });
@@ -1075,11 +1246,14 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     if (template.status !== "published") {
       throw new WorkspaceError("precondition_failed", "Requests can only be submitted against a published approval template.");
     }
-    if (!(await canSubmitTemplate(context, template))) {
+    const lockedVersion = template.activeVersion;
+    const versionSnap = lockedVersion > 0
+      ? await repository.getTemplateVersion(context.workspace, template.id, lockedVersion)
+      : undefined;
+    if (!(await canSubmitTemplate(context, template, versionSnap?.submitterAudience))) {
       throw new WorkspaceError("forbidden", "You are not in the submitter audience for this approval template.");
     }
 
-    const lockedVersion = template.activeVersion;
     const rules = await loadRulesForRequest(context.workspace, template, lockedVersion, context.actor.id);
     const preview = await resolveApprovalChain(
       { repository, memberships, orgRoles: options.orgRoles, calendarOoo: options.calendarOoo, now },
@@ -1101,8 +1275,12 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       ? await memberships.departmentChain(context.workspace, { user: context.actor.id }).catch(() => [])
       : [];
     const primaryDeptId = deptChain.length ? deptChain[deptChain.length - 1] : null;
-    const extraCopyTo = (input.copyToUserIds ?? []).filter(Boolean);
-    const copyToUserIds = [...new Set([...preview.copyTo.map((c) => c.userId), ...extraCopyTo])];
+    const rawExtraCopyTo = [...new Set((input.copyToUserIds ?? []).filter(Boolean))];
+    const validExtraCopyTo: string[] = [];
+    for (const uid of rawExtraCopyTo) {
+      if (await activeMemberCheck(context.workspace, uid)) validExtraCopyTo.push(uid);
+    }
+    const copyToUserIds = [...new Set([...preview.copyTo.map((c) => c.userId), ...validExtraCopyTo])];
 
     const title =
       input.title?.trim() ||
@@ -1145,7 +1323,15 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       });
     }
 
-    const allSkipped = activatedIndex === -1;
+    // Defensive security invariant (Finding #1): NEVER auto-approve when zero active non-submitter steps remain!
+    const activeStep = steps.find((s) => s.status === "active" && s.assignedUserIds.some((uid) => uid !== context.actor.id));
+    if (!activeStep || activatedIndex === -1) {
+      throw new WorkspaceError(
+        "precondition_failed",
+        "No eligible non-submitter approver remains for this request. Self-approval is not allowed.",
+      );
+    }
+
     const request: StoredApprovalRequest = {
       id: requestId,
       workspaceId: context.workspace,
@@ -1156,11 +1342,11 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       title,
       requesterId: context.actor.id,
       requesterDepartmentId: primaryDeptId,
-      status: allSkipped ? "approved" : "pending",
+      status: "pending",
       formValues: preview.computedValues,
       attachments: input.attachments ?? [],
       copyToUserIds,
-      currentStepIndex: allSkipped ? steps.length : activatedIndex,
+      currentStepIndex: activatedIndex,
       resolvedChain: {
         amount: preview.amount,
         currency: preview.currency,
@@ -1170,10 +1356,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       resubmissionCount: 0,
       createdAt: at,
       updatedAt: at,
-      completedAt: allSkipped ? at : null,
+      completedAt: null,
     };
-
-    const activeStep = steps.find((s) => s.status === "active");
 
     await repository.atomically(async (store) => {
       await store.putRequest(request);
@@ -1188,29 +1372,17 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         status: request.status,
       }, { subject: request.id });
 
-      if (activeStep) {
-        await events.publish(context, approvalsEvents.requestAssigned.type, {
-          requestId: request.id,
-          stepId: activeStep.id,
-          stepOrder: activeStep.stepOrder,
-          stepLabel: activeStep.label,
-          assignedUserIds: activeStep.assignedUserIds,
-          dueAt: activeStep.dueAt,
-        }, { subject: request.id });
-      } else {
-        await events.publish(context, approvalsEvents.requestCompleted.type, {
-          requestId: request.id,
-          templateId: request.templateId,
-          outcome: "approved",
-          requesterId: request.requesterId,
-          completedAt: at,
-        }, { subject: request.id });
-      }
+      await events.publish(context, approvalsEvents.requestAssigned.type, {
+        requestId: request.id,
+        stepId: activeStep.id,
+        stepOrder: activeStep.stepOrder,
+        stepLabel: activeStep.label,
+        assignedUserIds: activeStep.assignedUserIds,
+        dueAt: activeStep.dueAt,
+      }, { subject: request.id });
     });
 
-    if (activeStep) {
-      await notifyStepAssigned(context, request, activeStep, rules.templateName);
-    }
+    await notifyStepAssigned(context, request, activeStep, rules.templateName);
     if (copyToUserIds.length && notifications) {
       await notifications.notify(context, {
         recipients: copyToUserIds,
@@ -1239,6 +1411,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     context: ExecutionContext,
     request: StoredApprovalRequest,
     decision: "approved" | "declined",
+    templateDefaultCurrency?: string,
   ): Promise<{ id: string; name: string; delegationId: string } | undefined> {
     if (!agentCall(context)) return undefined;
 
@@ -1252,6 +1425,14 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     // Only the person's own personal Workspace Agent (never an OAuth app, service account, or bare agent).
     if (context.actor.kind !== "person" || !context.actor.agent || context.delegation) {
       throw refused();
+    }
+    // Verify the personal agent's account is active, unpaused (AGP-041), and belongs to this person!
+    const agentAccounts = options.agentAccounts?.();
+    if (agentAccounts) {
+      const account = await agentAccounts.of(context.workspace, context.actor.agent.id).catch(() => undefined);
+      if (!account || !account.active || account.pausedAt !== undefined || account.person !== context.actor.id) {
+        throw refused("Your personal Workspace Agent is paused or inactive and cannot decide approval requests.");
+      }
     }
     if (!request.templateId) {
       throw refused("Agents cannot decide ad-hoc approvals without an explicit template-scoped delegation.");
@@ -1269,13 +1450,23 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     if (decision === "declined" && !del.allowDecline) throw refused("Your explicit delegation does not allow declining this template.");
 
     if (del.maxAmount !== null) {
+      if (!Number.isFinite(del.maxAmount) || del.maxAmount < 0) {
+        throw refused("Agent delegation cap is invalid.");
+      }
       const reqAmount = typeof request.resolvedChain.amount === "number" ? request.resolvedChain.amount : 0;
-      const reqCurrency = typeof request.resolvedChain.currency === "string" ? request.resolvedChain.currency : "USD";
-      if (del.currency && del.currency.toUpperCase() !== reqCurrency.toUpperCase()) {
-        throw refused(`Delegation currency (${del.currency}) does not match request currency (${reqCurrency}).`);
+      if (!Number.isFinite(reqAmount) || reqAmount < 0) {
+        throw refused("Request monetary amount is negative or invalid and cannot be approved by an agent.");
+      }
+      const fallbackCurrency = templateDefaultCurrency?.trim().toUpperCase() || "USD";
+      const reqCurrency =
+        (typeof request.resolvedChain.currency === "string" && request.resolvedChain.currency.trim().toUpperCase()) ||
+        fallbackCurrency;
+      const expectedCurrency = (del.currency?.trim().toUpperCase()) || fallbackCurrency;
+      if (expectedCurrency !== reqCurrency) {
+        throw refused(`Delegation currency (${expectedCurrency}) does not match request currency (${reqCurrency}).`);
       }
       if (reqAmount > del.maxAmount) {
-        throw refused(`Request amount (${reqAmount} ${reqCurrency}) exceeds your agent delegation cap (${del.maxAmount} ${del.currency ?? reqCurrency}).`);
+        throw refused(`Request amount (${reqAmount} ${reqCurrency}) exceeds your agent delegation cap (${del.maxAmount} ${expectedCurrency}).`);
       }
     }
     return { id: context.actor.agent.id, name: context.actor.agent.name, delegationId: del.id };
@@ -1292,16 +1483,16 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     if (!enforceRoleConflicts) return;
     const orgRoles = options.orgRoles?.();
     if (!orgRoles) return;
-    const activeRoles = new Set<string>();
+    const heldRoles = await orgRoles.rolesHeldBy(workspaceId, actorId).catch(() => []);
+    const activeRoles = new Set<string>(heldRoles);
     const activeMeta = activeStep.assignedMeta.find((m) => m.userId === actorId);
     if (activeMeta?.roleId) activeRoles.add(activeMeta.roleId);
-    for (const r of await orgRoles.rolesHeldBy(workspaceId, actorId).catch(() => [])) activeRoles.add(r);
     if (!activeRoles.size) return;
 
     for (const prior of allSteps) {
       if (prior.id === activeStep.id) continue;
       if (!prior.decisions.some((d) => d.userId === actorId && d.decision === "approved")) continue;
-      const priorRoles = new Set<string>();
+      const priorRoles = new Set<string>(heldRoles);
       const priorMeta = prior.assignedMeta.find((m) => m.userId === actorId);
       if (priorMeta?.roleId) priorRoles.add(priorMeta.roleId);
       for (const rA of priorRoles) {
@@ -1330,11 +1521,20 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       ap3RequestId?: string;
     },
   ): Promise<ApprovalRequestDetail> {
-    const request = await repository.getRequest(context.workspace, input.requestId);
-    if (!request) throw new WorkspaceError("not_found", "Approval request not found.");
+    // Gate on strict B.4 read audience FIRST (uniform 404 prevents existence/status oracle) and run authorization.check!
+    const { request, steps, template } = await assertCanReadRequest(context, input.requestId);
+    const versionSnap =
+      request.templateId && request.templateVersion
+        ? await repository.getTemplateVersion(context.workspace, request.templateId, request.templateVersion)
+        : undefined;
 
-    // HARD SECURITY INVARIANT: check agent never-list / AX1 explicit template delegation FIRST!
-    const decidedByAgent = await verifyAgentDecisionDelegation(context, request, input.decision);
+    // HARD SECURITY INVARIANT: check agent standing + never-list / AX1 explicit template delegation!
+    const decidedByAgent = await verifyAgentDecisionDelegation(
+      context,
+      request,
+      input.decision,
+      versionSnap?.formSchema.defaultCurrency ?? template?.formSchema.defaultCurrency,
+    );
 
     if (request.requesterId === context.actor.id) {
       throw new WorkspaceError("forbidden", "Nobody can approve or decline their own approval request.");
@@ -1343,7 +1543,6 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       throw new WorkspaceError("conflict", `This approval request is already ${request.status}.`);
     }
 
-    const steps = await repository.listSteps(context.workspace, request.id);
     const activeStep = input.stepId
       ? steps.find((s) => s.id === input.stepId && s.status === "active")
       : steps.find((s) => s.status === "active");
@@ -1357,17 +1556,13 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       throw new WorkspaceError("conflict", "You have already recorded an approval on this step.");
     }
 
-    const template = request.templateId ? await repository.getTemplate(context.workspace, request.templateId) : undefined;
-    const versionSnap =
-      request.templateId && request.templateVersion
-        ? await repository.getTemplateVersion(context.workspace, request.templateId, request.templateVersion)
-        : undefined;
     const specialCases = normalizeSpecialCases(versionSnap?.specialCases ?? template?.specialCases);
 
     await assertNoRuntimeSodConflict(context.workspace, context.actor.id, activeStep, steps, specialCases.separationOfDuties.enforceRoleConflicts);
 
     const at = now();
     const meta = activeStep.assignedMeta.find((m) => m.userId === context.actor.id);
+    const actorAp3Id = meta?.ap3RequestId;
     const people = await peopleMap(context.workspace, [context.actor.id, ...(meta?.onBehalfOfUserId ? [meta.onBehalfOfUserId] : [])]);
 
     const decisionRecord: ApprovalStepDecision = {
@@ -1381,7 +1576,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       ...(decidedByAgent ? { decidedByAgent } : {}),
       decidedAt: at,
       via: input.via ?? (context.channel === "mcp" ? "mcp" : context.channel === "cli" ? "cli" : context.channel === "automation" ? "automation" : "web"),
-      ...(input.ap3RequestId || activeStep.ap3RequestId ? { ap3RequestId: input.ap3RequestId ?? activeStep.ap3RequestId! } : {}),
+      ...(input.ap3RequestId || actorAp3Id || activeStep.ap3RequestId ? { ap3RequestId: input.ap3RequestId ?? actorAp3Id ?? activeStep.ap3RequestId! } : {}),
     };
 
     const updatedDecisions = [...activeStep.decisions, decisionRecord];
@@ -1390,15 +1585,33 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       activeStep.mode === "any_one" ||
       activeStep.assignedUserIds.every((uid) => updatedDecisions.some((d) => d.userId === uid && d.decision === "approved"));
 
+    // Update per-approver AP3 tracking cleanly: when step stays open ("all" mode), keep undecided approvers' AP3 tokens live!
+    const nextAssignedMeta: StoredStepAssigneeMeta[] = activeStep.assignedMeta.map((m) => {
+      if (stepDone || m.userId === context.actor.id) {
+        const copy = { ...m };
+        delete copy.ap3RequestId;
+        return copy;
+      }
+      return { ...m };
+    });
+    const remainingAp3 = stepDone ? null : (nextAssignedMeta.find((m) => m.ap3RequestId)?.ap3RequestId ?? null);
+
     const updatedActiveStep: StoredApprovalStep = {
       ...activeStep,
       status: !stepDone ? "active" : input.decision === "declined" ? "declined" : "approved",
+      assignedMeta: nextAssignedMeta,
+      ap3RequestId: remainingAp3,
       decisions: updatedDecisions,
     };
 
-    // Determine next active step(s), applying Special Case 2 (duplicate approver auto-pass!)
+    // Determine next active step(s), applying Special Case 2 (duplicate approver auto-pass) STRICTLY within the current submission cycle! (Finding #5)
+    const lastReturnedOrder = steps.reduce(
+      (maxOrder, s) => (s.status === "returned" ? Math.max(maxOrder, s.stepOrder) : maxOrder),
+      -1,
+    );
     const approvedUsersSoFar = new Set<string>();
     for (const s of steps) {
+      if (s.stepOrder <= lastReturnedOrder) continue;
       const decs = s.id === activeStep.id ? updatedDecisions : s.decisions;
       for (const d of decs) if (d.decision === "approved") approvedUsersSoFar.add(d.userId);
     }
@@ -1470,8 +1683,6 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       completedAt,
     };
 
-    const withdrawAp3Id = stepDone && activeStep.ap3RequestId && activeStep.ap3RequestId !== input.ap3RequestId ? activeStep.ap3RequestId : undefined;
-
     await repository.atomically(async (store) => {
       await store.putRequest(updatedRequest);
       for (const s of stepsToSave) await store.putStep(s);
@@ -1507,9 +1718,11 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }
     });
 
-    // Post-commit side effects
-    if (withdrawAp3Id && requests) {
-      await requests.withdraw(context.workspace, withdrawAp3Id, `Step decided as ${input.decision}.`).catch(() => undefined);
+    // Post-commit side effects: withdraw all open AP3 requests if step is done, OR only this approver's AP3 request if step continues!
+    if (stepDone) {
+      await withdrawStepAp3Requests(context.workspace, activeStep, `Step decided as ${input.decision}.`, input.ap3RequestId);
+    } else if (actorAp3Id && actorAp3Id !== input.ap3RequestId && requests) {
+      await requests.withdraw(context.workspace, actorAp3Id, `Approver decided as ${input.decision}.`).catch(() => undefined);
     }
     await completeTodosForUsers(context.workspace, request.id, stepDone ? activeStep.assignedUserIds : [context.actor.id]);
 
@@ -1555,12 +1768,11 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     const comment = input.comment?.trim();
     if (!comment) throw new WorkspaceError("invalid_input", "A comment explaining what changes are needed is required when returning a request.");
 
-    const request = await repository.getRequest(context.workspace, input.requestId);
-    if (!request) throw new WorkspaceError("not_found", "Approval request not found.");
+    // Gate on strict B.4 read audience FIRST (uniform 404 prevents existence/status oracle).
+    const { request, steps, template } = await assertCanReadRequest(context, input.requestId);
     if (request.status !== "pending") {
       throw new WorkspaceError("conflict", `Cannot return a request that is ${request.status}.`);
     }
-    const steps = await repository.listSteps(context.workspace, request.id);
     const activeStep = input.stepId
       ? steps.find((s) => s.id === input.stepId && s.status === "active")
       : steps.find((s) => s.status === "active");
@@ -1583,9 +1795,16 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       via: "web",
     };
 
+    const clearedMeta = activeStep.assignedMeta.map((m) => {
+      const copy = { ...m };
+      delete copy.ap3RequestId;
+      return copy;
+    });
     const updatedStep: StoredApprovalStep = {
       ...activeStep,
       status: "returned",
+      assignedMeta: clearedMeta,
+      ap3RequestId: null,
       decisions: [...activeStep.decisions, returnDecision],
     };
     const updatedRequest: StoredApprovalRequest = {
@@ -1616,9 +1835,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }, { subject: request.id });
     });
 
-    if (activeStep.ap3RequestId && requests) {
-      await requests.withdraw(context.workspace, activeStep.ap3RequestId, `Returned to submitter: ${comment}`).catch(() => undefined);
-    }
+    await withdrawStepAp3Requests(context.workspace, activeStep, `Returned to submitter: ${comment}`);
     await completeTodosForUsers(context.workspace, request.id, activeStep.assignedUserIds);
 
     if (notifications) {
@@ -1639,7 +1856,6 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
 
     const freshSteps = await repository.listSteps(context.workspace, request.id);
     await recordLearningTrajectory(context, updatedRequest, "edited", freshSteps);
-    const template = request.templateId ? await repository.getTemplate(context.workspace, request.templateId) : undefined;
     return buildRequestDetail(context, updatedRequest, freshSteps, template);
   }
 
@@ -1653,8 +1869,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       note?: string;
     },
   ): Promise<ApprovalRequestDetail> {
-    const request = await repository.getRequest(context.workspace, input.requestId);
-    if (!request) throw new WorkspaceError("not_found", "Approval request not found.");
+    // Gate on strict B.4 read audience FIRST (uniform 404 prevents existence/status oracle).
+    const { request, steps: existingSteps, template } = await assertCanReadRequest(context, input.requestId);
     if (request.requesterId !== context.actor.id) {
       throw new WorkspaceError("forbidden", "Only the original submitter may edit and resubmit a returned request.");
     }
@@ -1664,7 +1880,6 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     if (!request.templateId || !request.templateVersion) {
       throw new WorkspaceError("precondition_failed", "Cannot resubmit a request without a locked template version.");
     }
-    const template = await repository.getTemplate(context.workspace, request.templateId);
     if (!template) throw new WorkspaceError("not_found", "Approval template not found.");
 
     // Re-evaluate under the EXACT locked templateVersion that the request originally started with!
@@ -1682,7 +1897,6 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       });
     }
 
-    const existingSteps = await repository.listSteps(context.workspace, request.id);
     const at = now();
     const escalateMs = rules.specialCases.timeouts.escalateAfterHours * 3_600_000;
     const nextResubCount = request.resubmissionCount + 1;
@@ -1727,13 +1941,21 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       newSteps.push(step);
     }
 
+    // Defensive security invariant (Finding #1): NEVER auto-approve when zero active non-submitter steps remain!
+    if (!activatedStep || !activatedStep.assignedUserIds.some((uid) => uid !== request.requesterId)) {
+      throw new WorkspaceError(
+        "precondition_failed",
+        "No eligible non-submitter approver remains after resubmission. Self-approval is not allowed.",
+      );
+    }
+
     const updatedRequest: StoredApprovalRequest = {
       ...request,
       title: input.title?.trim() || request.title,
-      status: activatedStep ? "pending" : "approved",
+      status: "pending",
       formValues: preview.computedValues,
       attachments: input.attachments ?? request.attachments,
-      currentStepIndex: activatedStep ? activatedStep.stepOrder : nextOrder,
+      currentStepIndex: activatedStep.stepOrder,
       resolvedChain: {
         ...request.resolvedChain,
         amount: preview.amount,
@@ -1742,7 +1964,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       },
       resubmissionCount: nextResubCount,
       updatedAt: at,
-      completedAt: activatedStep ? null : at,
+      completedAt: null,
     };
 
     const resubmitComment: StoredApprovalComment = {
@@ -1763,30 +1985,18 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       await store.putRequest(updatedRequest);
       await store.addComment(resubmitComment);
 
-      if (activatedStep) {
-        await events.publish(context, approvalsEvents.requestAssigned.type, {
-          requestId: request.id,
-          stepId: activatedStep.id,
-          stepOrder: activatedStep.stepOrder,
-          stepLabel: activatedStep.label,
-          assignedUserIds: activatedStep.assignedUserIds,
-          dueAt: activatedStep.dueAt,
-        }, { subject: request.id });
-      } else {
-        await events.publish(context, approvalsEvents.requestCompleted.type, {
-          requestId: request.id,
-          templateId: request.templateId,
-          outcome: "approved",
-          requesterId: request.requesterId,
-          completedAt: at,
-        }, { subject: request.id });
-      }
+      await events.publish(context, approvalsEvents.requestAssigned.type, {
+        requestId: request.id,
+        stepId: activatedStep.id,
+        stepOrder: activatedStep.stepOrder,
+        stepLabel: activatedStep.label,
+        assignedUserIds: activatedStep.assignedUserIds,
+        dueAt: activatedStep.dueAt,
+      }, { subject: request.id });
     });
 
     void staleWaitingIds;
-    if (activatedStep) {
-      await notifyStepAssigned(context, updatedRequest, activatedStep, rules.templateName);
-    }
+    await notifyStepAssigned(context, updatedRequest, activatedStep, rules.templateName);
 
     const freshSteps = await repository.listSteps(context.workspace, request.id);
     return buildRequestDetail(context, updatedRequest, freshSteps, template);
@@ -1796,8 +2006,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     context: ExecutionContext,
     input: { requestId: string; reason?: string },
   ): Promise<ApprovalRequestDetail> {
-    const request = await repository.getRequest(context.workspace, input.requestId);
-    if (!request) throw new WorkspaceError("not_found", "Approval request not found.");
+    // Gate on strict B.4 read audience FIRST (uniform 404 prevents existence/status oracle).
+    const { request, steps, template } = await assertCanReadRequest(context, input.requestId);
     if (request.requesterId !== context.actor.id) {
       throw new WorkspaceError("forbidden", "Only the submitter may withdraw this approval request.");
     }
@@ -1806,7 +2016,6 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     }
 
     const at = now();
-    const steps = await repository.listSteps(context.workspace, request.id);
     const activeSteps = steps.filter((s) => s.status === "active");
     const updated: StoredApprovalRequest = {
       ...request,
@@ -1836,13 +2045,10 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     });
 
     for (const s of activeSteps) {
-      if (s.ap3RequestId && requests) {
-        await requests.withdraw(context.workspace, s.ap3RequestId, "Withdrawn by submitter.").catch(() => undefined);
-      }
+      await withdrawStepAp3Requests(context.workspace, s, "Withdrawn by submitter.");
       await completeTodosForUsers(context.workspace, request.id, s.assignedUserIds);
     }
 
-    const template = request.templateId ? await repository.getTemplate(context.workspace, request.templateId) : undefined;
     return buildRequestDetail(context, updated, steps, template);
   }
 
@@ -1881,8 +2087,12 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     if (orgRoles) {
       const candidateRoles = await orgRoles.rolesHeldBy(context.workspace, input.userId).catch(() => []);
       for (const s of steps) {
+        if (s.status === "skipped") continue;
         if (!s.assignedUserIds.includes(input.userId) && !s.decisions.some((d) => d.userId === input.userId)) continue;
-        const stepRoles = s.assignedMeta.filter((m) => m.userId === input.userId && m.roleId).map((m) => m.roleId!);
+        const stepRoles = new Set<string>([
+          ...s.assignedMeta.filter((m) => m.userId === input.userId && m.roleId).map((m) => m.roleId!),
+          ...candidateRoles,
+        ]);
         for (const rA of stepRoles) {
           for (const rB of candidateRoles) {
             if (rA === rB) continue;
@@ -1898,6 +2108,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     const at = now();
     const position = input.position ?? "current_step";
     let stepToNotify: StoredApprovalStep | undefined;
+    let notifyOnlyUsers: string[] | undefined;
 
     await repository.atomically(async (store) => {
       if (position === "current_step" && activeStep) {
@@ -1911,6 +2122,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
           notes: [...activeStep.notes, `Added approver ${input.userId} by ${context.actor.id}`],
         };
         stepToNotify = updatedStep;
+        notifyOnlyUsers = [input.userId];
         await store.putStep(updatedStep);
       } else {
         // Insert a new step immediately after the current active step and shift later waiting steps!
@@ -1964,7 +2176,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     });
 
     if (stepToNotify) {
-      await notifyStepAssigned(context, request, stepToNotify, template?.name);
+      await notifyStepAssigned(context, request, stepToNotify, template?.name, notifyOnlyUsers);
     }
 
     const freshSteps = await repository.listSteps(context.workspace, request.id);
@@ -2215,7 +2427,9 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
           canDecide: awaitingMe && !agentCall(context),
           canReturn: awaitingMe && !agentCall(context),
           canWithdraw: sentByMe && (req.status === "pending" || req.status === "returned"),
-          ...(activeStep?.ap3RequestId ? { ap3RequestId: activeStep.ap3RequestId } : {}),
+          ...(activeStep?.assignedMeta.find((m) => m.userId === actorId)?.ap3RequestId || activeStep?.ap3RequestId
+            ? { ap3RequestId: activeStep.assignedMeta.find((m) => m.userId === actorId)?.ap3RequestId ?? activeStep.ap3RequestId! }
+            : {}),
           ...(activeStep?.dueAt ? { dueAt: activeStep.dueAt } : {}),
           link: `/#/approvals/${req.id}`,
           createdAt: req.createdAt,
@@ -2456,13 +2670,13 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
   async function setAwayDelegate(
     context: ExecutionContext,
     input: { delegateUserId?: string | null; startsAt?: number; endsAt?: number; reason?: string; active?: boolean },
-  ): Promise<ApprovalDelegateView | { cleared: true }> {
+  ): Promise<ApprovalDelegateView | null> {
     if (agentCall(context)) {
       throw new WorkspaceError("forbidden", "Away delegation must be configured by the person themselves, never by an agent.");
     }
     if (!input.delegateUserId || input.active === false) {
       await repository.deleteAwayDelegate(context.workspace, context.actor.id);
-      return { cleared: true };
+      return null;
     }
     if (input.delegateUserId === context.actor.id) {
       throw new WorkspaceError("invalid_input", "You cannot delegate approvals to yourself.");
@@ -2534,6 +2748,12 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       return { revoked: true, templateId: input.templateId };
     }
 
+    if (input.maxAmount !== undefined && input.maxAmount !== null) {
+      if (!Number.isFinite(input.maxAmount) || input.maxAmount < 0) {
+        throw new WorkspaceError("invalid_input", "Agent delegation maxAmount must be a non-negative finite number.");
+      }
+    }
+
     const at = now();
     const existing = await repository.getAgentDelegation(context.workspace, context.actor.id, input.templateId);
     const stored: StoredApprovalAgentDelegation = {
@@ -2573,6 +2793,13 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     input: { olderThanDays?: number; dryRun?: boolean } = {},
   ): Promise<{ inspected: number; preservedByHoldOrRule: number; purged: number; dryRun: boolean; preservedIds: string[] }> {
     await assertCanManageTemplate(context, null);
+    // Fail closed (Finding #8): NEVER purge operational approval records when BP21 retention / legal holds service is unavailable!
+    if (!retention) {
+      throw new WorkspaceError(
+        "not_configured",
+        "Retention and legal holds service is not available; refusing to purge approval records.",
+      );
+    }
     const olderThanDays = Math.max(1, input.olderThanDays ?? 365);
     const cutoff = now() - olderThanDays * 86_400_000;
     const dryRun = input.dryRun === true;
@@ -2588,39 +2815,74 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
 
     for (const req of candidates) {
       const steps = await repository.listSteps(context.workspace, req.id);
-      const userIds = [...new Set([req.requesterId, ...steps.flatMap((s) => s.assignedUserIds)])];
-      let blocked = false;
-      if (retention) {
-        const decision = await retention.canDeleteByPolicy(context, {
-          app: "drive",
-          resourceId: req.id,
-          ...(req.templateId ? { containerId: req.templateId } : {}),
-          userIds,
-          createdAt: req.createdAt,
-          asOf: now(),
-        });
-        if (!decision.allowed) blocked = true;
-      }
-      if (blocked) {
+      const userIds = [
+        ...new Set(
+          [
+            req.requesterId,
+            ...req.copyToUserIds,
+            ...steps.flatMap((s) => [
+              ...s.assignedUserIds,
+              ...s.assignedMeta.flatMap((m) => [m.userId, ...(m.onBehalfOfUserId ? [m.onBehalfOfUserId] : [])]),
+              ...s.decisions.flatMap((d) => [d.userId, ...(d.onBehalfOfUserId ? [d.onBehalfOfUserId] : [])]),
+            ]),
+          ].filter(Boolean),
+        ),
+      ];
+      const decision = await retention.canDeleteByPolicy(context, {
+        app: "approvals",
+        resourceId: req.id,
+        ...(req.templateId ? { containerId: req.templateId } : {}),
+        userIds,
+        createdAt: req.createdAt,
+        asOf: now(),
+      });
+      if (!decision.allowed) {
         preserved++;
         preservedIds.push(req.id);
         continue;
       }
       if (!dryRun) {
         await repository.deleteRequest(context.workspace, req.id);
-        if (retention) {
-          await retention.recordPolicyDeletion(context, {
-            app: "drive",
-            resourceType: APPROVAL_REQUEST_RESOURCE,
-            resourceId: req.id,
-            count: 1,
-          }).catch(() => undefined);
-        }
+        await options.learning?.()?.markSourceDeleted(context.workspace, APPROVAL_REQUEST_RESOURCE, req.id).catch(() => undefined);
+        await retention.recordPolicyDeletion(context, {
+          app: "approvals",
+          resourceType: APPROVAL_REQUEST_RESOURCE,
+          resourceId: req.id,
+          count: 1,
+        }).catch(() => undefined);
       }
       purged++;
     }
 
     return { inspected: candidates.length, preservedByHoldOrRule: preserved, purged, dryRun, preservedIds };
+  }
+
+  async function hasStepSodConflictForUser(
+    workspaceId: string,
+    userId: string,
+    steps: StoredApprovalStep[],
+    enforceRoleConflicts: boolean,
+  ): Promise<boolean> {
+    if (!enforceRoleConflicts) return false;
+    const orgRoles = options.orgRoles?.();
+    if (!orgRoles) return false;
+    const candidateRoles = await orgRoles.rolesHeldBy(workspaceId, userId).catch(() => []);
+    if (!candidateRoles.length) return false;
+    for (const s of steps) {
+      if (!s.decisions.some((d) => d.userId === userId && d.decision === "approved")) continue;
+      const priorRoles = new Set<string>([
+        ...s.assignedMeta.filter((m) => m.userId === userId && m.roleId).map((m) => m.roleId!),
+        ...candidateRoles,
+      ]);
+      for (const rA of priorRoles) {
+        for (const rB of candidateRoles) {
+          if (rA === rB) continue;
+          const conflict = await orgRoles.conflictsBetween(workspaceId, rA, rB).catch(() => undefined);
+          if (conflict) return true;
+        }
+      }
+    }
+    return false;
   }
 
   async function sweepTimeouts(workspaceId: string, atMs = now()): Promise<{ reminded: number; escalated: number; expired: number }> {
@@ -2645,6 +2907,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         ? await repository.getTemplateVersion(workspaceId, req.templateId, req.templateVersion)
         : undefined;
       const tc = ver?.timeoutConfig ?? tmpl?.timeoutConfig ?? defaultTimeoutConfig();
+      const specialCases = normalizeSpecialCases(ver?.specialCases ?? tmpl?.specialCases);
       const remindAt = active.activeAt + tc.remindAfterHours * 3_600_000;
       const escalateAt = active.dueAt ?? active.activeAt + tc.escalateAfterHours * 3_600_000;
 
@@ -2667,9 +2930,14 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         }
       } else if (active.escalatedAt === null && atMs >= escalateAt) {
         if (tc.action === "expire") {
+          const clearedMeta = active.assignedMeta.map((m) => {
+            const copy = { ...m };
+            delete copy.ap3RequestId;
+            return copy;
+          });
           await repository.atomically(async (store) => {
             await store.putRequest({ ...req, status: "expired", updatedAt: atMs, completedAt: atMs });
-            await store.putStep({ ...active, escalatedAt: atMs });
+            await store.putStep({ ...active, assignedMeta: clearedMeta, ap3RequestId: null, escalatedAt: atMs });
             await events.publish(sysContext, approvalsEvents.requestCompleted.type, {
               requestId: req.id,
               templateId: req.templateId,
@@ -2678,24 +2946,46 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
               completedAt: atMs,
             }, { subject: req.id });
           });
+          await withdrawStepAp3Requests(workspaceId, active, "Approval request expired after SLA timeout.");
+          await completeTodosForUsers(workspaceId, req.id, active.assignedUserIds);
           expired++;
         } else {
-          // Escalate to next-level manager or template admins
-          let targets: string[] = [];
+          // Escalate to active, non-submitter, non-SoD next-level manager or template admins (Finding #13)
+          const rawTargets: string[] = [];
           if (tc.action === "escalate_next_level" && memberships?.managerOf) {
             for (const uid of active.assignedUserIds) {
               const mgr = await memberships.managerOf(workspaceId, uid).catch(() => undefined);
-              if (mgr && mgr !== req.requesterId && !active.assignedUserIds.includes(mgr)) targets.push(mgr);
+              if (mgr && mgr !== req.requesterId && !active.assignedUserIds.includes(mgr)) rawTargets.push(mgr);
             }
           }
+          const filterTargets = async (candidates: string[]): Promise<string[]> => {
+            const eligible: string[] = [];
+            for (const uid of new Set(candidates)) {
+              if (!uid || uid === req.requesterId) continue;
+              if (!(await activeMemberCheck(workspaceId, uid))) continue;
+              if (await hasStepSodConflictForUser(workspaceId, uid, steps, specialCases.separationOfDuties.enforceRoleConflicts)) continue;
+              eligible.push(uid);
+            }
+            return eligible;
+          };
+
+          let targets = await filterTargets(rawTargets);
           if (!targets.length) {
-            targets = (tmpl?.templateAdminIds ?? []).filter((uid) => uid !== req.requesterId);
+            const fallbackPool = tmpl?.templateAdminIds.length
+              ? tmpl.templateAdminIds
+              : (await memberships?.administrators?.(workspaceId).catch(() => []) ?? []);
+            targets = await filterTargets(fallbackPool);
           }
           if (targets.length) {
+            // Withdraw stale AP3 tokens & complete prior approvers' To-dos BEFORE issuing fresh escalation notifications!
+            await withdrawStepAp3Requests(workspaceId, active, `Escalated after ${tc.escalateAfterHours}h SLA timeout.`);
+            await completeTodosForUsers(workspaceId, req.id, active.assignedUserIds);
+
             const reassigned: StoredApprovalStep = {
               ...active,
-              assignedUserIds: [...new Set(targets)],
-              assignedMeta: [...new Set(targets)].map((userId) => ({ userId })),
+              assignedUserIds: targets,
+              assignedMeta: targets.map((userId) => ({ userId })),
+              ap3RequestId: null,
               escalatedAt: atMs,
               dueAt: atMs + tc.escalateAfterHours * 3_600_000,
               notes: [...active.notes, `Escalated after ${tc.escalateAfterHours}h SLA timeout (${tc.source})`],
@@ -2718,6 +3008,14 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }
     }
     return { reminded, escalated, expired };
+  }
+
+  async function sweepTimeoutsForContext(
+    context: ExecutionContext,
+    input: { atMs?: number } = {},
+  ): Promise<{ reminded: number; escalated: number; expired: number }> {
+    await assertCanManageTemplate(context, null);
+    return sweepTimeouts(context.workspace, input.atMs ?? now());
   }
 
   // ---------------------------------------------------------------------------
@@ -2751,48 +3049,68 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
   }
 
   const cardActionsPort: ApprovalCardActionsPort = {
-    async cardState(context, requestId) {
-      const req = await repository.getRequest(context.workspace, requestId);
+    async cardState(context, input) {
+      if (context.role === "guest" || context.actor.kind === "service") return undefined;
+      const card = await repository.getChatCard(context.workspace, input.messageId);
+      if (!card || card.requestId !== input.requestId) return undefined;
+      if (input.conversationId && card.conversationId !== input.conversationId) return undefined;
+      const req = await repository.getRequest(context.workspace, card.requestId);
       if (!req) return undefined;
       const steps = await repository.listSteps(context.workspace, req.id);
       const tmpl = req.templateId ? await repository.getTemplate(context.workspace, req.templateId) : undefined;
       if (!readAudienceOf(context.actor.id, req, steps, tmpl)) return undefined;
+      const cardStep = steps.find((s) => s.id === card.stepId);
       const active = steps.find((s) => s.status === "active");
-      const lastDec = [...steps].reverse().flatMap((s) => s.decisions).at(-1);
+      const lastDec = cardStep?.decisions.at(-1) ?? [...steps].reverse().flatMap((s) => s.decisions).at(-1);
       const people = await peopleMap(context.workspace, [req.requesterId, ...(lastDec ? [lastDec.userId] : [])]);
+      const stepIsActiveNow = Boolean(active && active.id === card.stepId);
       const canDecide = Boolean(
         !agentCall(context) &&
+          context.actor.kind === "person" &&
           req.status === "pending" &&
-          active &&
-          active.assignedUserIds.includes(context.actor.id) &&
+          stepIsActiveNow &&
+          card.recipientUserId === context.actor.id &&
+          active!.assignedUserIds.includes(context.actor.id) &&
           context.actor.id !== req.requesterId &&
-          !active.decisions.some((d) => d.userId === context.actor.id && d.decision === "approved"),
+          !active!.decisions.some((d) => d.userId === context.actor.id && d.decision === "approved"),
       );
       return {
         requestId: req.id,
-        stepId: active?.id ?? steps.at(-1)?.id ?? "",
+        stepId: card.stepId,
         title: req.title,
         requesterName: nameOf(people, req.requesterId),
         summary: summaryTextOf(req, tmpl?.name),
         status: req.status,
         canDecide,
         link: `/#/approvals/${req.id}`,
-        ...(active?.dueAt ? { dueAt: active.dueAt } : {}),
+        ...(stepIsActiveNow && active?.dueAt ? { dueAt: active.dueAt } : {}),
         ...(lastDec ? { decidedByName: lastDec.userName ?? nameOf(people, lastDec.userId) } : {}),
       };
     },
     async decideFromCard(context, input): Promise<ApprovalChatCardView> {
-      // Strictly verify signed-in person and active assignment — never trust card payload!
-      if (agentCall(context) || context.actor.kind !== "person") {
+      // Strictly verify signed-in person, card binding, stepId, conversationId, and active assignment! (Finding #9)
+      if (agentCall(context) || context.actor.kind !== "person" || context.role === "guest") {
         throw new WorkspaceError("forbidden", "Approval Chat cards can only be decided by a signed-in person.");
       }
+      const card = await repository.getChatCard(context.workspace, input.messageId);
+      if (!card || card.requestId !== input.requestId || card.conversationId !== input.conversationId) {
+        throw new WorkspaceError("not_found", "Approval card not found or does not match this message.");
+      }
+      if (card.recipientUserId !== context.actor.id) {
+        throw new WorkspaceError("forbidden", "This approval card was issued to a different approver.");
+      }
       await decideRequest(context, {
-        requestId: input.requestId,
+        requestId: card.requestId,
+        stepId: card.stepId,
         decision: input.decision,
         ...(input.comment ? { comment: input.comment } : {}),
         via: "chat_card",
       });
-      const state = await cardActionsPort.cardState(context, input.requestId);
+      const state = await cardActionsPort.cardState(context, {
+        requestId: card.requestId,
+        messageId: card.messageId,
+        conversationId: card.conversationId,
+      });
       if (!state) throw new WorkspaceError("not_found", "Approval request not found.");
       return state;
     },
@@ -2805,6 +3123,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     archiveTemplate,
     listTemplates,
     getTemplate,
+    canManageAnyTemplate,
     listStarterTemplates,
     previewRoute,
     createRequest,
@@ -2825,6 +3144,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     listAgentDelegations,
     sweepRetention,
     sweepTimeouts,
+    sweepTimeoutsForContext,
     cardActionsPort,
   };
 }

@@ -32,6 +32,7 @@ Use this runbook when setting up or maintaining approval templates, conditional 
 4. Bind and sync submissions to an administrator-owned Univer Bases smart table with `capability:approvals.reporting.sync` (records are automatically locked read-only via Bases record permissions).
 5. Archive retired templates without deleting historical requests using `capability:approvals.template.archive`.
 6. Preview or run a BP21 retention expiry sweep with `capability:approvals.retention.sweep` (`dryRun: true` first; ask the administrator before deleting data, and verify active legal holds and keep rules preserve protected records).
+7. Manually trigger or verify the approval SLA timeout reminder and escalation sweep with `capability:approvals.timeouts.sweep` (in addition to the automatic background sweep).
 
 ## Outside the workspace
 

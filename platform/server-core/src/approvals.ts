@@ -57,10 +57,13 @@ export const APPROVAL_CHAT_CARDS = token<ApprovalChatCardsPort>(
 
 /** Provided by `modules/approvals/server` so `modules/chat` can hydrate live card state and dispatch verified card actions. */
 export interface ApprovalCardActionsPort {
-  cardState(context: ExecutionContext, requestId: string): Promise<ApprovalChatCardView | undefined>;
+  cardState(
+    context: ExecutionContext,
+    input: { requestId: string; messageId: string; conversationId?: string },
+  ): Promise<ApprovalChatCardView | undefined>;
   decideFromCard(
     context: ExecutionContext,
-    input: { requestId: string; decision: "approved" | "declined"; comment?: string },
+    input: { requestId: string; messageId: string; conversationId: string; decision: "approved" | "declined"; comment?: string },
   ): Promise<ApprovalChatCardView>;
 }
 

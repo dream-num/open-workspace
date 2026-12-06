@@ -277,7 +277,7 @@ function ApprovalCardView({ card, conversationId, messageId }: { card: ChatAppro
           <button type="button" className="text-button" disabled={busy} onClick={() => void decide("approved")}>{t("chat.approvalCard.approve")}</button>
           <button type="button" className="text-button" disabled={busy} onClick={() => void decide("declined")}>{t("chat.approvalCard.decline")}</button>
         </span>
-      : <span className="ch-chip" role="status">{live.status}</span>}
+      : <span className="ch-chip" role="status">{t(`chat.approvalCard.status.${live.status}`)}</span>}
     <a className="text-button" href={live.link}>{t("chat.approvalCard.open")}</a>
     {error && <span className="ch-error" role="alert">{error}</span>}
   </div>;

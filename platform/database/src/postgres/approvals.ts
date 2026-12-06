@@ -86,12 +86,7 @@ export function postgresApprovals(database: PostgresDatabase): ApprovalsReposito
           workspace_id, id, template_id, version_number, name, description, form_schema_json, chain_spec_json,
           special_cases_json, timeout_config_json, department_overrides_json, submitter_audience_json,
           flow_id, created_by, created_at
-        ) VALUES (${ph(15)})
-        ON CONFLICT (workspace_id, template_id, version_number) DO UPDATE SET
-          name = excluded.name, description = excluded.description, form_schema_json = excluded.form_schema_json,
-          chain_spec_json = excluded.chain_spec_json, special_cases_json = excluded.special_cases_json,
-          timeout_config_json = excluded.timeout_config_json, department_overrides_json = excluded.department_overrides_json,
-          submitter_audience_json = excluded.submitter_audience_json, flow_id = excluded.flow_id`, approvalTemplateVersionValues(version));
+        ) VALUES (${ph(15)})`, approvalTemplateVersionValues(version));
     },
 
     listRequests: async (on, workspaceId, filter = {}) => {
@@ -139,11 +134,19 @@ export function postgresApprovals(database: PostgresDatabase): ApprovalsReposito
       return row ? approvalStepFromRow(row) : undefined;
     },
     getStepByAp3Request: async (on, workspaceId, ap3RequestId) => {
-      const row = (await on.query<ApprovalStepRow>("SELECT * FROM approvals_steps WHERE workspace_id = $1 AND ap3_request_id = $2 LIMIT 1", [workspaceId, ap3RequestId])).rows[0];
-      return row ? approvalStepFromRow(row) : undefined;
+      const direct = (await on.query<ApprovalStepRow>("SELECT * FROM approvals_steps WHERE workspace_id = $1 AND ap3_request_id = $2 LIMIT 1", [workspaceId, ap3RequestId])).rows[0];
+      if (direct) return approvalStepFromRow(direct);
+      const candidates = (await on.query<ApprovalStepRow>("SELECT * FROM approvals_steps WHERE workspace_id = $1 AND assigned_meta_json LIKE $2", [workspaceId, `%${ap3RequestId}%`])).rows;
+      for (const row of candidates) {
+        const parsed = approvalStepFromRow(row);
+        if (parsed.assignedMeta.some((m) => m.ap3RequestId === ap3RequestId)) return parsed;
+      }
+      return undefined;
     },
     listActiveStepsDue: async (on, workspaceId, beforeMs, limit = 100) =>
-      (await on.query<ApprovalStepRow>("SELECT * FROM approvals_steps WHERE workspace_id = $1 AND status = 'active' AND due_at IS NOT NULL AND due_at <= $2 ORDER BY due_at ASC LIMIT $3", [workspaceId, beforeMs, limit])).rows.map(approvalStepFromRow),
+      (await on.query<ApprovalStepRow>('SELECT * FROM approvals_steps WHERE workspace_id = $1 AND status = \'active\' AND due_at IS NOT NULL AND due_at <= $2 ORDER BY due_at ASC, id COLLATE "C" ASC LIMIT $3', [workspaceId, beforeMs, limit])).rows.map(approvalStepFromRow),
+    listWorkspacesWithActiveSteps: async (on) =>
+      (await on.query<{ workspace_id: string }>('SELECT DISTINCT workspace_id FROM approvals_steps WHERE status = \'active\' ORDER BY workspace_id COLLATE "C" ASC')).rows.map((row) => row.workspace_id),
     putStep: async (on, step) => {
       await on.query(`INSERT INTO approvals_steps (
           workspace_id, id, request_id, step_order, label, mode, status, target_spec_json,
@@ -184,7 +187,7 @@ export function postgresApprovals(database: PostgresDatabase): ApprovalsReposito
       return (await on.query<ApprovalChatCardRow>("SELECT * FROM approvals_chat_cards WHERE workspace_id = $1 AND message_id = ANY($2::text[])", [workspaceId, messageIds])).rows.map(approvalChatCardFromRow);
     },
     listChatCardsForRequest: async (on, workspaceId, requestId) =>
-      (await on.query<ApprovalChatCardRow>("SELECT * FROM approvals_chat_cards WHERE workspace_id = $1 AND request_id = $2 ORDER BY created_at ASC", [workspaceId, requestId])).rows.map(approvalChatCardFromRow),
+      (await on.query<ApprovalChatCardRow>('SELECT * FROM approvals_chat_cards WHERE workspace_id = $1 AND request_id = $2 ORDER BY created_at ASC, message_id COLLATE "C" ASC', [workspaceId, requestId])).rows.map(approvalChatCardFromRow),
 
     getAwayDelegate: async (on, workspaceId, userId) => {
       const row = (await on.query<ApprovalAwayDelegateRow>("SELECT * FROM approvals_away_delegates WHERE workspace_id = $1 AND user_id = $2", [workspaceId, userId])).rows[0];

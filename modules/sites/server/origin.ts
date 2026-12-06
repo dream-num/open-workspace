@@ -173,7 +173,12 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     if (!rest.length) return reply.redirect(`/t/${given}/`, 301);
     reply.header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff").header("Referrer-Policy", "no-referrer");
     const ticket = (await tickets()).read(given);
-    const refuse = (status: number, title: string, text: string) => reply.code(status).type("text/html; charset=utf-8").send(page(title, text));
+    const refuse = (status: number, title: string, text: string) => {
+      if (!reply.hasHeader("content-security-policy")) {
+        reply.header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+      }
+      return reply.code(status).type("text/html; charset=utf-8").send(page(title, text));
+    };
     if (!ticket || ticket.p) return refuse(403, "This view has ended", "Open the Site again from the workspace.");
     const assets = await origin();
     reply.header("Content-Security-Policy", [
@@ -230,7 +235,12 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     if (!rest.length) return reply.redirect(`/p/${given}/`, 301);
     reply.header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff").header("Referrer-Policy", "no-referrer");
     const ticket = (await tickets()).read(given);
-    const refuse = (status: number, title: string, text: string) => reply.code(status).type("text/html; charset=utf-8").send(page(title, text));
+    const refuse = (status: number, title: string, text: string) => {
+      if (!reply.hasHeader("content-security-policy")) {
+        reply.header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+      }
+      return reply.code(status).type("text/html; charset=utf-8").send(page(title, text));
+    };
     if (!ticket || !ticket.p || !ticket.r) return refuse(403, "This view has ended", "Open the public Site link again.");
     const assets = await origin();
     reply.header("Content-Security-Policy", [
@@ -408,6 +418,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
   // Unauthenticated public Site frame launch (BP38; ORG-BP-004): serves ONLY explicitly public published Sites
   // whose organization enables `sites.publicPublishing`. Never exposes private bindings or Drive files.
   app.post<{ Body: { site?: string; domain?: string; page?: string; language?: string } }>(`${API}/sites/public-frame`, {
+    bodyLimit: 16 * 1024,
     schema: {
       summary: "Open an anonymous public Site frame without signing in", tags: ["sites"],
       body: {
@@ -472,6 +483,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
   });
 
   app.post<{ Body: { site: string; ticket: string } }>(`${API}/sites/public-frame-info`, {
+    bodyLimit: 16 * 1024,
     schema: {
       tags: ["sites"], summary: "Read a public Site frame's display information",
       body: { type: "object", required: ["site", "ticket"], additionalProperties: false, properties: {
@@ -533,7 +545,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
   }, async (request, reply) => {
     const who = contextFor(request.principal!, "page", request.id);
     const ticket = (await tickets()).read(request.body.ticket);
-    if (!ticket || ticket.a !== workspaceOrigin(request) || ticket.s !== request.body.site || ticket.w !== who.workspace || ticket.u !== who.actor.id) {
+    if (!ticket || ticket.p || ticket.a !== workspaceOrigin(request) || ticket.s !== request.body.site || ticket.w !== who.workspace || ticket.u !== who.actor.id) {
       return reply.code(403).send({ code: "forbidden", message: "This frame is unavailable." });
     }
     reply.header("Cache-Control", "no-store");

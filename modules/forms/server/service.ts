@@ -80,6 +80,7 @@ export interface FormsServiceOptions {
 }
 
 const RATE_WINDOW_MS = 60_000;
+const PUBLIC_LOOKUP_IP_LIMIT_PER_MINUTE = 120;
 const MAX_UPLOAD_HARD_CAP = 100 * 1024 * 1024;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const MIME_TYPE_RE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
@@ -256,6 +257,7 @@ export function createFormsService(options: FormsServiceOptions) {
   const now = options.now ?? Date.now;
   const submitRateLimiter = new FormsPublicRateLimiter();
   const challengeRateLimiter = new FormsPublicRateLimiter();
+  const publicLookupRateLimiter = new FormsPublicRateLimiter();
   const inflightUnchallenged = new Map<string, number>();
   const uploadFolderLocks = new Map<string, Promise<string>>();
   let lastPrunedAt = 0;
@@ -1159,6 +1161,15 @@ export function createFormsService(options: FormsServiceOptions) {
       publicToken: string,
       clientIp: string,
     ): Promise<RespondentFormView> {
+      const ts = now();
+      const clientHash = hashClientIp(signingKey(), clientIp);
+      const lookupCheck = publicLookupRateLimiter.check(`public-get:ip:${clientHash}`, PUBLIC_LOOKUP_IP_LIMIT_PER_MINUTE, ts);
+      if (!lookupCheck.allowed) {
+        throw new WorkspaceError("rate_limited", "Too many public form requests from your network address. Please wait a minute and try again.", {
+          retryable: true,
+          retryAfter: lookupCheck.retryAfterSeconds,
+        });
+      }
       const form = await repository.getFormByPublicToken(publicToken);
       if (!form || form.status !== "published" || form.publishing.audience.kind !== "public") {
         throw new WorkspaceError("not_found", "This public form is unavailable.");
@@ -1176,10 +1187,8 @@ export function createFormsService(options: FormsServiceOptions) {
         });
       }
 
-      const ts = now();
       await maybePrunePublicState(ts);
       const windowStart = Math.floor(ts / RATE_WINDOW_MS) * RATE_WINDOW_MS;
-      const clientHash = hashClientIp(signingKey(), clientIp);
       const memIpHits = submitRateLimiter.count(`${form.workspaceId}:${form.id}:ip:${clientHash}`, ts);
       const dbIpHits = await repository.getRateLimitCount(form.workspaceId, form.id, `ip:${clientHash}`, windowStart);
       const ipHits = Math.max(memIpHits, dbIpHits);
@@ -1212,6 +1221,15 @@ export function createFormsService(options: FormsServiceOptions) {
     },
 
     async issuePublicChallenge(publicToken: string, clientIp: string): Promise<PublicChallengePayload> {
+      const ts = now();
+      const clientHash = hashClientIp(signingKey(), clientIp);
+      const preCheck = publicLookupRateLimiter.check(`public-challenge:ip:${clientHash}`, PUBLIC_LOOKUP_IP_LIMIT_PER_MINUTE, ts);
+      if (!preCheck.allowed) {
+        throw new WorkspaceError("rate_limited", "Too many verification challenge requests. Please wait a minute and try again.", {
+          retryable: true,
+          retryAfter: preCheck.retryAfterSeconds,
+        });
+      }
       const form = await repository.getFormByPublicToken(publicToken);
       if (!form || form.status !== "published" || form.publishing.audience.kind !== "public") {
         throw new WorkspaceError("not_found", "This public form is unavailable.");
@@ -1236,9 +1254,7 @@ export function createFormsService(options: FormsServiceOptions) {
       };
       await ensureClosedNotExpired(form, publicContext);
 
-      const ts = now();
       await maybePrunePublicState(ts);
-      const clientHash = hashClientIp(signingKey(), clientIp);
       const chCheck = challengeRateLimiter.checkTwo(
         `${form.workspaceId}:${form.id}:ch-ip:${clientHash}`,
         pol.publicRateLimitPerIpPerMinute,
@@ -1278,6 +1294,15 @@ export function createFormsService(options: FormsServiceOptions) {
       showSubmitAnother: boolean;
       allowEditAfterSubmit: boolean;
     }> {
+      const ts = now();
+      const clientHash = hashClientIp(signingKey(), input.clientIp);
+      const preCheck = publicLookupRateLimiter.check(`public-submit:ip:${clientHash}`, PUBLIC_LOOKUP_IP_LIMIT_PER_MINUTE, ts);
+      if (!preCheck.allowed) {
+        throw new WorkspaceError("rate_limited", "Too many submissions from your network address. Please wait a minute and try again.", {
+          retryable: true,
+          retryAfter: preCheck.retryAfterSeconds,
+        });
+      }
       const form = await repository.getFormByPublicToken(input.publicToken);
       if (!form || form.status !== "published" || form.publishing.audience.kind !== "public") {
         throw new WorkspaceError("not_found", "This public form is unavailable.");
@@ -1304,9 +1329,7 @@ export function createFormsService(options: FormsServiceOptions) {
       await ensureClosedNotExpired(form, publicContext);
 
       // Rate limit checks (bounded atomic LRU in-memory + DB persistence) & local HMAC-verified challenge.
-      const ts = now();
       const windowStart = Math.floor(ts / RATE_WINDOW_MS) * RATE_WINDOW_MS;
-      const clientHash = hashClientIp(signingKey(), input.clientIp);
       const memIpKey = `${form.workspaceId}:${form.id}:ip:${clientHash}`;
       const memFormKey = `${form.workspaceId}:${form.id}:form:all`;
 

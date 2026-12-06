@@ -19,6 +19,7 @@ import {
   type ModelEvaluationMetrics, type ModelEvaluationRecord, type ModelRolloutRule, type TrlMessage,
 } from "@open-workspace/core/learning";
 import { administers } from "@open-workspace/core/organization";
+import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
 import { contextFor, type Capability } from "@open-workspace/server-core/capabilities";
@@ -81,6 +82,7 @@ export interface LearningServiceOptions {
   audit: AuditRepository;
   events?: Events;
   notifications?: Notifications;
+  adminPrivileges?: AdminPrivilegeService;
   memberships?: Memberships;
   retention?: RetentionPort;
   ontology?: () => OntologyInfoPort | undefined;
@@ -465,9 +467,17 @@ function buildSampleFromCapture(capture: LearningCapture, targetKind: LearningDa
 }
 
 export function createLearningService(options: LearningServiceOptions): LearningService {
-  const { repository, modelsRepository, secrets, tasks, audit, events, notifications, memberships, retention, ontology, governance, blobs, s3Uploader, declaredUses, evaluateModel, runsQueues, testing } = options;
+  const { repository, modelsRepository, secrets, tasks, audit, events, notifications, adminPrivileges, memberships, retention, ontology, governance, blobs, s3Uploader, declaredUses, evaluateModel, runsQueues, testing } = options;
   const now = options.now ?? Date.now;
   const providerFor = options.providerFor ?? sdkProvider;
+
+  const hasLearningAdmin = async (context: ExecutionContext): Promise<boolean> => {
+    if (administers(context.role) || context.scopes.includes("admin")) return true;
+    if (!adminPrivileges) return false;
+    if (await adminPrivileges.isUnrestrictedAdmin(context)) return true;
+    const scope = await adminPrivileges.scopeForPrivileges(context, ["models.learning.manage"]);
+    return scope?.mode === "organization";
+  };
 
   const assertNoErasedContributors = async (workspace: string, releaseId: string) => {
     const [contributors, erasedIds] = await Promise.all([
@@ -1280,7 +1290,9 @@ export function createLearningService(options: LearningServiceOptions): Learning
     }, async (input, context) => {
       const targetUser = input.userId?.trim() || context.actor.id;
       if (targetUser !== context.actor.id) {
-        requireAdmin(context);
+        if (!await hasLearningAdmin(context)) {
+          throw forbidden("Only an organization administrator can request learning data erasure for another member.");
+        }
       } else {
         requireMemberPerson(context);
       }
@@ -2623,12 +2635,12 @@ export function createLearningService(options: LearningServiceOptions): Learning
       if (principal.kind !== "person" || principal.via) {
         return reply.code(403).send({ code: "forbidden", message: "Learning dataset packages can only be downloaded by a signed-in administrator in person." });
       }
-      if (!administers(principal.workspace?.role) && !principal.scopes.includes("admin")) {
-        return reply.code(403).send({ code: "forbidden", message: "Only an organization administrator can download learning dataset packages." });
-      }
       const execContext = contextFor(principal, "http", request.id);
       if (agentCall(execContext)) {
         return reply.code(403).send({ code: "forbidden", message: "Learning dataset packages can only be downloaded by a signed-in administrator in person." });
+      }
+      if (!await hasLearningAdmin(execContext)) {
+        return reply.code(403).send({ code: "forbidden", message: "Only an organization administrator can download learning dataset packages." });
       }
       if (!blobs) {
         return reply.code(503).send({ code: "not_configured", message: "Export blob storage is not configured." });

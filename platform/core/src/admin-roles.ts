@@ -195,6 +195,7 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
       "models.connections.manage",
       "models.budget.manage",
       "models.features.manage",
+      "models.learning.manage",
       "knowledge.ontology.manage",
       "localization.packs.manage",
       "region.residency.manage",

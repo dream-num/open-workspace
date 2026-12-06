@@ -3,6 +3,7 @@ import { combinedPolicy, limitsForCall, organizationPolicy, policyKeys, policySe
 import { policyCapabilitiesOf, policyEvents, tellPolicyChanges } from "./policies.ts";
 import { translateSettings } from "@open-workspace/core/configuration";
 import { learningEvents } from "@open-workspace/core/learning";
+import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
@@ -46,7 +47,7 @@ export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG],
-    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, LEARNING_REPOSITORY, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
+    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, ADMIN_PRIVILEGES, LEARNING_REPOSITORY, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
     provides: [MODELS, LEARNING_CAPTURE],
     events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents],
     configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings], { "zh-CN": settingsZhCN }),
@@ -77,6 +78,14 @@ export const models: ServerModule = {
         description: "Enables, disables, and acknowledges organization AI features.",
         acts: ["read", "edit", "enable", "disable"],
         resourceKinds: ["models.feature"],
+        departmentScopable: false,
+      },
+      {
+        id: "models.learning.manage",
+        name: "Learning data, evaluations & model rollouts",
+        description: "Configures learning data capture policies, curates and approves dataset releases, exports training packages, runs model evaluations, and manages gradual model rollouts.",
+        acts: ["read", "create", "edit", "delete", "set_policy", "approve", "export", "run_once", "restore"],
+        resourceKinds: ["models.learning"],
         departmentScopable: false,
       },
     ],
@@ -120,6 +129,7 @@ export const models: ServerModule = {
       audit,
       events,
       notifications,
+      adminPrivileges: services.find(ADMIN_PRIVILEGES),
       memberships: services.find(MEMBERSHIPS),
       retention: services.find(RETENTION_PORT),
       ontology: () => services.find(ONTOLOGY_INFO),

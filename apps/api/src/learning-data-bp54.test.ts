@@ -775,6 +775,32 @@ for (const engine of engines) {
       const trlFileMap = readZipArchive(adaDownload.rawPayload);
       assert.deepEqual(validateLearningExportPackage(trlFileMap, "trl_jsonl"), { valid: true, errors: [] });
 
+      // BP57A privilege integration: custom admin role with `models.learning.manage` can administer learning data & download exports,
+      // while unrelated admin capabilities stay blocked and revocation takes immediate effect.
+      assert.equal((await capability("models.learning.policy.list", {}, dave)).status, 403);
+      assert.equal((await server.app.inject({ method: "GET", url: expTrl.downloadUrl!, headers: { host: new URL(PAGE).host, ...dave } })).statusCode, 403);
+      const learningRole = await ok<{ id: string }>("admin.role.create", {
+        name: "Learning Data Steward",
+        description: "Manages learning data policies, datasets and exports only.",
+        privileges: ["models.learning.manage"],
+      }, ada);
+      const learningAssign = await ok<{ id: string }>("admin.role.assignment.assign", {
+        roleId: learningRole.id,
+        principalKind: "user",
+        principalId: "carol",
+        scopeKind: "organization",
+      }, ada);
+      assert.equal((await capability("models.learning.policy.list", {}, carol)).status, 200, "delegated models.learning.manage holder can read learning policies");
+      assert.equal((await server.app.inject({ method: "GET", url: expTrl.downloadUrl!, headers: { host: new URL(PAGE).host, ...carol } })).statusCode, 200,
+        "delegated models.learning.manage holder can download learning export ZIP");
+      assert.equal((await capability("admin.role.create", {
+        name: "Unauthorized Role",
+        privileges: ["models.learning.manage"],
+      }, carol)).status, 403, "delegated models.learning.manage holder cannot exercise unrelated admin privileges");
+      await ok("admin.role.assignment.revoke", { id: learningAssign.id }, ada);
+      assert.equal((await server.app.inject({ method: "GET", url: expTrl.downloadUrl!, headers: { host: new URL(PAGE).host, ...carol } })).statusCode, 403,
+        "revoking models.learning.manage immediately blocks learning export ZIP download");
+
       // 4. OpenAI DPO export on same preference release -> lossless round-trip check!
       const expOpenAiCreated = await ok<LearningExportJob>("models.learning.export.create", { releaseId: prefRel.id, target: "download", format: "openai_dpo" }, ada);
       const expOpenAi = await waitExportDone(expOpenAiCreated.id);

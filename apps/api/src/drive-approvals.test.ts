@@ -362,7 +362,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
   test(`BP55 Step 1 (${engine}): directory targets (group, manager, department_head, role hook), per-dept/group policies, AP3 & MCP`, async (context) => {
     const env = await setup(context, engine);
-    const { ok, createFile, capability, setSetting, share, mcp, app, confirm, approvalsPort, ada, grace, linus, gus } = env;
+    const { ok, createFile, capability, setSetting, share, mcp, app, confirm, approvalsPort, ada, bob, grace, linus, gus } = env;
 
     // Set up Finance department (head = Linus), Ada in Finance, Ada's manager = Grace, and Reviewers group (Grace + Linus).
     const finance = await ok<{ id: string }>("organization.department.create", { name: "Finance", code: "FIN", headIds: [linus.id] }, ada.headers);
@@ -373,6 +373,49 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ok("organization.group.member.add", { id: reviewers.id, kind: "user", member: linus.id }, ada.headers);
     const approverExceptions = await ok<{ id: string }>("organization.group.create", { name: "Approval Exceptions" }, ada.headers);
     await ok("organization.group.member.add", { id: approverExceptions.id, kind: "user", member: ada.id }, ada.headers);
+
+    // 0. Real BP57B ORGANIZATION_ROLES -> BP55a Drive approval integration (department inheritance + direct override + 404).
+    const financeAp = await ok<{ id: string }>("organization.department.create", { name: "Accounts Payable", code: "AP", parentId: finance.id }, ada.headers);
+    await ok("organization.member.departments.set", { userId: bob.id, primaryDepartmentId: financeAp.id }, ada.headers);
+    const finPartner = await ok<{ id: string; name: string }>("organization.role.create", {
+      name: "Finance Partner",
+      description: "Approves Finance & sub-department documents",
+    }, ada.headers);
+    await ok("organization.role.holder.assign", {
+      roleId: finPartner.id,
+      userId: linus.id,
+      departmentId: finance.id,
+      scope: "department_and_below",
+    }, ada.headers);
+    const apDoc = await createFile({ name: "AP Invoice Pack", kind: "doc" }, bob.headers);
+    const inheritedRoleAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: apDoc.id,
+      approvers: [{ kind: "role", roleId: finPartner.id }],
+    }, bob.headers);
+    assert.deepEqual(inheritedRoleAp.steps[0].resolvedUserIds, [linus.id], "omitted departmentId inherits parent Finance department_and_below role holder");
+    assert.equal(inheritedRoleAp.steps[0].targetLabel, "Finance Partner");
+    await ok("drive.approval.cancel", { id: inheritedRoleAp.id }, bob.headers);
+    // Assign direct holder on sub-department Finance / AP -> overrides inherited parent holder, while explicit parent departmentId still resolves parent holder.
+    await ok("organization.role.holder.assign", {
+      roleId: finPartner.id,
+      userId: grace.id,
+      departmentId: financeAp.id,
+      scope: "department_only",
+    }, ada.headers);
+    const directRoleAp = await ok<FileApprovalView>("drive.approval.request", {
+      fileId: apDoc.id,
+      approvers: [
+        { kind: "role", roleId: finPartner.id },
+        { kind: "role", roleId: finPartner.id, departmentId: finance.id },
+      ],
+    }, bob.headers);
+    assert.deepEqual(directRoleAp.steps[0].resolvedUserIds, [grace.id], "direct sub-department holder takes precedence over inherited parent holder");
+    assert.deepEqual(directRoleAp.steps[1].resolvedUserIds, [linus.id], "explicit departmentId resolves parent Finance holder directly");
+    await ok("drive.approval.cancel", { id: directRoleAp.id }, bob.headers);
+    assert.equal((await capability("drive.approval.request", {
+      fileId: apDoc.id,
+      approvers: [{ kind: "role", roleId: "nonexistent-role-id" }],
+    }, bob.headers)).status, 404, "unknown organization role returns 404");
 
     // Register extensible role resolver (Wave 2 BP55b/BP57B plug-in point).
     approvalsPort.registerRoleResolver({

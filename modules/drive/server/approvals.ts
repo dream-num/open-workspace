@@ -746,7 +746,16 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
       if (!roleResolver) {
         throw new WorkspaceError("not_configured", "Organization roles are not configured yet; assign people, groups, a manager, or a department head.");
       }
-      const resolved = await roleResolver.resolveRoleHolders(workspace, roleId, target.departmentId?.trim() || undefined);
+      const explicitDeptId = target.departmentId?.trim() || undefined;
+      if (explicitDeptId && memberships?.departmentExists && !await memberships.departmentExists(workspace, explicitDeptId)) {
+        throw new WorkspaceError("not_found", "There is no such active department in this organization.");
+      }
+      let effectiveDeptId = explicitDeptId;
+      if (!effectiveDeptId && memberships?.departmentChain) {
+        const chain = await memberships.departmentChain(workspace, { user: requesterId });
+        effectiveDeptId = chain.at(-1);
+      }
+      const resolved = await roleResolver.resolveRoleHolders(workspace, roleId, effectiveDeptId);
       const eligible = await filterAndValidateInternalApprovers(
         workspace,
         resolved.userIds,

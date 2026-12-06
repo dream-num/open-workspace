@@ -56,6 +56,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "organization_group_topic_list", "organization_group_topic_get", "organization_group_topic_create", "organization_group_post_create",
     "organization_group_moderation_decide", "organization_group_topic_manage", "organization_group_recipients", "organization_audience_list",
     "organization_department_list", "organization_department_get", "organization_department_members", "organization_directory_export", "organization_orgchart_get", "organization_adminscope_list",
+    // BP57B: functional organization roles lookup and department-inherited holder resolution.
+    "organization_role_list", "organization_role_get", "organization_role_resolve",
     // BP38: licensed seat capacity overview and employee directory administration reads & profile updates.
     "organization_seats_get", "organization_directory_settings_get", "organization_directory_attribute_list", "organization_directory_profile_update",
     // The directory every app finds people in, under who may find whom (PE1); its fixture stands for the places guests share.
@@ -77,6 +79,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_policy_creation_get", "drive_label_definition_list", "drive_file_label_list", "drive_file_label_set", "drive_file_label_remove",
     // BP32: PDF text read, AI organize apply, batch move, shared-drive storage and policy.
     "drive_pdf_read", "drive_ai_organize_apply", "drive_file_move_batch", "drive_drive_storage_get", "drive_policy_shareddrive_get",
+    // BP55 Step 1: Drive file approvals, audited file locking/unlocking, version history stamps, and effective approval policy.
+    "drive_approval_request", "drive_approval_list", "drive_approval_get", "drive_approval_decide", "drive_approval_cancel",
+    "drive_file_lock", "drive_file_unlock", "drive_file_versions", "drive_policy_approvals_get",
     // Files kept at an outside source are browsed and mounted through Drive; connecting an account there is a person's (W11).
     "drive_source_list", "drive_source_browse", "drive_source_mount", "drive_source_unmount", "nextcloud_account_get",
     "drive_drive_list", "drive_drive_get", "drive_drive_create", "drive_drive_update", "drive_drive_delete",
@@ -123,6 +128,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_judgment_list",
     // Discover's templates (F2). Drafting a flow from words is a tool only where a model serves it, and none is connected here.
     "automation_template_list",
+    // BP52 Step C: incoming-webhook flow starters with HMAC signature verification and secret rotation.
+    "automation_webhook_create", "automation_webhook_get", "automation_webhook_list", "automation_webhook_update", "automation_webhook_rotatesecret", "automation_webhook_delete",
     // The calendar's tools: time for programs and business calendars (G4), saving the organization's calendars being administration;
     // then calendars, events, free and busy and sharing on the workspace's own store (L1).
     "calendar_timezone_list", "calendar_time_resolve", "calendar_businesscalendar_list", "calendar_businesscalendar_get", "calendar_businesscalendar_compare",

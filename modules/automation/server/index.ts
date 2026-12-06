@@ -286,10 +286,10 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     privileges: [
       {
         id: "automation.flows.manage",
-        name: "Flows & approvals administration",
-        description: "Supervises organization flows, pauses flows, prunes runs, creates data-sync templates, and decides administrative flow approvals.",
-        acts: ["read", "disable", "create", "delete", "respond"],
-        resourceKinds: ["automation.flow", "automation.approval", "automation.run"],
+        name: "Flows, incoming webhooks & approvals administration",
+        description: "Supervises organization flows, pauses flows, prunes runs, governs incoming webhook starters, creates data-sync templates, and decides administrative flow approvals.",
+        acts: ["read", "disable", "create", "edit", "delete", "rotate", "respond"],
+        resourceKinds: ["automation.flow", "automation.webhook", "automation.approval", "automation.run"],
         settingPrefixes: ["automation."],
         departmentScopable: false,
       },

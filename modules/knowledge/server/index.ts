@@ -58,7 +58,7 @@ export const knowledge: ServerModule = {
       {
         id: "knowledge.ontology.manage",
         name: "Knowledge ontology & OCR",
-        description: "Configures knowledge ontology mappings, previews entity extraction, and tests OCR connectivity.",
+        description: "Views the organization ontology graph, configures knowledge ontology mappings, previews entity extraction, and tests OCR connectivity.",
         acts: ["read", "set_policy"],
         resourceKinds: ["knowledge.source", "knowledge.ontology", "knowledge.entity"],
         settingPrefixes: ["knowledge."],

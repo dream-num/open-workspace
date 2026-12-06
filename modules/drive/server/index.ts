@@ -46,6 +46,7 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { DOCUMENT_REVIEW, reviewHeld } from "@open-workspace/server-core/document-review";
 import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
 import { DRIVE_APPROVALS_PORT } from "@open-workspace/server-core/drive-approvals";
+import { ORGANIZATION_ROLES } from "@open-workspace/server-core/org-roles";
 import { FILE_LABELS } from "@open-workspace/server-core/data-sync";
 import { HANDOVERS, handovers } from "@open-workspace/server-core/handovers";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
@@ -172,7 +173,7 @@ const settings: ServerConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY], provides: [DOCUMENTS, DRIVE_APPROVALS_PORT, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY], provides: [DOCUMENTS, DRIVE_APPROVALS_PORT, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -308,6 +309,24 @@ export const files: ServerModule = {
     services.provide(HANDOVERS, handing);
     const access = filesAccess(repository, authorization, memberships, (file) => mountRefusal(file, sources.nameOf(file.source!.provider)), services.find(SERVICE_ACCOUNTS));
     const approvals = createDriveApprovals({ repository, access, announce, configuration, memberships, requests: services.find(REQUESTS) });
+    // BP57B -> BP55a integration: resolve `{ kind: "role", roleId }` approver targets through `ORGANIZATION_ROLES`
+    // with Workday-style department inheritance (`direct` -> nearest ancestor `department_and_below` -> root default).
+    approvals.port.registerRoleResolver({
+      async resolveRoleHolders(workspace, roleId, departmentId) {
+        const orgRoles = services.find(ORGANIZATION_ROLES);
+        if (!orgRoles) {
+          throw new WorkspaceError("not_configured", "Organization roles are not configured yet; assign people, groups, a manager, or a department head.");
+        }
+        const resolved = await orgRoles.resolveHolders(workspace, roleId, departmentId ?? null);
+        if (!resolved) {
+          throw new WorkspaceError("not_found", "There is no such organization role in this organization.");
+        }
+        return {
+          label: resolved.role.name,
+          userIds: resolved.holders.map((holder) => holder.userId),
+        };
+      },
+    });
     services.provide(DRIVE_APPROVALS_PORT, approvals.port);
     /** The most bytes of a mounted file that are read from its source: the largest file the organization takes. */
     const largest = async ({ workspace, user }: Caller) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024;
@@ -1501,10 +1520,10 @@ export const teamDrives: ServerModule = {
     privileges: [
       {
         id: "drive.sharing.manage",
-        name: "Drive sharing & file governance",
-        description: "Searches organization files, manages Drive sharing policy and access grants, transfers file ownership, and ensures starter files.",
-        acts: ["read", "reach", "share", "revoke", "manage_access", "transfer_ownership", "create", "edit"],
-        resourceKinds: ["drive.file", "organization.member"],
+        name: "Drive sharing, approvals & file governance",
+        description: "Searches organization files, manages Drive sharing and file approval policies and access grants, transfers file ownership, and ensures starter files.",
+        acts: ["read", "reach", "share", "revoke", "manage_access", "transfer_ownership", "create", "edit", "approve", "cancel"],
+        resourceKinds: ["drive.file", "drive.approval", "organization.member"],
         settingPrefixes: ["files.", "drive.", "authorization."],
         departmentScopable: false,
       },

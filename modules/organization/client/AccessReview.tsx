@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Download, Search, ShieldCheck } from "@open-workspace/client-core/ui/icons";
 import {
@@ -8,7 +8,7 @@ import {
   type AccessReviewExportResult,
   type AccessReviewSubjectKind,
 } from "@open-workspace/core/access-review";
-import type { AdminRole } from "@open-workspace/core/admin-roles";
+import { adminPrivilegeIds, type AdminMeResult, type AdminRole } from "@open-workspace/core/admin-roles";
 import type { Department } from "@open-workspace/core/departments";
 import type { OrganizationRole } from "@open-workspace/core/org-roles";
 import type { Group, Member } from "@open-workspace/core/organization";
@@ -43,7 +43,22 @@ export default function AccessReview() {
   const groups = useAnswer<Group[]>("organization.group.list");
   const orgRoles = useAnswer<{ roles: OrganizationRole[] }>("organization.role.list");
   const departments = useAnswer<{ departments: Department[] }>("organization.department.list");
-  const adminRoles = useAnswer<{ roles: AdminRole[] }>("admin.role.list");
+  const [adminRoleList, setAdminRoleList] = useState<AdminRole[]>([]);
+  useEffect(() => {
+    let active = true;
+    void capability<AdminMeResult>("admin.me")
+      .then((me) => {
+        if (!active) return;
+        if (!me.isUnrestrictedAdmin && !me.privileges.includes(adminPrivilegeIds.adminRolesManage)) return;
+        return capability<{ roles: AdminRole[] }>("admin.role.list").then((res) => {
+          if (active) setAdminRoleList(res.roles ?? []);
+        });
+      })
+      .catch(() => {
+        if (active) setAdminRoleList([]);
+      });
+    return () => { active = false; };
+  }, []);
 
   const [tab, setTab] = useState<"person" | "subject">("person");
   const [selectedUserId, setSelectedUserId] = useState("");
@@ -80,8 +95,8 @@ export default function AccessReview() {
     if (subjectKind === "department") {
       return activeDepartments.map((d) => ({ id: d.id, label: d.displayPath ?? d.name }));
     }
-    return (adminRoles.answer?.roles ?? []).map((r) => ({ id: r.id, label: r.name }));
-  }, [subjectKind, groups.answer, orgRoles.answer, activeDepartments, adminRoles.answer, t]);
+    return adminRoleList.map((r) => ({ id: r.id, label: r.name }));
+  }, [subjectKind, groups.answer, orgRoles.answer, activeDepartments, adminRoleList, t]);
 
   const runPersonReview = async () => {
     const userId = selectedUserId.trim();

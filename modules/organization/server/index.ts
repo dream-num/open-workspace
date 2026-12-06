@@ -53,7 +53,10 @@ import {
 import { memberCsvImportCapabilities } from "./csv-import.ts";
 import { createDepartments, departmentSettings, syncDepartmentGroups, syncLinkedChatSpaces, visibleDepartmentIdsFor } from "./departments.ts";
 import { createDirectoryAdmin, directoryAdminSettings } from "./directory-admin.ts";
-import { createDynamicGroups, syncDynamicGroups } from "./dynamic-groups.ts";
+import {
+  assertNoGroupNestingDynamicCycle, createDynamicGroups, dynamicGroupReferencedAttributes,
+  findSelfJoinGroupInSubtree, isGroupReferencedByDynamicRule, syncDynamicGroups, transitiveGroupIdsAffectingLocks,
+} from "./dynamic-groups.ts";
 import { createGroupsBusiness, groupBusinessSettings } from "./groups-business.ts";
 import { createOrganizationRoles } from "./org-roles.ts";
 import { createPrivacySettings, privacySettings } from "./privacy.ts";
@@ -489,7 +492,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
   };
   const transitiveGroupExceptions = async (workspace: string, id: string, store = repository): Promise<string[]> => {
     if (!options.configuration) return [];
-    const groupIds = [id, ...(await store.groupsHolding(workspace, id))];
+    const groupIds = await transitiveGroupIdsAffectingLocks(store, workspace, id);
     const keys = new Set<string>();
     for (const gid of groupIds) {
       for (const settingKey of await options.configuration.groupExceptions(workspace, gid)) keys.add(settingKey);
@@ -917,6 +920,13 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         if (existing.kind === "department") {
           throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be edited manually.");
         }
+        const locks = await transitiveGroupExceptions(context.workspace, id, store);
+        if (locks.length > 0 && !(await check.isFullAdmin(context, store))) {
+          throw new WorkspaceError(
+            "forbidden",
+            `This group carries IT policy exceptions (${locks.join(", ")}) and can only be deleted by an unrestricted organization administrator.`,
+          );
+        }
         await assertCanModifyRoleAssignedGroup(store, context, id, options.adminPrivileges);
         await store.removeGroup(context.workspace, id);
         await syncDynamicGroups(store, context.workspace);
@@ -984,6 +994,13 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         if (kind === "group") {
           await group(context, member, store);
           if (member === id || (await store.groupsHolding(context.workspace, id)).includes(member)) throw new WorkspaceError("conflict", "A group cannot hold a group that holds it.");
+          await assertNoGroupNestingDynamicCycle(store, context.workspace, id, member);
+          if (await isGroupReferencedByDynamicRule(store, context.workspace, id)) {
+            const openGroup = await findSelfJoinGroupInSubtree(store, context.workspace, member);
+            if (openGroup) {
+              throw new WorkspaceError("conflict", `Cannot nest group "${openGroup.name}" (joinPolicy: ${openGroup.joinPolicy}) inside a group referenced by a dynamic group's memberOf rule.`);
+            }
+          }
           const roleLocked = await transitiveAdminAssignmentsForGroup(store, context.workspace, id);
           if (roleLocked.length > 0) {
             const ineligible = await groupTreeAdminRoleIneligibility(store, context.workspace, member);
@@ -1378,6 +1395,10 @@ export const organization: ServerModule = {
         ]);
         const activeIds = new Set(activeMembers.filter((m) => m.state === "active" && m.role !== "guest").map((m) => m.userId));
         return [...new Set(members.map((m) => m.memberId).filter((id) => activeIds.has(id)))].sort();
+      },
+      dynamicGroupReferencedFields: async (workspace) => {
+        const refs = await dynamicGroupReferencedAttributes(repository, workspace);
+        return { attributes: [...refs.attributes].sort(), customKeys: [...refs.customKeys].sort() };
       },
     });
     services.provide(TRUSTED_DOMAINS, trusted.port);

@@ -398,7 +398,12 @@ export function createOrganizationRoles(options: {
       const roleById = new Map(roles.map((r) => [r.id, r]));
       const deptById = new Map(departments.map((d) => [d.id, d]));
       const displayPaths = buildDepartmentDisplayPaths(departments);
-      return holders.map((h) => {
+      const activeHolders = holders.filter((h) => {
+        if (h.departmentId === null) return true;
+        const dept = deptById.get(h.departmentId);
+        return Boolean(dept && dept.state === "active");
+      });
+      return activeHolders.map((h) => {
         const role = roleById.get(h.roleId);
         const dept = h.departmentId ? deptById.get(h.departmentId) : undefined;
         return {

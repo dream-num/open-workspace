@@ -5,6 +5,7 @@ import { DEFAULT_DIRECTORY_EDITABLE_FIELDS, directorySettingKeys } from "@open-w
 import {
   DYNAMIC_GROUP_CUSTOM_KEY_PATTERN,
   DYNAMIC_GROUP_MAX_VALUE_LENGTH,
+  RESERVED_CUSTOM_ATTRIBUTE_KEYS,
   dynamicGroupCapabilities,
   dynamicGroupEvents,
   evaluateDynamicGroupRule,
@@ -59,6 +60,168 @@ export async function dynamicGroupReferencedAttributes(
   return { attributes, customKeys };
 }
 
+/**
+ * Returns every group ID whose IT policy exceptions transitively lock `groupId`:
+ * - `groupId` itself,
+ * - every ancestor group holding `groupId` via `workspace_group_members`, and
+ * - every dynamic group (and its ancestors / downstream dynamic groups) that references
+ *   any visited group via `memberOf` in `workspace_dynamic_group_rules`.
+ * Uses strictly sequential queries so it is safe inside PostgreSQL `atomically` transactions.
+ */
+export async function transitiveGroupIdsAffectingLocks(
+  store: OrganizationRepository,
+  workspace: string,
+  groupId: string,
+): Promise<string[]> {
+  const allEdges = await store.allGroupMemberEdges(workspace);
+  const parentsByChild = new Map<string, Set<string>>();
+  for (const edge of allEdges) {
+    if (edge.memberKind !== "group") continue;
+    let set = parentsByChild.get(edge.memberId);
+    if (!set) { set = new Set(); parentsByChild.set(edge.memberId, set); }
+    set.add(edge.groupId);
+  }
+
+  const rules = await store.dynamicGroupRules(workspace);
+  const referencingDynamicByGroup = new Map<string, Set<string>>();
+  for (const record of rules) {
+    for (const refId of extractRuleReferences(record.rule).referencedGroupIds) {
+      let set = referencingDynamicByGroup.get(refId);
+      if (!set) { set = new Set(); referencingDynamicByGroup.set(refId, set); }
+      set.add(record.groupId);
+    }
+  }
+
+  const visited = new Set<string>([groupId]);
+  const queue = [groupId];
+  for (let i = 0; i < queue.length; i += 1) {
+    const current = queue[i]!;
+    for (const parent of parentsByChild.get(current) ?? []) {
+      if (!visited.has(parent)) {
+        visited.add(parent);
+        queue.push(parent);
+      }
+    }
+    for (const dynId of referencingDynamicByGroup.get(current) ?? []) {
+      if (!visited.has(dynId)) {
+        visited.add(dynId);
+        queue.push(dynId);
+      }
+    }
+  }
+  return [...visited];
+}
+
+/**
+ * Returns whether `groupId` (or any ancestor group holding `groupId`) is referenced by any active
+ * dynamic group rule's `memberOf` predicate. Uses strictly sequential queries.
+ */
+export async function isGroupReferencedByDynamicRule(
+  store: OrganizationRepository,
+  workspace: string,
+  groupId: string,
+): Promise<boolean> {
+  const rules = await store.dynamicGroupRules(workspace);
+  if (rules.length === 0) return false;
+  const referencedIds = new Set<string>();
+  for (const record of rules) {
+    for (const refId of extractRuleReferences(record.rule).referencedGroupIds) {
+      referencedIds.add(refId);
+    }
+  }
+  if (referencedIds.size === 0) return false;
+  if (referencedIds.has(groupId)) return true;
+  const ancestors = await store.groupsHolding(workspace, groupId);
+  return ancestors.some((ancestorId) => referencedIds.has(ancestorId));
+}
+
+/**
+ * Walks `rootGroupId` and every group transitively nested inside it via `workspace_group_members`,
+ * returning the first standard group whose effective `joinPolicy` allows self-joining or join requests
+ * (`joinPolicy !== "invited_only"`). Uses strictly sequential queries.
+ */
+export async function findSelfJoinGroupInSubtree(
+  store: OrganizationRepository,
+  workspace: string,
+  rootGroupId: string,
+): Promise<{ id: string; name: string; joinPolicy: string } | undefined> {
+  const allGroups = await store.groups(workspace);
+  const groupsById = new Map(allGroups.map((g) => [g.id, g]));
+  const allEdges = await store.allGroupMemberEdges(workspace);
+  const childrenByGroup = new Map<string, Set<string>>();
+  for (const edge of allEdges) {
+    if (edge.memberKind !== "group") continue;
+    let set = childrenByGroup.get(edge.groupId);
+    if (!set) { set = new Set(); childrenByGroup.set(edge.groupId, set); }
+    set.add(edge.memberId);
+  }
+  const settingsMap = await store.allGroupSettings(workspace);
+  const visited = new Set<string>();
+  const queue = [rootGroupId];
+  for (let i = 0; i < queue.length; i += 1) {
+    const current = queue[i]!;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    const group = groupsById.get(current);
+    if (group && (!group.kind || group.kind === "standard")) {
+      const settings = settingsMap.get(current);
+      if (settings && settings.joinPolicy !== "invited_only") {
+        return { id: group.id, name: group.name, joinPolicy: settings.joinPolicy };
+      }
+    }
+    for (const childId of childrenByGroup.get(current) ?? []) {
+      if (!visited.has(childId)) queue.push(childId);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Rejects nesting `childGroupId` inside `parentGroupId` if doing so creates ANY cycle across the combined
+ * `workspace_group_members` nesting graph and `workspace_dynamic_group_rules` `memberOf` dependency graph.
+ * Dependency edge direction: `A -> B` means `A`'s membership depends on `B` (`A` nests `B`, or `A` has `memberOf == B`).
+ * Uses strictly sequential queries.
+ */
+export async function assertNoGroupNestingDynamicCycle(
+  store: OrganizationRepository,
+  workspace: string,
+  parentGroupId: string,
+  childGroupId: string,
+): Promise<void> {
+  if (parentGroupId === childGroupId) {
+    throw new WorkspaceError("conflict", "A group cannot hold a group that holds it.");
+  }
+  const rules = await store.dynamicGroupRules(workspace);
+  if (rules.length === 0) return;
+
+  const depsByGroup = new Map<string, Set<string>>();
+  for (const record of rules) {
+    depsByGroup.set(record.groupId, extractRuleReferences(record.rule).referencedGroupIds);
+  }
+  const allEdges = await store.allGroupMemberEdges(workspace);
+  for (const edge of allEdges) {
+    if (edge.memberKind !== "group") continue;
+    let set = depsByGroup.get(edge.groupId);
+    if (!set) { set = new Set(); depsByGroup.set(edge.groupId, set); }
+    set.add(edge.memberId);
+  }
+
+  // Adding `parentGroupId -> childGroupId` creates a cycle iff `childGroupId` can already reach `parentGroupId`.
+  const visited = new Set<string>();
+  const queue = [childGroupId];
+  for (let i = 0; i < queue.length; i += 1) {
+    const current = queue[i]!;
+    if (current === parentGroupId) {
+      throw new WorkspaceError("conflict", "Nesting this group would create a circular dependency with a dynamic group's memberOf rule.");
+    }
+    if (visited.has(current)) continue;
+    visited.add(current);
+    for (const next of depsByGroup.get(current) ?? []) {
+      if (!visited.has(next)) queue.push(next);
+    }
+  }
+}
+
 function buildDepartmentPaths(departments: readonly Department[]): {
   byId: Map<string, Department>;
   displayPathById: Map<string, string>;
@@ -89,9 +252,10 @@ async function loadEvaluationState(store: OrganizationRepository, workspace: str
   );
   const adminCustomByUser = new Map<string, Record<string, DynamicGroupScalar>>();
   for (const attr of adminCustomAttrs) {
+    if (RESERVED_CUSTOM_ATTRIBUTE_KEYS.has(attr.key)) continue;
     let bucket = adminCustomByUser.get(attr.userId);
     if (!bucket) {
-      bucket = {};
+      bucket = Object.create(null) as Record<string, DynamicGroupScalar>;
       adminCustomByUser.set(attr.userId, bucket);
     }
     bucket[attr.key] = attr.value;
@@ -193,16 +357,16 @@ function buildMemberContexts(
     }
 
     // Merge non-self-editable directory custom attributes with strictly admin-managed custom attributes.
-    const mergedCustom: Record<string, DynamicGroupScalar> = {};
+    const mergedCustom = Object.create(null) as Record<string, DynamicGroupScalar>;
     if (member.customAttributes) {
       for (const [key, val] of Object.entries(member.customAttributes)) {
-        if (state.nonSelfEditableDirKeys.has(key)) mergedCustom[key] = val;
+        if (!RESERVED_CUSTOM_ATTRIBUTE_KEYS.has(key) && state.nonSelfEditableDirKeys.has(key)) mergedCustom[key] = val;
       }
     }
     const adminAttrs = state.adminCustomByUser.get(member.userId);
     if (adminAttrs) {
       for (const [key, val] of Object.entries(adminAttrs)) {
-        mergedCustom[key] = val;
+        if (!RESERVED_CUSTOM_ATTRIBUTE_KEYS.has(key)) mergedCustom[key] = val;
       }
     }
 
@@ -418,7 +582,7 @@ export function createDynamicGroups(options: {
 
   async function transitiveGroupExceptions(store: OrganizationRepository, workspace: string, id: string): Promise<string[]> {
     if (!configuration) return [];
-    const groupIds = [id, ...(await store.groupsHolding(workspace, id))];
+    const groupIds = await transitiveGroupIdsAffectingLocks(store, workspace, id);
     const keys = new Set<string>();
     for (const gid of groupIds) {
       for (const settingKey of await configuration.groupExceptions(workspace, gid)) keys.add(settingKey);
@@ -452,6 +616,15 @@ export function createDynamicGroups(options: {
             `Custom attribute "custom.${key}" is currently marked self-editable and cannot be used in a dynamic group rule. Set selfEditable to false first.`,
           );
         }
+      }
+    }
+    for (const refId of refs.referencedGroupIds) {
+      const openGroup = await findSelfJoinGroupInSubtree(store, workspace, refId);
+      if (openGroup) {
+        throw new WorkspaceError(
+          "conflict",
+          `Group "${openGroup.name}" allows self-joining or join requests (${openGroup.joinPolicy}) and cannot be referenced by a dynamic group's memberOf rule. Set its joinPolicy to invited_only first.`,
+        );
       }
     }
   }
@@ -660,7 +833,8 @@ export function createDynamicGroups(options: {
             throw new WorkspaceError("not_found", "Dynamic group rule not found.");
           }
           const locks = await transitiveGroupExceptions(store, context.workspace, input.id);
-          if (locks.length > 0 && !isUnrestrictedOrgAdmin(context)) {
+          const isFullAdmin = isUnrestrictedOrgAdmin(context) || Boolean(await adminPrivileges?.withStore(store).isUnrestrictedAdmin(context));
+          if (locks.length > 0 && !isFullAdmin) {
             throw new WorkspaceError(
               "forbidden",
               `This dynamic group carries IT policy exceptions (${locks.join(", ")}) and its rule can only be changed by an unrestricted organization administrator.`,
@@ -800,8 +974,8 @@ export function createDynamicGroups(options: {
         }
         for (const [rawKey, rawVal] of entries) {
           const key = rawKey.trim().toLowerCase();
-          if (!DYNAMIC_GROUP_CUSTOM_KEY_PATTERN.test(key)) {
-            throw new WorkspaceError("invalid_input", `Invalid custom attribute key "${rawKey}". Use 2 to 48 lower-case letters, digits, or underscores starting with a letter.`);
+          if (!DYNAMIC_GROUP_CUSTOM_KEY_PATTERN.test(key) || RESERVED_CUSTOM_ATTRIBUTE_KEYS.has(key)) {
+            throw new WorkspaceError("invalid_input", `Invalid custom attribute key "${rawKey}". Use 2 to 48 lower-case letters, digits, or underscores starting with a letter, and avoid reserved JavaScript property names.`);
           }
           if (rawVal !== null) {
             if (typeof rawVal === "string" && rawVal.length > DYNAMIC_GROUP_MAX_VALUE_LENGTH) {

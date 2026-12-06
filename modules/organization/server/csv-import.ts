@@ -824,6 +824,9 @@ export function memberCsvImportCapabilities(options: {
                   if (targetGroup?.kind === "department") {
                     throw new WorkspaceError("forbidden", `Group "${groupName}" is managed automatically from the department tree and cannot be edited manually.`);
                   }
+                  if (targetGroup?.kind === "dynamic") {
+                    throw new WorkspaceError("conflict", `Group "${groupName}" is a dynamic group whose membership is computed automatically from its rule and cannot be edited via CSV import.`);
+                  }
                   if (!targetGroup && createGroups) {
                     const id = randomUUID();
                     await store.putGroup({ id, workspace: context.workspace, name: groupName, createdAt: now });

@@ -284,6 +284,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const exportAudit = await ok<AuditRecord[]>("admin.audit.list", { capability: "admin.audit.export", from: startedAt }, ada);
     assert.ok(exportAudit.length >= 1, "admin.audit.export itself is audited as administrator data access");
 
+    // Populate organization to 10 active non-guest members so Part S.1 minimum group size (default 10) allows aggregate reports.
+    for (let i = 1; i <= 8; i++) {
+      await server.person(`member${i}`, "member");
+    }
+
     // Detailed Drive activity reports (BP16 trends + apps + member activity) reflect the Drive operations.
     const trends = await ok<OrganizationTrendReport>("admin.report.trends", { days: 7 }, ada);
     assert.ok(trends.totals);

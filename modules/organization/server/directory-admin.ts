@@ -12,6 +12,7 @@ import {
   type DirectoryAttributeValue, type DirectoryAttributeVisibility, type DirectoryProfileField,
   type DirectorySelfEditableField, type DirectorySharingMode, type ExternalDirectorySharingMode,
 } from "@open-workspace/core/directory-admin";
+import { RESERVED_CUSTOM_ATTRIBUTE_KEYS } from "@open-workspace/core/dynamic-groups";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { READING_LIMIT } from "@open-workspace/core/people";
@@ -420,8 +421,8 @@ export function createDirectoryAdmin(options: {
         selfEditable?: boolean;
       };
       const attrKey = input.key.trim().toLowerCase();
-      if (!DIRECTORY_ATTRIBUTE_KEY.test(attrKey)) {
-        throw new WorkspaceError("invalid_input", "Attribute key must be 2 to 48 lower-case letters, digits or underscores starting with a letter.");
+      if (!DIRECTORY_ATTRIBUTE_KEY.test(attrKey) || RESERVED_CUSTOM_ATTRIBUTE_KEYS.has(attrKey)) {
+        throw new WorkspaceError("invalid_input", "Attribute key must be 2 to 48 lower-case letters, digits or underscores starting with a letter, and cannot be a reserved JavaScript property name.");
       }
       const label = input.label.trim();
       if (!label || label.length > 80) throw new WorkspaceError("invalid_input", "Attribute label is required (at most 80 characters).");
@@ -461,6 +462,9 @@ export function createDirectoryAdmin(options: {
           updatedAt: timestamp,
         };
         await store.putDirectoryAttribute(saved);
+        if (existing?.selfEditable && !selfEditable) {
+          await syncDynamicGroups(store, context.workspace, timestamp);
+        }
         await events?.publish(context, directoryAdminEvents[1].type, { key: attrKey, action: "saved" }, { subject: attrKey });
         return saved;
       });
@@ -502,6 +506,13 @@ export function createDirectoryAdmin(options: {
       requireOrgAdmin(context, "Only organization administrators can delete custom directory attributes.");
       const attrKey = String((rawInput as { key: string }).key ?? "").trim().toLowerCase();
       return repository.atomically(async (store) => {
+        const referenced = await dynamicGroupReferencedAttributes(store, context.workspace);
+        if (referenced.customKeys.has(attrKey)) {
+          throw new WorkspaceError(
+            "conflict",
+            `Custom attribute "${attrKey}" is used by an active dynamic group rule and cannot be deleted.`,
+          );
+        }
         const removed = await store.removeDirectoryAttribute(context.workspace, attrKey);
         if (!removed) throw new WorkspaceError("not_found", `Custom directory attribute "${attrKey}" does not exist.`);
         await events?.publish(context, directoryAdminEvents[1].type, { key: attrKey, action: "deleted" }, { subject: attrKey });

@@ -512,12 +512,15 @@ export function createAccessReview(options: AccessReviewOptions) {
       };
 
       const assignments = (await privs?.listAssignments(workspace))?.filter((a) => a.roleId === role.id) ?? [];
-      const seenPeople = new Set<string>();
-      if (role.id === SUPER_ADMIN_ROLE_ID) {
-        for (const m of allMembers) {
-          if (m.state === "active" && (m.role === "owner" || m.role === "admin")) {
-            seenPeople.add(m.userId);
-            people.push({
+      const peopleById = new Map<string, { base: Omit<AccessReviewSubjectPerson, "explanation">; explanations: string[] }>();
+      const addRolePerson = (
+        m: (typeof allMembers)[number],
+        explanation: string,
+      ) => {
+        let entry = peopleById.get(m.userId);
+        if (!entry) {
+          entry = {
+            base: {
               userId: m.userId,
               name: m.name,
               ...(m.email ? { email: m.email } : {}),
@@ -525,48 +528,51 @@ export function createAccessReview(options: AccessReviewOptions) {
               state: m.state,
               ...(m.primaryDepartmentId !== undefined ? { departmentId: m.primaryDepartmentId } : {}),
               ...(m.primaryDepartmentPath ? { departmentPath: m.primaryDepartmentPath } : {}),
-              explanation: `Holds '${role.name}' organization-wide via workspace role '${m.role}'`,
-            });
+            },
+            explanations: [],
+          };
+          peopleById.set(m.userId, entry);
+        }
+        if (!entry.explanations.includes(explanation)) {
+          entry.explanations.push(explanation);
+        }
+      };
+
+      if (role.id === SUPER_ADMIN_ROLE_ID) {
+        for (const m of allMembers) {
+          if (m.state === "active" && (m.role === "owner" || m.role === "admin")) {
+            addRolePerson(m, `Holds '${role.name}' organization-wide via workspace role '${m.role}'`);
           }
         }
       }
       for (const assignment of assignments) {
-        const scopeLabel = assignment.scopeKind === "organization"
-          ? "organization-wide"
-          : `over ${formatScopeLabels(assignment.scopes, deptsById)}`;
+        let scopeLabel: string;
+        if (assignment.scopeKind === "organization") {
+          scopeLabel = "organization-wide";
+        } else {
+          // `deptsById` contains active departments only; skip assignments whose targets are all archived.
+          const activeScopes = assignment.scopes.filter((s) => deptsById.has(s.departmentId));
+          if (activeScopes.length === 0) continue;
+          scopeLabel = `over ${formatScopeLabels(activeScopes, deptsById)}`;
+        }
         if (assignment.principalKind === "user") {
           const m = membersById.get(assignment.principalId);
           if (!m || m.state !== "active" || m.role === "guest") continue;
-          if (seenPeople.has(m.userId)) continue;
-          seenPeople.add(m.userId);
-          people.push({
-            userId: m.userId,
-            name: m.name,
-            ...(m.email ? { email: m.email } : {}),
-            workspaceRole: m.role,
-            state: m.state,
-            ...(m.primaryDepartmentId !== undefined ? { departmentId: m.primaryDepartmentId } : {}),
-            ...(m.primaryDepartmentPath ? { departmentPath: m.primaryDepartmentPath } : {}),
-            explanation: `Assigned '${role.name}' ${scopeLabel} directly`,
-          });
+          addRolePerson(m, `Assigned '${role.name}' ${scopeLabel} directly`);
         } else {
           const groupUsers = (await memberships?.groupMemberUsers?.(workspace, assignment.principalId)) ?? [];
           for (const userId of groupUsers) {
             const m = membersById.get(userId);
-            if (!m || m.state !== "active" || m.role === "guest" || seenPeople.has(m.userId)) continue;
-            seenPeople.add(m.userId);
-            people.push({
-              userId: m.userId,
-              name: m.name,
-              ...(m.email ? { email: m.email } : {}),
-              workspaceRole: m.role,
-              state: m.state,
-              ...(m.primaryDepartmentId !== undefined ? { departmentId: m.primaryDepartmentId } : {}),
-              ...(m.primaryDepartmentPath ? { departmentPath: m.primaryDepartmentPath } : {}),
-              explanation: `Assigned '${role.name}' ${scopeLabel} via group '${assignment.principalName ?? assignment.principalId}'`,
-            });
+            if (!m || m.state !== "active" || m.role === "guest") continue;
+            addRolePerson(m, `Assigned '${role.name}' ${scopeLabel} via group '${assignment.principalName ?? assignment.principalId}'`);
           }
         }
+      }
+      for (const entry of peopleById.values()) {
+        people.push({
+          ...entry.base,
+          explanation: entry.explanations.join("; "),
+        });
       }
     }
 

@@ -1160,6 +1160,12 @@ export function scimService(options: ScimServiceOptions) {
         if (!dir) return scimError(reply, 503, "Organization directory is unavailable.");
         const existing = await dir.getGroup(auth.token.workspace, request.params.id);
         if (!existing) return scimError(reply, 404, "Group not found in this organization.");
+        if (existing.kind === "department") {
+          return scimError(reply, 403, "Department groups are managed automatically from the department tree and cannot be edited via SCIM.", "mutability");
+        }
+        if (existing.kind === "dynamic") {
+          return scimError(reply, 409, "Dynamic groups are managed automatically by their rule and cannot be edited via SCIM.", "mutability");
+        }
         const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : undefined;
         const displayName = textValue(body?.displayName);
         if (!displayName) return scimError(reply, 400, "A SCIM Group displayName is required.", "invalidValue");
@@ -1198,6 +1204,12 @@ export function scimService(options: ScimServiceOptions) {
         if (!dir) return scimError(reply, 503, "Organization directory is unavailable.");
         const existing = await dir.getGroup(auth.token.workspace, request.params.id);
         if (!existing) return scimError(reply, 404, "Group not found in this organization.");
+        if (existing.kind === "department") {
+          return scimError(reply, 403, "Department groups are managed automatically from the department tree and cannot be edited via SCIM.", "mutability");
+        }
+        if (existing.kind === "dynamic") {
+          return scimError(reply, 409, "Dynamic groups are managed automatically by their rule and cannot be edited via SCIM.", "mutability");
+        }
         const body = request.body && typeof request.body === "object" ? request.body as Record<string, unknown> : undefined;
         const operations = Array.isArray(body?.Operations) ? body.Operations : undefined;
         if (!operations) return scimError(reply, 400, "SCIM PatchOp requires an Operations array.", "invalidSyntax");

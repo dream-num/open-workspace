@@ -543,13 +543,13 @@ export function adminRoleServiceCapabilities(options: {
             if (!departmentId) {
               throw new WorkspaceError("forbidden", "Department-scoped administrators must specify a departmentId within their assigned scope when calling admin.whoCan.");
             }
-            const allowedMembers = await service.scopedMemberIdsForPrivilege(
+            const allowedDept = await service.canActOnDepartment(
               context.workspace,
               context.actor.id,
-              ["admin.roles.manage", "audit.read"],
+              ["admin.roles.manage", "admin.access.read", "audit.read"],
               departmentId,
             );
-            if (!allowedMembers) {
+            if (!allowedDept) {
               throw new WorkspaceError("forbidden", "You may inspect privilege holders only for departments within your assigned scope.");
             }
           }

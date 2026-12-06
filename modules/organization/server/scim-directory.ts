@@ -13,7 +13,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { ScimDirectory, ScimGroupRecord, ScimUserRecord } from "@open-workspace/server-core/scim";
 import { transitiveAdminAssignmentsForGroup } from "./admin-scopes.ts";
 import { syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
-import { syncDynamicGroups } from "./dynamic-groups.ts";
+import { syncDynamicGroups, transitiveGroupIdsAffectingLocks } from "./dynamic-groups.ts";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
 import { consumesSeat, type SeatManagement } from "./seats.ts";
@@ -169,7 +169,7 @@ export function createScimDirectory(options: {
 
   async function transitiveGroupExceptions(workspace: string, groupId: string, store: OrganizationRepository): Promise<string[]> {
     if (!configuration) return [];
-    const groupIds = [groupId, ...(await store.groupsHolding(workspace, groupId))];
+    const groupIds = await transitiveGroupIdsAffectingLocks(store, workspace, groupId);
     const keys = new Set<string>();
     for (const gid of groupIds) {
       for (const settingKey of await configuration.groupExceptions(workspace, gid)) keys.add(settingKey);
@@ -207,7 +207,9 @@ export function createScimDirectory(options: {
     const members = await repository.groupMembers(workspace, groupId);
     return {
       id: group.id, name: group.name, ...(group.email ? { email: group.email } : {}),
-      ...(group.description ? { description: group.description } : {}), createdAt: group.createdAt,
+      ...(group.description ? { description: group.description } : {}),
+      ...(group.kind ? { kind: group.kind } : {}),
+      createdAt: group.createdAt,
       members: members.map((entry) => ({ id: entry.id, name: entry.name, ...(entry.email ? { email: entry.email } : {}), kind: entry.kind })),
     };
   }
@@ -397,8 +399,8 @@ export function createScimDirectory(options: {
         const existing = await store.group(workspace, groupId);
         if (!existing) throw new WorkspaceError("not_found", "Group not found in this organization.");
         assertGroupNotDepartmentManaged(existing);
+        assertGroupNotDynamicManaged(existing);
         if (input.memberIds !== undefined) {
-          assertGroupNotDynamicManaged(existing);
           await assertGroupNotItLocked(workspace, groupId, store);
         }
         await store.putGroup({

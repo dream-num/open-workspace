@@ -24,7 +24,10 @@ import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import {
   assertCanModifyRoleAssignedGroup, groupTreeAdminRoleIneligibility, isOrgAdmin, transitiveAdminAssignmentsForGroup,
 } from "./admin-scopes.ts";
-import { syncDynamicGroups } from "./dynamic-groups.ts";
+import {
+  assertNoGroupNestingDynamicCycle, findSelfJoinGroupInSubtree, isGroupReferencedByDynamicRule,
+  syncDynamicGroups, transitiveGroupIdsAffectingLocks,
+} from "./dynamic-groups.ts";
 import { groupSight } from "./people.ts";
 import type { OrganizationRepository } from "./repository.ts";
 
@@ -164,7 +167,7 @@ const effectiveSettingsOf = (stored?: GroupSettings): GroupSettingsValues => sto
     }
   : { ...defaultGroupSettings };
 
-/** Computes all IT policy exception keys locking `groupId`, including transitive locks from ancestor groups. */
+/** Computes all IT policy exception keys locking `groupId`, including transitive locks from ancestor groups and referencing dynamic groups. */
 export async function transitiveGroupLockSettings(
   store: OrganizationRepository,
   configuration: ConfigurationService | undefined,
@@ -172,7 +175,7 @@ export async function transitiveGroupLockSettings(
   groupId: string,
 ): Promise<string[]> {
   if (!configuration) return [];
-  const groupIds = [groupId, ...(await store.groupsHolding(workspace, groupId))];
+  const groupIds = await transitiveGroupIdsAffectingLocks(store, workspace, groupId);
   const keys = new Set<string>();
   for (const gid of groupIds) {
     for (const settingKey of await configuration.groupExceptions(workspace, gid)) keys.add(settingKey);
@@ -780,6 +783,9 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
         if (roleLocks.length > 0) {
           throw new WorkspaceError("forbidden", "Cannot enable self-joining or join requests on a group holding administrator role assignments.");
         }
+        if (await isGroupReferencedByDynamicRule(repository, context.workspace, found.id)) {
+          throw new WorkspaceError("conflict", "Cannot enable self-joining or join requests on a group referenced by a dynamic group's memberOf rule.");
+        }
       }
       const nextEmail = input.email === undefined ? found.email : (input.email === null || !input.email.trim() ? undefined : input.email.trim().toLowerCase());
       if (nextEmail && !EMAIL.test(nextEmail)) throw new WorkspaceError("invalid_input", "A group's address has to be an email address.");
@@ -807,6 +813,9 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
             const liveRoleLocks = await transitiveAdminAssignmentsForGroup(store, context.workspace, found.id);
             if (liveRoleLocks.length > 0) {
               throw new WorkspaceError("forbidden", "Cannot enable self-joining or join requests on a group holding administrator role assignments.");
+            }
+            if (await isGroupReferencedByDynamicRule(store, context.workspace, found.id)) {
+              throw new WorkspaceError("conflict", "Cannot enable self-joining or join requests on a group referenced by a dynamic group's memberOf rule.");
             }
           }
           const current = effectiveSettingsOf(await store.groupSettings(context.workspace, found.id));
@@ -878,6 +887,13 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
           if (member === id || (await store.groupsHolding(context.workspace, id)).includes(member)) {
             throw new WorkspaceError("conflict", "A group cannot hold a group that holds it.");
           }
+          await assertNoGroupNestingDynamicCycle(store, context.workspace, id, member);
+          if (await isGroupReferencedByDynamicRule(store, context.workspace, id)) {
+            const openGroup = await findSelfJoinGroupInSubtree(store, context.workspace, member);
+            if (openGroup) {
+              throw new WorkspaceError("conflict", `Cannot nest group "${openGroup.name}" (joinPolicy: ${openGroup.joinPolicy}) inside a group referenced by a dynamic group's memberOf rule.`);
+            }
+          }
           const roleLocked = await transitiveAdminAssignmentsForGroup(store, context.workspace, id);
           if (roleLocked.length > 0) {
             const ineligible = await groupTreeAdminRoleIneligibility(store, context.workspace, member);
@@ -927,6 +943,9 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
         const selfLeave = kind === "user" && member === context.actor.id;
         if (!standing.manages && !selfLeave) {
           throw new WorkspaceError("forbidden", "Only the group's owners, managers or organization administrators can remove members.");
+        }
+        if (selfLeave && !standing.manages && !standing.orgAdmin && await isGroupReferencedByDynamicRule(store, context.workspace, id)) {
+          throw new WorkspaceError("forbidden", "Cannot self-leave a group referenced by a dynamic group rule.");
         }
         await requireMembershipMutable(store, context.workspace, id, context);
         if (kind === "user") {
@@ -1091,6 +1110,9 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
       await repository.atomically(async (store) => {
         await requireGroup(store, context.workspace, id);
         await requireMembershipMutable(store, context.workspace, id, context);
+        if (!isOrgAdmin(context) && await isGroupReferencedByDynamicRule(store, context.workspace, id)) {
+          throw new WorkspaceError("forbidden", "Cannot self-leave a group referenced by a dynamic group rule.");
+        }
         const myRole = await store.groupMemberRole(context.workspace, id, context.actor.id);
         if (!isOrgAdmin(context) && myRole === "owner") {
           const owners = (await store.groupMembers(context.workspace, id)).filter((m) => m.kind === "user" && m.role === "owner");

@@ -1,5 +1,6 @@
 import { adminRoleEvents, privilegeCoversSettingKey } from "@open-workspace/core/admin-roles";
 import { directoryProfileSettingKeys } from "@open-workspace/core/audit-families";
+import { directorySettingKeys } from "@open-workspace/core/directory-admin";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { departmentSettingIdSchema, envName, groupSettingIdSchema, translateSettings, type ConfigDefinition, type EffectiveSetting, type ServiceDisplay, type StoredSettingState } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -362,6 +363,17 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
           if (!checked.ok) throw new WorkspaceError("invalid_input", checked.error);
         }
       }
+      if (input.key === directorySettingKeys.editableFields && Array.isArray(input.value) && memberships?.dynamicGroupReferencedFields) {
+        const referenced = await memberships.dynamicGroupReferencedFields(context.workspace);
+        for (const field of input.value) {
+          if (typeof field === "string" && (field === "title" || field === "location") && referenced.attributes.includes(field)) {
+            throw new WorkspaceError(
+              "conflict",
+              `Field "${field}" is used by an active dynamic group rule and cannot be made self-editable.`,
+            );
+          }
+        }
+      }
       return configuration.preview(input.key, scope, at, request(input, context));
     },
     "admin.setting.change": async (input: Change, context: ExecutionContext) => {
@@ -377,6 +389,17 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
         if (input.value !== undefined) {
           const checked = validateMinimumGroupSize(input.value);
           if (!checked.ok) throw new WorkspaceError("invalid_input", checked.error);
+        }
+      }
+      if (input.key === directorySettingKeys.editableFields && Array.isArray(input.value) && memberships?.dynamicGroupReferencedFields) {
+        const referenced = await memberships.dynamicGroupReferencedFields(context.workspace);
+        for (const field of input.value) {
+          if (typeof field === "string" && (field === "title" || field === "location") && referenced.attributes.includes(field)) {
+            throw new WorkspaceError(
+              "conflict",
+              `Field "${field}" is used by an active dynamic group rule and cannot be made self-editable.`,
+            );
+          }
         }
       }
       const change = request(input, context);
@@ -483,7 +506,7 @@ export const admin: ServerModule = {
         description: "Reads and exports workspace audit logs and cross-app access reviews organization-wide or scoped to assigned departments.",
         acts: ["read", "export"],
         resourceKinds: ["admin.audit"],
-        capabilities: ["authorization.review.byPerson", "authorization.review.bySubject", "authorization.review.export", "admin.whoCan"],
+        capabilities: ["authorization.review.byPerson", "authorization.review.bySubject", "authorization.review.export", "admin.whoCan", "organization.privacy.get"],
         crossModule: true,
         departmentScopable: true,
       },
@@ -493,6 +516,8 @@ export const admin: ServerModule = {
         description: "Reads organization adoption, activity, and trend reports organization-wide or scoped to assigned departments.",
         acts: ["read"],
         resourceKinds: ["admin.report"],
+        capabilities: ["organization.privacy.get"],
+        crossModule: true,
         departmentScopable: true,
       },
       {

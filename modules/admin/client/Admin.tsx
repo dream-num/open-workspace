@@ -680,6 +680,14 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     ]),
     [scopes, roleAssignments],
   );
+  const orgWidePrivileges = useMemo(
+    () => new Set(
+      roleAssignments
+        .filter((assignment) => assignment.scopeKind === "organization")
+        .flatMap((assignment) => assignment.effectivePrivileges ?? []),
+    ),
+    [roleAssignments],
+  );
   const deptPage = adminPages().find((page) => page.id === departmentPageId);
   const orgChartPage = adminPages().find((page) => page.id === orgChartPageId);
   const orgRolesPath = "/admin/p/organization.orgRoles";
@@ -698,7 +706,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
 
   const canOpenRoles = (privileges.has("adminscopes.manage") || privileges.has(adminPrivilegeIds.adminRolesManage)) && Boolean(rolesPage);
   const canOpenOrgRoles = privileges.has(adminPrivilegeIds.organizationRolesManage) && Boolean(orgRolesPage);
-  const canOpenAccessReview = (privileges.has(adminPrivilegeIds.authorizationReviewRead) || privileges.has(adminPrivilegeIds.auditRead)) && Boolean(accessReviewPage);
+  const canOpenAccessReview = (orgWidePrivileges.has(adminPrivilegeIds.authorizationReviewRead) || orgWidePrivileges.has(adminPrivilegeIds.auditRead)) && Boolean(accessReviewPage);
   const canOpenAudit = (privileges.has("reports.read") || privileges.has(adminPrivilegeIds.auditRead) || privileges.has(adminPrivilegeIds.adminReportsRead)) && Boolean(auditPage);
   const canOpenDataSync = (privileges.has("departments.connections") || privileges.has("departments.nodeGrants") || privileges.has("automation.connections.manage")) && Boolean(dataSyncPage);
   const canEditPolicies = privileges.has("settings.department") || privileges.has(adminPrivilegeIds.chatPolicyManage) || privileges.has(adminPrivilegeIds.adminSettingsManage);

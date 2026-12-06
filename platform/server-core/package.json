@@ -10,6 +10,7 @@
     "./access-reasons": "./src/access-reasons.ts",
     "./admin-roles": "./src/admin-roles.ts",
     "./address-book": "./src/address-book.ts",
+    "./approvals": "./src/approvals.ts",
     "./handovers": "./src/handovers.ts",
     "./agents": "./src/agents.ts",
     "./requests": "./src/requests/service.ts",

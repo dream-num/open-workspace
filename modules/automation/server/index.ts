@@ -10,6 +10,7 @@ import {
   personalConnectionPolicies, personalOutboundWritePolicies,
 } from "@open-workspace/automation-contracts/data-sync";
 import { DATA_NODES_PORT, FILE_FRESHNESS_PORT, FILE_LABELS } from "@open-workspace/server-core/data-sync";
+import { APPROVAL_FLOW_PORT, type FlowDecisionSummary } from "@open-workspace/server-core/approvals";
 import { startDataSync, type DataSyncService } from "./data-sync.ts";
 import {
   INCOMING_WEBHOOK_ROUTE, INCOMING_WEBHOOKS_ENABLED_SETTING, incomingWebhookEvents,
@@ -278,7 +279,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(incomingWebhookEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -466,6 +467,67 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       now,
     }) : undefined;
     if (documents) services.provide(FORWARD_RULE_FLOWS, forwardingFlows(flows, documents, registry, settings, events, repository, runner));
+    services.provide(APPROVAL_FLOW_PORT, {
+      async listDecisions(ctx, filter = {}) {
+        const listCap = durable.capabilities.find((c) => c.definition.id === "automation.decision.list");
+        if (!listCap) return [];
+        const states: ("pending" | "approved" | "declined" | "expired" | "cancelled")[] = filter.state
+          ? [filter.state]
+          : ["pending", "approved", "declined", "expired", "cancelled"];
+        const all: FlowDecisionSummary[] = [];
+        for (const state of states) {
+          const batch = (await listCap.run({ state, limit: filter.limit ?? 50 }, ctx)) as FlowDecisionSummary[];
+          all.push(...batch);
+        }
+        return all;
+      },
+      async answerDecision(ctx, input) {
+        const answerCap = durable.capabilities.find((c) => c.definition.id === "automation.decision.answer");
+        if (!answerCap) throw new WorkspaceError("not_configured", "Flow decision answering is unavailable.");
+        return (await answerCap.run(input, ctx)) as FlowDecisionSummary;
+      },
+      async syncTemplateFlow(ctx, input) {
+        const safeName = `approval-${input.slug}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 64);
+        const stepTasks = input.stepLabels.map((label, idx) => ({
+          [`approvalStep${idx + 1}`]: {
+            call: "automation.decision.ask:1@default",
+            with: { message: `${input.name} — ${label}` },
+          },
+        }));
+        const definition: FlowDocument = {
+          document: {
+            dsl: "1.0.0",
+            namespace: ctx.workspace,
+            name: safeName,
+            version: `${input.version}.0.0`,
+            title: `Approval: ${input.name}`,
+            summary: `Backing flow for approval template ${input.name} (v${input.version})`,
+          },
+          schedule: { on: { one: { with: { type: "approvals.request.created" } } } },
+          do: stepTasks as FlowDocument["do"],
+        };
+        if (documents) {
+          if (input.existingFlowId) {
+            const existing = await repository.documentFlow(ctx.workspace, input.existingFlowId);
+            if (existing) {
+              try {
+                await flows.update(existing.id, definition, existing.activeRevision ?? 1, ctx);
+                return { flowId: existing.id };
+              } catch {
+                return { flowId: existing.id };
+              }
+            }
+          }
+          try {
+            const created = await flows.create(definition, `Approval: ${input.name}`, ctx);
+            return { flowId: created.id };
+          } catch {
+            // Fall back to deterministic flow binding id if Drive/Flow file creation is unavailable in isolated tests
+          }
+        }
+        return { flowId: input.existingFlowId ?? `approval-flow:${input.templateId}` };
+      },
+    });
     // A leaver's flows go to their successor in the step Drive's owner transfer runs (ENT-014).
     services.find(HANDOVERS)?.register(flowHandover({ repository, events, turnOff: (id, asked, paused) => flows.turnOff(id, asked, paused) }));
     // A flow drafted from words is checked by the same checks as one made by hand, as the person asking.

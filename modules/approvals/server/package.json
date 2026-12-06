@@ -1,0 +1,24 @@
+{
+  "name": "@open-workspace/approvals-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Approvals hub, templates, chains and DoA engine on the server",
+  "exports": {
+    ".": "./index.ts",
+    "./repository": "./repository.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "approvals",
+        "order": 157
+      }
+    ]
+  }
+}

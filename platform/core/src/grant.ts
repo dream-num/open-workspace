@@ -108,6 +108,9 @@ const resourceKindFlags = {
   "drive.upload": true, // A resumable upload to Drive.
   "drive.label": true, // An organization-defined classification label and its fields.
   "drive.approval": true, // A version-bound approval request on a Drive file.
+  "approvals.template": true, // An approval template with its versioned form, chain rules, and reporting binding.
+  "approvals.request": true, // An approval request record with its form values, chain steps, and discussion.
+  "approvals.delegate": true, // An approver's away delegation rule for routing approvals while away.
   "drive.storage": true, // A person's own pooled storage usage and effective quota summary.
   "office.input": false, // Content supplied by the caller without a stored Office file.
   "office.worktree": true, // A branch of an Office document that can be edited and submitted for merge.

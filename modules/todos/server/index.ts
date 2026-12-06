@@ -16,6 +16,8 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { SPACE_TODOS } from "@open-workspace/server-core/space-todos";
+import { APPROVAL_TODOS_PORT } from "@open-workspace/server-core/approvals";
+import { primaryList, PRIMARY_TITLE } from "./repository.ts";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { TIME } from "@open-workspace/server-core/time";
 import { TODO, todoEvents } from "./definitions.ts";
@@ -68,7 +70,7 @@ const texts = {
 export const todos: ServerModule = {
   manifest: {
     id: "todos", version: "0.1.0", platform: PLATFORM_API, requires: [TODO_REPOSITORY, EVENTS],
-    provides: [MEETING_TODOS, PERSONAL_TASK_RULES, SPACE_TODOS], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }],
+    provides: [MEETING_TODOS, PERSONAL_TASK_RULES, SPACE_TODOS, APPROVAL_TODOS_PORT], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }],
     configuration: settings, events: Object.values(todoEvents),
     resourceRoles: [
       { resourceKind: "todos.list", label: "Task list", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
@@ -157,6 +159,67 @@ export const todos: ServerModule = {
       },
     });
     services.provide(SPACE_TODOS, service.spaceTodos);
+    services.provide(APPROVAL_TODOS_PORT, {
+      async upsertApprovalTodo(context, input) {
+        const todoRepo = services.get(TODO_REPOSITORY);
+        const nowMs = epochMilliseconds(time.now());
+        const listId = primaryList(input.assigneeId);
+        const todoId = `approval:${input.approvalId}:${input.assigneeId}`;
+        await todoRepo.atomically(async (store) => {
+          const existingList = await store.list(context.workspace, listId);
+          if (!existingList) {
+            await store.putList({
+              id: listId,
+              workspace: context.workspace,
+              owner: input.assigneeId,
+              title: PRIMARY_TITLE,
+              primary: true,
+              version: 1,
+              createdAt: nowMs,
+              updatedAt: nowMs,
+            });
+          }
+          const existing = await store.todo(context.workspace, todoId);
+          const dueDate = input.dueAt ? new Date(input.dueAt).toISOString().slice(0, 10) : undefined;
+          await store.putTodo({
+            id: todoId,
+            workspace: context.workspace,
+            list: listId,
+            owner: input.assigneeId,
+            title: input.title.slice(0, 200),
+            ...(input.notes ? { notes: input.notes.slice(0, 2000) } : {}),
+            state: "open",
+            ...(dueDate ? { due: { date: dueDate as import("@open-workspace/core/localization").PlainDate } } : {}),
+            busy: false,
+            starred: false,
+            position: existing?.position ?? nowMs,
+            related: [],
+            membersCanEdit: false,
+            source: { type: "approvals.request", id: input.approvalId },
+            createdBy: { kind: "app", id: "approvals", name: "Approvals" },
+            version: (existing?.version ?? 0) + 1,
+            createdAt: existing?.createdAt ?? nowMs,
+            updatedAt: nowMs,
+          });
+        });
+        return { todoId };
+      },
+      async completeApprovalTodo(workspace, assigneeId, approvalId) {
+        const todoRepo = services.get(TODO_REPOSITORY);
+        const todoId = `approval:${approvalId}:${assigneeId}`;
+        const existing = await todoRepo.todo(workspace, todoId);
+        if (!existing || existing.state === "done") return;
+        const nowMs = epochMilliseconds(time.now());
+        await todoRepo.putTodo({
+          ...existing,
+          state: "done",
+          completedAt: nowMs,
+          completedBy: assigneeId,
+          version: existing.version + 1,
+          updatedAt: nowMs,
+        });
+      },
+    });
     services.find(BUSY_TIME)?.register(service.busy);
     services.find(DIRECTORY)?.registerPlaces(service.places);
     return { capabilities: [...service.capabilities, ...(rules?.capabilities ?? [])] };

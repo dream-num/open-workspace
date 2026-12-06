@@ -9,6 +9,7 @@
     "./operations": "./src/operations.ts",
     "./postgres/access": "./src/postgres/access.ts",
     "./postgres/accounts": "./src/postgres/accounts.ts",
+    "./postgres/approvals": "./src/postgres/approvals.ts",
     "./postgres/automation": "./src/postgres/automation.ts",
     "./postgres/chat": "./src/postgres/chat.ts",
     "./postgres/collaboration": "./src/postgres/collaboration.ts",
@@ -24,6 +25,7 @@
     "./schema": "./src/schema/index.ts",
     "./sqlite/access": "./src/sqlite/access.ts",
     "./sqlite/accounts": "./src/sqlite/accounts.ts",
+    "./sqlite/approvals": "./src/sqlite/approvals.ts",
     "./sqlite/automation": "./src/sqlite/automation.ts",
     "./sqlite/chat": "./src/sqlite/chat.ts",
     "./sqlite/collaboration": "./src/sqlite/collaboration.ts",
@@ -41,6 +43,7 @@
     "./tools/move": "./src/tools/move.ts"
   },
   "dependencies": {
+    "@open-workspace/approvals-server": "workspace:*",
     "@open-workspace/authorization-server": "workspace:*",
     "@open-workspace/automation-server": "workspace:*",
     "@open-workspace/contacts-server": "workspace:*",

@@ -1,0 +1,1328 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { test, type TestContext } from "node:test";
+import { accountRoutes, type PasskeyCreation } from "@open-workspace/core/accounts";
+import {
+  approvalStarterTemplates,
+  approvalsEvents,
+  type ApprovalHubItem,
+  type ApprovalRequestDetail,
+  type ApprovalRoutePreview,
+  type ApprovalTemplateView,
+} from "@open-workspace/core/approvals";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { APPROVAL_CARD_ACTIONS, type ApprovalCardActionsPort } from "@open-workspace/server-core/approvals";
+import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
+import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { ServerModule } from "@open-workspace/server-core/module";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { softwareAuthenticator } from "@open-workspace/identity-server/authenticator";
+import { nameFirstAdministrator } from "./first-administrator.ts";
+import { installed } from "./modules.ts";
+import { accountsServer, PAGE, type Headers } from "./testing.ts";
+
+/*
+ * BP55 Step 2 — Approvals Hub, Templates, Conditional & DoA Chains, Record-Level READ Visibility,
+ * Interactive Chat Cards & Phone-Link Decisions, AX1 Never-List & Explicit Delegation,
+ * Read-Only Smart-Table Reporting Sync, BP21 Legal Hold Preservation & BP54 Trajectory Capture.
+ *
+ * Verified across BOTH SQLite and PostgreSQL.
+ */
+
+type Engine = "sqlite" | "postgres";
+const page: Headers = { origin: PAGE };
+const madePassword = () => `${randomBytes(24).toString("base64url")}A1!`;
+
+async function setup(context: TestContext, engine: Engine) {
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  if (pg) context.after(() => pg.stop());
+
+  let registry!: CapabilityRegistry;
+  let cardActions!: ApprovalCardActionsPort;
+  let agentAccounts!: AgentAccounts;
+
+  const observer: ServerModule = {
+    manifest: {
+      id: "testapprovalsbp55b",
+      version: "1.0.0",
+      platform: 1,
+      optional: [
+        CAPABILITIES,
+        { ...APPROVAL_CARD_ACTIONS, lookup: "on-use" },
+        { ...AGENT_ACCOUNTS, lookup: "on-use" },
+      ],
+    },
+    async start(_host, services) {
+      registry = services.find(CAPABILITIES)!;
+      return {
+        // Defer lookup of on-use ports until after all modules start
+        status: () => ({ ready: true }),
+      };
+    },
+  };
+  let servicesRef: { find: <T>(t: unknown) => T | undefined } | undefined;
+  const observerWithPorts: ServerModule = {
+    manifest: observer.manifest,
+    async start(_host, services) {
+      registry = services.find(CAPABILITIES)!;
+      servicesRef = services as unknown as { find: <T>(t: unknown) => T | undefined };
+      return {};
+    },
+  };
+
+  const modules: ServerModule[] = [...installed, observerWithPorts];
+  const server = await accountsServer(context, {
+    WORKSPACE_AUTH: "accounts",
+    WORKSPACE_OIDC_ISSUER: "",
+    WORKSPACE_OIDC_CLIENT_ID: "",
+    WORKSPACE_WORKER: "embedded",
+    ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+  }, modules);
+  cardActions = servicesRef!.find<ApprovalCardActionsPort>(APPROVAL_CARD_ACTIONS)!;
+  agentAccounts = servicesRef!.find<AgentAccounts>(AGENT_ACCOUNTS)!;
+
+  const { call, capability, database, mcp } = server;
+
+  const sessionOf = (response: { headers: Record<string, unknown> }): Headers => {
+    const cookies = [response.headers["set-cookie"]].flat().filter((v): v is string => typeof v === "string");
+    const session = cookies.map((v) => v.split(";")[0]).find((v) => v.startsWith("ow_session=") && v.length > "ow_session=".length);
+    assert.ok(session, "session cookie present");
+    return { cookie: session, origin: PAGE };
+  };
+  const tokenIn = (text: string) => /#\/join\/([\w-]+)/.exec(text)![1];
+
+  // Owner Ada
+  const printed = await nameFirstAdministrator(server.config, "ada@example.com");
+  const device = softwareAuthenticator("ES256", true);
+  const options = await call("POST", accountRoutes.passkeyCreation, { token: tokenIn(printed), name: "Ada Lovelace" }, page);
+  const made = await call("POST", accountRoutes.create, {
+    token: tokenIn(printed), name: "Ada Lovelace", credential: device.create(options.body as PasskeyCreation, PAGE), passkeyName: "Ada Key",
+  }, page);
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const ada = sessionOf(made);
+  const adaInfo = (await call("GET", "/workspace-api/session", undefined, ada)).body as { principal: { user: { id: string }; workspace: { id: string } } };
+  const adaId = adaInfo.principal.user.id;
+  const orgId = adaInfo.principal.workspace.id;
+
+  const join = async (email: string, name: string, role: "member" | "guest" = "member") => {
+    const invited = await capability("organization.invitation.create", { email, role, link: true }, ada);
+    assert.equal(invited.status, 200, JSON.stringify(invited.body));
+    const created = await call("POST", accountRoutes.create, {
+      token: tokenIn(invited.body.link as string), name, password: madePassword(),
+    }, page);
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    const headers = sessionOf(created);
+    const info = (await call("GET", "/workspace-api/session", undefined, headers)).body as { principal: { user: { id: string } } };
+    return { headers, id: info.principal.user.id };
+  };
+
+  const grace = await join("grace@example.com", "Grace Hopper");
+  const linus = await join("linus@example.com", "Linus Torvalds");
+  const carol = await join("carol@example.com", "Carol CFO");
+  const bob = await join("bob@example.com", "Bob Colleague");
+  const eve = await join("eve@example.com", "Eve CopyTo");
+  const frank = await join("frank@example.com", "Frank Extra");
+  const gus = await join("gus@partner.example", "Gus Guest", "guest");
+
+  const ok = async <T = unknown>(id: string, input: object, who: Headers): Promise<T> => {
+    const res = await capability(id, input, who);
+    assert.equal(res.status, 200, `${id}: expected 200, got ${res.status}: ${JSON.stringify(res.body)}`);
+    return res.body as T;
+  };
+
+  // Set up Departments: Engineering (Grace, Linus, Bob) & Finance (Carol)
+  const engDept = await ok<{ id: string }>("organization.department.create", { name: "Engineering", code: "ENG" }, ada);
+  const finDept = await ok<{ id: string }>("organization.department.create", { name: "Finance", code: "FIN" }, ada);
+
+  await ok("organization.member.departments.set", { userId: grace.id, primaryDepartmentId: engDept.id }, ada);
+  await ok("organization.member.departments.set", { userId: linus.id, primaryDepartmentId: engDept.id }, ada);
+  await ok("organization.member.departments.set", { userId: bob.id, primaryDepartmentId: engDept.id }, ada);
+  await ok("organization.member.departments.set", { userId: carol.id, primaryDepartmentId: finDept.id }, ada);
+  await ok("organization.member.departments.set", { userId: eve.id, primaryDepartmentId: engDept.id }, ada);
+  await ok("organization.member.departments.set", { userId: frank.id, primaryDepartmentId: engDept.id }, ada);
+
+  // Set manager hierarchy: Grace -> Linus -> Carol
+  await ok("organization.member.profile.update", { userId: grace.id, managerId: linus.id, title: "Senior Engineer" }, ada);
+  await ok("organization.member.profile.update", { userId: linus.id, managerId: carol.id, title: "Engineering Manager" }, ada);
+  await ok("organization.member.profile.update", { userId: carol.id, title: "VP Finance" }, ada);
+
+  // Create BP57B functional org roles with DoA limits & SoD conflict
+  const finRole = await ok<{ id: string }>("organization.role.create", {
+    name: "Finance Head",
+    description: "Approves expenses over 10,000",
+    approvalLimit: { amount: 50000, currency: "USD" },
+  }, ada);
+  await ok("organization.role.holder.assign", { roleId: finRole.id, userId: carol.id, departmentId: null }, ada);
+
+  const procRole = await ok<{ id: string }>("organization.role.create", {
+    name: "Procurement Officer",
+    description: "Procurement step",
+    approvalLimit: { amount: 10000, currency: "USD" },
+  }, ada);
+  await ok("organization.role.holder.assign", { roleId: procRole.id, userId: linus.id, departmentId: null }, ada);
+  await ok("organization.role.conflict.add", {
+    roleAId: procRole.id,
+    roleBId: finRole.id,
+    reason: "Procurement Officer cannot also approve Finance release",
+  }, ada);
+
+  const outboxTypes = async (): Promise<string[]> => {
+    const events = await database.work.outbox.list({ workspace: orgId, limit: 500 });
+    return events.map((e) => e.type);
+  };
+
+  return {
+    server, ok, capability, mcp, database, registry, cardActions, agentAccounts, outboxTypes,
+    orgId, ada, adaId, grace, linus, carol, bob, eve, frank, gus,
+    engDeptId: engDept.id,
+    finDeptId: finDept.id,
+    finRoleId: finRole.id,
+    procRoleId: procRole.id,
+  };
+}
+
+for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: BP55 Step 2 full lifecycle — Expense >10k, strict B.4 visibility, return/resubmit, immutable versioning, unified hub + MCP, Chat card & AP3 phone link, AX1 never-list + delegation, away delegate, dept admin, read-only reporting sync & BP21 legal hold`, async (t) => {
+    const fx = await setup(t, engine);
+    const {
+      ok, capability, mcp, database, registry, cardActions, agentAccounts, outboxTypes,
+      orgId, ada, adaId, grace, linus, carol, bob, eve, frank, gus,
+      engDeptId, finDeptId, finRoleId,
+    } = fx;
+
+    // 1. Discover starters (all 5 built-in templates)
+    const { starters } = await ok<{ starters: { slug: string }[] }>("approvals.template.starters", {}, grace.headers);
+    assert.deepEqual(
+      starters.map((s) => s.slug).sort(),
+      ["business-trip", "contract-review", "expense-claim", "leave-request", "purchase-request"],
+    );
+
+    // 2. Publish Expense Claim template (>10,000 routes Manager -> Finance Head role!)
+    // Deliberately set templateAdminIds: [adaId] (NOT Carol!) so Carol is ONLY a Step 2 approver for B.4 visibility testing!
+    const expenseStarter = approvalStarterTemplates.find((s) => s.slug === "expense-claim")!;
+    const expenseTemplate = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "expense-claim",
+      name: "Expense claim",
+      description: expenseStarter.description,
+      category: "finance",
+      formSchema: expenseStarter.formSchema,
+      chainSpec: {
+        nodes: [
+          { id: "step-mgr", kind: "step", label: "Direct manager", mode: "any_one", target: { kind: "manager", level: 1 } },
+          {
+            id: "branch-over-10k",
+            kind: "branch",
+            branches: [
+              {
+                id: "over-10k",
+                label: "Over 10,000",
+                when: { kind: "leaf", field: "totalAmount", op: "gt", value: 10000 },
+                steps: [
+                  { id: "step-fin", kind: "step", label: "Finance Head", mode: "any_one", target: { kind: "role", roleId: finRoleId } },
+                ],
+              },
+            ],
+            defaultSteps: [],
+          },
+        ],
+      },
+      templateAdminIds: [adaId],
+      publish: true,
+    }, ada);
+    assert.equal(expenseTemplate.status, "published");
+    assert.equal(expenseTemplate.activeVersion, 1);
+    assert.ok(expenseTemplate.flowId, "published template binds a Flows backing id");
+
+    // 3. Pre-submit route preview with tampered client totalAmount -> server computes 12,500 and resolves [Linus, Carol] with names!
+    const draftValues = {
+      title: "Q4 Summit Travel",
+      currency: "USD",
+      items: [
+        { description: "Airfare", category: "Travel", amount: 7500 },
+        { description: "Conference Booth", category: "Events", amount: 5000 },
+      ],
+      totalAmount: 1, // Tampered value MUST be recomputed to 12,500!
+    };
+    const preview = await ok<ApprovalRoutePreview>("approvals.request.preview", {
+      templateId: expenseTemplate.id,
+      formValues: draftValues,
+    }, grace.headers);
+    assert.equal(preview.amount, 12500);
+    assert.equal(preview.computedValues.totalAmount, 12500);
+    assert.deepEqual(preview.blockingErrors, []);
+    assert.equal(preview.steps.length, 2);
+    assert.equal(preview.steps[0].approvers[0].userId, linus.id);
+    assert.equal(preview.steps[0].approvers[0].name, "Linus Torvalds");
+    assert.equal(preview.steps[1].approvers[0].userId, carol.id);
+    assert.equal(preview.steps[1].approvers[0].name, "Carol CFO");
+    assert.equal(preview.steps[1].approvers[0].approvalLimit?.amount, 50000);
+
+    // 4. Grace submits the request with Eve in copyTo
+    const req = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: expenseTemplate.id,
+      title: "Q4 Summit Travel",
+      formValues: draftValues,
+      copyToUserIds: [eve.id],
+    }, grace.headers);
+    assert.equal(req.status, "pending");
+    assert.equal(req.templateVersion, 1);
+    assert.equal(req.formValues.totalAmount, 12500);
+    assert.equal(req.steps.length, 2);
+    assert.equal(req.steps[0].status, "active");
+    assert.equal(req.steps[1].status, "waiting");
+    assert.ok(req.steps[0].ap3RequestId, "active step opens an AP3 phone/link request");
+
+    // 5. STRICT B.4 RECORD-LEVEL READ VISIBILITY!
+    // Submitter (Grace) can read
+    assert.equal((await capability("approvals.request.get", { id: req.id }, grace.headers)).status, 200);
+    // Active Step 1 approver (Linus) can read and sees it in awaiting_me
+    assert.equal((await capability("approvals.request.get", { id: req.id }, linus.headers)).status, 200);
+    const linusAwaiting = await ok<{ items: ApprovalHubItem[] }>("approvals.hub.list", { view: "awaiting_me" }, linus.headers);
+    assert.ok(linusAwaiting.items.some((i) => i.id === req.id));
+    // Copy-to recipient (Eve) can read and sees it in copied_to_me
+    assert.equal((await capability("approvals.request.get", { id: req.id }, eve.headers)).status, 200);
+    const eveCopied = await ok<{ items: ApprovalHubItem[] }>("approvals.hub.list", { view: "copied_to_me" }, eve.headers);
+    assert.ok(eveCopied.items.some((i) => i.id === req.id));
+    // Template admin (Ada) can read
+    assert.equal((await capability("approvals.request.get", { id: req.id }, ada)).status, 200);
+
+    // UPCOMING Step 2 approver (Carol) MUST NOT read BEFORE Step 1 completes!
+    assert.equal(
+      (await capability("approvals.request.get", { id: req.id }, carol.headers)).status,
+      404,
+      "Step 2 approver MUST NOT read request before Step 1 completes",
+    );
+    const carolHubBefore = await ok<{ items: ApprovalHubItem[] }>("approvals.hub.list", { view: "all" }, carol.headers);
+    assert.ok(!carolHubBefore.items.some((i) => i.id === req.id), "Step 2 approver must not see unreached request in hub");
+
+    // Ordinary colleague in the SAME department (Bob) MUST NOT read or comment!
+    assert.equal(
+      (await capability("approvals.request.get", { id: req.id }, bob.headers)).status,
+      404,
+      "Ordinary colleague in same department MUST NOT read approval record",
+    );
+    assert.equal(
+      (await capability("approvals.request.comment", { id: req.id, body: "Snooping" }, bob.headers)).status,
+      404,
+    );
+    const bobHub = await ok<{ items: ApprovalHubItem[] }>("approvals.hub.list", { view: "all" }, bob.headers);
+    assert.ok(!bobHub.items.some((i) => i.id === req.id));
+
+    // Guest (Gus) MUST be refused (availability: unsupported -> 501, hidden from MCP catalog)!
+    const gusHubRes = await capability("approvals.hub.list", { view: "all" }, gus.headers);
+    assert.ok(gusHubRes.status === 501 || gusHubRes.status === 403, `Expected guest refusal (501/403), got ${gusHubRes.status}`);
+
+    // 6. Template versioning: Admin publishes v2 (removing Finance branch) while v1 request is in-flight!
+    const v2 = await ok<ApprovalTemplateView>("approvals.template.update", {
+      id: expenseTemplate.id,
+      chainSpec: {
+        nodes: [{ id: "step-mgr-only", kind: "step", label: "Manager only v2", mode: "any_one", target: { kind: "manager", level: 1 } }],
+      },
+      publish: true,
+    }, ada);
+    assert.equal(v2.activeVersion, 2);
+
+    // 7. Return -> Edit -> Resubmit preserves full chain history AND stays locked to v1 (still routes to Finance Head Carol!)
+    const returned = await ok<ApprovalRequestDetail>("approvals.request.return", {
+      id: req.id,
+      comment: "Please attach hotel folio and adjust airfare to 7,000.",
+    }, linus.headers);
+    assert.equal(returned.status, "returned");
+    assert.equal(returned.steps[0].status, "returned");
+
+    const resubmitted = await ok<ApprovalRequestDetail>("approvals.request.resubmit", {
+      id: req.id,
+      formValues: {
+        title: "Q4 Summit Travel (Revised)",
+        currency: "USD",
+        items: [
+          { description: "Airfare", category: "Travel", amount: 7000 },
+          { description: "Conference Booth", category: "Events", amount: 5000 },
+        ],
+      },
+      note: "Updated airfare to 7,000.",
+    }, grace.headers);
+    assert.equal(resubmitted.status, "pending");
+    assert.equal(resubmitted.templateVersion, 1, "resubmitted request stays locked to v1 despite v2 publish");
+    assert.equal(resubmitted.formValues.totalAmount, 12000);
+    assert.equal(resubmitted.resubmissionCount, 1);
+    assert.equal(resubmitted.steps[0].status, "returned", "original returned step preserved in history");
+    assert.equal(resubmitted.steps[1].status, "active", "new Step 1 active");
+    assert.equal(resubmitted.steps[2].status, "waiting", "v1 Finance Head step still in chain");
+
+    // 8. AX1 Hard Security Invariant: Secretary summarizes & reminds, NEVER approves without explicit delegation!
+    const linusAgent = await ok<{ id: string; name: string }>("copilot.agent.get", {}, linus.headers);
+    const linusAgentCtx: ExecutionContext = {
+      workspace: orgId,
+      role: "member",
+      scopes: ["read", "write"],
+      channel: "mcp",
+      requestId: randomUUID(),
+      actor: { id: linus.id, name: "Linus Torvalds", kind: "person", agent: { id: linusAgent.id, name: linusAgent.name } },
+    };
+    const summaryRes = await registry.execute("approvals.request.summarize", { id: req.id, draftComment: true }, linusAgentCtx) as {
+      summary: string; risks: string[]; policyChecks: string[]; suggestedComment?: string; decisionNotice: string;
+    };
+    assert.ok(summaryRes.summary.includes("12,000"));
+    assert.ok(summaryRes.risks.length >= 1, "flags high-value / resubmission risks");
+    assert.ok(summaryRes.suggestedComment);
+    assert.match(summaryRes.decisionNotice, /person's decision/i);
+
+    const remindRes = await registry.execute("approvals.request.remind", { id: req.id, message: "Gentle nudge" }, linusAgentCtx) as {
+      remindedUserIds: string[];
+    };
+    assert.deepEqual(remindRes.remindedUserIds, [linus.id]);
+
+    // Agent MUST be refused with 403 when trying to decide WITHOUT explicit AX1 delegation!
+    await assert.rejects(
+      registry.execute("approvals.request.decide", { id: req.id, decision: "approved" }, linusAgentCtx),
+      (err: { code?: string; message?: string }) => err.code === "forbidden" && /never-list/i.test(err.message ?? ""),
+      "approvals.request.decide MUST be refused for agents without explicit template delegation",
+    );
+
+    // Agent attempting to self-grant delegation MUST be refused!
+    await assert.rejects(
+      registry.execute("approvals.agent.delegation.set", { templateId: expenseTemplate.id, allowApprove: true, active: true }, { ...linusAgentCtx, channel: "http" }),
+      (err: { code?: string }) => err.code === "forbidden",
+    );
+
+    // Linus grants explicit AX1 delegation capped at 500 USD -> 12,000 request STILL refused!
+    await ok("approvals.agent.delegation.set", {
+      templateId: expenseTemplate.id,
+      allowApprove: true,
+      allowDecline: false,
+      maxAmount: 500,
+      currency: "USD",
+      active: true,
+    }, linus.headers);
+    await assert.rejects(
+      registry.execute("approvals.request.decide", { id: req.id, decision: "approved" }, linusAgentCtx),
+      (err: { code?: string; message?: string }) => err.code === "forbidden" && /exceeds your agent delegation cap/i.test(err.message ?? ""),
+    );
+
+    // Linus raises explicit AX1 cap to 20,000 -> personal agent approves Step 1 cleanly & stamps decidedByAgent!
+    await ok("approvals.agent.delegation.set", {
+      templateId: expenseTemplate.id,
+      allowApprove: true,
+      allowDecline: false,
+      maxAmount: 20000,
+      currency: "USD",
+      active: true,
+    }, linus.headers);
+    const afterStep1 = await registry.execute("approvals.request.decide", {
+      id: req.id,
+      decision: "approved",
+      comment: "Within policy limits.",
+    }, linusAgentCtx) as ApprovalRequestDetail;
+    assert.equal(afterStep1.steps[1].status, "approved");
+    assert.equal(afterStep1.steps[1].decisions[0].decidedByAgent?.id, linusAgent.id);
+    assert.equal(afterStep1.steps[2].status, "active", "Step 2 (Carol Finance Head) is now active!");
+
+    // 9. NOW Carol (Step 2 approver) CAN read the request & see it in awaiting_me!
+    const carolDetail = await ok<ApprovalRequestDetail>("approvals.request.get", { id: req.id }, carol.headers);
+    assert.equal(carolDetail.canDecide, true);
+    assert.equal(carolDetail.canAddApprover, true);
+
+    // Dynamic addApprover: refuses adding submitter Grace (no self-approval!), succeeds adding Frank!
+    assert.equal(
+      (await capability("approvals.approver.add", { id: req.id, userId: grace.id, position: "after_current" }, carol.headers)).status,
+      403,
+      "Cannot add submitter as approver",
+    );
+    const withFrank = await ok<ApprovalRequestDetail>("approvals.approver.add", {
+      id: req.id,
+      userId: frank.id,
+      position: "after_current",
+      label: "Controller Final Sign-off",
+    }, carol.headers);
+    assert.equal(withFrank.steps.length, 4);
+
+    // 10. Decide Step 2 via AP3 phone/link token (`workspace.request.decide`)!
+    const step2Ap3Id = withFrank.steps[2].ap3RequestId;
+    assert.ok(step2Ap3Id, "Step 2 opened an AP3 phone/link request");
+    await ok("workspace.request.decide", { id: step2Ap3Id, decision: "approve", reason: "Approved from phone link" }, carol.headers);
+    const afterCarol = await ok<ApprovalRequestDetail>("approvals.request.get", { id: req.id }, frank.headers);
+    assert.equal(afterCarol.steps[2].status, "approved");
+    assert.equal(afterCarol.steps[3].status, "active");
+
+    // 11. Decide Step 3 (Frank) via Interactive Chat Card (`APPROVAL_CARD_ACTIONS.decideFromCard`), verifying card binding & unauthorized refusal!
+    const frankStep3 = afterCarol.steps[3];
+    const frankCardMessageId = `approval-card:${req.id}:${frankStep3.id}:${frank.id}`;
+    const frankCardConvId = `conv-dm-${frank.id}`;
+    await database.approvals.putChatCard({
+      workspaceId: orgId,
+      messageId: frankCardMessageId,
+      conversationId: frankCardConvId,
+      requestId: req.id,
+      stepId: frankStep3.id,
+      recipientUserId: frank.id,
+      createdAt: Date.now(),
+    });
+    const bobCtx: ExecutionContext = {
+      workspace: orgId,
+      role: "member",
+      scopes: ["read", "write"],
+      channel: "http",
+      requestId: randomUUID(),
+      actor: { id: bob.id, name: "Bob Colleague", kind: "person" },
+    };
+    await assert.rejects(
+      cardActions.decideFromCard(bobCtx, {
+        requestId: req.id,
+        messageId: frankCardMessageId,
+        conversationId: frankCardConvId,
+        decision: "approved",
+      }),
+      (err: { code?: string }) => err.code === "not_found" || err.code === "forbidden",
+      "Unauthorized user deciding via Chat card MUST be refused",
+    );
+    const frankCtx: ExecutionContext = {
+      workspace: orgId,
+      role: "member",
+      scopes: ["read", "write"],
+      channel: "http",
+      requestId: randomUUID(),
+      actor: { id: frank.id, name: "Frank Extra", kind: "person" },
+    };
+    // Forged conversationId MUST be rejected with 404!
+    await assert.rejects(
+      cardActions.decideFromCard(frankCtx, {
+        requestId: req.id,
+        messageId: frankCardMessageId,
+        conversationId: "conv-wrong",
+        decision: "approved",
+      }),
+      (err: { code?: string }) => err.code === "not_found",
+      "Mismatched conversationId MUST be rejected",
+    );
+    const cardAfter = await cardActions.decideFromCard(frankCtx, {
+      requestId: req.id,
+      messageId: frankCardMessageId,
+      conversationId: frankCardConvId,
+      decision: "approved",
+      comment: "Approved in Chat",
+    });
+    assert.equal(cardAfter.status, "approved");
+    assert.equal(cardAfter.canDecide, false);
+
+    const finalReq = await ok<ApprovalRequestDetail>("approvals.request.get", { id: req.id }, grace.headers);
+    assert.equal(finalReq.status, "approved");
+    assert.ok(finalReq.completedAt !== null);
+
+    // 12. Unified Approvals Hub + MCP parity: combine Template request + Drive file approval (BP55a)!
+    const doc = await ok<{ id: string }>("office.document.create", { name: "Board Deck", kind: "doc" }, grace.headers);
+    await ok("drive.approval.request", {
+      fileId: doc.id,
+      mode: "sequential",
+      approvers: [{ kind: "user", userId: linus.id }],
+      message: "Please sign off on Board Deck",
+    }, grace.headers);
+
+    const hubHttp = await ok<{ items: ApprovalHubItem[] }>("approvals.hub.list", { view: "all" }, linus.headers);
+    assert.ok(hubHttp.items.some((i) => i.kind === "template" && i.id === req.id), "Hub includes template approval");
+    assert.ok(hubHttp.items.some((i) => i.kind === "file" && i.fileId === doc.id), "Hub includes Drive file approval");
+
+    const hubFileOnly = await ok<{ items: ApprovalHubItem[] }>("approvals.hub.list", { view: "awaiting_me", kind: "file" }, linus.headers);
+    assert.equal(hubFileOnly.items.length, 1);
+    assert.equal(hubFileOnly.items[0].fileId, doc.id);
+
+    // Verify MCP parity (same hub & tools reachable over MCP)
+    const mcpHub = await mcp("tools/call", { name: "approvals_hub_list", arguments: { view: "all" } }, linus.headers);
+    const mcpParsed = JSON.parse((mcpHub.body as { result: { content: { text: string }[] } }).result.content[0].text) as { items: ApprovalHubItem[] };
+    assert.ok(mcpParsed.items.some((i) => i.kind === "template" && i.id === req.id));
+    assert.ok(mcpParsed.items.some((i) => i.kind === "file" && i.fileId === doc.id));
+
+    // 13. Duplicate approver auto-pass + Away delegate ("on behalf of") + Withdraw!
+    const dupTemplate = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "dup-and-away",
+      name: "Duplicate and Away Test",
+      formSchema: { fields: [{ id: "title", label: "Title", type: "short_text", required: true }] },
+      chainSpec: {
+        nodes: [
+          { id: "d1", kind: "step", label: "First pass", mode: "any_one", target: { kind: "users", userIds: [linus.id] } },
+          { id: "d2", kind: "step", label: "Second pass (auto-pass)", mode: "any_one", target: { kind: "users", userIds: [linus.id] } },
+        ],
+      },
+      publish: true,
+    }, ada);
+
+    // Linus sets Eve as away delegate right now
+    await ok("approvals.delegate.set", {
+      delegateUserId: eve.id,
+      startsAt: Date.now() - 60_000,
+      endsAt: Date.now() + 86_400_000,
+      reason: "Annual leave",
+      active: true,
+    }, linus.headers);
+
+    const awayReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: dupTemplate.id,
+      formValues: { title: "Away & Auto-Pass Check" },
+    }, grace.headers);
+    assert.equal(awayReq.steps[0].assignedUsers[0].userId, eve.id);
+    assert.equal(awayReq.steps[0].assignedUsers[0].onBehalfOfUserId, linus.id);
+    assert.equal(awayReq.steps[0].assignedUsers[0].onBehalfOfName, "Linus Torvalds");
+
+    // Eve approves Step 1 -> stamped "on behalf of Linus Torvalds" AND Step 2 auto-passes automatically!
+    const awayDone = await ok<ApprovalRequestDetail>("approvals.request.decide", {
+      id: awayReq.id,
+      decision: "approved",
+      comment: "Covering while Linus is out",
+    }, eve.headers);
+    assert.equal(awayDone.status, "approved");
+    assert.equal(awayDone.steps[0].decisions[0].onBehalfOfUserId, linus.id);
+    assert.equal(awayDone.steps[0].decisions[0].onBehalfOfName, "Linus Torvalds");
+    assert.equal(awayDone.steps[1].status, "auto_passed", "duplicate approver second step auto-passed!");
+
+    // Clear away delegate
+    await ok("approvals.delegate.set", { active: false }, linus.headers);
+
+    // Withdraw a pending request -> emits approvals.request.withdrawn
+    const withdrawReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: dupTemplate.id,
+      formValues: { title: "Withdrawn Check" },
+    }, grace.headers);
+    const withdrawn = await ok<ApprovalRequestDetail>("approvals.request.withdraw", {
+      id: withdrawReq.id,
+      reason: "No longer needed",
+    }, grace.headers);
+    assert.equal(withdrawn.status, "withdrawn");
+
+    // 14. Verify ALL 7 declared approval events exist in the transactional outbox!
+    const publishedTypes = new Set(await outboxTypes());
+    for (const def of Object.values(approvalsEvents)) {
+      assert.ok(publishedTypes.has(def.type), `Expected outbox to contain event ${def.type}`);
+    }
+
+    // 15. Department Admin Scoping (`approvals.templates.manage` scoped ONLY to Engineering!)
+    const deptAdminRole = await ok<{ id: string }>("admin.role.create", {
+      name: "Engineering Approval Admin",
+      description: "Manages approval templates for Engineering only",
+      privileges: ["approvals.templates.manage"],
+    }, ada);
+    await ok("admin.role.assignment.assign", {
+      roleId: deptAdminRole.id,
+      principalKind: "user",
+      principalId: bob.id,
+      scopeKind: "department",
+      scopes: [{ departmentId: engDeptId, includeDescendants: true }],
+    }, ada);
+
+    // Bob CAN create a template scoped to Engineering
+    const engTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      name: "Engineering Hardware Request",
+      scopeDepartmentId: engDeptId,
+      formSchema: { fields: [{ id: "item", label: "Item", type: "short_text", required: true }] },
+      chainSpec: { nodes: [{ id: "s1", kind: "step", label: "Manager", mode: "any_one", target: { kind: "manager", level: 1 } }] },
+      publish: true,
+    }, bob.headers);
+    assert.equal(engTpl.scopeDepartmentId, engDeptId);
+
+    // Bob CANNOT create an org-wide template or a Finance-scoped template!
+    assert.equal(
+      (await capability("approvals.template.create", {
+        name: "Unauthorized Org Template",
+        scopeDepartmentId: null,
+        formSchema: { fields: [{ id: "x", label: "X", type: "short_text" }] },
+        chainSpec: { nodes: [{ id: "s1", kind: "step", label: "M", mode: "any_one", target: { kind: "manager", level: 1 } }] },
+      }, bob.headers)).status,
+      403,
+    );
+    assert.equal(
+      (await capability("approvals.template.create", {
+        name: "Unauthorized Finance Template",
+        scopeDepartmentId: finDeptId,
+        formSchema: { fields: [{ id: "x", label: "X", type: "short_text" }] },
+        chainSpec: { nodes: [{ id: "s1", kind: "step", label: "M", mode: "any_one", target: { kind: "manager", level: 1 } }] },
+      }, bob.headers)).status,
+      403,
+    );
+
+    // 16. Read-only Smart-Table Reporting Sync (`approvals.reporting.sync` -> Base records locked read-only!)
+    const baseFile = await ok<{ id: string }>("office.document.create", { name: "Expense Reporting Base", kind: "base" }, ada);
+    const synced = await ok<{ fileId: string; tableId: string; syncedCount: number; readOnlyLocked: boolean; lockedRecordIds: string[] }>(
+      "approvals.reporting.sync",
+      { templateId: expenseTemplate.id, baseFileId: baseFile.id, tableName: "Expense Claims Log" },
+      ada,
+    );
+    assert.equal(synced.fileId, baseFile.id);
+    assert.ok(synced.syncedCount >= 1);
+    assert.equal(synced.readOnlyLocked, true, "synced smart-table records MUST be locked read-only");
+    assert.ok(synced.lockedRecordIds.length >= 1);
+
+    // 17. BP21 Legal Hold Preservation during retention sweep!
+    // Backdate completed_at so it would qualify for purge without a hold, then place a hold covering Grace!
+    await ok("admin.retention.hold.create", {
+      name: "Expense Audit Legal Hold",
+      app: "all",
+      targetUsers: [grace.id],
+      reason: "Preserve all Grace approvals under audit hold",
+    }, ada);
+    const storedCompleted = await fx.database.approvals.getRequest(orgId, req.id);
+    assert.ok(storedCompleted);
+    await fx.database.approvals.putRequest({
+      ...storedCompleted,
+      createdAt: Date.now() - 400 * 86_400_000,
+      completedAt: Date.now() - 400 * 86_400_000,
+    });
+    const sweep = await ok<{ inspected: number; preservedByHoldOrRule: number; purged: number; preservedIds: string[] }>(
+      "approvals.retention.sweep",
+      { olderThanDays: 30, dryRun: false },
+      ada,
+    );
+    assert.ok(sweep.preservedByHoldOrRule >= 1, "Legal hold MUST preserve completed approval record");
+    assert.ok(sweep.preservedIds.includes(req.id));
+    assert.equal(sweep.purged, 0);
+    // Record is still intact and readable!
+    assert.equal((await capability("approvals.request.get", { id: req.id }, grace.headers)).status, 200);
+  });
+
+  test(`${engine}: BP55 Step 2 security & correctness regressions (Findings #1-#14)`, async (t) => {
+    const fx = await setup(t, engine);
+    const {
+      server, ok, capability, mcp, database, registry, cardActions,
+      orgId, ada, adaId, grace, linus, carol, bob, eve, frank, gus,
+      engDeptId, finDeptId, finRoleId, procRoleId,
+    } = fx;
+
+    // -------------------------------------------------------------------------
+    // Finding #1: Self-approval bypass via `allSkipped` MUST NEVER auto-approve!
+    const selfSkipStopTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "self-skip-stop",
+      name: "Self Skip Stop",
+      formSchema: { fields: [{ id: "title", label: "Title", type: "short_text", required: true }] },
+      chainSpec: { nodes: [{ id: "s1", kind: "step", label: "Grace Only", mode: "any_one", target: { kind: "users", userIds: [grace.id] } }] },
+      specialCases: { approverIsSubmitter: "skip", noApproverFound: "stop_with_reason" },
+      templateAdminIds: [grace.id],
+      publish: true,
+    }, ada);
+    const blockedSelfRes = await capability("approvals.request.create", {
+      templateId: selfSkipStopTpl.id,
+      formValues: { title: "Self-approve attempt" },
+    }, grace.headers);
+    assert.equal(blockedSelfRes.status, 412, "allSkipped with no non-submitter fallback MUST reject submission");
+
+    const selfSkipFallbackTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "self-skip-fallback",
+      name: "Self Skip Fallback",
+      formSchema: { fields: [{ id: "title", label: "Title", type: "short_text", required: true }] },
+      chainSpec: { nodes: [{ id: "s1", kind: "step", label: "Grace Only", mode: "any_one", target: { kind: "users", userIds: [grace.id] } }] },
+      specialCases: { approverIsSubmitter: "skip", noApproverFound: "route_to_template_admins" },
+      templateAdminIds: [adaId],
+      publish: true,
+    }, ada);
+    const fallbackSelfReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: selfSkipFallbackTpl.id,
+      formValues: { title: "Self fallback routing" },
+    }, grace.headers);
+    assert.equal(fallbackSelfReq.status, "pending", "MUST remain pending on fallback approver, NEVER auto-approved");
+    const activeFallbackStep = fallbackSelfReq.steps.find((s) => s.status === "active");
+    assert.ok(activeFallbackStep);
+    assert.ok(activeFallbackStep.assignedUsers.some((u) => u.userId === adaId));
+    assert.ok(!activeFallbackStep.assignedUsers.some((u) => u.userId === grace.id));
+
+    // -------------------------------------------------------------------------
+    // Finding #2: DoA currency mismatch fail-closed, negative line items, & AX1 currency/maxAmount guard
+    const doaNoFxTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "doa-no-fx",
+      name: "DoA Missing FX",
+      formSchema: {
+        amountFieldId: "totalAmount",
+        currencyFieldId: "currency",
+        defaultCurrency: "USD",
+        fields: [
+          { id: "title", label: "Title", type: "short_text", required: true },
+          { id: "currency", label: "Currency", type: "single_select", required: true, options: ["USD", "EUR"] },
+          { id: "totalAmount", label: "Amount", type: "currency", required: true },
+        ],
+      },
+      chainSpec: {
+        nodes: [{
+          id: "doa",
+          kind: "step",
+          label: "Finance DoA",
+          mode: "any_one",
+          target: {
+            kind: "manager_chain",
+            stopRule: { kind: "until_approval_limit", source: "role_holders", roleIds: [procRoleId, finRoleId], currency: "USD" },
+          },
+        }],
+      },
+      publish: true,
+    }, ada);
+    assert.equal(
+      (await capability("approvals.request.create", {
+        templateId: doaNoFxTpl.id,
+        formValues: { title: "EUR without FX", currency: "EUR", totalAmount: 9000 },
+      }, grace.headers)).status,
+      412,
+      "DoA currency mismatch without exchange rates MUST fail closed",
+    );
+
+    const expenseStarter = approvalStarterTemplates.find((s) => s.slug === "expense-claim")!;
+    const negExpTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "expense-neg-check",
+      name: "Expense Negative Check",
+      formSchema: expenseStarter.formSchema,
+      chainSpec: { nodes: [{ id: "s1", kind: "step", label: "Manager", mode: "any_one", target: { kind: "users", userIds: [linus.id] } }] },
+      publish: true,
+    }, ada);
+    assert.equal(
+      (await capability("approvals.request.create", {
+        templateId: negExpTpl.id,
+        formValues: {
+          title: "Negative line-item bypass attempt",
+          currency: "USD",
+          items: [
+            { description: "Big purchase", category: "HW", amount: 20000 },
+            { description: "Negative offset", category: "HW", amount: -19990 },
+          ],
+        },
+      }, grace.headers)).status,
+      412,
+      "Negative currency line-item values MUST be rejected",
+    );
+
+    // Negative AX1 maxAmount rejected at config time; currency mismatch (EUR req vs default USD delegation) rejected at decide time!
+    assert.equal(
+      (await capability("approvals.agent.delegation.set", { templateId: negExpTpl.id, allowApprove: true, maxAmount: -100 }, linus.headers)).status,
+      400,
+    );
+    await ok("approvals.agent.delegation.set", {
+      templateId: negExpTpl.id,
+      allowApprove: true,
+      maxAmount: 5000,
+      currency: null, // inherits template defaultCurrency = "USD"
+    }, linus.headers);
+    const eurExpReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: negExpTpl.id,
+      formValues: {
+        title: "EUR Claim",
+        currency: "EUR",
+        items: [{ description: "Flight", category: "Travel", amount: 1000 }],
+      },
+    }, grace.headers);
+    const linusAgent = await ok<{ id: string; name: string }>("copilot.agent.get", {}, linus.headers);
+    const linusAgentCtx: ExecutionContext = {
+      workspace: orgId,
+      role: "member",
+      scopes: ["read", "write"],
+      channel: "mcp",
+      requestId: randomUUID(),
+      actor: { id: linus.id, name: "Linus Torvalds", kind: "person", agent: { id: linusAgent.id, name: linusAgent.name } },
+    };
+    await assert.rejects(
+      registry.execute("approvals.request.decide", { id: eurExpReq.id, decision: "approved" }, linusAgentCtx),
+      (err: { code?: string; message?: string }) => err.code === "forbidden" && /currency/i.test(err.message ?? ""),
+      "AX1 delegation with null currency MUST enforce template default currency against EUR request",
+    );
+
+    // -------------------------------------------------------------------------
+    // Finding #3: Immutable published template versions (v1 NEVER overwritten by draft saves or archive+republish!)
+    const immTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "immutable-v1-check",
+      name: "Immutable V1",
+      formSchema: { fields: [{ id: "v1Field", label: "V1 Field", type: "short_text", required: true }] },
+      chainSpec: { nodes: [{ id: "s1", kind: "step", label: "Linus Review", mode: "any_one", target: { kind: "users", userIds: [linus.id] } }] },
+      publish: true,
+    }, ada);
+    assert.equal(immTpl.activeVersion, 1);
+
+    // Save draft edits (`publish: false`) on already-published v1 -> MUST NOT overwrite v1 in approvals_template_versions!
+    const afterDraftSave = await ok<ApprovalTemplateView>("approvals.template.update", {
+      id: immTpl.id,
+      name: "Draft Edited Name",
+      formSchema: { fields: [{ id: "draftField", label: "Draft Field", type: "short_text", required: true }] },
+      publish: false,
+    }, ada);
+    assert.equal(afterDraftSave.activeVersion, 1, "activeVersion stays pinned to published v1");
+    const v1SnapAfterDraft = await database.approvals.getTemplateVersion(orgId, immTpl.id, 1);
+    assert.equal(v1SnapAfterDraft?.name, "Immutable V1", "v1 snapshot row MUST stay untouched");
+    assert.equal(v1SnapAfterDraft?.formSchema.fields[0].id, "v1Field", "v1 formSchema MUST stay untouched");
+
+    // Non-admin submitter reading published template STILL sees immutable v1, NOT unpublished draft edits!
+    const graceReadTpl = await ok<{ template: ApprovalTemplateView }>("approvals.template.get", { id: immTpl.id }, grace.headers);
+    assert.equal(graceReadTpl.template.name, "Immutable V1");
+    assert.equal(graceReadTpl.template.formSchema.fields[0].id, "v1Field");
+
+    // Archive and re-publish -> MUST allocate v2, NEVER overwrite v1!
+    await ok("approvals.template.archive", { id: immTpl.id }, ada);
+    const republished = await ok<ApprovalTemplateView>("approvals.template.publish", { id: immTpl.id }, ada);
+    assert.equal(republished.activeVersion, 2, "republishing archived template MUST allocate v2");
+    const v1StillIntact = await database.approvals.getTemplateVersion(orgId, immTpl.id, 1);
+    const v2Snap = await database.approvals.getTemplateVersion(orgId, immTpl.id, 2);
+    assert.equal(v1StillIntact?.name, "Immutable V1");
+    assert.equal(v2Snap?.name, "Draft Edited Name");
+
+    // DB-level immutability: attempting to overwrite existing versionNumber=1 MUST fail!
+    await assert.rejects(
+      database.approvals.putTemplateVersion({ ...v1StillIntact!, name: "Tampered V1" }),
+      "DB repository MUST refuse overwriting an existing template version row",
+    );
+
+    // -------------------------------------------------------------------------
+    // Finding #4: Persisted read-only Bases reporting sync + non-empty table protection + tampering refusal after reopen!
+    const existingBase = await ok<{ id: string }>("office.document.create", { name: "Mixed Reporting Base", kind: "base" }, ada);
+    const initialRead = await ok<{ table: string; fields: { name: string }[] }>("office.base.read", { id: existingBase.id }, ada);
+    const firstFieldName = initialRead.fields[0].name;
+    // Populate the existing default table so it is NON-EMPTY!
+    await ok("office.base.write", {
+      id: existingBase.id,
+      table: initialRead.table,
+      records: [{ values: { [firstFieldName]: "Unrelated Existing Row" } }],
+    }, ada);
+
+    const syncRes = await ok<{ fileId: string; tableId: string; tableName: string; syncedCount: number; readOnlyLocked: boolean; lockedRecordIds: string[] }>(
+      "approvals.reporting.sync",
+      { templateId: negExpTpl.id, baseFileId: existingBase.id, tableName: "Audit Synced Claims" },
+      ada,
+    );
+    assert.equal(syncRes.tableName, "Audit Synced Claims", "MUST create a new table rather than overwriting non-empty existingTables[0]");
+    assert.equal(syncRes.readOnlyLocked, true, "readOnlyLocked MUST be verified true from persisted BASE_OBJECT_PERMISSION_PLUGIN");
+    assert.ok(syncRes.lockedRecordIds.length >= 1);
+
+    // Reopen the Base via office.base.read: confirm original table untouched AND reporting table populated!
+    const origTableAfter = await ok<{ records: { values: Record<string, unknown> }[] }>(
+      "office.base.read",
+      { id: existingBase.id, table: initialRead.table },
+      ada,
+    );
+    assert.equal(origTableAfter.records.length, 1, "original non-empty table MUST remain untouched");
+    const lockedRecId = syncRes.lockedRecordIds[0];
+
+    // Tampering (update) and deletion via office.base.write after reopen MUST be refused with 403!
+    assert.equal(
+      (await capability("office.base.write", {
+        id: existingBase.id,
+        table: syncRes.tableName,
+        records: [{ id: lockedRecId, values: { Status: "approved" } }],
+      }, ada)).status,
+      403,
+      "Editing a read-only synced approval record MUST be refused with 403 after reopen",
+    );
+    assert.equal(
+      (await capability("office.base.write", {
+        id: existingBase.id,
+        table: syncRes.tableName,
+        delete: [lockedRecId],
+      }, ada)).status,
+      403,
+      "Deleting a read-only synced approval record MUST be refused with 403 after reopen",
+    );
+    assert.equal(
+      (await capability("office.base.reshape", {
+        id: existingBase.id,
+        change: "delete_table",
+        table: syncRes.tableName,
+      }, ada)).status,
+      403,
+      "Deleting a table containing read-only synced approval records MUST be refused with 403",
+    );
+
+    // -------------------------------------------------------------------------
+    // Finding #5: Resubmission auto-pass bypass MUST NOT carry Cycle 1 approvals into Cycle 2!
+    const resubAutoPassTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "resub-cycle-check",
+      name: "Resubmit Cycle Check",
+      formSchema: {
+        fields: [
+          { id: "title", label: "Title", type: "short_text", required: true },
+          { id: "cycle", label: "Cycle", type: "short_text", required: true },
+        ],
+      },
+      chainSpec: {
+        nodes: [{
+          id: "branch-cycle",
+          kind: "branch",
+          branches: [{
+            id: "cycle-2",
+            label: "Cycle 2 route",
+            when: { kind: "leaf", field: "cycle", op: "eq", value: "c2" },
+            steps: [
+              { id: "c2-s1", kind: "step", label: "Bob First", mode: "any_one", target: { kind: "users", userIds: [bob.id] } },
+              { id: "c2-s2", kind: "step", label: "Linus Second", mode: "any_one", target: { kind: "users", userIds: [linus.id] } },
+            ],
+          }],
+          defaultSteps: [
+            { id: "c1-s1", kind: "step", label: "Linus First", mode: "any_one", target: { kind: "users", userIds: [linus.id] } },
+            { id: "c1-s2", kind: "step", label: "Carol Second", mode: "any_one", target: { kind: "users", userIds: [carol.id] } },
+          ],
+        }],
+      },
+      specialCases: { duplicateApprover: "auto_pass" },
+      publish: true,
+    }, ada);
+    const resubReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: resubAutoPassTpl.id,
+      formValues: { title: "Cycle test", cycle: "c1" },
+    }, grace.headers);
+    // Cycle 1: Linus approves Step 0 -> Carol returns Step 1
+    await ok("approvals.request.decide", { id: resubReq.id, decision: "approved" }, linus.headers);
+    await ok("approvals.request.return", { id: resubReq.id, comment: "Edit for cycle 2" }, carol.headers);
+    // Cycle 2: Grace resubmits -> Step 2 (Bob), Step 3 (Linus)
+    await ok("approvals.request.resubmit", {
+      id: resubReq.id,
+      formValues: { title: "Cycle test edited", cycle: "c2" },
+    }, grace.headers);
+    // Bob approves Step 2 -> Step 3 (Linus) MUST become "active" (NOT "auto_passed" from Cycle 1!)
+    const afterBobC2 = await ok<ApprovalRequestDetail>("approvals.request.decide", { id: resubReq.id, decision: "approved" }, bob.headers);
+    assert.equal(afterBobC2.status, "pending", "Cycle 1 approval by Linus MUST NOT auto-pass Cycle 2");
+    const linusC2Step = afterBobC2.steps.find((s) => s.label === "Linus Second");
+    assert.equal(linusC2Step?.status, "active", "Linus MUST explicitly re-approve edited resubmitted request");
+
+    // -------------------------------------------------------------------------
+    // Finding #6: Per-approver AP3 phone/link tokens for `"all"`-mode steps & `addApprover(current_step)`!
+    const allModeTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "all-mode-ap3",
+      name: "Dual Sign-Off All Mode",
+      formSchema: { fields: [{ id: "title", label: "Title", type: "short_text", required: true }] },
+      chainSpec: {
+        nodes: [{ id: "s1", kind: "step", label: "Both Sign Off", mode: "all", target: { kind: "users", userIds: [linus.id, carol.id] } }],
+      },
+      publish: true,
+    }, ada);
+    const allReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: allModeTpl.id,
+      formValues: { title: "All-mode AP3 test" },
+    }, grace.headers);
+    const linusAllView = await ok<ApprovalRequestDetail>("approvals.request.get", { id: allReq.id }, linus.headers);
+    const carolAllView = await ok<ApprovalRequestDetail>("approvals.request.get", { id: allReq.id }, carol.headers);
+    const linusAp3 = linusAllView.steps[0].ap3RequestId!;
+    const carolAp3 = carolAllView.steps[0].ap3RequestId!;
+    assert.ok(linusAp3 && carolAp3 && linusAp3 !== carolAp3, "each approver on an all-mode step MUST receive a distinct AP3 request id");
+
+    // Dynamically add Frank to current_step -> Frank MUST receive his own live AP3 request id!
+    await ok("approvals.approver.add", { id: allReq.id, userId: frank.id, position: "current_step" }, linus.headers);
+    const frankAllView = await ok<ApprovalRequestDetail>("approvals.request.get", { id: allReq.id }, frank.headers);
+    const frankAp3 = frankAllView.steps[0].ap3RequestId!;
+    assert.ok(frankAp3 && frankAp3 !== linusAp3 && frankAp3 !== carolAp3, "dynamically added approver MUST receive a fresh AP3 request id");
+
+    // All three approve via their independent AP3 phone links!
+    await ok("workspace.request.decide", { id: linusAp3, decision: "approve", reason: "Linus via phone" }, linus.headers);
+    const midAll = await ok<ApprovalRequestDetail>("approvals.request.get", { id: allReq.id }, grace.headers);
+    assert.equal(midAll.status, "pending", "step remains active until all co-approvers decide");
+    await ok("workspace.request.decide", { id: carolAp3, decision: "approve", reason: "Carol via phone" }, carol.headers);
+    await ok("workspace.request.decide", { id: frankAp3, decision: "approve", reason: "Frank via phone" }, frank.headers);
+    const doneAll = await ok<ApprovalRequestDetail>("approvals.request.get", { id: allReq.id }, grace.headers);
+    assert.equal(doneAll.status, "approved");
+
+    // -------------------------------------------------------------------------
+    // Finding #7: Uniform 404 oracle prevention, paused agent blocked (AGP-041), filtered copyToUserIds
+    const oracleReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: negExpTpl.id,
+      formValues: {
+        title: "Oracle & CopyTo Test",
+        currency: "USD",
+        items: [{ description: "Book", category: "Edu", amount: 50 }],
+      },
+      copyToUserIds: [gus.id, "nonexistent-user-xyz", eve.id],
+    }, grace.headers);
+    // Guest and nonexistent user filtered out; active member Eve preserved!
+    assert.deepEqual(oracleReq.copyTo.map((c) => c.userId), [eve.id], "guest and invalid copyToUserIds MUST be filtered out");
+
+    // Unauthorized Bob gets uniform 404 on decide, return, resubmit, and withdraw (zero status/existence leak!)
+    assert.equal((await capability("approvals.request.decide", { id: oracleReq.id, decision: "approved" }, bob.headers)).status, 404);
+    assert.equal((await capability("approvals.request.return", { id: oracleReq.id, comment: "Nope" }, bob.headers)).status, 404);
+    assert.equal((await capability("approvals.request.resubmit", { id: oracleReq.id, formValues: {} }, bob.headers)).status, 404);
+    assert.equal((await capability("approvals.request.withdraw", { id: oracleReq.id }, bob.headers)).status, 404);
+
+    // Paused personal agent (AGP-041) with active AX1 delegation MUST be refused with 403!
+    await ok("identity.agent.pause", {}, linus.headers);
+    await assert.rejects(
+      registry.execute("approvals.request.decide", { id: oracleReq.id, decision: "approved" }, linusAgentCtx),
+      (err: { code?: string }) => err.code === "forbidden",
+      "Paused personal agent with active AX1 delegation MUST NOT approve requests",
+    );
+    await ok("identity.agent.resume", {}, linus.headers);
+
+    // -------------------------------------------------------------------------
+    // Finding #8: BP21 Retention uses `app: "approvals"` and preserves holds on copyTo / away delegate / original approver!
+    await ok("approvals.request.decide", { id: oracleReq.id, decision: "approved" }, linus.headers);
+    const storedOracle = (await database.approvals.getRequest(orgId, oracleReq.id))!;
+    await database.approvals.putRequest({
+      ...storedOracle,
+      createdAt: Date.now() - 400 * 86_400_000,
+      completedAt: Date.now() - 400 * 86_400_000,
+    });
+    // Place legal hold specifically on app: "approvals" targeting copy-to recipient Eve!
+    await ok("admin.retention.hold.create", {
+      name: "Approvals CopyTo Hold",
+      app: "approvals",
+      targetUsers: [eve.id],
+      reason: "Hold approvals where Eve is copied",
+    }, ada);
+    // Also create a second completed request NOT under any hold -> should be purged!
+    const purgeableReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: negExpTpl.id,
+      formValues: {
+        title: "Purgeable Old Claim",
+        currency: "USD",
+        items: [{ description: "Pen", category: "Office", amount: 10 }],
+      },
+    }, grace.headers);
+    await ok("approvals.request.decide", { id: purgeableReq.id, decision: "approved" }, linus.headers);
+    const storedPurgeable = (await database.approvals.getRequest(orgId, purgeableReq.id))!;
+    await database.approvals.putRequest({
+      ...storedPurgeable,
+      createdAt: Date.now() - 400 * 86_400_000,
+      completedAt: Date.now() - 400 * 86_400_000,
+    });
+    const retSweep = await ok<{ inspected: number; preservedByHoldOrRule: number; purged: number; preservedIds: string[] }>(
+      "approvals.retention.sweep",
+      { olderThanDays: 30, dryRun: false },
+      ada,
+    );
+    assert.ok(retSweep.preservedIds.includes(oracleReq.id), "app=approvals hold on copy-to recipient Eve MUST preserve request");
+    assert.ok(!retSweep.preservedIds.includes(purgeableReq.id), "unheld request MUST be purged");
+    assert.equal(retSweep.purged, 1);
+    assert.equal(await database.approvals.getRequest(orgId, purgeableReq.id), undefined);
+
+    // -------------------------------------------------------------------------
+    // Finding #9: Stale Chat card from Step 0 CANNOT decide Step 1!
+    const twoStepSameUserTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "stale-card-check",
+      name: "Two Step Stale Card",
+      formSchema: { fields: [{ id: "title", label: "Title", type: "short_text", required: true }] },
+      chainSpec: {
+        nodes: [
+          { id: "s1", kind: "step", label: "Step 1 Linus", mode: "any_one", target: { kind: "users", userIds: [linus.id] } },
+          { id: "s2", kind: "step", label: "Step 2 Linus", mode: "any_one", target: { kind: "users", userIds: [linus.id] } },
+        ],
+      },
+      specialCases: { duplicateApprover: "ask_again" },
+      publish: true,
+    }, ada);
+    const staleCardReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: twoStepSameUserTpl.id,
+      formValues: { title: "Stale card test" },
+    }, grace.headers);
+    const step0Id = staleCardReq.steps[0].id;
+    const step0MsgId = `approval-card:${staleCardReq.id}:${step0Id}:${linus.id}`;
+    const step0ConvId = `conv-stale-${linus.id}`;
+    await database.approvals.putChatCard({
+      workspaceId: orgId,
+      messageId: step0MsgId,
+      conversationId: step0ConvId,
+      requestId: staleCardReq.id,
+      stepId: step0Id,
+      recipientUserId: linus.id,
+      createdAt: Date.now(),
+    });
+    const linusCtx: ExecutionContext = {
+      workspace: orgId,
+      role: "member",
+      scopes: ["read", "write"],
+      channel: "http",
+      requestId: randomUUID(),
+      actor: { id: linus.id, name: "Linus Torvalds", kind: "person" },
+    };
+    const stateBefore = await cardActions.cardState(linusCtx, { requestId: staleCardReq.id, messageId: step0MsgId, conversationId: step0ConvId });
+    assert.equal(stateBefore?.canDecide, true);
+    await cardActions.decideFromCard(linusCtx, { requestId: staleCardReq.id, messageId: step0MsgId, conversationId: step0ConvId, decision: "approved" });
+    // Now Step 1 is active (also assigned to Linus!), but Step 0's card MUST be stale (`canDecide: false`) and rejected!
+    const stateStale = await cardActions.cardState(linusCtx, { requestId: staleCardReq.id, messageId: step0MsgId, conversationId: step0ConvId });
+    assert.equal(stateStale?.canDecide, false, "completed Step 0 card MUST show canDecide: false even when same user is active on Step 1");
+    await assert.rejects(
+      cardActions.decideFromCard(linusCtx, { requestId: staleCardReq.id, messageId: step0MsgId, conversationId: step0ConvId, decision: "approved" }),
+      (err: { code?: string }) => err.code === "conflict",
+      "Replaying stale Step 0 card MUST be rejected with conflict",
+    );
+
+    // -------------------------------------------------------------------------
+    // Finding #10: Runtime SoD catches prior-step held roles via `orgRoles.rolesHeldBy` & `addApprover`!
+    // Assign Bob conflicting roles across two disjoint departments (allowed at assignment time, caught at approval runtime!).
+    await ok("organization.role.holder.assign", { roleId: procRoleId, userId: bob.id, departmentId: engDeptId }, ada);
+    await ok("organization.role.holder.assign", { roleId: finRoleId, userId: bob.id, departmentId: finDeptId }, ada);
+    const sodRuntimeTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "runtime-sod-check",
+      name: "Runtime SoD Check",
+      formSchema: { fields: [{ id: "title", label: "Title", type: "short_text", required: true }] },
+      chainSpec: {
+        nodes: [
+          { id: "s1", kind: "step", label: "First Review", mode: "any_one", target: { kind: "users", userIds: [bob.id] } },
+          { id: "s2", kind: "step", label: "Second Review", mode: "any_one", target: { kind: "users", userIds: [carol.id] } },
+        ],
+      },
+      specialCases: { separationOfDuties: { enforceRoleConflicts: true, blockSubmitterAsApprover: true } },
+      publish: true,
+    }, ada);
+    const sodReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: sodRuntimeTpl.id,
+      formValues: { title: "Runtime SoD test" },
+    }, grace.headers);
+    await ok("approvals.request.decide", { id: sodReq.id, decision: "approved" }, bob.headers);
+    // Attempting to dynamically add Bob to Step 2 MUST be refused due to BP57B SoD conflict!
+    assert.equal(
+      (await capability("approvals.approver.add", { id: sodReq.id, userId: bob.id, position: "current_step" }, carol.headers)).status,
+      403,
+      "addApprover MUST refuse user holding conflicting SoD roles from an earlier step",
+    );
+
+    // -------------------------------------------------------------------------
+    // Finding #11: Delegated department admin lists ONLY own department drafts + receives `canManageTemplates: true`!
+    const deptRole = await ok<{ id: string }>("admin.role.create", {
+      name: "Eng Dept Approval Manager",
+      description: "Scoped to Engineering",
+      privileges: ["approvals.templates.manage"],
+    }, ada);
+    await ok("admin.role.assignment.assign", {
+      roleId: deptRole.id,
+      principalKind: "user",
+      principalId: eve.id,
+      scopeKind: "department",
+      scopes: [{ departmentId: engDeptId, includeDescendants: true }],
+    }, ada);
+    const engDraft = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "eng-draft-only",
+      name: "Eng Secret Draft",
+      scopeDepartmentId: engDeptId,
+      formSchema: { fields: [{ id: "x", label: "X", type: "short_text" }] },
+      chainSpec: { nodes: [{ id: "s1", kind: "step", label: "M", mode: "any_one", target: { kind: "users", userIds: [linus.id] } }] },
+      publish: false,
+    }, ada);
+    const finDraft = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "fin-draft-only",
+      name: "Fin Secret Draft",
+      scopeDepartmentId: finDeptId,
+      formSchema: { fields: [{ id: "x", label: "X", type: "short_text" }] },
+      chainSpec: { nodes: [{ id: "s1", kind: "step", label: "M", mode: "any_one", target: { kind: "users", userIds: [carol.id] } }] },
+      publish: false,
+    }, ada);
+    const orgDraft = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "org-draft-only",
+      name: "Org Secret Draft",
+      scopeDepartmentId: null,
+      formSchema: { fields: [{ id: "x", label: "X", type: "short_text" }] },
+      chainSpec: { nodes: [{ id: "s1", kind: "step", label: "M", mode: "any_one", target: { kind: "users", userIds: [adaId] } }] },
+      publish: false,
+    }, ada);
+    const eveList = await ok<{ templates: ApprovalTemplateView[]; canManageTemplates?: boolean }>(
+      "approvals.template.list",
+      { includeAll: true },
+      eve.headers,
+    );
+    assert.equal(eveList.canManageTemplates, true, "delegated dept admin MUST receive canManageTemplates: true");
+    assert.ok(eveList.templates.some((tpl) => tpl.id === engDraft.id), "dept admin MUST see own department draft");
+    assert.ok(!eveList.templates.some((tpl) => tpl.id === finDraft.id), "dept admin MUST NOT see other department draft");
+    assert.ok(!eveList.templates.some((tpl) => tpl.id === orgDraft.id), "dept admin MUST NOT see org-wide draft");
+    assert.equal((await capability("approvals.template.get", { id: finDraft.id }, eve.headers)).status, 404);
+    assert.equal((await capability("approvals.template.get", { id: orgDraft.id }, eve.headers)).status, 404);
+
+    // -------------------------------------------------------------------------
+    // Finding #12: `approvals.delegate.set` response shape `{ delegate: ApprovalDelegateView | null }`!
+    const setDelRes = await ok<{ delegate: { delegateUserId: string } | null }>("approvals.delegate.set", {
+      delegateUserId: frank.id,
+      startsAt: Date.now() - 3_600_000,
+      endsAt: Date.now() + 86_400_000,
+      reason: "Out of office",
+    }, carol.headers);
+    assert.equal(setDelRes.delegate?.delegateUserId, frank.id);
+    const clearDelRes = await ok<{ delegate: null }>("approvals.delegate.set", { active: false }, carol.headers);
+    assert.equal(clearDelRes.delegate, null);
+
+    // -------------------------------------------------------------------------
+    // Finding #13: `approvals.timeouts.sweep` reminds, escalates (withdrawing stale AP3 & issuing fresh AP3), and expires!
+    const slaEscTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "sla-escalate-tpl",
+      name: "SLA Escalation Template",
+      formSchema: { fields: [{ id: "title", label: "Title", type: "short_text", required: true }] },
+      chainSpec: { nodes: [{ id: "s1", kind: "step", label: "Manager", mode: "any_one", target: { kind: "users", userIds: [linus.id] } }] },
+      timeoutConfig: { remindAfterHours: 1, escalateAfterHours: 2, action: "escalate_next_level" },
+      templateAdminIds: [adaId],
+      publish: true,
+    }, ada);
+    const slaReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: slaEscTpl.id,
+      formValues: { title: "SLA Escalation Check" },
+    }, grace.headers);
+    const staleLinusAp3 = (await ok<ApprovalRequestDetail>("approvals.request.get", { id: slaReq.id }, linus.headers)).steps[0].ap3RequestId!;
+    assert.ok(staleLinusAp3);
+
+    // At +1.5h: reminder fires (no escalation yet)
+    const remindSweep = await ok<{ reminded: number; escalated: number; expired: number }>(
+      "approvals.timeouts.sweep",
+      { atMs: slaReq.createdAt + Math.round(1.5 * 3_600_000) },
+      ada,
+    );
+    assert.ok(remindSweep.reminded >= 1);
+    assert.equal(remindSweep.escalated, 0);
+
+    // At +3h: escalation fires -> reassigns to next-level manager (Carol), withdraws stale AP3, issues fresh AP3!
+    const escSweep = await ok<{ reminded: number; escalated: number; expired: number }>(
+      "approvals.timeouts.sweep",
+      { atMs: slaReq.createdAt + 3 * 3_600_000 },
+      ada,
+    );
+    assert.ok(escSweep.escalated >= 1);
+    const escalatedDetail = await ok<ApprovalRequestDetail>("approvals.request.get", { id: slaReq.id }, carol.headers);
+    assert.ok(escalatedDetail.steps[0].assignedUsers.some((u) => u.userId === carol.id), "escalated to Linus's manager Carol");
+    assert.ok(escalatedDetail.steps[0].ap3RequestId && escalatedDetail.steps[0].ap3RequestId !== staleLinusAp3, "fresh AP3 issued for escalated approver");
+    // Stale AP3 request for Linus MUST be withdrawn (deciding fails)!
+    assert.notEqual(
+      (await capability("workspace.request.decide", { id: staleLinusAp3, decision: "approve" }, linus.headers)).status,
+      200,
+      "stale AP3 request MUST be withdrawn after timeout escalation",
+    );
+
+    // Also verify `action: "expire"` expires the request cleanly!
+    const slaExpireTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "sla-expire-tpl",
+      name: "SLA Expire Template",
+      formSchema: { fields: [{ id: "title", label: "Title", type: "short_text", required: true }] },
+      chainSpec: { nodes: [{ id: "s1", kind: "step", label: "Manager", mode: "any_one", target: { kind: "users", userIds: [linus.id] } }] },
+      timeoutConfig: { remindAfterHours: 1, escalateAfterHours: 2, action: "expire" },
+      publish: true,
+    }, ada);
+    const expReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: slaExpireTpl.id,
+      formValues: { title: "SLA Expire Check" },
+    }, grace.headers);
+    const expireSweep = await ok<{ reminded: number; escalated: number; expired: number }>(
+      "approvals.timeouts.sweep",
+      { atMs: expReq.createdAt + 3 * 3_600_000 },
+      ada,
+    );
+    assert.ok(expireSweep.expired >= 1);
+    const expiredDetail = await ok<ApprovalRequestDetail>("approvals.request.get", { id: expReq.id }, grace.headers);
+    assert.equal(expiredDetail.status, "expired");
+
+    // -------------------------------------------------------------------------
+    // Finding #14: Guests & Service Accounts hidden via `availability` in catalog/MCP AND refused on direct execution!
+    const svcIssue = await ok<{ account: { id: string }; credential: { secret?: string } }>(
+      "identity.serviceaccount.create",
+      { name: "Approvals Test Bot", purpose: "Verify service account isolation", responsible: adaId },
+      ada,
+    );
+    const basicAuth = Buffer.from(`${encodeURIComponent(svcIssue.account.id)}:${encodeURIComponent(svcIssue.credential.secret!)}`).toString("base64");
+    const tokenRes = await server.call(
+      "POST",
+      "/workspace-api/oauth/token",
+      "grant_type=client_credentials",
+      { authorization: `Basic ${basicAuth}`, "content-type": "application/x-www-form-urlencoded" },
+    );
+    assert.equal(tokenRes.status, 200, JSON.stringify(tokenRes.body));
+    const svcHeaders: Headers = { authorization: `Bearer ${(tokenRes.body as { access_token: string }).access_token}` };
+
+    // Service account MCP tools/list MUST omit all approvals_* capabilities!
+    const svcMcpTools = await mcp("tools/list", {}, svcHeaders);
+    const svcToolNames = ((svcMcpTools.body as { result?: { tools?: { name: string }[] } }).result?.tools ?? []).map((tool) => tool.name);
+    assert.deepEqual(
+      svcToolNames.filter((name) => name.startsWith("approvals_")),
+      [],
+      "Service account MUST NOT be offered any member/personal approvals MCP tools",
+    );
+    // Guest catalog MUST mark every approvals.* capability as availability.state === "unsupported"!
+    const gusCatalog = await server.call("GET", "/workspace-api/capabilities", undefined, gus.headers);
+    const gusApprovalsEntries = ((gusCatalog.body as { id: string; availability: { state: string } }[]) ?? [])
+      .filter((entry) => entry.id.startsWith("approvals."));
+    assert.ok(gusApprovalsEntries.length > 0 && gusApprovalsEntries.every((e) => e.availability.state === "unsupported"));
+    // Service account catalog MUST also mark every approvals.* capability as availability.state === "unsupported"!
+    const svcCatalog = await server.call("GET", "/workspace-api/capabilities", undefined, svcHeaders);
+    const svcApprovalsEntries = ((svcCatalog.body as { id: string; availability: { state: string } }[]) ?? [])
+      .filter((entry) => entry.id.startsWith("approvals."));
+    assert.ok(svcApprovalsEntries.length > 0 && svcApprovalsEntries.every((e) => e.availability.state === "unsupported"));
+    // Direct execution by service account MUST be refused!
+    const svcCallRes = await capability("approvals.hub.list", { view: "all" }, svcHeaders);
+    assert.ok(svcCallRes.status === 501 || svcCallRes.status === 403, `Expected service account refusal, got ${svcCallRes.status}`);
+  });
+}

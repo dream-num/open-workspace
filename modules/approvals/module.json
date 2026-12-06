@@ -1,0 +1,11 @@
+{
+  "name": "Approvals",
+  "description": "Unified Approvals hub, versioned approval templates, conditional & DoA approval chains, and strict record-level visibility.",
+  "order": 62,
+  "translations": {
+    "zh-CN": {
+      "name": "审批",
+      "description": "统一审批中心、版本化审批模板、条件与审批额度链（DoA）及严格的记录级可见性控制。"
+    }
+  }
+}

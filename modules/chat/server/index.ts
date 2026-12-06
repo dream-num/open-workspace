@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { translateSettings } from "@open-workspace/core/configuration";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { translateFeatures } from "@open-workspace/server-core/models";
@@ -60,6 +61,7 @@ import { mentionCreatedEvent, type MentionCreated } from "@open-workspace/core/m
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, MEETING_CONVERSATION_POSTS, PERSONAL_REPORT_CHAT, ORGANIZATION_GOALS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
+import { APPROVAL_CARD_ACTIONS, APPROVAL_CHAT_CARDS, type ApprovalChatCardDelivery } from "@open-workspace/server-core/approvals";
 import { meetingConversationPosts } from "./meeting-posts.ts";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { STORAGE_QUOTA_PORT } from "@open-workspace/server-core/storage-quota";
@@ -112,9 +114,9 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, STORAGE_QUOTA_PORT, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS, REGION_POLICY,
+    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY, APPROVAL_CHAT_CARDS], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, STORAGE_QUOTA_PORT, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS, REGION_POLICY,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
-      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY],
+      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY, { ...APPROVAL_CARD_ACTIONS, lookup: "on-use" }],
     configuration: translateSettings(chatSettings, { "zh-CN": settingsZhCN }), events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION)],
     privileges: [
       {
@@ -237,6 +239,19 @@ export const chat: ServerModule = {
       todoReminders: async (context, messages) => await todosCardReader?.(context, messages) ?? new Map(),
       pollCards: async (context, messages) => await pollCardReader?.(context, messages) ?? new Map(),
       surveyCards: async (context, messages) => await surveyCardReader?.(context, messages) ?? new Map(),
+      approvalCards: async (context, conversationId, messages) => {
+        const cardActions = services.find(APPROVAL_CARD_ACTIONS);
+        const cards = new Map<string, import("@open-workspace/chat-contracts").ChatApprovalCard>();
+        if (!cardActions) return cards;
+        for (const msgId of messages) {
+          if (!msgId.startsWith("approval-card:")) continue;
+          const requestId = msgId.split(":")[1];
+          if (!requestId) continue;
+          const state = await cardActions.cardState(context, { requestId, messageId: msgId, conversationId }).catch(() => undefined);
+          if (state) cards.set(msgId, state);
+        }
+        return cards;
+      },
       serviceAccounts: services.find(SERVICE_ACCOUNTS),
       registry: services.find(CAPABILITIES),
       organizationGoals: (workspace, conversation) => services.find(ORGANIZATION_GOALS)?.offers(workspace, conversation) ?? Promise.resolve([]),
@@ -276,6 +291,101 @@ export const chat: ServerModule = {
     });
     const announcements = organizationAnnouncements({ withdrawn: async (workspace, conversation, account) => agents?.withdrawn(workspace, conversation, account), chat: service, repository, provider, available: async workspace => await isOn(workspace, { fresh: true }) && await settings.configured(workspace), memberships: services.find(MEMBERSHIPS), accounts: services.find(SERVICE_ACCOUNTS), authorization: services.find(AUTHORIZATION) });
     services.provide(CHAT_ANNOUNCEMENTS, announcements.port);
+    services.provide(APPROVAL_CHAT_CARDS, {
+      available: async (workspace) => await isOn(workspace, { fresh: true }) && await settings.configured(workspace),
+      async postApprovalCard(input) {
+        const deliveries: ApprovalChatCardDelivery[] = [];
+        if (!(await isOn(input.workspace, { fresh: true })) || !(await settings.configured(input.workspace))) {
+          return { deliveries };
+        }
+        for (const recipient of input.recipients) {
+          if (!recipient || recipient === input.requesterId) continue;
+          const requesterCtx: ExecutionContext = {
+            workspace: input.workspace,
+            role: "member",
+            actor: { id: input.requesterId, name: input.requesterName, kind: "person" },
+            scopes: ["read", "write"],
+            channel: "automation",
+            requestId: randomUUID(),
+          };
+          const direct = await service.create(requesterCtx, { kind: "direct", people: [recipient] });
+          const conv = await repository.conversation(input.workspace, direct.id);
+          if (!conv?.room) continue;
+          const messageId = `approval-card:${input.requestId}:${input.stepId}:${recipient}`;
+          const existing = await repository.message(input.workspace, messageId);
+          if (!existing) {
+            const text = `Approval requested: ${input.title}\n${input.summary}\nOpen in Approvals: ${input.link}`;
+            const sent = await provider.send(input.workspace, conv.room, input.requesterId, {
+              id: messageId,
+              text,
+              mentions: [],
+              everyone: false,
+              files: [],
+              audience: [input.requesterId, recipient],
+              app: { connector: "approvals", requester: input.requesterId, name: "Approvals" },
+            }, messageId);
+            await service.projectSent(requesterCtx, conv, sent);
+          }
+          deliveries.push({ userId: recipient, conversationId: direct.id, messageId });
+        }
+        return { deliveries };
+      },
+    });
+    const approvalCardCapability: Capability = {
+      definition: {
+        id: "chat.approval.card.decide",
+        version: 1,
+        module: "chat",
+        kind: "command",
+        effect: "write",
+        idempotent: false,
+        execution: "inline",
+        openWorld: false,
+        requires: { scopes: ["write"] },
+        channels: ["http", "cli"],
+        leftOut: {
+          mcp: "Interactive Chat approval cards are decided directly by signed-in human approvers, never via MCP or agents.",
+          automation: "Interactive Chat approval cards are decided directly by signed-in human approvers, never inside automated flows.",
+        },
+        acts: [{ act: "respond", resource: "chat.message", target: "message" }],
+        description: "Decides an interactive Approval card directly from a Chat message (approve or decline), verifying caller membership on the conversation and delegating authorization and SoD checks to the Approvals module.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["conversation", "message", "decision"],
+          properties: {
+            conversation: { type: "string", minLength: 1, maxLength: 200, description: "Chat conversation id containing the approval card message." },
+            message: { type: "string", minLength: 1, maxLength: 300, description: "Approval card message id." },
+            decision: { type: "string", enum: ["approved", "declined"], description: "Decision to record on the approval." },
+            comment: { type: "string", maxLength: 2000, description: "Optional decision comment." },
+          },
+        },
+        output: { type: "object", additionalProperties: true },
+      },
+      availability: chatAvailability(settings),
+      async run(rawInput, context) {
+        const input = rawInput as { conversation: string; message: string; decision: "approved" | "declined"; comment?: string };
+        const cardActions = services.find(APPROVAL_CARD_ACTIONS);
+        if (!cardActions) throw new WorkspaceError("not_enabled", "Approvals module is not enabled.");
+        // Verify the caller can read the Chat message in this conversation (never trust forged payloads!).
+        const located = await service.locate(context, { conversation: input.conversation, message: input.message });
+        if (located.conversation !== "ok" || located.message !== "ok") {
+          throw new WorkspaceError("not_found", "Approval card message not found in this conversation.");
+        }
+        if (!input.message.startsWith("approval-card:")) {
+          throw new WorkspaceError("invalid_input", "This message is not an interactive approval card.");
+        }
+        const requestId = input.message.split(":")[1];
+        if (!requestId) throw new WorkspaceError("invalid_input", "Invalid approval card reference.");
+        return cardActions.decideFromCard(context, {
+          requestId,
+          messageId: input.message,
+          conversationId: input.conversation,
+          decision: input.decision,
+          ...(input.comment ? { comment: input.comment } : {}),
+        });
+      },
+    };
     const log = (error: unknown) => app.log.error(error);
     agents = spaceAgents({
       chat: service, repository, settings, events, log,
@@ -788,7 +898,8 @@ export const chat: ServerModule = {
         ...management.capabilities(chatAvailability(settings)) as Capability[],
         ...polls.capabilities(chatAvailability(settings)) as Capability[],
         ...surveys.capabilities(chatAvailability(settings)) as Capability[],
-        ...standups.capabilities(chatAvailability(settings)) as Capability[]],
+        ...standups.capabilities(chatAvailability(settings)) as Capability[],
+        approvalCardCapability],
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

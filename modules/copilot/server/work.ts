@@ -601,6 +601,7 @@ export function createWork(options: WorkOptions) {
   /** Wakes the agent for what just changed: bursts within a window are one wake, at its end (WSA-057). */
   async function soon(context: ExecutionContext, reason: "event" | "person") {
     if (!tasks) return;
+    if (reason === "event" && await options.emergencyStop?.isActive(context.workspace)) return;
     const window = Math.floor(now() / BURST_MS);
     await tasks.enqueue(WAKE, { person: context.actor.id, reason }, context, {
       runAfter: reason === "person" ? now() : (window + 1) * BURST_MS, priority: "batch", maxAttempts: 24,
@@ -1144,7 +1145,8 @@ export function createWork(options: WorkOptions) {
             const agent = await agentOf(event.workspace, person);
             if (!agent) continue;
             const context = personContext(event.workspace, person);
-            // Nothing waits for an agent that cannot work on its own: off, or no model for it.
+            // Nothing waits for an agent that cannot work on its own: off, emergency-stopped, or no model for it.
+            if (await options.emergencyStop?.isActive(event.workspace)) continue;
             if (!(await proactive(context)).on || (await models.available(AUTONOMOUS_USE, context)).state !== "ready") continue;
             if (event.module === "chat" && event.type === chatNotification) {
               const state = (await repository.work(event.workspace, person))?.chatHighlights;

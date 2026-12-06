@@ -879,6 +879,7 @@ export default {
   "workspace.attention.confirmHandOver": "确认转交",
   "workspace.attention.dismiss": "忽略",
   "workspace.attention.askSecretary": "问秘书",
+  "workspace.attention.askSecretaryPrompt": "请帮我审阅并决定如何处理此事项：{title}",
   "workspace.attention.undo": "撤销",
   "workspace.attention.actionDone": "已执行：{action}",
   "workspace.attention.changesRequested": "已发送修改意见。",

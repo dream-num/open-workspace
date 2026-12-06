@@ -41,6 +41,7 @@ import {
 } from "@open-workspace/core/process-ops";
 import { SIMULATED_COMPANY, type SimulatedReplayCase } from "@open-workspace/core/simulated-company";
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
 import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -57,7 +58,7 @@ import {
   type ReleaseModelOverride,
   type ReleaseModelResolver,
 } from "@open-workspace/server-core/models";
-import type { Notifications } from "@open-workspace/server-core/notifications";
+import type { AttentionMetricsPort, Notifications } from "@open-workspace/server-core/notifications";
 import {
   applyComplementarySuppression,
   getMinimumGroupSize,
@@ -207,6 +208,8 @@ export interface ProcessOpsOptions {
   ontology?: () => OntologyInfoPort | undefined;
   governance?: LearningGovernancePort;
   capturePort?: LearningCapturePort;
+  attentionMetrics?: () => AttentionMetricsPort | undefined;
+  emergencyStop?: () => EmergencyStopPort | undefined;
   declaredUses: ReadonlyMap<string, DeclaredUse>;
   evaluateModel?: (ref: ModelRefContract, input: GenerateInput, context: ExecutionContext) => Promise<GenerateResult>;
   softwareVersion?: string;
@@ -482,6 +485,8 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     ontology,
     governance,
     capturePort,
+    attentionMetrics,
+    emergencyStop,
     declaredUses,
     evaluateModel,
   } = options;
@@ -1201,6 +1206,12 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         actor: context.actor.id,
         includeActor: true,
         urgency: "normal",
+        attention: {
+          kind: "models.provider.degraded",
+          level: "P1",
+          decision: false,
+          secondLevelLinks: [{ kind: "setting", label: "Open AI connections", href: "/#/admin/p/models.ai/connections" }],
+        },
       }).catch(() => ({ told: [] as string[] }));
       notified = result.told.length > 0;
     }
@@ -2793,6 +2804,9 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       },
     }, async (input, context) => {
       await requireAdminPrivilege(context, ["models.release.promote"], "Requires models.release.promote privilege to start or widen a release rollout.");
+      if (await emergencyStop?.()?.isActive(context.workspace)) {
+        throw conflict("Organization-wide emergency stop is active; starting new AI release rollouts is paused until an administrator lifts it.");
+      }
       const initialRelease = await repository.getAiRelease(context.workspace, input.releaseId);
       if (!initialRelease) throw notFound(`AI release "${input.releaseId}" was not found.`);
       await validateReleaseConfig(context.workspace, initialRelease.config);
@@ -2930,6 +2944,11 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         const g = rollout.guardrails;
         const breaches: string[] = [];
 
+        const rolloutScope = new Set<string>();
+        for (const d of rollout.departmentIds) {
+          for (const sub of departmentSubtreeIds(allDepts, d)) rolloutScope.add(sub);
+        }
+
         if (g.processSlug) {
           const proc = await repository.getProcessBySlug(context.workspace, g.processSlug);
           if (proc) {
@@ -2939,10 +2958,6 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
               from: rollout.startedAt,
               limit: 2000,
             });
-            const rolloutScope = new Set<string>();
-            for (const d of rollout.departmentIds) {
-              for (const sub of departmentSubtreeIds(allDepts, d)) rolloutScope.add(sub);
-            }
             const relevant = rolloutScope.size > 0
               ? instances.filter((i) => i.departmentId !== undefined && rolloutScope.has(i.departmentId) && i.startedAt >= rollout.startedAt)
               : instances.filter((i) => i.startedAt >= rollout.startedAt);
@@ -2960,11 +2975,30 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
             }
           }
         }
-        if (g.maxAttentionP0PerPersonPerDay !== undefined && input.attentionMetrics?.p0PerPersonPerDay !== undefined && input.attentionMetrics.p0PerPersonPerDay > g.maxAttentionP0PerPersonPerDay) {
-          breaches.push(`P0 rate ${input.attentionMetrics.p0PerPersonPerDay}/person/day exceeded guardrail ${g.maxAttentionP0PerPersonPerDay}`);
+        // Pull live aggregate K.9 attention metrics (BP62) when caller did not pass explicit metrics.
+        let effectiveAttention = input.attentionMetrics;
+        if (
+          !effectiveAttention
+          && (g.maxAttentionP0PerPersonPerDay !== undefined || g.maxDiscardRate !== undefined)
+        ) {
+          const liveAttention = await attentionMetrics?.()?.guardrailSummary({
+            workspace: context.workspace,
+            from: rollout.startedAt,
+            to: now(),
+            ...(rolloutScope.size > 0 ? { departmentIds: [...rolloutScope] } : {}),
+          }).catch(() => undefined);
+          if (liveAttention) {
+            effectiveAttention = {
+              p0PerPersonPerDay: liveAttention.p0PerPersonPerDay,
+              discardRate: liveAttention.discardRate,
+            };
+          }
         }
-        if (g.maxDiscardRate !== undefined && input.attentionMetrics?.discardRate !== undefined && input.attentionMetrics.discardRate > g.maxDiscardRate) {
-          breaches.push(`discard rate ${(input.attentionMetrics.discardRate * 100).toFixed(1)}% exceeded guardrail ${(g.maxDiscardRate * 100).toFixed(1)}%`);
+        if (g.maxAttentionP0PerPersonPerDay !== undefined && effectiveAttention?.p0PerPersonPerDay !== undefined && effectiveAttention.p0PerPersonPerDay > g.maxAttentionP0PerPersonPerDay) {
+          breaches.push(`P0 rate ${effectiveAttention.p0PerPersonPerDay}/person/day exceeded guardrail ${g.maxAttentionP0PerPersonPerDay}`);
+        }
+        if (g.maxDiscardRate !== undefined && effectiveAttention?.discardRate !== undefined && effectiveAttention.discardRate > g.maxDiscardRate) {
+          breaches.push(`discard rate ${(effectiveAttention.discardRate * 100).toFixed(1)}% exceeded guardrail ${(g.maxDiscardRate * 100).toFixed(1)}%`);
         }
 
         if (breaches.length === 0) continue;
@@ -2999,6 +3033,13 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
               actor: context.actor.id,
               includeActor: true,
               urgency: "high",
+              attention: {
+                kind: "models.release.guardrail.breach",
+                level: "P0",
+                levelReason: `Release guardrail breached: ${reason}`,
+                decision: false,
+                secondLevelLinks: [{ kind: "other", label: "Open AI releases in Admin", href: "/#/admin/p/models.ai/releases" }],
+              },
             }).catch(() => ({ told: [] as string[] }));
             p0Notified = sent.told;
           }

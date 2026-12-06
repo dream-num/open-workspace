@@ -468,6 +468,17 @@ export function aiopsService(options: AiopsServiceOptions): {
           id: "admin.notify.incident.openedBody",
           params: { component: result.incident.component, privilege: result.incident.requiredPrivilege },
         },
+        attention: {
+          kind: "admin.incident",
+          level: result.incident.severity === "p0" ? "P0" : result.incident.severity === "p1" ? "P1" : "P2",
+          levelReason: `AIOps ${result.incident.severity.toUpperCase()} incident on ${result.incident.component}`,
+          decision: true,
+          secondLevelLinks: [{
+            kind: "other",
+            label: "Inspect incident in Admin Alert Center",
+            href: `/#/admin/p/console.alerts?incident=${encodeURIComponent(result.incident.id)}`,
+          }],
+        },
       }).catch(() => ({ told: [] as string[] }));
       notifiedUserIds = delivered.told;
     }

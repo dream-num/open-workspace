@@ -3,6 +3,7 @@ import { attentionEvents } from "@open-workspace/core/attention";
 import { translateSettings } from "@open-workspace/core/configuration";
 import { NOTIFICATION_INBOX, noticeEvents, notificationEvents } from "@open-workspace/core/notification";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
+import { EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
 import { AWAY_DELEGATE_PORT, CALENDAR_OOO_PORT } from "@open-workspace/server-core/approvals";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
@@ -13,7 +14,7 @@ import { IDENTITY } from "@open-workspace/server-core/identity";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
-import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { ATTENTION_METRICS_PORT, NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { TASKS } from "@open-workspace/server-core/tasks";
@@ -53,9 +54,10 @@ export const notifications: ServerModule = {
       EVENTS, LOCALIZATION, MEMBERSHIPS, IDENTITY, AUTHORIZATION, OUTBOUND_MAIL, CAPABILITIES, REQUESTS, INSIDE_AGENT_FEED,
       { ...CALENDAR_OOO_PORT, lookup: "on-use" },
       { ...AWAY_DELEGATE_PORT, lookup: "on-use" },
+      { ...EMERGENCY_STOP_PORT, lookup: "on-use" },
       { ...MINIMUM_GROUP_SIZE, lookup: "on-use" },
     ],
-    provides: [NOTIFICATIONS], configuration: translateSettings(notificationSettings, { "zh-CN": settingsZhCN }), events: [...notificationEvents, ...noticeEvents, ...attentionEvents],
+    provides: [NOTIFICATIONS, ATTENTION_METRICS_PORT], configuration: translateSettings(notificationSettings, { "zh-CN": settingsZhCN }), events: [...notificationEvents, ...noticeEvents, ...attentionEvents],
     privileges: [
       {
         id: "notifications.gateway.read",
@@ -161,6 +163,7 @@ export const notifications: ServerModule = {
       minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE),
       calendarOoo: () => services.find(CALENDAR_OOO_PORT),
       awayDelegate: () => services.find(AWAY_DELEGATE_PORT),
+      emergencyStop: () => services.find(EMERGENCY_STOP_PORT),
       capabilities: () => services.find(CAPABILITIES),
       actionSigningKey: () => cachedActionSigningKey ??= secretKey(config.secretKey, join(config.data, "secret.key")),
       renderNotifications: (workspace, stored, user) => service.renderNotifications!(workspace, stored, user),
@@ -177,6 +180,9 @@ export const notifications: ServerModule = {
     attention.registerKinds(modules.flatMap((manifest) => manifest.attentionKinds ?? []));
     service.attachAttention!(attention);
     services.provide(NOTIFICATIONS, service);
+    services.provide(ATTENTION_METRICS_PORT, {
+      guardrailSummary: (input) => attention.guardrailSummary(input),
+    });
     // Requests are told to whoever may decide them and to whoever asked, under an app of their own (AP3).
     if (requests) {
       service.source(REQUEST_APP);

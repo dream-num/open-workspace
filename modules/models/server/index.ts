@@ -5,6 +5,7 @@ import { translateSettings } from "@open-workspace/core/configuration";
 import { learningEvents } from "@open-workspace/core/learning";
 import { processOpsEvents } from "@open-workspace/core/process-ops";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
+import { EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
@@ -14,7 +15,7 @@ import { LEARNING_CAPTURE, LEARNING_GOVERNANCE, LEARNING_S3_UPLOADER, ONTOLOGY_I
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODEL_ROLES_PORT, MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
-import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { ATTENTION_METRICS_PORT, NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
@@ -54,7 +55,7 @@ export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG],
-    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
+    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
     provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT],
     events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents, ...processOpsEvents],
     configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings, ...processOpsSettings], { "zh-CN": settingsZhCN }),
@@ -143,6 +144,37 @@ export const models: ServerModule = {
       { resourceKind: "models.task", label: "AI model task card", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "models.process", label: "Workspace business process", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "models.asset", label: "Trained specialist model asset", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+    ],
+    attentionKinds: [
+      {
+        id: "models.release.guardrail.breach",
+        defaultLevel: "P0",
+        decision: false,
+        p0Criteria: "Always P0 when a live process or attention guardrail breaches and triggers an automatic department rollout rollback.",
+        description: "An automatic rollout rollback triggered by a process or attention guardrail breach.",
+      },
+      {
+        id: "models.learning.proposal",
+        defaultLevel: "P2",
+        decision: true,
+        defaultActions: ["models.learning.proposals.decide"],
+        p0Criteria: "Never P0; proactive skill or recurring flow suggestion from repeated confirmed trajectories.",
+        description: "A learning loop proposal offering to turn a repeated pattern into a reusable skill or scheduled flow.",
+      },
+      {
+        id: "models.provider.degraded",
+        defaultLevel: "P1",
+        decision: false,
+        p0Criteria: "Never P0; informational notice that model providers for a use failed and workspace degraded cleanly to rules-only routines.",
+        description: "Notice that model providers are unavailable and routines degraded cleanly to rules-only mode.",
+      },
+      {
+        id: "models.learning.erasure",
+        defaultLevel: "P1",
+        decision: false,
+        p0Criteria: "Never P0; compliance notice that a contributor requested erasure of learning data included in exported dataset releases.",
+        description: "Notice to administrators that a contributor erasure affects exported learning dataset releases.",
+      },
     ],
     // Its steps of the first set-up (FR1): a model that works, one for speech where something listens, the features.
     setup: setupSteps,
@@ -243,6 +275,8 @@ export const models: ServerModule = {
       ontology: () => services.find(ONTOLOGY_INFO),
       governance: services.find(LEARNING_GOVERNANCE),
       capturePort: learning.capturePort,
+      attentionMetrics: () => services.find(ATTENTION_METRICS_PORT),
+      emergencyStop: () => services.find(EMERGENCY_STOP_PORT),
       declaredUses: uses,
       evaluateModel: (ref, input, caller) => evaluateModelRef!(ref, input, caller),
       ...(now ? { now } : {}),
@@ -259,6 +293,7 @@ export const models: ServerModule = {
       memberships: services.find(MEMBERSHIPS),
       capabilitiesRegistry: () => services.find(CAPABILITIES),
       capturePort: learning.capturePort,
+      emergencyStop: () => services.find(EMERGENCY_STOP_PORT),
       ...(now ? { now } : {}),
     });
     // The organization's policy (A2) beside voice input's own (V1): the first refusal holds, every warning is told.

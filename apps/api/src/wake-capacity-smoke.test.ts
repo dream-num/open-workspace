@@ -20,6 +20,7 @@ interface SmokeResult {
   engine: "sqlite" | "postgres";
   people: number;
   ticks: number;
+  configuredScheduleInDb: boolean;
   wakes: {
     expected: number;
     completed: number;
@@ -82,6 +83,7 @@ for (const engine of engines) {
     assert.equal(result.engine, engine);
     assert.equal(result.people, 50);
     assert.equal(result.ticks, 5);
+    assert.equal(result.configuredScheduleInDb, true);
     assert.equal(result.wakes.expected, 250);
     assert.equal(result.wakes.completed, 250);
     assert.equal(result.wakes.failed, 0);

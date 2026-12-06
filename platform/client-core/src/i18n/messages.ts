@@ -877,6 +877,7 @@ export default {
   "workspace.attention.confirmHandOver": "Confirm hand-over",
   "workspace.attention.dismiss": "Dismiss",
   "workspace.attention.askSecretary": "Ask the secretary",
+  "workspace.attention.askSecretaryPrompt": "Help me review and decide on this attention item: {title}",
   "workspace.attention.undo": "Undo",
   "workspace.attention.actionDone": "Completed: {action}",
   "workspace.attention.changesRequested": "Revision request sent.",

@@ -32,6 +32,7 @@ export interface NotificationAttentionHook {
     context: ExecutionContext,
     notification: StoredNotification,
     request: NotificationRequest,
+    departmentId?: string,
   ): Promise<{ item: StoredAttentionItem; suppressPush: boolean; delegatedTo?: { userId: string; onBehalfOf: string } }>;
   afterNotify(
     context: ExecutionContext,
@@ -462,6 +463,18 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       const at = now();
       const told: string[] = [];
       const postCommit: { stored: StoredNotification; created: Awaited<ReturnType<NotificationAttentionHook["createForNotification"]>> }[] = [];
+      // Resolve recipients' primary departments BEFORE opening the notifications transaction (cross-repo reads cannot run inside atomically).
+      let recipientDepartments: Map<string, string | undefined> | undefined;
+      if (attentionHook && recipients.length > 0 && options.memberships?.memberProfiles) {
+        try {
+          const profiles = await options.memberships.memberProfiles(context.workspace, recipients);
+          recipientDepartments = new Map(
+            [...profiles.entries()].map(([uid, profile]) => [uid, profile.primaryDepartmentId ?? undefined]),
+          );
+        } catch {
+          // May be called from inside another module's transaction; omit departmentId safely.
+        }
+      }
       await repository.atomically(async (store) => {
         for (const user of recipients) {
           const preference = await preferenceOf(store, context.workspace, user, request.app);
@@ -480,7 +493,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
           told.push(user);
           let suppressPush = false;
           if (attentionHook && (delivery.list !== false || request.attention)) {
-            const created = await attentionHook.createForNotification(store, context, stored, request);
+            const created = await attentionHook.createForNotification(store, context, stored, request, recipientDepartments?.get(user));
             suppressPush = created.suppressPush;
             postCommit.push({ stored, created });
           }

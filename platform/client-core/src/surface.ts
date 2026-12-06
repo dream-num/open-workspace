@@ -123,20 +123,21 @@ export function clearSecretaryFocus(): void {
 }
 
 /**
- * Opens the Copilot secretary panel with an Admin item's full `ContextEnvelope` pre-attached
- * and an optional prompt pre-filled in the composer (BP63 O.5).
+ * Opens the Copilot secretary panel with an Admin item or Attention item's full `ContextEnvelope`
+ * pre-attached and an optional prompt pre-filled in the composer (BP63 O.5, BP62 K.5).
  */
-export function askSecretary(options: {
-  adminContext: AdminSurfaceContext;
-  surfaceId?: string;
-  prompt?: string;
-}): void {
+export function askSecretary(options: (
+  | { adminContext: AdminSurfaceContext; surfaceId?: string }
+  | { surface: SurfaceDescription }
+) & { prompt?: string }): void {
   if (!hashListenerBound && typeof window !== "undefined") {
     hashListenerBound = true;
     window.addEventListener("hashchange", clearSecretaryFocus);
   }
   clearSecretaryFocus();
-  secretaryFocusRelease = provideAdminSurface(options.adminContext, options.surfaceId, "focus");
+  secretaryFocusRelease = "adminContext" in options
+    ? provideAdminSurface(options.adminContext, options.surfaceId, "focus")
+    : provideSurface(() => options.surface, "focus");
   secretaryPrompt = options.prompt;
   for (const listener of secretaryListeners) listener();
   ensurePanelOpen("copilot");

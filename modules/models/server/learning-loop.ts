@@ -18,6 +18,7 @@ import {
   type TrainedAssetSummary,
 } from "@open-workspace/core/process-ops";
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
 import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
@@ -103,6 +104,7 @@ export interface LearningLoopOptions {
   memberships?: Memberships;
   capabilitiesRegistry?: () => CapabilityRegistry | undefined;
   capturePort?: LearningCapturePort;
+  emergencyStop?: () => EmergencyStopPort | undefined;
   now?: () => number;
 }
 
@@ -123,6 +125,7 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
     memberships,
     capabilitiesRegistry,
     capturePort,
+    emergencyStop,
   } = options;
   const now = options.now ?? Date.now;
 
@@ -330,6 +333,11 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
         requirePerson(context);
       }
 
+      // Part O.6: Emergency Stop pauses automated learning proposal scans cleanly without creating new proposals.
+      if (await emergencyStop?.()?.isActive(context.workspace)) {
+        return { created: [], proposals: [] };
+      }
+
       const targetUserId = scope === "personal" ? context.actor.id : undefined;
       const [captures, existingProposals, erasedIds, optOuts] = await Promise.all([
         learningRepository.listCaptures(context.workspace, {
@@ -478,6 +486,31 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
               actor: targetUserId,
               includeActor: true,
               urgency: "normal",
+              attention: {
+                kind: "models.learning.proposal",
+                level: "P2",
+                decision: true,
+                actions: [
+                  {
+                    id: "accept",
+                    label: "Accept",
+                    capability: "models.learning.proposals.decide",
+                    input: { id: proposal.id, decision: "accept" },
+                    fingerprint: `models.learning.proposals.decide:${proposal.id}:accept`,
+                    primary: true,
+                    style: "primary",
+                  },
+                  {
+                    id: "decline",
+                    label: "Decline",
+                    capability: "models.learning.proposals.decide",
+                    input: { id: proposal.id, decision: "decline" },
+                    fingerprint: `models.learning.proposals.decide:${proposal.id}:decline`,
+                    style: "outlined",
+                  },
+                ],
+                secondLevelLinks: [{ kind: "flow", label: "Review in Your learning data", href: "/#/my-learning" }],
+              },
             }).catch(() => undefined);
           }
 

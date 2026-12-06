@@ -22,13 +22,12 @@ import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
 import type { CatalogEntry } from "../../platform/core/src/capability.ts";
-import type { ConfigValue } from "../../platform/core/src/configuration.ts";
 import type { ExecutionContext } from "../../platform/core/src/context.ts";
 import type { LocalizationContext } from "../../platform/core/src/localization.ts";
 import type { TaskView } from "../../platform/core/src/task.ts";
-import { WAKE_SCHEDULE_SETTING } from "../../modules/copilot/contracts/index.ts";
+import { WAKE_MIN_MINUTES_SETTING, WAKE_SCHEDULE_SETTING } from "../../modules/copilot/contracts/index.ts";
 import { sealedSecrets } from "../../platform/server-core/src/config/secrets.ts";
-import { createConfiguration, type ConfigContext, type ConfigurationService } from "../../platform/server-core/src/config/service.ts";
+import { createConfiguration, type ConfigurationService } from "../../platform/server-core/src/config/service.ts";
 import type { Events } from "../../platform/server-core/src/events/bus.ts";
 import type { GenerateInput, ModelService } from "../../platform/server-core/src/models.ts";
 import { createTasks, type QueueDefinition, type TaskKind, type Tasks } from "../../platform/server-core/src/tasks/queue.ts";
@@ -39,6 +38,7 @@ import type { AgentProvider } from "../../modules/copilot/server/agent.ts";
 import { createPolicy, policySettings } from "../../modules/copilot/server/policy.ts";
 import { createRuns } from "../../modules/copilot/server/runs.ts";
 import { createWork, QUEUE, WAKE, workSettings } from "../../modules/copilot/server/work.ts";
+import { normalizeWakeSchedule, repeatIntervalMinutes } from "../../modules/copilot/server/wake-schedule.ts";
 import { createAgents } from "../../modules/copilot/server/workspace-agent.ts";
 
 const WORKSPACE = "default";
@@ -75,6 +75,7 @@ interface ScenarioResult {
   people: number;
   ticks: number;
   simulatedWindowMinutes: number;
+  configuredScheduleInDb: boolean;
   queueConfig: {
     concurrency: number;
     organizationShare: number;
@@ -348,23 +349,16 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
       deployment: { values: new Map(), unknown: [] },
     });
 
-    // Enable 1-minute scheduled wakes cleanly (supports both pre-K.7 min=5 and post-K.7 min=1).
-    let configuredScheduleInDb = false;
-    try {
-      await baseConfiguration.change(WAKE_SCHEDULE_SETTING, "organization", { organization: WORKSPACE }, {
-        value: WAKE_RULE, expectedVersion: 0, actor: "admin",
-      });
-      configuredScheduleInDb = true;
-    } catch {
-      // Pre-K.7 normalizeWakeSchedule requires >= 5 minutes; wrap read resolution for 1-minute capacity testing.
-    }
-    const configuration: ConfigurationService = configuredScheduleInDb ? baseConfiguration : {
-      ...baseConfiguration,
-      async value<T extends ConfigValue>(key: string, at?: ConfigContext): Promise<T | undefined> {
-        if (key === WAKE_SCHEDULE_SETTING) return WAKE_RULE as T;
-        return baseConfiguration.value<T>(key, at);
-      },
-    };
+    // Enable 1-minute scheduled wakes cleanly via K.7 (`WAKE_MIN_MINUTES_SETTING = 1`, then `WAKE_SCHEDULE_SETTING`).
+    await baseConfiguration.change(WAKE_MIN_MINUTES_SETTING, "organization", { organization: WORKSPACE }, {
+      value: 1, expectedVersion: 0, actor: "admin",
+    });
+    await baseConfiguration.change(WAKE_SCHEDULE_SETTING, "organization", { organization: WORKSPACE }, {
+      value: WAKE_RULE, expectedVersion: 0, actor: "admin",
+    });
+    const storedSchedule = await baseConfiguration.value<string>(WAKE_SCHEDULE_SETTING, { organization: WORKSPACE });
+    const configuredScheduleInDb = storedSchedule === normalizeWakeSchedule(WAKE_RULE) && repeatIntervalMinutes(storedSchedule) === 1;
+    const configuration: ConfigurationService = baseConfiguration;
 
     const freeBusy = { id: "calendar.freebusy.query" };
     const registry = {
@@ -675,6 +669,7 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
       people,
       ticks: options.ticks,
       simulatedWindowMinutes: options.ticks,
+      configuredScheduleInDb,
       queueConfig: {
         concurrency: effectiveQueueConfig.concurrency,
         organizationShare: effectiveQueueConfig.organizationShare,
@@ -726,6 +721,7 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
     };
 
     // Hard S.2 assertions.
+    assert.equal(result.configuredScheduleInDb, true, `${engine}/${people}: K.7 1-minute wake schedule must be stored directly in database config`);
     assert.equal(result.modelCalls.idleModelCalls, 0, `${engine}/${people}: idle wakes must make strictly zero model calls`);
     assert.equal(result.modelCalls.interactiveModelCalls, options.interactive * 2, `${engine}/${people}: interactive model calls must equal baseline + under-load interactive conversations (no stray chat calls)`);
     assert.equal(result.wakes.failed, 0, `${engine}/${people}: wake tasks must not fail`);

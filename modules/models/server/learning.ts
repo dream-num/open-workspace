@@ -1411,6 +1411,12 @@ export function createLearningService(options: LearningServiceOptions): Learning
             actor: context.actor.id,
             includeActor: true,
             urgency: "high",
+            attention: {
+              kind: "models.learning.erasure",
+              level: "P1",
+              decision: false,
+              secondLevelLinks: [{ kind: "other", label: "Open Admin Learning Data", href: "/#/admin/p/models.ai/learning" }],
+            },
           }).catch(() => undefined);
         }
       }

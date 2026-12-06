@@ -49,7 +49,9 @@ import {
 } from "@open-workspace/core/attention";
 import type { NotificationRequest, NotificationView } from "@open-workspace/core/notification";
 import { pendingChangeComputedFactsSchema, pendingChangeProvenanceSchema, type PendingChangeComputedFacts, type PendingChangeProvenance } from "@open-workspace/core/pending-changes";
+import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
 import type { AwayDelegatePort, CalendarAvailabilitySnapshot, CalendarOooPort } from "@open-workspace/server-core/approvals";
+import type { AttentionGuardrailSummary } from "@open-workspace/server-core/notifications";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
@@ -139,6 +141,7 @@ export interface AttentionEngineOptions {
   minimumGroupSize?: () => MinimumGroupSizeService | undefined;
   calendarOoo?: () => CalendarOooPort | undefined;
   awayDelegate?: () => AwayDelegatePort | undefined;
+  emergencyStop?: () => EmergencyStopPort | undefined;
   capabilities?: () => CapabilityRegistry | undefined;
   /** Returns the 32-byte server key used to HMAC-sign server-originated executable attention actions. */
   actionSigningKey?: () => Buffer;
@@ -157,6 +160,7 @@ export interface AttentionEngine {
     context: ExecutionContext,
     notification: StoredNotification,
     request: NotificationRequest,
+    departmentId?: string,
   ): Promise<{ item: StoredAttentionItem; suppressPush: boolean; delegatedTo?: { userId: string; onBehalfOf: string } }>;
   /** Handles post-commit side effects like creating a delegate's "on behalf of" item when recipient is OOO. */
   afterNotify(
@@ -214,6 +218,8 @@ export interface AttentionEngine {
   sweepEscalations(workspace?: string): Promise<{ repushed: number; escalatedToDelegate: number; wokenFromSnooze: number; expired: number }>;
   buildDigest(context: ExecutionContext): Promise<{ digestId?: string; itemCount: number; mailed: boolean }>;
   metrics(context: ExecutionContext, input: { from?: number; to?: number; departmentId?: string; kind?: string }): Promise<AttentionMetricsResponse>;
+  /** Strictly aggregate K.9 guardrail summary (enforces S.1 minimum group size, never per-person). */
+  guardrailSummary(input: { workspace: string; from: number; to: number; departmentIds?: readonly string[] }): Promise<AttentionGuardrailSummary | undefined>;
   capAlerts(context: ExecutionContext, input?: { unacknowledgedOnly?: boolean; limit?: number }): Promise<AttentionP0CapAlertView[]>;
   acknowledgeCapAlert(context: ExecutionContext, id: string): Promise<AttentionP0CapAlertView>;
 }
@@ -435,9 +441,10 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     item: StoredAttentionItem,
     eventType: StoredAttentionMetricEvent["eventType"],
     at: number,
-    extra: { decidedVia?: AttentionDecidedVia; openedBeforeDecide?: boolean; timeToDecisionMs?: number } = {},
+    extra: { departmentId?: string; decidedVia?: AttentionDecidedVia; openedBeforeDecide?: boolean; timeToDecisionMs?: number } = {},
   ) {
-    const departmentId = await departmentOfUser(item.workspaceId, item.userId);
+    // Callers inside `repository.atomically(...)` pass pre-fetched `departmentId` so no cross-repository read runs inside an open transaction.
+    const departmentId = "departmentId" in extra ? extra.departmentId : await departmentOfUser(item.workspaceId, item.userId);
     await store.addAttentionMetricEvent({
       workspaceId: item.workspaceId,
       id: randomUUID(),
@@ -589,7 +596,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       return [...kindMap.values()];
     },
 
-    async createForNotification(store, context, notification, request) {
+    async createForNotification(store, context, notification, request, departmentId) {
       const at = notification.at;
       const meta = request.attention;
       const kind = inferKind(request);
@@ -743,7 +750,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
           ...(meta?.onBehalfOfUserId ? { onBehalfOfUserId: meta.onBehalfOfUserId } : {}),
         }),
       });
-      await recordMetric(store, item, "created", at);
+      await recordMetric(store, item, "created", at, { departmentId });
       await publishInbox(context, "notifications.attention.updated", item.userId, {
         itemId: item.id, state: item.state, level: item.level,
       });
@@ -943,6 +950,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     async present(context, id) {
       const userId = personOf(context);
       const at = now();
+      const departmentId = await departmentOfUser(context.workspace, userId);
       const updated = await repository.atomically(async (store) => {
         const item = await store.getAttentionItem(context.workspace, id);
         if (!item || item.userId !== userId) throw new WorkspaceError("not_found", "No such attention item of yours.");
@@ -957,7 +965,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         await store.addAttentionHistory({
           workspaceId: next.workspaceId, id: randomUUID(), itemId: next.id, at, event: "presented", via: "card",
         });
-        await recordMetric(store, next, "presented", at);
+        await recordMetric(store, next, "presented", at, { departmentId });
         await publishInbox(context, "notifications.attention.updated", userId, { itemId: next.id, state: next.state, level: next.level, via: "card" });
         return next;
       });
@@ -995,6 +1003,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     async open(context, id) {
       const userId = humanPersonOf(context, "open attention details");
       const at = now();
+      const departmentId = await departmentOfUser(context.workspace, userId);
       const updated = await repository.atomically(async (store) => {
         const item = await store.getAttentionItem(context.workspace, id);
         if (!item || item.userId !== userId) throw new WorkspaceError("not_found", "No such attention item of yours.");
@@ -1012,7 +1021,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
             workspaceId: next.workspaceId, id: randomUUID(), itemId: next.id, at, event: "seen",
             actorId: context.actor.id, actorName: context.actor.name, via: "panel",
           });
-          await recordMetric(store, next, "opened", at);
+          await recordMetric(store, next, "opened", at, { departmentId });
         }
         await publishInbox(context, "notifications.attention.updated", userId, { itemId: next.id, state: next.state, level: next.level, via: "panel" });
         return next;
@@ -1118,6 +1127,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
           throw err;
         }
 
+        const departmentId = await departmentOfUser(context.workspace, userId);
         const updated = await repository.atomically(async (store) => {
           const next = claimed.next;
           await store.mark(context.workspace, userId, [item.id], at);
@@ -1127,7 +1137,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
             detailJson: JSON.stringify({ delegateUserId, ...(input.note ? { note: input.note } : {}) }),
           });
           await recordMetric(store, next, "decided", at, {
-            decidedVia: input.via, openedBeforeDecide: Boolean(claimed.previous.openedAt), timeToDecisionMs: at - claimed.previous.createdAt,
+            departmentId, decidedVia: input.via, openedBeforeDecide: Boolean(claimed.previous.openedAt), timeToDecisionMs: at - claimed.previous.createdAt,
           });
           await publishInbox(context, "notifications.attention.updated", userId, { itemId: next.id, state: next.state, level: next.level, via: input.via, action: "hand_over" });
           await publishInbox(context, "notifications.notification.read", userId, { notifications: [item.id], state: "read" });
@@ -1201,6 +1211,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         throw err;
       }
 
+      const departmentId = await departmentOfUser(context.workspace, userId);
       const updated = await repository.atomically(async (store) => {
         const next = claimed.next;
         const openedBeforeDecide = Boolean(claimed.previous.openedAt);
@@ -1216,7 +1227,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
           }),
         });
         await recordMetric(store, next, "decided", at, {
-          decidedVia: input.via, openedBeforeDecide, timeToDecisionMs: at - claimed.previous.createdAt,
+          departmentId, decidedVia: input.via, openedBeforeDecide, timeToDecisionMs: at - claimed.previous.createdAt,
         });
         await adjustKindReaction(store, context.workspace, userId, next.kind, "quick_act", at);
         await publishInbox(context, "notifications.attention.updated", userId, {
@@ -1232,6 +1243,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       const userId = humanPersonOf(context, "snooze an attention item");
       const at = now();
       if (input.until <= at) throw new WorkspaceError("invalid_input", "Choose a snooze time in the future.");
+      const departmentId = await departmentOfUser(context.workspace, userId);
       const updated = await repository.atomically(async (store) => {
         const item = await store.getAttentionItem(context.workspace, input.id);
         if (!item || item.userId !== userId) throw new WorkspaceError("not_found", "No such attention item of yours.");
@@ -1250,7 +1262,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
           actorId: context.actor.id, actorName: context.actor.name, via: "card",
           detailJson: JSON.stringify({ until: input.until }),
         });
-        await recordMetric(store, next, "snoozed", at);
+        await recordMetric(store, next, "snoozed", at, { departmentId });
         await adjustKindReaction(store, context.workspace, userId, next.kind, "snooze", at);
         await publishInbox(context, "notifications.attention.updated", userId, { itemId: next.id, state: next.state, level: next.level });
         return next;
@@ -1261,6 +1273,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     async dismiss(context, input) {
       const userId = humanPersonOf(context, "dismiss an attention item");
       const at = now();
+      const departmentId = await departmentOfUser(context.workspace, userId);
       const updated = await repository.atomically(async (store) => {
         const item = await store.getAttentionItem(context.workspace, input.id);
         if (!item || item.userId !== userId) throw new WorkspaceError("not_found", "No such attention item of yours.");
@@ -1278,7 +1291,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
           workspaceId: next.workspaceId, id: randomUUID(), itemId: next.id, at, event: "dismissed",
           actorId: context.actor.id, actorName: context.actor.name,
         });
-        await recordMetric(store, next, "dismissed", at);
+        await recordMetric(store, next, "dismissed", at, { departmentId });
         await adjustKindReaction(store, context.workspace, userId, next.kind, "ignore", at);
         await publishInbox(context, "notifications.attention.updated", userId, { itemId: next.id, state: next.state, level: next.level });
         await publishInbox(context, "notifications.notification.read", userId, { notifications: [item.id], state: "read" });
@@ -1290,6 +1303,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     async muteKind(context, input) {
       const userId = humanPersonOf(context, "mute an attention kind");
       const at = now();
+      const departmentId = await departmentOfUser(context.workspace, userId);
       const saved = await repository.atomically(async (store) => {
         const nextPrefs = await adjustKindReaction(store, context.workspace, userId, input.kind, "mute", at);
         if (input.itemId) {
@@ -1302,7 +1316,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
               workspaceId: item.workspaceId, id: randomUUID(), itemId: item.id, at, event: "dismissed",
               actorId: context.actor.id, actorName: context.actor.name, detailJson: JSON.stringify({ mutedKind: input.kind }),
             });
-            await recordMetric(store, dismissed, "dismissed", at);
+            await recordMetric(store, dismissed, "dismissed", at, { departmentId });
             await publishInbox(context, "notifications.attention.updated", userId, { itemId: item.id, state: "dismissed", level: item.level });
             await publishInbox(context, "notifications.notification.read", userId, { notifications: [item.id], state: "read" });
           }
@@ -1470,9 +1484,18 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       let escalatedToDelegate = 0;
       let wokenFromSnooze = 0;
       let expired = 0;
+      const stopCache = new Map<string, boolean>();
+      const isEmergencyStopped = async (ws: string): Promise<boolean> => {
+        const cached = stopCache.get(ws);
+        if (cached !== undefined) return cached;
+        const active = await options.emergencyStop?.()?.isActive(ws).catch(() => false) ?? false;
+        stopCache.set(ws, active);
+        return active;
+      };
 
       for (const item of candidates) {
         const ctx = systemContext(item.workspaceId);
+        const itemDeptId = await departmentOfUser(item.workspaceId, item.userId);
 
         // 1. Check expiry on underlying notification first so expired snoozed items don't briefly wake up.
         const notif = await repository.get(item.workspaceId, item.id);
@@ -1485,7 +1508,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
             await store.addAttentionHistory({
               workspaceId: item.workspaceId, id: randomUUID(), itemId: item.id, at, event: "expired",
             });
-            await recordMetric(store, exp, "expired", at);
+            await recordMetric(store, exp, "expired", at, { departmentId: itemDeptId });
             await publishInbox(ctx, "notifications.attention.updated", item.userId, { itemId: item.id, state: "expired", level: item.level });
             return true;
           });
@@ -1512,7 +1535,9 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
 
         // 3. Escalate unhandled P0s (K.6): 1st period -> phone re-push; 2nd period -> delegate / next holder.
         // Never re-escalate already-delegated ("on behalf of") items to prevent infinite ping-pong loops!
+        // Part O.6: pause automated background escalations while organization-wide Emergency Stop is active.
         if (item.level !== "P0" || !isAttentionTodo(item.state) || item.onBehalfOfUserId) continue;
+        if (await isEmergencyStopped(item.workspaceId)) continue;
         const periodMinutes = await configuration.value<number>(P0_ESCALATION_MINUTES_SETTING, placesOf(item.workspaceId)) ?? DEFAULT_P0_ESCALATION_MINUTES;
         const periodMs = Math.max(1, periodMinutes) * 60_000;
         const prefs = await loadPrefs(repository, item.workspaceId, item.userId);
@@ -1529,7 +1554,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
               workspaceId: item.workspaceId, id: randomUUID(), itemId: item.id, at, event: "escalated_push", via: "push",
               detailJson: JSON.stringify({ periodMinutes }),
             });
-            await recordMetric(store, next, "escalated", at);
+            await recordMetric(store, next, "escalated", at, { departmentId: itemDeptId });
             await tasks.enqueue(PUSH_SEND, { notification: item.id, escalation: 1 }, ctx, {
               priority: "interactive",
               idempotencyKey: `${PUSH_SEND}:escalate:${item.id}:1`,
@@ -1568,7 +1593,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
               workspaceId: item.workspaceId, id: randomUUID(), itemId: item.id, at, event: "escalated_delegate",
               detailJson: JSON.stringify({ delegateUserId: delegateId, periodMinutes }),
             });
-            await recordMetric(store, next, "escalated", at);
+            await recordMetric(store, next, "escalated", at, { departmentId: itemDeptId });
             await publishInbox(ctx, "notifications.attention.escalated", item.userId, {
               itemId: item.id, step: "delegate", escalatedCount: 2, delegateUserId: delegateId,
             });
@@ -1779,6 +1804,32 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       );
 
       return { minimumGroupSize: minGroupSize, from, to, groups: suppressedRows };
+    },
+
+    async guardrailSummary(input) {
+      const to = input.to ?? now();
+      const from = Math.min(input.from, to);
+      const minGroupSize = await getMinimumGroupSize(options.minimumGroupSize?.(), input.workspace);
+      const rawEvents = await repository.listAttentionMetricEvents(input.workspace, { from, to });
+      const deptFilter = input.departmentIds && input.departmentIds.length > 0 ? new Set(input.departmentIds) : undefined;
+      const scoped = deptFilter
+        ? rawEvents.filter((ev) => ev.departmentId !== undefined && deptFilter.has(ev.departmentId))
+        : rawEvents;
+      if (scoped.length === 0) return undefined;
+      const distinctUsers = new Set(scoped.map((ev) => ev.userId));
+      // S.1 cohort floor: never expose aggregate attention metrics below the minimum group size.
+      if (distinctUsers.size < minGroupSize) return undefined;
+      const daySpan = Math.max(1, (to - from) / DAY_MS);
+      const created = scoped.filter((ev) => ev.eventType === "created");
+      const decided = scoped.filter((ev) => ev.eventType === "decided");
+      const ignoredOrSnoozed = scoped.filter((ev) => ev.eventType === "snoozed" || ev.eventType === "dismissed" || ev.eventType === "expired");
+      const p0Created = created.filter((ev) => ev.level === "P0");
+      const totalOutcomes = Math.max(1, created.length || (decided.length + ignoredOrSnoozed.length));
+      return {
+        p0PerPersonPerDay: Number((p0Created.length / (distinctUsers.size * daySpan)).toFixed(4)),
+        discardRate: Number(Math.min(1, ignoredOrSnoozed.length / totalOutcomes).toFixed(4)),
+        sampleCount: created.length || scoped.length,
+      };
     },
 
     async capAlerts(context, input = {}) {

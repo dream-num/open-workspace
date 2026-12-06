@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { ATTENTION_LIVE_EVENTS, safeAttentionHref, type AttentionAction, type AttentionHistoryEntry, type AttentionItemView } from "@open-workspace/core/attention";
+import { useSession } from "./account";
 import { closeAttentionDetail, findAttentionDetailRenderer, notifyAttentionChanged, showAttentionSnackbar } from "./attention";
 import { callCapability } from "./capabilities";
 import { useLocale, useT } from "./i18n";
 import { useLiveEvents } from "./live";
-import { togglePanel } from "./panels";
 import { errorText } from "./shell";
+import { askSecretary, providerId } from "./surface";
 import { composing } from "./text";
 import { Clock3, ExternalLink, History, Sparkles, TriangleAlert, X } from "./ui/icons";
 
@@ -27,6 +29,7 @@ interface DetailPayload {
 export default function AttentionDetailPanel({ id }: { id: string }) {
   const t = useT();
   const locale = useLocale();
+  const who = useSession();
   const [data, setData] = useState<DetailPayload>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -308,7 +311,33 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
             <button type="button" className="at-btn" disabled={busy !== ""} onClick={() => void runDismiss()}>
               {t("workspace.attention.dismiss")}
             </button>
-            <button type="button" className="at-btn" onClick={() => { closeAttentionDetail(); togglePanel("copilot"); }}>
+            <button
+              type="button"
+              className="at-btn"
+              onClick={() => {
+                closeAttentionDetail();
+                askSecretary({
+                  surface: {
+                    moduleId: item.app || "notifications",
+                    surfaceId: item.link || "#/notifications",
+                    providerId: providerId("notifications", "attention"),
+                    resources: item.resource
+                      ? [{ workspace: who?.principal?.workspace?.id ?? DEFAULT_WORKSPACE, type: item.resource.type, id: item.resource.id }]
+                      : [],
+                    viewState: {
+                      attentionItemId: item.id,
+                      kind: item.kind,
+                      level: item.level,
+                      state: item.state,
+                      title: item.title,
+                      decision: item.decision,
+                      ...(item.account ? { account: item.account } : {}),
+                    },
+                  },
+                  prompt: t("workspace.attention.askSecretaryPrompt", { title: item.title }),
+                });
+              }}
+            >
               <Sparkles size={14}/> {t("workspace.attention.askSecretary")}
             </button>
           </div>}

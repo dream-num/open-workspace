@@ -22,4 +22,8 @@ export default {
   "notifications.notice.body": "{text}",
   "notifications.outbound.test.subject": "Test message from {organization}",
   "notifications.outbound.test.text": "This message was sent to check how the workspace of {organization} sends its mail. It left from {from} {route, select, server {through the organization's own mail server} other {through the SMTP relay {host}}}.\n\nIf it reached you, the workspace's invitations, notification mail and notices reach people the same way. Nothing else needs to be done.",
+  "notifications.attention.custom": "{text}",
+  "notifications.attention.handover.title": "Handed over: {title}",
+  "notifications.digest.title": "Attention digest ({count} items)",
+  "notifications.digest.body": "{summary}",
 } satisfies Record<string, string>;

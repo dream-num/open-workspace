@@ -11,6 +11,7 @@ import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/serv
 import { DIRECTORY } from "@open-workspace/server-core/directory";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
+import { LEARNING_CAPTURE } from "@open-workspace/server-core/learning";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
@@ -54,6 +55,8 @@ const texts = {
     "todos.notify.reopened": "{actor} opened {title} again",
     "todos.notify.dates": "{actor} changed when {title} is due",
     "todos.notify.reminder": "{title} is due at {at}",
+    "todos.notify.dueToday": "Task due today: {title}",
+    "todos.notify.overdue": "Task overdue: {title} (due {date})",
   },
   "zh-CN": {
     "todos.notify.proposed": "有一条会议行动项等你确认",
@@ -64,17 +67,52 @@ const texts = {
     "todos.notify.reopened": "{actor} 重新打开了 {title}",
     "todos.notify.dates": "{actor} 更改了 {title} 的截止时间",
     "todos.notify.reminder": "{title} 将于 {at} 到期",
+    "todos.notify.dueToday": "今日到期任务：{title}",
+    "todos.notify.overdue": "已逾期任务：{title}（截止 {date}）",
   },
 };
 
 export const todos: ServerModule = {
   manifest: {
     id: "todos", version: "0.1.0", platform: PLATFORM_API, requires: [TODO_REPOSITORY, EVENTS],
-    provides: [MEETING_TODOS, PERSONAL_TASK_RULES, SPACE_TODOS, APPROVAL_TODOS_PORT], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }],
+    provides: [MEETING_TODOS, PERSONAL_TASK_RULES, SPACE_TODOS, APPROVAL_TODOS_PORT], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LEARNING_CAPTURE, lookup: "on-use" }],
     configuration: settings, events: Object.values(todoEvents),
     resourceRoles: [
       { resourceKind: "todos.list", label: "Task list", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "todos.todo", label: "Task item", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+    ],
+    attentionKinds: [
+      {
+        id: "todos.task.due",
+        defaultLevel: "P1",
+        decision: true,
+        defaultActions: ["todos.item.complete"],
+        p0Criteria: "Task tied to a process or approval deadline expiring today or overdue.",
+        description: "A task that is due today or overdue and awaiting completion.",
+      },
+      {
+        id: "todos.task.assigned",
+        defaultLevel: "P1",
+        decision: true,
+        defaultActions: ["todos.item.confirm", "todos.item.dismiss"],
+        p0Criteria: "Urgent process task assigned with a same-day deadline.",
+        description: "A task assigned to the caller waiting for confirmation.",
+      },
+      {
+        id: "todos.task.proposed",
+        defaultLevel: "P2",
+        decision: true,
+        defaultActions: ["todos.item.confirm", "todos.item.dismiss"],
+        p0Criteria: "Never P0; suggested task from meetings or spaces.",
+        description: "A proposed task waiting for confirmation before entering the caller's list.",
+      },
+      {
+        id: "todos.task.updated",
+        defaultLevel: "P3",
+        decision: false,
+        p0Criteria: "Never P0; informational change notice on a shared task.",
+        description: "Informational update when a shared task is finished, reopened, or rescheduled.",
+      },
     ],
   },
   start(server, services) {
@@ -120,6 +158,13 @@ export const todos: ServerModule = {
           .catch(() => undefined) as { conversation: string; thread: string; message: string } | undefined;
         return found?.conversation === "ok" && found.message === "ok" && (!thread || found.thread === "ok");
       },
+      async canReadMailbox(context, mailbox) {
+        if (!registry) return false;
+        const found = await registry.execute("mail.mailbox.list", {}, context)
+          .catch(() => undefined) as { mailboxes?: { address: string; rights?: { read?: boolean } }[] } | undefined;
+        return Boolean(found?.mailboxes?.some((entry) => entry.address === mailbox && entry.rights?.read !== false));
+      },
+      learningCapture: () => services.find(LEARNING_CAPTURE),
       ...(services.find(AUTHORIZATION) ? { authorization: services.find(AUTHORIZATION)! } : {}),
       ...(services.find(MEMBERSHIPS) ? { memberships: services.find(MEMBERSHIPS)! } : {}),
       ...(notifications ? { notifications } : {}),

@@ -482,6 +482,24 @@ export const admin: ServerModule = {
     provides: [SETUP],
     optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, MINIMUM_GROUP_SIZE, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, EXPORT_IMPORT_REPOSITORY, { ...DRIVE_IMPORT_PORT, lookup: "on-use" }, { ...CALENDAR_IMPORT_PORT, lookup: "on-use" }, { ...CONTACTS_IMPORT_PORT, lookup: "on-use" }, SECURITY_ALERT_REPOSITORY, POSTURE_SIGNALS, RETENTION_PORT, STORAGE_QUOTA_PORT, SERVICE_LABELS, MONITORING_HEALTH, REGION_POLICY],
     configuration: translateSettings(dataExportSettings, { "zh-CN": settingsZhCN }),
+    attentionKinds: [
+      {
+        id: "admin.security.alert",
+        defaultLevel: "P0",
+        decision: true,
+        defaultActions: ["admin.alert.triage"],
+        p0Criteria: "High or critical security alert, credential compromise indicator, or policy breach requiring immediate administrator triage.",
+        description: "A security alert requiring administrator review and triage.",
+      },
+      {
+        id: "admin.incident",
+        defaultLevel: "P0",
+        decision: true,
+        defaultActions: ["admin.alert.triage"],
+        p0Criteria: "Active workspace service degradation, guardrail rollback, or operational incident blocking users.",
+        description: "An operational incident or guardrail breach escalated to administrators.",
+      },
+    ],
     privileges: [
       {
         id: "admin.settings.manage",

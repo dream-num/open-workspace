@@ -202,6 +202,29 @@ export const chat: ServerModule = {
       id: "chat.spaceAsync", name: "Space agent surveys and stand-ups", uses: [CHAT_SPACE_ASYNC_USE], runs: "itself", meter: "onItsOwn",
       description: "A space's agent summarizes anonymous written survey responses and daily stand-up updates; polls and surveys work without AI when off; metered on its appointer's agent.",
     }], { "zh-CN": featuresZhCN }),
+    attentionKinds: [
+      {
+        id: "chat.mention",
+        defaultLevel: "P1",
+        decision: false,
+        p0Criteria: "Direct mention in an incident channel or urgent escalation.",
+        description: "A colleague mentioned the caller in a Chat message or thread.",
+      },
+      {
+        id: "chat.direct",
+        defaultLevel: "P2",
+        decision: false,
+        p0Criteria: "Never P0 by default; escalated only on explicit urgent SLA.",
+        description: "A direct message waiting in Chat.",
+      },
+      {
+        id: "chat.message",
+        defaultLevel: "P3",
+        decision: false,
+        p0Criteria: "Never P0; collected into digest unless raised.",
+        description: "General space message or followed thread reply in Chat.",
+      },
+    ],
   },
   async start({ config, app, isOn }, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

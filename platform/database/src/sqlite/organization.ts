@@ -1,13 +1,16 @@
 import { rewriteSubtreePath } from "@open-workspace/core/departments";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { GroupJoinRequestState, GroupRole, GroupSettings, TargetAudience } from "@open-workspace/core/groups";
 import type { Group, GroupMember, Invitation, JoinPolicy, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
+  adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
   adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, directoryAttributeRow, type DirectoryAttributeRow, domainRow,
   groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
-  invitationRow, memberRow, organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
+  invitationRow, memberRow, orgRoleConflictRow, type OrgRoleConflictRow, orgRoleHolderRow, type OrgRoleHolderRow, orgRoleRow, type OrgRoleRow,
+  organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
@@ -319,6 +322,101 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       cost_center = CASE WHEN ?7 = 1 THEN ?8 ELSE cost_center END
     WHERE workspace_id = ?9 AND user_id = ?10
   `);
+  const listAdminRoles = sql("SELECT * FROM workspace_admin_roles WHERE workspace_id = ? ORDER BY lower(name), id");
+  const getAdminRole = sql("SELECT * FROM workspace_admin_roles WHERE workspace_id = ? AND id = ?");
+  const insertAdminRole = sql(`
+    INSERT INTO workspace_admin_roles (id, workspace_id, name, description, privileges_json, created_at, created_by, updated_at, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const updateAdminRoleSql = sql(`
+    UPDATE workspace_admin_roles SET name = ?, description = ?, privileges_json = ?, updated_at = ?, version = ?
+    WHERE workspace_id = ? AND id = ?
+  `);
+  const updateAdminRoleVersioned = sql(`
+    UPDATE workspace_admin_roles SET name = ?, description = ?, privileges_json = ?, updated_at = ?, version = ?
+    WHERE workspace_id = ? AND id = ? AND version = ?
+  `);
+  const deleteAssignmentsByRole = sql("DELETE FROM workspace_admin_role_assignments WHERE workspace_id = ? AND role_id = ?");
+  const deleteAdminRoleSql = sql("DELETE FROM workspace_admin_roles WHERE workspace_id = ? AND id = ?");
+  const adminAssignmentColumns = `a.*,
+    CASE WHEN a.principal_kind = 'user' THEN u.name ELSE g.name END AS principal_name,
+    CASE WHEN a.principal_kind = 'user' THEN u.email ELSE g.email END AS principal_email
+    FROM workspace_admin_role_assignments AS a
+    LEFT JOIN users AS u ON a.principal_kind = 'user' AND u.id = a.principal_id
+    LEFT JOIN workspace_groups AS g ON a.principal_kind = 'group' AND g.workspace_id = a.workspace_id AND g.id = a.principal_id`;
+  const listAdminRoleAssignments = sql(`SELECT ${adminAssignmentColumns} WHERE a.workspace_id = ? ORDER BY a.created_at, a.id`);
+  const getAdminRoleAssignment = sql(`SELECT ${adminAssignmentColumns} WHERE a.workspace_id = ? AND a.id = ?`);
+  const upsertAdminRoleAssignment = sql(`
+    INSERT INTO workspace_admin_role_assignments (
+      id, workspace_id, role_id, principal_kind, principal_id, scope_kind, scopes_json, privileges_override_json,
+      created_at, created_by, updated_at, version
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (id) DO UPDATE SET
+      role_id = excluded.role_id, principal_kind = excluded.principal_kind, principal_id = excluded.principal_id,
+      scope_kind = excluded.scope_kind, scopes_json = excluded.scopes_json,
+      privileges_override_json = excluded.privileges_override_json, updated_at = excluded.updated_at, version = excluded.version
+    WHERE workspace_admin_role_assignments.workspace_id = excluded.workspace_id
+  `);
+  const updateAdminRoleAssignmentVersioned = sql(`
+    UPDATE workspace_admin_role_assignments
+    SET role_id = ?, principal_kind = ?, principal_id = ?, scope_kind = ?, scopes_json = ?, privileges_override_json = ?,
+        updated_at = ?, version = ?
+    WHERE workspace_id = ? AND id = ? AND version = ?
+  `);
+  const deleteAdminRoleAssignmentSql = sql("DELETE FROM workspace_admin_role_assignments WHERE workspace_id = ? AND id = ?");
+
+  const orgRoleColumns = `r.*, (SELECT COUNT(*) FROM workspace_org_role_holders AS h WHERE h.workspace_id = r.workspace_id AND h.role_id = r.id) AS holder_count
+    FROM workspace_org_roles AS r`;
+  const listOrgRoles = sql(`SELECT ${orgRoleColumns} WHERE r.workspace_id = ? ORDER BY lower(r.name), r.id`);
+  const getOrgRole = sql(`SELECT ${orgRoleColumns} WHERE r.workspace_id = ? AND r.id = ?`);
+  const getOrgRoleByName = sql(`SELECT ${orgRoleColumns} WHERE r.workspace_id = ? AND lower(r.name) = lower(?)`);
+  const insertOrgRole = sql(`
+    INSERT INTO workspace_org_roles (
+      id, workspace_id, name, description, approval_limit_amount, approval_limit_currency, attributes_json,
+      created_at, created_by, updated_at, version
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const updateOrgRoleSql = sql(`
+    UPDATE workspace_org_roles
+    SET name = ?, description = ?, approval_limit_amount = ?, approval_limit_currency = ?, attributes_json = ?,
+        updated_at = ?, version = ?
+    WHERE workspace_id = ? AND id = ?
+  `);
+  const updateOrgRoleVersioned = sql(`
+    UPDATE workspace_org_roles
+    SET name = ?, description = ?, approval_limit_amount = ?, approval_limit_currency = ?, attributes_json = ?,
+        updated_at = ?, version = ?
+    WHERE workspace_id = ? AND id = ? AND version = ?
+  `);
+  const deleteOrgRoleSql = sql("DELETE FROM workspace_org_roles WHERE workspace_id = ? AND id = ?");
+  const orgRoleHolderColumns = `h.*, r.name AS role_name, d.name AS department_name, u.name AS user_name, u.email AS user_email
+    FROM workspace_org_role_holders AS h
+    JOIN workspace_org_roles AS r ON r.workspace_id = h.workspace_id AND r.id = h.role_id
+    LEFT JOIN workspace_departments AS d ON d.workspace_id = h.workspace_id AND d.id = h.department_id
+    LEFT JOIN users AS u ON u.id = h.user_id`;
+  const listOrgRoleHolders = sql(`SELECT ${orgRoleHolderColumns} WHERE h.workspace_id = ? ORDER BY lower(r.name), h.created_at, h.id`);
+  const getOrgRoleHolder = sql(`SELECT ${orgRoleHolderColumns} WHERE h.workspace_id = ? AND h.id = ?`);
+  const findOrgRoleHolderDept = sql("SELECT id FROM workspace_org_role_holders WHERE workspace_id = ? AND role_id = ? AND department_id = ? AND user_id = ?");
+  const findOrgRoleHolderRoot = sql("SELECT id FROM workspace_org_role_holders WHERE workspace_id = ? AND role_id = ? AND department_id IS NULL AND user_id = ?");
+  const insertOrgRoleHolder = sql(`
+    INSERT INTO workspace_org_role_holders (id, workspace_id, role_id, department_id, user_id, scope, created_at, created_by, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const updateOrgRoleHolderScope = sql("UPDATE workspace_org_role_holders SET scope = ?, updated_at = ? WHERE workspace_id = ? AND id = ?");
+  const deleteOrgRoleHolderSql = sql("DELETE FROM workspace_org_role_holders WHERE workspace_id = ? AND id = ?");
+  const orgRoleConflictColumns = `c.*, ra.name AS role_a_name, rb.name AS role_b_name
+    FROM workspace_org_role_conflicts AS c
+    JOIN workspace_org_roles AS ra ON ra.workspace_id = c.workspace_id AND ra.id = c.role_a_id
+    JOIN workspace_org_roles AS rb ON rb.workspace_id = c.workspace_id AND rb.id = c.role_b_id`;
+  const listOrgRoleConflicts = sql(`SELECT ${orgRoleConflictColumns} WHERE c.workspace_id = ? ORDER BY c.created_at, c.id`);
+  const getOrgRoleConflict = sql(`SELECT ${orgRoleConflictColumns} WHERE c.workspace_id = ? AND c.id = ?`);
+  const upsertOrgRoleConflict = sql(`
+    INSERT INTO workspace_org_role_conflicts (id, workspace_id, role_a_id, role_b_id, reason, created_at, created_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, role_a_id, role_b_id) DO UPDATE SET reason = excluded.reason
+  `);
+  const getOrgRoleConflictByPair = sql(`SELECT ${orgRoleConflictColumns} WHERE c.workspace_id = ? AND c.role_a_id = ? AND c.role_b_id = ?`);
+  const deleteOrgRoleConflictSql = sql("DELETE FROM workspace_org_role_conflicts WHERE workspace_id = ? AND id = ?");
 
   const store = repositoryOf<OrganizationRepository>(database, {
     organization: (id) => {
@@ -581,6 +679,126 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       JSON.stringify(entry.scopes), JSON.stringify(entry.privileges), entry.createdAt, entry.createdBy, entry.updatedAt, entry.version,
     ),
     removeAdminScope: (workspace, id) => removeAdminScope.run(workspace, id).changes > 0,
-  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "departments", "department", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute"] });
+    adminRoles: (workspace) => (listAdminRoles.all(workspace) as AdminRoleRow[]).map(adminRoleRow),
+    adminRole: (workspace, id) => {
+      const row = getAdminRole.get(workspace, id) as AdminRoleRow | undefined;
+      return row && adminRoleRow(row);
+    },
+    createAdminRole: (role) => {
+      insertAdminRole.run(
+        role.id, role.workspaceId!, role.name, role.description, JSON.stringify(role.privileges),
+        role.createdAt ?? Date.now(), role.createdBy ?? "", role.updatedAt ?? Date.now(), role.version,
+      );
+      return adminRoleRow(getAdminRole.get(role.workspaceId!, role.id) as AdminRoleRow);
+    },
+    updateAdminRole: (role, expectedVersion) => {
+      const result = expectedVersion === undefined
+        ? updateAdminRoleSql.run(role.name, role.description, JSON.stringify(role.privileges), role.updatedAt ?? Date.now(), role.version, role.workspaceId!, role.id)
+        : updateAdminRoleVersioned.run(role.name, role.description, JSON.stringify(role.privileges), role.updatedAt ?? Date.now(), role.version, role.workspaceId!, role.id, expectedVersion);
+      if (result.changes === 0) throw new WorkspaceError("conflict", "That admin role was changed by someone else. Read it again and retry.");
+      return adminRoleRow(getAdminRole.get(role.workspaceId!, role.id) as AdminRoleRow);
+    },
+    deleteAdminRole: (workspace, id) => {
+      const revokedAssignments = deleteAssignmentsByRole.run(workspace, id).changes;
+      const deleted = deleteAdminRoleSql.run(workspace, id).changes > 0;
+      return { deleted, revokedAssignments };
+    },
+    adminRoleAssignments: (workspace) => (listAdminRoleAssignments.all(workspace) as AdminRoleAssignmentRow[]).map(adminRoleAssignmentRow),
+    adminRoleAssignment: (workspace, id) => {
+      const row = getAdminRoleAssignment.get(workspace, id) as AdminRoleAssignmentRow | undefined;
+      return row && adminRoleAssignmentRow(row);
+    },
+    saveAdminRoleAssignment: (entry, expectedVersion) => {
+      if (expectedVersion !== undefined) {
+        const result = updateAdminRoleAssignmentVersioned.run(
+          entry.roleId, entry.principalKind, entry.principalId, entry.scopeKind, JSON.stringify(entry.scopes),
+          entry.privilegesOverride ? JSON.stringify(entry.privilegesOverride) : null, entry.updatedAt, entry.version,
+          entry.workspaceId, entry.id, expectedVersion,
+        );
+        if (result.changes === 0) throw new WorkspaceError("conflict", "That admin role assignment was changed by someone else. Read it again and retry.");
+      } else {
+        upsertAdminRoleAssignment.run(
+          entry.id, entry.workspaceId, entry.roleId, entry.principalKind, entry.principalId, entry.scopeKind,
+          JSON.stringify(entry.scopes), entry.privilegesOverride ? JSON.stringify(entry.privilegesOverride) : null,
+          entry.createdAt, entry.createdBy, entry.updatedAt, entry.version,
+        );
+      }
+      return adminRoleAssignmentRow(getAdminRoleAssignment.get(entry.workspaceId, entry.id) as AdminRoleAssignmentRow);
+    },
+    deleteAdminRoleAssignment: (workspace, id) => deleteAdminRoleAssignmentSql.run(workspace, id).changes > 0,
+    orgRoles: (workspace) => (listOrgRoles.all(workspace) as OrgRoleRow[]).map(orgRoleRow),
+    orgRole: (workspace, id) => {
+      const row = getOrgRole.get(workspace, id) as OrgRoleRow | undefined;
+      return row && orgRoleRow(row);
+    },
+    orgRoleByName: (workspace, name) => {
+      const row = getOrgRoleByName.get(workspace, name) as OrgRoleRow | undefined;
+      return row && orgRoleRow(row);
+    },
+    createOrgRole: (role) => {
+      insertOrgRole.run(
+        role.id, role.workspaceId, role.name, role.description,
+        role.approvalLimit ? role.approvalLimit.amount : null, role.approvalLimit ? role.approvalLimit.currency : null,
+        JSON.stringify(role.attributes ?? {}), role.createdAt, role.createdBy, role.updatedAt, role.version,
+      );
+      return orgRoleRow(getOrgRole.get(role.workspaceId, role.id) as OrgRoleRow);
+    },
+    updateOrgRole: (role, expectedVersion) => {
+      const result = expectedVersion === undefined
+        ? updateOrgRoleSql.run(
+            role.name, role.description, role.approvalLimit ? role.approvalLimit.amount : null,
+            role.approvalLimit ? role.approvalLimit.currency : null, JSON.stringify(role.attributes ?? {}),
+            role.updatedAt, role.version, role.workspaceId, role.id,
+          )
+        : updateOrgRoleVersioned.run(
+            role.name, role.description, role.approvalLimit ? role.approvalLimit.amount : null,
+            role.approvalLimit ? role.approvalLimit.currency : null, JSON.stringify(role.attributes ?? {}),
+            role.updatedAt, role.version, role.workspaceId, role.id, expectedVersion,
+          );
+      if (result.changes === 0) throw new WorkspaceError("conflict", "That organization role was changed by someone else. Read it again and retry.");
+      return orgRoleRow(getOrgRole.get(role.workspaceId, role.id) as OrgRoleRow);
+    },
+    deleteOrgRole: (workspace, id) => deleteOrgRoleSql.run(workspace, id).changes > 0,
+    orgRoleHolders: (workspace, filter) => {
+      const rows = (listOrgRoleHolders.all(workspace) as OrgRoleHolderRow[]).map(orgRoleHolderRow);
+      if (!filter) return rows;
+      return rows.filter((entry) =>
+        (filter.roleId === undefined || entry.roleId === filter.roleId)
+        && (filter.departmentId === undefined || entry.departmentId === filter.departmentId)
+        && (filter.userId === undefined || entry.userId === filter.userId),
+      );
+    },
+    orgRoleHolder: (workspace, id) => {
+      const row = getOrgRoleHolder.get(workspace, id) as OrgRoleHolderRow | undefined;
+      return row && orgRoleHolderRow(row);
+    },
+    putOrgRoleHolder: (holder) => {
+      const existing = (holder.departmentId === null
+        ? findOrgRoleHolderRoot.get(holder.workspaceId, holder.roleId, holder.userId)
+        : findOrgRoleHolderDept.get(holder.workspaceId, holder.roleId, holder.departmentId, holder.userId)) as { id: string } | undefined;
+      const targetId = existing ? existing.id : holder.id;
+      if (existing) {
+        updateOrgRoleHolderScope.run(holder.scope, holder.updatedAt, holder.workspaceId, targetId);
+      } else {
+        insertOrgRoleHolder.run(
+          holder.id, holder.workspaceId, holder.roleId, holder.departmentId, holder.userId,
+          holder.scope, holder.createdAt, holder.createdBy, holder.updatedAt,
+        );
+      }
+      return orgRoleHolderRow(getOrgRoleHolder.get(holder.workspaceId, targetId) as OrgRoleHolderRow);
+    },
+    removeOrgRoleHolder: (workspace, id) => deleteOrgRoleHolderSql.run(workspace, id).changes > 0,
+    orgRoleConflicts: (workspace) => (listOrgRoleConflicts.all(workspace) as OrgRoleConflictRow[]).map(orgRoleConflictRow),
+    orgRoleConflict: (workspace, id) => {
+      const row = getOrgRoleConflict.get(workspace, id) as OrgRoleConflictRow | undefined;
+      return row && orgRoleConflictRow(row);
+    },
+    putOrgRoleConflict: (conflict) => {
+      const [roleAId, roleBId] = conflict.roleAId < conflict.roleBId ? [conflict.roleAId, conflict.roleBId] : [conflict.roleBId, conflict.roleAId];
+      upsertOrgRoleConflict.run(conflict.id, conflict.workspaceId, roleAId, roleBId, conflict.reason, conflict.createdAt, conflict.createdBy);
+      return orgRoleConflictRow(getOrgRoleConflictByPair.get(conflict.workspaceId, roleAId, roleBId) as OrgRoleConflictRow);
+    },
+    removeOrgRoleConflict: (workspace, id) => deleteOrgRoleConflictSql.run(workspace, id).changes > 0,
+  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

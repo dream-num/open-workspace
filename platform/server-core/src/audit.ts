@@ -123,6 +123,16 @@ export interface AuditRecord {
     };
     /** For a delegated department administrator's act: the admin scope id, role and matched department target (BP51; DEP-020). */
     adminScope?: { scopeId: string; role: string; departmentId: string; includeDescendants: boolean };
+    /** For an act authorized via an assigned prebuilt or custom admin role (BP57; ROL-BP-004). */
+    adminPrivilege?: {
+      roleId: string;
+      roleName?: string;
+      privilegeId: string;
+      scope: "organization" | "department";
+      assignmentId?: string;
+      departmentId?: string;
+      includeDescendants?: boolean;
+    };
     /** Mail activity metadata (BP37; AUD-BP-001): sender, recipients, messageId and delivery status. Never raw body/credentials. */
     mail?: AuditMailOperation;
     /** Enterprise group & department auto-group change metadata (BP37; AUD-BP-002). */

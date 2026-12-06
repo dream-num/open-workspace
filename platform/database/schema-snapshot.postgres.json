@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
-  "lastMigrationId": 585,
-  "migrationCount": 213,
+  "lastMigrationId": 594,
+  "migrationCount": 218,
   "migrations": {
     "1": {
       "name": "files",
@@ -854,9 +854,29 @@
     "585": {
       "name": "flows data sync: three-layer connections, published nodes, grants, schema drift, freshness and label policy rules",
       "sha256": "591579987191c61c96a06d4136d21f8457404fb03e6ecb60ba1a1a3bbb4e28ea"
+    },
+    "590": {
+      "name": "custom administrator roles and scoped role assignments",
+      "sha256": "911f15430157f0bd31e8fe5c5a8447fe75e059f1df89b828e26a272577198243"
+    },
+    "591": {
+      "name": "upgrade legacy department admin scopes into role assignments",
+      "sha256": "b86e68896304014c80574cb3bd7b2cdd8d9b0146e33b2288d6dfc4480f00d7a7"
+    },
+    "592": {
+      "name": "functional organization roles and approval limits",
+      "sha256": "9d31a7ae0938f9daa946387b29a0af8a3e88f6e3566527b2b82bb9be2d54db97"
+    },
+    "593": {
+      "name": "organization role holders per department and root",
+      "sha256": "5416f7c96cd031a28fa57778b37acd8f8fad842a221c348d559c7a4f60a74d7c"
+    },
+    "594": {
+      "name": "organization role separation of duties conflicts",
+      "sha256": "9f6bccfadeaf3c85a81c68e1d22a30b230eb9539922489dc1027d59248bbb817"
     }
   },
-  "migrationsHash": "3a0241e4bbb08edbb2de7d2833d2276a787a09c8519a1d27b91fb5e960ff58e5",
+  "migrationsHash": "d93919f870bb7b57bc61e2090881d7e4fd798beb1162d14e525e4657382980bb",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -28185,6 +28205,221 @@
       ],
       "uniqueConstraints": []
     },
+    "workspace_admin_role_assignments": {
+      "columns": {
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "created_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        },
+        "principal_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "principal_kind": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "privileges_override_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "role_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "scope_kind": {
+          "default": "'organization'::text",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "scopes_json": {
+          "default": "'[]'::text",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "version": {
+          "default": "1",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "workspace_admin_role_assignments_principal": {
+          "definition": "CREATE INDEX workspace_admin_role_assignments_principal ON public.workspace_admin_role_assignments USING btree (workspace_id, principal_kind, principal_id)",
+          "unique": false
+        },
+        "workspace_admin_role_assignments_role": {
+          "definition": "CREATE INDEX workspace_admin_role_assignments_role ON public.workspace_admin_role_assignments USING btree (workspace_id, role_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        [
+          "workspace_id",
+          "id"
+        ]
+      ]
+    },
+    "workspace_admin_roles": {
+      "columns": {
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "created_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "description": {
+          "default": "''::text",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        },
+        "name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "privileges_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "version": {
+          "default": "1",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "workspace_admin_roles_name": {
+          "definition": "CREATE UNIQUE INDEX workspace_admin_roles_name ON public.workspace_admin_roles USING btree (workspace_id, lower(name))",
+          "unique": true
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        [
+          "workspace_id",
+          "id"
+        ]
+      ]
+    },
     "workspace_admin_scopes": {
       "columns": {
         "created_at": {
@@ -28231,6 +28466,13 @@
         },
         "role": {
           "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "role_id": {
+          "default": "'prebuilt:department_admin'::text",
           "generated": false,
           "notNull": true,
           "primaryKey": 0,
@@ -29545,6 +29787,364 @@
         "id"
       ],
       "uniqueConstraints": []
+    },
+    "workspace_org_role_conflicts": {
+      "columns": {
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "created_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        },
+        "reason": {
+          "default": "''::text",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "role_a_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "role_b_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "role_a_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspace_org_roles",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id",
+            "role_b_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspace_org_roles",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "workspace_org_role_conflicts_workspace": {
+          "definition": "CREATE INDEX workspace_org_role_conflicts_workspace ON public.workspace_org_role_conflicts USING btree (workspace_id, role_a_id, role_b_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        [
+          "workspace_id",
+          "role_a_id",
+          "role_b_id"
+        ]
+      ]
+    },
+    "workspace_org_role_holders": {
+      "columns": {
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "created_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "department_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        },
+        "role_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "scope": {
+          "default": "'department_and_below'::text",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "department_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspace_departments",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id",
+            "role_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspace_org_roles",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id",
+            "user_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "memberships",
+          "to": [
+            "workspace_id",
+            "user_id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "workspace_org_role_holders_dept": {
+          "definition": "CREATE INDEX workspace_org_role_holders_dept ON public.workspace_org_role_holders USING btree (workspace_id, department_id)",
+          "unique": false
+        },
+        "workspace_org_role_holders_dept_unique": {
+          "definition": "CREATE UNIQUE INDEX workspace_org_role_holders_dept_unique ON public.workspace_org_role_holders USING btree (workspace_id, role_id, department_id, user_id) WHERE (department_id IS NOT NULL)",
+          "unique": true
+        },
+        "workspace_org_role_holders_root_unique": {
+          "definition": "CREATE UNIQUE INDEX workspace_org_role_holders_root_unique ON public.workspace_org_role_holders USING btree (workspace_id, role_id, user_id) WHERE (department_id IS NULL)",
+          "unique": true
+        },
+        "workspace_org_role_holders_user": {
+          "definition": "CREATE INDEX workspace_org_role_holders_user ON public.workspace_org_role_holders USING btree (workspace_id, user_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
+    "workspace_org_roles": {
+      "columns": {
+        "approval_limit_amount": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "double precision"
+        },
+        "approval_limit_currency": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "attributes_json": {
+          "default": "'{}'::text",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "created_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "description": {
+          "default": "''::text",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        },
+        "name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "version": {
+          "default": "1",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "workspace_org_roles_name": {
+          "definition": "CREATE UNIQUE INDEX workspace_org_roles_name ON public.workspace_org_roles USING btree (workspace_id, lower(name))",
+          "unique": true
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        [
+          "workspace_id",
+          "id"
+        ]
+      ]
     },
     "workspace_retention_rules": {
       "columns": {

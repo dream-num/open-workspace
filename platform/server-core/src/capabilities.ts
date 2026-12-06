@@ -9,6 +9,7 @@ import { administers } from "@open-workspace/core/organization";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef, ResourceUse } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
+import { stripAdminPrivilege, withAdminPrivilege, type AdminPrivilegeService } from "./admin-roles.ts";
 import { admittedReach, approval, boundTargets, forcedAsk, inPerson, ownConversation, planOf, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, receiptRoot, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import { appointmentMark, type AgentDelegations, type DelegationAnswer } from "./agent-delegations.ts";
@@ -92,6 +93,11 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
   askedByItsPerson?(input: Record<string, unknown>, context: ExecutionContext): boolean | Promise<boolean>;
   /** A caller-level access rule the module can decide before checking delegated consent. */
   authorizeCaller?(context: ExecutionContext): void | Promise<void>;
+  /**
+   * Optional domain-specific refusal message when the central administrative privilege check denies a call
+   * (for example, explaining an IT-locked group policy exception to non-guest members while disclosing nothing to guests).
+   */
+  explainAdminRefusal?(input: Input, context: ExecutionContext): string | undefined | Promise<string | undefined>;
   /** Rechecks access to the contents of an already-produced command result without executing that command. */
   authorizeResult?(input: Input, context: ExecutionContext, output: unknown): void | Promise<void>;
   /** A private, live result must be read and authorized again, even when the caller repeats a key. */
@@ -160,6 +166,8 @@ export interface CapabilityRegistry {
   registerAgentDelegations(rules: AppointmentRules): void;
   registerAgentResources(resources: AgentResources): void;
   registerAgentPolicy(policy: AgentPolicy): void;
+  /** Registers the central administrative privilege evaluator enforced on every `administrative: true` capability (BP57). */
+  registerAdminPrivileges(service: Pick<AdminPrivilegeService, "evaluate">): void;
   /** What a run shows before it starts an act. Execution always checks the current rule again. */
   agentDecision: AgentPolicy["decide"];
 
@@ -487,6 +495,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   let grants: GrantStore | undefined;
   let resources: AgentResources | undefined;
   let appointments: AppointmentRules | undefined;
+  let adminPrivileges: Pick<AdminPrivilegeService, "evaluate"> | undefined;
   const auditedRule = (ruling: AgentDecision) => ({ ...ruling.rule, decision: ruling.decision as "ask" | "forbidden" });
 
   /** The refusal of an act an appointment forbids, or that no appointment in force covers (AGH-103, HAT-02, HAT-28). */
@@ -535,17 +544,18 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       if (!entry) throw new WorkspaceError("not_enabled", "The task's capability is no longer installed.");
       const context: GrantContext = { ...caller, channel: reach.channel, [itemCeiling]: reach.items };
       // A rule that asks only since the task was made cannot be confirmed here: the input is not at hand.
-      const asks = await checkCaller(entry.capability, entry.definition, context, {}, reach.confirmedInput);
-      if (asks) throw new WorkspaceError("forbidden", asks.because, { detail: asks.decision === "forbidden" ? { resolution: "forbidden_by_policy", rule: asks.rule.key, level: asks.rule.level } : { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
-      await checkAccess(context, entry.definition, reach.uses);
-      if (context.delegation && context.actor.kind !== "service") {
+      const checked = await checkCaller(entry.capability, entry.definition, context, {}, reach.confirmedInput, undefined, undefined, undefined, true);
+      const { asks, context: checkedContext } = checked;
+      if (asks) throw new WorkspaceError("forbidden", asks.because, { detail: asks.decision === "forbidden" ? { resolution: "forbidden_by_policy", rule: asks.rule.key, level: asks.rule.level } : { resolution: checkedContext.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
+      await checkAccess(checkedContext, entry.definition, reach.uses);
+      if (checkedContext.delegation && checkedContext.actor.kind !== "service") {
         // Old tasks and newly introduced conditions have no recorded choice. Require the act in that case.
         // A capability that chooses its acts by the resource's state (`acts`) is held to the ones it chose when admitted.
         const chosen = Boolean(entry.capability.acts && reach.acts);
         const current = chosen ? [] : entry.definition.acts?.filter(act => isStoredGrantResourceKind(act.resource) && (actConditionKey(act) === undefined || reach.conditions?.[actConditionKey(act)!] !== false)) ?? [];
         const acts = [...current, ...(reach.acts ?? []).filter(old => !current.some(act => old.act === act.act && old.resource === act.resource))];
-        if (acts.length && reach.operation && context.taskId) await grants?.bindTask(context.delegation.grant, reach.operation.key, context[receiptRoot]?.id ?? context.taskId);
-        await checkItems(grants, resources?.covers, context, acts, reach.targets, now, false, reach.operation?.key);
+        if (acts.length && reach.operation && checkedContext.taskId) await grants?.bindTask(checkedContext.delegation.grant, reach.operation.key, checkedContext[receiptRoot]?.id ?? checkedContext.taskId);
+        await checkItems(grants, resources?.covers, checkedContext, acts, reach.targets, now, false, reach.operation?.key);
       }
     },
     registerGrantStore(store) {
@@ -563,6 +573,10 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     registerAgentPolicy(provider) {
       if (policy !== defaultAgentPolicy) throw new Error("Two modules provide the agent policy.");
       policy = provider;
+    },
+    registerAdminPrivileges(service) {
+      if (adminPrivileges) throw new Error("Two services provide central admin privilege evaluation.");
+      adminPrivileges = service;
     },
     async agentDecision(context, definition) {
       const ruling = await policy.decide(context, definition);
@@ -776,8 +790,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     }
   }
 
-  async function checkCaller(capability: Capability, definition: CapabilityDefinition, context: ExecutionContext,
-    operation: NonNullable<AuditRecord["operation"]>, confirmedInput?: string, trusting?: (trusted: Trusted) => void, appointment?: DelegationAnswer): Promise<AgentDecision | undefined> {
+  async function checkCaller(capability: Capability, definition: CapabilityDefinition, context: GrantContext,
+    operation: NonNullable<AuditRecord["operation"]>, confirmedInput?: string, trusting?: (trusted: Trusted) => void,
+    appointment?: DelegationAnswer, input?: unknown, recheckingTask = false): Promise<{ asks: AgentDecision | undefined; context: GrantContext }> {
     const { id } = definition;
     /** The rule whose asking waits for the act to be known: a confirmation, or an exception to a rule that forbids. */
     let asks: AgentDecision | undefined;
@@ -844,8 +859,34 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const availability = await availabilityOf(capability, await offFor(context), context);
     if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
     await options.gate?.(id, definition, context);
-    await capability.authorizeCaller?.(context);
-    return asks;
+    let effective = context;
+    if (definition.administrative && adminPrivileges) {
+      const decision = await adminPrivileges.evaluate(effective, definition, input, { recheckingTask });
+      if (decision.mode === "denied") {
+        const explained = capability.explainAdminRefusal && input && typeof input === "object"
+          ? await capability.explainAdminRefusal(input as Record<string, unknown>, effective)
+          : undefined;
+        throw new WorkspaceError("forbidden", explained ?? decision.reason, { detail: { resolution: "ask_admin" } });
+      }
+      if (decision.mode === "organization" || decision.mode === "department") {
+        effective = withAdminPrivilege(effective, decision);
+        if (decision.assignmentId) {
+          operation.adminPrivilege = {
+            roleId: decision.roleId,
+            roleName: decision.roleName,
+            privilegeId: decision.privilegeId,
+            scope: decision.mode,
+            assignmentId: decision.assignmentId,
+            ...(decision.mode === "department" && decision.matchedTarget ? {
+              departmentId: decision.matchedTarget.departmentId,
+              includeDescendants: decision.matchedTarget.includeDescendants,
+            } : {}),
+          };
+        }
+      }
+    }
+    await capability.authorizeCaller?.(effective);
+    return { asks, context: effective };
   }
 
   async function checkAccess(context: ExecutionContext, definition: CapabilityDefinition, uses: ResourceUse[], asking = false) {
@@ -876,7 +917,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       throw new WorkspaceError("forbidden", "The set-up's session makes the administrator and does nothing else until they can sign in.", { hint: "Make the administrator with identity.setup.administrator and add their password or passkey, then sign in." });
     }
     // Each call is its own, also one a capability makes in turn with its caller's context.
-    caller = Object.assign({ ...withinTask(caller) }, { [callKey]: {} });
+    caller = Object.assign({ ...stripAdminPrivilege(withinTask(caller)) }, { [callKey]: {} });
     // What a queued task was admitted with, before this call's own reach takes its place below.
     const carried = (caller as GrantContext)[admittedReach];
     // A step of a task that repeats the call the task was queued for is that call's act, also when it is refused
@@ -918,7 +959,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const appointment = role ? await role.rules.rule(context, definition, role.input, resumed ? { request: resumed } : undefined) : undefined;
     // A mark nobody reads would let an appointment's run pass as any other: it is refused where no keeper answers.
     if (!appointments && appointmentMark(context) !== undefined) throw refusedByAppointment({ ruling: "never", because: "unappointed" });
-    let asks = await checkCaller(capability, definition, context, operation, confirmedInput, (value) => { trusted = value; }, appointment);
+    const callerCheck = await checkCaller(capability, definition, context, operation, confirmedInput, (value) => { trusted = value; }, appointment, candidate);
+    let asks = callerCheck.asks;
+    context = callerCheck.context;
     // The request an appointment's asking makes is kept apart from the agent's own and goes to whom the role says.
     // An act the appointment asks about, or one its module asks about whatever the rules say, in the appointment's run.
     const appointed = appointment?.delegation && (appointment.ruling === "ask" || (appointment.ruling === "free" && context[forcedAsk])) && asks?.decision === "ask"

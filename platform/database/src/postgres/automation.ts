@@ -10,6 +10,15 @@ import {
 
 const runColumns = "id, flow_id, workspace_id, revision, mode, state, at, ended_at, event_id, correlation_id, task_id, actor, actor_id, reason, error, input, confirmed";
 const runPlaces = "$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17";
+import {
+  dataConnectionColumns, dataConnectionFromRow, dataConnectionValues,
+  dataNodeColumns, dataNodeFromRow, dataNodeValues,
+  dataNodeGrantColumns, dataNodeGrantFromRow, dataNodeGrantValues,
+  dataNodeVersionColumns, dataNodeVersionFromRow, dataNodeVersionValues,
+  dataSyncSchemaColumns, dataSyncSchemaFromRow, dataSyncSchemaValues,
+  fileSyncFreshnessColumns, fileSyncFreshnessFromRow, fileSyncFreshnessValues,
+  type DataConnectionRow, type DataNodeGrantRow, type DataNodeRow, type DataNodeVersionRow, type DataSyncSchemaRow, type FileSyncFreshnessRow,
+} from "../schema/data-sync.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
 const places = (columns: string) => columns.split(", ").map((_column, index) => `$${index + 1}`).join(", ");
@@ -267,6 +276,128 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
     runs: async (on, workspace, { flow: flowId, limit }) => (flowId
       ? await on.query<RunRow>("SELECT * FROM automation_runs WHERE workspace_id = $1 AND flow_id = $2 ORDER BY at DESC, id DESC LIMIT $3", [workspace, flowId, limit])
       : await on.query<RunRow>("SELECT * FROM automation_runs WHERE workspace_id = $1 ORDER BY at DESC, id DESC LIMIT $2", [workspace, limit])).rows.map(runRow),
+
+    async dataConnections(on, workspace, filter = {}) {
+      const where = ["workspace_id = $1"];
+      const params: unknown[] = [workspace];
+      if (filter.layer) { params.push(filter.layer); where.push(`layer = $${params.length}`); }
+      if (filter.ownerUserId) { params.push(filter.ownerUserId); where.push(`owner_user_id = $${params.length}`); }
+      if (filter.departmentId) { params.push(filter.departmentId); where.push(`department_id = $${params.length}`); }
+      return (await on.query<DataConnectionRow>(`SELECT * FROM automation_data_connections WHERE ${where.join(" AND ")} ORDER BY name COLLATE "C", id COLLATE "C"`, params)).rows.map(dataConnectionFromRow);
+    },
+    async dataConnection(on, workspace, id) {
+      const row = (await on.query<DataConnectionRow>("SELECT * FROM automation_data_connections WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && dataConnectionFromRow(row);
+    },
+    async putDataConnection(on, entry, expectedVersion) {
+      if (expectedVersion !== undefined) {
+        const existing = (await on.query<{ version: number }>("SELECT version FROM automation_data_connections WHERE workspace_id = $1 AND id = $2", [entry.workspace, entry.id])).rows[0];
+        if (!existing || Number(existing.version) !== expectedVersion) return false;
+      }
+      await on.query(`INSERT INTO automation_data_connections (${dataConnectionColumns}) VALUES (${places(dataConnectionColumns)})
+        ON CONFLICT (workspace_id, id) DO UPDATE SET ${updates(dataConnectionColumns, ["workspace_id", "id"])}`, dataConnectionValues(entry));
+      return true;
+    },
+    async recordDataConnectionUsage(on, workspace, id, at) {
+      await on.query("UPDATE automation_data_connections SET last_used_at = $1, run_count = run_count + 1 WHERE workspace_id = $2 AND id = $3", [at, workspace, id]);
+    },
+    async removeDataConnection(on, workspace, id) {
+      return ((await on.query("DELETE FROM automation_data_connections WHERE workspace_id = $1 AND id = $2", [workspace, id])).rowCount ?? 0) > 0;
+    },
+    async dataNodes(on, workspace, filter = {}) {
+      const where = ["workspace_id = $1"];
+      const params: unknown[] = [workspace];
+      if (filter.connectionId) { params.push(filter.connectionId); where.push(`connection_id = $${params.length}`); }
+      if (filter.layer) { params.push(filter.layer); where.push(`layer = $${params.length}`); }
+      if (filter.departmentId) { params.push(filter.departmentId); where.push(`department_id = $${params.length}`); }
+      return (await on.query<DataNodeRow>(`SELECT * FROM automation_data_nodes WHERE ${where.join(" AND ")} ORDER BY name COLLATE "C", id COLLATE "C"`, params)).rows.map(dataNodeFromRow);
+    },
+    async dataNode(on, workspace, id) {
+      const row = (await on.query<DataNodeRow>("SELECT * FROM automation_data_nodes WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && dataNodeFromRow(row);
+    },
+    async putDataNode(on, entry) {
+      await on.query(`INSERT INTO automation_data_nodes (${dataNodeColumns}) VALUES (${places(dataNodeColumns)})
+        ON CONFLICT (workspace_id, id) DO UPDATE SET ${updates(dataNodeColumns, ["workspace_id", "id"])}`, dataNodeValues(entry));
+    },
+    async removeDataNode(on, workspace, id) {
+      return ((await on.query("DELETE FROM automation_data_nodes WHERE workspace_id = $1 AND id = $2", [workspace, id])).rowCount ?? 0) > 0;
+    },
+    async dataNodeVersions(on, workspace, nodeId) {
+      return (await on.query<DataNodeVersionRow>("SELECT * FROM automation_data_node_versions WHERE workspace_id = $1 AND node_id = $2 ORDER BY version ASC", [workspace, nodeId])).rows.map(dataNodeVersionFromRow);
+    },
+    async dataNodeVersion(on, workspace, nodeId, version) {
+      const row = (await on.query<DataNodeVersionRow>("SELECT * FROM automation_data_node_versions WHERE workspace_id = $1 AND node_id = $2 AND version = $3", [workspace, nodeId, version])).rows[0];
+      return row && dataNodeVersionFromRow(row);
+    },
+    async putDataNodeVersion(on, entry) {
+      await on.query(`INSERT INTO automation_data_node_versions (${dataNodeVersionColumns}) VALUES (${places(dataNodeVersionColumns)})
+        ON CONFLICT (workspace_id, node_id, version) DO UPDATE SET ${updates(dataNodeVersionColumns, ["workspace_id", "node_id", "version"])}`, dataNodeVersionValues(entry));
+    },
+    async dataNodeGrants(on, workspace, filter = {}) {
+      const where = ["workspace_id = $1"];
+      const params: unknown[] = [workspace];
+      if (filter.nodeId) { params.push(filter.nodeId); where.push(`node_id = $${params.length}`); }
+      if (filter.subjectKind) { params.push(filter.subjectKind); where.push(`subject_kind = $${params.length}`); }
+      if (filter.subjectId) { params.push(filter.subjectId); where.push(`subject_id = $${params.length}`); }
+      return (await on.query<DataNodeGrantRow>(`SELECT * FROM automation_data_node_grants WHERE ${where.join(" AND ")} ORDER BY granted_at, id COLLATE "C"`, params)).rows.map(dataNodeGrantFromRow);
+    },
+    async dataNodeGrant(on, workspace, id) {
+      const row = (await on.query<DataNodeGrantRow>("SELECT * FROM automation_data_node_grants WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && dataNodeGrantFromRow(row);
+    },
+    async putDataNodeGrant(on, entry) {
+      await on.query(`INSERT INTO automation_data_node_grants (${dataNodeGrantColumns}) VALUES (${places(dataNodeGrantColumns)})
+        ON CONFLICT (workspace_id, id) DO UPDATE SET ${updates(dataNodeGrantColumns, ["workspace_id", "id"])}`, dataNodeGrantValues(entry));
+    },
+    async revokeDataNodeGrantCascade(on, workspace, grantId) {
+      const rows = (await on.query<{ id: string }>(`
+        WITH RECURSIVE tree(id) AS (
+          SELECT id FROM automation_data_node_grants WHERE workspace_id = $1 AND id = $2
+          UNION ALL
+          SELECT g.id FROM automation_data_node_grants g JOIN tree t ON g.parent_grant_id = t.id WHERE g.workspace_id = $1
+        )
+        SELECT id FROM tree ORDER BY id COLLATE "C"
+      `, [workspace, grantId])).rows;
+      const ids = rows.map((row) => row.id);
+      if (!ids.length) return [];
+      await on.query("DELETE FROM automation_data_node_grants WHERE workspace_id = $1 AND id = $2", [workspace, grantId]);
+      return ids;
+    },
+    async dataSyncSchemas(on, workspace, flowId) {
+      return (await on.query<DataSyncSchemaRow>("SELECT * FROM automation_data_sync_schemas WHERE workspace_id = $1 AND flow_id = $2 ORDER BY step_key COLLATE \"C\"", [workspace, flowId])).rows.map(dataSyncSchemaFromRow);
+    },
+    async dataSyncSchema(on, workspace, flowId, stepKey) {
+      const row = (await on.query<DataSyncSchemaRow>("SELECT * FROM automation_data_sync_schemas WHERE workspace_id = $1 AND flow_id = $2 AND step_key = $3", [workspace, flowId, stepKey])).rows[0];
+      return row && dataSyncSchemaFromRow(row);
+    },
+    async putDataSyncSchema(on, entry) {
+      await on.query(`INSERT INTO automation_data_sync_schemas (${dataSyncSchemaColumns}) VALUES (${places(dataSyncSchemaColumns)})
+        ON CONFLICT (workspace_id, flow_id, step_key) DO UPDATE SET ${updates(dataSyncSchemaColumns, ["workspace_id", "flow_id", "step_key"])}`, dataSyncSchemaValues(entry));
+    },
+    async fileSyncFreshness(on, workspace, fileId) {
+      const row = (await on.query<FileSyncFreshnessRow>("SELECT * FROM automation_file_sync_freshness WHERE workspace_id = $1 AND file_id = $2", [workspace, fileId])).rows[0];
+      return row && fileSyncFreshnessFromRow(row);
+    },
+    async putFileSyncFreshness(on, entry) {
+      await on.query(`INSERT INTO automation_file_sync_freshness (${fileSyncFreshnessColumns}) VALUES (${places(fileSyncFreshnessColumns)})
+        ON CONFLICT (workspace_id, file_id) DO UPDATE SET ${updates(fileSyncFreshnessColumns, ["workspace_id", "file_id"])}`, fileSyncFreshnessValues(entry));
+    },
+    async pruneExpiredRunDetails(on, workspace, cutoffAt) {
+      const result = await on.query(`
+        UPDATE automation_steps
+        SET input = NULL, output = NULL
+        WHERE (input IS NOT NULL OR output IS NOT NULL)
+          AND run_id IN (
+            SELECT id FROM automation_document_runs
+            WHERE workspace_id = $1 AND at < $2 AND state IN ('done', 'failed', 'cancelled', 'suppressed')
+          )
+      `, [workspace, cutoffAt]);
+      return result.rowCount ?? 0;
+    },
+    async workspacesWithDocumentRuns(on) {
+      return (await on.query<{ workspace_id: string }>("SELECT DISTINCT workspace_id FROM automation_document_runs")).rows.map((row) => row.workspace_id);
+    },
   }, { lock: "automation", readJoins: ["documentFlow", "documentRun"] });
   return { ...store, withTransactionReads: read => withTransactionReads(database, read) };
 }

@@ -2,6 +2,8 @@ import { personalAgentSession, privateChatPrefix, requirePrivateChat } from "./c
 import { randomUUID } from "node:crypto";
 import { toolName, type Availability, type CatalogEntry, type Channel, type JsonSchema } from "@open-workspace/core/capability";
 import { CALLS, OPERATIONS, outsideSource, outsideTools, requireMentionConnector, type OutsideTool } from "./connections.ts";
+import { DATA_NODE_CALLS, dataNodeTools } from "./data-nodes.ts";
+import type { DataNodesPort } from "@open-workspace/server-core/data-sync";
 import type { AgentActor, ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
@@ -243,6 +245,8 @@ export interface RunsOptions {
   documents?: Pick<Documents, "entry">;
   /** Place-scoped memory (AX3): loaded ONLY for shared runs of that specific place, never for personal runs. */
   placeMemory?: PlaceMemoryService;
+  /** Published data sync nodes (BP52 section 4.2): discovered and executed under caller permissions. */
+  dataNodes?: () => DataNodesPort | undefined;
   /** The agent's work on its own: its stop, its proposals and its activity (WA2). */
   work?: Pick<Work, "halted" | "propose" | "record"> & Partial<Pick<Work, "conversation">>;
   /** The provider of runs of the agent on its own, whose model calls are held to the agent's budget. */
@@ -501,7 +505,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // The calls through connections are offered one operation at a time, never as the bare capability (X8).
     // Administration is offered only in a conversation with its person there and then, never in a mention's task or
     // a flow's step, whatever the organization allows over MCP (section 13.1 of the agent permissions).
-    return live.mention?.connector !== undefined ? [] : catalog.filter((entry) => entry.channels.includes("mcp") && entry.channels.includes(channel) && entry.availability.state === "ready" && entry.module !== "copilot" && !CALLS.has(entry.id) && entry.id !== OPERATIONS && (live.conversation === true || entry.administrative !== true) && keep(entry));
+    return live.mention?.connector !== undefined ? [] : catalog.filter((entry) => entry.channels.includes("mcp") && entry.channels.includes(channel) && entry.availability.state === "ready" && entry.module !== "copilot" && !CALLS.has(entry.id) && entry.id !== OPERATIONS && !(options.dataNodes?.() && DATA_NODE_CALLS.has(entry.id)) && (live.conversation === true || entry.administrative !== true) && keep(entry));
   }
 
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
@@ -529,6 +533,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // after every other tool, what the person named first: it is asked about first in any case, and must not push
     // their apps out.
     let outside = live.setup || live.bounded || live.flowProposal || live.shared ? [] : await outsideTools(registry, catalog, acting(live), keep, connector, sources?.sourceSelection.filter(item => item.kind === "connection"));
+    const nodes = live.setup || live.bounded || live.flowProposal || live.shared || connector || sources
+      ? []
+      : await dataNodeTools(options.dataNodes?.(), catalog, acting(live), keep);
+    if (nodes.length) outside = [...outside, ...nodes];
     if (sources && outside.length > MAX_TOOLS - offered.length) {
       // Keep the workspace reader and offer each selected account one operation before its next one.
       const counts = new Map<OutsideTool["selected"], number>();

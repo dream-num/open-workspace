@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { SIGNED_IN_ROUTE, connectorSignIns, type ConnectorSignInKind, type ConnectorView, type OfferedConnector } from "@open-workspace/automation-contracts/connectors";
+import type {
+  DataConnectionView, PersonalConnectionPolicy, PersonalOutboundWritePolicy,
+} from "@open-workspace/automation-contracts/data-sync";
+import { api } from "./api";
 import type { AppPageProps, ConnectionManagerProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
@@ -129,6 +133,8 @@ function ConnectionList({ manager }: { manager?: ConnectionManagerProps }) {
         <header><Plus size={24}/><div><h2 id="cn-own">{t("flows.connectors.ownTitle")}</h2><p>{t("flows.connectors.ownLead")}</p></div></header>
         <div className="cn-actions"><button type="button" className="text-button" onClick={() => setAdding(true)}>{t("flows.connectors.addServer")}</button></div>
       </section>}
+
+      {!manager && <PersonalDataConnectionsSection/>}
     </>;
   return <>
     {manager ? !adding && !keyFor && <Modal className="file-dialog cn-manager" labelledBy="cn-manager-title" onClose={manager.onClose}>
@@ -224,5 +230,168 @@ function AddServer({ onClose, onDone }: { onClose: () => void; onDone: (made: Co
       <label className="fl-conn-field">{t("flows.connectors.optionalScope")}<input value={scope} onChange={event => setScope(event.target.value)}/></label>
     </>}
     {kind === "key" && <label className="fl-conn-field">{t("flows.connectors.key")}<input type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)}/></label>}
+  </Dialog>;
+}
+
+/**
+ * Layer 3 — Personal data connections in Settings › Connections (BP52 section 4.1).
+ * Members add personal read-only database or HTTP API connections when org/department policy allows.
+ * Outbound writes through a personal connection obey the decision 0042 safety floor (explicit approval).
+ */
+function PersonalDataConnectionsSection() {
+  const t = useT();
+  const locale = useLocale();
+  const [policy, setPolicy] = useState<{ allowed: boolean; policy: PersonalConnectionPolicy; outboundWritePolicy: PersonalOutboundWritePolicy; reason?: string }>();
+  const [connections, setConnections] = useState<DataConnectionView[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [busyId, setBusyId] = useState<string>();
+  const [statusById, setStatusById] = useState<Record<string, string>>({});
+  const [problem, setProblem] = useState("");
+
+  const load = useCallback(() => {
+    void Promise.all([
+      api.personalDataPolicy().catch(() => undefined),
+      api.dataConnections("personal").then((r) => r.connections, () => [] as DataConnectionView[]),
+    ]).then(([pol, list]) => {
+      if (pol) setPolicy(pol);
+      setConnections(list);
+    });
+  }, []);
+  useEffect(load, [load]);
+
+  const test = async (conn: DataConnectionView) => {
+    setBusyId(conn.id);
+    setProblem("");
+    try {
+      const res = await api.testDataConnection(conn.id);
+      setStatusById((prev) => ({
+        ...prev,
+        [conn.id]: res.ok
+          ? res.message
+          : t("flows.datasync.testFailed", { message: res.message ?? "" }),
+      }));
+      load();
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setBusyId(undefined);
+    }
+  };
+
+  const remove = async (conn: DataConnectionView) => {
+    setBusyId(conn.id);
+    setProblem("");
+    try {
+      await api.deleteDataConnection(conn.id);
+      load();
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setBusyId(undefined);
+    }
+  };
+
+  return <section className="cn-card fl-ds-personal" aria-labelledby="cn-personal-data">
+    <header>
+      <Link size={24}/>
+      <div>
+        <h2 id="cn-personal-data">{t("flows.datasync.personal.title")}</h2>
+        <p>{t("flows.datasync.personal.lead")}</p>
+        {policy && <p className="fl-field-hint">
+          {policy.allowed
+            ? t("flows.datasync.personal.policyAllowed", { outbound: t(`flows.datasync.outbound.${policy.outboundWritePolicy}`) })
+            : t("flows.datasync.personal.policyBlocked")}
+        </p>}
+      </div>
+    </header>
+    {problem && <p className="cn-error" role="alert">{problem}</p>}
+    {connections.length === 0
+      ? <p className="cn-row">{t("flows.datasync.personal.empty")}</p>
+      : <div className="fl-ds-personal-list">
+        {connections.map((conn) => <div key={conn.id} className="fl-ds-personal-item">
+          <div>
+            <strong>{conn.name}</strong>{" "}
+            <span className="fl-badge">{t(`flows.datasync.kind.${conn.kind}`)}</span>
+            <span className="fl-badge">{t(`flows.datasync.mode.${conn.accessMode}`)}</span>
+            {!conn.enabled && <span className="fl-badge failed">{t("flows.datasync.disabled")}</span>}
+            <div className="fl-conn-sub">{conn.address}</div>
+            {conn.lastUsedAt && <div className="fl-conn-sub">{t("flows.datasync.lastUsed", { when: formatWhen(conn.lastUsedAt, locale), count: String(conn.runCount) })}</div>}
+            {conn.disabledReason && <div className="fl-conn-sub">{conn.disabledReason}</div>}
+            {statusById[conn.id] && <div className="fl-conn-sub" role="status">{statusById[conn.id]}</div>}
+          </div>
+          <div className="cn-actions">
+            {conn.enabled && <button type="button" className="text-button" disabled={busyId === conn.id} onClick={() => void test(conn)}>{t("flows.datasync.test")}</button>}
+            <button type="button" className="text-button" disabled={busyId === conn.id} onClick={() => void remove(conn)}>{t("flows.datasync.remove")}</button>
+          </div>
+        </div>)}
+      </div>}
+    {policy?.allowed && <div className="cn-actions">
+      <button type="button" className="text-button" onClick={() => setAdding(true)}>{t("flows.datasync.personal.add")}</button>
+    </div>}
+    {adding && <AddPersonalDataConnectionDialog onClose={() => setAdding(false)} onDone={() => { setAdding(false); load(); }}/>}
+  </section>;
+}
+
+function AddPersonalDataConnectionDialog({ onClose, onDone }: { onClose(): void; onDone(): void }) {
+  const t = useT();
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<"http" | "postgres">("http");
+  const [address, setAddress] = useState("");
+  const [pgHost, setPgHost] = useState("");
+  const [pgPort, setPgPort] = useState("5432");
+  const [pgDatabase, setPgDatabase] = useState("");
+  const [pgUser, setPgUser] = useState("");
+  const [authHeader, setAuthHeader] = useState("Authorization");
+  const [authScheme, setAuthScheme] = useState("Bearer");
+  const [secret, setSecret] = useState("");
+
+  const valid = Boolean(name.trim()) && (
+    kind === "http" ? Boolean(address.trim())
+      : Boolean(pgHost.trim() && pgDatabase.trim())
+  );
+
+  return <Dialog title={t("flows.datasync.personal.add")} action={t("flows.connectors.add")} disabled={!valid} onClose={onClose}
+    onSubmit={async () => {
+      const config = kind === "postgres"
+        ? { host: pgHost.trim(), port: Number(pgPort) || 5432, database: pgDatabase.trim(), ...(pgUser.trim() ? { user: pgUser.trim() } : {}) }
+        : { authKind: secret.trim() ? (authScheme.trim().toLowerCase() === "bearer" ? "bearer" : "header") : "none", ...(authHeader.trim() ? { headerName: authHeader.trim() } : {}) };
+      await api.createDataConnection({
+        layer: "personal",
+        kind,
+        name: name.trim(),
+        accessMode: "read_only",
+        address: kind === "postgres" ? `${pgHost.trim()}:${Number(pgPort) || 5432}/${pgDatabase.trim()}` : address.trim(),
+        config,
+        ...(secret.trim() ? { secret: secret.trim() } : {}),
+      });
+      onDone();
+    }}>
+    <p>{t("flows.datasync.personal.addLead")}</p>
+    <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={120} onChange={(e) => setName(e.target.value)}/></label>
+    <label className="fl-conn-field">{t("flows.datasync.kindLabel")}
+      <select value={kind} onChange={(e) => setKind(e.target.value as "http" | "postgres")}>
+        <option value="http">{t("flows.datasync.kind.http")}</option>
+        <option value="postgres">{t("flows.datasync.kind.postgres")}</option>
+      </select>
+    </label>
+    {kind === "http" && <>
+      <label className="fl-conn-field">{t("flows.datasync.baseUrl")}<input type="url" value={address} placeholder={t("flows.datasync.placeholder.baseUrl")} onChange={(e) => setAddress(e.target.value)}/></label>
+      <div className="fl-conn-fields">
+        <label className="fl-conn-field">{t("flows.datasync.authHeader")}<input value={authHeader} onChange={(e) => setAuthHeader(e.target.value)}/></label>
+        <label className="fl-conn-field">{t("flows.datasync.authScheme")}<input value={authScheme} onChange={(e) => setAuthScheme(e.target.value)}/></label>
+      </div>
+    </>}
+    {kind === "postgres" && <>
+      <div className="fl-conn-fields">
+        <label className="fl-conn-field">{t("flows.datasync.pgHost")}<input value={pgHost} onChange={(e) => setPgHost(e.target.value)}/></label>
+        <label className="fl-conn-field">{t("flows.datasync.pgPort")}<input type="number" value={pgPort} onChange={(e) => setPgPort(e.target.value)}/></label>
+      </div>
+      <div className="fl-conn-fields">
+        <label className="fl-conn-field">{t("flows.datasync.pgDatabase")}<input value={pgDatabase} onChange={(e) => setPgDatabase(e.target.value)}/></label>
+        <label className="fl-conn-field">{t("flows.datasync.pgUser")}<input value={pgUser} onChange={(e) => setPgUser(e.target.value)}/></label>
+      </div>
+    </>}
+    <label className="fl-conn-field">{t("flows.datasync.secret")}<input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)}/></label>
+    <p className="fl-conn-hint">{t("flows.datasync.secretHint")}</p>
   </Dialog>;
 }

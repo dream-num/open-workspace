@@ -82,6 +82,7 @@ export interface LabelDefinitionRow {
   description: string;
   color: string | null;
   fields_json: string;
+  rules_json?: string | null;
   state: string;
   version: number | string;
   created_at: number | string;
@@ -91,12 +92,13 @@ export interface LabelDefinitionRow {
 }
 
 export const labelDefinitionColumns = [
-  "workspace_id", "id", "name", "description", "color", "fields_json", "state", "version",
+  "workspace_id", "id", "name", "description", "color", "fields_json", "rules_json", "state", "version",
   "created_at", "created_by", "updated_at", "updated_by",
 ] as const;
 
 export const labelDefinitionValues = (workspace: string, def: LabelDefinition) => [
   workspace, def.id, def.name, def.description, def.color ?? null, JSON.stringify(def.fields),
+  def.rules ? JSON.stringify(def.rules) : null,
   def.state, def.version, def.createdAt, def.createdBy, def.updatedAt, def.updatedBy,
 ];
 
@@ -106,6 +108,7 @@ export const labelDefinitionFromRow = (row: LabelDefinitionRow): LabelDefinition
   description: row.description,
   ...(row.color ? { color: row.color as LabelDefinition["color"] } : {}),
   fields: JSON.parse(row.fields_json),
+  ...(row.rules_json ? { rules: JSON.parse(row.rules_json) } : {}),
   state: row.state as LabelDefinition["state"],
   version: Number(row.version),
   createdAt: Number(row.created_at),

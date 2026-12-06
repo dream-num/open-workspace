@@ -658,6 +658,8 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const orgChartPage = adminPages().find((page) => page.id === orgChartPageId);
   const rolesPage = adminPages().find((page) => page.id === rolesPageId);
   const auditPage = adminPages().find((page) => page.id === auditPageId);
+  const dataSyncPageId = "automation.datasync";
+  const dataSyncPage = adminPages().find((page) => page.id === dataSyncPageId);
   const normalized = route.replace(/\/$/, "");
   const pageId = normalized.startsWith("/admin/p/") ? normalized.split("/")[3] ?? "" : "";
   const pageRoute = normalized.startsWith("/admin/p/") ? normalized.split("/").slice(4).join("/") : "";
@@ -666,6 +668,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
 
   const canOpenRoles = privileges.has("adminscopes.manage") && Boolean(rolesPage);
   const canOpenAudit = privileges.has("reports.read") && Boolean(auditPage);
+  const canOpenDataSync = (privileges.has("departments.connections") || privileges.has("departments.nodeGrants")) && Boolean(dataSyncPage);
   const canEditPolicies = privileges.has("settings.department");
 
   const navigation = Boolean(scopes.length) && <>
@@ -673,6 +676,10 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
       <h2>{sectionName("directory")}</h2>
       <a href={`#${departmentPath}`} aria-current={activePageId === departmentPageId ? "page" : undefined}>{t("organization.departments.title")}</a>
       {orgChartPage && <a href={`#${orgChartPath}`} aria-current={activePageId === orgChartPageId ? "page" : undefined}>{t("organization.orgchart.title")}</a>}
+    </div>}
+    {canOpenDataSync && <div className="ad-nav-section">
+      <h2>{sectionName("apps")}</h2>
+      <a href={`#/admin/p/${dataSyncPageId}`} aria-current={activePageId === dataSyncPageId ? "page" : undefined}>{t("admin.dataSync.title")}</a>
     </div>}
     {canOpenRoles && <div className="ad-nav-section">
       <h2>{sectionName("account")}</h2>
@@ -686,6 +693,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
 
   const allowedPage = activePageId === departmentPageId ? deptPage
     : activePageId === orgChartPageId ? orgChartPage
+    : activePageId === dataSyncPageId && canOpenDataSync ? dataSyncPage
     : activePageId === rolesPageId && canOpenRoles ? rolesPage
     : activePageId === auditPageId && canOpenAudit ? auditPage
     : undefined;

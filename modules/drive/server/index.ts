@@ -44,6 +44,7 @@ import { WHOLE_FILE, type ProgramRoute, type ServerModule } from "@open-workspac
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { DOCUMENT_REVIEW, reviewHeld } from "@open-workspace/server-core/document-review";
 import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
+import { FILE_LABELS } from "@open-workspace/server-core/data-sync";
 import { HANDOVERS, handovers } from "@open-workspace/server-core/handovers";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
@@ -68,7 +69,7 @@ import { CREATE_TEAM_DRIVE, fileWriter } from "./projects.ts";
 import { driveSources, isMounted, mountRefusal } from "./sources.ts";
 import { teamDriveCapabilities } from "./team-drives.ts";
 import { fileSearchDefinition, searchFiles, type FileSearchInput } from "./search.ts";
-import { enrichViewsWithLabels, fileLabelSummarySchema, labelCapabilities, labelFieldFilterSchema, matchesLabelFilter, type LabelFieldFilter } from "./labels.ts";
+import { enrichViewsWithLabels, fileLabelSummarySchema, fileLabelsPort, labelCapabilities, labelFieldFilterSchema, matchesLabelFilter, type LabelFieldFilter } from "./labels.ts";
 import { FILES_REPOSITORY, type FilesRepository, type OwnedFile, type StoredContent } from "./repository.ts";
 import { directUpload, sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 import { moveVerification } from "./verify.ts";
@@ -167,7 +168,7 @@ const settings: ServerConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY], provides: [DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY], provides: [DOCUMENTS, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -340,6 +341,7 @@ export const files: ServerModule = {
     });
     const docsPort = documentStore(repository);
     services.provide(DOCUMENTS, docsPort);
+    services.provide(FILE_LABELS, fileLabelsPort({ repository, access, announce }));
     services.provide(MINUTES_DOCUMENTS, minutesDocuments(repository, documentStore, authorization, checkQuota));
     services.provide(FIRST_DAY_FILES, firstDayFiles(repository, documentStore, memberships, authorization, checkQuota));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));

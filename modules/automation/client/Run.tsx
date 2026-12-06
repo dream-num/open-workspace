@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { FlowFunction, FlowRunStep, FlowRunView, FlowStarter, FlowView } from "@open-workspace/automation-contracts";
+import type { DataSyncStepSummary } from "@open-workspace/automation-contracts/data-sync";
 import { useSession } from "@open-workspace/client-core/account";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { formatWhen } from "@open-workspace/client-core/model";
@@ -31,7 +32,13 @@ export function hintText(code: string, actor: string, t: (id: string, params?: R
   return t(`flows.hint.${known.includes(code) ? code : "other"}`, { name: actor });
 }
 
-/** A Decide step's answer, read from what it gave: yes or no, and why (FLW-013, FAT-07). */
+/** A data-sync step's summary (BP52 section 4.2): counts + at most 20 sample rows, never bulk data. */
+function dataSyncSummaryOf(output: unknown): DataSyncStepSummary | undefined {
+  const given = output as Partial<DataSyncStepSummary> | null | undefined;
+  if (!given || typeof given !== "object") return undefined;
+  if (typeof given.rowCount !== "number" || !Array.isArray(given.columnNames) || !Array.isArray(given.sampleRows)) return undefined;
+  return given as DataSyncStepSummary;
+}
 export function decisionOf(output: unknown): { decision: boolean; reason: string } | undefined {
   const given = output as { decision?: unknown; reason?: unknown } | null | undefined;
   return given && typeof given === "object" && typeof given.decision === "boolean" && typeof given.reason === "string" ? { decision: given.decision, reason: given.reason } : undefined;
@@ -82,6 +89,23 @@ export function StepDetail({ run, pointer, onChanged, mine }: { run: FlowRunView
         <p className="fl-failure-message">{t(decisionOf(step.outputValue)!.decision ? "flows.run.decidedYes" : "flows.run.decidedNo")}</p>
         <p>{decisionOf(step.outputValue)!.reason}</p>
       </div>}
+      {mine && dataSyncSummaryOf(step.outputValue) && (() => {
+        const summary = dataSyncSummaryOf(step.outputValue)!;
+        return <div className="fl-ds-run-summary" role="region" aria-label={t("flows.datasync.runSummaryTitle")}>
+          <p className="fl-ds-run-meta">
+            <strong>{t("flows.datasync.runCounts", { total: String(summary.rowCount), sample: String(summary.sampleRows.length) })}</strong>
+            {summary.appliedLabelName && <span className="fl-badge">{t("flows.datasync.labelApplied", { name: summary.appliedLabelName })}</span>}
+          </p>
+          {summary.columnNames.length > 0 && summary.sampleRows.length > 0 && <div className="fl-ds-table-wrap">
+            <table className="fl-table fl-ds-sample-table">
+              <thead><tr>{summary.columnNames.map((col) => <th key={col}>{col}</th>)}</tr></thead>
+              <tbody>{summary.sampleRows.slice(0, 20).map((row, idx) => <tr key={idx}>
+                {summary.columnNames.map((col) => <td key={col}>{row[col] === null || row[col] === undefined ? "" : typeof row[col] === "object" ? JSON.stringify(row[col]) : String(row[col])}</td>)}
+              </tr>)}</tbody>
+            </table>
+          </div>}
+        </div>;
+      })()}
       {mine && step.inputValue !== undefined && <><h3>{t("flows.run.input")}</h3><pre className="fl-json" aria-label={t("flows.run.input")}>{json(step.inputValue)}</pre></>}
       {mine && step.outputValue !== undefined && <><h3>{t("flows.run.output")}</h3><pre className="fl-json" aria-label={t("flows.run.output")}>{json(step.outputValue)}</pre></>}
       {!mine && (step.input || step.output) && <p className="fl-field-hint">{t("flows.run.notYours", { name: run.actor?.name ?? "" })}</p>}

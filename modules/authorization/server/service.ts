@@ -322,6 +322,12 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     const answers = {} as AccessExplanation["actions"];
     for (const action of actions) {
       if (!role) { answers[action] = { allowed: false, limitedBy: { kind: "role", needs: "viewer" } }; continue; }
+      // Policy restrictions (such as BP30 sensitivity label noExternalSharing / noDownload) are hard ceilings evaluated
+      // BEFORE any positive container/boundary action override so a shared drive can never defeat a label rule.
+      if (placement.restrictions?.denyAll || placement.restrictions?.actions?.[action] === false) {
+        answers[action] = { allowed: false, limitedBy: { kind: "policy", where: "label" } };
+        continue;
+      }
       const boundary = placement.boundary;
       const override = boundary?.actions?.[action];
       if (override !== undefined) {
@@ -424,6 +430,9 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   /** Checks a grant as the rules have it, whoever gives it. */
   async function grantable(context: ExecutionContext, placement: Placement, subject: Subject) {
     if (!placement.boundary && subject.kind === "user" && subject.id === placement.owner) throw new WorkspaceError("conflict", "That is the file's owner, who has every access already.");
+    if (placement.restrictions?.permitsGrant && !await placement.restrictions.permitsGrant(subject)) {
+      throw placement.restrictions.refusal?.("share") ?? new WorkspaceError("forbidden", "This file's sensitivity label does not allow external sharing.");
+    }
     if (subject.kind === "members" && !(await options.policy(context.workspace)).shareWithMembers) throw new WorkspaceError("forbidden", "Your organization does not let files be shared with all of its members.");
     if (subject.kind === "user" && !await options.isMember(context.workspace, subject.id) && !await options.isServiceAccount?.(context.workspace, subject.id)) {
       throw new WorkspaceError("invalid_input", "That person is not in this organization. Invite them to the organization first.");
@@ -493,7 +502,12 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       const { decision, data, placement } = await one(context, resource, action === "read" && !transactionReads.getStore());
       if (!decision.role) throw unknown();
       const answer = decision.answers[action];
-      if (!answer.allowed) throw (answer.limitedBy?.kind === "drive" ? placement.boundary?.refusal?.() : undefined) ?? refusal(action, answer.limitedBy!, data);
+      if (!answer.allowed) {
+        if (answer.limitedBy?.kind === "policy" && answer.limitedBy.where === "label" && placement.restrictions?.refusal) {
+          throw placement.restrictions.refusal(action);
+        }
+        throw (answer.limitedBy?.kind === "drive" ? placement.boundary?.refusal?.() : undefined) ?? refusal(action, answer.limitedBy!, data);
+      }
       return { role: decision.role, owner: decision.owner, capabilities: capabilitiesOf(decision.answers) };
     },
     async reach(context, type, placements) {
@@ -505,6 +519,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
         const resolved = roleOf(context, id, placement, data);
         if (!resolved.role) continue;
         const decision = decide(context, id, placement, data, resolved);
+        if (placement.restrictions?.denyAll && !decision.answers.read.allowed) continue;
         reached.set(id, { role: resolved.role, owner: decision.owner, capabilities: capabilitiesOf(decision.answers) });
       }
       return reached;

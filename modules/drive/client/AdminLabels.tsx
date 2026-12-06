@@ -27,6 +27,8 @@ export default function AdminLabels() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [color, setColor] = useState<LabelColorToken | "">("blue");
+  const [noExternalSharing, setNoExternalSharing] = useState(false);
+  const [noDownload, setNoDownload] = useState(false);
   const [fields, setFields] = useState<FieldDraft[]>([emptyField()]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -49,6 +51,8 @@ export default function AdminLabels() {
     setName("");
     setDescription("");
     setColor("blue");
+    setNoExternalSharing(false);
+    setNoDownload(false);
     setFields([emptyField()]);
   }
 
@@ -57,6 +61,8 @@ export default function AdminLabels() {
     setName(def.name);
     setDescription(def.description);
     setColor(def.color ?? "");
+    setNoExternalSharing(Boolean(def.rules?.noExternalSharing));
+    setNoDownload(Boolean(def.rules?.noDownload));
     setFields(def.fields.length ? def.fields.map((field) => ({
       id: field.id,
       name: field.name,
@@ -85,6 +91,9 @@ export default function AdminLabels() {
             options: field.optionsText.split(",").map((item) => item.trim()).filter(Boolean).map((label) => ({ label })),
           } : {}),
         }));
+      const rules = noExternalSharing || noDownload
+        ? { ...(noExternalSharing ? { noExternalSharing: true } : {}), ...(noDownload ? { noDownload: true } : {}) }
+        : undefined;
       if (editing) {
         await callCapability("drive.label.definition.update", {
           id: editing.id,
@@ -93,6 +102,7 @@ export default function AdminLabels() {
           description: description.trim(),
           color: color || null,
           fields: preparedFields,
+          rules: rules ?? null,
         });
         setNotice(t("drive.labels.admin.updated"));
       } else {
@@ -101,6 +111,7 @@ export default function AdminLabels() {
           description: description.trim(),
           ...(color ? { color } : {}),
           fields: preparedFields,
+          ...(rules ? { rules } : {}),
         });
         setNotice(t("drive.labels.admin.created"));
       }
@@ -151,6 +162,19 @@ export default function AdminLabels() {
           <option value="">{t("drive.labels.color.none")}</option>
           {LABEL_COLOR_TOKENS.map((token) => <option key={token} value={token}>{t(`drive.labels.color.${token}`)}</option>)}
         </select>
+      </div>
+      <div className="dl-row">
+        <label>{t("drive.labels.admin.rules")}</label>
+        <div className="dl-actions">
+          <label className="ad-switch">
+            <input type="checkbox" checked={noExternalSharing} onChange={(e) => setNoExternalSharing(e.target.checked)}/>
+            <span>{t("drive.labels.admin.ruleNoExternalSharing")}</span>
+          </label>
+          <label className="ad-switch">
+            <input type="checkbox" checked={noDownload} onChange={(e) => setNoDownload(e.target.checked)}/>
+            <span>{t("drive.labels.admin.ruleNoDownload")}</span>
+          </label>
+        </div>
       </div>
       <div className="dl-row">
         <label>{t("drive.labels.admin.fields")}</label>
@@ -207,6 +231,8 @@ export default function AdminLabels() {
           {labels.map((def) => <tr key={def.id}>
             <td>
               <span className={`dl-badge dl-badge-${def.color ?? "gray"}`}><UserText>{def.name}</UserText></span>
+              {def.rules?.noExternalSharing && <span className="dl-badge dl-badge-gray">{t("drive.labels.admin.ruleNoExternalSharing")}</span>}
+              {def.rules?.noDownload && <span className="dl-badge dl-badge-gray">{t("drive.labels.admin.ruleNoDownload")}</span>}
               {def.description && <div className="dl-muted"><UserText>{def.description}</UserText></div>}
             </td>
             <td>{def.fields.length ? def.fields.map((f) => `${f.name} (${t(`drive.labels.fieldType.${f.type}`)}${f.required ? "*" : ""})`).join(", ") : "—"}</td>

@@ -229,6 +229,8 @@ export default {
   "organization.adminscopes.priv.reports.read": "Scoped audit & reports",
   "organization.adminscopes.priv.groups.department": "Department groups & spaces",
   "organization.adminscopes.priv.adminscopes.manage": "Sub-delegate admin scopes",
+  "organization.adminscopes.priv.departments.connections": "Department data connections & nodes",
+  "organization.adminscopes.priv.departments.nodeGrants": "Grant organization nodes onward",
   "organization.csv.title": "Bulk CSV import",
   "organization.csv.lead": "Upload or paste a CSV file to onboard or update organization members, titles, departments, groups, roles, and statuses. Preview changes with a dry run before applying.",
   "organization.csv.backToUsers": "Back to Users",

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { FlowDocument, FlowFinding, FlowFunction, FlowRunView, FlowStarter, FlowView } from "@open-workspace/automation-contracts";
 import {
-  checkIfTask, exportAs, insertTask, listFilterTask, listenTask, loopTask, tryTask, waitTask, moveTask, readFlow, removeTask, requiresOrganizationReview, slotOf, taskAt, uniqueName, walk, type FlowNode, type Slot,
+  checkIfTask, exportAs, insertTask, listFilterTask, listenTask, loopTask, tryTask, waitTask, moveTask, readFlow, removeTask, replaceTask, requiresOrganizationReview, slotOf, taskAt, uniqueName, walk, type FlowNode, type Slot,
 } from "@open-workspace/automation-contracts/tree";
+import type { DataSyncSchemaView, NodeUpgradeNotice } from "@open-workspace/automation-contracts/data-sync";
 import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
 import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
 import { decisionSteps, waitUntilStep } from "@open-workspace/automation-contracts/durable";
@@ -59,6 +60,33 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   const test = useLoaded(() => runId ? api.getRun(runId) : Promise.resolve(undefined as FlowRunView | undefined), [runId]);
   usePolling(Boolean(test.value && !finished(test.value.state) && test.value.state !== "waiting"), test.reload);
   const starters = loaded.value?.[2] ?? [];
+  const hasSchemaDrift = Boolean(flow?.paused?.reason?.includes("paused_schema_drift"));
+  const schemas = useLoaded(() => hasSchemaDrift ? api.dataSyncSchemas(id).then((r) => r.schemas, () => [] as DataSyncSchemaView[]) : Promise.resolve([] as DataSyncSchemaView[]), [id, hasSchemaDrift]);
+  const [acknowledging, setAcknowledging] = useState(false);
+
+  const upgradeNodeVersion = (notice: NodeUpgradeNotice) => {
+    if (!definition) return;
+    const found = taskAt(definition, notice.pointer);
+    if (!found) return;
+    const currentWith = ((found.task as { with?: Record<string, unknown> }).with ?? {});
+    const nextTask = { ...found.task, with: { ...currentWith, nodeVersion: notice.latestVersion } } as Parameters<typeof replaceTask>[2];
+    change(replaceTask(definition, notice.pointer, nextTask));
+  };
+
+  const acceptSchemaDrift = async (stepKey: string) => {
+    setAcknowledging(true);
+    setProblem("");
+    try {
+      await api.acknowledgeSchemaDrift({ flowId: id, stepKey, resume: true });
+      const refreshed = await api.flow(id);
+      setFlow(refreshed);
+      await schemas.reload();
+    } catch (error) {
+      setProblem(errorText(error));
+    } finally {
+      setAcknowledging(false);
+    }
+  };
 
   const check = useCallback(async (at: number, edit: number) => {
     if (generation.current !== edit) return;
@@ -203,6 +231,30 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
         onClick={() => api.remove(id).then(() => { location.hash = "#/flows/mine"; }, (error: unknown) => setProblem(errorText(error)))}><Trash2 size={20}/></button>}
     </header>
     {problem && <p className="fl-error" role="alert">{problem}</p>}
+    {flow.newerVersionAvailable && flow.nodeUpgrades && flow.nodeUpgrades.length > 0 && <div className="fl-ds-banner" role="status">
+      <div className="fl-ds-banner-list">
+        {flow.nodeUpgrades.map((notice) => <div key={`${notice.pointer}:${notice.nodeId}`} className="fl-ds-banner-row">
+          <span>{t("flows.datasync.newerVersionBanner", { name: notice.nodeName, pinned: String(notice.pinnedVersion), latest: String(notice.latestVersion) })}</span>
+          {editable && <button type="button" className="fl-button" onClick={() => upgradeNodeVersion(notice)}>{t("flows.datasync.upgradeVersion", { latest: String(notice.latestVersion) })}</button>}
+        </div>)}
+      </div>
+    </div>}
+    {hasSchemaDrift && <div className="fl-ds-banner fl-ds-banner-drift" role="alert">
+      <div className="fl-ds-banner-list">
+        <strong>{t("flows.datasync.schemaDriftTitle")}</strong>
+        {(schemas.value ?? []).filter((entry) => entry.drift).map((entry) => <div key={entry.stepKey} className="fl-ds-banner-row">
+          <span>
+            {entry.drift!.missing.length > 0 && `${t("flows.datasync.driftMissing", { cols: entry.drift!.missing.join(", ") })} `}
+            {entry.drift!.added.length > 0 && `${t("flows.datasync.driftAdded", { cols: entry.drift!.added.join(", ") })} `}
+            {entry.drift!.typeChanges.length > 0 && t("flows.datasync.driftTypes", { cols: entry.drift!.typeChanges.map((c) => `${c.column}: ${c.expected}→${c.actual}`).join(", ") })}
+          </span>
+          {editable && <button type="button" className="fl-button primary" disabled={acknowledging} onClick={() => void acceptSchemaDrift(entry.stepKey)}>
+            {t("flows.datasync.acceptSchemaResume")}
+          </button>}
+        </div>)}
+        {(schemas.value ?? []).filter((entry) => entry.drift).length === 0 && <span>{flow.paused?.reason}</span>}
+      </div>
+    </div>}
     {!editable && <p className="fl-note" role="note">{t("flows.editor.readOnly", { name: flow.owner.name })}
       <button type="button" className="fl-text-button" onClick={() => api.create(definition, t("flows.editor.copyName", { name: flow.name })).then((copy) => { location.hash = `#/flows/f/${copy.id}`; }, (error: unknown) => setProblem(errorText(error)))}>{t("flows.editor.copy")}</button></p>}
     <div className="fl-editor-body">

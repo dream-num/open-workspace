@@ -363,3 +363,27 @@
 .fl-io-modal { width: min(640px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 12px; }
 .fl-io-formats { display: flex; gap: 8px; }
 .fl-io-code { width: 100%; padding: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-lowest); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-mono); resize: vertical; }
+
+/* BP52 Data Sync: banners, published node picker, run sample table, personal connections & Admin Data Sync */
+.fl-ds-banner { margin: 0 16px 8px; padding: 10px 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font-size: var(--ow-font-size-13); }
+.fl-ds-banner-drift { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.fl-ds-banner-list { display: flex; flex-direction: column; gap: 6px; }
+.fl-ds-banner-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.fl-ds-step-form { display: flex; flex-direction: column; gap: 10px; }
+.fl-ds-node-card { padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); }
+.fl-ds-node-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 4px; }
+.fl-ds-run-summary { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); }
+.fl-ds-run-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: var(--ow-font-size-13); }
+.fl-ds-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; }
+.fl-ds-sample-table { font-size: var(--ow-font-size-12); }
+.fl-ds-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+.fl-ds-personal-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.fl-ds-personal-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
+.fl-ds-grant-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.fl-ds-grant-list { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; margin-bottom: 12px; }
+.fl-ds-grant-row, .fl-ds-version-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
+.fl-ds-grant-row.child { margin-inline-start: 20px; border-inline-start: 3px solid var(--ow-color-primary); }
+@media (max-width: 720px) {
+  .fl-ds-banner { margin: 0 8px 8px; }
+  .fl-conn-actions { flex-wrap: wrap; justify-content: flex-start; }
+}

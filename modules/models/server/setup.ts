@@ -40,11 +40,12 @@ export const featuresStep: SetupStepDeclaration = {
 };
 export const setupSteps = [connectionStep, speechStep, featuresStep];
 
-/** How the module's own data says its steps are done: a default for the kind each confirms (decision 0054). */
+/** How the module's own data says its steps are done: a role binding or deployment default for each kind (decision 0054, Part R). */
 export function deriveSteps(probes: SetupProbes | undefined, repository: ModelsRepository) {
-  const hasDefault = (kind: ModelKind) => async () => (await repository.defaults()).some((entry) => entry.kind === kind);
-  probes?.derive(connectionStep.id, hasDefault("chat"));
-  probes?.derive(speechStep.id, hasDefault("transcription"));
+  const hasConfigured = (kind: ModelKind) => async (workspace: string) =>
+    Boolean((await repository.role(workspace, kind))?.model) || (await repository.defaults()).some((entry) => entry.kind === kind);
+  probes?.derive(connectionStep.id, hasConfigured("chat"));
+  probes?.derive(speechStep.id, hasConfigured("transcription"));
 }
 
 const ADDRESS = /^https?:\/\/[^\s/$.?#].[^\s]*$/i;
@@ -88,10 +89,21 @@ export function setupCapabilitiesOf(options: {
   async function confirm(context: ExecutionContext, chosen: [ModelKind, ModelRef | undefined][]) {
     const given = chosen.filter((entry): entry is [ModelKind, ModelRef] => entry[1] !== undefined);
     for (const [kind, ref] of given) await modelOf(ref, kind);
+    const at = now();
     await repository.atomically(async (store) => {
       for (const [kind, model] of given) {
-        await store.putDefault({ kind, model, changedAt: now(), changedBy: context.actor.id });
-        await events?.publish(context, "models.use.changed", { kind, fields: ["default"] }, { subject: `kind:${kind}` });
+        await store.putDefault({ kind, model, changedAt: at, changedBy: context.actor.id });
+        const existingRole = await store.role(context.workspace, kind);
+        await store.putRole({
+          workspace: context.workspace,
+          role: kind,
+          model,
+          ...(existingRole?.fallback ? { fallback: existingRole.fallback } : {}),
+          version: (existingRole?.version ?? 0) + 1,
+          updatedBy: context.actor.id,
+          updatedAt: at,
+        });
+        await events?.publish(context, "models.use.changed", { kind, role: kind, fields: ["default", "model"] }, { subject: `role:${kind}` });
       }
     });
   }

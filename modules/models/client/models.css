@@ -81,3 +81,20 @@
 .md-review-queue { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
 .md-sample-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .md-sample-pre { margin: 0; padding: 10px 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); font: 400 var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-mono); overflow-x: auto; max-height: 220px; }
+/* Model Roles tab & badges (Part R, BP61). */
+.md-badge-role { display: inline-block; padding: 2px 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); }
+.md-badge-override { display: inline-block; padding: 2px 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-high); color: var(--ow-color-warning); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); }
+.md-role-summary { display: flex; flex-direction: column; gap: 4px; }
+.md-overrides-row td { background: var(--ow-color-surface-container-low); padding: 10px 16px; }
+.md-overrides-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.md-overrides-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
+.md-impact { margin: 12px 0 16px; padding: 12px 14px; border-radius: var(--ow-radius-8); border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-low); display: flex; flex-direction: column; gap: 6px; }
+.md-impact h3 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.md-impact p { margin: 0; font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); color: var(--ow-color-on-surface-variant); }
+.md-override-controls { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.md-override-form { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 360px; padding: 10px; border-radius: var(--ow-radius-8); border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); }
+.md-override-actions { display: flex; gap: 8px; }
+.md-use-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 2px; }
+.md-spend-cell { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-step-indicator { margin: 0 0 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); color: var(--ow-color-primary); text-transform: uppercase; letter-spacing: 0.03em; }
+.md-setup-roles { display: flex; flex-direction: column; gap: 4px; max-height: min(55vh, 460px); overflow-y: auto; margin-bottom: 12px; }

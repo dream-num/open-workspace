@@ -79,10 +79,13 @@ export interface FeatureOptions {
   events?: Events;
   /** The set-up's states (FR1): confirming the quick set-up is the features step. Looked up when used. */
   setup?(): Setup | undefined;
+  /** Resolves the effective model for a use when it follows its role (Part R, decision 0078). */
+  roleModelForUse?(workspace: string, use: DeclaredUse, store?: ModelsRepository): Promise<{ model?: ModelRef; fallback?: ModelRef; role: ModelKind; source: string }>;
   now?(): number;
 }
 
-interface UseChoice { use: string; model: ModelRef; fallbacks?: ModelRef[] }
+interface UseChoice { use: string; followsRole?: boolean; model?: ModelRef; fallbacks?: ModelRef[]; overrideReason?: string }
+const same = (left: ModelRef | undefined, right: ModelRef | undefined) => Boolean(left && right && left.connection === right.connection && left.model === right.model);
 
 const refSchema: JsonSchema = { type: "object", required: ["connection", "model"], additionalProperties: false, properties: { connection: { type: "string" }, model: { type: "string" } } };
 const availabilitySchema: JsonSchema = { type: "object", required: ["state"], properties: { state: { type: "string" }, reason: { type: "string" } } };
@@ -105,11 +108,18 @@ const featureSchema: JsonSchema = {
     availability: availabilitySchema, calls: { type: "integer", description: `Calls of its models in the last ${USAGE_DAYS} days, answered or not.` },
     uses: {
       type: "array", items: {
-        type: "object", required: ["id", "label", "description", "kind", "needs", "enabled", "fallbacks", "version", "availability"],
+        type: "object", required: ["id", "label", "description", "kind", "role", "followsRole", "proposalFollowsRole", "needs", "enabled", "fallbacks", "version", "availability"],
         properties: {
-          id: { type: "string" }, label: { type: "string" }, description: { type: "string" }, kind: { enum: [...modelKinds] }, needs: { type: "array", items: { type: "string" } },
+          id: { type: "string" }, label: { type: "string" }, description: { type: "string" }, kind: { enum: [...modelKinds] },
+          role: { enum: [...modelKinds], description: "The named model role this use follows by default." },
+          followsRole: { type: "boolean", description: "True when this use dynamically follows its role's model." },
+          proposalFollowsRole: { type: "boolean", description: "True when turning the feature on proposes following the use's role rather than an explicit override." },
+          overrideReason: { type: "string", description: "Reason recorded when an administrator explicitly overrode this use's role." },
+          overrideBy: { type: "string", description: "Actor id who set the explicit override." },
+          overrideAt: { type: "number", description: "Timestamp when the explicit override was set." },
+          needs: { type: "array", items: { type: "string" } },
           enabled: { type: "boolean" }, model: refSchema, fallbacks: { type: "array", items: refSchema }, version: { type: "integer" },
-          proposal: { ...refSchema, description: "The model proposed when the feature is turned on: the one it holds, else its kind's default." }, availability: availabilitySchema,
+          proposal: { ...refSchema, description: "The model proposed when the feature is turned on: its override if kept, else its role's model." }, availability: availabilitySchema,
         },
       },
     },
@@ -123,8 +133,17 @@ const listSchema: JsonSchema = {
   },
 };
 const choicesSchema: JsonSchema = {
-  type: "array", maxItems: 20, description: "The model of each use to confirm; a use left out takes the model it holds, else its kind's default.",
-  items: { type: "object", required: ["use", "model"], additionalProperties: false, properties: { use: { type: "string" }, model: refSchema, fallbacks: { type: "array", items: refSchema, maxItems: 5 } } },
+  type: "array", maxItems: 20, description: "Per-use binding choices when enabling: set followsRole true to follow the use's role dynamically, or followsRole false with an explicit model and optional overrideReason. A use left out follows its role (or keeps an existing explicit override).",
+  items: {
+    type: "object", required: ["use"], additionalProperties: false,
+    properties: {
+      use: { type: "string" },
+      followsRole: { type: "boolean" },
+      model: refSchema,
+      fallbacks: { type: "array", items: refSchema, maxItems: 5 },
+      overrideReason: { type: "string", maxLength: 300 },
+    },
+  },
 };
 
 export const featureEvents = [{
@@ -172,18 +191,34 @@ export function createFeatures(options: FeatureOptions) {
     const model = (await store.models(ref.connection)).find((entry) => entry.model === ref.model);
     return connection?.enabled && model?.enabled && serves(model, use.declaration.kind, use.declaration.needs ?? []) ? ref : undefined;
   }
-  /**
-   * What is proposed for a use: the model it holds, else its kind's default. Translation, which no default may have
-   * yet, takes the capable model for work in the background and the fast one for a reader waiting (section 2).
-   */
-  async function proposal(use: DeclaredUse, setting: UseSetting | undefined, defaults: KindDefault[], store = repository) {
+  /** Resolves the usable role model for a use (organization role binding, else deployment default). */
+  async function resolveRoleModel(workspace: string, use: DeclaredUse, defaults: KindDefault[], store = repository): Promise<ModelRef | undefined> {
+    if (options.roleModelForUse) {
+      const fromRole = await options.roleModelForUse(workspace, use, store);
+      const valid = await usable(fromRole.model, use, store);
+      if (valid) return valid;
+    }
     const of = (kind: ModelKind) => defaults.find((entry) => entry.kind === kind)?.model;
     const kinds: ModelKind[] = use.declaration.kind === "translation" ? ["translation", use.declaration.priority === "batch" ? "chat" : "fast"] : [use.declaration.kind];
-    for (const ref of [setting?.model, ...kinds.map(of)]) {
+    for (const ref of kinds.map(of)) {
       const found = await usable(ref, use, store);
       if (found) return found;
     }
     return undefined;
+  }
+
+  /**
+   * What is proposed for a use: its explicit override if one was kept, else "follows <role>" with the role's model
+   * (decision 0078, Part R).
+   */
+  async function proposal(workspace: string, use: DeclaredUse, setting: UseSetting | undefined, defaults: KindDefault[], store = repository): Promise<{ model?: ModelRef; followsRole: boolean }> {
+    if (setting && !setting.followsRole && setting.model) {
+      const kept = await usable(setting.model, use, store);
+      if (kept) return { model: kept, followsRole: false };
+    }
+    const roleModel = await resolveRoleModel(workspace, use, defaults, store);
+    if (roleModel) return { model: roleModel, followsRole: true };
+    return { followsRole: false };
   }
 
   async function announce(context: ExecutionContext, data: Record<string, unknown>) {
@@ -197,11 +232,19 @@ export function createFeatures(options: FeatureOptions) {
     const shownUses = await Promise.all(declaration.uses.map(async (id) => {
       const use = uses.get(id)!;
       const own = await repository.use(context.workspace, id);
-      const proposed = await proposal(use, own, extra.defaults);
+      const followsRole = Boolean(own?.followsRole);
+      const roleResolved = followsRole ? await options.roleModelForUse?.(context.workspace, use) : undefined;
+      const effectiveModel = followsRole ? (roleResolved?.model ?? await resolveRoleModel(context.workspace, use, extra.defaults)) : own?.model;
+      const proposed = await proposal(context.workspace, use, own, extra.defaults);
       return {
-        id, label: use.declaration.label, description: use.declaration.description, kind: use.declaration.kind, needs: use.declaration.needs ?? [],
-        enabled: own?.enabled ?? true, ...(own?.model ? { model: own.model } : {}), fallbacks: own?.fallbacks ?? [], version: own?.version ?? 0,
-        ...(proposed ? { proposal: proposed } : {}), availability: await calls.service.available(id, context),
+        id, label: use.declaration.label, description: use.declaration.description, kind: use.declaration.kind,
+        role: use.declaration.kind, followsRole, proposalFollowsRole: proposed.followsRole,
+        ...(!followsRole && own?.overrideReason ? { overrideReason: own.overrideReason } : {}),
+        ...(!followsRole && own?.overrideBy ? { overrideBy: own.overrideBy } : {}),
+        ...(!followsRole && own?.overrideAt !== undefined ? { overrideAt: own.overrideAt } : {}),
+        needs: use.declaration.needs ?? [],
+        enabled: own?.enabled ?? true, ...(effectiveModel ? { model: effectiveModel } : {}), fallbacks: own?.fallbacks ?? [], version: own?.version ?? 0,
+        ...(proposed.model ? { proposal: proposed.model } : {}), availability: await calls.service.available(id, context),
       };
     }));
     // The feature serves as its first use that is on does; one whose uses are all off is off.
@@ -237,8 +280,9 @@ export function createFeatures(options: FeatureOptions) {
   }
 
   /**
-   * Turns a feature on for the caller's organization in the transaction of `store`: each use that is on takes the
-   * model chosen for it, else the one it holds, else its kind's default, which must be able to serve it.
+   * Turns a feature on for the caller's organization in the transaction of `store` (decision 0078, Part R):
+   * each enabled use defaults to following its role (`followsRole: true`) dynamically rather than copying a model id,
+   * unless an explicit override is chosen or already kept on the use.
    */
   async function turnOn(store: ModelsRepository, context: ExecutionContext, declared: DeclaredFeature, choices: UseChoice[], via: "list" | "setup", current: FeatureSetting | undefined) {
     const { declaration } = declared;
@@ -246,6 +290,12 @@ export function createFeatures(options: FeatureOptions) {
     const confirmed: { use: string; model: ModelRef }[] = [];
     for (const choice of choices) {
       if (!declaration.uses.includes(choice.use)) throw new WorkspaceError("invalid_input", `${choice.use} is not a use of ${declaration.name}: its uses are ${declaration.uses.join(", ")}.`);
+      if (choice.followsRole === true && choice.model) {
+        throw new WorkspaceError("invalid_input", `Cannot specify an explicit model for ${choice.use} when followsRole is true.`);
+      }
+      if (choice.followsRole === false && !choice.model) {
+        throw new WorkspaceError("invalid_input", `Specify a model for ${choice.use} when overriding its role.`);
+      }
     }
     const at = now();
     for (const id of declaration.uses) {
@@ -253,23 +303,77 @@ export function createFeatures(options: FeatureOptions) {
       const own = await store.use(context.workspace, id);
       if (own && !own.enabled) continue;
       const choice = choices.find((entry) => entry.use === id);
-      for (const ref of [...(choice ? [choice.model] : []), ...choice?.fallbacks ?? []]) {
+      for (const ref of [...(choice?.model ? [choice.model] : []), ...choice?.fallbacks ?? []]) {
         const model = (await store.models(ref.connection)).find((entry) => entry.model === ref.model);
         if (!model) throw new WorkspaceError("not_found", `The connection ${ref.connection} offers no model ${ref.model}.`);
         if (!serves(model, use.declaration.kind, use.declaration.needs ?? [])) {
           throw new WorkspaceError("invalid_input", `${ref.model} cannot serve ${use.declaration.label}: it needs a ${use.declaration.kind} model${use.declaration.needs?.length ? ` with ${use.declaration.needs.join(" and ")}` : ""}.`);
         }
       }
-      const model = choice?.model ?? await proposal(use, own, defaults, store);
-      if (!model) {
-        throw new WorkspaceError("invalid_input", `${declaration.name} needs a model for ${use.declaration.label}, and none is proposed: choose one, or set the deployment's default ${use.declaration.kind} model first.`);
+      const roleModel = await resolveRoleModel(context.workspace, use, defaults, store);
+      const keptOverride = own && !own.followsRole && own.model ? await usable(own.model, use, store) : undefined;
+
+      let follow = false;
+      let overrideModel: ModelRef | undefined;
+      if (choice?.followsRole === true) {
+        follow = true;
+      } else if (choice?.followsRole === false) {
+        follow = false;
+        overrideModel = choice.model;
+      } else if (choice?.model) {
+        if (!choice.overrideReason?.trim() && roleModel && same(choice.model, roleModel)) {
+          follow = true;
+        } else {
+          follow = false;
+          overrideModel = choice.model;
+        }
+      } else if (keptOverride) {
+        follow = false;
+        overrideModel = keptOverride;
+      } else {
+        follow = true;
       }
-      const next: UseSetting = {
-        workspace: context.workspace, use: id, enabled: true, model, fallbacks: choice?.fallbacks ?? own?.fallbacks ?? [],
-        version: (own?.version ?? 0) + 1, changedAt: at, changedBy: context.actor.id,
-      };
-      await store.putUse(next);
-      confirmed.push({ use: id, model });
+
+      if (follow) {
+        if (!roleModel) {
+          throw new WorkspaceError("invalid_input", `${declaration.name} needs a model for ${use.declaration.label}, and none is proposed: choose one, or configure its ${use.declaration.kind} role first.`);
+        }
+        // Materialize the workspace's role binding from the deployment default if not yet persisted for this organization.
+        const existingRole = await store.role(context.workspace, use.declaration.kind);
+        const kindDefault = defaults.find((entry) => entry.kind === use.declaration.kind)?.model;
+        if (!existingRole && kindDefault && same(kindDefault, roleModel)) {
+          await store.putRole({
+            workspace: context.workspace,
+            role: use.declaration.kind,
+            model: roleModel,
+            version: 1,
+            updatedBy: context.actor.id,
+            updatedAt: at,
+          });
+        }
+        const next: UseSetting = {
+          workspace: context.workspace, use: id, enabled: true, followsRole: true,
+          fallbacks: choice?.fallbacks ?? own?.fallbacks ?? [],
+          version: (own?.version ?? 0) + 1, changedAt: at, changedBy: context.actor.id,
+        };
+        await store.putUse(next);
+        confirmed.push({ use: id, model: roleModel });
+      } else {
+        if (!overrideModel) {
+          throw new WorkspaceError("invalid_input", `${declaration.name} needs a model for ${use.declaration.label}, and none is proposed: choose one, or configure its ${use.declaration.kind} role first.`);
+        }
+        const reason = choice?.overrideReason?.trim() || (!choice ? own?.overrideReason : undefined);
+        const next: UseSetting = {
+          workspace: context.workspace, use: id, enabled: true, followsRole: false, model: overrideModel,
+          fallbacks: choice?.fallbacks ?? own?.fallbacks ?? [],
+          overrideBy: choice ? context.actor.id : (own?.overrideBy ?? context.actor.id),
+          overrideAt: choice ? at : (own?.overrideAt ?? at),
+          ...(reason ? { overrideReason: reason } : {}),
+          version: (own?.version ?? 0) + 1, changedAt: at, changedBy: context.actor.id,
+        };
+        await store.putUse(next);
+        confirmed.push({ use: id, model: overrideModel });
+      }
     }
     await store.putFeature({ workspace: context.workspace, feature: declaration.id, enabled: true, noticed: true, version: (current?.version ?? 0) + 1, changedAt: at, changedBy: context.actor.id });
     await announce(context, { feature: declaration.id, change: "enabled", via, uses: confirmed });

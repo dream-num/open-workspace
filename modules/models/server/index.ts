@@ -10,7 +10,7 @@ import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/serv
 import { EVENTS } from "@open-workspace/server-core/events";
 import { LEARNING_CAPTURE, LEARNING_GOVERNANCE, LEARNING_S3_UPLOADER, ONTOLOGY_INFO } from "@open-workspace/server-core/learning";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
-import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
+import { MODEL_ROLES_PORT, MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { RETENTION_PORT } from "@open-workspace/server-core/retention";
@@ -26,6 +26,7 @@ import { createFeatures, declaredFeatures, featureEvents, featureSettings } from
 import { createLearningService } from "./learning.ts";
 import { LEARNING_REPOSITORY, memoryLearning } from "./learning-repository.ts";
 import { MODELS_REPOSITORY } from "./repository.ts";
+import { createRoles } from "./roles.ts";
 import { reading } from "./speech.ts";
 import { tidyFeature, tidying, tidyUse } from "./tidy.ts";
 import { LIVE_MAX_SECONDS, readingChoices, voiceKeys, voicePolicy, voiceSettings } from "./voice-settings.ts";
@@ -48,7 +49,7 @@ export const models: ServerModule = {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG],
     optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, ADMIN_PRIVILEGES, LEARNING_REPOSITORY, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
-    provides: [MODELS, LEARNING_CAPTURE],
+    provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT],
     events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents],
     configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings], { "zh-CN": settingsZhCN }),
     // The module's own use: the fast text model that tidies what was said, where an organization turned that on (V5).
@@ -66,7 +67,7 @@ export const models: ServerModule = {
       {
         id: "models.budget.manage",
         name: "AI model policies & budgets",
-        description: "Configures default model assignments, use routing, model usage reports, and AI budget policies.",
+        description: "Configures model roles, default model assignments, use routing, model usage reports, and AI budget policies.",
         acts: ["read", "edit", "set_policy"],
         resourceKinds: ["models.policy", "models.usage", "models.use"],
         settingPrefixes: ["models."],
@@ -144,12 +145,23 @@ export const models: ServerModule = {
     });
     services.provide(LEARNING_CAPTURE, learning.capturePort);
     learning.serve(context);
+    const declaredFeatureMap = declaredFeatures(modules);
+    const roles = createRoles({
+      repository,
+      uses,
+      features: declaredFeatureMap,
+      events,
+      adminPrivileges: services.find(ADMIN_PRIVILEGES),
+      ...(now ? { now } : {}),
+    });
+    services.provide(MODEL_ROLES_PORT, roles.port);
     // The organization's policy (A2) beside voice input's own (V1): the first refusal holds, every warning is told.
     const policy = withPrivateConnections(combinedPolicy(voicePolicy(configuration, repository), organizationPolicy({ configuration, repository, region, ...(now ? { now } : {}) })), configuration);
     // A use is served only while its feature is on (A6, decision 0054): the calls ask the features before the policy.
     let featureRefusal: (use: DeclaredUse, workspace: string) => Promise<string | undefined> = async () => undefined;
     const calls = createCalls({
       repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy, audit, ...(now ? { now } : {}),
+      resolveBinding: (workspace, useId, caller) => roles.resolveBindingForCall(workspace, useId, caller),
       rollout: (use, caller) => learning.resolveRollout(use, caller),
       budgetLimits: (caller, meter, priority, place) => limitsForCall(configuration, caller, meter, priority, place),
       allowanceLimit: (caller, allowance, at) => allowanceLimitFor(configuration, caller.workspace, allowance, at),
@@ -169,7 +181,7 @@ export const models: ServerModule = {
       stores: false, processes: true, private: connection.private,
     })));
     if (events) tellPolicyChanges(configuration, events);
-    const features = createFeatures({ repository, uses, features: declaredFeatures(modules), configuration, calls, audit, events, setup: () => services.find(SETUP) });
+    const features = createFeatures({ repository, uses, features: declaredFeatureMap, configuration, calls, audit, events, setup: () => services.find(SETUP), roleModelForUse: roles.roleModelForUse });
     deriveSteps(services.find(SETUP_PROBES), repository);
     featureRefusal = features.refusal;
     const tidy = tidying({ models: calls.service, uses, configuration });
@@ -177,13 +189,24 @@ export const models: ServerModule = {
     const voice = serveVoice(context, { calls, uses, repository, configuration, audit, tidies: tidy.on });
     services.provide(MODELS, calls.service);
     // Each connection's queue is there before a task of it is taken, also one left over from before a restart.
-    // Features are introduced before anything is served: those that arrived, and what an upgraded organization used.
-    const ready = repository.connections().then((connections) => { for (const connection of connections) calls.queue(connection); }).then(() => features.introduce());
+    // Features are introduced before anything is served, followed by Part R's one-time use-to-role reconciliation.
+    const ready = repository.connections()
+      .then((connections) => { for (const connection of connections) calls.queue(connection); })
+      .then(() => features.introduce())
+      .then(() => roles.introduce());
     return ready.then(() => ({
-      capabilities: [...modelCapabilitiesOf({ repository, secrets, events, calls, uses, featureOf: features.featureOf, ...(now ? { now } : {}) }), ...features.capabilities, ...setupCapabilitiesOf({ repository, secrets, calls, ...(events ? { events } : {}), ...(now ? { now } : {}) }), ...voice.capabilities, ...tidy.capabilities, ...speech.capabilities,
+      capabilities: [
+        ...modelCapabilitiesOf({ repository, secrets, events, calls, uses, featureOf: features.featureOf, roleModelForUse: roles.roleModelForUse, ...(now ? { now } : {}) }),
+        ...roles.capabilities,
+        ...features.capabilities,
+        ...setupCapabilitiesOf({ repository, secrets, calls, ...(events ? { events } : {}), ...(now ? { now } : {}) }),
+        ...voice.capabilities,
+        ...tidy.capabilities,
+        ...speech.capabilities,
         ...policyCapabilitiesOf({ configuration, repository, calls, uses, policy, ...(now ? { now } : {}) }),
         ...allowanceCapabilitiesOf({ configuration, repository, ...(now ? { now } : {}) }),
-        ...learning.capabilities],
+        ...learning.capabilities,
+      ],
       close: () => voice.close(),
     }));
   },

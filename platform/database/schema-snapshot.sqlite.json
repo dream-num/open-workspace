@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 585,
-  "migrationCount": 213,
+  "lastMigrationId": 615,
+  "migrationCount": 214,
   "migrations": {
     "1": {
       "name": "files",
@@ -854,9 +854,13 @@
     "585": {
       "name": "flows data sync: three-layer connections, published nodes, grants, schema drift, freshness and label policy rules",
       "sha256": "356b88f596d9b4f6f7a1de5b8a3125218419bbaac84c8499cde6f82516748946"
+    },
+    "615": {
+      "name": "flows incoming webhooks: signed HTTP webhook starters and replay protection (BP52 Step C)",
+      "sha256": "3cc7fa8bd85f64a129668424b519578a5ca10389999a5d0df862c069b82c33d0"
     }
   },
-  "migrationsHash": "28f30f5a48f0a125ba194722084b68f28262a9d3e67c3ee2ec99e6b9416e0518",
+  "migrationsHash": "6168d54c891252184eccb131b036eeda86329cdf5433ac37b49e54afad80f764",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -4146,6 +4150,269 @@
         "id"
       ],
       "uniqueConstraints": []
+    },
+    "automation_incoming_webhook_replays": {
+      "columns": {
+        "expires_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "received_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "replay_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "TEXT"
+        },
+        "webhook_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "webhook_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "automation_incoming_webhooks",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "automation_incoming_webhook_replays_expires": {
+          "definition": "CREATE INDEX automation_incoming_webhook_replays_expires ON automation_incoming_webhook_replays (expires_at)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "webhook_id",
+        "replay_id"
+      ],
+      "uniqueConstraints": []
+    },
+    "automation_incoming_webhooks": {
+      "columns": {
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "created_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "enabled": {
+          "default": "1",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "flow_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "hmac_config_json": {
+          "default": "'{}'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "hmac_mode": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "last_triggered_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "max_body_bytes": {
+          "default": "262144",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "payload_schema_json": {
+          "default": "'{\"type\":\"object\"}'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "previous_secret_ref": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "previous_secret_until": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "rate_limit_per_minute": {
+          "default": "60",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "rotated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "run_as_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "run_as_kind": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "run_as_name": {
+          "default": "''",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "secret_ref": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "token": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "token_hash": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "automation_incoming_webhooks_flow": {
+          "definition": "CREATE INDEX automation_incoming_webhooks_flow ON automation_incoming_webhooks (workspace_id, flow_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": [
+        [
+          "token_hash"
+        ]
+      ]
     },
     "automation_mention_tasks": {
       "columns": {

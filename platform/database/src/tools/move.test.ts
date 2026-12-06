@@ -249,6 +249,15 @@ async function seeded() {
     workspace: "default", fileId: "sheet", flowId: "flow-move-1", flowName: "Revenue Sync",
     nodeId: "dn-move-1", nodeName: "Monthly Revenue", syncedAt: now + 10, rowCount: 42, status: "ok",
   });
+  // BP52 Step C incoming webhook tables (migration 615): webhook endpoint and replay deduplication row.
+  await auto.putIncomingWebhook({
+    workspace: "default", id: "wh-move-1", flowId: "flow-move-1", token: "tok_move_public_1234567890abcdef",
+    tokenHash: "b".repeat(64), secretRef: "secret:00000000-0000-4000-8000-000000000004",
+    hmacMode: "standard_webhooks", hmacConfig: {}, payloadSchema: { type: "object", required: ["orderId"], properties: { orderId: { type: "string" } } },
+    maxBodyBytes: 262_144, rateLimitPerMinute: 60, runAsKind: "owner", runAsId: "u-ada", runAsName: "Ada",
+    enabled: true, createdBy: "u-ada", createdAt: now, updatedAt: now, rotatedAt: now + 5, lastTriggeredAt: now + 10,
+  });
+  await auto.claimIncomingWebhookReplay("default", "wh-move-1", "msg_move_1", now, now + 900_000);
   // The organization has a service account, with a credential kept as a hash and a token made with it (K6).
   await apps.atomically(async (store) => {
     await store.createServiceAccount({
@@ -725,6 +734,8 @@ function expectedTables() {
     { table: "automation_data_node_grants", rows: 2 },
     { table: "automation_data_sync_schemas", rows: 1 },
     { table: "automation_file_sync_freshness", rows: 1 },
+    { table: "automation_incoming_webhooks", rows: 1 },
+    { table: "automation_incoming_webhook_replays", rows: 1 },
   ];
 }
 
@@ -988,6 +999,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await autoMoved.dataNodeGrants("default", { nodeId: "dn-move-1" }), await autoBefore.dataNodeGrants("default", { nodeId: "dn-move-1" }));
   assert.deepEqual(await autoMoved.dataSyncSchema("default", "flow-move-1", "syncStep"), await autoBefore.dataSyncSchema("default", "flow-move-1", "syncStep"));
   assert.deepEqual(await autoMoved.fileSyncFreshness("default", "sheet"), await autoBefore.fileSyncFreshness("default", "sheet"));
+  assert.deepEqual(await autoMoved.incomingWebhooks("default"), await autoBefore.incomingWebhooks("default"));
+  assert.equal(await autoMoved.claimIncomingWebhookReplay("default", "wh-move-1", "msg_move_1", now + 1, now + 900_001), false, "moved replay row still rejects replayed webhook-id");
   assert.deepEqual((await postgresFiles(target).labelDefinition("default", "lbl-move-1"))?.rules, { noExternalSharing: true, noDownload: true });
 });
 

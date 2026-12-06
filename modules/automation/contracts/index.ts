@@ -432,7 +432,7 @@ export const flowOperations = {
     id: "automation.flow.list",
     input: {
       type: "object", additionalProperties: false,
-      properties: { format: documentFormat, starter: { enum: ["manual", "event", "schedule"], description: "Only flows a person runs (manual), flows an event starts, or flows on a schedule." },
+      properties: { format: documentFormat, starter: { enum: ["manual", "event", "schedule", "incoming_webhook"], description: "Only flows a person runs (manual), flows an event starts, flows on a schedule, or flows started by an incoming HTTP webhook." },
         uses: { ...flowCallFilter, description: "Flows whose draft or active version calls the capability with one of these field values. Includes expressions that select a value at runtime." } },
       dependencies: { starter: ["format"], uses: ["format"] },
     },

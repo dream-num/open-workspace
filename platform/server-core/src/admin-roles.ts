@@ -364,6 +364,18 @@ const SETTING_CAPABILITIES = new Set([
   "admin.setting.preview",
   "admin.setting.change",
   "admin.setting.history",
+  "admin.context.explainSetting",
+]);
+
+/** Incident capabilities whose handler enforces strict per-incident `requiredPrivilege` authorization (Part O.6). */
+const INCIDENT_SCOPED_CAPABILITIES = new Set([
+  "admin.incident.list",
+  "admin.incident.get",
+  "admin.incident.acknowledge",
+  "admin.incident.assign",
+  "admin.incident.resolve",
+  "admin.incident.diagnose",
+  "admin.incident.remediate",
 ]);
 
 /** Capabilities that require an explicit `departmentId` when called under a department-scoped privilege. */
@@ -381,6 +393,7 @@ const DEPARTMENT_FIELD_CHECKED = new Set([
   "admin.setting.preview",
   "admin.setting.change",
   "admin.setting.history",
+  "admin.context.explainSetting",
   "chat.policy.get",
   "chat.policy.update",
   "admin.audit.list",
@@ -687,6 +700,21 @@ export function createAdminPrivilegeService(options: {
               ? { settingPrefixes: collectCoveredPrefixes(orgMatchingPrivs) }
               : {}),
           };
+        }
+
+        // Part O.6: Any org-wide specialist administrator (e.g. a holder of `mail.policy.manage`)
+        // may enter incident capabilities; the incident handler strictly filters and checks `incident.requiredPrivilege`.
+        if (INCIDENT_SCOPED_CAPABILITIES.has(definition.id)) {
+          const orgEntry = active.find((entry) => entry.assignment.scopeKind === "organization" && entry.privileges.length > 0);
+          if (orgEntry) {
+            return {
+              mode: "organization",
+              privilegeId: orgEntry.privileges[0],
+              roleId: orgEntry.assignment.roleId,
+              roleName: orgEntry.role?.name ?? orgEntry.assignment.roleId,
+              assignmentId: orgEntry.assignment.id,
+            };
+          }
         }
 
         // 2. Check department-scoped role assignments (only privileges explicitly marked `departmentScopable: true`).

@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
-  "lastMigrationId": 652,
-  "migrationCount": 245,
+  "lastMigrationId": 664,
+  "migrationCount": 250,
   "migrations": {
     "1": {
       "name": "files",
@@ -982,9 +982,29 @@
     "652": {
       "name": "seed model role bindings from defaults and queue upgrade reconciliation (Part R, BP61)",
       "sha256": "614d62674b0573a0c83dc71820293a54a4cd0a1f0aabd0c9d8b2a82905b9bf99"
+    },
+    "660": {
+      "name": "admin: correlated operational incidents (BP63 Part O)",
+      "sha256": "76d7c6ee2b0090404411469ddc08cf690f51cf874313f55a81e6d4aab5e2ddf3"
+    },
+    "661": {
+      "name": "admin: operations runbook effectiveness stats (BP63 Part O)",
+      "sha256": "aab6762c745a704a0f133fdcabb0643af76c6d4d5a22d42dd96f06fe5f0cc4b4"
+    },
+    "662": {
+      "name": "admin: daily patrol runs and predictions (BP63 Part O)",
+      "sha256": "af27129cc720a43dbef86fb491a26da1af194f1376f7a33eca2018f03ecc78a6"
+    },
+    "663": {
+      "name": "admin: organization-wide emergency stop state (BP63 Part O)",
+      "sha256": "6a6c82671132fe3836be93f71bc5b9334741429dedfd22765a30311206d8a521"
+    },
+    "664": {
+      "name": "admin: incident privilege routing recipients and index (BP63 Part O)",
+      "sha256": "227536ffb01bced5850b371105c38ea6c83c291d6b23a7c3f2897d1e7216f197"
     }
   },
-  "migrationsHash": "14fad4b531b2d440f42b9f3e3765bd009ae838d14c3bac51667c224f6770f67a",
+  "migrationsHash": "6bf465c9b8a291352cbdf5c4ea0951a9c969fb46c3a1bfed7a9b7e1f4ffb9e13",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -1401,6 +1421,409 @@
       "indexes": {},
       "primaryKey": [
         "user_id"
+      ],
+      "uniqueConstraints": []
+    },
+    "admin_emergency_stops": {
+      "columns": {
+        "activated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "activated_by": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "active": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "lifted_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "lifted_by": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "reason": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
+      "primaryKey": [
+        "workspace_id"
+      ],
+      "uniqueConstraints": []
+    },
+    "admin_incident_runbook_stats": {
+      "columns": {
+        "attempts": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "failures": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "revision_proposed_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "runbook_skill": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "successes": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
+      "primaryKey": [
+        "workspace_id",
+        "runbook_skill"
+      ],
+      "uniqueConstraints": []
+    },
+    "admin_incidents": {
+      "columns": {
+        "actions_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "component": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "correlation_key": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "diagnosis_summary": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "evidence_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "linked_alert_ids_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "owner_user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "required_privilege": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "resolved_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "resolved_by": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "routed_user_ids_json": {
+          "default": "'[]'::text",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "runbook_skill": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "severity": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "state": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "timeline_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "title": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "idx_admin_incidents_workspace_corr": {
+          "definition": "CREATE INDEX idx_admin_incidents_workspace_corr ON public.admin_incidents USING btree (workspace_id, correlation_key, updated_at DESC)",
+          "unique": false
+        },
+        "idx_admin_incidents_workspace_priv": {
+          "definition": "CREATE INDEX idx_admin_incidents_workspace_priv ON public.admin_incidents USING btree (workspace_id, required_privilege, state)",
+          "unique": false
+        },
+        "idx_admin_incidents_workspace_state": {
+          "definition": "CREATE INDEX idx_admin_incidents_workspace_state ON public.admin_incidents USING btree (workspace_id, state, updated_at DESC, id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
+    "admin_patrol_runs": {
+      "columns": {
+        "checks_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "incidents_opened": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "predictions_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "ran_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "status": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "idx_admin_patrol_runs_workspace_ran": {
+          "definition": "CREATE INDEX idx_admin_patrol_runs_workspace_ran ON public.admin_patrol_runs USING btree (workspace_id, ran_at DESC, id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
       ],
       "uniqueConstraints": []
     },

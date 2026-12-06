@@ -69,10 +69,12 @@ export function createContexts(options: ContextOptions) {
       : sight === "file"
         ? `The ${envelope.moduleId} app gives no context of its own: Copilot knows that ${named} is open, and not what is selected or shown in it.`
         : `The ${envelope.moduleId} app gives no context of its own: Copilot knows which app and page are open, and nothing of what they show.`;
+    const adminContext = described ? envelope.adminContext : undefined;
     return {
       contextId: envelope.contextId, moduleId: envelope.moduleId, surfaceId: envelope.surfaceId, providerId: envelope.providerId, sight, resources, refused,
       ...(described && envelope.selection !== undefined ? { selection: envelope.selection } : {}),
       ...(described && envelope.viewState !== undefined ? { viewState: envelope.viewState } : {}),
+      ...(adminContext ? { adminContext } : {}),
       contentRefs, note,
     };
   }

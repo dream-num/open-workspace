@@ -27,6 +27,7 @@ import { backoff, RetryLater, type TaskRun, type Tasks } from "@open-workspace/s
 import { actedResource, reversibleAct } from "@open-workspace/server-core/undo";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { MeetingMinutesSource } from "@open-workspace/server-core/call-permissions";
+import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
 import { firstDayNoteTexts, issuedFirstHourRequest, personalUpload, withinFirstHour } from "./first-hour.ts";
 import { invitationEntered, type InvitationDestination } from "@open-workspace/core/organization";
 import { fileSavedEvent } from "@open-workspace/core/files";
@@ -157,6 +158,7 @@ export interface WorkOptions {
   minutes?: () => MeetingMinutesSource | undefined;
   localize?: LocalizationResolver;
   time?: ITimeService;
+  emergencyStop?: EmergencyStopPort;
   ensureConversationAgent?(context: ExecutionContext): Promise<{ id: string }>;
   now?: () => number;
 }
@@ -524,6 +526,7 @@ export function createWork(options: WorkOptions) {
   // Planning the next wake: spread over the interval by the agent's own offset (WSA-057), inside working hours.
   async function plan(context: ExecutionContext, from = now(), afterWake = true) {
     if (!tasks) return undefined;
+    if (await options.emergencyStop?.isActive(context.workspace)) return undefined;
     context.localization ??= await options.localize?.(subjectOf(context));
     const person = context.actor.id;
     const hours = await effectiveWorkingHours(registry, context, from);
@@ -553,6 +556,9 @@ export function createWork(options: WorkOptions) {
 
   /** Why the agent does nothing on its own now, or nothing. */
   async function idleBecause(context: ExecutionContext, work: StoredWork, requestedByPerson = false): Promise<{ state: WorkState; reason: string } | undefined> {
+    if (await options.emergencyStop?.isActive(context.workspace)) {
+      return { state: "stopped", reason: "Organization-wide emergency stop is active; all proactive agent wakes are paused until an administrator lifts it." };
+    }
     if (options.memberships && !(await options.memberships.of(context.actor.id)).some((entry) => entry.id === context.workspace)) {
       return { state: "suspended", reason: "Its person is not an active member of the organization." };
     }
@@ -1137,6 +1143,7 @@ export function createWork(options: WorkOptions) {
     async sweep(limit = 500) {
       let planned = 0;
       for (const { workspace, person } of await repository.unplanned(now() - 5 * MINUTE, limit)) {
+        if (await options.emergencyStop?.isActive(workspace)) continue;
         const context = personContext(workspace, person);
         if (!(await proactive(context)).on || (await models.available(AUTONOMOUS_USE, context)).state !== "ready") continue;
         if (await plan(context, now(), false).catch(() => undefined)) planned++;
@@ -1211,6 +1218,10 @@ export function createWork(options: WorkOptions) {
      * a new start.
      */
     async halted(workspace: string, person: string, startedAt: number, background: boolean): Promise<string | undefined> {
+      // Organization-wide emergency stop halts all autonomous/background agent runs immediately (Part O.6).
+      if (background && await options.emergencyStop?.isActive(workspace)) {
+        return "Organization-wide emergency stop is active; autonomous background runs are paused until an administrator lifts it.";
+      }
       // Paused in My agents, it does nothing at all, in a conversation either, until its person resumes it there (AGP-041).
       if (await options.agents.pausedAt(workspace, person) !== undefined) return "Its person paused the agent in My agents: it makes no calls until it is resumed there.";
       const work = await repository.work(workspace, person);

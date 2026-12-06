@@ -82,6 +82,8 @@ import { defaultSpecialCases, defaultTimeoutConfig } from "@open-workspace/core/
 import { sqliteOffice } from "../sqlite/office.ts";
 import { sqliteSecurityAlerts } from "../sqlite/security-alerts.ts";
 import { postgresSecurityAlerts } from "../postgres/security-alerts.ts";
+import { sqliteAiops } from "../sqlite/aiops.ts";
+import { postgresAiops } from "../postgres/aiops.ts";
 import { sqliteRetention } from "../sqlite/retention.ts";
 import { postgresRetention } from "../postgres/retention.ts";
 import { sqliteStorageQuota } from "../sqlite/storage-quota.ts";
@@ -762,6 +764,29 @@ async function seeded() {
     firstSeenAt: now, lastSeenAt: now + 200, assignee: "u-ada", resolutionNote: "Reviewing certificate.",
     updatedBy: "u-ada", updatedAt: now + 300, auditFilter: { kind: "identity.saml.", resource: "idp-move" },
   });
+  const aiops = sqliteAiops(database);
+  await aiops.saveIncident({
+    id: "inc-move-1", workspaceId: "default", title: "Mail delivery degraded", severity: "p0", state: "investigating",
+    component: "mail.delivery", requiredPrivilege: "mail.policy.manage", ownerUserId: "u-ada", routedUserIds: ["u-ada"],
+    runbookSkill: "ops-mail-delivery", correlationKey: "mail.delivery", diagnosisSummary: "DKIM mismatch and expiring TLS cert.",
+    timeline: [{ id: "tl-1", at: now, kind: "opened", actorId: "u-ada", summary: "Opened incident from correlated signals." }],
+    evidence: [{ id: "ev-1", kind: "mail.bounce_spike", title: "Rising bounces", summary: "Bounce rate 12%", source: "mail", observedAt: now }],
+    actions: [{ id: "act-1", at: now + 100, actorId: "u-ada", runbookSkill: "ops-mail-delivery", stepId: "verify-dns", title: "Verify DNS", status: "verified", verified: true, verificationSummary: "DNS verified" }],
+    linkedAlertIds: ["alert-move-1"], createdAt: now, updatedAt: now + 100,
+  });
+  await aiops.saveRunbookStat({
+    workspaceId: "default", runbookSkill: "ops-mail-delivery", attempts: 3, successes: 2, failures: 1,
+    successRate: 0.6667, updatedAt: now + 100,
+  });
+  await aiops.savePatrolRun({
+    id: "patrol-move-1", workspaceId: "default", ranAt: now + 200,
+    checks: [{ id: "chk-disk", area: "disk", status: "warning", title: "Disk usage", summary: "75% used", requiredPrivilege: "admin.storage.manage", runbookSkill: "ops-disk-and-storage", routedUserIds: ["u-ada"] }],
+    predictions: [{ id: "pred-disk", kind: "disk_full", title: "Disk full projection", summary: "Disk full in about 20 days at this rate.", daysRemaining: 20, projectedAt: "2026-12-26T00:00:00.000Z", requiredPrivilege: "admin.storage.manage", runbookSkill: "ops-disk-and-storage", routedUserIds: ["u-ada"], severity: "p1" }],
+    incidentsOpened: 1, status: "incidents_opened",
+  });
+  await aiops.saveEmergencyStop({
+    workspaceId: "default", active: true, reason: "Containment drill", activatedBy: "u-ada", activatedAt: now + 300, updatedAt: now + 300,
+  });
   const retention = sqliteRetention(database);
   await retention.saveRule({
     id: "rule-move-1", workspace: "default", app: "chat", name: "Chat 30d expiry",
@@ -1003,6 +1028,10 @@ function expectedTables() {
     { table: "approvals_chat_cards", rows: 1 },
     { table: "approvals_away_delegates", rows: 1 },
     { table: "approvals_agent_delegations", rows: 1 },
+    { table: "admin_incidents", rows: 1 },
+    { table: "admin_incident_runbook_stats", rows: 1 },
+    { table: "admin_patrol_runs", rows: 1 },
+    { table: "admin_emergency_stops", rows: 1 },
   ];
 }
 
@@ -1092,6 +1121,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresDataExports(target).get("default", "export-1"), await sqliteDataExports(source).get("default", "export-1"));
   assert.deepEqual(await postgresExportImports(target).getJob("default", "import-move-1", true), await sqliteExportImports(source).getJob("default", "import-move-1", true));
   assert.deepEqual(await postgresSecurityAlerts(target).get("default", "alert-move-1"), await sqliteSecurityAlerts(source).get("default", "alert-move-1"));
+  const [aiopsBefore, aiopsMoved] = [sqliteAiops(source), postgresAiops(target)];
+  assert.deepEqual(await aiopsMoved.getIncident("default", "inc-move-1"), await aiopsBefore.getIncident("default", "inc-move-1"));
+  assert.deepEqual(await aiopsMoved.getRunbookStat("default", "ops-mail-delivery"), await aiopsBefore.getRunbookStat("default", "ops-mail-delivery"));
+  assert.deepEqual(await aiopsMoved.listPatrolRuns("default", 10), await aiopsBefore.listPatrolRuns("default", 10));
+  assert.deepEqual(await aiopsMoved.getEmergencyStop("default"), await aiopsBefore.getEmergencyStop("default"));
   assert.deepEqual(await postgresRetention(target).getRule("default", "rule-move-1"), await sqliteRetention(source).getRule("default", "rule-move-1"));
   assert.deepEqual(await postgresRetention(target).getHold("default", "hold-move-1"), await sqliteRetention(source).getHold("default", "hold-move-1"));
   assert.deepEqual(await postgresMail(target).externalSync("default", "u-ada", "ada@gmail.test"), await sqliteMail(source).externalSync("default", "u-ada", "ada@gmail.test"));

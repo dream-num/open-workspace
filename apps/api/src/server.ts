@@ -44,6 +44,7 @@ import { DATA_EXPORT_RESOURCE, dataExportEvents, type DataExportScope } from "@o
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, dataExporters, purgeExpiredExports } from "@open-workspace/server-core/data-export";
 import { EXPORT_IMPORT_AREA, EXPORT_IMPORT_REPOSITORY, purgeExpiredImportPreviews } from "@open-workspace/server-core/export-import/repository";
 import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
+import { AIOPS_REPOSITORY, createEmergencyStopPort, EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
 import { POSTURE_SIGNALS, postureSignals } from "@open-workspace/server-core/security-posture";
 import { ACCOUNT_PROVISIONING } from "@open-workspace/server-core/scim";
 import { createRetentionService, RETENTION_PORT, RETENTION_REPOSITORY } from "@open-workspace/server-core/retention";
@@ -566,6 +567,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(DATA_EXPORT_REPOSITORY, database.dataExports)
     .bind(EXPORT_IMPORT_REPOSITORY, database.exportImports)
     .bind(SECURITY_ALERT_REPOSITORY, database.securityAlerts)
+    .bind(AIOPS_REPOSITORY, database.aiops)
+    .bind(EMERGENCY_STOP_PORT, createEmergencyStopPort(database.aiops))
     .bind(POSTURE_SIGNALS, postureSignals())
     .bind(RETENTION_REPOSITORY, database.retention)
     .bind(RETENTION_PORT, createRetentionService({ repository: database.retention, events, audit: database.work.audit, now: machine.clock }))

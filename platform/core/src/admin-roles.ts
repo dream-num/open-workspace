@@ -18,6 +18,8 @@ export const ADMIN_ROLE_ASSIGNMENT_RESOURCE = "admin.role.assignment";
 
 /** Well-known privilege IDs referenced by client Admin navigation guards. */
 export const adminPrivilegeIds = {
+  adminEmergencyStopManage: "admin.emergencystop.manage",
+  adminIncidentsManage: "admin.incidents.manage",
   adminRolesManage: "admin.roles.manage",
   adminReportsRead: "admin.reports.read",
   adminSettingsManage: "admin.settings.manage",
@@ -152,6 +154,8 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
     description: "Manages security posture, alerts, SSO, SCIM, trusted domains, retention, legal holds, apps, service accounts, data exports, admin roles, and audit logs.",
     privileges: [
       "admin.security.manage",
+      "admin.emergencystop.manage",
+      "admin.incidents.manage",
       "admin.retention.manage",
       "admin.export.manage",
       "admin.roles.manage",
@@ -177,6 +181,7 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
     privileges: [
       "workspace.services.manage",
       "admin.settings.manage",
+      "admin.incidents.manage",
       "admin.brand.manage",
       "admin.storage.manage",
       "admin.indexing.manage",

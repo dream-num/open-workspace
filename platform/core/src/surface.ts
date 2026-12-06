@@ -38,6 +38,46 @@ export interface ContentRef {
   description: string;
 }
 
+/** Provider id used when an Admin console page publishes structured operational context (Part O.5). */
+export const ADMIN_CONTEXT_PROVIDER = "admin.console";
+
+/** Structured operational context published by Admin console pages (Part O.5). */
+export interface AdminSurfaceContext {
+  app: "admin";
+  page: string;
+  selectedUserId?: string;
+  selectedGroupId?: string;
+  selectedDepartmentId?: string;
+  selectedRoleId?: string;
+  selectedSettingKey?: string;
+  settingSource?: string;
+  settingLocked?: boolean;
+  openIncidentId?: string;
+  openAlertId?: string;
+  selectedRows?: string[];
+}
+
+export const adminSurfaceContextSchema: JsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["app", "page"],
+  description: "Structured Admin console context describing the active page, selected principal/setting/incident/alert, and selected rows (Part O.5).",
+  properties: {
+    app: { const: "admin" },
+    page: { type: "string", minLength: 1, maxLength: 200 },
+    selectedUserId: { type: "string", maxLength: 200 },
+    selectedGroupId: { type: "string", maxLength: 200 },
+    selectedDepartmentId: { type: "string", maxLength: 200 },
+    selectedRoleId: { type: "string", maxLength: 200 },
+    selectedSettingKey: { type: "string", maxLength: 200 },
+    settingSource: { type: "string", maxLength: 200 },
+    settingLocked: { type: "boolean" },
+    openIncidentId: { type: "string", maxLength: 200 },
+    openAlertId: { type: "string", maxLength: 200 },
+    selectedRows: { type: "array", maxItems: 100, items: { type: "string", maxLength: 200 } },
+  },
+};
+
 export interface ContextEnvelope {
   schemaVersion: typeof CONTEXT_PROTOCOL;
   /** Unique for each capture. */
@@ -54,6 +94,8 @@ export interface ContextEnvelope {
   selection?: unknown;
   /** What the surface shows besides the selection: the sheet, the filters, the page. Its shape is the provider's. */
   viewState?: unknown;
+  /** Structured operational context when the open surface is in the Admin console (Part O.5). */
+  adminContext?: AdminSurfaceContext;
   /** The version of the main resource as the page had it. */
   revision?: string;
   /** When it was captured, in milliseconds since 1970. */
@@ -79,6 +121,7 @@ export const contextEnvelopeSchema: JsonSchema & { type: "object" } = {
     resources: { type: "array", maxItems: CONTEXT_MAX_RESOURCES, items: resourceRefSchema },
     selection: { description: "The selection, in the provider's own shape." },
     viewState: { description: "What the surface shows, in the provider's own shape." },
+    adminContext: adminSurfaceContextSchema,
     revision: { type: "string", maxLength: 100 },
     capturedAt: { type: "number", minimum: 0 },
     contentRefs: {

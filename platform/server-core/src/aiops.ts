@@ -1,0 +1,78 @@
+import type {
+  EmergencyStopState,
+  Incident,
+  IncidentSeverity,
+  IncidentState,
+  OpsRunbookSkillId,
+  PatrolRun,
+  RunbookEffectivenessStat,
+} from "@open-workspace/core/aiops";
+import { token } from "./module.ts";
+
+/*
+ * AIOps persistence and cross-module Emergency Stop port (Part O, BP63):
+ * - `AIOPS_REPOSITORY` stores correlated incidents, runbook effectiveness stats,
+ *   daily patrol runs, and organization-wide emergency stop state.
+ * - `EMERGENCY_STOP_PORT` is provided by `modules/admin` (or bound by the API host)
+ *   and consumed by `modules/copilot` so activating Emergency Stop immediately pauses
+ *   every proactive Workspace Agent wake across the organization without module-to-module imports.
+ */
+
+export interface IncidentFilter {
+  state?: IncidentState;
+  severity?: IncidentSeverity;
+  component?: string;
+  ownerUserId?: string;
+  limit?: number;
+}
+
+export interface AiopsRepository {
+  atomically<T>(work: (store: AiopsRepository) => Promise<T>): Promise<T>;
+  getIncident(workspaceId: string, id: string): Promise<Incident | undefined>;
+  listIncidents(workspaceId: string, filter?: IncidentFilter): Promise<Incident[]>;
+  findCorrelatableIncident(
+    workspaceId: string,
+    correlationKey: string,
+    sinceMs: number,
+  ): Promise<Incident | undefined>;
+  saveIncident(incident: Incident): Promise<Incident>;
+  getRunbookStat(workspaceId: string, runbookSkill: OpsRunbookSkillId): Promise<RunbookEffectivenessStat | undefined>;
+  listRunbookStats(workspaceId: string): Promise<RunbookEffectivenessStat[]>;
+  saveRunbookStat(stat: RunbookEffectivenessStat): Promise<RunbookEffectivenessStat>;
+  savePatrolRun(run: PatrolRun): Promise<PatrolRun>;
+  listPatrolRuns(workspaceId: string, limit?: number): Promise<PatrolRun[]>;
+  getEmergencyStop(workspaceId: string): Promise<EmergencyStopState | undefined>;
+  saveEmergencyStop(state: EmergencyStopState): Promise<EmergencyStopState>;
+}
+
+export const AIOPS_REPOSITORY = token<AiopsRepository>(
+  "workspace.aiops-repository",
+  "persistent storage for AIOps correlated incidents, runbook effectiveness stats, daily patrol runs, and emergency stop state",
+);
+
+/** Cross-module port letting Copilot and background runners check organization-wide Emergency Stop (Part O.6). */
+export interface EmergencyStopPort {
+  /** Returns true when the organization's Emergency Stop is currently active. */
+  isActive(workspaceId: string): Promise<boolean>;
+  /** Reads the full Emergency Stop state (inactive by default). */
+  get(workspaceId: string): Promise<EmergencyStopState>;
+}
+
+export const EMERGENCY_STOP_PORT = token<EmergencyStopPort>(
+  "workspace.emergency-stop",
+  "organization-wide emergency stop status pausing proactive Workspace Agent wakes and automatic AIOps remediations",
+);
+
+/** Minimal emergency stop port backed directly by `AiopsRepository` for host binding. */
+export function createEmergencyStopPort(repository: AiopsRepository): EmergencyStopPort {
+  return {
+    async isActive(workspaceId: string): Promise<boolean> {
+      const state = await repository.getEmergencyStop(workspaceId);
+      return state?.active === true;
+    },
+    async get(workspaceId: string): Promise<EmergencyStopState> {
+      const state = await repository.getEmergencyStop(workspaceId);
+      return state ?? { workspaceId, active: false, updatedAt: 0 };
+    },
+  };
+}

@@ -212,8 +212,16 @@ dualDb("BP62 Part K.7 & Part T Scenarios 4 & 6: 1-minute department wakes, narro
   const ada = await server.person("ada", "owner");
   const bob = await server.person("bob", "member");
 
-  // Scenario 4 (K.7): Create a department "Operations Desk", set its wake interval to 1 minute while org default stays 10!
+  // Scenario 4 (K.7): Create a department "Operations Desk".
   const dept = await ok<{ id: string }>("organization.department.create", { name: "Operations Desk" }, ada);
+  // Finding 5: Before org explicitly lowers copilot.agentWakeMinMinutes, a lower scope (department) CANNOT set faster than org default (10) via minutes OR schedule!
+  const deptTooFast = await server.capability("admin.setting.change", { key: "copilot.agentWakeMinutes", departmentId: dept.id, value: 1, expectedVersion: 0 }, ada);
+  assert.equal(deptTooFast.status, 403);
+  const deptScheduleTooFast = await server.capability("admin.setting.change", { key: "copilot.agentWakeSchedule", departmentId: dept.id, value: "FREQ=MINUTELY;INTERVAL=1", expectedVersion: 0 }, ada);
+  assert.equal(deptScheduleTooFast.status, 403);
+
+  // Org explicitly opens faster wakes down to 1 min via copilot.agentWakeMinMinutes while keeping org default wake interval at 10!
+  await ok("admin.setting.change", { key: "copilot.agentWakeMinMinutes", value: 1, expectedVersion: 0 }, ada);
   await ok("admin.setting.change", { key: "copilot.agentWakeMinutes", departmentId: dept.id, value: 1, expectedVersion: 0 }, ada);
 
   // Org default remains 10 minutes.
@@ -239,12 +247,23 @@ dualDb("BP62 Part K.7 & Part T Scenarios 4 & 6: 1-minute department wakes, narro
   // Per-org queue concurrency is configurable.
   await ok("admin.setting.change", { key: "copilot.agentWakeConcurrency", value: 12, expectedVersion: 0 }, ada);
 
-  // Narrowing: Bob (person) cannot pick a faster interval than org default (10) unless allowed above.
-  const fasterByBob = await server.capability("copilot.policy.change", {
+  // Narrowing with parent department floor: put Bob in Engineering (min=5), then Bob AND a child department cannot set 2 min via minutes OR schedule!
+  const eng = await ok<{ id: string }>("organization.department.create", { name: "Engineering" }, ada);
+  const backend = await ok<{ id: string }>("organization.department.create", { name: "Backend", parentId: eng.id }, ada);
+  await ok("admin.setting.change", { key: "copilot.agentWakeMinMinutes", departmentId: eng.id, value: 5, expectedVersion: 0 }, ada);
+  await ok("organization.member.departments.set", { userId: "bob", primaryDepartmentId: eng.id }, ada);
+  const childTooFast = await server.capability("admin.setting.change", { key: "copilot.agentWakeMinutes", departmentId: backend.id, value: 2, expectedVersion: 0 }, ada);
+  assert.equal(childTooFast.status, 403);
+  const childSchedTooFast = await server.capability("admin.setting.change", { key: "copilot.agentWakeSchedule", departmentId: backend.id, value: "FREQ=MINUTELY;INTERVAL=2", expectedVersion: 0 }, ada);
+  assert.equal(childSchedTooFast.status, 403);
+  const bobFasterMinutes = await server.capability("copilot.policy.update", {
     changes: [{ key: "copilot.agentWakeMinutes", value: 2, expectedVersion: 0 }],
   }, bob);
-  // Whether via copilot.policy.change or configuration, setting faster than parent without min opt-in is refused!
-  assert.notEqual(fasterByBob.status, 200);
+  assert.notEqual(bobFasterMinutes.status, 200);
+  const bobFasterSched = await server.capability("copilot.policy.update", {
+    changes: [{ key: "copilot.agentWakeSchedule", value: "FREQ=MINUTELY;INTERVAL=2", expectedVersion: 0 }],
+  }, bob);
+  assert.notEqual(bobFasterSched.status, 200);
 
   // Scenario 6 (Part T): Create a Drive document, create a due-today task linked to it, verify Tasks view & Attention inbox!
   const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Launch Checklist", text: "Verify deployment readiness" }, ada);
@@ -275,4 +294,109 @@ dualDb("BP62 Part K.7 & Part T Scenarios 4 & 6: 1-minute department wakes, narro
   await ok("notifications.attention.act", { id: dueAttention!.id, actionId: "complete", via: "panel" }, ada);
   const updatedTask = await ok<{ state: string }>("todos.item.get", { item: createdTask.id }, ada);
   assert.equal(updatedTask.state, "done");
+});
+
+dualDb("BP62 Security Regressions (Findings 1–8): confused-deputy actions, detail review gate on all surfaces, URL XSS, delegation/guest/service-account guards, delegate validation, non-P0 expiry sweep & concurrent act lock", async (context, _engine, vars) => {
+  const server = await accountsServer(context, vars);
+  const { ok } = helpers(server);
+  const ada = await server.person("ada", "owner");
+  const bob = await server.person("bob", "member");
+  const gus = await server.person("gus", "guest");
+
+  // Finding 1: Non-admin (Bob) cannot attach executable actions, forge admin.* kinds, or forge onBehalfOfUserId.
+  const forgedExec = await server.capability("notifications.attention.create", {
+    kind: "todos.task.due", title: "Forged exec", level: "P1", decision: true,
+    actions: [{ id: "doit", label: "Do it", capability: "todos.item.complete", input: { item: "fake" }, fingerprint: "fp", primary: true }],
+  }, bob);
+  assert.equal(forgedExec.status, 403);
+  const forgedAdminKind = await server.capability("notifications.attention.create", {
+    kind: "admin.incident.open", title: "Fake incident", level: "P0",
+  }, bob);
+  assert.equal(forgedAdminKind.status, 403);
+  const forgedBehalf = await server.capability("notifications.attention.create", {
+    kind: "notifications.notice", title: "Fake behalf", onBehalfOfUserId: "ada",
+  }, bob);
+  assert.equal(forgedBehalf.status, 403);
+
+  // Finding 2: requiresDetailReview blocks ALL via values (card, panel, bell, push, app) and triggers on effect.outsideOrg & facts.reachesExternal!
+  const extItem = (await ok<{ items: AttentionItemView[] }>("notifications.attention.create", {
+    kind: "notifications.notice", title: "External share confirmation", level: "P1", decision: true,
+    effect: { canUndo: false, outsideOrg: true },
+    actions: [{ id: "confirm", label: "Confirm", capability: "notifications.attention.act", fingerprint: "fp", primary: true }],
+  }, bob)).items[0];
+  assert.equal(extItem.requiresDetailReview, true);
+  for (const via of ["card", "panel", "bell", "push", "app"] as const) {
+    const blocked = await server.capability("notifications.attention.act", { id: extItem.id, actionId: "confirm", via }, bob);
+    assert.equal(blocked.status, 412, `via=${via} must be blocked before notifications.attention.open`);
+  }
+  // Unknown actionId rejected with 400 (Finding 1 & 8).
+  const badAction = await server.capability("notifications.attention.act", { id: extItem.id, actionId: "does_not_exist", via: "panel" }, bob);
+  assert.equal(badAction.status, 400);
+  await ok("notifications.attention.open", { id: extItem.id }, bob);
+  await ok("notifications.attention.act", { id: extItem.id, actionId: "confirm", via: "panel" }, bob);
+
+  // Finding 8: Terminal state machine refuses re-act, re-snooze, and re-dismiss with 409!
+  assert.equal((await server.capability("notifications.attention.act", { id: extItem.id, actionId: "confirm", via: "panel" }, bob)).status, 409);
+  assert.equal((await server.capability("notifications.attention.snooze", { id: extItem.id, until: Date.now() + 60_000 }, bob)).status, 409);
+  assert.equal((await server.capability("notifications.attention.dismiss", { id: extItem.id }, bob)).status, 409);
+
+  // Finding 3: Unsafe URLs rejected across link, evidence[].link, and secondLevelLinks[].href!
+  for (const xss of ["javascript:alert(1)", "data:text/html,<h1>x</h1>", "//evil.example/phish"]) {
+    assert.equal((await server.capability("notifications.attention.create", { kind: "notifications.notice", title: "Bad link", link: xss }, bob)).status, 400);
+    assert.equal((await server.capability("notifications.attention.create", { kind: "notifications.notice", title: "Bad ev", evidence: [{ label: "x", link: xss }] }, bob)).status, 400);
+    assert.equal((await server.capability("notifications.attention.create", { kind: "notifications.notice", title: "Bad 2nd", secondLevelLinks: [{ kind: "other", label: "x", href: xss }] }, bob)).status, 400);
+  }
+
+  // Finding 4: Guest cannot create attention items; delegated OAuth app without administer cannot access admin attention or org wake preview!
+  assert.equal((await server.capability("notifications.attention.create", { kind: "notifications.notice", title: "Guest item" }, gus)).status, 403);
+  const delegatedApp = await server.app("ReadOnly Helper", ada, "read write");
+  assert.equal((await server.capability("notifications.attention.metrics", {}, delegatedApp.headers)).status, 403);
+  assert.equal((await server.capability("notifications.attention.capalerts", {}, delegatedApp.headers)).status, 403);
+  assert.equal((await server.capability("copilot.wake.preview", { scope: "organization", wakeMinutes: 1 }, delegatedApp.headers)).status, 403);
+  assert.equal((await server.capability("notifications.attention.create", { recipients: ["bob"], kind: "notifications.notice", title: "Not admin" }, delegatedApp.headers)).status, 403);
+
+  // Finding 4: Service account cannot act on / open / dismiss human attention items!
+  const svc = await ok<{ account: { id: string }; credential: { secret: string } }>("identity.serviceaccount.create", {
+    name: "Attention Test Bot", purpose: "BP62 security test", responsible: "ada",
+  }, ada);
+  const svcTok = await server.token({ grant_type: "client_credentials", client_id: svc.account.id, client_secret: svc.credential.secret });
+  assert.equal(svcTok.status, 200);
+  const svcHeaders: Headers = { authorization: `Bearer ${svcTok.body.access_token}` };
+  assert.equal((await server.capability("notifications.attention.create", { kind: "notifications.notice", title: "Svc" }, svcHeaders)).status, 403);
+  assert.equal((await server.capability("notifications.attention.open", { id: extItem.id }, svcHeaders)).status, 403);
+  assert.equal((await server.capability("notifications.attention.act", { id: extItem.id, actionId: "confirm", via: "app" }, svcHeaders)).status, 403);
+
+  // Finding 6: Guest and nonexistent user rejected as delegate in preferences & hand_over!
+  assert.equal((await server.capability("notifications.attention.preferences.update", { delegateUserId: "gus" }, bob)).status, 400);
+  assert.equal((await server.capability("notifications.attention.preferences.update", { delegateUserId: "nobody-here" }, bob)).status, 400);
+  const handoverItem = (await ok<{ items: AttentionItemView[] }>("notifications.attention.create", {
+    kind: "notifications.notice", title: "Handover target", level: "P1", decision: true,
+    actions: [{ id: "ack", label: "Ack", capability: "notifications.attention.act", fingerprint: "fp", primary: true }],
+  }, bob)).items[0];
+  assert.equal((await server.capability("notifications.attention.act", { id: handoverItem.id, actionId: "hand_over", via: "panel", delegateUserId: "gus" }, bob)).status, 403);
+
+  // Finding 7: Non-P0 expired item transitions cleanly to state "expired" on sweep on BOTH SQLite and PostgreSQL!
+  const pastExpiry = (await ok<{ items: AttentionItemView[] }>("notifications.attention.create", {
+    kind: "notifications.notice", title: "Already expired P2", level: "P2", expiresAt: Date.now() - 5_000,
+  }, ada)).items[0];
+  const swept = await ok<{ expired: number }>("notifications.attention.sweep", {}, ada);
+  assert.ok(swept.expired >= 1);
+  const afterSweep = await ok<{ item: AttentionItemView }>("notifications.attention.get", { id: pastExpiry.id }, ada);
+  assert.equal(afterSweep.item.state, "expired");
+  // Terminal expired item refuses act/snooze/dismiss!
+  assert.equal((await server.capability("notifications.attention.act", { id: pastExpiry.id, actionId: "ack", via: "card" }, ada)).status, 409);
+
+  // Finding 8: Concurrent double-act on a real executable due-task Attention item succeeds ONCE (200) and rejects the loser (409)!
+  const today = new Date().toISOString().slice(0, 10);
+  const task = await ok<{ id: string }>("todos.item.create", { title: "Concurrent completion guard", due: today }, ada);
+  const inbox = await ok<{ items: AttentionItemView[] }>("notifications.attention.list", { status: "todo", kind: "todos.task.due" }, ada);
+  const taskItem = inbox.items.find((i) => i.title.includes("Concurrent completion guard"));
+  assert.ok(taskItem);
+  assert.ok(taskItem!.actions[0]?.fingerprint.startsWith("v1:"), "Server-derived HMAC fingerprint must be present");
+  const [r1, r2] = await Promise.all([
+    server.capability("notifications.attention.act", { id: taskItem!.id, actionId: "complete", via: "card" }, ada),
+    server.capability("notifications.attention.act", { id: taskItem!.id, actionId: "complete", via: "card" }, ada),
+  ]);
+  const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+  assert.deepEqual(statuses, [200, 409]);
 });

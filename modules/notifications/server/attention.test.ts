@@ -144,6 +144,7 @@ async function setup() {
 
 test("Scenario 1 & 2: P0 shows immediately in a meeting, P1s wait and appear one at a time, detail review gate & outside-org cap hold", async () => {
   const { engine, availabilityByUser } = await setup();
+  const admin = as("admin", "admin");
   const ada = as("ada");
 
   // Ada is in a meeting right now.
@@ -151,14 +152,15 @@ test("Scenario 1 & 2: P0 shows immediately in a meeting, P1s wait and appear one
     free: false, busyReason: "meeting", inMeeting: true, inFocusTime: false, outOfOffice: false, withinWorkingHours: true, timeZone: "UTC",
   });
 
-  // 3 P1s and 1 P0 arrive during the meeting.
-  const p1a = (await engine.createItem(ada, { kind: "approvals.request.pending", title: "Approve vendor invoice A", level: "P1", decision: true, actions: [{ id: "approve", label: "Approve", capability: "approvals.request.decide", fingerprint: "fp-a", primary: true }], deadlineAt: Date.UTC(2026, 10, 24, 15, 0) })).items[0];
-  const p1b = (await engine.createItem(ada, { kind: "todos.task.due", title: "Submit quarterly numbers", level: "P1", decision: true, actions: [{ id: "complete", label: "Complete", capability: "todos.item.complete", fingerprint: "fp-b", primary: true }], deadlineAt: Date.UTC(2026, 10, 24, 12, 0) })).items[0];
-  const p1c = (await engine.createItem(ada, { kind: "copilot.pending_change", title: "Review deck edits", level: "P1", decision: true, requiresDetailReview: true, actions: [{ id: "confirm", label: "Confirm", capability: "copilot.pendingchange.confirm", fingerprint: "fp-c", primary: true }] })).items[0];
-  const p0 = (await engine.createItem(ada, { kind: "admin.incident.open", title: "Production mail relay down", level: "P0", decision: true, actions: [{ id: "ack", label: "Acknowledge", capability: "notifications.attention.act", fingerprint: "fp-p0", primary: true }] })).items[0];
+  // 3 P1s and 1 P0 arrive during the meeting (dispatched by admin/services for Ada).
+  const p1a = (await engine.createItem(admin, { recipients: ["ada"], kind: "approvals.request.pending", title: "Approve vendor invoice A", level: "P1", decision: true, actions: [{ id: "approve", label: "Approve", capability: "approvals.request.decide", fingerprint: "fp-a", primary: true }], deadlineAt: Date.UTC(2026, 10, 24, 15, 0) })).items[0];
+  const p1b = (await engine.createItem(admin, { recipients: ["ada"], kind: "todos.task.due", title: "Submit quarterly numbers", level: "P1", decision: true, actions: [{ id: "complete", label: "Complete", capability: "todos.item.complete", fingerprint: "fp-b", primary: true }], deadlineAt: Date.UTC(2026, 10, 24, 12, 0) })).items[0];
+  const p1c = (await engine.createItem(admin, { recipients: ["ada"], kind: "copilot.pending_change", title: "Review deck edits", level: "P1", decision: true, requiresDetailReview: true, actions: [{ id: "confirm", label: "Confirm", capability: "copilot.pendingchange.confirm", fingerprint: "fp-c", primary: true }] })).items[0];
+  const p0 = (await engine.createItem(admin, { recipients: ["ada"], kind: "admin.incident.open", title: "Production mail relay down", level: "P0", decision: true, actions: [{ id: "ack", label: "Acknowledge", capability: "notifications.attention.act", fingerprint: "fp-p0", primary: true }] })).items[0];
 
   // Outside-org content requesting P0 MUST be capped at P2 (never P0) and require detail review.
-  const external = (await engine.createItem(ada, {
+  const external = (await engine.createItem(admin, {
+    recipients: ["ada"],
     kind: "copilot.pending_change", title: "External email proposal", level: "P0", decision: true,
     provenance: { triggerKind: "content", outsideOrg: true, suggestedByContent: true },
     actions: [{ id: "confirm", label: "Confirm", capability: "copilot.pendingchange.confirm", fingerprint: "fp-ext", primary: true }],
@@ -208,11 +210,13 @@ test("Scenario 1 & 2: P0 shows immediately in a meeting, P1s wait and appear one
 
 test("Scenario 3: unhandled P0 escalates to phone re-push at 30 min, then to away delegate marked on behalf of at 60 min", async () => {
   const { clock, engine, taskRepo, tasks, delegateByUser } = await setup();
+  const admin = as("admin", "admin");
   const ada = as("ada");
   const bob = as("bob");
   delegateByUser.set("ada", "bob");
 
-  const p0 = (await engine.createItem(ada, {
+  const p0 = (await engine.createItem(admin, {
+    recipients: ["ada"],
     kind: "admin.incident.open", title: "Critical SSL cert expiring", level: "P0", decision: true,
     actions: [{ id: "ack", label: "Acknowledge", capability: "notifications.attention.act", fingerprint: "fp-ssl", primary: true }],
   })).items[0];
@@ -249,10 +253,10 @@ test("Scenario 5: P0 daily cap suppresses popups after 5 & alerts admin; K.9 met
 
   // Send 6 P0s in one day (cap = 5).
   for (let i = 1; i <= 5; i++) {
-    const created = (await engine.createItem(ada, { kind: "admin.incident.open", title: `P0 alert #${i}`, level: "P0" })).items[0];
+    const created = (await engine.createItem(admin, { recipients: ["ada"], kind: "admin.incident.open", title: `P0 alert #${i}`, level: "P0" })).items[0];
     assert.equal(created.popupSuppressed, undefined);
   }
-  const sixth = (await engine.createItem(ada, { kind: "admin.incident.open", title: "P0 alert #6", level: "P0" })).items[0];
+  const sixth = (await engine.createItem(admin, { recipients: ["ada"], kind: "admin.incident.open", title: "P0 alert #6", level: "P0" })).items[0];
   assert.equal(sixth.level, "P0");
   assert.equal(sixth.popupSuppressed, true);
 
@@ -318,4 +322,135 @@ test("Reaction tuning (Stop suggesting this kind) lowers priority and Digest col
   const digest = await engine.buildDigest(ada);
   assert.ok(digest.digestId);
   assert.equal(digest.itemCount, 2);
+});
+
+test("Security regressions (Findings 1–4, 6–8, 10): action HMAC verification, detail review gate on all surfaces, URL XSS, actor/delegation guards, delegate SoD & no ping-pong, terminal state machine & concurrency", async () => {
+  const { clock, engine, repository, service, delegateByUser } = await setup();
+  const admin = as("admin", "admin");
+  const ada = as("ada");
+  const bob = as("bob");
+
+  // Finding 1: Non-admin cannot attach executable capabilities, forge admin.* kinds, or forge onBehalfOfUserId.
+  await assert.rejects(
+    engine.createItem(ada, {
+      kind: "todos.task.due", title: "Confused deputy", level: "P1", decision: true,
+      actions: [{ id: "exec", label: "Run", capability: "todos.item.complete", input: { item: "x" }, fingerprint: "forged", primary: true }],
+    }),
+    /Only organization administrators or workspace services/,
+  );
+  await assert.rejects(
+    engine.createItem(ada, { kind: "admin.incident.open", title: "Fake incident", level: "P0" }),
+    /administrative attention items/,
+  );
+  await assert.rejects(
+    engine.createItem(ada, { kind: "notifications.notice", title: "Fake on behalf", onBehalfOfUserId: "bob" }),
+    /onBehalfOfUserId/,
+  );
+  // Even admin cannot attach an undeclared capability for a kind.
+  await assert.rejects(
+    engine.createItem(admin, {
+      recipients: ["ada"], kind: "todos.task.due", title: "Wrong cap", level: "P1", decision: true,
+      actions: [{ id: "bad", label: "Bad", capability: "admin.setting.change", fingerprint: "fp", primary: true }],
+    }),
+    /not declared for this attention kind/,
+  );
+
+  // Finding 1: Tampering with stored action fingerprint or input fails timingSafeEqual HMAC check before execution!
+  const signedItem = (await engine.createItem(admin, {
+    recipients: ["ada"], kind: "todos.task.due", title: "Legit task", level: "P1", decision: true,
+    actions: [{ id: "complete", label: "Complete", capability: "todos.item.complete", input: { item: "t1" }, fingerprint: "ignored-client-fp", primary: true }],
+  })).items[0];
+  assert.ok(signedItem.actions[0].fingerprint.startsWith("v1:"), "Server must overwrite fingerprint with HMAC digest");
+  // Unknown actionId rejected when actions exist (Finding 1 & 8).
+  await assert.rejects(engine.act(ada, { id: signedItem.id, actionId: "unknown_action", via: "panel" }), /Unknown attention action/);
+  const rawStored = (await repository.getAttentionItem("default", signedItem.id))!;
+  const tamperedActions = JSON.parse(rawStored.actionsJson) as { id: string; capability: string; input?: Record<string, unknown>; fingerprint: string }[];
+  tamperedActions[0].input = { item: "t2-hijacked" };
+  await repository.putAttentionItem({ ...rawStored, actionsJson: JSON.stringify(tamperedActions) });
+  await assert.rejects(engine.act(ada, { id: signedItem.id, actionId: "complete", via: "panel" }), /integrity verification failed/);
+
+  // Finding 2: requiresDetailReview enforced across ALL via surfaces AND auto-triggered by effect.outsideOrg & facts.reachesExternal!
+  const extEffect = (await engine.createItem(ada, {
+    kind: "notifications.notice", title: "External send", level: "P1", decision: true,
+    effect: { canUndo: false, outsideOrg: true },
+    actions: [{ id: "confirm", label: "Confirm", capability: "notifications.attention.act", fingerprint: "fp", primary: true }],
+  })).items[0];
+  assert.equal(extEffect.requiresDetailReview, true);
+  for (const via of ["card", "panel", "bell", "push", "app"] as const) {
+    await assert.rejects(engine.act(ada, { id: extEffect.id, actionId: "confirm", via }), /Open the details panel/);
+  }
+  const extFacts = (await engine.createItem(ada, {
+    kind: "notifications.notice", title: "External recipients", level: "P1", decision: true,
+    facts: { kind: "request", summaryLines: ["Shares externally"], reachesExternal: true, outsideRecipients: ["outsider@example.com"] },
+    actions: [{ id: "confirm", label: "Confirm", capability: "notifications.attention.act", fingerprint: "fp", primary: true }],
+  })).items[0];
+  assert.equal(extFacts.requiresDetailReview, true);
+  // Safe actions (decline/discard) are NOT blocked before open; confirming IS allowed once open() is called!
+  await engine.open(ada, extEffect.id);
+  const decided = await engine.act(ada, { id: extEffect.id, actionId: "confirm", via: "panel" });
+  assert.equal(decided.item.state, "decided");
+
+  // Finding 8: Terminal state machine refuses re-act, re-snooze, and re-dismiss with 409 conflict!
+  await assert.rejects(engine.act(ada, { id: extEffect.id, actionId: "confirm", via: "panel" }), /already decided/);
+  await assert.rejects(engine.snooze(ada, { id: extEffect.id, until: clock.now + 60_000 }), /already decided/);
+  await assert.rejects(engine.dismiss(ada, { id: extEffect.id }), /already decided/);
+
+  // Finding 3: Unsafe URLs rejected on createItem & stripped on hydration!
+  for (const bad of ["javascript:alert(1)", "  JaVaScRiPt:alert(1)", "java\tscript:alert(1)", "data:text/html,<script>1</script>", "vbscript:x", "//evil.example/x"]) {
+    await assert.rejects(engine.createItem(ada, { kind: "notifications.notice", title: "XSS link", link: bad }), /relative path, hash route, or http/);
+    await assert.rejects(engine.createItem(ada, { kind: "notifications.notice", title: "XSS ev", evidence: [{ label: "Click", link: bad }] }), /relative path, hash route, or http/);
+    await assert.rejects(engine.createItem(ada, { kind: "notifications.notice", title: "XSS 2nd", secondLevelLinks: [{ kind: "other", label: "Go", href: bad }] }), /relative path, hash route, or http/);
+  }
+
+  // Finding 4: Agents, service accounts, guests, and delegated apps without administer are blocked!
+  const adaAgent: ExecutionContext = { ...ada, actor: { ...ada.actor, agent: { id: "agent-ada", name: "Ada's agent" } } };
+  const svcActor: ExecutionContext = { ...ada, actor: { id: "svc-1", name: "Import bot", kind: "service" } };
+  const guestActor: ExecutionContext = { ...ada, role: "guest" };
+  const delegatedAdminNoPriv: ExecutionContext = { ...admin, delegation: { grant: "g1", client: "c1", name: "App" } };
+  await assert.rejects(engine.open(adaAgent, extFacts.id), /not an agent or service account/);
+  await assert.rejects(engine.act(adaAgent, { id: extFacts.id, actionId: "confirm", via: "app" }), /not an agent or service account/);
+  await assert.rejects(engine.snooze(svcActor, { id: extFacts.id, until: clock.now + 60_000 }), /not an agent or service account/);
+  await assert.rejects(engine.dismiss(svcActor, { id: extFacts.id }), /not an agent or service account/);
+  await assert.rejects(engine.muteKind(adaAgent, { kind: "notifications.notice" }), /not an agent or service account/);
+  await assert.rejects(engine.createItem(guestActor, { kind: "notifications.notice", title: "Guest spam" }), /Guests may not create/);
+  await assert.rejects(engine.metrics(delegatedAdminNoPriv, {}), /not granted permission to administer/);
+  await assert.rejects(engine.capAlerts(delegatedAdminNoPriv, {}), /not granted permission to administer/);
+  await assert.rejects(engine.createItem(delegatedAdminNoPriv, { recipients: ["ada"], kind: "notifications.notice", title: "No admin" }), /Only organization administrators/);
+
+  // Finding 6 & 7: Ping-pong prevention (onBehalfOfUserId P0 never re-escalates) + non-P0 expiry sweep!
+  delegateByUser.set("ada", "bob");
+  delegateByUser.set("bob", "ada");
+  const pingPongP0 = (await engine.createItem(admin, {
+    recipients: ["ada"], kind: "admin.incident.open", title: "Ping-pong guard", level: "P0", decision: true,
+    actions: [{ id: "ack", label: "Ack", capability: "notifications.attention.act", fingerprint: "fp", primary: true }],
+  })).items[0];
+  // Also create a P2 item with a short expiry to verify Finding 7 non-P0 expiry sweep!
+  const expiringP2 = (await engine.createItem(ada, {
+    kind: "notifications.notice", title: "Short-lived P2", level: "P2", expiresAt: clock.now + 10 * 60_000,
+  })).items[0];
+  clock.now += 31 * 60_000;
+  const s1 = await engine.sweepEscalations("default");
+  assert.equal(s1.expired, 1);
+  assert.equal(s1.repushed, 1);
+  assert.equal((await engine.get(ada, expiringP2.id)).item.state, "expired");
+  clock.now += 31 * 60_000;
+  const s2 = await engine.sweepEscalations("default");
+  assert.equal(s2.escalatedToDelegate, 1);
+  // Advance another 90 minutes: Bob's onBehalfOf P0 MUST NOT re-escalate back to Ada!
+  clock.now += 90 * 60_000;
+  const s3 = await engine.sweepEscalations("default");
+  assert.equal(s3.repushed, 0);
+  assert.equal(s3.escalatedToDelegate, 0);
+  // Verify original item is not left starving candidates either.
+  assert.equal((await repository.listEscalationCandidates("default", clock.now, 500)).some((c) => c.id === pingPongP0.id), false);
+
+  // Finding 10 #3: Muted kind does NOT hide a P0 item from nextCard!
+  await engine.muteKind(bob, { kind: "admin.incident.open" });
+  const urgentForBob = (await engine.createItem(admin, {
+    recipients: ["bob"], kind: "admin.incident.open", title: "Critical P0 despite mute", level: "P0",
+  })).items[0];
+  const bobCard = await engine.nextCard(bob);
+  assert.equal(bobCard.item?.level, "P0");
+  assert.ok(bobCard.item?.id === urgentForBob.id || bobCard.item?.onBehalfOfUserId === "ada");
+  void service;
 });

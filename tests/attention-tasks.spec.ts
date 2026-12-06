@@ -23,9 +23,25 @@ test("Part K: P0 card appears immediately, Bell opens Detail Panel without leavi
   const [hedy] = await prepareAccounts(browser);
   try {
     await clearNotifications(hedy);
+    // Record desktop notifications to verify Part K.4 / Finding 9: P2 stays quiet, P0 fires ONCE (deduped across Bell & Card).
+    await hedy.context().grantPermissions(["notifications"]);
+    await hedy.addInitScript(() => {
+      const shown: { title: string; tag?: string }[] = [];
+      class Recorded {
+        static permission = "granted";
+        static requestPermission = async () => "granted";
+        onclick: (() => void) | null = null;
+        constructor(title: string, options?: { tag?: string }) { shown.push({ title, ...(options?.tag ? { tag: options.tag } : {}) }); }
+        close() {}
+      }
+      Object.assign(window, { Notification: Recorded, bp62DesktopShown: shown });
+    });
+
     const stamp = Date.now();
     const p0Title = `Urgent outage approval ${stamp}`;
     const p2Title = `FYI digest notice ${stamp}`;
+
+    await visit(hedy, "#/files");
 
     await call(hedy, "notifications.attention.create", {
       kind: "notifications.notice",
@@ -40,17 +56,21 @@ test("Part K: P0 card appears immediately, Bell opens Detail Panel without leavi
       levelReason: "Blocking production delivery",
       decision: true,
       account: "Mail relay certificate expires in 2 hours.",
+      facts: { kind: "request", summaryLines: ["Affects mail relay"], outsideRecipients: ["ops-vendor@external.example"] },
       actions: [{ id: "confirm", label: "Approve fix", capability: "notifications.attention.act", fingerprint: `fp-${stamp}`, primary: true }],
       canUndo: false,
     });
-
-    await visit(hedy, "#/files");
 
     // Strictly ONE bottom-right card appears immediately for the P0 item.
     const card = hedy.getByTestId("attention-card");
     await expect(card).toHaveCount(1, { timeout: 15_000 });
     await expect(card).toHaveAttribute("data-level", "P0");
     await expect(card).toContainText(p0Title);
+
+    // Verify desktop notifications: P0 shown EXACTLY ONCE (deduplicated across Bell & Card), P2 NEVER shown!
+    await expect.poll(async () => hedy.evaluate(() => (window as unknown as { bp62DesktopShown: { title: string }[] }).bp62DesktopShown), { timeout: 10_000 }).toEqual([
+      expect.objectContaining({ title: p0Title }),
+    ]);
 
     // Open Bell popover: P0 comes before P2, and To do / Done / Kind filters exist.
     await hedy.locator(".nt-bell > .popover-trigger").click();
@@ -64,6 +84,8 @@ test("Part K: P0 card appears immediately, Bell opens Detail Panel without leavi
     await expect(hedy).toHaveURL(/#\/files/);
     await expect(detail).toContainText("Blocking production delivery");
     await expect(detail).toContainText("Mail relay certificate expires in 2 hours.");
+    await expect(detail).toContainText("Outside recipients");
+    await expect(detail).toContainText("ops-vendor@external.example");
 
     // Confirming in the Detail Panel removes the bottom-right Card and shows the snackbar!
     await detail.getByTestId("attention-detail-action-confirm").click();

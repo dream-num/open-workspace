@@ -448,10 +448,32 @@ test("Part K.7: 1-minute wakes, narrowing enforcement, spend preview, and zero m
   w.configuration.onChange("copilot", async (scope, at, changes, reader) => {
     await validateWakeChange(scope, at, changes, reader);
   });
-  // Person cannot pick more frequent than org default (10 min) unless allowed above.
+  // Person cannot pick more frequent than org default (10 min) via minutes OR schedule unless allowed above.
   await assert.rejects(
     w.configuration.change("copilot.agentWakeMinutes", "user", { organization: "acme", user: "ada" }, { actor: "ada", expectedVersion: 0, value: 2 }),
     /less frequent/,
+  );
+  await assert.rejects(
+    w.configuration.change("copilot.agentWakeSchedule", "user", { organization: "acme", user: "ada" }, { actor: "ada", expectedVersion: 0, value: "FREQ=MINUTELY;INTERVAL=2" }),
+    /less frequent/,
+  );
+  // Department and group also cannot pick more frequent via minutes OR schedule until org explicitly lowers copilot.agentWakeMinMinutes.
+  await assert.rejects(
+    w.configuration.change("copilot.agentWakeMinutes", "department", { organization: "acme", department: "ops" }, { actor: "admin", expectedVersion: 0, value: 1 }),
+    /less frequent/,
+  );
+  await assert.rejects(
+    w.configuration.change("copilot.agentWakeSchedule", "group", { organization: "acme", group: "grp-1" }, { actor: "admin", expectedVersion: 0, value: "FREQ=MINUTELY;INTERVAL=1" }),
+    /less frequent/,
+  );
+  // Delegated OAuth app without administer is refused non-person wake preview (Finding 4).
+  const delegatedAdminNoPriv: ExecutionContext = {
+    ...admin,
+    delegation: { grant: "g1", client: "c1", name: "App" },
+  };
+  await assert.rejects(
+    w.work.previewWake(delegatedAdminNoPriv, { scope: "organization", wakeMinutes: 1 }),
+    /not granted permission/,
   );
   // Person CAN pick less frequent (30 min).
   await w.configuration.change("copilot.agentWakeMinutes", "user", { organization: "acme", user: "ada" }, { actor: "ada", expectedVersion: 0, value: 30 });

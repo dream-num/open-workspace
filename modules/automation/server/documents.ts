@@ -5,7 +5,7 @@ import { folderSubscriptions, watchedFolder } from "./folder-items.ts";
 import { isReactionEvent } from "@open-workspace/automation-contracts/chat";
 import { sheetSubscriptions } from "./sheet-ranges.ts";
 import { DATA_NODE_READ_STEP, DATA_NODE_WRITE_STEP, DATA_SYNC_STEP } from "@open-workspace/automation-contracts/data-sync";
-import { findFlowNodeUpgrades } from "./data-sync.ts";
+import { findFlowNodeUpgrades, inspectSyncNowFlow } from "./data-sync.ts";
 import { isReportDelivery } from "./draft.ts";
 import { startsOnGoal, type AddressedGoals } from "./addressed-goals.ts";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
@@ -514,11 +514,11 @@ export function documentCapabilities(options: DocumentOptions) {
     return [...runs, ...mine].sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit).map((run) => summary(run, flows.get(run.flow)));
   }
 
-  async function run(input: { id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[]; reportProposal?: { service: string; revision: number }; syncNow?: boolean }, context: ExecutionContext) {
+  async function run(input: { id: string; mode: "live" | "test"; revision?: number; input?: unknown; confirmedTasks?: string[]; reportProposal?: { service: string; revision: number }; syncNowFileId?: string }, context: ExecutionContext) {
     checkFlowRun(input);
     const { flow, file } = input.mode === "test"
       ? await editable(context, input.id)
-      : input.syncNow
+      : input.syncNowFileId
         ? await (async () => {
             const found = await repository.documentFlow(context.workspace, input.id);
             if (!found) throw new WorkspaceError("not_found", "There is no such flow.");
@@ -554,7 +554,22 @@ export function documentCapabilities(options: DocumentOptions) {
         if (!await documents().allowed(serviceCaller, id, "read"))
           throw new WorkspaceError("forbidden", "Give this organization agent viewer access to the report before requesting delivery.");
         reportProposer = context.actor.id;
-      } else if (!input.syncNow && (flow.enabledBy.kind === "service" ? !administers(context.role) : flow.enabledBy.id !== context.actor.id)) {
+      } else if (input.syncNowFileId) {
+        // Defense in depth: verify active revision actually targets `syncNowFileId` and strictly enforce actor rules!
+        const { targetsFile, syncOnly } = inspectSyncNowFlow(definition, input.syncNowFileId);
+        if (!targetsFile) {
+          throw new WorkspaceError("forbidden", `${file.name} does not actively target this file.`);
+        }
+        if (flow.enabledBy.kind !== "service") {
+          if (flow.enabledBy.id !== context.actor.id) {
+            throw new WorkspaceError("forbidden", `${file.name} runs as ${flow.enabledBy.name}, so only they can run it.`);
+          }
+        } else if (!administers(context.role)) {
+          if (!syncOnly || !await documents().allowed(callerOf(context), input.syncNowFileId, "edit")) {
+            throw new WorkspaceError("forbidden", `${file.name} can only be synced on demand by an administrator or by a file editor when it contains only data-sync steps.`);
+          }
+        }
+      } else if (flow.enabledBy.kind === "service" ? !administers(context.role) : flow.enabledBy.id !== context.actor.id) {
         throw new WorkspaceError("forbidden", flow.enabledBy.kind === "service"
           ? `${file.name} is an organization's flow that runs as ${flow.enabledBy.name}: its administrators run it.`
           : `${file.name} runs as ${flow.enabledBy.name}, so only they can run it. Make a copy to run it as yourself.`);

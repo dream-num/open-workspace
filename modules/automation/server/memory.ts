@@ -384,6 +384,9 @@ export function memoryAutomation(): AutomationRepository {
       });
       return pruned;
     },
+    async workspacesWithDocumentRuns() {
+      return [...new Set([...state.documentRuns.values()].map((run) => run.workspace))];
+    },
 
     async atomically(change) {
       if (inside.getStore()) return change(store);

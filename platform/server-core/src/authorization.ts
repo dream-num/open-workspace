@@ -45,9 +45,11 @@ export interface AudienceGain {
 
 /** Policy restrictions attached to a resource (e.g., from BP30 sensitivity labels), independent of ownership. */
 export interface PlacementRestrictions {
-  /** Refuses granting access to disallowed subjects (such as guests or external users). */
+  /** Denies every action to this caller (e.g., an existing guest accessing a file after a noExternalSharing label is applied). */
+  denyAll?: boolean;
+  /** Refuses granting access to disallowed subjects (such as guests, groups containing guests, or external users). */
   permitsGrant?(subject: Subject): Promise<boolean>;
-  /** Hard action overrides (such as `{ download: false, export: false, print: false }`). */
+  /** Hard action overrides evaluated before any container positive override (such as `{ download: false, export: false, print: false }`). */
   actions?: Partial<Record<Action, boolean>>;
   /** Custom refusal error explaining which label or policy blocked the action or grant. */
   refusal?(action?: Action): WorkspaceError;

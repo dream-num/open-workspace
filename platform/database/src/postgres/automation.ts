@@ -395,6 +395,9 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
       `, [workspace, cutoffAt]);
       return result.rowCount ?? 0;
     },
+    async workspacesWithDocumentRuns(on) {
+      return (await on.query<{ workspace_id: string }>("SELECT DISTINCT workspace_id FROM automation_document_runs")).rows.map((row) => row.workspace_id);
+    },
   }, { lock: "automation", readJoins: ["documentFlow", "documentRun"] });
   return { ...store, withTransactionReads: read => withTransactionReads(database, read) };
 }

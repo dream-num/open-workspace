@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { SIGNED_IN_ROUTE, connectorSignIns, type ConnectorSignInKind, type ConnectorView, type OfferedConnector } from "@open-workspace/automation-contracts/connectors";
 import type {
-  DataConnectionKind, DataConnectionView, PersonalConnectionPolicy, PersonalOutboundWritePolicy,
+  DataConnectionView, PersonalConnectionPolicy, PersonalOutboundWritePolicy,
 } from "@open-workspace/automation-contracts/data-sync";
 import { api } from "./api";
 import type { AppPageProps, ConnectionManagerProps } from "@open-workspace/client-core/apps";
@@ -335,9 +335,8 @@ function PersonalDataConnectionsSection() {
 function AddPersonalDataConnectionDialog({ onClose, onDone }: { onClose(): void; onDone(): void }) {
   const t = useT();
   const [name, setName] = useState("");
-  const [kind, setKind] = useState<DataConnectionKind>("http");
+  const [kind, setKind] = useState<"http" | "postgres">("http");
   const [address, setAddress] = useState("");
-  const [sqlitePath, setSqlitePath] = useState("");
   const [pgHost, setPgHost] = useState("");
   const [pgPort, setPgPort] = useState("5432");
   const [pgDatabase, setPgDatabase] = useState("");
@@ -348,23 +347,20 @@ function AddPersonalDataConnectionDialog({ onClose, onDone }: { onClose(): void;
 
   const valid = Boolean(name.trim()) && (
     kind === "http" ? Boolean(address.trim())
-      : kind === "sqlite" ? Boolean(sqlitePath.trim())
-        : Boolean(pgHost.trim() && pgDatabase.trim())
+      : Boolean(pgHost.trim() && pgDatabase.trim())
   );
 
   return <Dialog title={t("flows.datasync.personal.add")} action={t("flows.connectors.add")} disabled={!valid} onClose={onClose}
     onSubmit={async () => {
-      const config = kind === "sqlite"
-        ? { sqlitePath: sqlitePath.trim() }
-        : kind === "postgres"
-          ? { host: pgHost.trim(), port: Number(pgPort) || 5432, database: pgDatabase.trim(), ...(pgUser.trim() ? { user: pgUser.trim() } : {}) }
-          : { authKind: secret.trim() ? (authScheme.trim().toLowerCase() === "bearer" ? "bearer" : "header") : "none", ...(authHeader.trim() ? { headerName: authHeader.trim() } : {}) };
+      const config = kind === "postgres"
+        ? { host: pgHost.trim(), port: Number(pgPort) || 5432, database: pgDatabase.trim(), ...(pgUser.trim() ? { user: pgUser.trim() } : {}) }
+        : { authKind: secret.trim() ? (authScheme.trim().toLowerCase() === "bearer" ? "bearer" : "header") : "none", ...(authHeader.trim() ? { headerName: authHeader.trim() } : {}) };
       await api.createDataConnection({
         layer: "personal",
         kind,
         name: name.trim(),
         accessMode: "read_only",
-        address: kind === "sqlite" ? sqlitePath.trim() : kind === "postgres" ? `${pgHost.trim()}:${Number(pgPort) || 5432}/${pgDatabase.trim()}` : address.trim(),
+        address: kind === "postgres" ? `${pgHost.trim()}:${Number(pgPort) || 5432}/${pgDatabase.trim()}` : address.trim(),
         config,
         ...(secret.trim() ? { secret: secret.trim() } : {}),
       });
@@ -373,10 +369,9 @@ function AddPersonalDataConnectionDialog({ onClose, onDone }: { onClose(): void;
     <p>{t("flows.datasync.personal.addLead")}</p>
     <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={120} onChange={(e) => setName(e.target.value)}/></label>
     <label className="fl-conn-field">{t("flows.datasync.kindLabel")}
-      <select value={kind} onChange={(e) => setKind(e.target.value as DataConnectionKind)}>
+      <select value={kind} onChange={(e) => setKind(e.target.value as "http" | "postgres")}>
         <option value="http">{t("flows.datasync.kind.http")}</option>
         <option value="postgres">{t("flows.datasync.kind.postgres")}</option>
-        <option value="sqlite">{t("flows.datasync.kind.sqlite")}</option>
       </select>
     </label>
     {kind === "http" && <>
@@ -386,7 +381,6 @@ function AddPersonalDataConnectionDialog({ onClose, onDone }: { onClose(): void;
         <label className="fl-conn-field">{t("flows.datasync.authScheme")}<input value={authScheme} onChange={(e) => setAuthScheme(e.target.value)}/></label>
       </div>
     </>}
-    {kind === "sqlite" && <label className="fl-conn-field">{t("flows.datasync.sqlitePath")}<input value={sqlitePath} placeholder={t("flows.datasync.placeholder.sqlitePath")} onChange={(e) => setSqlitePath(e.target.value)}/></label>}
     {kind === "postgres" && <>
       <div className="fl-conn-fields">
         <label className="fl-conn-field">{t("flows.datasync.pgHost")}<input value={pgHost} onChange={(e) => setPgHost(e.target.value)}/></label>

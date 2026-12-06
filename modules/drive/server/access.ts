@@ -108,6 +108,7 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
         if (!current.names.includes(def.name)) current.names.push(def.name);
         byFile.set(row.fileId, current);
       }
+      const callerIsGuest = caller.context?.role === "guest" && caller.context.actor.kind !== "service";
       for (const [fileId, rule] of byFile) {
         const existing = placed.get(fileId);
         if (!existing) continue;
@@ -115,11 +116,24 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
         placed.set(fileId, {
           ...existing,
           restrictions: {
+            ...(rule.noExternalSharing && callerIsGuest ? { denyAll: true } : {}),
             ...(rule.noDownload ? { actions: { download: false, export: false, print: false } } : {}),
             ...(rule.noExternalSharing ? {
               async permitsGrant(subject) {
-                if (subject.kind === "members" || subject.kind === "group") return true;
-                if (subject.kind !== "user") return true;
+                // "members" reaches active non-guest organization members only (authorization/service.ts).
+                if (subject.kind === "members") return true;
+                if (subject.kind === "group") {
+                  if (!memberships?.groupMemberUsers || !memberships?.roles) return false;
+                  const memberIds = await memberships.groupMemberUsers(caller.workspace, subject.id);
+                  if (!memberIds.length) return true;
+                  const roles = await memberships.roles(caller.workspace, memberIds);
+                  for (const uid of memberIds) {
+                    const role = roles.get(uid);
+                    if (!role || role === "guest") return false;
+                  }
+                  return true;
+                }
+                if (subject.kind !== "user") return false;
                 if (memberships) {
                   const membership = memberships.membership
                     ? await memberships.membership(caller.workspace, subject.id)
@@ -131,8 +145,8 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
               },
             } : {}),
             refusal(action) {
-              if (action === "share") {
-                return new WorkspaceError("forbidden", `Sensitivity label "${labelList}" prohibits sharing this file outside the organization.`);
+              if (rule.noExternalSharing && (action === "share" || callerIsGuest)) {
+                return new WorkspaceError("forbidden", `Sensitivity label "${labelList}" prohibits sharing or accessing this file outside the organization.`);
               }
               return new WorkspaceError("forbidden", `Sensitivity label "${labelList}" prohibits downloading, exporting, or printing this file.`);
             },

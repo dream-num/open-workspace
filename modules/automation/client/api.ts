@@ -115,6 +115,10 @@ export const api = {
   personalDataPolicy: () => callCapability<{ allowed: boolean; policy: PersonalConnectionPolicy; outboundWritePolicy: PersonalOutboundWritePolicy; reason?: string }>("automation.dataconnection.personal.policy", {}),
   dataConnections: (layer?: "organization" | "department" | "personal") =>
     callCapability<{ connections: DataConnectionView[] }>("automation.dataconnection.list", layer ? { layer } : {}),
+  personalDataConnectionsAdmin: () =>
+    callCapability<{ connections: DataConnectionView[] }>("automation.dataconnection.personal.list", {}),
+  disablePersonalDataConnection: (id: string, enabled = false, reason?: string) =>
+    callCapability<DataConnectionView>("automation.dataconnection.personal.disable", { id, enabled, ...(reason ? { reason } : {}) }),
   createDataConnection: (input: object) => callCapability<DataConnectionView>("automation.dataconnection.create", input),
   updateDataConnection: (input: object) => callCapability<DataConnectionView>("automation.dataconnection.update", input),
   deleteDataConnection: (id: string) => callCapability<{ deleted: string }>("automation.dataconnection.delete", { id }),

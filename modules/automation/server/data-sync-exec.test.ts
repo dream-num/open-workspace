@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
-  assertWithinRunWindow, compileParameterizedSql, ConnectionConcurrencyLimiter, detectSchemaDrift,
-  extractReferencedTables, inferSchema, projectRows, validateRunWindow, validateSqlQuery,
+  assertWithinRunWindow, buildSafeHttpTargetUrl, compileParameterizedSql, ConnectionConcurrencyLimiter,
+  detectSchemaDrift, executeDatabaseQuery, extractReferencedTables, inferSchema, parsePostgresUrlSafe,
+  projectRows, validateRunWindow, validateSqlQuery, validateSqlitePath,
 } from "./data-sync-exec.ts";
+import type { StoredDataConnection } from "./repository.ts";
 
 test("BP52 SQL validator enforces read-only, single statement, and allowedTables", () => {
   validateSqlQuery("SELECT id, name FROM orders WHERE dept = :dept", { readOnly: true, allowedTables: ["orders"] });
@@ -33,6 +39,235 @@ test("BP52 SQL validator enforces read-only, single statement, and allowedTables
   );
   // Table names inside string literals/comments are ignored
   assert.deepEqual(extractReferencedTables("SELECT 'FROM payroll' AS note FROM orders -- JOIN secrets"), ["orders"]);
+});
+
+test("BP52 SQL lexer & parser block all 7 exploit bypass vectors", async () => {
+  // Vector 1: Escape strings (E'...') and Unicode escapes (U&'...')
+  assert.throws(
+    () => validateSqlQuery("SELECT E'foo\\' ; DROP TABLE orders --' FROM orders", { readOnly: true, allowedTables: ["orders"] }),
+    /escape string/i,
+  );
+  assert.throws(
+    () => validateSqlQuery("SELECT e'bar\\' FROM orders", { readOnly: true, allowedTables: ["orders"] }),
+    /escape string/i,
+  );
+  assert.throws(
+    () => validateSqlQuery("SELECT U&'foo' FROM orders", { readOnly: true, allowedTables: ["orders"] }),
+    /Unicode escape/i,
+  );
+
+  // Vector 2: Dollar-quoted strings ($$...$$ and $tag$...$tag$)
+  assert.throws(
+    () => validateSqlQuery("SELECT $$hello; DROP TABLE orders$$ FROM orders", { readOnly: true, allowedTables: ["orders"] }),
+    /Dollar-quoted/i,
+  );
+  assert.throws(
+    () => validateSqlQuery("SELECT $tag$payload$tag$ FROM orders", { readOnly: true, allowedTables: ["orders"] }),
+    /Dollar-quoted/i,
+  );
+
+  // Vector 3: Nested block comments & non-standard SQLite quoting ([table], `table`) & unbalanced parens
+  assert.throws(
+    () => validateSqlQuery("SELECT * FROM orders /* outer /* nested */ */", { readOnly: true, allowedTables: ["orders"] }),
+    /Nested SQL block comments/i,
+  );
+  assert.throws(
+    () => validateSqlQuery("SELECT * FROM [secret_users]", { readOnly: true, allowedTables: ["orders"] }),
+    /Non-standard SQL quoting/i,
+  );
+  assert.throws(
+    () => validateSqlQuery("SELECT * FROM `secret_users`", { readOnly: true, allowedTables: ["orders"] }),
+    /Non-standard SQL quoting/i,
+  );
+  assert.throws(
+    () => validateSqlQuery("SELECT * FROM orders) UNION SELECT * FROM orders", { readOnly: true, allowedTables: ["orders"] }),
+    /Unbalanced parentheses/i,
+  );
+
+  // Vector 4: Trailing `--` comment MUST be stripped BEFORE LIMIT wrapping so rowLimit cannot be bypassed!
+  const clean = validateSqlQuery("SELECT id FROM orders -- trailing comment", { readOnly: true, allowedTables: ["orders"] });
+  assert.equal(clean.includes("--"), false, "validated SQL must strip all line comments before LIMIT wrapping");
+
+  const dir = mkdtempSync(join(tmpdir(), "ow-bp52-limit-"));
+  try {
+    const dbPath = join(dir, "limit.sqlite");
+    const db = new DatabaseSync(dbPath);
+    db.exec("CREATE TABLE items (id INTEGER PRIMARY KEY); INSERT INTO items VALUES (1),(2),(3),(4),(5);");
+    db.close();
+    const fakeConn: StoredDataConnection = {
+      workspace: "default",
+      id: "c1",
+      layer: "organization",
+      name: "Test SQLite",
+      description: "",
+      kind: "sqlite",
+      address: `sqlite://${dbPath}`,
+      config: { sqlitePath: dbPath },
+      accessMode: "read_only",
+      allowAdhocSql: false,
+      maxConcurrentQueries: 2,
+      enabled: true,
+      runCount: 0,
+      version: 1,
+      createdAt: 0,
+      createdBy: "ada",
+      updatedAt: 0,
+      updatedBy: "ada",
+    };
+    const res = await executeDatabaseQuery({
+      connection: fakeConn,
+      spec: { queryTemplate: "SELECT id FROM items -- comment trying to eat LIMIT" },
+      boundParams: {},
+      readOnly: true,
+      allowedTables: ["items"],
+      allowedColumns: ["id"],
+      rowLimit: 2,
+      rules: { privateNetworks: true, loopback: true },
+    });
+    assert.equal(res.rows.length, 2);
+    assert.equal(res.truncated, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Vector 5: Comma-separated joins, parenthesized joins, subqueries, scalar-fn subqueries, and DML targets
+  assert.throws(
+    () => validateSqlQuery("SELECT * FROM orders, secret_users", { readOnly: true, allowedTables: ["orders"] }),
+    /secret_users/,
+  );
+  assert.throws(
+    () => validateSqlQuery("SELECT * FROM (orders, secret_users)", { readOnly: true, allowedTables: ["orders"] }),
+    /secret_users/,
+  );
+  assert.throws(
+    () => validateSqlQuery("SELECT * FROM orders WHERE id IN (SELECT id FROM secret_users)", { readOnly: true, allowedTables: ["orders"] }),
+    /secret_users/,
+  );
+  assert.throws(
+    () => validateSqlQuery("SELECT EXTRACT(YEAR FROM (SELECT created_at FROM secret_users)) FROM orders", { readOnly: true, allowedTables: ["orders"] }),
+    /secret_users/,
+  );
+  assert.throws(
+    () => validateSqlQuery("INSERT INTO secret_users (name) VALUES (:n)", { readOnly: false, allowedTables: ["orders"] }),
+    /secret_users/,
+  );
+  assert.throws(
+    () => validateSqlQuery("UPDATE secret_users SET name = :n WHERE id = :id", { readOnly: false, allowedTables: ["orders"] }),
+    /secret_users/,
+  );
+  assert.throws(
+    () => validateSqlQuery("DELETE FROM secret_users WHERE id = :id", { readOnly: false, allowedTables: ["orders"] }),
+    /secret_users/,
+  );
+  assert.throws(
+    () => validateSqlQuery("DELETE FROM orders USING secret_users WHERE orders.id = secret_users.id", { readOnly: false, allowedTables: ["orders"] }),
+    /secret_users/,
+  );
+
+  // Vector 6: Schema-qualified table names NEVER match CTE names and NEVER bypass allowedTables!
+  assert.throws(
+    () => validateSqlQuery("WITH secret_users AS (SELECT 1) SELECT * FROM main.secret_users", { readOnly: true, allowedTables: ["orders"] }),
+    /main\.secret_users/,
+  );
+  assert.throws(
+    () => validateSqlQuery("WITH orders AS (SELECT 1) SELECT * FROM public.orders", { readOnly: true, allowedTables: ["orders"] }),
+    /public\.orders/,
+  );
+
+  // Vector 7: System catalogs & dangerous DB functions blocked unconditionally
+  for (const bad of [
+    "SELECT pg_read_file('/etc/passwd')",
+    "SELECT * FROM pg_shadow",
+    "SELECT * FROM pg_catalog.pg_tables",
+    "SELECT * FROM information_schema.tables",
+    "SELECT lo_import('/etc/passwd')",
+    "SELECT * FROM dblink('dbname=postgres', 'SELECT 1') AS t(a int)",
+    "SELECT query_to_xml('SELECT 1', true, false, '')",
+    "SELECT * FROM sqlite_master",
+    "SELECT * FROM sqlite_schema",
+    "SELECT * FROM sqlite_temp_master",
+    "SELECT load_extension('/tmp/evil.so')",
+    "SELECT * FROM pragma_table_info('users')",
+  ]) {
+    assert.throws(
+      () => validateSqlQuery(bad, { readOnly: true }),
+      /not permitted|forbidden/i,
+      `Expected dangerous query to be rejected: ${bad}`,
+    );
+  }
+});
+
+test("BP52 SQLite path validator blocks relative paths, URIs, symlinks into WORKSPACE_DATA, missing read-only files, and honors allowlist", () => {
+  const root = mkdtempSync(join(tmpdir(), "ow-bp52-paths-"));
+  try {
+    const dataDir = join(root, "workspace-data");
+    const allowedDir = join(root, "allowed-sqlite");
+    const otherDir = join(root, "other-host");
+    mkdirSync(dataDir);
+    mkdirSync(allowedDir);
+    mkdirSync(otherDir);
+
+    const internalDb = join(dataDir, "workspace.db");
+    const allowedDb = join(allowedDir, "analytics.sqlite");
+    const outsideDb = join(otherDir, "secret.sqlite");
+    writeFileSync(internalDb, "");
+    writeFileSync(allowedDb, "");
+    writeFileSync(outsideDb, "");
+
+    // Symlink placed inside allowedDir pointing into workspace-data/workspace.db!
+    const symlinkToInternal = join(allowedDir, "sneaky-link.sqlite");
+    symlinkSync(internalDb, symlinkToInternal);
+
+    const rules = { privateNetworks: true, loopback: true };
+
+    // Relative path rejected
+    assert.throws(() => validateSqlitePath(".data/workspace.db", rules, { workspaceDataDir: dataDir }), /absolute/i);
+    // SQLite URI & :memory: rejected
+    assert.throws(() => validateSqlitePath(`file:${allowedDb}?mode=ro`, rules, { workspaceDataDir: dataDir }), /URI|memory/i);
+    assert.throws(() => validateSqlitePath(":memory:", rules, { workspaceDataDir: dataDir }), /URI|memory/i);
+    // Direct workspace data dir rejected
+    assert.throws(() => validateSqlitePath(internalDb, rules, { workspaceDataDir: dataDir }), /internal database/i);
+    // Symlink into workspace data dir rejected via realpathSync even inside allowlist!
+    assert.throws(
+      () => validateSqlitePath(symlinkToInternal, rules, { workspaceDataDir: dataDir, allowedSqliteDirs: [allowedDir], requireExists: true }),
+      /internal database/i,
+    );
+    // Non-existent file rejected when requireExists is true (never silently creates host files!)
+    assert.throws(
+      () => validateSqlitePath(join(allowedDir, "does-not-exist.sqlite"), rules, { workspaceDataDir: dataDir, requireExists: true }),
+      /does not exist/i,
+    );
+    // Allowlist rejects outsideDb and permits allowedDb
+    assert.throws(
+      () => validateSqlitePath(outsideDb, rules, { workspaceDataDir: dataDir, allowedSqliteDirs: [allowedDir], requireExists: true }),
+      /WORKSPACE_DATA_SYNC_SQLITE_DIR/i,
+    );
+    const okPath = validateSqlitePath(allowedDb, rules, { workspaceDataDir: dataDir, allowedSqliteDirs: [allowedDir], requireExists: true });
+    assert.ok(okPath.endsWith("analytics.sqlite"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("BP52 HTTP path builder URL-encodes parameters, blocks traversal/query injection, and confines base pathname", () => {
+  const base = new URL("https://api.example.com/api/v1");
+  const ok = buildSafeHttpTargetUrl(base, "/orders/{{id}}", { id: "ord 42?admin=1" }, { region: "East" });
+  assert.equal(ok.origin, "https://api.example.com");
+  assert.equal(ok.pathname, "/api/v1/orders/ord%2042%3Fadmin%3D1");
+  assert.equal(ok.searchParams.get("region"), "East");
+  assert.equal(ok.searchParams.get("admin"), null);
+
+  // Path traversal rejected
+  assert.throws(() => buildSafeHttpTargetUrl(base, "/orders/{{id}}", { id: "../../admin" }), /traversal|disallowed/i);
+  assert.throws(() => buildSafeHttpTargetUrl(base, "/orders/{{id}}", { id: ".." }), /traversal|disallowed/i);
+  assert.throws(() => buildSafeHttpTargetUrl(base, "/../../etc/passwd", {}), /traversal/i);
+  assert.throws(() => buildSafeHttpTargetUrl(base, "/orders?admin=true", {}), /queryParams/i);
+
+  // Postgres URL parser never leaks raw secret password on malformed input
+  assert.throws(
+    () => parsePostgresUrlSafe("postgres://user:SUPER_SECRET_PW@[bad-host"),
+    (err: unknown) => err instanceof Error && !err.message.includes("SUPER_SECRET_PW"),
+  );
 });
 
 test("BP52 parameterized SQL compiler binds :named and $1 parameters without string interpolation and preserves ::type casts", () => {

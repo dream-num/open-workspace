@@ -131,19 +131,20 @@ test.describe("BP52 Data Sync in Flows", () => {
         subjectId: "local-user",
       });
 
-      // 3. Member Settings › Connections: verify Personal data connections section & add a personal connection.
+      // 3. Member Settings › Connections: verify Personal data connections section (no SQLite option!) & add a personal HTTP connection.
       await page.goto("/#/connections");
       await expect(page.getByRole("heading", { name: "Personal data connections" })).toBeVisible();
       await assertNoHorizontalOverflow(page, "Connections desktop");
       await page.getByRole("button", { name: "Add personal data connection" }).click();
       const personalDialog = page.getByRole("dialog", { name: "Add personal data connection" });
-      await personalDialog.getByLabel("Name", { exact: true }).fill("My Personal Local DB");
-      await personalDialog.getByLabel("Type").selectOption("sqlite");
-      await personalDialog.getByLabel("SQLite database path").fill(dbPath);
+      await expect(personalDialog.getByLabel("Type").locator("option[value='sqlite']")).toHaveCount(0);
+      await personalDialog.getByLabel("Name", { exact: true }).fill("My Personal API");
+      await personalDialog.getByLabel("Type").selectOption("http");
+      await personalDialog.getByLabel("Base URL").fill(SERVER);
       await personalDialog.getByRole("button", { name: "Add", exact: true }).click();
-      await expect(page.getByText("My Personal Local DB")).toBeVisible();
+      await expect(page.getByText("My Personal API")).toBeVisible();
       const allConnsAfter = await capability<{ connections: { id: string; name: string }[] }>(request, "automation.dataconnection.list", { layer: "personal" });
-      const personalConn = allConnsAfter.connections.find((c) => c.name === "My Personal Local DB");
+      const personalConn = allConnsAfter.connections.find((c) => c.name === "My Personal API");
       expect(personalConn).toBeTruthy();
       createdConnections.push(personalConn!.id);
 

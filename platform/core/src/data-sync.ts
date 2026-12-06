@@ -23,9 +23,11 @@ export interface FileSyncFreshness {
   canSyncNow?: boolean;
 }
 
-/** A permitted data node summary exposed to Copilot and Workspace Agent (never contains connection address, credentials, or SQL). */
+/** A permitted data node (or caller's own personal connection) exposed to Copilot and Workspace Agent (never contains credentials or SQL). */
 export interface CopilotDataNode {
   id: string;
+  /** Present when this entry represents a caller's own Layer 3 personal connection rather than a published org/dept node. */
+  connectionId?: string;
   name: string;
   icon: string;
   description: string;

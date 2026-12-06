@@ -135,8 +135,9 @@ export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
   const load = useCallback(async () => {
     setProblem("");
     try {
-      const [allConns, allNodes, depts, grps, mems, lbls] = await Promise.all([
+      const [allConns, allPersonal, allNodes, depts, grps, mems, lbls] = await Promise.all([
         api.dataConnections().then((r) => r.connections, () => [] as DataConnectionView[]),
+        isOrgAdmin ? api.personalDataConnectionsAdmin().then((r) => r.connections, () => [] as DataConnectionView[]) : Promise.resolve([] as DataConnectionView[]),
         api.adminDataNodes().then((r) => r.nodes, () => [] as DataNodeAdminView[]),
         api.departments(),
         api.groups(),
@@ -144,7 +145,7 @@ export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
         api.labels(),
       ]);
       setConnections(allConns.filter((c) => c.layer !== "personal"));
-      setPersonalConnections(allConns.filter((c) => c.layer === "personal"));
+      setPersonalConnections(allPersonal);
       setNodes(allNodes);
       setDepartments(depts);
       setGroups(grps);
@@ -153,7 +154,7 @@ export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
     } catch (error) {
       setProblem(errorText(error));
     }
-  }, []);
+  }, [isOrgAdmin]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -331,8 +332,8 @@ export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
                 <div className="fl-conn-actions">
                   {canManageGrants && <button type="button" className="ad-button" onClick={() => setGrantsFor(node)}><ShieldCheck size={16}/>{t("flows.datasync.grants")}</button>}
                   <button type="button" className="ad-button" onClick={() => setVersionsFor(node)}><History size={16}/>{t("flows.datasync.versions")}</button>
-                  {canManageConnections && <button type="button" className="ad-button" onClick={() => setEditingNode(node)}><Pencil size={16}/>{t("flows.datasync.edit")}</button>}
-                  {canManageConnections && <button type="button" className="ad-button" onClick={() => void act(() => api.updateDataNode({ id: node.id, enabled: !node.enabled }))}>
+                  {canManageConnections && (isOrgAdmin || node.layer === "department") && <button type="button" className="ad-button" onClick={() => setEditingNode(node)}><Pencil size={16}/>{t("flows.datasync.edit")}</button>}
+                  {canManageConnections && (isOrgAdmin || node.layer === "department") && <button type="button" className="ad-button" onClick={() => void act(() => api.updateDataNode({ id: node.id, enabled: !node.enabled }))}>
                     {t(node.enabled ? "flows.connectors.turnOff" : "flows.connectors.turnOn")}
                   </button>}
                 </div>
@@ -380,7 +381,7 @@ export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
               <td><span className={`fl-badge ${conn.enabled ? "done" : "failed"}`}>{t(conn.enabled ? "flows.datasync.enabled" : "flows.datasync.disabled")}</span></td>
               <td>
                 <div className="fl-conn-actions">
-                  {conn.enabled && <button type="button" className="ad-button" onClick={() => void act(() => api.updateDataConnection({ id: conn.id, enabled: false, disabledReason: "Disabled by organization administrator." }), t("flows.datasync.disabledNotice"))}>
+                  {conn.enabled && <button type="button" className="ad-button" onClick={() => void act(() => api.disablePersonalDataConnection(conn.id, false, "Disabled by organization administrator."), t("flows.datasync.disabledNotice"))}>
                     {t("flows.datasync.killSwitch")}
                   </button>}
                 </div>
@@ -479,7 +480,7 @@ function CreateConnectionModal({
         config,
         ...(secret.trim() ? { secret: secret.trim() } : {}),
         maxConcurrentQueries: Math.max(1, Number(maxConcurrentQueries) || DEFAULT_MAX_CONCURRENT_QUERIES),
-        ...(useWindow ? { allowedRunWindow: { startHour: Number(startHour) || 0, endHour: Number(endHour) || 23, timezone: timezone.trim() || "UTC" } } : {}),
+        ...(useWindow ? { allowedRunWindow: { startHour: startHour === "" ? 0 : Number(startHour), endHour: endHour === "" ? 23 : Number(endHour), timezone: timezone.trim() || "UTC" } } : {}),
         allowAdhocSql,
       });
       onDone();
@@ -506,7 +507,7 @@ function CreateConnectionModal({
       </select>
     </label>}
     <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={120} onChange={(e) => setName(e.target.value)}/></label>
-    {kind === "sqlite" && <label className="fl-conn-field">{t("flows.datasync.sqlitePath")}<input value={sqlitePath} onChange={(e) => setSqlitePath(e.target.value)}/></label>}
+    {kind === "sqlite" && <label className="fl-conn-field">{t("flows.datasync.sqlitePath")}<input value={sqlitePath} placeholder={t("flows.datasync.placeholder.sqlitePath")} onChange={(e) => setSqlitePath(e.target.value)}/></label>}
     {kind === "postgres" && <>
       <div className="fl-conn-fields">
         <label className="fl-conn-field">{t("flows.datasync.pgHost")}<input value={pgHost} onChange={(e) => setPgHost(e.target.value)}/></label>
@@ -533,7 +534,7 @@ function CreateConnectionModal({
     <label className="fl-conn-check"><input type="checkbox" checked={useWindow} onChange={(e) => setUseWindow(e.target.checked)}/>{t("flows.datasync.enableRunWindow")}</label>
     {useWindow && <div className="fl-conn-fields">
       <label className="fl-conn-field">{t("flows.datasync.startHour")}<input type="number" min={0} max={23} value={startHour} onChange={(e) => setStartHour(e.target.value)}/></label>
-      <label className="fl-conn-field">{t("flows.datasync.endHour")}<input type="number" min={0} max={23} value={endHour} onChange={(e) => setEndHour(e.target.value)}/></label>
+      <label className="fl-conn-field">{t("flows.datasync.endHour")}<input type="number" min={0} max={24} value={endHour} onChange={(e) => setEndHour(e.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.datasync.timezone")}<input value={timezone} onChange={(e) => setTimezone(e.target.value)}/></label>
     </div>}
     {kind !== "http" && <label className="fl-conn-check"><input type="checkbox" checked={allowAdhocSql} onChange={(e) => setAllowAdhocSql(e.target.checked)}/>{t("flows.datasync.allowAdhocSql")}</label>}

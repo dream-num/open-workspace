@@ -198,7 +198,8 @@ export interface DataNodeAdminView {
   enabled: boolean;
   disabledReason?: string;
   adminContact?: string;
-  spec: DataNodeSpec;
+  /** Omitted for delegated department admins viewing organization-layer nodes for onward granting (never leaks SQL/HTTP specs). */
+  spec?: DataNodeSpec;
   parameterSchema: DataNodeParameterField[];
   callerBindings: Record<string, CallerBindingTarget>;
   allowedTables: string[];
@@ -412,7 +413,7 @@ export const dataNodeSpecSchema: JsonSchema = {
 export const dataNodeAdminViewSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "connectionId", "layer", "name", "icon", "description", "kind", "accessMode", "currentVersion", "enabled", "spec", "parameterSchema", "callerBindings", "allowedTables", "allowedColumns", "rowLimit", "createdAt", "createdBy", "updatedAt", "updatedBy"],
+  required: ["id", "connectionId", "layer", "name", "icon", "description", "kind", "accessMode", "currentVersion", "enabled", "parameterSchema", "callerBindings", "allowedTables", "allowedColumns", "rowLimit", "createdAt", "createdBy", "updatedAt", "updatedBy"],
   properties: {
     id: { type: "string" },
     connectionId: { type: "string" },

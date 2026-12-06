@@ -1,6 +1,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
+import { realpathSync, statSync } from "node:fs";
 import { isIP } from "node:net";
-import { resolve as resolvePath } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve as resolvePath } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import pg from "pg";
 import {
@@ -14,126 +15,690 @@ import type { StoredDataConnection } from "./repository.ts";
 
 /*
  * Query & HTTP execution engine for BP52 Data Sync in Flows (section 4.1 & 4.2):
- * - Strict parameterized SQL compilation (:param or $1..$N -> bound parameters, NEVER string interpolation)
- * - Read-only SQL enforcement, single-statement check, allowedTables/allowedColumns enforcement, rowLimit wrapper
- * - SQLite via Node built-in `node:sqlite` (DatabaseSync) and PostgreSQL via existing `pg` dependency
- * - HTTP via guarded `outside.ts` transport obeying deployment SSRF / private-network rules
- * - Per-connection `maxConcurrentQueries` concurrency cap and `allowedRunWindow` timezone guard
- * - Deterministic schema inference & drift comparison
+ * - Strict SQL lexer & structural parser: rejects E'...' escape strings, $$...$$/$tag$...$tag$ dollar quotes,
+ *   nested block comments, [table]/`table` non-standard quoting, unbalanced parens, multi-statements,
+ *   system catalogs & dangerous DB functions; strips all comments BEFORE LIMIT wrapping; extracts FULL FROM
+ *   lists (including comma-joins, parenthesized joins, subqueries) and INSERT/UPDATE/DELETE/MERGE write targets;
+ *   never skips schema-qualified table names against CTE names.
+ * - Strict parameterized SQL compilation (:param or $1..$N -> bound parameters, NEVER string interpolation).
+ * - Hardened SQLite path validator (absolute paths only, symlink realpath check, blocks WORKSPACE_DATA & URIs,
+ *   optional deployment allowlist WORKSPACE_DATA_SYNC_SQLITE_DIR, requires existing regular file for read-only).
+ * - PostgreSQL DNS pinning (connects directly to validated IP with TLS SNI servername, preventing DNS rebinding).
+ * - HTTP via guarded `outside.ts` transport with URL-encoded path params and base-path prefix confinement.
+ * - Per-connection `maxConcurrentQueries` concurrency cap and `allowedRunWindow` timezone guard.
+ * - Deterministic schema inference & drift comparison.
  */
 
 const FORBIDDEN_READ_KEYWORDS = new Set([
   "INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE", "ATTACH", "DETACH", "PRAGMA", "COPY",
   "GRANT", "REVOKE", "TRUNCATE", "VACUUM", "REINDEX", "REPLACE", "MERGE", "CALL", "DO", "EXEC", "EXECUTE",
+  "INTO",
+]);
+
+const FORBIDDEN_IDENT_PREFIXES = ["pg_", "sqlite_", "lo_", "dblink", "pragma_"] as const;
+
+const FORBIDDEN_IDENT_EXACT = new Set([
+  "information_schema",
+  "query_to_xml",
+  "query_to_xml_and_xmlschema",
+  "query_to_xmlschema",
+  "query_to_json",
+  "table_to_xml",
+  "table_to_xml_and_xmlschema",
+  "table_to_xmlschema",
+  "cursor_to_xml",
+  "cursor_to_xmlschema",
+  "database_to_xml",
+  "schema_to_xml",
+  "load_extension",
+  "fts3_tokenizer",
+  "readfile",
+  "writefile",
+]);
+
+const FORBIDDEN_FUNC_ONLY = new Set(["edit", "fts5"]);
+
+const SCALAR_FROM_FUNCTIONS = new Set(["EXTRACT", "TRIM", "SUBSTRING", "OVERLAY"]);
+
+const FROM_CLAUSE_TERMINATORS = new Set([
+  "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "FETCH",
+  "UNION", "INTERSECT", "EXCEPT", "WINDOW", "QUALIFY", "FOR",
+  "SET", "VALUES", "RETURNING", "INTO", "WHEN",
+]);
+
+const JOIN_MODIFIERS = new Set(["INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "OUTER", "LATERAL"]);
+
+const ALIAS_STOP_KEYWORDS = new Set([
+  ...FROM_CLAUSE_TERMINATORS,
+  ...JOIN_MODIFIERS,
+  "JOIN", "ON", "USING", "AS",
 ]);
 
 const WEEKDAY_INDEX: Record<string, number> = {
   Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
 };
 
+type SqlToken =
+  | { kind: "word"; value: string; upper: string }
+  | { kind: "quoted_ident"; value: string; raw: string }
+  | { kind: "string"; raw: string }
+  | { kind: "param"; raw: string }
+  | { kind: "cast"; value: "::" }
+  | { kind: "number"; raw: string }
+  | { kind: "punct"; value: string };
+
 /**
- * Masks string literals (`'...'`) and SQL comments (`--...`, `/*...*\/`) with spaces so structural inspection
- * never confuses text inside quotes or comments for SQL tokens or semicolons.
+ * Strictly lexes SQL into typed tokens AND constructs a comment-stripped SQL string with zero comments.
+ * Rejects escape-strings (`E'...'`), dollar-quotes (`$$...$$`, `$tag$...$tag$`), nested block comments,
+ * non-standard SQLite quoting (`[...]` / `` `...` ``), unclosed literals/comments, and unbalanced parentheses.
  */
-export function stripSqlLiteralsAndComments(sql: string): string {
-  let out = "";
+function lexSql(sql: string): { tokens: SqlToken[]; strippedSql: string } {
+  const tokens: SqlToken[] = [];
+  let stripped = "";
+  let parenDepth = 0;
   let i = 0;
+
   while (i < sql.length) {
     const ch = sql[i];
     const next = sql[i + 1];
-    if (ch === "-" && next === "-") {
-      while (i < sql.length && sql[i] !== "\n") { out += " "; i += 1; }
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      out += "  ";
-      i += 2;
-      while (i < sql.length && !(sql[i] === "*" && sql[i + 1] === "/")) { out += " "; i += 1; }
-      if (i < sql.length) { out += "  "; i += 2; }
-      continue;
-    }
-    if (ch === "'") {
-      out += " ";
+
+    // Whitespace
+    if (/\s/.test(ch)) {
+      stripped += ch;
       i += 1;
+      continue;
+    }
+
+    // Line comment `-- ...` -> strip completely so trailing `--` can NEVER comment out LIMIT wrapper!
+    if (ch === "-" && next === "-") {
+      while (i < sql.length && sql[i] !== "\n") i += 1;
+      stripped += " ";
+      continue;
+    }
+
+    // Block comment `/* ... */` -> reject nested `/*` and unclosed `/*`, strip completely!
+    if (ch === "/" && next === "*") {
+      i += 2;
+      let closed = false;
       while (i < sql.length) {
-        if (sql[i] === "'" && sql[i + 1] === "'") { out += "  "; i += 2; continue; }
-        if (sql[i] === "'") { out += " "; i += 1; break; }
-        out += " ";
+        if (sql[i] === "/" && sql[i + 1] === "*") {
+          throw new WorkspaceError("invalid_input", "Nested SQL block comments are not allowed.");
+        }
+        if (sql[i] === "*" && sql[i + 1] === "/") {
+          i += 2;
+          closed = true;
+          break;
+        }
         i += 1;
       }
+      if (!closed) {
+        throw new WorkspaceError("invalid_input", "Unclosed SQL block comment.");
+      }
+      stripped += " ";
       continue;
     }
-    out += ch;
+
+    // Reject non-standard SQLite identifier quoting (`[table]` and `` `table` ``)
+    if (ch === "[" || ch === "]" || ch === "`") {
+      throw new WorkspaceError("invalid_input", "Non-standard SQL quoting ([...] or backticks) is not allowed; use standard ANSI double quotes.");
+    }
+
+    // Standard single-quoted string literal `'...'` (ONLY `''` escapes quotes)
+    if (ch === "'") {
+      const start = i;
+      i += 1;
+      let closed = false;
+      while (i < sql.length) {
+        if (sql[i] === "'" && sql[i + 1] === "'") {
+          i += 2;
+          continue;
+        }
+        if (sql[i] === "'") {
+          i += 1;
+          closed = true;
+          break;
+        }
+        i += 1;
+      }
+      if (!closed) throw new WorkspaceError("invalid_input", "Unclosed SQL string literal.");
+      const raw = sql.slice(start, i);
+      tokens.push({ kind: "string", raw });
+      stripped += raw;
+      continue;
+    }
+
+    // Standard ANSI double-quoted identifier `"..."`
+    if (ch === '"') {
+      const start = i;
+      i += 1;
+      let ident = "";
+      let closed = false;
+      while (i < sql.length) {
+        if (sql[i] === '"' && sql[i + 1] === '"') {
+          ident += '"';
+          i += 2;
+          continue;
+        }
+        if (sql[i] === '"') {
+          i += 1;
+          closed = true;
+          break;
+        }
+        ident += sql[i];
+        i += 1;
+      }
+      if (!closed) throw new WorkspaceError("invalid_input", "Unclosed quoted SQL identifier.");
+      if (!ident) throw new WorkspaceError("invalid_input", "Empty quoted SQL identifier is not allowed.");
+      const raw = sql.slice(start, i);
+      tokens.push({ kind: "quoted_ident", value: ident, raw });
+      stripped += raw;
+      continue;
+    }
+
+    // PostgreSQL type cast `::`
+    if (ch === ":" && next === ":") {
+      tokens.push({ kind: "cast", value: "::" });
+      stripped += "::";
+      i += 2;
+      continue;
+    }
+
+    // Named parameter `:paramName`
+    if (ch === ":" && /[A-Za-z_]/.test(next ?? "")) {
+      let j = i + 1;
+      while (j < sql.length && /[A-Za-z0-9_]/.test(sql[j])) j += 1;
+      const raw = sql.slice(i, j);
+      tokens.push({ kind: "param", raw });
+      stripped += raw;
+      i = j;
+      continue;
+    }
+
+    // Dollar handling: reject dollar-quoted strings (`$$...$$`, `$tag$...$tag$`), allow `$1..$N` positional params
+    if (ch === "$") {
+      if (next === "$") {
+        throw new WorkspaceError("invalid_input", "Dollar-quoted SQL strings ($$...$$) are not allowed.");
+      }
+      if (/[A-Za-z_]/.test(next ?? "")) {
+        throw new WorkspaceError("invalid_input", "Dollar-quoted SQL strings ($tag$...$tag$) are not allowed.");
+      }
+      if (/[1-9]/.test(next ?? "")) {
+        let j = i + 1;
+        while (j < sql.length && /[0-9]/.test(sql[j])) j += 1;
+        if (sql[j] === "$") {
+          throw new WorkspaceError("invalid_input", "Dollar-quoted SQL strings are not allowed.");
+        }
+        const raw = sql.slice(i, j);
+        tokens.push({ kind: "param", raw });
+        stripped += raw;
+        i = j;
+        continue;
+      }
+      throw new WorkspaceError("invalid_input", "Unexpected '$' token in SQL query.");
+    }
+
+    // Identifiers & keywords (reject PostgreSQL escape-string prefix `E'...'` / `e'...'` and `U&'...'`)
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i + 1;
+      while (j < sql.length && /[A-Za-z0-9_]/.test(sql[j])) j += 1;
+      const value = sql.slice(i, j);
+      const upper = value.toUpperCase();
+      if (upper === "E" && sql[j] === "'") {
+        throw new WorkspaceError("invalid_input", "PostgreSQL escape string literals (E'...') are not allowed.");
+      }
+      if (upper === "U" && sql[j] === "&" && (sql[j + 1] === "'" || sql[j + 1] === '"')) {
+        throw new WorkspaceError("invalid_input", "Unicode escape string/identifier literals (U&...) are not allowed.");
+      }
+      tokens.push({ kind: "word", value, upper });
+      stripped += value;
+      i = j;
+      continue;
+    }
+
+    // Numeric literals
+    if (/[0-9]/.test(ch)) {
+      let j = i + 1;
+      while (j < sql.length && /[0-9._eE+-]/.test(sql[j])) {
+        if ((sql[j] === "+" || sql[j] === "-") && sql[j - 1] !== "e" && sql[j - 1] !== "E") break;
+        j += 1;
+      }
+      const raw = sql.slice(i, j);
+      tokens.push({ kind: "number", raw });
+      stripped += raw;
+      i = j;
+      continue;
+    }
+
+    // Parentheses balance tracking
+    if (ch === "(") {
+      parenDepth += 1;
+      tokens.push({ kind: "punct", value: "(" });
+      stripped += "(";
+      i += 1;
+      continue;
+    }
+    if (ch === ")") {
+      parenDepth -= 1;
+      if (parenDepth < 0) {
+        throw new WorkspaceError("invalid_input", "Unbalanced parentheses in SQL query.");
+      }
+      tokens.push({ kind: "punct", value: ")" });
+      stripped += ")";
+      i += 1;
+      continue;
+    }
+
+    // Punctuation & operators
+    tokens.push({ kind: "punct", value: ch });
+    stripped += ch;
     i += 1;
   }
-  return out;
-}
 
-/** Extracts CTE names declared in `WITH name AS (...)` clauses so table checks do not reject CTEs. */
-function extractCteNames(masked: string): Set<string> {
-  const ctes = new Set<string>();
-  const trimmed = masked.trim();
-  if (!/^WITH\b/i.test(trimmed)) return ctes;
-  const regex = /(?:^WITH(?:\s+RECURSIVE)?|,)\s+("?[A-Za-z_][A-Za-z0-9_]*"?)\s*(?:\([^)]*\))?\s+AS\s*\(/gi;
-  for (const match of trimmed.matchAll(regex)) {
-    const name = match[1]?.replaceAll('"', "").toLowerCase();
-    if (name) ctes.add(name);
+  if (parenDepth !== 0) {
+    throw new WorkspaceError("invalid_input", "Unbalanced parentheses in SQL query.");
   }
-  return ctes;
+
+  return { tokens, strippedSql: stripped };
 }
 
-/** Extracts table identifiers referenced after FROM / JOIN in a SQL statement. */
+/**
+ * Masks string literals (`'...'`) and strips SQL comments using the strict lexer so callers inspecting
+ * placeholders never see text inside strings or comments.
+ */
+export function stripSqlLiteralsAndComments(sql: string): string {
+  const { tokens } = lexSql(sql);
+  return tokens
+    .map((tok) => {
+      if (tok.kind === "string") return " ";
+      if (tok.kind === "quoted_ident") return tok.raw;
+      if (tok.kind === "word") return tok.value;
+      if (tok.kind === "param" || tok.kind === "number") return tok.raw;
+      return tok.value;
+    })
+    .join(" ");
+}
+
+function isIdentToken(tok: SqlToken | undefined): tok is Extract<SqlToken, { kind: "word" | "quoted_ident" }> {
+  return tok !== undefined && (tok.kind === "word" || tok.kind === "quoted_ident");
+}
+
+function isPunct(tok: SqlToken | undefined, value: string): boolean {
+  return tok !== undefined && tok.kind === "punct" && tok.value === value;
+}
+
+function isWord(tok: SqlToken | undefined, upper: string): boolean {
+  return tok !== undefined && tok.kind === "word" && tok.upper === upper;
+}
+
+function identValue(tok: Extract<SqlToken, { kind: "word" | "quoted_ident" }>): string {
+  return tok.value;
+}
+
+function findMatchingParen(tokens: readonly SqlToken[], openIndex: number): number {
+  let depth = 0;
+  for (let i = openIndex; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (tok.kind === "punct" && tok.value === "(") depth += 1;
+    else if (tok.kind === "punct" && tok.value === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  throw new WorkspaceError("invalid_input", "Unbalanced parentheses in SQL query.");
+}
+
+interface ParsedTableRef {
+  raw: string;
+  table: string;
+  hasSchema: boolean;
+  nextIndex: number;
+}
+
+function readTableRef(tokens: readonly SqlToken[], start: number): ParsedTableRef | undefined {
+  const first = tokens[start];
+  if (!isIdentToken(first)) return undefined;
+  const parts: string[] = [identValue(first)];
+  let idx = start + 1;
+  while (
+    idx + 1 < tokens.length
+    && isPunct(tokens[idx], ".")
+    && isIdentToken(tokens[idx + 1])
+  ) {
+    parts.push(identValue(tokens[idx + 1] as Extract<SqlToken, { kind: "word" | "quoted_ident" }>));
+    idx += 2;
+  }
+  return {
+    raw: parts.join("."),
+    table: parts[parts.length - 1]!,
+    hasSchema: parts.length > 1,
+    nextIndex: idx,
+  };
+}
+
+/** Checks every token against dangerous system catalogs and DB functions unconditionally. */
+function assertNoDangerousIdentifiers(tokens: readonly SqlToken[]): void {
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (!isIdentToken(tok)) continue;
+    const lower = tok.value.toLowerCase();
+    for (const prefix of FORBIDDEN_IDENT_PREFIXES) {
+      if (lower.startsWith(prefix)) {
+        throw new WorkspaceError("forbidden", `System catalog or database function "${tok.value}" is not permitted in data-sync queries.`);
+      }
+    }
+    if (FORBIDDEN_IDENT_EXACT.has(lower)) {
+      throw new WorkspaceError("forbidden", `System catalog or database function "${tok.value}" is not permitted in data-sync queries.`);
+    }
+    const next = tokens[i + 1];
+    if (next?.kind === "punct" && next.value === "(" && FORBIDDEN_FUNC_ONLY.has(lower)) {
+      throw new WorkspaceError("forbidden", `Database function "${tok.value}()" is not permitted in data-sync queries.`);
+    }
+  }
+}
+
+interface ExtractedTable {
+  raw: string;
+  table: string;
+  hasSchema: boolean;
+}
+
+/**
+ * Recursively parses CTE definitions, FROM lists (including comma-joins and parenthesized joins),
+ * JOIN targets, subqueries, and DML targets (INSERT/UPDATE/DELETE/REPLACE/MERGE) from lexed tokens.
+ * Schema-qualified references (e.g. `main.secret_users`, `public.orders`) NEVER match CTE names.
+ */
+function collectTables(
+  tokens: readonly SqlToken[],
+  inheritedCtes: ReadonlySet<string>,
+  skipTopLevelFrom = false,
+): ExtractedTable[] {
+  const ctes = new Set<string>(inheritedCtes);
+  const found: ExtractedTable[] = [];
+
+  const recordRef = (ref: ParsedTableRef) => {
+    // Only an UNQUALIFIED table name may match a CTE; schema-qualified names ALWAYS hit real tables!
+    if (!ref.hasSchema && ctes.has(ref.table.toLowerCase())) return;
+    found.push({ raw: ref.raw, table: ref.table, hasSchema: ref.hasSchema });
+  };
+
+  /** Parses a comma-separated / JOIN-connected table-factor sequence starting at `start` until clause terminator. */
+  const parseTableFactorList = (start: number, end: number): number => {
+    let i = start;
+    while (i < end) {
+      // Optional LATERAL / ONLY prefix
+      while (i < end && tokens[i].kind === "word" && (tokens[i] as { upper: string }).upper === "LATERAL"
+        || (i < end && tokens[i].kind === "word" && (tokens[i] as { upper: string }).upper === "ONLY")) {
+        i += 1;
+      }
+      if (i >= end) break;
+      const tok = tokens[i];
+
+      if (tok.kind === "punct" && tok.value === "(") {
+        const close = findMatchingParen(tokens, i);
+        const innerStart = i + 1;
+        const innerFirst = tokens[innerStart];
+        if (innerFirst?.kind === "word" && (innerFirst.upper === "SELECT" || innerFirst.upper === "WITH" || innerFirst.upper === "VALUES")) {
+          // Derived table subquery
+          found.push(...collectTables(tokens.slice(innerStart, close), ctes));
+        } else {
+          // Parenthesized join expression e.g. `FROM (orders, secret_users)` or `FROM (a JOIN b ON ...)`
+          parseTableFactorList(innerStart, close);
+        }
+        i = close + 1;
+      } else if (isIdentToken(tok)) {
+        const ref = readTableRef(tokens, i);
+        if (!ref) break;
+        i = ref.nextIndex;
+        if (i < end && isPunct(tokens[i], "(")) {
+          // Table-valued function call in FROM clause (e.g. `FROM func(...)`): record as table ref & scan args!
+          recordRef(ref);
+          const close = findMatchingParen(tokens, i);
+          found.push(...collectTables(tokens.slice(i + 1, close), ctes));
+          i = close + 1;
+        } else {
+          recordRef(ref);
+        }
+      } else {
+        break;
+      }
+
+      // Optional table alias: `[AS] alias [(col1, col2)]`
+      if (i < end && isWord(tokens[i], "AS")) {
+        i += 1;
+        if (i < end && isIdentToken(tokens[i])) i += 1;
+      } else if (i < end) {
+        const maybe = tokens[i];
+        if (maybe && (maybe.kind === "quoted_ident" || (maybe.kind === "word" && !ALIAS_STOP_KEYWORDS.has(maybe.upper)))) {
+          i += 1;
+        }
+      }
+      // Optional column alias list `AS t(a, b)`
+      if (i < end && isPunct(tokens[i], "(")) {
+        const close = findMatchingParen(tokens, i);
+        i = close + 1;
+      }
+
+      // Skip ON predicates and `JOIN ... USING (cols)`; treat PostgreSQL `DELETE ... USING table` as a table list!
+      let parsedUsingTableList = false;
+      while (i < end && (isWord(tokens[i], "ON") || isWord(tokens[i], "USING"))) {
+        const kw = (tokens[i] as { upper: string }).upper;
+        i += 1;
+        if (kw === "USING" && !isPunct(tokens[i], "(")) {
+          parsedUsingTableList = true;
+          break;
+        }
+        while (i < end) {
+          const t = tokens[i];
+          if (t.kind === "punct" && t.value === "(") {
+            const close = findMatchingParen(tokens, i);
+            found.push(...collectTables(tokens.slice(i + 1, close), ctes));
+            i = close + 1;
+            continue;
+          }
+          if (t.kind === "punct" && t.value === ",") break;
+          if (t.kind === "word" && (t.upper === "JOIN" || JOIN_MODIFIERS.has(t.upper) || FROM_CLAUSE_TERMINATORS.has(t.upper))) break;
+          i += 1;
+        }
+      }
+      if (parsedUsingTableList) continue;
+
+      if (i >= end) break;
+      const sep = tokens[i];
+      if (sep.kind === "punct" && sep.value === ",") {
+        i += 1;
+        continue;
+      }
+      if (sep.kind === "word" && (sep.upper === "JOIN" || JOIN_MODIFIERS.has(sep.upper))) {
+        while (i < end && tokens[i].kind === "word" && JOIN_MODIFIERS.has((tokens[i] as { upper: string }).upper)) {
+          i += 1;
+        }
+        if (i < end && tokens[i].kind === "word" && (tokens[i] as { upper: string }).upper === "JOIN") {
+          i += 1;
+          continue;
+        }
+      }
+      break;
+    }
+    return i;
+  };
+
+  let i = 0;
+
+  // 1. Parse leading `WITH [RECURSIVE] cte1 [(cols)] AS [NOT MATERIALIZED|MATERIALIZED] (...) [, cte2 ...]`
+  if (tokens[0]?.kind === "word" && tokens[0].upper === "WITH") {
+    i = 1;
+    if (tokens[i]?.kind === "word" && (tokens[i] as { upper: string }).upper === "RECURSIVE") i += 1;
+    while (i < tokens.length) {
+      const cteTok = tokens[i];
+      if (!isIdentToken(cteTok)) break;
+      const cteName = cteTok.value.toLowerCase();
+      i += 1;
+      // Optional CTE column list `(col1, col2)`
+      if (isPunct(tokens[i], "(")) {
+        i = findMatchingParen(tokens, i) + 1;
+      }
+      if (!isWord(tokens[i], "AS")) break;
+      i += 1;
+      // Optional PostgreSQL `NOT MATERIALIZED` / `MATERIALIZED`
+      if (isWord(tokens[i], "NOT")) i += 1;
+      if (isWord(tokens[i], "MATERIALIZED")) i += 1;
+      if (!isPunct(tokens[i], "(")) break;
+      const close = findMatchingParen(tokens, i);
+      // Scan CTE body (may reference earlier CTEs; recursive CTE may reference itself)
+      ctes.add(cteName);
+      found.push(...collectTables(tokens.slice(i + 1, close), ctes));
+      i = close + 1;
+      if (isPunct(tokens[i], ",")) {
+        i += 1;
+        continue;
+      }
+      break;
+    }
+  }
+
+  // 2. Linear scan of the statement body (recursing into parenthesized subqueries/expressions)
+  while (i < tokens.length) {
+    const tok = tokens[i];
+
+    // Recurse into parenthesized expressions / subqueries (handles WHERE IN (SELECT ...), EXISTS (...), scalar subqueries)
+    if (tok.kind === "punct" && tok.value === "(") {
+      const close = findMatchingParen(tokens, i);
+      const prev = tokens[i - 1];
+      const isScalarFromFn = prev?.kind === "word" && SCALAR_FROM_FUNCTIONS.has(prev.upper);
+      found.push(...collectTables(tokens.slice(i + 1, close), ctes, isScalarFromFn));
+      i = close + 1;
+      continue;
+    }
+
+    if (tok.kind === "word") {
+      // FROM clause (handles single table, comma-separated joins, JOIN chains, derived tables, parenthesized joins)
+      if (tok.upper === "FROM" && !skipTopLevelFrom) {
+        i = parseTableFactorList(i + 1, tokens.length);
+        continue;
+      }
+
+      // Standalone JOIN (e.g. inside unusual clauses)
+      if (tok.upper === "JOIN") {
+        i = parseTableFactorList(i + 1, tokens.length);
+        continue;
+      }
+
+      // DML target: INSERT [OR ...] INTO <table> / REPLACE INTO <table>
+      if (tok.upper === "INSERT" || tok.upper === "REPLACE") {
+        let j = i + 1;
+        if (tokens[j]?.kind === "word" && (tokens[j] as { upper: string }).upper === "OR") j += 2;
+        if (tokens[j]?.kind === "word" && (tokens[j] as { upper: string }).upper === "INTO") j += 1;
+        const ref = readTableRef(tokens, j);
+        if (ref) {
+          recordRef(ref);
+          i = ref.nextIndex;
+          continue;
+        }
+      }
+
+      // DML target: UPDATE [OR ...] [ONLY] <table>
+      if (tok.upper === "UPDATE") {
+        let j = i + 1;
+        if (tokens[j]?.kind === "word" && (tokens[j] as { upper: string }).upper === "OR") j += 2;
+        if (tokens[j]?.kind === "word" && (tokens[j] as { upper: string }).upper === "ONLY") j += 1;
+        const ref = readTableRef(tokens, j);
+        if (ref) {
+          recordRef(ref);
+          i = ref.nextIndex;
+          continue;
+        }
+      }
+
+      // DML target: MERGE INTO [ONLY] <table>
+      if (tok.upper === "MERGE") {
+        let j = i + 1;
+        if (tokens[j]?.kind === "word" && (tokens[j] as { upper: string }).upper === "INTO") j += 1;
+        if (tokens[j]?.kind === "word" && (tokens[j] as { upper: string }).upper === "ONLY") j += 1;
+        const ref = readTableRef(tokens, j);
+        if (ref) {
+          recordRef(ref);
+          i = ref.nextIndex;
+          continue;
+        }
+      }
+    }
+
+    i += 1;
+  }
+
+  return found;
+}
+
+/** Extracts all table identifiers referenced in a SQL statement (FROM, comma-joins, JOINs, subqueries, and DML targets). */
 export function extractReferencedTables(sql: string): string[] {
-  const masked = stripSqlLiteralsAndComments(sql);
-  const ctes = extractCteNames(masked);
-  const tables = new Set<string>();
-  const regex = /\b(?:FROM|JOIN)\s+(?!\()([A-Za-z_"][A-Za-z0-9_".]*)/gi;
-  for (const match of masked.matchAll(regex)) {
-    const raw = match[1]?.replaceAll('"', "").trim();
-    if (!raw) continue;
-    const base = raw.includes(".") ? raw.split(".").pop()! : raw;
-    if (ctes.has(base.toLowerCase())) continue;
-    tables.add(raw);
-  }
-  return [...tables];
+  const { tokens } = lexSql(sql);
+  const refs = collectTables(tokens, new Set());
+  return [...new Set(refs.map((r) => r.raw))];
 }
 
-/** Validates SQL template safety, single-statement rule, read-only guard, and allowedTables. */
+/**
+ * Validates SQL template safety, single-statement rule, read-only guard, dangerous function/catalog blocklist,
+ * and strict `allowedTables` enforcement.
+ * Returns the **comment-stripped** single SQL statement (without trailing semicolon) so wrapping with `LIMIT`
+ * can never be commented out by trailing `--` or `/*`.
+ */
 export function validateSqlQuery(
   queryTemplate: string,
   options: { readOnly: boolean; allowedTables?: readonly string[] },
 ): string {
   const trimmed = queryTemplate.trim();
   if (!trimmed) throw new WorkspaceError("invalid_input", "SQL query cannot be empty.");
-  const masked = stripSqlLiteralsAndComments(trimmed);
-  const strippedTrailing = masked.replace(/;\s*$/, "");
-  if (strippedTrailing.includes(";")) {
+
+  const { tokens, strippedSql } = lexSql(trimmed);
+  if (tokens.length === 0) {
+    throw new WorkspaceError("invalid_input", "SQL query cannot be empty.");
+  }
+
+  // Single-statement enforcement: allow at most ONE semicolon, and ONLY as the final token!
+  let effectiveTokens = tokens;
+  const last = tokens[tokens.length - 1];
+  if (last.kind === "punct" && last.value === ";") {
+    effectiveTokens = tokens.slice(0, -1);
+  }
+  if (effectiveTokens.length === 0) {
+    throw new WorkspaceError("invalid_input", "SQL query cannot be empty.");
+  }
+  if (effectiveTokens.some((tok) => tok.kind === "punct" && tok.value === ";")) {
     throw new WorkspaceError("invalid_input", "Multiple SQL statements are not allowed.");
   }
-  const cleanQuery = trimmed.replace(/;\s*$/, "");
+
+  // Unconditionally block system catalogs & dangerous DB functions (both read and write!)
+  assertNoDangerousIdentifiers(effectiveTokens);
+
   if (options.readOnly) {
-    if (!/^\s*(?:SELECT|WITH)\b/i.test(strippedTrailing)) {
+    const first = effectiveTokens[0];
+    if (first.kind !== "word" || (first.upper !== "SELECT" && first.upper !== "WITH")) {
       throw new WorkspaceError("forbidden", "Only read-only SELECT queries are permitted here.");
     }
-    const tokens = strippedTrailing.match(/\b[A-Za-z_][A-Za-z0-9_]*\b/g) ?? [];
-    for (const token of tokens) {
-      if (FORBIDDEN_READ_KEYWORDS.has(token.toUpperCase())) {
-        throw new WorkspaceError("forbidden", `SQL keyword "${token.toUpperCase()}" is not permitted in a read-only query.`);
+    for (const tok of effectiveTokens) {
+      if (tok.kind === "word" && FORBIDDEN_READ_KEYWORDS.has(tok.upper)) {
+        throw new WorkspaceError("forbidden", `SQL keyword "${tok.upper}" is not permitted in a read-only query.`);
       }
     }
   }
+
   if (options.allowedTables && options.allowedTables.length > 0) {
-    const allowed = new Set(options.allowedTables.map((t) => t.toLowerCase()));
-    const referenced = extractReferencedTables(cleanQuery);
-    for (const table of referenced) {
-      const lower = table.toLowerCase();
-      const unqualified = lower.includes(".") ? lower.split(".").pop()! : lower;
-      if (!allowed.has(lower) && !allowed.has(unqualified)) {
-        throw new WorkspaceError("forbidden", `Table "${table}" is not in this node's allowedTables list.`);
+    const allowedExact = new Set(options.allowedTables.map((t) => t.trim().toLowerCase()).filter(Boolean));
+    const referenced = collectTables(effectiveTokens, new Set());
+    for (const ref of referenced) {
+      const lowerRaw = ref.raw.toLowerCase();
+      // Schema-qualified tables (e.g., `main.secret_users`, `public.orders`) MUST match an explicit schema-qualified
+      // allowlist entry so a cross-schema reference can never slip past an unqualified allowlist entry!
+      const permitted = ref.hasSchema ? allowedExact.has(lowerRaw) : allowedExact.has(ref.table.toLowerCase());
+      if (!permitted) {
+        throw new WorkspaceError("forbidden", `Table "${ref.raw}" is not in this node's allowedTables list.`);
       }
     }
   }
-  return cleanQuery;
+
+  // Strip optional trailing semicolon from the comment-stripped SQL so LIMIT wrapping is 100% comment-free!
+  const cleanStripped = strippedSql.trim().replace(/;\s*$/, "").trim();
+  return cleanStripped;
 }
 
 /**
@@ -147,37 +712,36 @@ export function compileParameterizedSql(
   boundParams: Record<string, unknown>,
   parameterOrder?: readonly string[],
 ): { sql: string; values: unknown[] } {
+  // Always lex first so escape strings, dollar quotes, nested comments, and invalid quoting are rejected even on direct calls.
+  const { strippedSql } = lexSql(queryTemplate);
   const values: unknown[] = [];
   let sql = "";
   let i = 0;
   let pgIndex = 0;
 
-  while (i < queryTemplate.length) {
-    const ch = queryTemplate[i];
-    const next = queryTemplate[i + 1];
-    // Preserve SQL comments verbatim without parsing placeholders inside them.
-    if (ch === "-" && next === "-") {
-      while (i < queryTemplate.length && queryTemplate[i] !== "\n") { sql += queryTemplate[i]; i += 1; }
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      sql += "/*";
-      i += 2;
-      while (i < queryTemplate.length && !(queryTemplate[i] === "*" && queryTemplate[i + 1] === "/")) {
-        sql += queryTemplate[i];
-        i += 1;
-      }
-      if (i < queryTemplate.length) { sql += "*/"; i += 2; }
-      continue;
-    }
+  while (i < strippedSql.length) {
+    const ch = strippedSql[i];
+    const next = strippedSql[i + 1];
     // Preserve single-quoted string literals verbatim.
     if (ch === "'") {
       sql += "'";
       i += 1;
-      while (i < queryTemplate.length) {
-        if (queryTemplate[i] === "'" && queryTemplate[i + 1] === "'") { sql += "''"; i += 2; continue; }
-        sql += queryTemplate[i];
-        if (queryTemplate[i] === "'") { i += 1; break; }
+      while (i < strippedSql.length) {
+        if (strippedSql[i] === "'" && strippedSql[i + 1] === "'") { sql += "''"; i += 2; continue; }
+        sql += strippedSql[i];
+        if (strippedSql[i] === "'") { i += 1; break; }
+        i += 1;
+      }
+      continue;
+    }
+    // Preserve double-quoted identifiers verbatim.
+    if (ch === '"') {
+      sql += '"';
+      i += 1;
+      while (i < strippedSql.length) {
+        if (strippedSql[i] === '"' && strippedSql[i + 1] === '"') { sql += '""'; i += 2; continue; }
+        sql += strippedSql[i];
+        if (strippedSql[i] === '"') { i += 1; break; }
         i += 1;
       }
       continue;
@@ -191,8 +755,8 @@ export function compileParameterizedSql(
     // Named parameter `:paramName`
     if (ch === ":" && /[A-Za-z_]/.test(next ?? "")) {
       let j = i + 1;
-      while (j < queryTemplate.length && /[A-Za-z0-9_]/.test(queryTemplate[j])) j += 1;
-      const name = queryTemplate.slice(i + 1, j);
+      while (j < strippedSql.length && /[A-Za-z0-9_]/.test(strippedSql[j])) j += 1;
+      const name = strippedSql.slice(i + 1, j);
       if (!Object.hasOwn(boundParams, name)) {
         throw new WorkspaceError("invalid_input", `Missing value for query parameter ":${name}".`);
       }
@@ -205,8 +769,8 @@ export function compileParameterizedSql(
     // Positional parameter `$1`, `$2`, ...
     if (ch === "$" && /[1-9]/.test(next ?? "")) {
       let j = i + 1;
-      while (j < queryTemplate.length && /[0-9]/.test(queryTemplate[j])) j += 1;
-      const pos = Number(queryTemplate.slice(i + 1, j));
+      while (j < strippedSql.length && /[0-9]/.test(strippedSql[j])) j += 1;
+      const pos = Number(strippedSql.slice(i + 1, j));
       const name = parameterOrder?.[pos - 1];
       if (!name || !Object.hasOwn(boundParams, name)) {
         throw new WorkspaceError("invalid_input", `Missing value for positional parameter $${pos}${name ? ` (${name})` : ""}.`);
@@ -226,11 +790,12 @@ export function compileParameterizedSql(
 
 /** Extracts parameter names referenced by `:name` placeholders in a query template. */
 export function extractQueryParamNames(queryTemplate: string): string[] {
-  const masked = stripSqlLiteralsAndComments(queryTemplate);
+  const { tokens } = lexSql(queryTemplate);
   const names = new Set<string>();
-  const regex = /(?<!:):([A-Za-z_][A-Za-z0-9_]*)/g;
-  for (const match of masked.matchAll(regex)) {
-    if (match[1]) names.add(match[1]);
+  for (const tok of tokens) {
+    if (tok.kind === "param" && tok.raw.startsWith(":")) {
+      names.add(tok.raw.slice(1));
+    }
   }
   return [...names];
 }
@@ -457,41 +1022,181 @@ export function detectSchemaDrift(
   };
 }
 
-/** Validates a SQLite file path against traversal and workspace internal DB access. */
-export function validateSqlitePath(rawPath: string, rules: AddressRules, workspaceDataDir?: string): string {
+function isPathInsideDir(targetPath: string, rootDir: string): boolean {
+  const rel = relative(rootDir, targetPath);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function canonicalDir(dirPath: string): string {
+  const resolved = resolvePath(dirPath);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function canonicalizeTargetFile(targetPath: string, requireExists: boolean): string {
+  try {
+    const real = realpathSync(targetPath);
+    const info = statSync(real);
+    if (!info.isFile()) {
+      throw new WorkspaceError("invalid_input", "SQLite database path must point to a regular file.");
+    }
+    return real;
+  } catch (error) {
+    if (error instanceof WorkspaceError) throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      if (requireExists) {
+        throw new WorkspaceError("not_found", "SQLite database file does not exist.");
+      }
+      // For read_write creation, resolve the parent directory via realpathSync so symlinked parents are caught!
+      const parent = dirname(targetPath);
+      let realParent: string;
+      try {
+        realParent = realpathSync(parent);
+      } catch {
+        throw new WorkspaceError("invalid_input", "Parent directory of the SQLite database path does not exist.");
+      }
+      return join(realParent, targetPath.slice(parent.length).replace(/^[/\\]+/, ""));
+    }
+    throw new WorkspaceError("forbidden", "SQLite database path could not be accessed.");
+  }
+}
+
+export interface SqlitePathOptions {
+  workspaceDataDir?: string;
+  allowedSqliteDirs?: readonly string[];
+  requireExists?: boolean;
+}
+
+/**
+ * Validates a SQLite file path strictly:
+ * - Requires private network / testing loopback rules
+ * - Requires an absolute path (rejecting relative paths, `..`, `\0`, `:memory:`, and SQLite URI `file:...` / `?`)
+ * - Resolves symlinks via `realpathSync` on BOTH the target file/parent and `workspaceDataDir`
+ * - ALWAYS blocks `workspaceDataDir` (even through symlinks)
+ * - Enforces deployment allowlist `allowedSqliteDirs` (`WORKSPACE_DATA_SYNC_SQLITE_DIR`) when configured
+ * - Requires an existing regular file when `requireExists` is true (default for read-only & connection test)
+ */
+export function validateSqlitePath(
+  rawPath: string,
+  rules: AddressRules,
+  optionsOrDataDir?: string | SqlitePathOptions,
+): string {
+  const opts: SqlitePathOptions = typeof optionsOrDataDir === "string"
+    ? { workspaceDataDir: optionsOrDataDir }
+    : (optionsOrDataDir ?? {});
   if (!rules.privateNetworks && !rules.loopback) {
     throw new WorkspaceError("forbidden", "Local SQLite database connections are disabled unless private network access is permitted by deployment configuration.");
   }
   const trimmed = rawPath.trim();
-  if (!trimmed || trimmed.includes("\0") || trimmed.includes("..")) {
-    throw new WorkspaceError("invalid_input", "SQLite database path must be an absolute file path without '..' traversal.");
+  if (!trimmed || trimmed.includes("\0")) {
+    throw new WorkspaceError("invalid_input", "SQLite database path must be an absolute file path.");
   }
-  const resolved = resolvePath(trimmed);
-  if (workspaceDataDir) {
-    const internalRoot = resolvePath(workspaceDataDir);
-    if (resolved === internalRoot || resolved.startsWith(`${internalRoot}/`) || resolved.startsWith(`${internalRoot}\\`)) {
+  if (/^file:/i.test(trimmed) || trimmed.includes("?") || trimmed === ":memory:") {
+    throw new WorkspaceError("invalid_input", "SQLite URI filenames (file:...) and :memory: databases are not permitted.");
+  }
+  if (!isAbsolute(trimmed)) {
+    throw new WorkspaceError("invalid_input", "SQLite database path must be an absolute file path.");
+  }
+  const segments = trimmed.split(/[/\\]+/);
+  if (segments.includes("..")) {
+    throw new WorkspaceError("invalid_input", "SQLite database path cannot contain '..' segments.");
+  }
+
+  const resolvedLexical = resolvePath(trimmed);
+  const canonicalTarget = canonicalizeTargetFile(resolvedLexical, Boolean(opts.requireExists));
+
+  if (opts.workspaceDataDir) {
+    const lexicalDataDir = resolvePath(opts.workspaceDataDir);
+    const canonicalDataDir = canonicalDir(opts.workspaceDataDir);
+    if (
+      isPathInsideDir(resolvedLexical, lexicalDataDir)
+      || isPathInsideDir(resolvedLexical, canonicalDataDir)
+      || isPathInsideDir(canonicalTarget, lexicalDataDir)
+      || isPathInsideDir(canonicalTarget, canonicalDataDir)
+    ) {
       throw new WorkspaceError("forbidden", "A data connection cannot open the workspace's own internal database directory.");
     }
   }
-  return resolved;
+
+  if (opts.allowedSqliteDirs && opts.allowedSqliteDirs.length > 0) {
+    const permitted = opts.allowedSqliteDirs.some((dir) => isPathInsideDir(canonicalTarget, canonicalDir(dir)));
+    if (!permitted) {
+      throw new WorkspaceError("forbidden", "SQLite database path is outside the directories allowed by deployment configuration (WORKSPACE_DATA_SYNC_SQLITE_DIR).");
+    }
+  }
+
+  return canonicalTarget;
 }
 
-/** Validates a PostgreSQL host against deployment SSRF / private-network rules. */
-export async function checkPostgresHost(host: string, rules: AddressRules): Promise<void> {
+export interface PinnedPostgresHost {
+  ip: string;
+  family: 4 | 6;
+  hostname: string;
+}
+
+/**
+ * Validates a PostgreSQL host against deployment SSRF / private-network rules and returns a pinned IP address
+ * so `pg.Client` connects directly to the checked IP without a second DNS lookup (preventing DNS rebinding).
+ */
+export async function checkPostgresHost(host: string, rules: AddressRules): Promise<PinnedPostgresHost> {
   const cleanHost = host.trim().replace(/^\[(.*)\]$/, "$1");
   if (!cleanHost) throw new WorkspaceError("invalid_input", "PostgreSQL connection requires a host.");
-  if (isIP(cleanHost)) {
+  const ipFamily = isIP(cleanHost);
+  if (ipFamily) {
     const refused = refusedAddress(cleanHost, rules);
     if (refused) throw new WorkspaceError("forbidden", `PostgreSQL host "${cleanHost}" was refused by deployment address rules: ${refused}`);
-    return;
+    return { ip: cleanHost, family: ipFamily as 4 | 6, hostname: cleanHost };
   }
   const resolved = await dnsLookup(cleanHost, { all: true, verbatim: true }).catch(() => {
     throw new WorkspaceError("forbidden", `PostgreSQL host "${cleanHost}" could not be resolved.`);
   });
+  if (!resolved.length) {
+    throw new WorkspaceError("forbidden", `PostgreSQL host "${cleanHost}" could not be resolved.`);
+  }
   for (const entry of resolved) {
     const refused = refusedAddress(entry.address, rules);
     if (refused) throw new WorkspaceError("forbidden", `PostgreSQL host "${cleanHost}" was refused by deployment address rules: ${refused}`);
   }
+  const first = resolved[0]!;
+  return { ip: first.address, family: (first.family === 6 ? 6 : 4), hostname: cleanHost };
+}
+
+/** Safely parses a postgres(ql):// URL without ever echoing raw credentials in error messages. */
+export function parsePostgresUrlSafe(rawUrl: string): {
+  host: string;
+  port: number;
+  database: string;
+  user?: string;
+  password?: string;
+} {
+  let url: URL;
+  try {
+    url = new URL(rawUrl.trim());
+  } catch {
+    throw new WorkspaceError("invalid_input", "Invalid PostgreSQL connection URL.");
+  }
+  if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") {
+    throw new WorkspaceError("invalid_input", "PostgreSQL connection URL must use postgres:// or postgresql://.");
+  }
+  const host = url.hostname.replace(/^\[(.*)\]$/, "$1").trim();
+  if (!host) {
+    throw new WorkspaceError("invalid_input", "PostgreSQL connection URL is missing a hostname.");
+  }
+  const port = url.port ? Number(url.port) : 5432;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new WorkspaceError("invalid_input", "PostgreSQL connection URL has an invalid port.");
+  }
+  return {
+    host,
+    port,
+    database: decodeURIComponent(url.pathname.replace(/^\//, "")) || "postgres",
+    ...(url.username ? { user: decodeURIComponent(url.username) } : {}),
+    ...(url.password ? { password: decodeURIComponent(url.password) } : {}),
+  };
 }
 
 /** Parses PostgreSQL connection info from config + optional sealed secret (connection string or password). */
@@ -500,13 +1205,13 @@ export function parsePostgresConnection(
   secret: string | undefined,
 ): { host: string; port: number; database: string; user?: string; password?: string; ssl?: boolean } {
   if (secret && /^postgres(?:ql)?:\/\//i.test(secret.trim())) {
-    const url = new URL(secret.trim());
+    const parsed = parsePostgresUrlSafe(secret.trim());
     return {
-      host: url.hostname,
-      port: url.port ? Number(url.port) : 5432,
-      database: decodeURIComponent(url.pathname.replace(/^\//, "")) || connection.config.database || "postgres",
-      ...(url.username ? { user: decodeURIComponent(url.username) } : connection.config.user ? { user: connection.config.user } : {}),
-      ...(url.password ? { password: decodeURIComponent(url.password) } : {}),
+      host: parsed.host,
+      port: parsed.port,
+      database: parsed.database || connection.config.database || "postgres",
+      ...(parsed.user ? { user: parsed.user } : connection.config.user ? { user: connection.config.user } : {}),
+      ...(parsed.password ? { password: parsed.password } : {}),
       ...(connection.config.ssl ? { ssl: true } : {}),
     };
   }
@@ -537,24 +1242,47 @@ export async function executeDatabaseQuery(options: {
   rowLimit: number;
   rules: AddressRules;
   workspaceDataDir?: string;
+  allowedSqliteDirs?: readonly string[];
+  /** When true (non-admin published node calls), sanitizes raw SQLite/PG driver errors so SQL/table names never leak. */
+  sanitizeErrors?: boolean;
   /** Optional artificial delay hook used by unit/API tests to verify concurrency caps deterministically. */
   beforeQuery?: () => Promise<void>;
 }): Promise<{ rows: Record<string, unknown>[]; columnNames: string[]; truncated: boolean }> {
-  const { connection, secret, spec, boundParams, readOnly, allowedTables, allowedColumns, rowLimit, rules, workspaceDataDir } = options;
+  const {
+    connection, secret, spec, boundParams, readOnly, allowedTables, allowedColumns, rowLimit,
+    rules, workspaceDataDir, allowedSqliteDirs, sanitizeErrors,
+  } = options;
   const cleanQuery = validateSqlQuery(spec.queryTemplate, { readOnly, allowedTables });
   const cap = Math.max(1, Math.min(rowLimit || DEFAULT_ROW_LIMIT, MAX_ROW_LIMIT));
   const dialect = connection.kind === "postgres" ? "postgres" : "sqlite";
-  // Wrap read queries so row limit (+1 to detect truncation) is enforced inside the database engine.
+  // Wrap comment-stripped read queries so row limit (+1 to detect truncation) is enforced inside the database engine.
   const wrappedTemplate = readOnly ? `SELECT * FROM (${cleanQuery}) AS _ow_sub LIMIT ${cap + 1}` : cleanQuery;
   const { sql, values } = compileParameterizedSql(wrappedTemplate, dialect, boundParams, spec.parameterOrder);
 
   if (options.beforeQuery) await options.beforeQuery();
 
+  const wrapDriverError = (error: unknown): never => {
+    if (error instanceof WorkspaceError) throw error;
+    if (sanitizeErrors) {
+      throw new WorkspaceError("unavailable", "The data source query failed to execute. Contact your administrator.");
+    }
+    throw error;
+  };
+
   if (connection.kind === "sqlite") {
-    const dbPath = validateSqlitePath(connection.config.sqlitePath ?? "", rules, workspaceDataDir);
-    const db = new DatabaseSync(dbPath, { readOnly });
+    const dbPath = validateSqlitePath(connection.config.sqlitePath ?? "", rules, {
+      workspaceDataDir,
+      allowedSqliteDirs,
+      requireExists: readOnly,
+    });
+    let db: DatabaseSync;
     try {
-      const stmt = db.prepare(sql);
+      db = new DatabaseSync(dbPath, { readOnly });
+    } catch (error) {
+      wrapDriverError(error);
+    }
+    try {
+      const stmt = db!.prepare(sql);
       if (readOnly) {
         const raw = stmt.all(...(values as SQLInputValue[])) as Record<string, unknown>[];
         return projectRows(raw, allowedColumns, cap);
@@ -565,27 +1293,35 @@ export async function executeDatabaseQuery(options: {
         columnNames: ["changes", "lastInsertRowid"],
         truncated: false,
       };
+    } catch (error) {
+      wrapDriverError(error);
     } finally {
-      db.close();
+      db!.close();
     }
   }
 
   if (connection.kind === "postgres") {
     const conn = parsePostgresConnection(connection, secret);
-    await checkPostgresHost(conn.host, rules);
+    const pinned = await checkPostgresHost(conn.host, rules);
     const timeoutMs = connection.config.timeoutMs ?? 30_000;
     const client = new pg.Client({
-      host: conn.host,
+      // Pin directly to the checked IP address so DNS rebinding cannot redirect to an internal address!
+      host: pinned.ip,
       port: conn.port,
       database: conn.database,
       ...(conn.user ? { user: conn.user } : {}),
       ...(conn.password ? { password: conn.password } : {}),
-      ...(conn.ssl ? { ssl: { rejectUnauthorized: true } } : {}),
+      ...(conn.ssl ? {
+        ssl: {
+          rejectUnauthorized: true,
+          ...(isIP(conn.host) ? {} : { servername: conn.host }),
+        },
+      } : {}),
       connectionTimeoutMillis: Math.min(timeoutMs, 15_000),
       query_timeout: timeoutMs,
     });
-    await client.connect();
     try {
+      await client.connect();
       if (readOnly) {
         await client.query("BEGIN TRANSACTION READ ONLY");
         try {
@@ -599,6 +1335,8 @@ export async function executeDatabaseQuery(options: {
       const rawRows = (result.rows ?? []) as Record<string, unknown>[];
       if (rawRows.length > 0) return projectRows(rawRows, allowedColumns, cap);
       return { rows: [{ rowCount: result.rowCount ?? 0 }], columnNames: ["rowCount"], truncated: false };
+    } catch (error) {
+      wrapDriverError(error);
     } finally {
       await client.end().catch(() => undefined);
     }
@@ -623,6 +1361,64 @@ function substituteTemplate(template: unknown, params: Record<string, unknown>):
     return Object.fromEntries(Object.entries(template as Record<string, unknown>).map(([k, v]) => [k, substituteTemplate(v, params)]));
   }
   return template;
+}
+
+/**
+ * Safely builds a target HTTP URL confined strictly under `base.origin` and `base.pathname`:
+ * - URL-encodes every interpolated `{{paramName}}` segment with `encodeURIComponent`
+ * - Rejects `.` / `..` / `/` / `\` traversal attempts inside interpolated path parameters
+ * - Rejects raw `?` or `#` injection in path templates (query params must use `spec.queryParams`)
+ * - Preserves `base.pathname` prefix so `path` can never escape `/api/v1` to `/` or another host
+ */
+export function buildSafeHttpTargetUrl(
+  base: URL,
+  rawPathTemplate: string,
+  boundParams: Record<string, unknown>,
+  queryParams?: Record<string, string>,
+): URL {
+  const pathTemplate = rawPathTemplate || "/";
+  if (pathTemplate.includes("?") || pathTemplate.includes("#")) {
+    throw new WorkspaceError("invalid_input", "HTTP operation path must not contain '?' or '#'; pass query parameters via queryParams.");
+  }
+  if (pathTemplate.includes("\\")) {
+    throw new WorkspaceError("invalid_input", "HTTP operation path must not contain backslashes.");
+  }
+
+  const interpolated = pathTemplate.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (_match, name: string) => {
+    const val = Object.hasOwn(boundParams, name) && boundParams[name] !== undefined && boundParams[name] !== null
+      ? String(boundParams[name])
+      : "";
+    if (val === "." || val === ".." || val.includes("/") || val.includes("\\")) {
+      throw new WorkspaceError("invalid_input", `Parameter "${name}" contains disallowed path traversal characters.`);
+    }
+    return encodeURIComponent(val);
+  });
+
+  if (interpolated.split("/").some((segment) => segment === ".." || segment.toLowerCase() === "%2e%2e")) {
+    throw new WorkspaceError("forbidden", "Operation path cannot contain '..' traversal segments.");
+  }
+
+  const basePath = base.pathname.replace(/\/+$/, "");
+  const relativePath = interpolated.startsWith("/") ? interpolated : `/${interpolated}`;
+  const combinedPath = basePath ? `${basePath}${relativePath === "/" ? "" : relativePath}` : relativePath;
+  const target = new URL(combinedPath || "/", base.origin);
+
+  if (target.origin !== base.origin) {
+    throw new WorkspaceError("forbidden", "Operation path cannot redirect to a different host than the configured connection.");
+  }
+  if (basePath && target.pathname !== basePath && !target.pathname.startsWith(`${basePath}/`)) {
+    throw new WorkspaceError("forbidden", "Operation path cannot escape the base path of the configured connection.");
+  }
+
+  if (queryParams) {
+    for (const [key, rawVal] of Object.entries(queryParams)) {
+      const resolved = substituteTemplate(rawVal, boundParams);
+      if (resolved !== undefined && resolved !== null && resolved !== "") {
+        target.searchParams.set(key, String(resolved));
+      }
+    }
+  }
+  return target;
 }
 
 /** Extracts an array of row objects from a JSON response using optional dot-path `rowsPath`. */
@@ -673,20 +1469,8 @@ export async function executeHttpOperation(options: {
     throw new WorkspaceError("invalid_input", `Connection "${connection.name}" is not an HTTP connection.`);
   }
   const base = addressForm(connection.address, rules);
-  const pathPart = String(substituteTemplate(spec.path || "/", boundParams));
-  const target = new URL(pathPart.startsWith("/") ? pathPart : `/${pathPart}`, base.origin + base.pathname.replace(/\/+$/, "") + "/");
-  // Prevent path tricks from escaping the configured base origin!
-  if (target.origin !== base.origin) {
-    throw new WorkspaceError("forbidden", "Operation path cannot redirect to a different host than the configured connection.");
-  }
-  if (spec.queryParams) {
-    for (const [key, rawVal] of Object.entries(spec.queryParams)) {
-      const resolved = substituteTemplate(rawVal, boundParams);
-      if (resolved !== undefined && resolved !== null && resolved !== "") {
-        target.searchParams.set(key, String(resolved));
-      }
-    }
-  }
+  const target = buildSafeHttpTargetUrl(base, spec.path || "/", boundParams, spec.queryParams);
+
   const headers: Record<string, string> = { accept: "application/json" };
   if (spec.headers) {
     for (const [key, rawVal] of Object.entries(spec.headers)) {
@@ -753,12 +1537,17 @@ export async function testDataConnection(options: {
   secret?: string;
   rules: AddressRules;
   workspaceDataDir?: string;
+  allowedSqliteDirs?: readonly string[];
   transport?: OutsideTransport;
 }): Promise<{ ok: boolean; message: string }> {
-  const { connection, secret, rules, workspaceDataDir, transport } = options;
+  const { connection, secret, rules, workspaceDataDir, allowedSqliteDirs, transport } = options;
   try {
     if (connection.kind === "sqlite") {
-      const dbPath = validateSqlitePath(connection.config.sqlitePath ?? "", rules, workspaceDataDir);
+      const dbPath = validateSqlitePath(connection.config.sqlitePath ?? "", rules, {
+        workspaceDataDir,
+        allowedSqliteDirs,
+        requireExists: true,
+      });
       const db = new DatabaseSync(dbPath, { readOnly: true });
       try {
         db.prepare("SELECT 1 AS ok").get();
@@ -769,14 +1558,19 @@ export async function testDataConnection(options: {
     }
     if (connection.kind === "postgres") {
       const conn = parsePostgresConnection(connection, secret);
-      await checkPostgresHost(conn.host, rules);
+      const pinned = await checkPostgresHost(conn.host, rules);
       const client = new pg.Client({
-        host: conn.host,
+        host: pinned.ip,
         port: conn.port,
         database: conn.database,
         ...(conn.user ? { user: conn.user } : {}),
         ...(conn.password ? { password: conn.password } : {}),
-        ...(conn.ssl ? { ssl: { rejectUnauthorized: true } } : {}),
+        ...(conn.ssl ? {
+          ssl: {
+            rejectUnauthorized: true,
+            ...(isIP(conn.host) ? {} : { servername: conn.host }),
+          },
+        } : {}),
         connectionTimeoutMillis: 10_000,
         query_timeout: 10_000,
       });

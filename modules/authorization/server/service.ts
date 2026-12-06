@@ -322,14 +322,16 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     const answers = {} as AccessExplanation["actions"];
     for (const action of actions) {
       if (!role) { answers[action] = { allowed: false, limitedBy: { kind: "role", needs: "viewer" } }; continue; }
+      // Policy restrictions (such as BP30 sensitivity label noExternalSharing / noDownload) are hard ceilings evaluated
+      // BEFORE any positive container/boundary action override so a shared drive can never defeat a label rule.
+      if (placement.restrictions?.denyAll || placement.restrictions?.actions?.[action] === false) {
+        answers[action] = { allowed: false, limitedBy: { kind: "policy", where: "label" } };
+        continue;
+      }
       const boundary = placement.boundary;
       const override = boundary?.actions?.[action];
       if (override !== undefined) {
         answers[action] = override ? { allowed: true } : { allowed: false, limitedBy: { kind: "drive", where: boundary!.id } };
-        continue;
-      }
-      if (placement.restrictions?.actions?.[action] === false) {
-        answers[action] = { allowed: false, limitedBy: { kind: "policy", where: "label" } };
         continue;
       }
       if (action === "delete" && !owner) { answers[action] = { allowed: false, limitedBy: { kind: "role", needs: "manager" } }; continue; }
@@ -517,6 +519,7 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
         const resolved = roleOf(context, id, placement, data);
         if (!resolved.role) continue;
         const decision = decide(context, id, placement, data, resolved);
+        if (placement.restrictions?.denyAll && !decision.answers.read.allowed) continue;
         reached.set(id, { role: resolved.role, owner: decision.owner, capabilities: capabilitiesOf(decision.answers) });
       }
       return reached;

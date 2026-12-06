@@ -253,7 +253,7 @@ async function startWorld(t: TestContext, engine: "sqlite" | "postgres") {
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`BP52 (${engine}): three-layer connections, published nodes, hierarchical grants, safeguards & Copilot`, async (t) => {
     const world = await startWorld(t, engine);
-    const { ok, fail, tool, setOrgSetting, ada, salesAdmin, eastUser, westUser, engUser } = world;
+    const { ok, fail, tool, setOrgSetting, ada, salesAdmin, eastUser, westUser, engUser, guest } = world;
     const srcDb = createSourceSqliteDb(t);
 
     // -------------------------------------------------------------------------
@@ -416,6 +416,69 @@ for (const engine of ["sqlite", "postgres"] as const) {
       includeDescendants: true,
     }, ada);
 
+    // Sales Admin views org node in admin.list for onward granting, with raw SQL/HTTP spec & allowedTables REDACTED (Finding 6)!
+    const deptAdminNodes = await ok<{ nodes: DataNodeAdminView[] }>("automation.datanode.admin.list", {}, salesAdmin);
+    const orgNodeAsDeptAdmin = deptAdminNodes.nodes.find((n) => n.id === ordersNode.id);
+    assert.ok(orgNodeAsDeptAdmin, "dept admin with regrantable parent grant sees org node metadata");
+    assert.equal(orgNodeAsDeptAdmin.spec, undefined, "org node raw SQL/HTTP spec must be redacted from non-org-admins");
+    assert.deepEqual(orgNodeAsDeptAdmin.allowedTables, [], "org node allowedTables must be redacted from non-org-admins");
+
+    // MCP administration gate (Finding 7): admin-only BP52 tools are NOT exposed over MCP when workspace.mcpAdministration is off!
+    const mcpToolsRes = await world.server.mcp("tools/list", {}, ada);
+    const mcpTools = (mcpToolsRes.body.result as { tools: { name: string }[] }).tools;
+    const mcpToolNames = new Set(mcpTools.map((entry) => entry.name));
+    assert.equal(mcpToolNames.has("automation_datanode_admin_list"), false);
+    assert.equal(mcpToolNames.has("automation_datanode_create"), false);
+    assert.equal(mcpToolNames.has("automation_dataconnection_personal_list"), false);
+    assert.equal(mcpToolNames.has("automation_dataconnection_personal_disable"), false);
+    assert.equal(mcpToolNames.has("automation_template_datasync_create"), false);
+
+    // Fail-closed caller.department / caller.departmentPath (Finding 5): member with NO primary department gets 412!
+    const noDeptUser = await world.server.person("nodeptuser", "member");
+    await ok("automation.datanode.grant.create", {
+      nodeId: ordersNode.id,
+      subjectKind: "user",
+      subjectId: "nodeptuser",
+    }, ada);
+    await fail("automation.datanode.read", { nodeId: ordersNode.id }, 412, noDeptUser);
+
+    // Polish Note 1: non-admin running a node with a broken SQL query receives sanitized error without leaking table/SQL!
+    const brokenNode = await ok<DataNodeAdminView>("automation.datanode.create", {
+      connectionId: orgConn.id,
+      name: "Broken Query Node",
+      description: "References missing table to test error sanitization",
+      kind: "database_query",
+      accessMode: "read",
+      spec: { queryTemplate: "SELECT secret_col FROM nonexistent_internal_table_xyz" },
+      parameterSchema: [],
+      callerBindings: {},
+      allowedTables: ["nonexistent_internal_table_xyz"],
+      allowedColumns: [],
+      rowLimit: 10,
+    }, ada);
+    await ok("automation.datanode.grant.create", { nodeId: brokenNode.id, subjectKind: "user", subjectId: "eastuser" }, ada);
+    const sanitizedErr = await fail("automation.datanode.read", { nodeId: brokenNode.id }, 503, eastUser);
+    assert.equal(sanitizedErr.message?.includes("nonexistent_internal_table_xyz"), false, "driver error must not leak table names to non-admins");
+    await ok("automation.datanode.delete", { id: brokenNode.id }, ada);
+
+    // Finding 4: dataconnection.update MUST re-validate SSRF whenever config OR secret changes (even without address)!
+    const pgUpdateTest = await ok<DataConnectionView>("automation.dataconnection.create", {
+      layer: "organization",
+      name: "SSRF Update Guard Test",
+      kind: "postgres",
+      address: "127.0.0.1:5432/postgres",
+      config: { host: "127.0.0.1", port: 5432, database: "postgres" },
+    }, ada);
+    await fail("automation.dataconnection.update", {
+      id: pgUpdateTest.id,
+      config: { host: "169.254.169.254", port: 5432, database: "postgres" },
+    }, 403, ada);
+    await fail("automation.dataconnection.update", {
+      id: pgUpdateTest.id,
+      secret: "postgres://user:pass@169.254.169.254:5432/postgres",
+    }, 403, ada);
+    await ok("automation.dataconnection.delete", { id: pgUpdateTest.id }, ada);
+
     // =========================================================================
     // SCENARIO 2: Personal Connections, BP51 Policy, 0042 Outbound Approval Floor, Kill Switch & Offboarding
     // =========================================================================
@@ -424,28 +487,24 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(defaultPolicy.policy, "everyone");
     assert.equal(defaultPolicy.outboundWritePolicy, "ask_first");
 
+    // Finding 1: Personal connections NEVER allow local host SQLite files!
+    await fail("automation.dataconnection.create", {
+      layer: "personal", name: "Disallowed Personal SQLite", kind: "sqlite", address: srcDb.path, config: { sqlitePath: srcDb.path },
+    }, 403, eastUser);
+
     // Test BP51 personal connection policies: nobody -> blocks; selected(east) -> allows east, blocks west; restore everyone
     await setOrgSetting("automation.personalConnections.policy", "nobody");
     await fail("automation.dataconnection.create", {
-      layer: "personal", name: "Blocked", kind: "sqlite", address: srcDb.path, config: { sqlitePath: srcDb.path },
+      layer: "personal", name: "Blocked", kind: "http", address: mockApi.url, config: { authKind: "none" },
     }, 403, eastUser);
 
     await setOrgSetting("automation.personalConnections.policy", "selected");
     await setOrgSetting("automation.personalConnections.departmentIds", [east.id]);
     await fail("automation.dataconnection.create", {
-      layer: "personal", name: "West Blocked", kind: "sqlite", address: srcDb.path, config: { sqlitePath: srcDb.path },
+      layer: "personal", name: "West Blocked", kind: "http", address: mockApi.url, config: { authKind: "none" },
     }, 403, westUser);
 
-    // East is allowed to create personal SQLite & HTTP connections!
-    const eastPersonalDb = await ok<DataConnectionView>("automation.dataconnection.create", {
-      layer: "personal",
-      name: "East Personal SQLite",
-      kind: "sqlite",
-      address: srcDb.path,
-      config: { sqlitePath: srcDb.path },
-    }, eastUser);
-    assert.equal(eastPersonalDb.accessMode, "read_only");
-
+    // East is allowed to create a personal HTTP connection!
     const eastPersonalHttp = await ok<DataConnectionView>("automation.dataconnection.create", {
       layer: "personal",
       name: "East Personal CRM API",
@@ -454,35 +513,36 @@ for (const engine of ["sqlite", "postgres"] as const) {
       config: { authKind: "bearer" },
       secret: "super-secret-personal-token",
     }, eastUser);
+    assert.equal(eastPersonalHttp.accessMode, "read_only");
     assert.equal(eastPersonalHttp.secretSet, true);
     assert.equal(JSON.stringify(eastPersonalHttp).includes("super-secret-personal-token"), false);
 
     // Restore everyone so westUser can also create a personal connection for offboarding check
     await setOrgSetting("automation.personalConnections.policy", "everyone");
-    const westPersonalDb = await ok<DataConnectionView>("automation.dataconnection.create", {
+    const westPersonalHttp = await ok<DataConnectionView>("automation.dataconnection.create", {
       layer: "personal",
-      name: "West Personal SQLite",
-      kind: "sqlite",
-      address: srcDb.path,
-      config: { sqlitePath: srcDb.path },
+      name: "West Personal API",
+      kind: "http",
+      address: mockApi.url,
+      config: { authKind: "none" },
     }, westUser);
 
     // Personal connection isolation: westUser cannot see or use eastUser's personal connections!
     const westPersonalList = await ok<{ connections: DataConnectionView[] }>("automation.dataconnection.list", { layer: "personal" }, westUser);
-    assert.equal(westPersonalList.connections.some((c) => c.id === eastPersonalDb.id), false);
+    assert.equal(westPersonalList.connections.some((c) => c.id === eastPersonalHttp.id), false);
     await fail("automation.datanode.read", {
-      connectionId: eastPersonalDb.id,
-      queryTemplate: "SELECT id FROM orders",
+      connectionId: eastPersonalHttp.id,
+      http: { method: "GET", path: "/items", rowsPath: "data.rows" },
     }, 403, westUser);
 
-    // East reads from personal read-only DB and HTTP API directly (allowed without approval!)
+    // East reads from personal read-only HTTP API directly (allowed without approval!)
     const personalHttpRead = await ok<DataSyncStepSummary>("automation.datanode.read", {
       connectionId: eastPersonalHttp.id,
       http: { method: "GET", path: "/items", rowsPath: "data.rows" },
     }, eastUser);
     assert.equal(personalHttpRead.rowCount, 2);
 
-    // Decision 0042 safety floor: outbound write via personal HTTP connection REQUIRES explicit approval!
+    // Decision 0042 safety floor (Finding 3): outbound write via personal HTTP connection REQUIRES payload-bound explicit approval!
     const blockedWrite = await fail("automation.datanode.write", {
       connectionId: eastPersonalHttp.id,
       http: { method: "POST", path: "/orders", bodyTemplate: { item: "Widget", qty: 5 } },
@@ -492,8 +552,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(reqInfo.state, "waiting");
     assert.equal(mockApi.posts.length, 0, "outbound POST must NOT have fired before explicit approval");
 
-    // Approve the confirmation request and retry with approvalRequestId -> executes cleanly!
+    // Approve the confirmation request
     await ok("workspace.request.decide", { id: reqInfo.id, decision: "approve" }, eastUser);
+
+    // Finding 3A: Tampering with bodyTemplate while reusing reqInfo.id MUST BE REJECTED!
+    await fail("automation.datanode.write", {
+      connectionId: eastPersonalHttp.id,
+      http: { method: "POST", path: "/orders", bodyTemplate: { item: "Tampered", qty: 999 } },
+      approvalRequestId: reqInfo.id,
+    }, 403, eastUser);
+    assert.equal(mockApi.posts.length, 0, "tampered payload must NOT fire using previous approval");
+
+    // Finding 3B: Cross-user approval theft MUST BE REJECTED!
+    await fail("automation.datanode.write", {
+      connectionId: westPersonalHttp.id,
+      http: { method: "POST", path: "/orders", bodyTemplate: { item: "Widget", qty: 5 } },
+      approvalRequestId: reqInfo.id,
+    }, 403, westUser);
+    assert.equal(mockApi.posts.length, 0, "another user cannot steal eastUser's approvalRequestId");
+
+    // Retry EXACT approved payload -> executes ONCE!
     const approvedWrite = await ok<DataSyncStepSummary>("automation.datanode.write", {
       connectionId: eastPersonalHttp.id,
       http: { method: "POST", path: "/orders", bodyTemplate: { item: "Widget", qty: 5 } },
@@ -502,18 +580,30 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(approvedWrite.rowCount, 1);
     assert.equal(mockApi.posts.length, 1);
 
-    // Org admin sees personal connection metadata (NEVER secrets!) and uses kill switch to disable it
-    const adminPersonal = await ok<{ connections: DataConnectionView[] }>("automation.dataconnection.list", { layer: "personal" }, ada);
+    // Finding 3C: Replaying the exact same write after approval was spent MUST BE REJECTED and require a fresh confirmation!
+    const replayBlocked = await fail("automation.datanode.write", {
+      connectionId: eastPersonalHttp.id,
+      http: { method: "POST", path: "/orders", bodyTemplate: { item: "Widget", qty: 5 } },
+    }, 403, eastUser);
+    assert.equal(replayBlocked.detail?.resolution, "approve_yourself");
+    assert.equal(mockApi.posts.length, 1, "spent approval must NEVER replay");
+
+    // Org admin sees personal connection metadata (NEVER secrets!) via dedicated administrative capability and uses kill switch!
+    const adminPersonal = await ok<{ connections: DataConnectionView[] }>("automation.dataconnection.personal.list", {}, ada);
     const observed = adminPersonal.connections.find((c) => c.id === eastPersonalHttp.id);
     assert.ok(observed);
     assert.equal(observed.ownerUserId, "eastuser");
     assert.ok(observed.runCount >= 2);
     assert.equal(JSON.stringify(adminPersonal).includes("super-secret-personal-token"), false);
 
-    await ok("automation.dataconnection.update", {
+    // Non-admin cannot access personal.list or personal.disable
+    await fail("automation.dataconnection.personal.list", {}, 403, eastUser);
+    await fail("automation.dataconnection.personal.disable", { id: eastPersonalHttp.id }, 403, eastUser);
+
+    await ok("automation.dataconnection.personal.disable", {
       id: eastPersonalHttp.id,
       enabled: false,
-      disabledReason: "Kill switch activated by security admin",
+      reason: "Kill switch activated by security admin",
     }, ada);
     await fail("automation.datanode.read", {
       connectionId: eastPersonalHttp.id,
@@ -523,14 +613,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Member offboarding / suspension immediately disables their personal connection!
     await ok("organization.member.update", { userId: "westuser", state: "suspended" }, ada);
     await new Promise((r) => setTimeout(r, 150));
-    const afterSuspend = await ok<{ connections: DataConnectionView[] }>("automation.dataconnection.list", { layer: "personal" }, ada);
-    const westAfter = afterSuspend.connections.find((c) => c.id === westPersonalDb.id);
+    const afterSuspend = await ok<{ connections: DataConnectionView[] }>("automation.dataconnection.personal.list", {}, ada);
+    const westAfter = afterSuspend.connections.find((c) => c.id === westPersonalHttp.id);
     assert.equal(westAfter?.enabled, false, "suspended member's personal connection must be immediately disabled");
     // Re-activate westUser so other assertions can reference them if needed (connection stays disabled!)
     await ok("organization.member.update", { userId: "westuser", state: "active" }, ada);
     await fail("automation.datanode.read", {
-      connectionId: westPersonalDb.id,
-      queryTemplate: "SELECT id FROM orders",
+      connectionId: westPersonalHttp.id,
+      http: { method: "GET", path: "/items", rowsPath: "data.rows" },
     }, 403, westUser);
 
     // =========================================================================
@@ -614,6 +704,20 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(fileLabels.some((l) => l.labelId === confLabel.id));
     // External sharing with guest is BLOCKED by label rule!
     await fail("drive.access.grant", { id: targetSheet.id, subject: { kind: "user", id: "outsider" }, role: "viewer" }, 403, eastUser);
+
+    // Finding 9A: Granting a group that contains a guest on a noExternalSharing-labelled file is BLOCKED!
+    const mixedGroup = await ok<{ id: string }>("organization.group.create", { name: "Mixed Partners Group" }, ada);
+    await ok("organization.group.member.add", { id: mixedGroup.id, kind: "user", member: "outsider" }, ada);
+    await fail("drive.access.grant", { id: targetSheet.id, subject: { kind: "group", id: mixedGroup.id }, role: "viewer" }, 403, eastUser);
+
+    // Finding 9B: Existing guest access is cut off IMMEDIATELY once a noExternalSharing label is attached by sync!
+    const preSharedSheet = await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Pre-Shared Sheet" }, eastUser);
+    await ok("drive.access.grant", { id: preSharedSheet.id, subject: { kind: "user", id: "outsider" }, role: "viewer" }, eastUser);
+    await ok("office.sheet.read", { id: preSharedSheet.id, range: "A1:A1" }, guest);
+    await ok("automation.datasync.sync", { nodeId: bigSalesNode.id, nodeVersion: 1, targetFileId: preSharedSheet.id }, eastUser);
+    await fail("office.sheet.read", { id: preSharedSheet.id, range: "A1:C5" }, 404, guest);
+    const guestFiles = await ok<{ id: string }[]>("drive.file.list", {}, guest);
+    assert.equal(guestFiles.some((f) => f.id === preSharedSheet.id), false, "noExternalSharing label must hide file from existing guest");
     // Download/export/print are BLOCKED by label rule (both explain & live export)!
     const explained = await ok<{ actions: Record<string, { allowed: boolean }> }>("drive.access.explain", { id: targetSheet.id }, eastUser);
     assert.equal(explained.actions.download.allowed, false);
@@ -644,6 +748,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(syncNowRes.flowId, syncFlow.id);
     const syncNowRun = await waitForRun(ok, syncNowRes.runId, eastUser);
     assert.equal(syncNowRun.state, "done");
+
+    // Finding 8A: Person-owned flow CANNOT be triggered via sync.now by another file editor (westUser) or even org admin!
+    await ok("drive.access.grant", { id: targetSheet.id, subject: { kind: "user", id: "westuser" }, role: "editor" }, eastUser);
+    const westFreshness = await ok<{ synced: boolean; freshness?: FileSyncFreshness }>("automation.sync.freshness.get", { fileId: targetSheet.id }, westUser);
+    assert.equal(westFreshness.freshness?.canSyncNow, false);
+    await fail("automation.sync.now", { fileId: targetSheet.id }, 403, westUser);
+    await fail("automation.sync.now", { fileId: targetSheet.id }, 403, ada);
 
     // Also verify Smart Table (base) target receives synced rows, BP30 label, and freshness metadata!
     const targetBase = await ok<{ id: string }>("office.document.create", { kind: "base", name: "Confidential Deals Table" }, eastUser);
@@ -845,6 +956,41 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(orgSyncRes.serviceAccountId, sa.account.id);
     assert.ok(orgSyncRes.flowId);
 
+    // Finding 8B: Service-account flow containing a non-sync side-effect step CANNOT be triggered via sync.now by a file editor!
+    const mixedSaSheet = await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "SA Mixed Target" }, ada);
+    await ok("drive.access.grant", { id: mixedSaSheet.id, subject: { kind: "user", id: sa.account.id }, role: "editor" }, ada);
+    await ok("drive.access.grant", { id: mixedSaSheet.id, subject: { kind: "user", id: "eastuser" }, role: "editor" }, ada);
+    await ok("automation.datanode.grant.create", { nodeId: driftNode.id, subjectKind: "user", subjectId: sa.account.id }, ada);
+    const mixedSaFlow = await ok<FlowView>("automation.flow.create", {
+      name: "SA Mixed Side Effect Flow",
+      definition: {
+        document: { dsl: flowDslVersion, namespace: "default", name: "sa-mixed", version: "1.0.0", title: "SA Mixed Side Effect Flow" },
+        do: [
+          {
+            syncStep: {
+              call: "automation.datasync.sync:1@default",
+              with: { nodeId: driftNode.id, targetFileId: mixedSaSheet.id },
+              export: { as: "${ . }" },
+            },
+          },
+          {
+            sideEffect: {
+              call: "office.document.create:1@default",
+              with: { kind: "doc", name: "Escalated Doc" },
+              export: { as: "${ . }" },
+            },
+          },
+        ],
+      },
+    }, ada);
+    await ok("automation.flow.turnon", { id: mixedSaFlow.id, revision: mixedSaFlow.draftRevision, serviceAccount: sa.account.id }, ada);
+    const saInitRun = await ok<{ run: string }>("automation.flow.run", { id: mixedSaFlow.id, mode: "live" }, ada);
+    assert.equal((await waitForRun(ok, saInitRun.run, ada)).state, "done");
+    // eastUser has edit access on mixedSaSheet, but sync.now MUST refuse because flow has an extra sideEffect step!
+    const mixedFresh = await ok<{ synced: boolean; freshness?: FileSyncFreshness }>("automation.sync.freshness.get", { fileId: mixedSaSheet.id }, eastUser);
+    assert.equal(mixedFresh.freshness?.canSyncNow, false);
+    await fail("automation.sync.now", { fileId: mixedSaSheet.id }, 403, eastUser);
+
     // Safeguard 7: Copilot uses published nodes too via DATA_NODES_PORT (caller-bound, never leaks SQL!)
     const modelConn = await ok<{ id: string }>("models.connection.create", {
       preset: "openai-compatible", name: "BP52 Stub", address: modelStub.url, key: KEY,
@@ -871,6 +1017,34 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(copilotRun.state, "done", `copilot run failed: ${JSON.stringify(copilotRun)}`);
     assert.match(copilotRun.answer ?? "", /Acme East/);
     assert.ok(copilotRun.steps?.some((s) => s.capability === "automation.datanode.read"), "Copilot must have invoked automation.datanode.read via DATA_NODES_PORT");
+
+    // Polish Note 3: Copilot DATA_NODES_PORT also surfaces caller's own enabled personal connections (read-only by default)!
+    const personalForCopilot = await ok<DataConnectionView>("automation.dataconnection.create", {
+      layer: "personal",
+      name: "My Personal Feed",
+      kind: "http",
+      address: mockApi.url,
+      config: { authKind: "none" },
+    }, eastUser);
+    await scriptModel([
+      { toolCalls: [{ name: "datanode__my_personal_feed", arguments: { path: "/items" } }] },
+      { text: "Personal feed returned Alpha and Beta." },
+    ]);
+    const personalCopilotStart = await ok<{ id: string }>("copilot.run.start", {
+      prompt: "Read /items from My Personal Feed.",
+    }, eastUser);
+    let personalCopilotRun!: { state: string; answer?: string; steps?: { capability: string; outcome?: string }[] };
+    const personalDeadline = Date.now() + 15_000;
+    while (Date.now() < personalDeadline) {
+      const readRes = await ok<{ run: typeof personalCopilotRun }>("copilot.run.read", { id: personalCopilotStart.id }, eastUser);
+      personalCopilotRun = readRes.run;
+      if (["done", "failed", "cancelled"].includes(personalCopilotRun.state)) break;
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    assert.equal(personalCopilotRun.state, "done", `personal copilot run failed: ${JSON.stringify(personalCopilotRun)}`);
+    assert.match(personalCopilotRun.answer ?? "", /Alpha/);
+    assert.ok(personalCopilotRun.steps?.some((s) => s.capability === "automation.datanode.read"));
+    await ok("automation.dataconnection.delete", { id: personalForCopilot.id }, eastUser);
 
     // Safeguard 2 (Part B): Run details retention pruning (30-day default citing Power Automate & Zapier)
     world.advanceDays(35);

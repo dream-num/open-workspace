@@ -364,6 +364,9 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
           )
       `).run(workspace, cutoffAt).changes;
     },
+    workspacesWithDocumentRuns() {
+      return (sql("SELECT DISTINCT workspace_id FROM automation_document_runs").all() as { workspace_id: string }[]).map((row) => row.workspace_id);
+    },
   }, { readJoins: ["documentFlow", "documentRun"] });
   return { ...store, withTransactionReads: read => withTransactionReads(database, read) };
 }

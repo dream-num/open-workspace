@@ -37,7 +37,7 @@ import type { ServiceAccounts } from "@open-workspace/server-core/service-accoun
 import { checkAddress, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import {
   assertWithinRunWindow, checkPostgresHost, ConnectionConcurrencyLimiter, detectSchemaDrift, executeDatabaseQuery,
-  executeHttpOperation, inferSchema, testDataConnection, validateRunWindow, validateSqlQuery, validateSqlitePath,
+  executeHttpOperation, inferSchema, parsePostgresUrlSafe, testDataConnection, validateRunWindow, validateSqlQuery, validateSqlitePath,
 } from "./data-sync-exec.ts";
 import type { OutsideTransport } from "./outside.ts";
 import type {
@@ -64,6 +64,18 @@ const baseMgmt = { version: 1, module: "automation", channels: ["http", "mcp", "
 const queryMgmt = { ...baseMgmt, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
 const writeMgmt = { ...baseMgmt, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] } } as const;
 
+const adminBaseMgmt = {
+  version: 1,
+  module: "automation",
+  channels: ["http", "cli"],
+  leftOut: administrationLeftOut,
+  execution: "inline",
+  openWorld: false,
+  administrative: true,
+} as const;
+const adminQueryMgmt = { ...adminBaseMgmt, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
+const adminWriteMgmt = { ...adminBaseMgmt, kind: "command", effect: "write", idempotent: false, audited: true, requires: { scopes: ["write"] } } as const;
+
 const stepBase = { version: 1, module: "automation", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: true } as const;
 
 export interface DataSyncOptions {
@@ -81,17 +93,64 @@ export interface DataSyncOptions {
   serviceAccounts?: ServiceAccounts;
   rules(): Promise<AddressRules>;
   workspaceDataDir?: string;
+  /** Optional deployment allowlist of directories permitted for org/dept SQLite data connections. */
+  allowedSqliteDirs?: readonly string[];
   transport?: OutsideTransport;
   now?(): number;
   /** Runs an authorized flow for Sync now, or creates/turns on an org sync flow from a template. */
   flows?: {
-    run(id: string, input: Record<string, unknown>, context: ExecutionContext): Promise<{ id: string; state: string }>;
+    run(id: string, input: Record<string, unknown>, context: ExecutionContext, syncNowFileId?: string): Promise<{ id: string; state: string }>;
     create(definition: FlowDocument, name: string | undefined, context: ExecutionContext): Promise<{ id: string; revision: number }>;
     turnOn(id: string, revision: number, context: ExecutionContext, options?: { serviceAccount?: string }): Promise<unknown>;
     visible(context: ExecutionContext, id: string): Promise<unknown>;
   };
   /** Optional concurrency test hook (injected in tests only). */
   beforeQuery?: () => Promise<void>;
+}
+
+/** Deterministic key-sorted JSON serializer for cryptographic confirmation payload digests. */
+function canonicalJson(value: unknown): string {
+  if (value === null || value === undefined) return "null";
+  if (typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+}
+
+/**
+ * Checks whether a flow's active revision actually contains a `DATA_SYNC_STEP` targeting `fileId`
+ * (literal targetFileId, never an expression) and whether the flow contains ONLY safe data-sync steps
+ * (`DATA_SYNC_STEP` targeting `fileId` and read-only `DATA_NODE_READ_STEP`) so a file editor cannot
+ * trigger arbitrary side-effect steps in a service-account flow via `automation.sync.now`.
+ */
+export function inspectSyncNowFlow(definition: FlowDocument, fileId: string): { targetsFile: boolean; syncOnly: boolean } {
+  let targetsFile = false;
+  let syncOnly = true;
+  let count = 0;
+  for (const entry of walk(readFlow(definition))) {
+    count += 1;
+    if (entry.kind !== "call") {
+      syncOnly = false;
+      continue;
+    }
+    const task = entry.task as { call?: string; with?: Record<string, unknown> };
+    const capId = task.call?.split(":")[0];
+    if (capId === DATA_SYNC_STEP) {
+      const target = task.with?.targetFileId;
+      if (typeof target === "string" && target === fileId) {
+        targetsFile = true;
+      } else {
+        syncOnly = false;
+      }
+    } else if (capId === DATA_NODE_READ_STEP) {
+      // Read-only data node feeding the sync step is safe inside a sync-only flow.
+    } else {
+      syncOnly = false;
+    }
+  }
+  return { targetsFile, syncOnly: count > 0 && targetsFile && syncOnly };
 }
 
 interface DeptInfo {
@@ -118,11 +177,8 @@ function sanitizeDisplayAddress(kind: DataConnectionKind, address: string, confi
   }
   if (kind === "postgres") {
     if (/^postgres(?:ql)?:\/\//i.test(trimmed)) {
-      const parsed = new URL(trimmed);
-      const host = parsed.hostname;
-      const port = parsed.port || "5432";
-      const db = parsed.pathname.replace(/^\//, "") || config.database || "postgres";
-      return `postgres://${host}:${port}/${db}`;
+      const parsed = parsePostgresUrlSafe(trimmed);
+      return `postgres://${parsed.host}:${parsed.port}/${parsed.database || config.database || "postgres"}`;
     }
     const host = config.host?.trim() || trimmed;
     const port = config.port ?? 5432;
@@ -382,8 +438,8 @@ export function startDataSync(options: DataSyncOptions) {
     }
   }
 
-  /** Resolves server-side caller identity and department attributes for caller-bound node parameters. */
-  async function resolveCallerContextValues(context: ExecutionContext): Promise<Record<CallerBindingTarget, string>> {
+  /** Resolves server-side caller identity and department attributes for caller-bound node parameters. Fail-closed when missing! */
+  async function resolveCallerContextValues(context: ExecutionContext): Promise<Record<CallerBindingTarget, string | undefined>> {
     const [people, chain, depts] = await Promise.all([
       memberships?.people(context.workspace, [context.actor.id]) ?? Promise.resolve([]),
       memberships?.departmentChain?.(context.workspace, { user: context.actor.id }) ?? Promise.resolve([]),
@@ -393,14 +449,14 @@ export function startDataSync(options: DataSyncOptions) {
     const primaryDeptId = chain.length ? chain[chain.length - 1] : undefined;
     const primaryDept = primaryDeptId ? depts.get(primaryDeptId) : undefined;
     return {
-      "caller.id": context.actor.id,
-      "caller.email": person?.email ?? "",
-      "caller.department": primaryDept?.name ?? "",
-      "caller.departmentPath": primaryDept?.displayPath ?? "/",
+      "caller.id": context.actor.id || undefined,
+      "caller.email": person?.email?.trim() || undefined,
+      "caller.department": primaryDept?.name?.trim() || undefined,
+      "caller.departmentPath": primaryDept?.displayPath?.trim() || undefined,
     };
   }
 
-  /** Resolves all parameters for a node execution, rejecting any caller attempt to spoof a caller-bound parameter. */
+  /** Resolves all parameters for a node execution, rejecting spoofing AND failing closed if any bound caller attribute is absent. */
   async function resolveNodeParameters(
     context: ExecutionContext,
     version: StoredDataNodeVersion,
@@ -419,7 +475,15 @@ export function startDataSync(options: DataSyncOptions) {
           { detail: { parameter: paramName, binding } },
         );
       }
-      bound[paramName] = callerValues[binding];
+      const resolvedValue = callerValues[binding];
+      if (!resolvedValue) {
+        throw new WorkspaceError(
+          "precondition_failed",
+          `Cannot execute this published node because required caller attribute "${binding}" is not assigned to your account.`,
+          { detail: { parameter: paramName, binding } },
+        );
+      }
+      bound[paramName] = resolvedValue;
     }
 
     // Validate and bind user-supplied parameters from parameterSchema.
@@ -537,10 +601,12 @@ export function startDataSync(options: DataSyncOptions) {
     node: StoredDataNode,
     version: StoredDataNodeVersion,
     deps?: { connections?: Map<string, StoredDataConnection>; depts?: Map<string, DeptInfo>; labels?: Map<string, string> },
+    viewOptions?: { redactSpec?: boolean },
   ): Promise<DataNodeAdminView> {
     const conn = deps?.connections?.get(node.connectionId) ?? await repository.dataConnection(node.workspace, node.connectionId);
     const deptName = node.departmentId ? deps?.depts?.get(node.departmentId)?.name : undefined;
     const labelName = version.sensitivityLabelId ? deps?.labels?.get(version.sensitivityLabelId) : undefined;
+    const redactSpec = Boolean(viewOptions?.redactSpec);
     return {
       id: node.id,
       connectionId: node.connectionId,
@@ -557,10 +623,10 @@ export function startDataSync(options: DataSyncOptions) {
       enabled: node.enabled,
       ...(node.disabledReason ? { disabledReason: node.disabledReason } : {}),
       ...(node.adminContact ? { adminContact: node.adminContact } : {}),
-      spec: version.spec,
+      ...(redactSpec ? {} : { spec: version.spec }),
       parameterSchema: version.parameterSchema,
       callerBindings: version.callerBindings,
-      allowedTables: version.allowedTables,
+      allowedTables: redactSpec ? [] : version.allowedTables,
       allowedColumns: version.allowedColumns,
       rowLimit: version.rowLimit,
       ...(version.sensitivityLabelId ? { sensitivityLabelId: version.sensitivityLabelId } : {}),
@@ -626,13 +692,18 @@ export function startDataSync(options: DataSyncOptions) {
 
   /**
    * Enforces the decision 0042 safety floor before executing any outbound write through a personal connection.
-   * Creates a confirmation request via REQUESTS when not yet approved; throws `forbidden` with
-   * `resolution: "approve_yourself"` so both Flows runner (`confirmationOf`) and direct/Copilot callers wait cleanly.
+   * Always validates workspace, asker, capability, and cryptographic canonical payload digest strictly through
+   * `requests.confirmation(...)` and marks one-shot consumption via `requests.used(...)`, preventing cross-user,
+   * cross-payload, or replay-after-use approval bypasses.
    */
   async function requirePersonalOutboundWriteApproval(
     context: ExecutionContext,
     connection: StoredDataConnection,
-    operationSummary: Record<string, unknown>,
+    operation: {
+      queryTemplate?: string;
+      http?: DataNodeHttpSpec;
+      parameters?: Record<string, unknown>;
+    },
     approvalRequestId?: string,
   ): Promise<void> {
     const policyValue = (await configuration?.value<PersonalOutboundWritePolicy>(PERSONAL_CONNECTIONS_OUTBOUND_WRITE, {
@@ -654,67 +725,105 @@ export function startDataSync(options: DataSyncOptions) {
       );
     }
 
-    // If caller supplied a previously approved confirmation request id, check it directly too.
-    if (approvalRequestId) {
-      const standing = await requests.standing(approvalRequestId);
-      if (standing?.state === "approved") {
-        const claimed = await requests.used(approvalRequestId);
-        if (claimed) return;
-      } else if (standing?.state === "waiting") {
-        throw new WorkspaceError(
-          "forbidden",
-          `Waiting for explicit approval before writing out through personal connection "${connection.name}" (decision 0042).`,
-          {
-            detail: {
-              resolution: "approve_yourself",
-              rule: PERSONAL_CONNECTIONS_OUTBOUND_WRITE,
-              request: { id: approvalRequestId, state: "waiting", link: requestPage(approvalRequestId), ...(standing.expiresAt ? { expiresAt: standing.expiresAt } : {}) },
-            },
-          },
-        );
-      } else if (standing) {
-        throw new WorkspaceError(
-          "forbidden",
-          `The approval request (${approvalRequestId}) for writing out through personal connection "${connection.name}" was ${standing.state}.`,
-          { detail: { resolution: "forbidden_by_policy", rule: PERSONAL_CONNECTIONS_OUTBOUND_WRITE, state: standing.state } },
-        );
-      }
-    }
-
-    const requestRecord = await requests.confirmation(
-      context,
-      {
-        id: DATA_NODE_WRITE_STEP,
-        description: `Write out of the workspace through personal connection "${connection.name}" (${connection.address}).`,
-      },
-      {
-        capability: DATA_NODE_WRITE_STEP,
-        input: { connectionId: connection.id, ...operationSummary },
-        targets: [{ type: "automation.dataconnection", id: connection.id }],
-        resolved: {
-          shown: { audience: `${connection.name} (${connection.address})` },
-          bound: { connectionId: connection.id, ...operationSummary },
+    // Cryptographically bind the confirmation to the EXACT outbound payload (HTTP method/path/query/headers/body, SQL, and params).
+    const canonicalPayload = {
+      connectionId: connection.id,
+      kind: connection.kind,
+      address: connection.address,
+      ...(operation.queryTemplate !== undefined ? { queryTemplate: operation.queryTemplate } : {}),
+      ...(operation.http ? {
+        http: {
+          method: operation.http.method,
+          path: operation.http.path,
+          ...(operation.http.queryParams ? { queryParams: operation.http.queryParams } : {}),
+          ...(operation.http.headers ? { headers: operation.http.headers } : {}),
+          ...(operation.http.bodyTemplate !== undefined ? { bodyTemplate: operation.http.bodyTemplate } : {}),
         },
-      },
-      {
-        decision: "ask",
-        rule: { key: PERSONAL_CONNECTIONS_OUTBOUND_WRITE, level: "organization" },
-        because: `Writing out of the workspace through personal connection "${connection.name}" is a safety floor under decision 0042 and requires explicit approval.`,
-      },
-      {
-        make: true,
-        title: `Approve outbound write to ${connection.name}`,
-        message: `Approve writing data out of the workspace via your personal connection "${connection.name}" (${connection.address}).`,
-      },
-    );
+      } : {}),
+      parameters: operation.parameters ?? {},
+    };
+    const payloadDigest = createHash("sha256").update(canonicalJson(canonicalPayload)).digest("hex");
+    const boundSummary: Record<string, unknown> = {
+      connectionId: connection.id,
+      kind: connection.kind,
+      payloadDigest,
+      ...(operation.http ? { method: operation.http.method, path: operation.http.path } : {}),
+    };
 
+    const definition = {
+      id: DATA_NODE_WRITE_STEP,
+      description: `Write out of the workspace through personal connection "${connection.name}" (${connection.address}).`,
+    };
+    const act = {
+      capability: DATA_NODE_WRITE_STEP,
+      input: boundSummary,
+      targets: [{ type: "automation.dataconnection", id: connection.id }],
+      resolved: {
+        shown: { audience: `${connection.name} (${connection.address})` },
+        bound: boundSummary,
+      },
+    };
+    const ruling = {
+      decision: "ask" as const,
+      rule: { key: PERSONAL_CONNECTIONS_OUTBOUND_WRITE, level: "organization" as const },
+      because: `Writing out of the workspace through personal connection "${connection.name}" is a safety floor under decision 0042 and requires explicit approval.`,
+    };
+    const promptOptions = {
+      title: `Approve outbound write to ${connection.name}`,
+      message: `Approve writing data out of the workspace via your personal connection "${connection.name}" (${connection.address}).`,
+    };
+
+    let requestRecord = await requests.confirmation(context, definition, act, ruling, { make: true, ...promptOptions });
     if (!requestRecord) {
       throw new WorkspaceError("forbidden", `Approval is required before writing out through personal connection "${connection.name}".`);
     }
+
+    // If caller supplied an explicit approvalRequestId, it MUST match the verified confirmation bound to this exact act!
+    if (approvalRequestId && requestRecord.id !== approvalRequestId) {
+      throw new WorkspaceError(
+        "forbidden",
+        `Approval request "${approvalRequestId}" does not match an active confirmation for this exact outbound write.`,
+        { detail: { resolution: "approve_yourself", rule: PERSONAL_CONNECTIONS_OUTBOUND_WRITE } },
+      );
+    }
+
+    // Prevent replay of an already-consumed approval: if usedAt is already set, require a brand-new confirmation!
+    if (requestRecord.state === "approved" && requestRecord.usedAt !== undefined) {
+      requestRecord = await requests.confirmation(context, definition, act, ruling, { make: true, renew: true, ...promptOptions });
+      if (!requestRecord) {
+        throw new WorkspaceError("forbidden", `A fresh approval is required before repeating this outbound write to "${connection.name}".`);
+      }
+      throw new WorkspaceError(
+        "forbidden",
+        `Previous approval was already used; writing out through personal connection "${connection.name}" requires a fresh explicit approval under decision 0042.`,
+        {
+          detail: {
+            resolution: "approve_yourself",
+            rule: PERSONAL_CONNECTIONS_OUTBOUND_WRITE,
+            request: {
+              id: requestRecord.id,
+              state: requestRecord.state,
+              link: requestPage(requestRecord.id),
+              ...(requestRecord.expiresAt ? { expiresAt: requestRecord.expiresAt } : {}),
+            },
+          },
+        },
+      );
+    }
+
     if (requestRecord.state === "approved") {
-      if (requestRecord.usedAt === undefined) await requests.used(requestRecord.id);
+      // Atomically claim one-shot consumption; refuse concurrent replay if another call claimed it first!
+      const claimed = await requests.used(requestRecord.id);
+      if (!claimed) {
+        throw new WorkspaceError(
+          "forbidden",
+          `The approval request (${requestRecord.id}) for writing out through personal connection "${connection.name}" was already consumed.`,
+          { detail: { resolution: "approve_yourself", rule: PERSONAL_CONNECTIONS_OUTBOUND_WRITE } },
+        );
+      }
       return;
     }
+
     if (requestRecord.state === "waiting") {
       throw new WorkspaceError(
         "forbidden",
@@ -733,6 +842,7 @@ export function startDataSync(options: DataSyncOptions) {
         },
       );
     }
+
     throw new WorkspaceError(
       "forbidden",
       `The approval request for writing out through personal connection "${connection.name}" was ${requestRecord.state}.`,
@@ -773,13 +883,14 @@ export function startDataSync(options: DataSyncOptions) {
 
     // Authorize caller: org admins, matching active grants, or dept admins managing a department node in scope.
     const grants = await matchingGrantsForCaller(context, node.id);
-    let permitted = grants.length > 0 || isOrgAdmin(context);
-    if (!permitted && node.layer === "department" && node.departmentId) {
-      permitted = Boolean(await matchDeptScopePrivilege(context.workspace, context.actor.id, node.departmentId, "departments.connections"));
-    }
+    const callerIsOrgAdmin = isOrgAdmin(context);
+    const callerIsDeptConnAdmin = !callerIsOrgAdmin && node.layer === "department" && Boolean(node.departmentId)
+      && Boolean(await matchDeptScopePrivilege(context.workspace, context.actor.id, node.departmentId!, "departments.connections"));
+    const permitted = grants.length > 0 || callerIsOrgAdmin || callerIsDeptConnAdmin;
     if (!permitted) {
       throw new WorkspaceError("forbidden", `You do not have permission to use published data node "${node.name}".`);
     }
+    const callerCanSeeSpec = callerIsOrgAdmin || callerIsDeptConnAdmin;
 
     const versionNumber = input.nodeVersion ?? node.currentVersion;
     const version = await repository.dataNodeVersion(context.workspace, node.id, versionNumber);
@@ -819,6 +930,8 @@ export function startDataSync(options: DataSyncOptions) {
           rowLimit: version.rowLimit,
           rules,
           workspaceDataDir: options.workspaceDataDir,
+          allowedSqliteDirs: options.allowedSqliteDirs,
+          sanitizeErrors: !callerCanSeeSpec,
           beforeQuery: options.beforeQuery,
         });
         await repository.recordDataConnectionUsage(context.workspace, connection.id, now());
@@ -905,21 +1018,26 @@ export function startDataSync(options: DataSyncOptions) {
     const secret = connection.secretRef ? await secrets.read(connection.secretRef) : undefined;
     const cap = Math.max(1, Math.min(input.rowLimit ?? DEFAULT_ROW_LIMIT, MAX_ROW_LIMIT));
 
+    // Defense in depth: personal connections never open local host SQLite files!
+    if (connection.kind === "sqlite") {
+      throw new WorkspaceError("forbidden", "Personal data connections support PostgreSQL or HTTP APIs, not local host SQLite files.");
+    }
+
     if (input.mode === "write") {
       // Decision 0042 safety floor: writing OUT of the workspace through a personal connection ALWAYS requires approval!
       await requirePersonalOutboundWriteApproval(
         context,
         connection,
         {
-          kind: connection.kind,
-          ...(input.http ? { method: input.http.method, path: input.http.path } : {}),
-          ...(input.queryTemplate ? { queryHash: createHash("sha256").update(input.queryTemplate).digest("hex").slice(0, 16) } : {}),
+          ...(input.queryTemplate !== undefined ? { queryTemplate: input.queryTemplate } : {}),
+          ...(input.http ? { http: input.http } : {}),
+          parameters: input.parameters ?? {},
         },
         input.approvalRequestId,
       );
     }
 
-    if (connection.kind === "sqlite" || connection.kind === "postgres") {
+    if (connection.kind === "postgres") {
       if (!input.queryTemplate?.trim()) {
         throw new WorkspaceError("invalid_input", "queryTemplate is required for a database personal connection.");
       }
@@ -939,6 +1057,7 @@ export function startDataSync(options: DataSyncOptions) {
           rowLimit: cap,
           rules,
           workspaceDataDir: options.workspaceDataDir,
+          allowedSqliteDirs: options.allowedSqliteDirs,
           beforeQuery: options.beforeQuery,
         });
         await repository.recordDataConnectionUsage(context.workspace, connection.id, now());
@@ -1208,18 +1327,20 @@ export function startDataSync(options: DataSyncOptions) {
       }
     }
 
-    // Write full rows (up to rowLimit) into the target Spreadsheet or Smart Table.
-    await writeRowsToTargetFile(context, {
-      fileId: input.targetFileId,
-      sheet: input.sheet,
-      cell: input.cell,
-      table: input.table,
-    }, columnNames, rows);
-
-    // Safeguard 1: Labels follow the data (BP52 section 4.2)
+    // Safeguard 1: Labels follow the data (BP52 section 4.2) — fail closed and attach BEFORE writing any sensitive rows!
+    const targetFile = await documents?.find(callerOf(context), input.targetFileId);
+    if (!targetFile) {
+      throw new WorkspaceError("not_found", `Target file "${input.targetFileId}" was not found or cannot be accessed.`);
+    }
+    if (targetFile.kind !== "sheet" && targetFile.kind !== "base") {
+      throw new WorkspaceError("invalid_input", `Data sync target "${targetFile.name}" must be a spreadsheet (sheet) or smart table (base), not "${targetFile.kind}".`);
+    }
     let appliedLabelId: string | undefined;
     let appliedLabelName: string | undefined;
-    if (version?.sensitivityLabelId && fileLabels) {
+    if (version?.sensitivityLabelId) {
+      if (!fileLabels) {
+        throw new WorkspaceError("not_configured", "Sensitivity label enforcement service is unavailable; cannot write labelled data.");
+      }
       const applied = await fileLabels.attachLabel(
         callerOf(context),
         input.targetFileId,
@@ -1229,6 +1350,14 @@ export function startDataSync(options: DataSyncOptions) {
       appliedLabelId = applied.labelId;
       appliedLabelName = applied.labelName;
     }
+
+    // Write full rows (up to rowLimit) into the target Spreadsheet or Smart Table AFTER the label is in place.
+    await writeRowsToTargetFile(context, {
+      fileId: input.targetFileId,
+      sheet: input.sheet,
+      cell: input.cell,
+      table: input.table,
+    }, columnNames, rows);
 
     // Safeguard 6: Freshness on the table (BP52 section 4.2)
     await repository.putFileSyncFreshness({
@@ -1313,10 +1442,121 @@ export function startDataSync(options: DataSyncOptions) {
           ...(version.sensitivityLabelId ? { sensitivityLabelId: version.sensitivityLabelId } : {}),
         });
       }
+      // Also surface the caller's own enabled personal connections (Layer 3, read-only by default, 0042 floor for writes).
+      if (context.actor.kind === "person") {
+        let ownerActive = true;
+        try {
+          await assertPersonalOwnerActive(context.workspace, userId);
+        } catch {
+          ownerActive = false;
+        }
+        if (ownerActive) {
+          const ownPersonal = await repository.dataConnections(context.workspace, { layer: "personal", ownerUserId: userId });
+          for (const conn of ownPersonal) {
+            if (!conn.enabled || conn.kind === "sqlite") continue;
+            const kind = conn.kind === "http" ? "http_operation" : "database_query";
+            const readSchema: JsonSchema = kind === "http_operation"
+              ? {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    path: { type: "string", description: "Relative path under your personal connection base URL (default '/')." },
+                    queryParams: { type: "object", additionalProperties: { type: "string" }, description: "Optional query string parameters." },
+                  },
+                }
+              : {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["queryTemplate"],
+                  properties: {
+                    queryTemplate: { type: "string", description: "Parameterized read-only SELECT query." },
+                    parameters: { type: "object", additionalProperties: true, description: "Optional bound parameter values." },
+                  },
+                };
+            permitted.push({
+              id: `personal:${conn.id}:read`,
+              connectionId: conn.id,
+              name: conn.name,
+              icon: kind === "http_operation" ? "api" : "database",
+              description: conn.description || `Query your personal ${conn.kind} connection "${conn.name}".`,
+              layer: "personal",
+              kind,
+              accessMode: "read",
+              version: conn.version,
+              parameterSchema: readSchema,
+            });
+            if (conn.accessMode === "read_write" || kind === "http_operation") {
+              const writeSchema: JsonSchema = kind === "http_operation"
+                ? {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["method", "path"],
+                    properties: {
+                      method: { enum: ["POST", "PUT", "PATCH", "DELETE"], description: "HTTP write method." },
+                      path: { type: "string", description: "Relative path under your personal connection base URL." },
+                      bodyTemplate: { description: "JSON payload to send." },
+                    },
+                  }
+                : {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["queryTemplate"],
+                    properties: {
+                      queryTemplate: { type: "string", description: "Parameterized SQL write statement." },
+                      parameters: { type: "object", additionalProperties: true, description: "Optional bound parameter values." },
+                    },
+                  };
+              permitted.push({
+                id: `personal:${conn.id}:write`,
+                connectionId: conn.id,
+                name: `${conn.name} (write)`,
+                icon: kind === "http_operation" ? "api" : "database",
+                description: `Write out through your personal ${conn.kind} connection "${conn.name}" (requires explicit decision 0042 approval).`,
+                layer: "personal",
+                kind,
+                accessMode: "write",
+                version: conn.version,
+                parameterSchema: writeSchema,
+              });
+            }
+          }
+        }
+      }
       return permitted;
     },
 
     async execute(context, input): Promise<CopilotDataNodeResult> {
+      if (input.nodeId.startsWith("personal:")) {
+        const [, connId, modeRaw] = input.nodeId.split(":");
+        const mode: "read" | "write" = modeRaw === "write" ? "write" : "read";
+        const params = input.parameters ?? {};
+        const executed = await executePersonalConnection(context, {
+          connectionId: connId ?? "",
+          mode,
+          ...(typeof params.queryTemplate === "string" ? { queryTemplate: params.queryTemplate } : {}),
+          ...(typeof params.path === "string" || typeof params.method === "string"
+            ? {
+                http: {
+                  method: (typeof params.method === "string" ? params.method : mode === "write" ? "POST" : "GET") as DataNodeHttpSpec["method"],
+                  path: typeof params.path === "string" ? params.path : "/",
+                  ...(params.queryParams && typeof params.queryParams === "object" ? { queryParams: params.queryParams as Record<string, string> } : {}),
+                  ...(params.bodyTemplate !== undefined ? { bodyTemplate: params.bodyTemplate } : {}),
+                },
+              }
+            : {}),
+          ...(params.parameters && typeof params.parameters === "object" ? { parameters: params.parameters as Record<string, unknown> } : {}),
+        });
+        return {
+          nodeId: input.nodeId,
+          nodeName: executed.connection.name,
+          version: executed.connection.version,
+          rowCount: executed.rows.length,
+          columnNames: executed.columnNames,
+          rows: executed.rows.slice(0, 100),
+          truncated: executed.truncated || executed.rows.length > 100,
+          note: OUTSIDE_DATA_NOTE,
+        };
+      }
       const executed = await executePublishedNode(context, {
         nodeId: input.nodeId,
         nodeVersion: input.version,
@@ -1336,6 +1576,40 @@ export function startDataSync(options: DataSyncOptions) {
     },
   };
 
+  /** Evaluates whether `context` is authorized to trigger `syncNow` for `flow` targeting `fileId`. */
+  async function evaluateSyncNowAuthorization(
+    context: ExecutionContext,
+    flow: NonNullable<Awaited<ReturnType<AutomationRepository["documentFlow"]>>>,
+    fileId: string,
+  ): Promise<{ allowed: boolean; reason?: string }> {
+    if (!flow.enabled || flow.activeRevision === undefined || !flow.enabledBy) {
+      return { allowed: false, reason: `Sync flow "${flow.name}" is paused or turned off.${flow.paused?.reason ? ` ${flow.paused.reason}` : ""}` };
+    }
+    const rev = await repository.revision(context.workspace, flow.id, flow.activeRevision);
+    if (!rev) return { allowed: false, reason: `Active revision for sync flow "${flow.name}" was not found.` };
+    const { targetsFile, syncOnly } = inspectSyncNowFlow(rev.definition, fileId);
+    if (!targetsFile) {
+      return { allowed: false, reason: `Sync flow "${flow.name}" does not actively target this file.` };
+    }
+    // Person-owned flow: ONLY the person the flow runs as may trigger it (never misattribute run.actor!).
+    if (flow.enabledBy.kind !== "service") {
+      if (flow.enabledBy.id !== context.actor.id) {
+        return { allowed: false, reason: `Sync flow "${flow.name}" runs as ${flow.enabledBy.name}; only they can trigger an on-demand sync.` };
+      }
+      return { allowed: true };
+    }
+    // Organization service-account flow: org admins may run it, or file editors ONLY when the flow contains strictly safe data-sync steps!
+    if (isOrgAdmin(context)) return { allowed: true };
+    if (!syncOnly) {
+      return { allowed: false, reason: `Sync flow "${flow.name}" includes steps beyond data sync; only an organization administrator can trigger it.` };
+    }
+    const canEditFile = await documents?.allowed(callerOf(context), fileId, "edit");
+    if (!canEditFile) {
+      return { allowed: false, reason: "You need edit permission on this file to trigger an on-demand sync." };
+    }
+    return { allowed: true };
+  }
+
   const fileFreshnessPort: FileFreshnessPort = {
     async get(context, fileId): Promise<FileSyncFreshness | undefined> {
       const file = await documents?.find(callerOf(context), fileId);
@@ -1344,9 +1618,9 @@ export function startDataSync(options: DataSyncOptions) {
       if (!stored) return undefined;
       let canSyncNow = false;
       const flow = await repository.documentFlow(context.workspace, stored.flowId);
-      if (flow && flow.enabled) {
-        const canEditFile = await documents?.allowed(callerOf(context), fileId, "edit");
-        canSyncNow = Boolean(isOrgAdmin(context) || flow.owner.id === context.actor.id || canEditFile);
+      if (flow) {
+        const auth = await evaluateSyncNowAuthorization(context, flow, fileId);
+        canSyncNow = auth.allowed;
       }
       const { workspace: _ws, ...rest } = stored;
       return { ...rest, canSyncNow };
@@ -1500,6 +1774,9 @@ export function startDataSync(options: DataSyncOptions) {
       throw new WorkspaceError("invalid_input", `Data connection "${connection.name}" is not a database connection.`);
     }
     if (connection.layer === "personal") {
+      if (connection.kind === "sqlite") {
+        throw new WorkspaceError("forbidden", "Personal data connections support PostgreSQL or HTTP APIs, not local host SQLite files.");
+      }
       if (connection.ownerUserId !== context.actor.id) {
         throw new WorkspaceError("forbidden", "Personal data connections belong strictly to their owner.");
       }
@@ -1539,6 +1816,7 @@ export function startDataSync(options: DataSyncOptions) {
         rowLimit: cap,
         rules,
         workspaceDataDir: options.workspaceDataDir,
+        allowedSqliteDirs: options.allowedSqliteDirs,
         beforeQuery: options.beforeQuery,
       });
       await repository.recordDataConnectionUsage(context.workspace, connection.id, now());
@@ -1628,6 +1906,85 @@ export function startDataSync(options: DataSyncOptions) {
     return disabled;
   }
 
+  /**
+   * Validates ALL host, URL, path, and secret-URL sources for a data connection on BOTH create and update,
+   * synchronizing `config` and sanitized `displayAddress` so credentials never leak into `address` and no
+   * host/path change via `config` or `secret` can bypass SSRF or SQLite path validation.
+   */
+  async function normalizeAndValidateConnectionTarget(params: {
+    layer: DataConnectionLayer;
+    kind: DataConnectionKind;
+    accessMode: DataConnectionAccessMode;
+    address: string;
+    config: DataConnectionConfig;
+    secret?: string;
+    rules: AddressRules;
+  }): Promise<{ displayAddress: string; config: DataConnectionConfig; secret?: string }> {
+    const { layer, kind, accessMode, rules } = params;
+    const config: DataConnectionConfig = { ...params.config };
+    let effectiveSecret = params.secret?.trim() || undefined;
+    const rawAddress = params.address.trim();
+
+    if (layer === "personal" && kind === "sqlite") {
+      throw new WorkspaceError("forbidden", "Personal data connections support PostgreSQL or HTTP APIs, not local host SQLite files.");
+    }
+
+    if (kind === "http") {
+      const checked = await checkAddress(rawAddress, rules);
+      return { displayAddress: sanitizeDisplayAddress("http", checked, config), config, secret: effectiveSecret };
+    }
+
+    if (kind === "sqlite") {
+      const candidatePath = config.sqlitePath?.trim() || rawAddress.replace(/^sqlite:\/\//i, "");
+      const sqlitePath = validateSqlitePath(candidatePath, rules, {
+        workspaceDataDir: options.workspaceDataDir,
+        allowedSqliteDirs: options.allowedSqliteDirs,
+        requireExists: accessMode === "read_only",
+      });
+      config.sqlitePath = sqlitePath;
+      return { displayAddress: `sqlite://${sqlitePath}`, config, secret: effectiveSecret };
+    }
+
+    // PostgreSQL: validate EVERY host source — config.host, secret postgres:// URL, and address postgres:// URL!
+    if (params.config.host?.trim()) {
+      await checkPostgresHost(params.config.host.trim(), rules);
+    }
+    if (effectiveSecret && /^postgres(?:ql)?:\/\//i.test(effectiveSecret)) {
+      const parsedSecret = parsePostgresUrlSafe(effectiveSecret);
+      await checkPostgresHost(parsedSecret.host, rules);
+      config.host = parsedSecret.host;
+      config.port = parsedSecret.port;
+      config.database = parsedSecret.database || config.database || "postgres";
+      if (parsedSecret.user) config.user = parsedSecret.user;
+    }
+
+    if (/^postgres(?:ql)?:\/\//i.test(rawAddress)) {
+      const parsedAddr = parsePostgresUrlSafe(rawAddress);
+      await checkPostgresHost(parsedAddr.host, rules);
+      if (!effectiveSecret || !/^postgres(?:ql)?:\/\//i.test(effectiveSecret)) {
+        config.host = parsedAddr.host;
+        config.port = parsedAddr.port;
+        config.database = parsedAddr.database || config.database || "postgres";
+        if (parsedAddr.user) config.user = parsedAddr.user;
+        if (!effectiveSecret && parsedAddr.password) effectiveSecret = parsedAddr.password;
+      }
+    } else if (!effectiveSecret || !/^postgres(?:ql)?:\/\//i.test(effectiveSecret)) {
+      // Plain host or host:port/db form
+      const fallbackHost = rawAddress.replace(/^postgres(?:ql)?:\/\//i, "").split("/")[0]?.split(":")[0]?.trim();
+      const host = config.host?.trim() || fallbackHost || "";
+      config.host = host;
+      config.port = config.port ?? 5432;
+      config.database = config.database?.trim() || "postgres";
+    }
+
+    if (!config.host?.trim()) {
+      throw new WorkspaceError("invalid_input", "PostgreSQL connection requires a host.");
+    }
+    await checkPostgresHost(config.host, rules);
+    const displayAddress = sanitizeDisplayAddress("postgres", config.host, config);
+    return { displayAddress, config, secret: effectiveSecret };
+  }
+
   // Capabilities
 
   const capabilities: Capability[] = [
@@ -1676,7 +2033,9 @@ export function startDataSync(options: DataSyncOptions) {
       ]);
       let visible: StoredDataConnection[];
       if (isOrgAdmin(context)) {
-        visible = all;
+        // Org admins see org & dept connections plus their OWN personal connections here; org-wide personal
+        // oversight uses the dedicated administrative capability `automation.dataconnection.personal.list`.
+        visible = all.filter((entry) => entry.layer !== "personal" || entry.ownerUserId === context.actor.id);
       } else {
         const { covered } = await delegatedDepartmentIds(context.workspace, context.actor.id, "departments.connections");
         visible = all.filter((entry) =>
@@ -1688,6 +2047,110 @@ export function startDataSync(options: DataSyncOptions) {
       const people = ownerIds.length && memberships ? await memberships.people(context.workspace, ownerIds) : [];
       const peopleById = new Map(people.map((p) => [p.id, p.name]));
       return { connections: await Promise.all(visible.map((entry) => connectionViewOf(entry, depts, peopleById))) };
+    }),
+
+    // 2b. Org-admin personal data connection oversight (administrative: true — metadata only, NEVER secrets!)
+    capability<{ ownerUserId?: string; enabled?: boolean }>({
+      ...adminQueryMgmt,
+      id: "automation.dataconnection.personal.list",
+      acts: [{ act: "read", resource: "automation.dataconnection" }],
+      description: "Organization administrator oversight: lists metadata for all members' personal data connections (owner, name, kind, sanitized address, lastUsedAt, runCount, enabled) without ever exposing credentials or secrets.",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          ownerUserId: { type: "string", minLength: 1, description: "Optional filter by member user id." },
+          enabled: { type: "boolean", description: "Optional filter by enabled state." },
+        },
+      },
+      output: {
+        type: "object",
+        required: ["connections"],
+        properties: { connections: { type: "array", items: dataConnectionViewSchema } },
+      },
+    }, async (input, context) => {
+      if (!isOrgAdmin(context)) {
+        throw new WorkspaceError("forbidden", "Only organization administrators can inspect members' personal data connections.");
+      }
+      const [all, depts] = await Promise.all([
+        repository.dataConnections(context.workspace, {
+          layer: "personal",
+          ...(input.ownerUserId ? { ownerUserId: input.ownerUserId } : {}),
+        }),
+        departmentMap(context.workspace),
+      ]);
+      const filtered = input.enabled === undefined ? all : all.filter((c) => c.enabled === input.enabled);
+      const ownerIds = [...new Set(filtered.map((c) => c.ownerUserId).filter((id): id is string => Boolean(id)))];
+      const people = ownerIds.length && memberships ? await memberships.people(context.workspace, ownerIds) : [];
+      const peopleById = new Map(people.map((p) => [p.id, p.name]));
+      return { connections: await Promise.all(filtered.map((entry) => connectionViewOf(entry, depts, peopleById))) };
+    }),
+
+    // 2c. Org-admin personal data connection kill switch (administrative: true — audited, never alters secrets!)
+    capability<{ id: string; enabled?: boolean; reason?: string }>({
+      ...adminWriteMgmt,
+      idempotent: true,
+      id: "automation.dataconnection.personal.disable",
+      acts: [{ act: "edit", resource: "automation.dataconnection", target: "id" }],
+      description: "Organization administrator kill switch: disables (or re-enables) any member's personal data connection with an audited reason without ever viewing or modifying its credentials or address.",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id"],
+        properties: {
+          id: { type: "string", minLength: 1, description: "Personal data connection id." },
+          enabled: { type: "boolean", description: "False to disable (default), true to re-enable." },
+          reason: { type: "string", maxLength: 400, description: "Audited reason recorded when disabling." },
+        },
+      },
+      output: dataConnectionViewSchema,
+    }, async (input, context) => {
+      if (!isOrgAdmin(context)) {
+        throw new WorkspaceError("forbidden", "Only organization administrators can use the personal connection kill switch.");
+      }
+      const current = await repository.dataConnection(context.workspace, input.id);
+      if (!current || current.layer !== "personal") {
+        throw new WorkspaceError("not_found", `Personal data connection "${input.id}" does not exist.`);
+      }
+      const enabled = input.enabled ?? false;
+      const turnedOff = current.enabled && !enabled;
+      const at = now();
+      const reason = (input.reason ?? "Disabled by organization administrator.").trim();
+      const updated: StoredDataConnection = {
+        ...current,
+        enabled,
+        ...(enabled
+          ? { disabledReason: undefined, disabledBy: undefined, disabledAt: undefined }
+          : { disabledReason: reason, disabledBy: context.actor.id, disabledAt: at }),
+        version: current.version + 1,
+        updatedAt: at,
+        updatedBy: context.actor.id,
+      };
+      await repository.atomically(async (store) => {
+        await store.putDataConnection(updated);
+        await events.publish(context, dataSyncEvents.connectionChanged.type, {
+          connectionId: updated.id,
+          layer: updated.layer,
+          action: "updated",
+        }, { subject: updated.id });
+        if (turnedOff) {
+          await events.publish(context, dataSyncEvents.connectionDisabled.type, {
+            connectionId: updated.id,
+            layer: updated.layer,
+            ...(updated.ownerUserId ? { ownerUserId: updated.ownerUserId } : {}),
+            reason,
+          }, { subject: updated.id });
+        }
+      });
+      await auditDataEvent(context, "automation.dataconnection.personal.disable", "done", {
+        resourceType: "automation.dataconnection",
+        resourceId: updated.id,
+        connection: updated.id,
+        ending: enabled ? "personal_enabled" : "personal_disabled",
+      });
+      const depts = await departmentMap(context.workspace);
+      const ownerName = updated.ownerUserId && memberships ? (await memberships.people(context.workspace, [updated.ownerUserId]))[0]?.name : undefined;
+      return connectionViewOf(updated, depts, ownerName && updated.ownerUserId ? new Map([[updated.ownerUserId, ownerName]]) : undefined);
     }),
 
     // 3. Create data connection (Layer 1 Org, Layer 2 Dept, or Layer 3 Personal)
@@ -1760,42 +2223,21 @@ export function startDataSync(options: DataSyncOptions) {
       }
 
       const rules = await options.rules();
-      const config: DataConnectionConfig = { ...(input.config ?? {}) };
-      let effectiveSecret = input.secret?.trim() || undefined;
-      let displayAddress: string;
-
-      if (input.kind === "http") {
-        const checked = await checkAddress(input.address.trim(), rules);
-        displayAddress = sanitizeDisplayAddress("http", checked, config);
-      } else if (input.kind === "sqlite") {
-        const sqlitePath = validateSqlitePath(config.sqlitePath ?? input.address, rules, options.workspaceDataDir);
-        config.sqlitePath = sqlitePath;
-        displayAddress = `sqlite://${sqlitePath}`;
-      } else {
-        // postgres: extract any embedded password into sealed secret so address never holds credentials!
-        let host = config.host?.trim();
-        if (/^postgres(?:ql)?:\/\//i.test(input.address.trim())) {
-          const parsed = new URL(input.address.trim());
-          host = parsed.hostname;
-          config.host = parsed.hostname;
-          config.port = parsed.port ? Number(parsed.port) : (config.port ?? 5432);
-          config.database = decodeURIComponent(parsed.pathname.replace(/^\//, "")) || config.database || "postgres";
-          if (parsed.username) config.user = decodeURIComponent(parsed.username);
-          if (!effectiveSecret && parsed.password) effectiveSecret = decodeURIComponent(parsed.password);
-        } else {
-          host = host || input.address.trim();
-          config.host = host;
-          config.port = config.port ?? 5432;
-          config.database = config.database?.trim() || "postgres";
-        }
-        await checkPostgresHost(host, rules);
-        displayAddress = sanitizeDisplayAddress("postgres", input.address, config);
-      }
+      // Personal database connections default to read_only per BP52 section 4.1.
+      const accessMode: DataConnectionAccessMode = input.accessMode ?? "read_only";
+      const normalized = await normalizeAndValidateConnectionTarget({
+        layer: input.layer,
+        kind: input.kind,
+        accessMode,
+        address: input.address,
+        config: input.config ?? {},
+        secret: input.secret,
+        rules,
+      });
+      const { displayAddress, config, secret: effectiveSecret } = normalized;
 
       const runWindow = validateRunWindow(input.allowedRunWindow);
       const maxConcurrentQueries = Math.max(1, input.maxConcurrentQueries ?? DEFAULT_MAX_CONCURRENT_QUERIES);
-      // Personal database connections default to read_only per BP52 section 4.1.
-      const accessMode: DataConnectionAccessMode = input.accessMode ?? "read_only";
       const secretRef = effectiveSecret ? await secrets.write(effectiveSecret) : undefined;
       const at = now();
 
@@ -1894,7 +2336,6 @@ export function startDataSync(options: DataSyncOptions) {
       }
 
       const orgAdmin = isOrgAdmin(context);
-      let killSwitchOnly = false;
       if (current.layer === "organization") {
         if (!orgAdmin) throw new WorkspaceError("forbidden", "Only organization administrators can modify organization data connections.");
       } else if (current.layer === "department") {
@@ -1906,41 +2347,53 @@ export function startDataSync(options: DataSyncOptions) {
           noteAudit(context, { adminScope: matched });
         }
       } else {
-        // Personal connection: owner can edit; org admin can disable/re-enable (kill switch) with audit!
+        // Personal connections are edited strictly by their owner; org admins disable via `automation.dataconnection.personal.disable`.
         if (current.ownerUserId !== context.actor.id) {
-          if (!orgAdmin) throw new WorkspaceError("forbidden", "You cannot modify another person's personal data connection.");
-          if (input.secret !== undefined || input.address !== undefined || input.config !== undefined) {
-            throw new WorkspaceError("forbidden", "Administrators can disable or enable a personal connection but cannot alter its credentials or address.");
-          }
-          killSwitchOnly = true;
+          throw new WorkspaceError("forbidden", orgAdmin
+            ? "Use automation.dataconnection.personal.disable to disable or re-enable another member's personal connection."
+            : "You cannot modify another person's personal data connection.");
         }
       }
 
       const rules = await options.rules();
-      let config = input.config ? { ...current.config, ...input.config } : current.config;
+      const nextAccessMode = input.accessMode ?? current.accessMode;
+      let config = input.config ? { ...current.config, ...input.config } : { ...current.config };
       let address = current.address;
-      if (!killSwitchOnly && input.address !== undefined) {
-        if (current.kind === "http") {
-          const checked = await checkAddress(input.address.trim(), rules);
-          address = sanitizeDisplayAddress("http", checked, config);
-        } else if (current.kind === "sqlite") {
-          const sqlitePath = validateSqlitePath(config.sqlitePath ?? input.address, rules, options.workspaceDataDir);
-          config = { ...config, sqlitePath };
-          address = `sqlite://${sqlitePath}`;
-        } else {
-          const host = config.host?.trim() || input.address.trim();
-          await checkPostgresHost(host, rules);
-          address = sanitizeDisplayAddress("postgres", input.address, config);
+      let nextSecretText: string | undefined;
+      let secretChanged = false;
+      if (input.secret !== undefined) {
+        secretChanged = true;
+        nextSecretText = input.secret === null || input.secret === "" ? undefined : input.secret.trim();
+      } else if (current.secretRef && (input.address !== undefined || input.config !== undefined)) {
+        nextSecretText = await secrets.read(current.secretRef) ?? undefined;
+      }
+
+      // ALWAYS re-validate host/URL/path whenever ANY of address, config, secret, or accessMode changes!
+      if (input.address !== undefined || input.config !== undefined || input.secret !== undefined || input.accessMode !== undefined) {
+        const normalized = await normalizeAndValidateConnectionTarget({
+          layer: current.layer,
+          kind: current.kind,
+          accessMode: nextAccessMode,
+          address: input.address ?? current.address,
+          config,
+          secret: nextSecretText,
+          rules,
+        });
+        address = normalized.displayAddress;
+        config = normalized.config;
+        if (normalized.secret !== nextSecretText) {
+          nextSecretText = normalized.secret;
+          secretChanged = true;
         }
       }
 
       let secretRef = current.secretRef;
-      if (!killSwitchOnly && input.secret !== undefined) {
-        if (input.secret === null || input.secret === "") {
+      if (secretChanged) {
+        if (!nextSecretText) {
           if (secretRef) await secrets.write("", secretRef).catch(() => undefined);
           secretRef = undefined;
         } else {
-          secretRef = await secrets.write(input.secret.trim(), secretRef);
+          secretRef = await secrets.write(nextSecretText, secretRef);
         }
       }
 
@@ -2085,22 +2538,26 @@ export function startDataSync(options: DataSyncOptions) {
       if (conn.layer === "organization" && !isOrgAdmin(context)) {
         throw new WorkspaceError("forbidden", "Only organization administrators can test organization data connections.");
       }
+      if (conn.layer === "personal" && conn.kind === "sqlite") {
+        throw new WorkspaceError("forbidden", "Personal data connections support PostgreSQL or HTTP APIs, not local host SQLite files.");
+      }
       const secret = conn.secretRef ? await secrets.read(conn.secretRef) : undefined;
       return testDataConnection({
         connection: conn,
         secret,
         rules: await options.rules(),
         workspaceDataDir: options.workspaceDataDir,
+        allowedSqliteDirs: options.allowedSqliteDirs,
         transport: options.transport,
       });
     }),
 
-    // 7. Admin/Department-Admin list published nodes
+    // 7. Admin/Department-Admin list published nodes (administrative: true; redacts org specs for non-org-admins!)
     capability<{ connectionId?: string; layer?: "organization" | "department" }>({
-      ...queryMgmt,
+      ...adminQueryMgmt,
       id: "automation.datanode.admin.list",
       acts: [{ act: "read", resource: "automation.datanode" }],
-      description: "Lists published data nodes for administrators and delegated department administrators (holding departments.connections or departments.nodeGrants), including versions, parameter schemas, caller bindings, sensitivity labels, and SQL/HTTP specs.",
+      description: "Lists published data nodes for administrators and delegated department administrators (holding departments.connections or departments.nodeGrants). Redacts raw organization SQL/HTTP specs and allowedTables for non-org-admin callers.",
       input: {
         type: "object",
         additionalProperties: false,
@@ -2122,8 +2579,10 @@ export function startDataSync(options: DataSyncOptions) {
         labelNameMap(context.workspace),
       ]);
       const connMap = new Map(allConns.map((c) => [c.id, c]));
+      const orgAdmin = isOrgAdmin(context);
       let visible: StoredDataNode[];
-      if (isOrgAdmin(context)) {
+      let deptConnCovered = new Set<string>();
+      if (orgAdmin) {
         visible = allNodes;
       } else {
         const [connScope, grantScope, allGrants] = await Promise.all([
@@ -2131,6 +2590,7 @@ export function startDataSync(options: DataSyncOptions) {
           delegatedDepartmentIds(context.workspace, context.actor.id, "departments.nodeGrants"),
           repository.dataNodeGrants(context.workspace),
         ]);
+        deptConnCovered = connScope.covered;
         if (!connScope.covered.size && !grantScope.covered.size) {
           throw new WorkspaceError("forbidden", "Only organization administrators or delegated department administrators can view node administration.");
         }
@@ -2149,7 +2609,9 @@ export function startDataSync(options: DataSyncOptions) {
       for (const node of visible) {
         const version = await repository.dataNodeVersion(context.workspace, node.id, node.currentVersion);
         if (!version) continue;
-        views.push(await nodeAdminViewOf(node, version, { connections: connMap, depts, labels }));
+        // Organization-layer SQL/HTTP specs and allowedTables are redacted for delegated department admins!
+        const canSeeSpec = orgAdmin || (node.layer === "department" && Boolean(node.departmentId) && deptConnCovered.has(node.departmentId!));
+        views.push(await nodeAdminViewOf(node, version, { connections: connMap, depts, labels }, { redactSpec: !canSeeSpec }));
       }
       return { nodes: views };
     }),
@@ -2207,7 +2669,7 @@ export function startDataSync(options: DataSyncOptions) {
       sensitivityLabelValues?: Record<string, string | number | boolean>;
       adminContact?: string;
     }>({
-      ...writeMgmt,
+      ...adminWriteMgmt,
       id: "automation.datanode.create",
       acts: [{ act: "create", resource: "automation.datanode" }],
       description: "Publishes a reusable data node (version 1) from an organization or department data connection with a parameterized SQL query or HTTP operation, form parameter schema, server-bound caller parameters, allowedTables/allowedColumns, rowLimit, and optional BP30 sensitivity label.",
@@ -2355,7 +2817,7 @@ export function startDataSync(options: DataSyncOptions) {
       sensitivityLabelId?: string | null;
       sensitivityLabelValues?: Record<string, string | number | boolean> | null;
     }>({
-      ...writeMgmt,
+      ...adminWriteMgmt,
       idempotent: true,
       id: "automation.datanode.update",
       acts: [{ act: "edit", resource: "automation.datanode", target: "id" }],
@@ -2549,7 +3011,7 @@ export function startDataSync(options: DataSyncOptions) {
 
     // 12. Delete published data node
     capability<{ id: string }>({
-      ...writeMgmt,
+      ...adminWriteMgmt,
       effect: "destructive",
       idempotent: true,
       id: "automation.datanode.delete",
@@ -2588,7 +3050,7 @@ export function startDataSync(options: DataSyncOptions) {
 
     // 13. List hierarchical grants on a node
     capability<{ nodeId: string }>({
-      ...queryMgmt,
+      ...adminQueryMgmt,
       id: "automation.datanode.grant.list",
       acts: [{ act: "read", resource: "automation.datanode", target: "nodeId" }],
       description: "Lists hierarchical grants on a published data node, showing parentGrantId links, department/group/user subjects, includeDescendants, canRegrant, and allowAdhocSql.",
@@ -2660,7 +3122,7 @@ export function startDataSync(options: DataSyncOptions) {
       allowAdhocSql?: boolean;
       parentGrantId?: string;
     }>({
-      ...writeMgmt,
+      ...adminWriteMgmt,
       id: "automation.datanode.grant.create",
       acts: [{ act: "edit", resource: "automation.datanode", target: "nodeId" }],
       description: "Grants a published data node to a department (with or without descendants), group, or user. Department administrators holding departments.nodeGrants may grant organization nodes onward strictly within BOTH their granted scope and their admin scope, linking parentGrantId for cascading revocation.",
@@ -2807,7 +3269,7 @@ export function startDataSync(options: DataSyncOptions) {
 
     // 15. Revoke grant with atomic cascading revocation of downstream grants!
     capability<{ grantId: string }>({
-      ...writeMgmt,
+      ...adminWriteMgmt,
       effect: "destructive",
       idempotent: true,
       id: "automation.datanode.grant.revoke",
@@ -3214,12 +3676,12 @@ export function startDataSync(options: DataSyncOptions) {
       if (!flow.enabled) {
         throw new WorkspaceError("not_enabled", `Sync flow "${flow.name}" is paused or turned off.${flow.paused?.reason ? ` ${flow.paused.reason}` : ""}`);
       }
-      const canEditFile = await documents?.allowed(callerOf(context), fileId, "edit");
-      if (!isOrgAdmin(context) && flow.owner.id !== context.actor.id && !canEditFile) {
-        throw new WorkspaceError("forbidden", "You do not have permission to trigger an on-demand sync on this file.");
+      const auth = await evaluateSyncNowAuthorization(context, flow, fileId);
+      if (!auth.allowed) {
+        throw new WorkspaceError("forbidden", auth.reason ?? "You do not have permission to trigger an on-demand sync on this file.");
       }
       if (!options.flows) throw new WorkspaceError("not_configured", "Document flows are not enabled on this server.");
-      const started = await options.flows.run(flow.id, {}, context);
+      const started = await options.flows.run(flow.id, {}, context, fileId);
       return { fileId, flowId: flow.id, runId: started.id, state: started.state };
     }),
 
@@ -3237,7 +3699,7 @@ export function startDataSync(options: DataSyncOptions) {
       table?: string;
       turnOn?: boolean;
     }>({
-      ...writeMgmt,
+      ...adminWriteMgmt,
       id: "automation.template.datasync.create",
       acts: [{ act: "create", resource: "automation.flow" }],
       description: "Creates an organization-owned data-sync flow from a built-in organization template (database or API sync) configured to run as a service account so scheduled syncs survive employee leave or vacation.",

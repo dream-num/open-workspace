@@ -6,11 +6,13 @@ import type { FlowStepWait } from "@open-workspace/automation-contracts";
 import type {
   AgentCard, CardReview, ConnectionUses, ConnectorAudience, ConnectorConnectionState, ConnectorData, ConnectorHealth, ConnectorKind, ConnectorOperation, ConnectorSignIn, OrganizationUsers,
 } from "@open-workspace/automation-contracts/connectors";
-import type {
-  AllowedRunWindow, CallerBindingTarget, DataConnectionAccessMode, DataConnectionConfig, DataConnectionKind, DataConnectionLayer,
-  DataNodeAccessMode, DataNodeGrantSubjectKind, DataNodeKind, DataNodeParameterField, DataNodeSpec, DataSyncColumnSchema,
-  FileSyncFreshnessStatus, SchemaDriftDiff,
+import {
+  DEFAULT_RUN_DETAILS_RETENTION_DAYS, RUN_DETAILS_RETENTION_DAYS,
+  type AllowedRunWindow, type CallerBindingTarget, type DataConnectionAccessMode, type DataConnectionConfig, type DataConnectionKind, type DataConnectionLayer,
+  type DataNodeAccessMode, type DataNodeGrantSubjectKind, type DataNodeKind, type DataNodeParameterField, type DataNodeSpec, type DataSyncColumnSchema,
+  type FileSyncFreshnessStatus, type SchemaDriftDiff,
 } from "@open-workspace/automation-contracts/data-sync";
+import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { FlowStepAwait } from "@open-workspace/automation-contracts/durable";
 import type { FlowAgentStarter, FlowJudgmentView } from "@open-workspace/automation-contracts/judgment";
 import type { TableTarget } from "@open-workspace/automation-contracts/tables";
@@ -621,6 +623,8 @@ export interface AutomationRepository {
 
   /** Prunes stored step inputs/outputs for finished runs older than `cutoffAt` (BP52 retention safeguard). */
   pruneExpiredRunDetails(workspace: string, cutoffAt: number): Promise<number>;
+  /** Lists workspace ids that currently have stored document runs, for the periodic retention sweep. */
+  workspacesWithDocumentRuns(): Promise<string[]>;
 
   atomically<T>(change: (store: AutomationRepository) => Promise<T>): Promise<T>;
 }
@@ -742,4 +746,19 @@ export const remoteMentionConflict = "The outside agent returned a task already 
 /** Rows written before exclusive binding must establish ownership before exposing remote work. */
 export async function hasRemoteConflict(store: AutomationRepository, task: StoredMentionTask) {
   return Boolean(task.remoteId && !task.remoteBound && await store.otherMentionOwnsRemote(task.workspace, task.connector, task.remoteId, task.id));
+}
+
+/**
+ * Periodic worker sweep for BP52 Safeguard 2: enforces each organization's `automation.runDetailsRetentionDays`
+ * (default 30 days) by pruning step inputs and sample outputs from finished runs past retention.
+ */
+export async function purgeExpiredRunDetails(store: AutomationRepository, settings: ConfigurationService, now: number): Promise<number> {
+  const workspaces = await store.workspacesWithDocumentRuns?.();
+  if (!workspaces?.length) return 0;
+  let total = 0;
+  for (const organization of workspaces) {
+    const days = await settings.value<number>(RUN_DETAILS_RETENTION_DAYS, { organization }) ?? DEFAULT_RUN_DETAILS_RETENTION_DAYS;
+    total += await store.pruneExpiredRunDetails(organization, now - days * 86_400_000);
+  }
+  return total;
 }

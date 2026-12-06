@@ -355,12 +355,13 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       serviceAccounts: services.find(SERVICE_ACCOUNTS),
       rules: async () => ({ privateNetworks: await configuration?.value<boolean>("workspace.webhooks.privateAddresses") ?? false, loopback: context.config.testing }),
       workspaceDataDir: context.config.data,
+      allowedSqliteDirs: context.config.dataSyncSqliteDirs,
       transport,
       now,
       ...(documents ? {
         flows: {
-          run: async (id, _input, ctx) => {
-            const started = await flows.run({ id, mode: "live", syncNow: true }, ctx);
+          run: async (id, _input, ctx, syncNowFileId) => {
+            const started = await flows.run({ id, mode: "live", ...(syncNowFileId ? { syncNowFileId } : {}) }, ctx);
             return { id: started.run, state: started.state };
           },
           create: async (def, name, ctx) => {

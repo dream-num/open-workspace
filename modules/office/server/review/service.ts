@@ -885,7 +885,8 @@ export function documentReviews(options: ReviewOptions) {
 
     async preview(context: ExecutionContext, id: string, content = false): Promise<WorktreePreview> {
       const kept = await found(context, id);
-      if (content && !await seesMerge(documents, context, kept, await repository.review(context.workspace, kept.file))) {
+      const setting = await repository.review(context.workspace, kept.file);
+      if (content && !await seesMerge(documents, context, kept, setting)) {
         const message = isAutonomousOrAgentCall(context) ? "An agent reads only the worktree it is the author of. Ask without content to see whether this one fits." : mergeHidden;
         throw new WorkspaceError("forbidden", message, { detail: { resolution: "ask_resource_owner" } });
       }
@@ -894,6 +895,9 @@ export function documentReviews(options: ReviewOptions) {
       if (kept.state === "merged") return { id: kept.id, file: kept.file, status: "merged", revision };
       if (kept.state !== "submitted") throw new WorkspaceError("conflict", `This worktree is ${kept.state}; only a submitted one is evaluated, since its changes are frozen then.`);
       const evaluation = await needEngine().evaluate(caller, { worktree: kept.id, unit: kept.file }, content);
+      if (content && !isAutonomousOrAgentCall(context) && await merges(context, kept.file, setting)) {
+        await options.pendingChanges?.()?.markWorktreeDetailOpened?.(context, kept.id, true).catch(() => undefined);
+      }
       return {
         id: kept.id, file: kept.file, status: evaluation.status, revision,
         ...(evaluation.status === "fits" ? { behind: evaluation.behind, ...(evaluation.content !== undefined ? { content: evaluation.content } : {}) } : {}),

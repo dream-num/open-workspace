@@ -22,7 +22,8 @@ import type { PersonalStorageSummary, StorageDriveUsage, StoragePoolOverview, St
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import type { AuditRecord } from "@open-workspace/server-core/audit";
-import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, inOwnConversation, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { DOCUMENT_REVIEW, type DocumentReview } from "@open-workspace/server-core/document-review";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { PENDING_CHANGES_PORT, type PendingChangesPort } from "@open-workspace/server-core/pending-changes";
 import { REQUESTS, type Requests } from "@open-workspace/server-core/requests";
@@ -59,13 +60,14 @@ const script = (responses: object[]) =>
   });
 
 function probePending() {
-  const held: { port?: PendingChangesPort; registry?: CapabilityRegistry; requests?: Requests } = {};
+  const held: { port?: PendingChangesPort; registry?: CapabilityRegistry; requests?: Requests; documentReview?: DocumentReview } = {};
   const module: ServerModule = {
-    manifest: { id: "probebp60", version: "0.0.1", platform: 1, optional: [PENDING_CHANGES_PORT, CAPABILITIES, REQUESTS] },
+    manifest: { id: "probebp60", version: "0.0.1", platform: 1, optional: [PENDING_CHANGES_PORT, CAPABILITIES, REQUESTS, DOCUMENT_REVIEW] },
     start(_context, services) {
       held.port = services.find(PENDING_CHANGES_PORT);
       held.registry = services.find(CAPABILITIES);
       held.requests = services.find(REQUESTS);
+      held.documentReview = services.find(DOCUMENT_REVIEW);
       return {};
     },
   };
@@ -1002,4 +1004,103 @@ dualDb("Security regressions #3 & #9: direct merge/decide gates, AP3 sensitivity
   });
   assert.equal(externalProposal.blocked, false);
   assert.equal(externalProposal.pendingChange?.computedFacts.reachesExternal, true, "Unverified external domain recipient must be classified as external");
+});
+
+dualDb("Round 2 regressions: DOCUMENT_REVIEW.holds on-use lookup, non-owner reviewer merge unlock, and multi-decider AP3 unlock", async (context, _engine, vars) => {
+  const { module, held } = probePending();
+  const server = await accountsServer(context, vars, [...installed, module]);
+  const { ok, mcpTool } = helpers(server);
+  const ada = await server.person("ada", "admin");
+  const bob = await server.person("bob", "member");
+  const carol = await server.person("carol", "member");
+  const assistant = await server.app("Ada Bot", ada);
+  await ok("admin.setting.change", { key: "features.worktree.enabled", value: true, expectedVersion: 0 }, ada);
+  assert.ok(held.documentReview && held.requests, "DOCUMENT_REVIEW and REQUESTS must be wired");
+
+  // --- Regression 1: DOCUMENT_REVIEW.holds through real module host with verified ownConversation context ---
+  const adaOwnSheet = (await ok<{ id: string }>("office.document.create", {
+    kind: "sheet",
+    name: "Ada Personal Sheet",
+    rows: [["A", "B"], [1, 2]],
+  }, ada)).id;
+  const bobOwnSheet = (await ok<{ id: string }>("office.document.create", {
+    kind: "sheet",
+    name: "Bob Personal Sheet",
+    rows: [["A", "B"], [3, 4]],
+  }, bob)).id;
+  const adaAgent = await ok<{ id: string; name: string }>("copilot.agent.get", {}, ada);
+  const ownSecretaryCtx = inOwnConversation({
+    workspace: "default",
+    actor: { id: "ada", name: "Ada", kind: "person", agent: { id: adaAgent.id, name: adaAgent.name } },
+    scopes: ["read", "write"],
+    channel: "page",
+    requestId: "r2-doc-review-holds",
+  });
+  assert.equal(await held.documentReview.holds(ownSecretaryCtx, adaOwnSheet), false, "DOCUMENT_REVIEW.holds must resolve DOCUMENTS on-use without crashing and allow own personal doc");
+  assert.equal(await held.documentReview.holds(ownSecretaryCtx, bobOwnSheet), true, "DOCUMENT_REVIEW.holds must hold own secretary editing another person's personal doc");
+
+  // --- Regression 2a: Named non-owner reviewer (carol) on high-impact worktree ---
+  const reviewedSheet = (await ok<{ id: string }>("office.document.create", {
+    kind: "sheet",
+    name: "Reviewer High Impact",
+    rows: [["K", "V"], ["A", 1]],
+  }, ada)).id;
+  await ok("office.sheet.reshape", { id: reviewedSheet, change: "add_sheet", name: "RemoveSheet" }, ada);
+  await ok("drive.access.grant", { id: reviewedSheet, subject: { kind: "user", id: "carol" }, role: "editor" }, ada);
+  await ok("office.review.update", { id: reviewedSheet, expectedVersion: 0, enabled: true, reviewers: ["carol"] }, ada);
+  await mcpTool("office.sheet.reshape", { id: reviewedSheet, change: "delete_sheet", sheet: "RemoveSheet" }, assistant.headers);
+  const [wtPending] = (await ok<{ items: PendingChangeView[] }>(pcIds.list, { targetId: reviewedSheet }, ada)).items;
+  assert.equal(wtPending.requiresDetailReview, true);
+  await ok("office.worktree.submit", { id: reviewedSheet, worktree: wtPending.worktreeId }, ada);
+
+  // Carol cannot merge before preview (409), nor after metadata-only preview (content: false) (409).
+  assert.equal((await server.capability("office.worktree.merge", { id: reviewedSheet, worktree: wtPending.worktreeId }, carol)).status, 409);
+  await ok("office.worktree.preview", { id: reviewedSheet, worktree: wtPending.worktreeId, content: false }, carol);
+  assert.equal((await server.capability("office.worktree.merge", { id: reviewedSheet, worktree: wtPending.worktreeId }, carol)).status, 409);
+
+  // Opening full merge comparison (content: true) unlocks carol's merge (200) and records confirmed + decision label!
+  await ok("office.worktree.preview", { id: reviewedSheet, worktree: wtPending.worktreeId, content: true }, carol);
+  const mergedByCarol = await ok<DocumentWorktree>("office.worktree.merge", { id: reviewedSheet, worktree: wtPending.worktreeId }, carol);
+  assert.equal(mergedByCarol.state, "merged");
+  const afterCarolMerge = (await ok<{ item: PendingChangeView }>(pcIds.get, { id: wtPending.id }, ada)).item;
+  assert.equal(afterCarolMerge.status, "confirmed");
+  assert.equal(afterCarolMerge.decisionLabel?.kind, "detail_confirm");
+
+  // --- Regression 2b: Second decider (carol) on multi-decider AP3 request ---
+  const labeledDoc = (await ok<{ id: string }>("office.document.create", {
+    kind: "sheet",
+    name: "Multi-Decider Restricted",
+    rows: [["Secret", 1]],
+  }, bob)).id;
+  const labelDef = await ok<{ id: string }>("drive.label.definition.create", {
+    name: "Confidential Multi",
+    description: "Strict confidentiality",
+    color: "red",
+    fields: [{ id: "cls", name: "Class", type: "selection", required: true, options: [{ id: "secret", label: "Secret", color: "red" }] }],
+  }, ada);
+  await ok("drive.access.grant", { id: labeledDoc, subject: { kind: "user", id: "ada" }, role: "editor" }, bob);
+  await ok("drive.file.label.set", { id: labeledDoc, labelId: labelDef.id, values: { cls: "secret" } }, ada);
+
+  const adaCtx = {
+    workspace: "default",
+    actor: { id: "ada", name: "Ada", kind: "person" as const },
+    scopes: ["read", "write"] as ("read" | "write")[],
+    channel: "http" as const,
+    requestId: "r2-multi-decider",
+  };
+  const multiReq = await held.requests.ask(adaCtx, {
+    kind: "confirmation",
+    key: `bp60-multi-decider-${labeledDoc}`,
+    route: [[{ kind: "person", id: "bob" }, { kind: "person", id: "carol" }]],
+    capability: "drive.file.share",
+    description: "Share Multi-Decider Restricted",
+    resource: { type: DRIVE_FILE_TARGET_KIND, id: labeledDoc, name: "Multi-Decider Restricted" },
+    rule: { key: "drive.sharing", level: "organization" },
+  });
+
+  // Carol (second decider, not ownerUserId=bob) gets 409 before workspace.request.get and 200 after workspace.request.get!
+  assert.equal((await server.capability("workspace.request.decide", { id: multiReq.id, decision: "approve" }, carol)).status, 409);
+  await ok("workspace.request.get", { id: multiReq.id }, carol);
+  const approvedByCarol = await ok<{ state: string }>("workspace.request.decide", { id: multiReq.id, decision: "approve" }, carol);
+  assert.equal(approvedByCarol.state, "approved");
 });

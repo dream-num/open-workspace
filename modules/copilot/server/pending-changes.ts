@@ -594,11 +594,28 @@ export function createPendingChangesService(options: PendingChangesServiceOption
       }, { subject: expired.id }).catch(() => undefined);
     },
 
-    async markRequestDetailOpened(context, requestId) {
+    async markWorktreeDetailOpened(context, worktreeId, comparisonOpened = false) {
+      if (!repository) return;
+      if (agentCall(context) || Boolean(context.flowStep) || context.channel === "automation" || context.actor.kind !== "person") return;
+      const existing = await repository.getPendingChangeByWorktree(context.workspace, worktreeId);
+      if (!existing) return;
+      const needsDetail = existing.detailOpenedAt === undefined;
+      const needsComparison = comparisonOpened && existing.comparisonOpenedAt === undefined;
+      if (!needsDetail && !needsComparison) return;
+      const at = now();
+      await repository.savePendingChange({
+        ...existing,
+        detailOpenedAt: existing.detailOpenedAt ?? at,
+        ...(comparisonOpened ? { comparisonOpenedAt: existing.comparisonOpenedAt ?? at } : {}),
+        updatedAt: at,
+      });
+    },
+
+    async markRequestDetailOpened(context, requestId, opts) {
       if (!repository) return;
       if (agentCall(context) || Boolean(context.flowStep) || context.channel === "automation" || context.actor.kind !== "person") return;
       const existing = await repository.getPendingChangeByRequest(context.workspace, requestId);
-      if (!existing || existing.ownerUserId !== context.actor.id || existing.detailOpenedAt !== undefined) return;
+      if (!existing || (!opts?.verifiedDecider && existing.ownerUserId !== context.actor.id) || existing.detailOpenedAt !== undefined) return;
       const at = now();
       await repository.savePendingChange({
         ...existing,
@@ -819,7 +836,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
     });
 
     requests.registerOnRead?.(async (req, ctx) => {
-      await port.markRequestDetailOpened?.(ctx, req.id);
+      await port.markRequestDetailOpened?.(ctx, req.id, { verifiedDecider: true });
     });
 
     requests.listen(async (news) => {

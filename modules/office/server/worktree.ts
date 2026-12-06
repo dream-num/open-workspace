@@ -25,7 +25,7 @@ const setting: ServerConfigDefinition = {
 
 /** The organization's switch, and the answer other modules ask before they keep an agent's content (AGP-053). */
 export const documentFeatures: ServerModule = {
-  manifest: { id: "features", version: "0.2.0", platform: 1, essential: true, configuration: translateSettings([setting], { "zh-CN": settingsZhCN }), optional: [OFFICE_REPOSITORY, TASKS, CONFIGURATION], provides: [DOCUMENT_REVIEW] },
+  manifest: { id: "features", version: "0.2.0", platform: 1, essential: true, configuration: translateSettings([setting], { "zh-CN": settingsZhCN }), optional: [OFFICE_REPOSITORY, TASKS, CONFIGURATION, { ...DOCUMENTS, lookup: "on-use" }], provides: [DOCUMENT_REVIEW] },
   start(_context, services) {
     const repository = services.find(OFFICE_REPOSITORY);
     const configuration = services.find(CONFIGURATION);

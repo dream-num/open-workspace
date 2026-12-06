@@ -236,8 +236,10 @@ export interface PendingChangesPort {
   ): Promise<void>;
   /** Marks a stale worktree's linked pending change expired with low-weight label, audit metadata, and discarded/expired event. */
   recordWorktreeExpired?(context: ExecutionContext, worktreeId: string, at: number): Promise<void>;
+  /** Records that an authorized human reviewer/manager opened full merge comparison details for a worktree. */
+  markWorktreeDetailOpened?(context: ExecutionContext, worktreeId: string, comparisonOpened?: boolean): Promise<void>;
   /** Records that a signed-in human decider opened full details of an AP3 request (e.g. via `workspace.request.get` or live Copilot `run.ask`). */
-  markRequestDetailOpened?(context: ExecutionContext, requestId: string): Promise<void>;
+  markRequestDetailOpened?(context: ExecutionContext, requestId: string, options?: { verifiedDecider?: boolean }): Promise<void>;
   recordDirectSecretaryEdit(record: Omit<DirectSecretaryEditRecord, "id" | "createdAt">): Promise<DirectSecretaryEditView>;
   checkContentSource(
     context: ExecutionContext,

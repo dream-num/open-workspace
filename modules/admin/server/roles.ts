@@ -31,7 +31,7 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
  */
 
 type TxDirectory = AdminRoleRepository & AdminRoleDirectory & {
-  group?(workspace: string, id: string): Promise<{ id: string } | undefined>;
+  group?(workspace: string, id: string): Promise<{ id: string; kind?: string } | undefined>;
   groupSettings?(workspace: string, id: string): Promise<{ joinPolicy?: string } | undefined>;
   groupMembers?(workspace: string, id: string): Promise<{ kind: string; id: string }[]>;
   department?(workspace: string, id: string): Promise<{ id: string; state: string } | undefined>;
@@ -47,22 +47,33 @@ function isTxDirectory(tx: AdminRoleRepository): tx is TxDirectory {
     && typeof candidate.allMemberDepartments === "function";
 }
 
-async function txGroupTreeAllowsSelfJoin(tx: TxDirectory, workspace: string, groupId: string): Promise<boolean> {
-  if (!tx.groupSettings || !tx.groupMembers) return false;
+async function txGroupTreeAdminRoleIneligibility(
+  tx: TxDirectory,
+  workspace: string,
+  groupId: string,
+): Promise<"automatic_group" | "self_join" | undefined> {
   const visited = new Set<string>();
   const queue: string[] = [groupId];
   while (queue.length > 0) {
     const current = queue.shift()!;
     if (visited.has(current)) continue;
     visited.add(current);
-    const settings = await tx.groupSettings(workspace, current);
-    if (settings && settings.joinPolicy && settings.joinPolicy !== "invited_only") return true;
-    const members = await tx.groupMembers(workspace, current);
-    for (const member of members) {
-      if (member.kind === "group" && !visited.has(member.id)) queue.push(member.id);
+    if (tx.group) {
+      const found = await tx.group(workspace, current);
+      if (found && found.kind && found.kind !== "standard") return "automatic_group";
+    }
+    if (tx.groupSettings) {
+      const settings = await tx.groupSettings(workspace, current);
+      if (settings && settings.joinPolicy && settings.joinPolicy !== "invited_only") return "self_join";
+    }
+    if (tx.groupMembers) {
+      const members = await tx.groupMembers(workspace, current);
+      for (const member of members) {
+        if (member.kind === "group" && !visited.has(member.id)) queue.push(member.id);
+      }
     }
   }
-  return false;
+  return undefined;
 }
 
 function normalizeTargets(raw: readonly { departmentId: string; includeDescendants?: boolean }[] | undefined): AdminScopeTarget[] {
@@ -365,7 +376,14 @@ export function adminRoleServiceCapabilities(options: {
               if (!(await txDir.group(context.workspace, input.principalId))) {
                 throw new WorkspaceError("not_found", "There is no such group in this organization.");
               }
-              if (await txGroupTreeAllowsSelfJoin(txDir, context.workspace, input.principalId)) {
+              const ineligible = await txGroupTreeAdminRoleIneligibility(txDir, context.workspace, input.principalId);
+              if (ineligible === "automatic_group") {
+                throw new WorkspaceError(
+                  "conflict",
+                  "Cannot assign an administrator role to an automatic or non-standard group (such as a department group), or a group nesting one.",
+                );
+              }
+              if (ineligible === "self_join") {
                 throw new WorkspaceError(
                   "conflict",
                   "Cannot assign an administrator role to a group (or nested group) that allows self-joining or join requests. Set its join policy to invited_only first.",

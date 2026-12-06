@@ -22,7 +22,7 @@ import { placesOf, type ConfigurationService } from "@open-workspace/server-core
 import type { Events } from "@open-workspace/server-core/events";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import {
-  assertCanModifyRoleAssignedGroup, groupTreeAllowsSelfJoin, isOrgAdmin, transitiveAdminAssignmentsForGroup,
+  assertCanModifyRoleAssignedGroup, groupTreeAdminRoleIneligibility, isOrgAdmin, transitiveAdminAssignmentsForGroup,
 } from "./admin-scopes.ts";
 import { groupSight } from "./people.ts";
 import type { OrganizationRepository } from "./repository.ts";
@@ -867,8 +867,14 @@ export function createGroupsBusiness(options: GroupsBusinessOptions) {
             throw new WorkspaceError("conflict", "A group cannot hold a group that holds it.");
           }
           const roleLocked = await transitiveAdminAssignmentsForGroup(store, context.workspace, id);
-          if (roleLocked.length > 0 && await groupTreeAllowsSelfJoin(store, context.workspace, member)) {
-            throw new WorkspaceError("conflict", "Cannot nest a group that allows self-joining or join requests inside a group holding administrator role assignments.");
+          if (roleLocked.length > 0) {
+            const ineligible = await groupTreeAdminRoleIneligibility(store, context.workspace, member);
+            if (ineligible === "automatic_group") {
+              throw new WorkspaceError("conflict", "Cannot nest an automatic or non-standard group (such as a department group) inside a group holding administrator role assignments.");
+            }
+            if (ineligible === "self_join") {
+              throw new WorkspaceError("conflict", "Cannot nest a group that allows self-joining or join requests inside a group holding administrator role assignments.");
+            }
           }
         }
         await store.addGroupMember(context.workspace, id, kind, member, kind === "user" ? (role ?? "member") : undefined);

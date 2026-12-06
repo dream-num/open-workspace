@@ -364,6 +364,8 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     WHERE workspace_id = ? AND id = ? AND version = ?
   `);
   const deleteAdminRoleAssignmentSql = sql("DELETE FROM workspace_admin_role_assignments WHERE workspace_id = ? AND id = ?");
+  const removePrincipalAdminRoleAssignments = sql("DELETE FROM workspace_admin_role_assignments WHERE workspace_id = ? AND principal_kind = ? AND principal_id = ?");
+  const removeMemberFromAllGroups = sql("DELETE FROM workspace_group_members WHERE workspace_id = ? AND member_kind = 'user' AND member_id = ?");
 
   const orgRoleColumns = `r.*, (SELECT COUNT(*) FROM workspace_org_role_holders AS h WHERE h.workspace_id = r.workspace_id AND h.role_id = r.id) AS holder_count
     FROM workspace_org_roles AS r`;
@@ -445,6 +447,8 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     removeMember: (workspace, userId) => {
       clearDirectReportManager.run(workspace, userId);
       removePrincipalAdminScopes.run(workspace, "user", userId);
+      removePrincipalAdminRoleAssignments.run(workspace, "user", userId);
+      removeMemberFromAllGroups.run(workspace, userId);
       removeMember.run(workspace, userId);
     },
     setReading: (workspace, userId, reading) => setReading.run(reading ?? null, workspace, userId).changes > 0,
@@ -498,6 +502,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     ),
     removeGroup: (workspace, id) => {
       removePrincipalAdminScopes.run(workspace, "group", id);
+      removePrincipalAdminRoleAssignments.run(workspace, "group", id);
       removeGroup.run(workspace, id);
     },
     groupMembers: (workspace, id) => (groupMembers.all(workspace, id) as { kind: GroupMember["kind"]; id: string; role: string | null; name: string; email: string | null }[])

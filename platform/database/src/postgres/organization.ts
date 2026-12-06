@@ -83,6 +83,8 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     async removeMember(on, workspace, userId) {
       await on.query("UPDATE memberships SET manager_id = NULL WHERE workspace_id = $1 AND manager_id = $2", [workspace, userId]);
       await on.query("DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND principal_kind = 'user' AND principal_id = $2", [workspace, userId]);
+      await on.query("DELETE FROM workspace_admin_role_assignments WHERE workspace_id = $1 AND principal_kind = 'user' AND principal_id = $2", [workspace, userId]);
+      await on.query("DELETE FROM workspace_group_members WHERE workspace_id = $1 AND member_kind = 'user' AND member_id = $2", [workspace, userId]);
       await on.query("DELETE FROM memberships WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]);
     },
     owners: async (on, workspace) => (await on.query<{ owners: number }>(
@@ -169,6 +171,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     async removeGroup(on, workspace, id) {
       await on.query("DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND principal_kind = 'group' AND principal_id = $2", [workspace, id]);
+      await on.query("DELETE FROM workspace_admin_role_assignments WHERE workspace_id = $1 AND principal_kind = 'group' AND principal_id = $2", [workspace, id]);
       await on.query("DELETE FROM workspace_groups WHERE workspace_id = $1 AND id = $2", [workspace, id]);
     },
     groupMembers: async (on, workspace, id) => (await on.query<{ kind: GroupMember["kind"]; id: string; role: string | null; name: string; email: string | null }>(`

@@ -43,9 +43,9 @@ import { TRUSTED_DOMAINS, type TrustedDomains } from "@open-workspace/server-cor
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { createAddressBookDirectory } from "./address-book.ts";
 import {
-  activeAdminScopesFor, assertCanModifyRoleAssignedGroup, createAdminScopes, groupTreeAllowsSelfJoin,
-  isOrgAdmin, matchDepartmentAdmin, matchMemberAdmin, requireOrgOrMemberAdmin, scopedMemberIdsFor,
-  transitiveAdminAssignmentsForGroup,
+  activeAdminScopesFor, assertCanModifyRoleAssignedGroup, createAdminScopes, groupTreeAdminRoleIneligibility,
+  groupTreeAllowsSelfJoin, isOrgAdmin, matchDepartmentAdmin, matchMemberAdmin, requireOrgOrMemberAdmin,
+  scopedMemberIdsFor, transitiveAdminAssignmentsForGroup,
 } from "./admin-scopes.ts";
 import { memberCsvImportCapabilities } from "./csv-import.ts";
 import { createDepartments, departmentSettings, syncDepartmentGroups, syncLinkedChatSpaces, visibleDepartmentIdsFor } from "./departments.ts";
@@ -953,8 +953,14 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
           await group(context, member, store);
           if (member === id || (await store.groupsHolding(context.workspace, id)).includes(member)) throw new WorkspaceError("conflict", "A group cannot hold a group that holds it.");
           const roleLocked = await transitiveAdminAssignmentsForGroup(store, context.workspace, id);
-          if (roleLocked.length > 0 && await groupTreeAllowsSelfJoin(store, context.workspace, member)) {
-            throw new WorkspaceError("conflict", "Cannot nest a group that allows self-joining or join requests inside a group holding administrator role assignments.");
+          if (roleLocked.length > 0) {
+            const ineligible = await groupTreeAdminRoleIneligibility(store, context.workspace, member);
+            if (ineligible === "automatic_group") {
+              throw new WorkspaceError("conflict", "Cannot nest an automatic or non-standard group (such as a department group) inside a group holding administrator role assignments.");
+            }
+            if (ineligible === "self_join") {
+              throw new WorkspaceError("conflict", "Cannot nest a group that allows self-joining or join requests inside a group holding administrator role assignments.");
+            }
           }
         }
         await store.addGroupMember(context.workspace, id, kind, member);
@@ -1360,7 +1366,7 @@ export const organization: ServerModule = {
     });
     // Identity can depend on memberships, so ask only after every module has started.
     const hasAccounts = () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ?? false;
-    services.provide(SCIM_DIRECTORY, createScimDirectory({ repository, configuration, events, memberNews: news, seats: seatManagement, chatSpaces, log }));
+    services.provide(SCIM_DIRECTORY, createScimDirectory({ repository, configuration, events, memberNews: news, seats: seatManagement, chatSpaces, adminPrivileges, log }));
     services.find(POSTURE_SIGNALS)?.registerOrganization(async (workspace) => {
       const [org, members, domains, trustedDomainsList] = await Promise.all([
         repository.organization(workspace),

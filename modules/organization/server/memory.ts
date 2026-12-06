@@ -135,6 +135,9 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
         if (entry.workspace === workspace && entry.managerId === userId) delete entry.managerId;
       }
       for (const [at, scope] of state.adminScopes) if (scope.workspaceId === workspace && scope.principalKind === "user" && scope.principalId === userId) state.adminScopes.delete(at);
+      for (const [at, assignment] of state.adminRoleAssignments) if (assignment.workspaceId === workspace && assignment.principalKind === "user" && assignment.principalId === userId) state.adminRoleAssignments.delete(at);
+      for (const [at, entry] of state.groupMembers) if (entry.workspace === workspace && entry.kind === "user" && entry.id === userId) state.groupMembers.delete(at);
+      for (const [at, holder] of state.orgRoleHolders) if (holder.workspaceId === workspace && holder.userId === userId) state.orgRoleHolders.delete(at);
       for (const [at, dm] of state.departmentMembers) if (dm.workspace === workspace && dm.memberId === userId) state.departmentMembers.delete(at);
       for (const [at, dh] of state.departmentHeads) if (dh.workspace === workspace && dh.memberId === userId) state.departmentHeads.delete(at);
       for (const [at, req] of state.groupJoinRequests) if (req.workspace === workspace && req.userId === userId) state.groupJoinRequests.delete(at);
@@ -218,6 +221,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       state.groups.delete(id);
       state.groupSettings.delete(key(workspace, id));
       for (const [at, scope] of state.adminScopes) if (scope.workspaceId === workspace && scope.principalKind === "group" && scope.principalId === id) state.adminScopes.delete(at);
+      for (const [at, assignment] of state.adminRoleAssignments) if (assignment.workspaceId === workspace && assignment.principalKind === "group" && assignment.principalId === id) state.adminRoleAssignments.delete(at);
       for (const [at, entry] of state.groupMembers) if (entry.group === id || (entry.workspace === workspace && entry.kind === "group" && entry.id === id)) state.groupMembers.delete(at);
       for (const [at, entry] of state.groupTopics) if (entry.workspace === workspace && entry.groupId === id) state.groupTopics.delete(at);
       for (const [at, entry] of state.groupPosts) if (entry.workspace === workspace && entry.groupId === id) state.groupPosts.delete(at);

@@ -466,8 +466,8 @@ export function createAdminPrivilegeService(options: {
       lookupOptions?: { includeInactive?: boolean },
     ): Promise<{ assignment: AdminRoleAssignment; role: AdminRole | undefined; privileges: string[] }[]> {
       const member = await dir.member(workspace, userId);
-      if (!member || member.role === "guest") return [];
-      if (!lookupOptions?.includeInactive && member.state !== "active") return [];
+      if (!member) return [];
+      if (!lookupOptions?.includeInactive && (member.state !== "active" || member.role === "guest")) return [];
       const groups = await dir.groupsOf(workspace, userId);
       const groupSet = new Set(groups);
       const matched: { assignment: AdminRoleAssignment; role: AdminRole | undefined; privileges: string[] }[] = [];

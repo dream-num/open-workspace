@@ -6,10 +6,12 @@ import {
 } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, type Member } from "@open-workspace/core/organization";
+import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ScimDirectory, ScimGroupRecord, ScimUserRecord } from "@open-workspace/server-core/scim";
+import { transitiveAdminAssignmentsForGroup } from "./admin-scopes.ts";
 import { syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
 import type { MemberNews } from "./index.ts";
 import type { OrganizationRepository } from "./repository.ts";
@@ -143,9 +145,10 @@ export function createScimDirectory(options: {
   memberNews: MemberNews;
   seats?: SeatManagement;
   chatSpaces?: () => DepartmentChatSpaces | undefined;
+  adminPrivileges?: AdminPrivilegeService;
   log?: (error: unknown) => void;
 }): ScimDirectory {
-  const { repository, configuration, events, memberNews, seats, chatSpaces, log } = options;
+  const { repository, configuration, events, memberNews, seats, chatSpaces, adminPrivileges, log } = options;
 
   const depthLimitOf = async (workspace: string) =>
     (await configuration?.value<number>(departmentSettingKeys.depthLimit, { organization: workspace }).catch(() => undefined))
@@ -171,6 +174,10 @@ export function createScimDirectory(options: {
     const locks = await transitiveGroupExceptions(workspace, groupId, store);
     if (locks.length > 0) {
       throw new WorkspaceError("forbidden", `Group membership is locked to IT administrators because it carries policy exceptions (${locks.join(", ")}).`);
+    }
+    const roleLocks = await transitiveAdminAssignmentsForGroup(store, workspace, groupId);
+    if (roleLocks.length > 0) {
+      throw new WorkspaceError("forbidden", "Group membership is locked because this group (or an ancestor group) holds administrator role assignments and cannot be modified via SCIM.");
     }
   }
 
@@ -309,8 +316,13 @@ export function createScimDirectory(options: {
             ...(existingDepts.primaryDepartmentId !== nextPrimary ? { primaryDepartmentId: nextPrimary, previousPrimaryDepartmentId: existingDepts.primaryDepartmentId } : {}),
           });
         }
-        return { touchedDeptIds: [...touchedDeptIds], notifyKeys };
+        return {
+          touchedDeptIds: [...touchedDeptIds],
+          notifyKeys,
+          standingChanged: !current || nextRole !== current.role || nextState !== current.state,
+        };
       });
+      if (outcome.standingChanged) adminPrivileges?.invalidate(context.workspace);
       if (outcome.notifyKeys.length) configuration?.notifyChanged(context.workspace, outcome.notifyKeys);
       if (outcome.touchedDeptIds.length) {
         await syncLinkedChatSpaces({ repository, chatSpaces, context, touchedDepartmentIds: outcome.touchedDeptIds, log });
@@ -338,6 +350,7 @@ export function createScimDirectory(options: {
       if (touchedDeptIds.length) {
         await syncLinkedChatSpaces({ repository, chatSpaces, context, touchedDepartmentIds: touchedDeptIds, log });
       }
+      adminPrivileges?.invalidate(context.workspace);
       return (await this.getMember(context.workspace, userId))!;
     },
     async listGroups(workspace) {
@@ -404,6 +417,7 @@ export function createScimDirectory(options: {
           }
         }
       });
+      adminPrivileges?.invalidate(workspace);
       return (await enrichGroup(workspace, groupId))!;
     },
     async patchGroupMembers(workspace, groupId, input) {
@@ -432,10 +446,11 @@ export function createScimDirectory(options: {
           await store.removeGroupMember(workspace, groupId, "user", memberId);
         }
       });
+      adminPrivileges?.invalidate(workspace);
       return (await enrichGroup(workspace, groupId))!;
     },
     async deleteGroup(workspace, groupId) {
-      return repository.atomically(async (store) => {
+      const deleted = await repository.atomically(async (store) => {
         const existing = await store.group(workspace, groupId);
         if (!existing) return false;
         assertGroupNotDepartmentManaged(existing);
@@ -443,6 +458,8 @@ export function createScimDirectory(options: {
         await store.removeGroup(workspace, groupId);
         return true;
       });
+      if (deleted) adminPrivileges?.invalidate(workspace);
+      return deleted;
     },
   };
 }

@@ -11,6 +11,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Department } from "@open-workspace/core/departments";
 import type { OrgRoleCsvImportResult, OrganizationRole, OrganizationRoleConflict, OrganizationRoleHolder, ResolvedRoleHolders } from "@open-workspace/core/org-roles";
 import type { Group } from "@open-workspace/core/organization";
+import { SCIM_CONTENT_TYPE, scimRoutes, scimSchemas } from "@open-workspace/core/scim";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import {
@@ -1211,4 +1212,193 @@ for (const engine of engines) test(`${engine}: BP57 privilege catalog, prebuilt/
     }, owner)).status,
     409,
   );
+
+  // ============================================================================
+  // Round 3 Security Regression Tests (adminscope ceiling, SCIM role-group lock,
+  // guest-demoted admin protection & purge on removeMember/removeGroup, and
+  // automatic department-group disqualification)
+  // ============================================================================
+
+  // R3-1: Org-wide `["adminscopes.manage"]`-only custom role CANNOT delegate `people.manage` or revoke scopes holding privileges it lacks!
+  const scopeMgrOnlyRole = await ok<AdminRole>("admin.role.create", {
+    name: "Admin Scopes Only",
+    privileges: ["adminscopes.manage"],
+  }, owner);
+  const bobScopeMgrOnly = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: scopeMgrOnlyRole.id,
+    principalKind: "user",
+    principalId: "bob",
+    scopeKind: "organization",
+  }, owner);
+  assert.equal(
+    (await capability("organization.adminscope.assign", {
+      principalKind: "user",
+      principalId: "dave",
+      scopes: [{ departmentId: sales.id, includeDescendants: true }],
+      privileges: ["people.manage"],
+    }, bob)).status,
+    403,
+  );
+  const daveRealScope = await ok<{ id: string }>("organization.adminscope.assign", {
+    principalKind: "user",
+    principalId: "dave",
+    scopes: [{ departmentId: sales.id, includeDescendants: true }],
+    privileges: ["people.manage"],
+  }, owner);
+  assert.equal((await capability("organization.adminscope.revoke", { id: daveRealScope.id }, bob)).status, 403);
+  await ok("organization.adminscope.revoke", { id: daveRealScope.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: bobScopeMgrOnly.id }, owner);
+  await ok("admin.role.delete", { id: scopeMgrOnlyRole.id }, owner);
+
+  // R3-2: `prebuilt:security` minting a SCIM token CANNOT mutate or delete a role-assigned group (direct OR nested child) via SCIM!
+  const secForScim = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: "prebuilt:security",
+    principalKind: "user",
+    principalId: "sec",
+    scopeKind: "organization",
+  }, owner);
+  const scimTokenRes = await ok<{ bearerToken: string; token: { id: string } }>("identity.scim.token.create", { name: "Sec Audit SCIM" }, securityAdmin);
+  const scimHeaders: Headers = {
+    authorization: `Bearer ${scimTokenRes.bearerToken}`,
+    "content-type": SCIM_CONTENT_TYPE,
+  };
+  const scimSuperAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: SUPER_ADMIN_ROLE_ID,
+    principalKind: "group",
+    principalId: superGroup.id,
+    scopeKind: "organization",
+  }, owner);
+  for (const targetGroup of [superGroup, superChildGroup]) {
+    const patchRes = await server.call("PATCH", scimRoutes.group(targetGroup.id), {
+      schemas: [scimSchemas.patchOp],
+      Operations: [{ op: "add", path: "members", value: [{ value: "sec" }] }],
+    }, scimHeaders);
+    assert.equal(patchRes.status, 403, `SCIM PATCH on ${targetGroup.name} must be 403, got ${patchRes.status}: ${JSON.stringify(patchRes.body)}`);
+
+    const putRes = await server.call("PUT", scimRoutes.group(targetGroup.id), {
+      schemas: [scimSchemas.group],
+      displayName: targetGroup.name,
+      members: [{ value: "sec" }],
+    }, scimHeaders);
+    assert.equal(putRes.status, 403, `SCIM PUT on ${targetGroup.name} must be 403, got ${putRes.status}: ${JSON.stringify(putRes.body)}`);
+
+    const delRes = await server.call("DELETE", scimRoutes.group(targetGroup.id), undefined, scimHeaders);
+    assert.equal(delRes.status, 403, `SCIM DELETE on ${targetGroup.name} must be 403, got ${delRes.status}: ${JSON.stringify(delRes.body)}`);
+  }
+  await ok("identity.scim.token.revoke", { id: scimTokenRes.token.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: secForScim.id }, owner);
+
+  // R3-3: Demoted-to-guest high-privilege assignee cannot be re-promoted by `prebuilt:user_management`;
+  //       `removeMember` purges assignments & group memberships so rejoining has zero admin power;
+  //       `removeGroup` purges group role assignments.
+  const guestSuper = await person("guestsuper", "member");
+  const guestSuperAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: SUPER_ADMIN_ROLE_ID,
+    principalKind: "user",
+    principalId: "guestsuper",
+    scopeKind: "organization",
+  }, owner);
+  // Owner demotes `guestsuper` to guest while assignment remains stored.
+  await ok("organization.member.update", { userId: "guestsuper", role: "guest" }, owner);
+  // Guest holds zero active admin power.
+  assert.equal((await capability("admin.role.list", {}, guestSuper)).status, 403);
+  // `prebuilt:user_management` CANNOT promote guest-downgraded `prebuilt:super_admin` back to member or remove them!
+  const userMgrAssign3 = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: "prebuilt:user_management",
+    principalKind: "user",
+    principalId: "usermgr",
+    scopeKind: "organization",
+  }, owner);
+  assert.equal((await capability("organization.member.update", { userId: "guestsuper", role: "member" }, userMgr)).status, 403);
+  assert.equal((await capability("organization.member.remove", { userId: "guestsuper" }, userMgr)).status, 403);
+  const guestCsvRes = await ok<{ errors: number; rows: { action: string }[] }>(
+    "organization.member.import.csv",
+    { csv: "email,role\nguestsuper@example.com,member\n", dryRun: false },
+    userMgr,
+  );
+  assert.equal(guestCsvRes.errors, 1);
+  assert.equal(guestCsvRes.rows[0].action, "error");
+  await ok("admin.role.assignment.revoke", { id: userMgrAssign3.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: guestSuperAssign.id }, owner);
+
+  // Removing a member with direct + group-inherited `prebuilt:super_admin` purges BOTH assignments and group memberships!
+  const rejoinSuper = await person("rejoinsuper", "member");
+  await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: SUPER_ADMIN_ROLE_ID,
+    principalKind: "user",
+    principalId: "rejoinsuper",
+    scopeKind: "organization",
+  }, owner);
+  await ok("organization.group.add", { id: superGroup.id, kind: "user", member: "rejoinsuper" }, owner);
+  await ok("admin.role.list", {}, rejoinSuper);
+  await ok("organization.member.remove", { userId: "rejoinsuper" }, owner);
+  // Simulate `rejoinsuper` rejoining the workspace as a regular member.
+  await server.database.organization.putMember("default", "rejoinsuper", "member", "active", "test", Date.now());
+  assert.equal((await capability("admin.role.list", {}, rejoinSuper)).status, 403);
+  const rejoinAssignments = await ok<{ assignments: AdminRoleAssignment[] }>("admin.role.assignment.list", { principalId: "rejoinsuper" }, owner);
+  assert.equal(rejoinAssignments.assignments.length, 0, "Removed member's direct admin role assignments must be purged");
+  const superMembersAfterRemove = await ok<{ kind: string; id: string }[]>("organization.group.members", { id: superGroup.id }, owner);
+  assert.ok(!superMembersAfterRemove.some((m) => m.kind === "user" && m.id === "rejoinsuper"), "Removed member must be purged from all groups");
+
+  // Deleting a role-assigned group purges its `workspace_admin_role_assignments` rows!
+  const ephemeralRoleGroup = await ok<Group>("organization.group.save", { name: "Ephemeral Audit Group" }, owner);
+  const ephemeralAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: "prebuilt:audit_reader",
+    principalKind: "group",
+    principalId: ephemeralRoleGroup.id,
+    scopeKind: "organization",
+  }, owner);
+  await ok("organization.group.delete", { id: ephemeralRoleGroup.id }, owner);
+  const afterGroupDelete = await ok<{ assignments: AdminRoleAssignment[] }>("admin.role.assignment.list", { principalId: ephemeralRoleGroup.id }, owner);
+  assert.ok(!afterGroupDelete.assignments.some((a) => a.id === ephemeralAssign.id), "Deleted group's admin role assignments must be purged");
+
+  // R3-4: Automatic department groups (`kind === "department"`) CANNOT receive admin roles/scopes OR be nested under a role-assigned group!
+  const allGroups = await ok<(Group & { kind?: string })[]>("organization.group.list", {}, owner);
+  const deptGroup = allGroups.find((g) => g.kind === "department");
+  assert.ok(deptGroup, "Expected at least one automatic department group");
+  // Direct assignment refused (409) in both BP57 and legacy adminscope!
+  assert.equal(
+    (await capability("admin.role.assignment.assign", {
+      roleId: SUPER_ADMIN_ROLE_ID,
+      principalKind: "group",
+      principalId: deptGroup.id,
+      scopeKind: "organization",
+    }, owner)).status,
+    409,
+  );
+  assert.equal(
+    (await capability("organization.adminscope.assign", {
+      principalKind: "group",
+      principalId: deptGroup.id,
+      scopes: [{ departmentId: sales.id, includeDescendants: true }],
+      privileges: ["people.manage"],
+    }, owner)).status,
+    409,
+  );
+  // Standard parent group nesting an automatic department group is also disqualified (409)!
+  const wrapperForDeptGroup = await ok<Group>("organization.group.save", { name: "Wrapper For Dept Group" }, owner);
+  await ok("organization.group.add", { id: wrapperForDeptGroup.id, kind: "group", member: deptGroup.id }, owner);
+  assert.equal(
+    (await capability("admin.role.assignment.assign", {
+      roleId: SUPER_ADMIN_ROLE_ID,
+      principalKind: "group",
+      principalId: wrapperForDeptGroup.id,
+      scopeKind: "organization",
+    }, owner)).status,
+    409,
+  );
+  assert.equal(
+    (await capability("organization.adminscope.assign", {
+      principalKind: "group",
+      principalId: wrapperForDeptGroup.id,
+      scopes: [{ departmentId: sales.id, includeDescendants: true }],
+      privileges: ["people.manage"],
+    }, owner)).status,
+    409,
+  );
+  // Nesting a department group (or a wrapper holding one) inside a role-assigned group (`superGroup`) is refused (409) via BOTH group.add and group.member.add!
+  assert.equal((await capability("organization.group.add", { id: superGroup.id, kind: "group", member: deptGroup.id }, owner)).status, 409);
+  assert.equal((await capability("organization.group.add", { id: superGroup.id, kind: "group", member: wrapperForDeptGroup.id }, owner)).status, 409);
+  assert.equal((await capability("organization.group.member.add", { id: superGroup.id, kind: "group", member: deptGroup.id }, owner)).status, 409);
+  await ok("admin.role.assignment.revoke", { id: scimSuperAssign.id }, owner);
 });

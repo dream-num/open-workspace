@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { join } from "node:path";
+import type { Role } from "@open-workspace/core/access";
 import { translateSettings } from "@open-workspace/core/configuration";
 import {
   allFormEvents,
@@ -7,7 +8,7 @@ import {
   FORM_RESOURCE_TYPE,
   FORM_RESPONSE_RESOURCE_TYPE,
 } from "@open-workspace/forms-contracts";
-import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { secretKey } from "@open-workspace/server-core/config/secrets";
 import { sealer } from "@open-workspace/server-core/config/sealer";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
@@ -20,7 +21,7 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
-import { OFFICE_FORMS_PORT } from "@open-workspace/server-core/office-tables";
+import { BASE_RECORD_LOCKS, OFFICE_FORMS_PORT } from "@open-workspace/server-core/office-tables";
 import { ORGANIZATION_ROLES } from "@open-workspace/server-core/org-roles";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
@@ -147,6 +148,7 @@ export const forms: ServerModule = {
     id: "forms",
     version: "0.1.0",
     platform: PLATFORM_API,
+    provides: [BASE_RECORD_LOCKS],
     requires: [FORMS_REPOSITORY, DOCUMENTS, OFFICE_FORMS_PORT, CONFIGURATION],
     optional: [
       AUTHORIZATION,
@@ -197,6 +199,12 @@ export const forms: ServerModule = {
     const notifications = services.find(NOTIFICATIONS);
     const models = services.find(MODELS);
 
+    // Expose authoritative locked smart-table record IDs to Office Base tools & collaboration.
+    services.provide(BASE_RECORD_LOCKS, {
+      lockedRecordIds: (workspace, baseFileId, tableId) =>
+        repository.listLockedBaseRecordIds(workspace, baseFileId, tableId),
+    });
+
     notifications?.catalog("forms", {
       "en-US": {
         "forms.notify.newResponse.title": "New response to {title}",
@@ -217,32 +225,76 @@ export const forms: ServerModule = {
     });
 
     // Register `forms.form` and `forms.response` with the single workspace authorization service (decision 0076 / A.3.6).
+    // Derives caller capabilities from the bound smart table (`drive.file`) via `boundary.role` (matching sites/access.ts).
+    const roleFromBase = (capabilities: { canRead?: boolean; canEdit?: boolean; canManageAccess?: boolean } | undefined): Role | undefined => {
+      if (!capabilities?.canRead) return undefined;
+      if (capabilities.canManageAccess) return "manager";
+      if (capabilities.canEdit) return "editor";
+      return "viewer";
+    };
+
     authorization?.register({
       type: FORM_RESOURCE_TYPE,
-      async resolve(workspace, ids) {
-        const out = new Map<string, { owner: string; parents: string[] }>();
+      async resolve(workspace, ids, authContext) {
+        const placed = new Map<string, Placement>();
         for (const id of ids) {
           const form = await repository.getForm(workspace, id);
           if (!form) continue;
           const baseEntry = await documents.entry(workspace, form.baseFileId);
-          out.set(id, { owner: baseEntry?.accessOwner ?? form.createdBy, parents: [form.baseFileId] });
+          const baseCaps = authContext.actor.kind === "system"
+            ? undefined
+            : await authorization.check(authContext, { workspace, type: "drive.file", id: form.baseFileId }, "read")
+              .then((reach) => reach.capabilities, () => undefined);
+          const role = roleFromBase(baseCaps);
+          placed.set(id, {
+            owner: baseEntry?.accessOwner ?? form.createdBy,
+            parents: [],
+            boundary: {
+              id,
+              ...(role ? { role } : {}),
+              actions: { delete: Boolean(baseCaps?.canEdit), trash: false, move: false },
+            },
+          });
         }
-        return out;
+        return placed;
       },
     });
     authorization?.register({
       type: FORM_RESPONSE_RESOURCE_TYPE,
-      async resolve(workspace, ids) {
-        const out = new Map<string, { owner: string; parents: string[] }>();
+      async resolve(workspace, ids, authContext) {
+        const placed = new Map<string, Placement>();
         for (const id of ids) {
           const resp = await repository.getResponse(workspace, id);
           if (!resp) continue;
           const form = await repository.getForm(workspace, resp.formId);
           if (!form) continue;
           const baseEntry = await documents.entry(workspace, form.baseFileId);
-          out.set(id, { owner: baseEntry?.accessOwner ?? form.createdBy, parents: [form.baseFileId] });
+          const baseCaps = authContext.actor.kind === "system"
+            ? undefined
+            : await authorization.check(authContext, { workspace, type: "drive.file", id: form.baseFileId }, "read")
+              .then((reach) => reach.capabilities, () => undefined);
+          let role = roleFromBase(baseCaps);
+          // Signed-in respondents may view their own non-anonymous response without table access.
+          if (
+            !role
+            && authContext.actor.kind !== "system"
+            && !form.publishing.anonymousInternal
+            && resp.respondentUserId
+            && resp.respondentUserId === authContext.actor.id
+          ) {
+            role = "viewer";
+          }
+          placed.set(id, {
+            owner: baseEntry?.accessOwner ?? form.createdBy,
+            parents: [],
+            boundary: {
+              id,
+              ...(role ? { role } : {}),
+              actions: { delete: Boolean(baseCaps?.canEdit) && !resp.recordLocked, trash: false, move: false },
+            },
+          });
         }
-        return out;
+        return placed;
       },
     });
 

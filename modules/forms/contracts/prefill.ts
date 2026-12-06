@@ -25,7 +25,7 @@ const FORBIDDEN_KEYS = new Set([
 ]);
 
 function allowedPrefillQuestions(form: Pick<FormDefinition, "questions" | "publishing">): Map<string, FormQuestion> {
-  const allowlist = form.publishing.prefillableQuestionIds?.length
+  const allowlist = form.publishing.prefillableQuestionIds !== undefined
     ? new Set(form.publishing.prefillableQuestionIds)
     : undefined;
   const map = new Map<string, FormQuestion>();

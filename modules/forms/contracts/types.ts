@@ -257,7 +257,7 @@ export interface RespondentFormView {
   signInReasons: string[];
   theme: FormTheme;
   sections: FormSection[];
-  questions: Omit<FormQuestion, "quiz"> & { quiz?: { points: number; showPointValues: boolean } } extends infer Q
+  questions: Omit<FormQuestion, "quiz" | "baseFieldId"> & { quiz?: { points: number; showPointValues: boolean } } extends infer Q
     ? Q[]
     : never;
   quizEnabled: boolean;
@@ -269,6 +269,7 @@ export interface RespondentFormView {
   shuffleQuestions: boolean;
   closingAt?: number | null;
   maxResponses?: number | null;
+  prefillableQuestionIds?: string[];
   postSubmit: FormPostSubmit;
   challengeRequired?: boolean;
   challenge?: PublicChallengePayload;
@@ -329,9 +330,9 @@ export interface QuestionGradeOutcome {
 
 export interface FormResponseView {
   id: string;
-  workspaceId: string;
+  workspaceId?: string;
   formId: string;
-  baseRecordId: string;
+  baseRecordId?: string;
   /** Always null when anonymousInternal is true or public unauthenticated. */
   respondentUserId: string | null;
   respondentName?: string | null;

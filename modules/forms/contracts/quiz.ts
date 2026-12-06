@@ -180,30 +180,49 @@ export function gradeQuizResponse(
   return { scoreEarned, scorePossible, gradeStatus, hasManualPending, questionGrades };
 }
 
-/** Strips unreleased quiz scores/answer keys before returning a response to its own respondent. */
+/** Strips unreleased quiz scores/answer keys, grader IDs, and internal IDs before returning a response to its respondent. */
 export function sanitizeResponseForRespondent(
   form: Pick<FormDefinition, "quizConfig">,
   response: FormResponseView,
+  options?: { isPublic?: boolean },
 ): FormResponseView {
-  if (!form.quizConfig.enabled) return response;
+  const stripInternal = (view: FormResponseView): FormResponseView => {
+    const { manualGrades: _mg, ...rest } = view;
+    if (options?.isPublic) {
+      const { workspaceId: _w, baseRecordId: _b, ...pub } = rest;
+      return pub;
+    }
+    return rest;
+  };
+
+  if (!form.quizConfig.enabled) return stripInternal(response);
+  const showPoints = form.quizConfig.showPointValues;
   if (response.gradeStatus === "released") {
     const questionGrades = response.questionGrades?.map((qg) => ({
       questionId: qg.questionId,
       pointsEarned: qg.pointsEarned,
-      pointsPossible: qg.pointsPossible,
+      pointsPossible: showPoints ? qg.pointsPossible : 0,
       ...(form.quizConfig.showMissedQuestions && qg.correct !== undefined ? { correct: qg.correct } : {}),
       ...(qg.feedback ? { feedback: qg.feedback } : {}),
       ...(form.quizConfig.showCorrectAnswers && qg.correctAnswers !== undefined ? { correctAnswers: qg.correctAnswers } : {}),
     }));
-    return { ...response, questionGrades };
+    const cleaned = stripInternal({
+      ...response,
+      ...(showPoints ? {} : { scorePossible: undefined }),
+      questionGrades,
+    });
+    if (!showPoints) delete cleaned.scorePossible;
+    return cleaned;
   }
-  // Grade is NOT yet released: withhold scoreEarned, manualGrades, and questionGrades!
-  return {
+  // Grade is NOT yet released: withhold scoreEarned, manualGrades, questionGrades, and hidden scorePossible!
+  const cleaned = stripInternal({
     ...response,
     scoreEarned: null,
-    manualGrades: undefined,
+    ...(showPoints ? {} : { scorePossible: undefined }),
     questionGrades: undefined,
-  };
+  });
+  if (!showPoints) delete cleaned.scorePossible;
+  return cleaned;
 }
 
 /** Computes chart-ready summary distributions & quiz statistics across all responses of a form. */

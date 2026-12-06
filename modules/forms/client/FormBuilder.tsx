@@ -11,13 +11,14 @@ import {
   Sparkles,
   Trash2,
 } from "@open-workspace/client-core/ui/icons";
-import type {
-  FormBranchTarget,
-  FormDefinition,
-  FormQuestion,
-  FormQuestionType,
-  FormSection,
-  FormTheme,
+import {
+  isSafeHttpUrl,
+  type FormBranchTarget,
+  type FormDefinition,
+  type FormQuestion,
+  type FormQuestionType,
+  type FormSection,
+  type FormTheme,
 } from "@open-workspace/forms-contracts";
 import { formsApi } from "./api";
 
@@ -264,7 +265,9 @@ export function FormBuilder({ form, canEdit, onSaved }: FormBuilderProps) {
   return (
     <div className="fm-canvas">
       <div className="fm-card fm-card-header fm-col">
-        {theme.headerImageUrl && <img className="fm-header-img" src={theme.headerImageUrl} alt="" />}
+        {theme.headerImageUrl && isSafeHttpUrl(theme.headerImageUrl) && (
+          <img className="fm-header-img" src={theme.headerImageUrl} alt="" />
+        )}
         <div className="fm-row" style={{ justifyContent: "space-between" }}>
           <input
             className="fm-input"

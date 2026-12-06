@@ -104,12 +104,15 @@ export interface FormsRepository {
   updateResponse(response: StoredFormResponse, expectedVersion: number): Promise<boolean>;
   deleteResponse(workspaceId: string, responseId: string): Promise<boolean>;
   markResponsesLocked(workspaceId: string, formId: string, responseIds: string[], locked: boolean, updatedAt: number): Promise<number>;
+  /** Authoritative locked base record IDs for a smart table (checked by office.base.write/reshape & collaboration). */
+  listLockedBaseRecordIds(workspaceId: string, baseFileId: string, tableId?: string): Promise<string[]>;
 
   // Public rate limits & single-use local challenges (migration 632)
   incrementRateLimit(workspaceId: string, formId: string, bucketKey: string, windowStart: number, now: number): Promise<number>;
   getRateLimitCount(workspaceId: string, formId: string, bucketKey: string, windowStart: number): Promise<number>;
   pruneRateLimits(beforeWindowStart: number): Promise<number>;
   createChallenge(challenge: StoredPublicChallenge): Promise<void>;
+  getChallenge(workspaceId: string, nonce: string): Promise<StoredPublicChallenge | undefined>;
   consumeChallenge(workspaceId: string, nonce: string, formId: string, clientHash: string, answer: string, now: number): Promise<boolean>;
   pruneExpiredChallenges(now: number): Promise<number>;
 

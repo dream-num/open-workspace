@@ -49,12 +49,13 @@ export function memoryForms(): FormsRepository {
     async listForms(workspaceId) {
       return [...forms.values()]
         .filter((f) => f.workspaceId === workspaceId)
-        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .map(clone);
     },
     async listFormsByBaseFile(workspaceId, baseFileId) {
       return [...forms.values()]
         .filter((f) => f.workspaceId === workspaceId && f.baseFileId === baseFileId)
+        .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .map(clone);
     },
     async createForm(form) {
@@ -97,7 +98,7 @@ export function memoryForms(): FormsRepository {
     async listResponses(workspaceId, formId, options) {
       const all = [...responses.values()]
         .filter((r) => r.workspaceId === workspaceId && r.formId === formId)
-        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+        .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       const offset = options?.offset ?? 0;
       const limit = options?.limit ?? all.length;
       return all.slice(offset, offset + limit).map(clone);
@@ -112,7 +113,7 @@ export function memoryForms(): FormsRepository {
     async listResponsesByRespondent(workspaceId, formId, userId) {
       return [...responses.values()]
         .filter((r) => r.workspaceId === workspaceId && r.formId === formId && r.respondentUserId === userId)
-        .sort((a, b) => b.createdAt - a.createdAt)
+        .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .map(clone);
     },
     async hasResponseByDedupHash(workspaceId, formId, dedupHash) {
@@ -152,6 +153,22 @@ export function memoryForms(): FormsRepository {
       }
       return count;
     },
+    async listLockedBaseRecordIds(workspaceId, baseFileId, tableId) {
+      const matchingFormIds = new Set<string>();
+      for (const f of forms.values()) {
+        if (f.workspaceId === workspaceId && f.baseFileId === baseFileId && (!tableId || f.tableId === tableId)) {
+          matchingFormIds.add(f.id);
+        }
+      }
+      if (matchingFormIds.size === 0) return [];
+      const ids = new Set<string>();
+      for (const r of responses.values()) {
+        if (r.workspaceId === workspaceId && matchingFormIds.has(r.formId) && r.recordLocked) {
+          ids.add(r.baseRecordId);
+        }
+      }
+      return [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    },
 
     async incrementRateLimit(workspaceId, formId, bucketKey, windowStart, now) {
       const key = k(workspaceId, formId, bucketKey, windowStart);
@@ -175,6 +192,10 @@ export function memoryForms(): FormsRepository {
     },
     async createChallenge(challenge) {
       challenges.set(k(challenge.workspaceId, challenge.nonce), clone(challenge));
+    },
+    async getChallenge(workspaceId, nonce) {
+      const entry = challenges.get(k(workspaceId, nonce));
+      return entry ? clone(entry) : undefined;
     },
     async consumeChallenge(workspaceId, nonce, formId, clientHash, answer, now) {
       const key = k(workspaceId, nonce);
@@ -215,7 +236,7 @@ export function memoryForms(): FormsRepository {
     async listUploadsForForm(workspaceId, formId) {
       return [...uploads.values()]
         .filter((u) => u.workspaceId === workspaceId && u.formId === formId)
-        .sort((a, b) => a.createdAt - b.createdAt)
+        .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .map(clone);
     },
 

@@ -24,6 +24,7 @@ import { reviewHeld, type DocumentReview } from "@open-workspace/server-core/doc
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import { isPresentableKind } from "@open-workspace/core/call-presentation";
 import type { CallPresentations, PresentationCollab, PresentationPageContent } from "@open-workspace/server-core/call-presentations";
+import type { BaseRecordLocks } from "@open-workspace/server-core/office-tables";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { peopleOf } from "./people.ts";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
@@ -133,6 +134,8 @@ export interface CollaborationOptions {
   pipeline?: SessionPipeline;
   /** Active call presentations for temporary view-only access (MA4; AGH-131). */
   presentations?: () => CallPresentations | undefined;
+  /** Authoritative locked Base record IDs from Forms (BP56 C.3). */
+  baseRecordLocks?: () => BaseRecordLocks | undefined;
   /** Optional organization-branded initial snapshot builder for newly opened blank documents (BP30, DOCM-003). */
   brandedBlank?: (workspace: string, kind: string, id: string, name: string) => Promise<unknown | undefined>;
   log(error: unknown): void;
@@ -158,6 +161,31 @@ export async function reviewedRevision(context: { customData: CustomData; expect
 }
 
 const denied = (message: string) => new CollabError("PERMISSION_DENIED", message);
+
+/** Checks whether any Base collaboration mutation attempts to edit/delete a locked form response record or its table/fields. */
+function changesetTouchesLockedBaseRecords(
+  mutations: readonly { id?: string; data?: string; params?: unknown }[],
+  lockedIds: readonly string[],
+): boolean {
+  if (!lockedIds.length || !mutations.length) return false;
+  for (const mutation of mutations) {
+    const mid = (mutation.id ?? "").toLowerCase();
+    if (mid.includes("permission")) continue;
+    if (mid.includes("delete-table") || mid.includes("remove-table") || mid.includes("delete-field") || mid.includes("remove-field")) {
+      return true;
+    }
+    const serialized = typeof mutation.data === "string"
+      ? mutation.data
+      : mutation.params !== undefined
+        ? JSON.stringify(mutation.params)
+        : "";
+    if (!serialized) continue;
+    for (const lockedId of lockedIds) {
+      if (lockedId && serialized.includes(lockedId)) return true;
+    }
+  }
+  return false;
+}
 /** Strictly view-only capabilities for a participant viewing a file presented in a call (AGH-131). */
 const presentationViewCapabilities: FileCapabilities = {
   canRead: true, canComment: false, canEdit: false, canCreateChild: false,
@@ -251,6 +279,12 @@ export function setUpCollaboration(options: CollaborationOptions) {
       if (unitInfo?.file && documents?.lockState) {
         const lock = await documents.lockState(unitInfo.file.workspace, changeset.unitID);
         if (lock?.locked) throw new CollabError("OT_CONFLICT", fileLockRefusalMessage(lock), { retryable: false });
+      }
+      if (unitInfo?.file?.kind === "base" && options.baseRecordLocks) {
+        const lockedIds = await options.baseRecordLocks()?.lockedRecordIds(unitInfo.file.workspace, changeset.unitID) ?? [];
+        if (lockedIds.length > 0 && changesetTouchesLockedBaseRecords(changeset.mutations ?? [], lockedIds)) {
+          throw denied("Locked form response records cannot be edited or deleted.");
+        }
       }
       if (context && options.reviewHolds && unitInfo?.file) {
         // Where the organization offers no worktrees the rule refuses with its own reason, which the session is told.

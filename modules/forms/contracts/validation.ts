@@ -19,7 +19,9 @@ import type {
  */
 
 const MAX_REGEX_LENGTH = 200;
-const MAX_TEXT_TEST_LENGTH = 4096;
+const MAX_TEXT_TEST_LENGTH = 1024;
+const MAX_QUANTIFIER_BOUND = 100;
+const MAX_OTHER_OPTION_LENGTH = 200;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_RE = /^\+?[\d\s().-]{6,24}$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?$/;
@@ -34,8 +36,10 @@ export interface ValidationIssue {
 
 /**
  * Stack-based static check rejecting ReDoS-prone regular expression constructs in user-supplied patterns:
- * nested quantifiers such as `(a+)+` or `(a*)*`, quantified overlapping alternations `(a|aa)+`,
- * backreferences `\1`, lookbehinds `(?<=...)`, and patterns exceeding `MAX_REGEX_LENGTH`.
+ * nested quantifiers (`(a+)+`, `(a*)*`, `(\w?\w?)+`), quantified or nested alternations (`(a|aa)+`, `((a|aa))+`),
+ * numeric & named backreferences (`\1`–`\9`, `\k<...>`), lookarounds (`(?=`, `(?!`, `(?<=`, `(?<!`),
+ * adjacent/sequential polynomial quantifiers (`\w+\w+`, `a+a+`, `a+b?a+`, `.*.*`, `[^x]+[^y]+`),
+ * and patterns exceeding `MAX_REGEX_LENGTH`.
  */
 export function assertSafeRegex(pattern: string): RegExp {
   if (typeof pattern !== "string" || pattern.length === 0) {
@@ -44,61 +48,235 @@ export function assertSafeRegex(pattern: string): RegExp {
   if (pattern.length > MAX_REGEX_LENGTH) {
     throw new Error(`Validation pattern exceeds ${MAX_REGEX_LENGTH} characters.`);
   }
-  // Reject backreferences and lookarounds which enable exponential backtracking or non-linear matching.
-  if (/\\[1-9]/.test(pattern)) {
+  // Reject numeric & named backreferences and lookarounds which enable exponential/super-linear backtracking.
+  if (/\\[1-9]|\\k</.test(pattern)) {
     throw new Error("Validation pattern cannot contain backreferences.");
   }
   if (/\(\?[<=!]/.test(pattern)) {
     throw new Error("Validation pattern cannot contain lookahead or lookbehind assertions.");
   }
 
-  // Stack tracks per-group quantifier and alternation presence to detect nested quantifiers like `(a+)+`.
-  const stack: { hasQuantifier: boolean; hasAlternation: boolean }[] = [{ hasQuantifier: false, hasAlternation: false }];
+  interface Frame {
+    hasQuantifier: boolean;
+    hasAlternation: boolean;
+    pendingUnbounded: boolean;
+    pendingWildcard: boolean;
+    unboundedCount: number;
+    consecutiveVariable: number;
+  }
+  const makeFrame = (): Frame => ({
+    hasQuantifier: false,
+    hasAlternation: false,
+    pendingUnbounded: false,
+    pendingWildcard: false,
+    unboundedCount: 0,
+    consecutiveVariable: 0,
+  });
+
+  const stack: Frame[] = [makeFrame()];
   let inClass = false;
+  let classNegated = false;
+  let lastAtomKind: "none" | "literal" | "broad" | "wildcard" | "group" = "none";
+  let lastWasQuantifier = false;
+
+  const isQuantifierStart = (idx: number): boolean => {
+    const ch = pattern[idx];
+    return ch === "+" || ch === "*" || ch === "?" || ch === "{";
+  };
+
+  const applyQuantifier = (
+    frame: Frame,
+    kind: "unbounded" | "variable" | "fixed",
+    atomKind: "none" | "literal" | "broad" | "wildcard" | "group",
+  ) => {
+    frame.hasQuantifier = true;
+    if (kind === "unbounded") {
+      if (frame.pendingUnbounded) {
+        throw new Error("Validation pattern contains adjacent or overlapping unbounded quantifiers (ReDoS risk).");
+      }
+      frame.unboundedCount += 1;
+      if (frame.unboundedCount > 3) {
+        throw new Error("Validation pattern contains too many unbounded quantifiers in one branch (ReDoS risk).");
+      }
+      frame.pendingUnbounded = true;
+      if (atomKind === "wildcard") frame.pendingWildcard = true;
+      frame.consecutiveVariable += 1;
+    } else if (kind === "variable") {
+      frame.consecutiveVariable += 1;
+      if (frame.consecutiveVariable > 3) {
+        throw new Error("Validation pattern contains too many consecutive variable quantifiers (ReDoS risk).");
+      }
+    }
+  };
+
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i];
-    if (ch === "\\") {
-      i += 1;
-      continue;
-    }
+    const frame = stack[stack.length - 1];
+
     if (inClass) {
-      if (ch === "]") inClass = false;
+      if (ch === "\\") {
+        i += 1;
+        continue;
+      }
+      if (ch === "]") {
+        inClass = false;
+        lastAtomKind = classNegated ? "wildcard" : "broad";
+        lastWasQuantifier = false;
+      }
       continue;
     }
+
+    if (ch === "\\") {
+      const next = pattern[i + 1];
+      if (next === undefined) throw new Error("Validation pattern has a trailing backslash.");
+      i += 1;
+      const isBroadEscape = next === "w" || next === "W" || next === "d" || next === "D" || next === "s" || next === "S" || next === "p" || next === "P";
+      if ((next === "p" || next === "P") && pattern[i + 1] === "{") {
+        const endBrace = pattern.indexOf("}", i + 2);
+        if (endBrace < 0) throw new Error("Validation pattern has an unclosed unicode property escape.");
+        i = endBrace;
+      }
+      const nextQuant = isQuantifierStart(i + 1);
+      if (!isBroadEscape && !nextQuant && !frame.pendingWildcard) {
+        frame.pendingUnbounded = false;
+        frame.consecutiveVariable = 0;
+      }
+      lastAtomKind = isBroadEscape ? "broad" : "literal";
+      lastWasQuantifier = false;
+      continue;
+    }
+
     if (ch === "[") {
       inClass = true;
+      classNegated = pattern[i + 1] === "^";
+      lastWasQuantifier = false;
       continue;
     }
+
     if (ch === "(") {
-      stack.push({ hasQuantifier: false, hasAlternation: false });
+      stack.push(makeFrame());
+      // Skip non-capturing `(?:` or named capture `(?<name>` header cleanly so `?` is not treated as a quantifier.
+      if (pattern[i + 1] === "?") {
+        if (pattern[i + 2] === ":") {
+          i += 2;
+        } else if (pattern[i + 2] === "<") {
+          const endName = pattern.indexOf(">", i + 3);
+          if (endName < 0) throw new Error("Validation pattern has an unclosed named group.");
+          i = endName;
+        } else {
+          throw new Error("Validation pattern contains unsupported group modifier.");
+        }
+      }
+      lastAtomKind = "none";
+      lastWasQuantifier = false;
       continue;
     }
+
     if (ch === "|") {
-      stack[stack.length - 1].hasAlternation = true;
+      frame.hasAlternation = true;
+      frame.pendingUnbounded = false;
+      frame.pendingWildcard = false;
+      frame.unboundedCount = 0;
+      frame.consecutiveVariable = 0;
+      lastAtomKind = "none";
+      lastWasQuantifier = false;
       continue;
     }
+
     if (ch === ")") {
       if (stack.length <= 1) throw new Error("Validation pattern has unbalanced parentheses.");
       const closed = stack.pop()!;
+      const parent = stack[stack.length - 1];
       const next = pattern[i + 1];
       const quantified = next === "+" || next === "*" || next === "?" || next === "{";
       if (quantified && (closed.hasQuantifier || closed.hasAlternation)) {
         throw new Error("Validation pattern contains nested or alternating quantifiers that are unsafe (ReDoS risk).");
       }
-      if (quantified || closed.hasQuantifier) {
-        stack[stack.length - 1].hasQuantifier = true;
-      }
+      // Propagate BOTH quantifier and alternation flags to parent so `((a|aa))+` is always caught.
+      if (quantified || closed.hasQuantifier) parent.hasQuantifier = true;
+      if (closed.hasAlternation) parent.hasAlternation = true;
+      if (closed.pendingUnbounded) parent.pendingUnbounded = true;
+      if (closed.pendingWildcard) parent.pendingWildcard = true;
+      lastAtomKind = closed.pendingWildcard ? "wildcard" : "group";
+      lastWasQuantifier = false;
       continue;
     }
-    if (ch === "+" || ch === "*" || ch === "{") {
-      // Reject unbounded repetition on wildcard `.` inside groups or directly stacked quantifiers like `a++`.
-      const prev = pattern[i - 1];
-      if (prev === "+" || prev === "*" || prev === "?") {
-        throw new Error("Validation pattern contains stacked quantifiers.");
+
+    if (ch === "+" || ch === "*") {
+      if (lastWasQuantifier || lastAtomKind === "none") {
+        throw new Error("Validation pattern contains stacked or misplaced quantifiers.");
       }
-      stack[stack.length - 1].hasQuantifier = true;
+      applyQuantifier(frame, "unbounded", lastAtomKind);
+      lastWasQuantifier = true;
+      continue;
     }
+
+    if (ch === "?") {
+      if (lastWasQuantifier) {
+        // Lazy modifier (`+?`, `*?`, `??`, `{m,n}?`): reject double `??` chains (`a+??`).
+        if (pattern[i - 1] === "?" && pattern[i - 2] !== undefined && isQuantifierStart(i - 2)) {
+          throw new Error("Validation pattern contains stacked quantifiers.");
+        }
+        lastWasQuantifier = false;
+        continue;
+      }
+      if (lastAtomKind === "none") {
+        throw new Error("Validation pattern contains misplaced '?' quantifier.");
+      }
+      applyQuantifier(frame, "variable", lastAtomKind);
+      lastWasQuantifier = true;
+      continue;
+    }
+
+    if (ch === "{") {
+      if (lastWasQuantifier || lastAtomKind === "none") {
+        throw new Error("Validation pattern contains stacked or misplaced quantifiers.");
+      }
+      const close = pattern.indexOf("}", i + 1);
+      if (close < 0) throw new Error("Validation pattern has an unclosed quantifier brace.");
+      const spec = pattern.slice(i + 1, close);
+      const m = /^(\d+)(?:,(\d*))?$/.exec(spec);
+      if (!m) throw new Error("Validation pattern has an invalid quantifier range.");
+      const min = Number(m[1]);
+      const hasComma = spec.includes(",");
+      const max = m[2] ? Number(m[2]) : undefined;
+      if (min > MAX_QUANTIFIER_BOUND || (max !== undefined && (max > MAX_QUANTIFIER_BOUND || max < min))) {
+        throw new Error(`Validation pattern quantifier bounds exceed ${MAX_QUANTIFIER_BOUND} or are invalid.`);
+      }
+      if (hasComma && max === undefined) {
+        applyQuantifier(frame, "unbounded", lastAtomKind);
+      } else if (hasComma && max !== min) {
+        applyQuantifier(frame, "variable", lastAtomKind);
+      } else {
+        frame.hasQuantifier = true;
+      }
+      i = close;
+      lastWasQuantifier = true;
+      continue;
+    }
+
+    if (ch === "^" || ch === "$") {
+      lastAtomKind = "none";
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (ch === ".") {
+      lastAtomKind = "wildcard";
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    // Concrete single literal character: clears pendingUnbounded unless preceded by wildcard/negated class or quantified.
+    const nextQuant = isQuantifierStart(i + 1);
+    if (!nextQuant && !frame.pendingWildcard) {
+      frame.pendingUnbounded = false;
+      frame.consecutiveVariable = 0;
+    }
+    lastAtomKind = "literal";
+    lastWasQuantifier = false;
   }
+
   if (inClass || stack.length !== 1) {
     throw new Error("Validation pattern has unbalanced brackets or parentheses.");
   }
@@ -144,9 +322,25 @@ export function baseFieldTypeForQuestion(type: FormQuestionType):
   }
 }
 
-/** Checks whether a form definition itself has valid sections, questions, regex patterns, and no duplicate IDs. */
-export function validateFormStructure(form: Pick<FormDefinition, "sections" | "questions">): ValidationIssue[] {
+/** Returns true only for valid http(s) URLs, rejecting javascript:, data:, vbscript:, etc. */
+export function isSafeHttpUrl(raw: string | undefined): boolean {
+  if (!raw || typeof raw !== "string") return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/** Checks whether a form definition itself has valid sections, questions, URLs, regex patterns, and no duplicate IDs. */
+export function validateFormStructure(
+  form: Pick<FormDefinition, "sections" | "questions"> & { theme?: FormDefinition["theme"] },
+): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
+  if (form.theme?.headerImageUrl && !isSafeHttpUrl(form.theme.headerImageUrl)) {
+    issues.push({ field: "theme.headerImageUrl", message: "Theme header image URL must use http:// or https://." });
+  }
   if (!Array.isArray(form.sections) || form.sections.length === 0) {
     issues.push({ field: "sections", message: "A form must have at least one section." });
     return issues;
@@ -161,6 +355,13 @@ export function validateFormStructure(form: Pick<FormDefinition, "sections" | "q
       issues.push({ field: "sections", message: `Duplicate section id "${section.id}".` });
     }
     sectionIds.add(section.id);
+    if (section.layoutBlocks) {
+      for (const blk of section.layoutBlocks) {
+        if (blk.url && !isSafeHttpUrl(blk.url)) {
+          issues.push({ field: "sections", message: `Layout block "${blk.id}" URL must use http:// or https://.` });
+        }
+      }
+    }
   }
   for (const section of form.sections) {
     if (section.nextAction?.kind === "goto" && !sectionIds.has(section.nextAction.sectionId)) {
@@ -282,6 +483,8 @@ export function validateQuestionAnswer(
       const matched = (question.options ?? []).find((o) => o.label === text || o.id === text);
       if (!matched && !question.allowOther) {
         issues.push({ questionId: question.id, message: `"${question.title}" has invalid option "${text}". Allowed: ${allowed.join(", ")}.` });
+      } else if (!matched && text.length > MAX_OTHER_OPTION_LENGTH) {
+        issues.push({ questionId: question.id, message: `"${question.title}" custom "Other" answer must be at most ${MAX_OTHER_OPTION_LENGTH} characters.` });
       }
       return { value: matched ? matched.label : text, issues };
     }
@@ -299,6 +502,10 @@ export function validateQuestionAnswer(
         const matched = (question.options ?? []).find((o) => o.label === text || o.id === text);
         if (!matched && !question.allowOther) {
           issues.push({ questionId: question.id, message: `"${question.title}" has invalid option "${text}".` });
+          continue;
+        }
+        if (!matched && text.length > MAX_OTHER_OPTION_LENGTH) {
+          issues.push({ questionId: question.id, message: `"${question.title}" custom "Other" answer must be at most ${MAX_OTHER_OPTION_LENGTH} characters.` });
           continue;
         }
         const label = matched ? matched.label : text;

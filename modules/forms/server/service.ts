@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { administers } from "@open-workspace/core/organization";
 import {
   baseFieldTypeForQuestion,
   computeFormSummary,
@@ -50,7 +51,7 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { OfficeFormsPort } from "@open-workspace/server-core/office-tables";
 import type { OrganizationRolesPort } from "@open-workspace/server-core/org-roles";
 import { draftFormWithModel, suggestQuestionsWithModel, summarizeResponsesWithModel } from "./ai.ts";
-import { generateLocalChallenge, hashClientIp, verifyChallengeToken } from "./challenge.ts";
+import { FormsPublicRateLimiter, generateLocalChallenge, hashClientIp, verifyChallengeToken } from "./challenge.ts";
 import type { FormsRepository, StoredForm, StoredFormResponse } from "./repository.ts";
 
 /*
@@ -80,6 +81,89 @@ export interface FormsServiceOptions {
 
 const RATE_WINDOW_MS = 60_000;
 const MAX_UPLOAD_HARD_CAP = 100 * 1024 * 1024;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const MIME_TYPE_RE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
+const ACTIVE_CONTENT_MEDIA_TYPES = new Set([
+  "text/html",
+  "image/svg+xml",
+  "application/xhtml+xml",
+  "text/javascript",
+  "application/javascript",
+  "application/x-javascript",
+  "text/ecmascript",
+  "application/ecmascript",
+  "text/xml",
+  "application/xml",
+  "application/x-shockwave-flash",
+]);
+const INVALID_FILENAME_CHAR_RE = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/;
+
+function anonymizedContext(context: ExecutionContext): ExecutionContext {
+  return {
+    workspace: context.workspace,
+    actor: { id: "anonymous-respondent", name: "Anonymous", kind: "system" },
+    scopes: context.scopes,
+    channel: context.channel,
+    requestId: context.requestId,
+    ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+  };
+}
+
+function ownerContextOf(
+  workspace: string,
+  ownerId: string,
+  baseContext: ExecutionContext,
+  role: ExecutionContext["role"] = "member",
+): ExecutionContext {
+  return {
+    workspace,
+    actor: { id: ownerId, name: ownerId, kind: "person" },
+    role: role && role !== "guest" ? role : "member",
+    scopes: ["read", "write"],
+    channel: baseContext.channel,
+    requestId: baseContext.requestId,
+    ...(baseContext.correlationId ? { correlationId: baseContext.correlationId } : {}),
+  };
+}
+
+function requireMemberOrAdminService(context: ExecutionContext, action: string): void {
+  if (context.role === "guest") {
+    throw new WorkspaceError("forbidden", `External guests cannot ${action}.`);
+  }
+  if (context.actor.kind === "service" && !administers(context.role)) {
+    throw new WorkspaceError("forbidden", `Non-administrative service accounts cannot ${action}.`);
+  }
+}
+
+function validateUploadFileName(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    !trimmed
+    || trimmed === "."
+    || trimmed === ".."
+    || /(^|[\\/])\.\.?($|[\\/])/.test(trimmed)
+    || INVALID_FILENAME_CHAR_RE.test(raw)
+  ) {
+    throw new WorkspaceError("invalid_input", "Uploaded file name contains invalid path or control characters.");
+  }
+  const cleanName = trimmed.replace(/[/\\?%*:|"<>]/g, "_").trim().slice(0, 180);
+  if (!cleanName || cleanName === "." || cleanName === "..") {
+    throw new WorkspaceError("invalid_input", "Uploaded file name is invalid.");
+  }
+  return cleanName;
+}
+
+function sanitizeUploadMediaType(raw: string | undefined): string {
+  const base = (raw ?? "").split(";")[0].trim().toLowerCase();
+  if (!base) return "application/octet-stream";
+  if (!MIME_TYPE_RE.test(base)) {
+    throw new WorkspaceError("invalid_input", "Uploaded file mediaType is not a valid MIME type.");
+  }
+  if (ACTIVE_CONTENT_MEDIA_TYPES.has(base) || base.endsWith("+xml") || base.includes("javascript") || base.includes("html")) {
+    return "application/octet-stream";
+  }
+  return base;
+}
 
 function sanitizeFormForRespondent(
   form: StoredForm,
@@ -97,7 +181,7 @@ function sanitizeFormForRespondent(
     theme: form.theme,
     sections: form.sections,
     questions: form.questions.map((q) => {
-      const { quiz, ...rest } = q;
+      const { quiz, baseFieldId: _baseFieldId, ...rest } = q;
       return {
         ...rest,
         ...(form.quizConfig.enabled && quiz && form.quizConfig.showPointValues
@@ -114,9 +198,36 @@ function sanitizeFormForRespondent(
     shuffleQuestions: Boolean(form.publishing.shuffleQuestions),
     closingAt: form.publishing.closingAt ?? null,
     maxResponses: form.publishing.maxResponses ?? null,
+    ...(form.publishing.prefillableQuestionIds !== undefined
+      ? { prefillableQuestionIds: form.publishing.prefillableQuestionIds }
+      : {}),
     postSubmit: form.postSubmit,
     ...(extras?.challengeRequired !== undefined ? { challengeRequired: extras.challengeRequired } : {}),
     ...(extras?.challenge ? { challenge: extras.challenge } : {}),
+  };
+}
+
+/** Redacts editor-only secrets (`publicToken`, `uploadFolderId`, audience lists, quiz answer keys) for read-only viewers. */
+function sanitizeFormForReader(form: StoredForm): FormDefinition {
+  return {
+    ...form,
+    publicToken: null,
+    uploadFolderId: null,
+    publishing: {
+      ...form.publishing,
+      audience: { kind: form.publishing.audience.kind },
+    },
+    questions: form.questions.map((q) => {
+      if (!q.quiz) return q;
+      const { points, manualGrading } = q.quiz;
+      return {
+        ...q,
+        quiz: {
+          points,
+          ...(manualGrading !== undefined ? { manualGrading } : {}),
+        },
+      };
+    }),
   };
 }
 
@@ -143,6 +254,20 @@ export function createFormsService(options: FormsServiceOptions) {
     signingKey,
   } = options;
   const now = options.now ?? Date.now;
+  const submitRateLimiter = new FormsPublicRateLimiter();
+  const challengeRateLimiter = new FormsPublicRateLimiter();
+  const uploadFolderLocks = new Map<string, Promise<string>>();
+  let lastPrunedAt = 0;
+
+  async function maybePrunePublicState(ts: number): Promise<void> {
+    if (ts - lastPrunedAt < RATE_WINDOW_MS) return;
+    lastPrunedAt = ts;
+    const windowStart = Math.floor(ts / RATE_WINDOW_MS) * RATE_WINDOW_MS;
+    await Promise.all([
+      repository.pruneExpiredChallenges(ts).catch(() => 0),
+      repository.pruneRateLimits(windowStart - RATE_WINDOW_MS).catch(() => 0),
+    ]);
+  }
 
   async function effectivePolicy(workspace: string, user?: string): Promise<EffectiveFormsPolicy> {
     const at = placesOf(workspace, user);
@@ -201,29 +326,40 @@ export function createFormsService(options: FormsServiceOptions) {
 
   async function isInPublishedAudience(context: ExecutionContext, form: StoredForm): Promise<boolean> {
     if (form.status !== "published") return false;
+    if (context.workspace !== form.workspaceId) return false;
+    // BP30 sensitivity labels forbidding external sharing always block external guests across every audience kind.
+    if (context.role === "guest") {
+      const blockedLabel = await checkNoExternalSharingLabel(form.workspaceId, form.baseFileId);
+      if (blockedLabel) return false;
+    }
     const audience = form.publishing.audience;
     const userId = context.actor.id;
     switch (audience.kind) {
-      case "public":
+      case "public": {
+        const pol = await effectivePolicy(form.workspaceId, form.createdBy);
+        if (!pol.publicAllowed.value) return false;
+        const blockedLabel = await checkNoExternalSharingLabel(form.workspaceId, form.baseFileId);
+        if (blockedLabel) return false;
         return true;
+      }
       case "organization":
-        return context.workspace === form.workspaceId;
+        return context.role !== "guest" && context.actor.kind !== "service" && context.actor.kind !== "system";
       case "users":
         return (audience.userIds ?? []).includes(userId);
       case "groups": {
-        if (!audience.groupIds?.length || !memberships) return false;
+        if (context.actor.kind === "service" || !audience.groupIds?.length || !memberships) return false;
         const userGroups = new Set(await memberships.groupsOf(form.workspaceId, userId));
         return audience.groupIds.some((gid) => userGroups.has(gid));
       }
       case "org_roles": {
-        if (!audience.orgRoleIds?.length) return false;
+        if (context.actor.kind === "service" || !audience.orgRoleIds?.length) return false;
         const rolesPort = options.orgRoles?.();
         if (!rolesPort) return false;
         const held = new Set(await rolesPort.rolesHeldBy(form.workspaceId, userId));
         return audience.orgRoleIds.some((rid) => held.has(rid));
       }
       case "departments": {
-        if (!audience.departments?.length || !memberships?.departmentChain) return false;
+        if (context.actor.kind === "service" || !audience.departments?.length || !memberships?.departmentChain) return false;
         const chain = await memberships.departmentChain(form.workspaceId, { user: userId });
         if (!chain.length) return false;
         const leaf = chain[chain.length - 1];
@@ -238,7 +374,65 @@ export function createFormsService(options: FormsServiceOptions) {
 
   async function resolveBaseOwnerId(workspace: string, baseFileId: string, fallbackUserId: string): Promise<string> {
     const entry = await documents.entry(workspace, baseFileId);
-    return entry?.accessOwner ?? fallbackUserId;
+    // Never return a Shared Drive ID as the acting user ID; pick the human file owner or creator fallback.
+    if (entry?.owner && entry.owner !== entry.driveId) return entry.owner;
+    if (entry?.accessOwner && entry.accessOwner !== entry.driveId) return entry.accessOwner;
+    return fallbackUserId;
+  }
+
+  async function uploaderTagFor(form: StoredForm, userId: string): Promise<string> {
+    if (!form.publishing.anonymousInternal) return userId;
+    const key = await ensureDedupKey(form.workspaceId, form.id);
+    const digest = createHmac("sha256", key).update(`forms.upload.v1:${form.workspaceId}:${form.id}:${userId}`).digest("hex").slice(0, 32);
+    return `anon:${digest}`;
+  }
+
+  async function ensureUploadFolder(form: StoredForm, ownerCaller: ReturnType<typeof callerOf>): Promise<string> {
+    if (form.uploadFolderId) return form.uploadFolderId;
+    const lockKey = `${form.workspaceId}:${form.id}`;
+    const inflight = uploadFolderLocks.get(lockKey);
+    if (inflight) return inflight;
+    const promise = (async () => {
+      const latest = await repository.getForm(form.workspaceId, form.id);
+      if (!latest) throw new WorkspaceError("not_found", "Form not found.");
+      if (latest.uploadFolderId) return latest.uploadFolderId;
+      const formEntry = await documents.entry(latest.workspaceId, latest.fileId);
+      const createdFolder = await documents.create(ownerCaller, {
+        id: randomUUID(),
+        kind: "folder",
+        name: `${latest.title} (File responses)`,
+        parentId: formEntry?.parentId ?? null,
+      });
+      const saved = await repository.updateForm(
+        { ...latest, uploadFolderId: createdFolder.id, version: latest.version + 1, updatedAt: now() },
+        latest.version,
+      );
+      if (saved) return createdFolder.id;
+      // Concurrent form update or folder creation: re-read; if another folder won, trash the duplicate cleanly.
+      const reread = await repository.getForm(form.workspaceId, form.id);
+      if (reread?.uploadFolderId) {
+        await documents.trash?.(ownerCaller, createdFolder.id).catch(() => undefined);
+        return reread.uploadFolderId;
+      }
+      if (reread) {
+        const retried = await repository.updateForm(
+          { ...reread, uploadFolderId: createdFolder.id, version: reread.version + 1, updatedAt: now() },
+          reread.version,
+        );
+        if (retried) return createdFolder.id;
+        const finalRead = await repository.getForm(form.workspaceId, form.id);
+        if (finalRead?.uploadFolderId) {
+          await documents.trash?.(ownerCaller, createdFolder.id).catch(() => undefined);
+          return finalRead.uploadFolderId;
+        }
+      }
+      await documents.trash?.(ownerCaller, createdFolder.id).catch(() => undefined);
+      throw new WorkspaceError("conflict", "Could not initialize the form upload folder concurrently. Please retry.");
+    })().finally(() => {
+      uploadFolderLocks.delete(lockKey);
+    });
+    uploadFolderLocks.set(lockKey, promise);
+    return promise;
   }
 
   async function ensureDedupKey(workspaceId: string, formId: string, store: FormsRepository = repository): Promise<Buffer> {
@@ -342,7 +536,7 @@ export function createFormsService(options: FormsServiceOptions) {
     const unlocked = responses.filter((r) => !r.recordLocked);
     if (!unlocked.length) return 0;
     const ownerId = await resolveBaseOwnerId(form.workspaceId, form.baseFileId, form.createdBy);
-    const ownerCaller = { workspace: form.workspaceId, user: ownerId, context: { ...context, actor: { id: ownerId, name: ownerId, kind: "person" as const } } };
+    const ownerCaller = callerOf(ownerContextOf(form.workspaceId, ownerId, context));
     const result = await officeForms.setRecordsReadOnly(
       ownerCaller,
       form.baseFileId,
@@ -397,7 +591,12 @@ export function createFormsService(options: FormsServiceOptions) {
 
   return {
     effectivePolicy,
-    listTemplates() {
+    async policyForCaller(context: ExecutionContext): Promise<EffectiveFormsPolicy> {
+      requireMemberOrAdminService(context, "read Forms governance policy");
+      return effectivePolicy(context.workspace, context.actor.id);
+    },
+    listTemplates(context?: ExecutionContext) {
+      if (context) requireMemberOrAdminService(context, "list form templates");
       return [...formTemplates];
     },
 
@@ -418,6 +617,7 @@ export function createFormsService(options: FormsServiceOptions) {
         postSubmit?: Partial<FormPostSubmit>;
       },
     ): Promise<FormDefinition> {
+      requireMemberOrAdminService(context, "create forms");
       const title = input.title?.trim();
       if (!title) throw new WorkspaceError("invalid_input", "A form title is required.");
       const tpl = input.templateId ? templateById(input.templateId) : undefined;
@@ -437,7 +637,7 @@ export function createFormsService(options: FormsServiceOptions) {
       const publishing: FormPublishing = { ...defaultPublishing(), ...(input.publishing ?? {}) };
       const postSubmit: FormPostSubmit = { ...defaultPostSubmit(), ...(tpl?.postSubmit ?? {}), ...(input.postSubmit ?? {}) };
 
-      const structureIssues = validateFormStructure({ sections, questions });
+      const structureIssues = validateFormStructure({ sections, questions, theme });
       if (structureIssues.length) {
         throw new WorkspaceError("invalid_input", structureIssues.map((i) => i.message).join(" "));
       }
@@ -555,7 +755,7 @@ export function createFormsService(options: FormsServiceOptions) {
         return { mode: "editor", canEdit: true, canReadResponses: true, requiresSignIn: signIn.required, signInReasons: signIn.reasons, form: stored };
       }
       if (canRead) {
-        return { mode: "reader", canEdit: false, canReadResponses: true, requiresSignIn: signIn.required, signInReasons: signIn.reasons, form: stored };
+        return { mode: "reader", canEdit: false, canReadResponses: true, requiresSignIn: signIn.required, signInReasons: signIn.reasons, form: sanitizeFormForReader(stored) };
       }
       if (await isInPublishedAudience(context, stored)) {
         return {
@@ -605,7 +805,7 @@ export function createFormsService(options: FormsServiceOptions) {
             role: canEdit ? "editor" as const : "reader" as const,
             responseCount,
             quizEnabled: f.quizConfig.enabled,
-            publicToken: f.publicToken ?? null,
+            publicToken: canEdit ? (f.publicToken ?? null) : null,
             updatedAt: f.updatedAt,
             createdAt: f.createdAt,
           });
@@ -643,6 +843,7 @@ export function createFormsService(options: FormsServiceOptions) {
         postSubmit?: Partial<FormPostSubmit>;
       },
     ): Promise<FormDefinition> {
+      requireMemberOrAdminService(context, "update forms");
       const existing = await repository.getForm(context.workspace, input.id);
       if (!existing) throw new WorkspaceError("not_found", "Form not found.");
       await requireEditor(context, existing);
@@ -663,7 +864,7 @@ export function createFormsService(options: FormsServiceOptions) {
       const nextTheme: FormTheme = { ...existing.theme, ...(input.theme ?? {}) };
       const nextPostSubmit: FormPostSubmit = { ...existing.postSubmit, ...(input.postSubmit ?? {}) };
 
-      const issues = validateFormStructure({ sections: nextSections, questions: nextQuestions });
+      const issues = validateFormStructure({ sections: nextSections, questions: nextQuestions, theme: nextTheme });
       if (issues.length) {
         throw new WorkspaceError("invalid_input", issues.map((i) => i.message).join(" "));
       }
@@ -730,6 +931,7 @@ export function createFormsService(options: FormsServiceOptions) {
       context: ExecutionContext,
       input: { id: string; audience?: FormAudience; publishing?: Partial<FormPublishing> },
     ): Promise<{ form: FormDefinition; publicUrl?: string; requiresSignIn: boolean; signInReasons: string[] }> {
+      requireMemberOrAdminService(context, "publish forms");
       const existing = await repository.getForm(context.workspace, input.id);
       if (!existing) throw new WorkspaceError("not_found", "Form not found.");
       await requireEditor(context, existing);
@@ -802,6 +1004,7 @@ export function createFormsService(options: FormsServiceOptions) {
       context: ExecutionContext,
       input: { id: string; status?: "closed" | "draft"; lockRecords?: boolean },
     ): Promise<{ form: FormDefinition; lockedRecords: number }> {
+      requireMemberOrAdminService(context, "unpublish forms");
       const existing = await repository.getForm(context.workspace, input.id);
       if (!existing) throw new WorkspaceError("not_found", "Form not found.");
       await requireEditor(context, existing);
@@ -836,6 +1039,7 @@ export function createFormsService(options: FormsServiceOptions) {
     },
 
     async deleteForm(context: ExecutionContext, formId: string): Promise<{ deleted: true; id: string }> {
+      requireMemberOrAdminService(context, "delete forms");
       const existing = await repository.getForm(context.workspace, formId);
       if (!existing) throw new WorkspaceError("not_found", "Form not found.");
       await requireEditor(context, existing);
@@ -847,6 +1051,14 @@ export function createFormsService(options: FormsServiceOptions) {
           baseFileId: existing.baseFileId,
         }, { subject: existing.id });
       });
+      // Trash the Drive `kind: "form"` catalog entry so deleting a form leaves no orphaned file in Drive.
+      if (documents.trash) {
+        const trashed = await documents.trash(callerOf(context), existing.fileId).then(() => true, () => false);
+        if (!trashed) {
+          const ownerId = await resolveBaseOwnerId(existing.workspaceId, existing.fileId, existing.createdBy);
+          await documents.trash(callerOf(ownerContextOf(existing.workspaceId, ownerId, context)), existing.fileId).catch(() => undefined);
+        }
+      }
       return { deleted: true, id: formId };
     },
 
@@ -854,6 +1066,7 @@ export function createFormsService(options: FormsServiceOptions) {
       context: ExecutionContext,
       input: { id: string; sheetFileId?: string; name?: string },
     ): Promise<{ form: FormDefinition; sheetFileId: string; syncedCount: number }> {
+      requireMemberOrAdminService(context, "link spreadsheets to forms");
       const existing = await repository.getForm(context.workspace, input.id);
       if (!existing) throw new WorkspaceError("not_found", "Form not found.");
       await requireEditor(context, existing);
@@ -913,6 +1126,9 @@ export function createFormsService(options: FormsServiceOptions) {
     }> {
       const form = await repository.getForm(context.workspace, input.formId);
       if (!form) throw new WorkspaceError("not_found", "Form not found.");
+      if (context.role === "guest" && await checkNoExternalSharingLabel(form.workspaceId, form.baseFileId)) {
+        throw new WorkspaceError("forbidden", "This form is restricted from external access by organization sensitivity policy.");
+      }
       const canEdit = await documents.allowed(callerOf(context), form.baseFileId, "edit");
       const inAudience = canEdit || await isInPublishedAudience(context, form);
       if (!inAudience) {
@@ -946,13 +1162,11 @@ export function createFormsService(options: FormsServiceOptions) {
       if (!form || form.status !== "published" || form.publishing.audience.kind !== "public") {
         throw new WorkspaceError("not_found", "This public form is unavailable.");
       }
-      const pol = await effectivePolicy(form.workspaceId);
-      if (!pol.publicAllowed.value) {
-        throw new WorkspaceError("forbidden", "Public forms are disabled by this organization.");
-      }
+      // Evaluate creator's layered policy & BP30 label; return uniform 404 to prevent token/policy/label enumeration.
+      const pol = await effectivePolicy(form.workspaceId, form.createdBy);
       const blockedLabel = await checkNoExternalSharingLabel(form.workspaceId, form.baseFileId);
-      if (blockedLabel) {
-        throw new WorkspaceError("forbidden", "This form is restricted from external access by organization sensitivity policy.");
+      if (!pol.publicAllowed.value || blockedLabel) {
+        throw new WorkspaceError("not_found", "This public form is unavailable.");
       }
       const signIn = evaluateSignInRequirement(form);
       if (signIn.required) {
@@ -962,23 +1176,35 @@ export function createFormsService(options: FormsServiceOptions) {
       }
 
       const ts = now();
+      await maybePrunePublicState(ts);
       const windowStart = Math.floor(ts / RATE_WINDOW_MS) * RATE_WINDOW_MS;
       const clientHash = hashClientIp(signingKey(), clientIp);
-      const ipHits = await repository.getRateLimitCount(form.workspaceId, form.id, `ip:${clientHash}`, windowStart);
+      const memIpHits = submitRateLimiter.count(`${form.workspaceId}:${form.id}:ip:${clientHash}`, ts);
+      const dbIpHits = await repository.getRateLimitCount(form.workspaceId, form.id, `ip:${clientHash}`, windowStart);
+      const ipHits = Math.max(memIpHits, dbIpHits);
       const challengeRequired = ipHits >= pol.publicChallengeAfter;
       let challenge: PublicChallengePayload | undefined;
       if (challengeRequired) {
-        const generated = generateLocalChallenge(signingKey(), form.workspaceId, form.id, clientHash, ts);
-        await repository.createChallenge({
-          workspaceId: form.workspaceId,
-          nonce: generated.payload.nonce,
-          formId: form.id,
-          clientHash,
-          expectedAnswer: generated.expectedAnswer,
-          expiresAt: generated.payload.expiresAt,
-          usedAt: null,
-        });
-        challenge = generated.payload;
+        const chCheck = challengeRateLimiter.checkTwo(
+          `${form.workspaceId}:${form.id}:ch-ip:${clientHash}`,
+          pol.publicRateLimitPerIpPerMinute,
+          `${form.workspaceId}:${form.id}:ch-form`,
+          pol.publicRateLimitPerFormPerMinute,
+          ts,
+        );
+        if (chCheck.allowed) {
+          const generated = generateLocalChallenge(signingKey(), form.workspaceId, form.id, clientHash, ts);
+          await repository.createChallenge({
+            workspaceId: form.workspaceId,
+            nonce: generated.payload.nonce,
+            formId: form.id,
+            clientHash,
+            expectedAnswer: generated.expectedAnswer,
+            expiresAt: generated.payload.expiresAt,
+            usedAt: null,
+          });
+          challenge = generated.payload;
+        }
       }
 
       return sanitizeFormForRespondent(form, { challengeRequired, challenge });
@@ -989,12 +1215,42 @@ export function createFormsService(options: FormsServiceOptions) {
       if (!form || form.status !== "published" || form.publishing.audience.kind !== "public") {
         throw new WorkspaceError("not_found", "This public form is unavailable.");
       }
-      const pol = await effectivePolicy(form.workspaceId);
-      if (!pol.publicAllowed.value) {
-        throw new WorkspaceError("forbidden", "Public forms are disabled by this organization.");
+      const pol = await effectivePolicy(form.workspaceId, form.createdBy);
+      const blockedLabel = await checkNoExternalSharingLabel(form.workspaceId, form.baseFileId);
+      if (!pol.publicAllowed.value || blockedLabel) {
+        throw new WorkspaceError("not_found", "This public form is unavailable.");
       }
+      const signIn = evaluateSignInRequirement(form);
+      if (signIn.required) {
+        throw new WorkspaceError("forbidden", "This form requires signing in to respond.", {
+          detail: { reason: "sign_in_required", reasons: signIn.reasons },
+        });
+      }
+      const publicContext: ExecutionContext = {
+        workspace: form.workspaceId,
+        actor: { id: "anonymous-respondent", name: "Anonymous", kind: "system" },
+        scopes: ["write"],
+        channel: "http",
+        requestId: randomUUID(),
+      };
+      await ensureClosedNotExpired(form, publicContext);
+
       const ts = now();
+      await maybePrunePublicState(ts);
       const clientHash = hashClientIp(signingKey(), clientIp);
+      const chCheck = challengeRateLimiter.checkTwo(
+        `${form.workspaceId}:${form.id}:ch-ip:${clientHash}`,
+        pol.publicRateLimitPerIpPerMinute,
+        `${form.workspaceId}:${form.id}:ch-form`,
+        pol.publicRateLimitPerFormPerMinute,
+        ts,
+      );
+      if (!chCheck.allowed) {
+        throw new WorkspaceError("rate_limited", "Too many verification challenge requests. Please wait a minute and try again.", {
+          retryable: true,
+          retryAfter: chCheck.retryAfterSeconds,
+        });
+      }
       const generated = generateLocalChallenge(signingKey(), form.workspaceId, form.id, clientHash, ts);
       await repository.createChallenge({
         workspaceId: form.workspaceId,
@@ -1025,13 +1281,10 @@ export function createFormsService(options: FormsServiceOptions) {
       if (!form || form.status !== "published" || form.publishing.audience.kind !== "public") {
         throw new WorkspaceError("not_found", "This public form is unavailable.");
       }
-      const pol = await effectivePolicy(form.workspaceId);
-      if (!pol.publicAllowed.value) {
-        throw new WorkspaceError("forbidden", "Public forms are disabled by this organization.");
-      }
+      const pol = await effectivePolicy(form.workspaceId, form.createdBy);
       const blockedLabel = await checkNoExternalSharingLabel(form.workspaceId, form.baseFileId);
-      if (blockedLabel) {
-        throw new WorkspaceError("forbidden", "This form is restricted from external access by organization sensitivity policy.");
+      if (!pol.publicAllowed.value || blockedLabel) {
+        throw new WorkspaceError("not_found", "This public form is unavailable.");
       }
       const signIn = evaluateSignInRequirement(form);
       if (signIn.required) {
@@ -1042,19 +1295,40 @@ export function createFormsService(options: FormsServiceOptions) {
 
       const publicContext: ExecutionContext = {
         workspace: form.workspaceId,
-        actor: { id: "public-respondent", name: "Public respondent", kind: "person" },
+        actor: { id: "anonymous-respondent", name: "Anonymous", kind: "system" },
         scopes: ["write"],
         channel: "http",
         requestId: input.requestId,
       };
       await ensureClosedNotExpired(form, publicContext);
 
-      // Rate limit checks (per-IP + per-form) & local challenge after repeated submissions.
+      // Rate limit checks (bounded atomic LRU in-memory + DB persistence) & local HMAC-verified challenge.
       const ts = now();
+      await maybePrunePublicState(ts);
       const windowStart = Math.floor(ts / RATE_WINDOW_MS) * RATE_WINDOW_MS;
       const clientHash = hashClientIp(signingKey(), input.clientIp);
-      const currentIpHits = await repository.getRateLimitCount(form.workspaceId, form.id, `ip:${clientHash}`, windowStart);
-      const currentFormHits = await repository.getRateLimitCount(form.workspaceId, form.id, "form:all", windowStart);
+      const memIpKey = `${form.workspaceId}:${form.id}:ip:${clientHash}`;
+      const memFormKey = `${form.workspaceId}:${form.id}:form:all`;
+      const memIpHits = submitRateLimiter.count(memIpKey, ts);
+      const memFormHits = submitRateLimiter.count(memFormKey, ts);
+
+      if (memIpHits >= pol.publicRateLimitPerIpPerMinute) {
+        throw new WorkspaceError("rate_limited", "Too many submissions from your network address. Please wait a minute and try again.", {
+          retryable: true,
+          retryAfter: 60,
+        });
+      }
+      if (memFormHits >= pol.publicRateLimitPerFormPerMinute) {
+        throw new WorkspaceError("rate_limited", "This form is receiving too many submissions right now. Please try again shortly.", {
+          retryable: true,
+          retryAfter: 60,
+        });
+      }
+
+      const dbIpHits = await repository.getRateLimitCount(form.workspaceId, form.id, `ip:${clientHash}`, windowStart);
+      const dbFormHits = await repository.getRateLimitCount(form.workspaceId, form.id, "form:all", windowStart);
+      const currentIpHits = Math.max(memIpHits, dbIpHits);
+      const currentFormHits = Math.max(memFormHits, dbFormHits);
 
       if (currentIpHits >= pol.publicRateLimitPerIpPerMinute) {
         throw new WorkspaceError("rate_limited", "Too many submissions from your network address. Please wait a minute and try again.", {
@@ -1069,64 +1343,94 @@ export function createFormsService(options: FormsServiceOptions) {
         });
       }
 
-      if (currentIpHits >= pol.publicChallengeAfter) {
-        if (!input.challenge) {
-          const generated = generateLocalChallenge(signingKey(), form.workspaceId, form.id, clientHash, ts);
-          await repository.createChallenge({
-            workspaceId: form.workspaceId,
-            nonce: generated.payload.nonce,
-            formId: form.id,
-            clientHash,
-            expectedAnswer: generated.expectedAnswer,
-            expiresAt: generated.payload.expiresAt,
-            usedAt: null,
-          });
-          throw new WorkspaceError("precondition_failed", "Complete the verification challenge before submitting again.", {
-            detail: {
-              reason: "challenge_required",
-              challenge: {
-                nonce: generated.payload.nonce,
-                prompt: generated.payload.prompt,
-                token: generated.payload.token,
-                expiresAt: generated.payload.expiresAt,
-              },
-            },
+      const issueFreshChallenge = async (reason: "challenge_required" | "challenge_invalid", message: string): Promise<never> => {
+        const chCheck = challengeRateLimiter.checkTwo(
+          `${form.workspaceId}:${form.id}:ch-ip:${clientHash}`,
+          pol.publicRateLimitPerIpPerMinute,
+          `${form.workspaceId}:${form.id}:ch-form`,
+          pol.publicRateLimitPerFormPerMinute,
+          ts,
+        );
+        if (!chCheck.allowed) {
+          throw new WorkspaceError("rate_limited", "Too many verification challenge attempts. Please wait a minute and try again.", {
+            retryable: true,
+            retryAfter: chCheck.retryAfterSeconds,
           });
         }
-        // Verify single-use DB challenge AND HMAC signature (cannot be replayed!).
+        const generated = generateLocalChallenge(signingKey(), form.workspaceId, form.id, clientHash, ts);
+        await repository.createChallenge({
+          workspaceId: form.workspaceId,
+          nonce: generated.payload.nonce,
+          formId: form.id,
+          clientHash,
+          expectedAnswer: generated.expectedAnswer,
+          expiresAt: generated.payload.expiresAt,
+          usedAt: null,
+        });
+        throw new WorkspaceError("precondition_failed", message, {
+          detail: {
+            reason,
+            challenge: {
+              nonce: generated.payload.nonce,
+              prompt: generated.payload.prompt,
+              token: generated.payload.token,
+              expiresAt: generated.payload.expiresAt,
+            },
+          },
+        });
+      };
+
+      if (currentIpHits >= pol.publicChallengeAfter) {
+        if (!input.challenge) {
+          await issueFreshChallenge("challenge_required", "Complete the verification challenge before submitting again.");
+        }
+        const sub = input.challenge!;
+        const hasValidShape = typeof sub.nonce === "string" && sub.nonce.length > 0
+          && typeof sub.token === "string" && sub.token.length > 0
+          && typeof sub.answer === "string" && sub.answer.trim().length > 0;
+        const storedChallenge = hasValidShape
+          ? await repository.getChallenge(form.workspaceId, sub.nonce)
+          : undefined;
+        const hmacOk = Boolean(
+          storedChallenge
+          && storedChallenge.formId === form.id
+          && storedChallenge.clientHash === clientHash
+          && storedChallenge.usedAt === null
+          && storedChallenge.expiresAt >= ts
+          && verifyChallengeToken(signingKey(), form.workspaceId, form.id, clientHash, storedChallenge.expiresAt, sub),
+        );
+        if (!hmacOk) {
+          await issueFreshChallenge("challenge_invalid", "The verification challenge token or answer was invalid or expired. Try the new challenge.");
+        }
+        // Atomically consume the single-use challenge nonce in DB (prevents concurrent replay).
         const consumed = await repository.consumeChallenge(
           form.workspaceId,
-          input.challenge.nonce,
+          sub.nonce,
           form.id,
           clientHash,
-          input.challenge.answer,
+          sub.answer,
           ts,
         );
         if (!consumed) {
-          const generated = generateLocalChallenge(signingKey(), form.workspaceId, form.id, clientHash, ts);
-          await repository.createChallenge({
-            workspaceId: form.workspaceId,
-            nonce: generated.payload.nonce,
-            formId: form.id,
-            clientHash,
-            expectedAnswer: generated.expectedAnswer,
-            expiresAt: generated.payload.expiresAt,
-            usedAt: null,
-          });
-          throw new WorkspaceError("precondition_failed", "The verification challenge answer was invalid or expired. Try the new challenge.", {
-            detail: {
-              reason: "challenge_invalid",
-              challenge: {
-                nonce: generated.payload.nonce,
-                prompt: generated.payload.prompt,
-                token: generated.payload.token,
-                expiresAt: generated.payload.expiresAt,
-              },
-            },
-          });
+          await issueFreshChallenge("challenge_invalid", "The verification challenge answer was invalid or expired. Try the new challenge.");
         }
-        // Also verify HMAC token integrity if expiresAt was signed (token is verified via challenge store binding).
-        void verifyChallengeToken;
+      }
+
+      // Atomically claim the submission rate-limit slot before any DB writes (prevents burst TOCTOU).
+      const slot = submitRateLimiter.checkTwo(
+        memIpKey,
+        pol.publicRateLimitPerIpPerMinute,
+        memFormKey,
+        pol.publicRateLimitPerFormPerMinute,
+        ts,
+      );
+      if (!slot.allowed) {
+        throw new WorkspaceError("rate_limited", slot.bucket === "a"
+          ? "Too many submissions from your network address. Please wait a minute and try again."
+          : "This form is receiving too many submissions right now. Please try again shortly.", {
+          retryable: true,
+          retryAfter: slot.retryAfterSeconds,
+        });
       }
 
       await repository.incrementRateLimit(form.workspaceId, form.id, `ip:${clientHash}`, windowStart, ts);
@@ -1212,10 +1516,26 @@ export function createFormsService(options: FormsServiceOptions) {
       if (!form.publishing.allowEditAfterSubmit) {
         throw new WorkspaceError("forbidden", "Editing responses after submission is disabled on this form.");
       }
-      if (stored.recordLocked) {
-        throw new WorkspaceError("forbidden", "This response is locked read-only (graded quiz or closed form) and can no longer be edited.");
+      if (
+        stored.recordLocked
+        || stored.gradeStatus === "graded"
+        || stored.gradeStatus === "released"
+        || Object.keys(stored.manualGrades).length > 0
+      ) {
+        throw new WorkspaceError("forbidden", "This response is graded or locked read-only and can no longer be edited.");
       }
       await ensureClosedNotExpired(form, context);
+
+      const nextInputEmail = input.respondentInputEmail !== undefined
+        ? (input.respondentInputEmail.trim() || null)
+        : stored.respondentInputEmail;
+      if (form.publishing.collectIdentity === "respondent_input" && !form.publishing.anonymousInternal) {
+        if (!nextInputEmail || !EMAIL_RE.test(nextInputEmail)) {
+          throw new WorkspaceError("invalid_input", "A valid email address is required by this form.");
+        }
+      } else if (nextInputEmail && !EMAIL_RE.test(nextInputEmail)) {
+        throw new WorkspaceError("invalid_input", "A valid email address is required.");
+      }
 
       const path = evaluateFormPath(form, input.answers ?? {});
       if (path.cycleDetected || !path.completed) {
@@ -1227,7 +1547,7 @@ export function createFormsService(options: FormsServiceOptions) {
           detail: { issues: issues.map((i) => ({ ...(i.questionId ? { questionId: i.questionId } : {}), message: i.message })) },
         });
       }
-      await verifyDirectoryAndUploadAnswers(form, context, normalized);
+      const uploadIds = await verifyDirectoryAndUploadAnswers(form, context, normalized, stored.id);
 
       const valuesByFieldId: Record<string, unknown> = {};
       for (const q of form.questions) {
@@ -1252,7 +1572,7 @@ export function createFormsService(options: FormsServiceOptions) {
       const updated: StoredFormResponse = {
         ...stored,
         answers: normalized,
-        respondentInputEmail: input.respondentInputEmail !== undefined ? (input.respondentInputEmail.trim() || null) : stored.respondentInputEmail,
+        respondentInputEmail: nextInputEmail,
         scoreEarned: form.quizConfig.enabled ? grade.scoreEarned : null,
         scorePossible: form.quizConfig.enabled ? grade.scorePossible : null,
         gradeStatus: form.quizConfig.enabled ? grade.gradeStatus : "none",
@@ -1264,6 +1584,9 @@ export function createFormsService(options: FormsServiceOptions) {
       await repository.atomically(async (store) => {
         const ok = await store.updateResponse(updated, stored.version);
         if (!ok) throw new WorkspaceError("conflict", "Response was updated concurrently.");
+        if (uploadIds.length) {
+          await store.linkUploadsToResponse(form.workspaceId, form.id, uploadIds, updated.id);
+        }
         await events?.publish(context, formEvents.responseChanged.type, {
           formId: form.id,
           responseId: updated.id,
@@ -1282,6 +1605,9 @@ export function createFormsService(options: FormsServiceOptions) {
       const form = await repository.getForm(context.workspace, stored.formId);
       if (!form) throw new WorkspaceError("not_found", "Form not found.");
       await requireEditor(context, form);
+      if (stored.recordLocked) {
+        throw new WorkspaceError("forbidden", "This response is locked read-only (graded quiz or closed form) and cannot be deleted.");
+      }
 
       const ownerId = await resolveBaseOwnerId(form.workspaceId, form.baseFileId, form.createdBy);
       await officeForms.deleteRecordScoped({
@@ -1322,6 +1648,7 @@ export function createFormsService(options: FormsServiceOptions) {
         releaseNow?: boolean;
       },
     ): Promise<FormResponseView> {
+      requireMemberOrAdminService(context, "grade quiz responses");
       const stored = await repository.getResponse(context.workspace, input.responseId);
       if (!stored) throw new WorkspaceError("not_found", "Response not found.");
       const form = await repository.getForm(context.workspace, stored.formId);
@@ -1405,6 +1732,7 @@ export function createFormsService(options: FormsServiceOptions) {
       context: ExecutionContext,
       input: { formId: string; responseIds?: string[] },
     ): Promise<{ releasedCount: number; responseIds: string[] }> {
+      requireMemberOrAdminService(context, "release quiz grades");
       const form = await repository.getForm(context.workspace, input.formId);
       if (!form) throw new WorkspaceError("not_found", "Form not found.");
       await requireEditor(context, form);
@@ -1477,6 +1805,9 @@ export function createFormsService(options: FormsServiceOptions) {
     ): Promise<FileUploadAnswerItem> {
       const form = await repository.getForm(context.workspace, input.formId);
       if (!form) throw new WorkspaceError("not_found", "Form not found.");
+      if (context.role === "guest" && await checkNoExternalSharingLabel(form.workspaceId, form.baseFileId)) {
+        throw new WorkspaceError("forbidden", "This form is restricted from external access by organization sensitivity policy.");
+      }
       const canEdit = await documents.allowed(callerOf(context), form.baseFileId, "edit");
       const inAudience = canEdit || await isInPublishedAudience(context, form);
       if (!inAudience) {
@@ -1505,7 +1836,8 @@ export function createFormsService(options: FormsServiceOptions) {
         throw new WorkspaceError("invalid_input", `File exceeds maximum allowed size (${Math.max(1, Math.floor(limit / 1048576))} MB).`);
       }
 
-      const cleanName = input.fileName.replace(/[/\\?%*:|"<>]/g, "_").trim().slice(0, 180) || "upload.bin";
+      const cleanName = validateUploadFileName(input.fileName);
+      const safeMediaType = sanitizeUploadMediaType(input.mediaType);
       if (question.validation?.allowedExtensions?.length) {
         const ext = cleanName.split(".").pop()?.toLowerCase() ?? "";
         const allowed = question.validation.allowedExtensions.map((e) => e.toLowerCase().replace(/^\./, ""));
@@ -1520,7 +1852,7 @@ export function createFormsService(options: FormsServiceOptions) {
         const scan = await malwareScanner.scan(input.bytes, {
           workspace: context.workspace,
           fileName: cleanName,
-          mediaType: input.mediaType || "application/octet-stream",
+          mediaType: safeMediaType,
           sizeBytes: input.bytes.byteLength,
         });
         if (!scan.clean) {
@@ -1539,36 +1871,20 @@ export function createFormsService(options: FormsServiceOptions) {
         throw new WorkspaceError("unavailable", "Drive direct upload port is unavailable.");
       }
 
-      // Store uploaded file inside a dedicated Drive folder owned by the form owner (BP56 C.2).
+      // Store uploaded file inside a dedicated Drive folder owned by the human form owner (never a Shared Drive ID).
       const ownerId = await resolveBaseOwnerId(form.workspaceId, form.baseFileId, form.createdBy);
-      const ownerCtx: ExecutionContext = {
-        ...context,
-        actor: { id: ownerId, name: ownerId, kind: "person" },
-        scopes: ["read", "write"],
-        delegation: undefined,
-      };
-      const ownerCaller = callerOf(ownerCtx);
-      let folderId = form.uploadFolderId ?? null;
-      if (!folderId) {
-        const formEntry = await documents.entry(form.workspaceId, form.fileId);
-        const createdFolder = await documents.create(ownerCaller, {
-          id: randomUUID(),
-          kind: "folder",
-          name: `${form.title} (File responses)`,
-          parentId: formEntry?.parentId ?? null,
-        });
-        folderId = createdFolder.id;
-        await repository.updateForm({ ...form, uploadFolderId: folderId, version: form.version + 1, updatedAt: now() }, form.version);
-      }
+      const ownerCaller = callerOf(ownerContextOf(form.workspaceId, ownerId, context));
+      const folderId = await ensureUploadFolder(form, ownerCaller);
 
       const driveFile = await documents.putUpload(
         ownerCaller,
-        { name: cleanName, parentId: folderId, mediaType: input.mediaType || "application/octet-stream" },
+        { name: cleanName, parentId: folderId, mediaType: safeMediaType },
         input.bytes,
         { maxBytes: limit },
       );
 
       const uploadId = randomUUID();
+      const uploadedBy = await uploaderTagFor(form, context.actor.id);
       await repository.createUpload({
         id: uploadId,
         workspaceId: form.workspaceId,
@@ -1577,10 +1893,10 @@ export function createFormsService(options: FormsServiceOptions) {
         questionId: question.id,
         driveFileId: driveFile.id,
         fileName: driveFile.name,
-        mediaType: input.mediaType || "application/octet-stream",
+        mediaType: safeMediaType,
         sizeBytes: input.bytes.byteLength,
         scanStatus,
-        uploadedBy: context.actor.id,
+        uploadedBy,
         createdAt: now(),
       });
 
@@ -1588,12 +1904,13 @@ export function createFormsService(options: FormsServiceOptions) {
         uploadId,
         driveFileId: driveFile.id,
         fileName: driveFile.name,
-        mediaType: input.mediaType || "application/octet-stream",
+        mediaType: safeMediaType,
         sizeBytes: input.bytes.byteLength,
       };
     },
 
     async aiDraft(context: ExecutionContext, input: { prompt: string; quiz?: boolean; language?: string; create?: boolean; folder?: string | null }) {
+      requireMemberOrAdminService(context, "use AI form drafting");
       const drafted = await draftFormWithModel(models, context, input);
       if (input.create) {
         const created = await this.createForm(context, {
@@ -1610,6 +1927,7 @@ export function createFormsService(options: FormsServiceOptions) {
     },
 
     async aiSuggest(context: ExecutionContext, input: { formId: string; goal?: string }) {
+      requireMemberOrAdminService(context, "use AI question suggestions");
       const form = await repository.getForm(context.workspace, input.formId);
       if (!form) throw new WorkspaceError("not_found", "Form not found.");
       await requireEditor(context, form);
@@ -1618,6 +1936,7 @@ export function createFormsService(options: FormsServiceOptions) {
     },
 
     async aiSummarize(context: ExecutionContext, input: { formId: string }) {
+      requireMemberOrAdminService(context, "use AI response summarization");
       const form = await repository.getForm(context.workspace, input.formId);
       if (!form) throw new WorkspaceError("not_found", "Form not found.");
       await requireReader(context, form);
@@ -1631,8 +1950,10 @@ export function createFormsService(options: FormsServiceOptions) {
     form: StoredForm,
     context: ExecutionContext,
     normalized: FormAnswers,
+    currentResponseId?: string,
   ): Promise<string[]> {
     const linkedUploadIds: string[] = [];
+    let expectedUploader: string | undefined;
     for (const q of form.questions) {
       const val = normalized[q.id];
       if (val === undefined || val === null) continue;
@@ -1649,13 +1970,42 @@ export function createFormsService(options: FormsServiceOptions) {
         }
       }
       if (q.type === "file_upload" && Array.isArray(val)) {
+        if (expectedUploader === undefined) {
+          expectedUploader = await uploaderTagFor(form, context.actor.id);
+        }
+        const seen = new Set<string>();
+        const authoritative: FileUploadAnswerItem[] = [];
         for (const item of val as FileUploadAnswerItem[]) {
-          const uploadRec = await repository.getUpload(form.workspaceId, item.uploadId);
-          if (!uploadRec || uploadRec.formId !== form.id || uploadRec.questionId !== q.id || uploadRec.driveFileId !== item.driveFileId) {
-            throw new WorkspaceError("invalid_input", `"${q.title}" references an unverified file upload.`);
+          if (seen.has(item.uploadId)) {
+            throw new WorkspaceError("invalid_input", `"${q.title}" contains a duplicate file upload reference.`);
           }
+          seen.add(item.uploadId);
+          const uploadRec = await repository.getUpload(form.workspaceId, item.uploadId);
+          const ownedByCaller = uploadRec?.uploadedBy === expectedUploader;
+          const unboundOrSameResponse = uploadRec?.responseId === null
+            || (currentResponseId !== undefined && uploadRec?.responseId === currentResponseId);
+          if (
+            !uploadRec
+            || uploadRec.formId !== form.id
+            || uploadRec.questionId !== q.id
+            || uploadRec.driveFileId !== item.driveFileId
+            || !ownedByCaller
+            || !unboundOrSameResponse
+            || uploadRec.scanStatus === "rejected"
+          ) {
+            throw new WorkspaceError("invalid_input", `"${q.title}" references an unverified or unauthorized file upload.`);
+          }
+          // Replace client-supplied file metadata with authoritative server-verified upload metadata.
+          authoritative.push({
+            uploadId: uploadRec.id,
+            driveFileId: uploadRec.driveFileId,
+            fileName: uploadRec.fileName,
+            mediaType: uploadRec.mediaType,
+            sizeBytes: uploadRec.sizeBytes,
+          });
           linkedUploadIds.push(uploadRec.id);
         }
+        normalized[q.id] = authoritative;
       }
     }
     return linkedUploadIds;
@@ -1676,11 +2026,15 @@ export function createFormsService(options: FormsServiceOptions) {
     allowEditAfterSubmit: boolean;
   }> {
     const { form, context, rawAnswers, respondentUserId, signingUserId, respondentInputEmail, isPublicUnauthenticated } = params;
+    const isAnonymous = form.publishing.anonymousInternal || isPublicUnauthenticated;
+    const publishContext = isAnonymous ? anonymizedContext(context) : context;
 
     if (form.publishing.collectIdentity === "respondent_input" && !form.publishing.anonymousInternal) {
-      if (!respondentInputEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(respondentInputEmail)) {
+      if (!respondentInputEmail || !EMAIL_RE.test(respondentInputEmail)) {
         throw new WorkspaceError("invalid_input", "A valid email address is required by this form.");
       }
+    } else if (respondentInputEmail && !EMAIL_RE.test(respondentInputEmail)) {
+      throw new WorkspaceError("invalid_input", "A valid email address is required.");
     }
 
     // 1. Simulate conditional section branching and validate ONLY reachable visible fields!
@@ -1729,7 +2083,7 @@ export function createFormsService(options: FormsServiceOptions) {
       tableId: form.tableId,
       ownerId,
       valuesByFieldId,
-      context,
+      context: publishContext,
     });
 
     // 4. Auto-grade quiz if enabled & lock record if immediately released!
@@ -1737,7 +2091,7 @@ export function createFormsService(options: FormsServiceOptions) {
     const grade = gradeQuizResponse(form, normalized, {}, path.reachableQuestionIds);
     let recordLocked = false;
     if (form.quizConfig.enabled && grade.gradeStatus === "released" && form.quizConfig.lockRecordsOnGrade !== false) {
-      const ownerCaller = { workspace: form.workspaceId, user: ownerId, context: { ...context, actor: { id: ownerId, name: ownerId, kind: "person" as const } } };
+      const ownerCaller = callerOf(ownerContextOf(form.workspaceId, ownerId, publishContext));
       await officeForms.setRecordsReadOnly(ownerCaller, form.baseFileId, form.tableId, [written.recordId], true).catch(() => undefined);
       recordLocked = true;
     }
@@ -1763,24 +2117,30 @@ export function createFormsService(options: FormsServiceOptions) {
       updatedAt: ts,
     };
 
-    const committed = await repository.atomically(async (store) => {
+    const commitOutcome = await repository.atomically<"ok" | "duplicate" | "max_responses">(async (store) => {
+      if (form.publishing.maxResponses && form.publishing.maxResponses > 0) {
+        const currentCount = await store.countResponses(form.workspaceId, form.id);
+        if (currentCount >= form.publishing.maxResponses) {
+          return "max_responses";
+        }
+      }
       const inserted = await store.createResponse(stored);
-      if (!inserted) return false;
+      if (!inserted) return "duplicate";
       if (uploadIds.length) {
         await store.linkUploadsToResponse(form.workspaceId, form.id, uploadIds, stored.id);
       }
-      await events?.publish(context, formEvents.responseSubmitted.type, {
+      await events?.publish(publishContext, formEvents.responseSubmitted.type, {
         formId: form.id,
         responseId: stored.id,
         baseFileId: form.baseFileId,
         baseRecordId: stored.baseRecordId,
-        anonymous: form.publishing.anonymousInternal || isPublicUnauthenticated,
+        anonymous: isAnonymous,
         gradeStatus: stored.gradeStatus,
       }, { subject: stored.id });
 
-      // Owner notifications on submit (never leak anonymous identity!).
+      // Owner notifications on submit (anonymized context ensures anonymous forms never leak actorid!).
       if (form.publishing.notifyOwners && notifications && form.createdBy && form.createdBy !== respondentUserId) {
-        await notifications.notify(context, {
+        await notifications.notify(publishContext, {
           recipients: [form.createdBy],
           app: "forms",
           category: "response",
@@ -1802,26 +2162,30 @@ export function createFormsService(options: FormsServiceOptions) {
           link: `#/forms/${form.id}/responses/${stored.id}`,
         });
       }
-      return true;
+      return "ok";
     });
 
-    if (!committed) {
-      // Compensate concurrent duplicate dedup collision by removing the Base record.
+    if (commitOutcome !== "ok") {
+      // Compensate concurrent duplicate or maxResponses overshoot by removing the Base record.
       await officeForms.deleteRecordScoped({
         workspace: form.workspaceId,
         baseFileId: form.baseFileId,
         tableId: form.tableId,
         ownerId,
         recordId: written.recordId,
-        context,
+        context: publishContext,
       }).catch(() => undefined);
+      if (commitOutcome === "max_responses") {
+        await lockClosedFormRecordsIfNeeded(form, publishContext).catch(() => undefined);
+        throw new WorkspaceError("forbidden", "This form has reached its maximum number of responses.");
+      }
       throw new WorkspaceError("conflict", "You have already submitted a response to this form.");
     }
 
-    await syncLinkedSheetIfConfigured(form, context);
+    await syncLinkedSheetIfConfigured(form, publishContext);
 
     return {
-      response: sanitizeResponseForRespondent(form, toResponseView(form, stored)),
+      response: sanitizeResponseForRespondent(form, toResponseView(form, stored), { isPublic: isPublicUnauthenticated }),
       confirmationMessage: form.postSubmit.confirmationMessage,
       showSubmitAnother: form.postSubmit.showSubmitAnother && !form.publishing.limitOneResponse,
       allowEditAfterSubmit: form.publishing.allowEditAfterSubmit && !form.publishing.anonymousInternal && !recordLocked,

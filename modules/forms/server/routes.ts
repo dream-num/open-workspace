@@ -70,6 +70,7 @@ export function registerFormsRoutes(options: {
   });
 
   app.post<{ Params: { token: string } }>(`${API}/forms/public/:token/challenge`, {
+    bodyLimit: 16 * 1024,
     schema: {
       summary: "Issue a local verification challenge for a public form",
       tags: ["forms"],
@@ -87,6 +88,7 @@ export function registerFormsRoutes(options: {
     Params: { token: string };
     Body: { answers?: FormAnswers; respondentInputEmail?: string; challenge?: PublicChallengeSubmission };
   }>(`${API}/forms/public/:token/responses`, {
+    bodyLimit: 256 * 1024,
     schema: {
       summary: "Submit an unauthenticated response to a published public form",
       tags: ["forms"],
@@ -125,6 +127,8 @@ export function registerFormsRoutes(options: {
     Body: { questionId: string; fileName: string; mediaType?: string; contentBase64: string };
   }>(`${API}/forms/:formId/uploads`, {
     preHandler: allow("write"),
+    // Align body limit with the 100 MB policy hard cap plus base64 (+33%) and JSON envelope overhead.
+    bodyLimit: 140 * 1024 * 1024,
     schema: {
       summary: "Upload a file for a form file_upload question into the form owner's Drive folder",
       tags: ["forms"],
@@ -143,12 +147,13 @@ export function registerFormsRoutes(options: {
   }, async (request, reply) => {
     try {
       const context = contextFor(request.principal!, "http", (request.headers["x-request-id"] as string | undefined) ?? randomUUID());
-      let bytes: Uint8Array;
-      try {
-        bytes = Buffer.from(request.body.contentBase64, "base64");
-      } catch {
+      const cleaned = typeof request.body.contentBase64 === "string"
+        ? request.body.contentBase64.replace(/[\r\n\s]/g, "")
+        : "";
+      if (!cleaned.length || cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleaned)) {
         throw new WorkspaceError("invalid_input", "contentBase64 must be valid base64-encoded file bytes.");
       }
+      const bytes = Buffer.from(cleaned, "base64");
       return await service.uploadFormFile(context, {
         formId: request.params.formId,
         questionId: request.body.questionId,
@@ -188,6 +193,9 @@ export function registerFormsRoutes(options: {
             allowEditAfterSubmit: info.respondentForm!.allowEditAfterSubmit,
             acceptingResponses: info.respondentForm!.acceptingResponses,
             notifyOwners: false,
+            ...(info.respondentForm!.prefillableQuestionIds !== undefined
+              ? { prefillableQuestionIds: info.respondentForm!.prefillableQuestionIds }
+              : {}),
           };
       const query = buildPrefillQuery({ questions: source.questions, publishing }, request.body.values ?? {});
       const baseHash = info.form?.publicToken ? `#/public-forms/${info.form.publicToken}` : `#/forms/${source.id}/respond`;

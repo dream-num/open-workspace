@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Action } from "@open-workspace/core/access";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ContentUse } from "@open-workspace/core/protection";
-import { CatalogError, contentRevision, isTrashed, planCreate, planSave } from "@open-workspace/core/files";
+import { CatalogError, contentRevision, isTrashed, planCreate, planSave, planUpdate } from "@open-workspace/core/files";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { newBlobKey } from "./blobs.ts";
@@ -220,7 +220,19 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const file = catalog.find((entry) => entry.id === id);
       if (!file) return undefined;
       const { owner, ownerName: _name, ...entry } = file;
-      return { ...entry, accessOwner: driveIdOf(catalog, id) ?? owner, inTrash: isTrashed(catalog, file) };
+      return { ...entry, owner, accessOwner: driveIdOf(catalog, id) ?? owner, inTrash: isTrashed(catalog, file) };
+    },
+    async trash(caller, id) {
+      await access.check(caller, id, "trash");
+      await repository.atomically(async (store) => {
+        const catalog = await store.catalog(caller.workspace);
+        const target = catalog.find((entry) => entry.id === id);
+        if (!target || target.trashedAt !== undefined) return;
+        const ts = Date.now();
+        const updated = planUpdate(catalog, id, { trashedAt: ts }, ts);
+        await store.put(caller.workspace, target.owner, updated);
+        await announce(caller, "files.file.changed", { id: updated.id, kind: updated.kind, fields: ["trashedAt"] }, updated.id, updated.parentId);
+      });
     },
     async bytes(caller, id) {
       const file = await find(caller, id);

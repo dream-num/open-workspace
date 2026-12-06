@@ -121,3 +121,18 @@ export const OFFICE_FORMS_PORT = token<OfficeFormsPort>(
   "office.forms-port",
   "bound smart table schema sync, write-only form record writes, record edit locks, and linked spreadsheet sync",
 );
+
+/**
+ * Authoritative read-only record lock lookup provided by `modules/forms` (backed by `forms_responses.record_locked`)
+ * and checked by `office.base.write`, `office.base.reshape`, and live collaboration changesets (`submitChangeset`).
+ * Restricts editing/deleting locked records (and deleting tables/fields containing locked records), never reading.
+ */
+export interface BaseRecordLocks {
+  lockedRecordIds(workspace: string, baseFileId: string, tableId?: string): Promise<string[]>;
+}
+
+/** Provided by `modules/forms`; optionally consumed on-use by `modules/office` & collaboration. */
+export const BASE_RECORD_LOCKS = token<BaseRecordLocks>(
+  "office.base.record-locks",
+  "authoritative read-only record lock lookup for smart tables bound to forms",
+);

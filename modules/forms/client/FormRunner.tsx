@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { Check, ChevronLeft, ChevronRight, Plus, Send, Star, Trash2, Upload } from "@open-workspace/client-core/ui/icons";
 import {
+  isSafeHttpUrl,
   nextSectionFrom,
   orderedSectionsOf,
   parsePrefillQuery,
@@ -52,6 +53,9 @@ export function FormRunner({
           allowEditAfterSubmit: form.allowEditAfterSubmit,
           acceptingResponses: form.acceptingResponses,
           notifyOwners: false,
+          ...(form.prefillableQuestionIds !== undefined
+            ? { prefillableQuestionIds: form.prefillableQuestionIds }
+            : {}),
         },
       },
       initialQuery,
@@ -250,7 +254,9 @@ export function FormRunner({
     <div className="fm-shell" style={style}>
       <div className="fm-canvas">
         <div className="fm-card fm-card-header fm-col">
-          {form.theme.headerImageUrl && <img className="fm-header-img" src={form.theme.headerImageUrl} alt="" />}
+          {form.theme.headerImageUrl && isSafeHttpUrl(form.theme.headerImageUrl) && (
+            <img className="fm-header-img" src={form.theme.headerImageUrl} alt="" />
+          )}
           <div className="fm-row" style={{ justifyContent: "space-between" }}>
             <h1 style={{ margin: 0, fontSize: 26, fontWeight: 500 }}>{form.title}</h1>
             {onBack && (
@@ -292,8 +298,10 @@ export function FormRunner({
           <div key={blk.id} className="fm-card">
             {blk.title && <h3 style={{ margin: "0 0 4px" }}>{blk.title}</h3>}
             {blk.description && <p className="fm-q-desc">{blk.description}</p>}
-            {blk.kind === "image" && blk.url && <img src={blk.url} alt="" style={{ maxWidth: "100%", borderRadius: 8 }} />}
-            {blk.kind === "video" && blk.url && (
+            {blk.kind === "image" && blk.url && isSafeHttpUrl(blk.url) && (
+              <img src={blk.url} alt="" style={{ maxWidth: "100%", borderRadius: 8 }} />
+            )}
+            {blk.kind === "video" && blk.url && isSafeHttpUrl(blk.url) && (
               <a href={blk.url} target="_blank" rel="noreferrer">{blk.caption || blk.url}</a>
             )}
           </div>

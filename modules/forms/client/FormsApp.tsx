@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
-import { useT } from "@open-workspace/client-core/i18n";
+import { translateText, useT } from "@open-workspace/client-core/i18n";
 import {
   Check,
   ChevronLeft,
@@ -189,21 +189,25 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
               <span className="fm-template-sub">{t("forms.home.blankSubtitle")}</span>
             </button>
 
-            {formTemplates.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                className="fm-template-card"
-                disabled={busy}
-                onClick={() => void handleCreateFromTemplate(tpl.id, tpl.name)}
-              >
-                <div className="fm-template-preview" style={{ background: tpl.theme.backgroundColor }}>
-                  <ClipboardList size={32} color={tpl.theme.accentColor} />
-                </div>
-                <span className="fm-template-title">{tpl.name}</span>
-                <span className="fm-template-sub">{tpl.category}</span>
-              </button>
-            ))}
+            {formTemplates.map((tpl) => {
+              const tplName = translateText(`forms.template.form.${tpl.id}.name`, tpl.name);
+              const tplSub = translateText(`forms.template.form.${tpl.id}.subtitle`, tpl.category);
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  className="fm-template-card"
+                  disabled={busy}
+                  onClick={() => void handleCreateFromTemplate(tpl.id, tplName)}
+                >
+                  <div className="fm-template-preview" style={{ background: tpl.theme.backgroundColor }}>
+                    <ClipboardList size={32} color={tpl.theme.accentColor} />
+                  </div>
+                  <span className="fm-template-title">{tplName}</span>
+                  <span className="fm-template-sub">{tplSub}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -656,6 +660,9 @@ function RespondPage({ formId, query }: { formId: string; query: string }) {
             shuffleQuestions: Boolean(f.publishing.shuffleQuestions),
             closingAt: f.publishing.closingAt ?? null,
             maxResponses: f.publishing.maxResponses ?? null,
+            ...(f.publishing.prefillableQuestionIds !== undefined
+              ? { prefillableQuestionIds: f.publishing.prefillableQuestionIds }
+              : {}),
             postSubmit: f.postSubmit,
           });
         }

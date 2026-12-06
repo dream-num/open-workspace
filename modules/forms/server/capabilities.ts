@@ -1,4 +1,5 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import { administers } from "@open-workspace/core/organization";
 import {
   FORM_POLICY_RESOURCE_TYPE,
   FORM_RESOURCE_TYPE,
@@ -189,10 +190,23 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
     ...(availability ? { availability } : {}),
   } as Capability);
 
-  const modelAvail = (use: string): Capability["availability"] => (context) =>
-    models
+  const memberOrAdminServiceAvail: Capability["availability"] = (context) => {
+    if (context.role === "guest") {
+      return { state: "not_enabled", reason: "Form authoring and governance controls are only available to organization members." };
+    }
+    if (context.actor.kind === "service" && !administers(context.role)) {
+      return { state: "not_enabled", reason: "Non-administrative service accounts cannot access form authoring or governance controls." };
+    }
+    return { state: "ready" };
+  };
+
+  const modelAvail = (use: string): Capability["availability"] => (context) => {
+    const memberCheck = memberOrAdminServiceAvail(context);
+    if ("state" in memberCheck && memberCheck.state !== "ready") return memberCheck;
+    return models
       ? models.available(use, context)
       : { state: "unavailable", reason: "No AI models service is available in this workspace." };
+  };
 
   return [
     cap({
@@ -220,7 +234,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
         },
       },
       output: formOutputSchema,
-    }, (input, context) => service.createForm(context, input as Parameters<FormsService["createForm"]>[1])),
+    }, (input, context) => service.createForm(context, input as Parameters<FormsService["createForm"]>[1]), memberOrAdminServiceAvail),
 
     cap({
       ...query,
@@ -315,7 +329,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
         },
       },
       output: formOutputSchema,
-    }, (input, context) => service.updateForm(context, input as Parameters<FormsService["updateForm"]>[1])),
+    }, (input, context) => service.updateForm(context, input as Parameters<FormsService["updateForm"]>[1]), memberOrAdminServiceAvail),
 
     cap({
       ...del,
@@ -335,7 +349,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
         required: ["deleted", "id"],
         properties: { deleted: { type: "boolean" }, id: { type: "string" } },
       },
-    }, ({ id }, context) => service.deleteForm(context, id as string)),
+    }, ({ id }, context) => service.deleteForm(context, id as string), memberOrAdminServiceAvail),
 
     cap({
       ...write,
@@ -362,7 +376,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
           signInReasons: { type: "array", items: { type: "string" } },
         },
       },
-    }, (input, context) => service.publishForm(context, input as Parameters<FormsService["publishForm"]>[1])),
+    }, (input, context) => service.publishForm(context, input as Parameters<FormsService["publishForm"]>[1]), memberOrAdminServiceAvail),
 
     cap({
       ...write,
@@ -387,7 +401,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
           lockedRecords: { type: "integer" },
         },
       },
-    }, (input, context) => service.unpublishForm(context, input as Parameters<FormsService["unpublishForm"]>[1])),
+    }, (input, context) => service.unpublishForm(context, input as Parameters<FormsService["unpublishForm"]>[1]), memberOrAdminServiceAvail),
 
     cap({
       ...write,
@@ -413,7 +427,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
           syncedCount: { type: "integer" },
         },
       },
-    }, (input, context) => service.linkSheet(context, input as Parameters<FormsService["linkSheet"]>[1])),
+    }, (input, context) => service.linkSheet(context, input as Parameters<FormsService["linkSheet"]>[1]), memberOrAdminServiceAvail),
 
     cap({
       ...query,
@@ -426,7 +440,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
         required: ["templates"],
         properties: { templates: { type: "array", items: { type: "object" } } },
       },
-    }, () => ({ templates: service.listTemplates() })),
+    }, (_input, context) => ({ templates: service.listTemplates(context) }), memberOrAdminServiceAvail),
 
     cap({
       ...write,
@@ -680,7 +694,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
         },
       },
       output: responseOutputSchema,
-    }, (input, context) => service.gradeQuiz(context, input as Parameters<FormsService["gradeQuiz"]>[1])),
+    }, (input, context) => service.gradeQuiz(context, input as Parameters<FormsService["gradeQuiz"]>[1]), memberOrAdminServiceAvail),
 
     cap({
       ...write,
@@ -704,7 +718,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
           responseIds: { type: "array", items: { type: "string" } },
         },
       },
-    }, (input, context) => service.releaseQuizGrades(context, input as Parameters<FormsService["releaseQuizGrades"]>[1])),
+    }, (input, context) => service.releaseQuizGrades(context, input as Parameters<FormsService["releaseQuizGrades"]>[1]), memberOrAdminServiceAvail),
 
     cap({
       ...query,
@@ -726,6 +740,6 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
           publicChallengeAfter: { type: "integer" },
         },
       },
-    }, (_input, context) => service.effectivePolicy(context.workspace, context.actor.id)),
+    }, (_input, context) => service.policyForCaller(context), memberOrAdminServiceAvail),
   ];
 }

@@ -1,5 +1,6 @@
 import type { FormsRepository } from "@open-workspace/forms-server/repository";
 import {
+  challengeRowToStored,
   dedupKeyRowToStored,
   formRowToStored,
   formStoredToValues,
@@ -7,6 +8,7 @@ import {
   responseStoredToValues,
   sheetSyncRowToStored,
   uploadRowToStored,
+  type FormChallengeRow,
   type FormDedupKeyRow,
   type FormDefinitionRow,
   type FormResponseRow,
@@ -30,10 +32,10 @@ export function postgresForms(database: PostgresDatabase): FormsRepository {
       return row ? formRowToStored(row) : undefined;
     },
     async listForms(on, workspaceId) {
-      return (await on.query<FormDefinitionRow>("SELECT * FROM forms_definitions WHERE workspace_id = $1 ORDER BY updated_at DESC, id ASC", [workspaceId])).rows.map(formRowToStored);
+      return (await on.query<FormDefinitionRow>('SELECT * FROM forms_definitions WHERE workspace_id = $1 ORDER BY updated_at DESC, id COLLATE "C" ASC', [workspaceId])).rows.map(formRowToStored);
     },
     async listFormsByBaseFile(on, workspaceId, baseFileId) {
-      return (await on.query<FormDefinitionRow>("SELECT * FROM forms_definitions WHERE workspace_id = $1 AND base_file_id = $2 ORDER BY created_at ASC", [workspaceId, baseFileId])).rows.map(formRowToStored);
+      return (await on.query<FormDefinitionRow>('SELECT * FROM forms_definitions WHERE workspace_id = $1 AND base_file_id = $2 ORDER BY created_at ASC, id COLLATE "C" ASC', [workspaceId, baseFileId])).rows.map(formRowToStored);
     },
     async createForm(on, form) {
       await on.query(`
@@ -101,7 +103,7 @@ export function postgresForms(database: PostgresDatabase): FormsRepository {
       const limit = opts?.limit ?? 10000;
       const offset = opts?.offset ?? 0;
       return (await on.query<FormResponseRow>(
-        "SELECT * FROM forms_responses WHERE workspace_id = $1 AND form_id = $2 ORDER BY created_at ASC, id ASC LIMIT $3 OFFSET $4",
+        'SELECT * FROM forms_responses WHERE workspace_id = $1 AND form_id = $2 ORDER BY created_at ASC, id COLLATE "C" ASC LIMIT $3 OFFSET $4',
         [workspaceId, formId, limit, offset],
       )).rows.map(responseRowToStored);
     },
@@ -111,7 +113,7 @@ export function postgresForms(database: PostgresDatabase): FormsRepository {
     },
     async listResponsesByRespondent(on, workspaceId, formId, userId) {
       return (await on.query<FormResponseRow>(
-        "SELECT * FROM forms_responses WHERE workspace_id = $1 AND form_id = $2 AND respondent_user_id = $3 ORDER BY created_at DESC",
+        'SELECT * FROM forms_responses WHERE workspace_id = $1 AND form_id = $2 AND respondent_user_id = $3 ORDER BY created_at DESC, id COLLATE "C" ASC',
         [workspaceId, formId, userId],
       )).rows.map(responseRowToStored);
     },
@@ -165,6 +167,26 @@ export function postgresForms(database: PostgresDatabase): FormsRepository {
       );
       return res.rowCount ?? 0;
     },
+    async listLockedBaseRecordIds(on, workspaceId, baseFileId, tableId) {
+      const rows = tableId
+        ? (await on.query<{ base_record_id: string }>(`
+            SELECT r.base_record_id
+            FROM forms_responses r
+            INNER JOIN forms_definitions f ON f.workspace_id = r.workspace_id AND f.id = r.form_id
+            WHERE r.workspace_id = $1 AND f.base_file_id = $2 AND f.table_id = $3 AND r.record_locked = 1
+            GROUP BY r.base_record_id
+            ORDER BY r.base_record_id COLLATE "C" ASC
+          `, [workspaceId, baseFileId, tableId])).rows
+        : (await on.query<{ base_record_id: string }>(`
+            SELECT r.base_record_id
+            FROM forms_responses r
+            INNER JOIN forms_definitions f ON f.workspace_id = r.workspace_id AND f.id = r.form_id
+            WHERE r.workspace_id = $1 AND f.base_file_id = $2 AND r.record_locked = 1
+            GROUP BY r.base_record_id
+            ORDER BY r.base_record_id COLLATE "C" ASC
+          `, [workspaceId, baseFileId])).rows;
+      return rows.map((row) => row.base_record_id);
+    },
 
     async incrementRateLimit(on, workspaceId, formId, bucketKey, windowStart, now) {
       const res = await on.query<{ hit_count: number }>(`
@@ -192,6 +214,13 @@ export function postgresForms(database: PostgresDatabase): FormsRepository {
         "INSERT INTO forms_public_challenges (workspace_id, nonce, form_id, client_hash, expected_answer, expires_at, used_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
         [c.workspaceId, c.nonce, c.formId, c.clientHash, c.expectedAnswer, c.expiresAt, c.usedAt],
       );
+    },
+    async getChallenge(on, workspaceId, nonce) {
+      const row = (await on.query<FormChallengeRow>(
+        "SELECT * FROM forms_public_challenges WHERE workspace_id = $1 AND nonce = $2",
+        [workspaceId, nonce],
+      )).rows[0];
+      return row ? challengeRowToStored(row) : undefined;
     },
     async consumeChallenge(on, workspaceId, nonce, formId, clientHash, answer, now) {
       const res = await on.query(`
@@ -238,7 +267,7 @@ export function postgresForms(database: PostgresDatabase): FormsRepository {
     },
     async listUploadsForForm(on, workspaceId, formId) {
       return (await on.query<FormUploadRow>(
-        "SELECT * FROM forms_response_uploads WHERE workspace_id = $1 AND form_id = $2 ORDER BY created_at ASC",
+        'SELECT * FROM forms_response_uploads WHERE workspace_id = $1 AND form_id = $2 ORDER BY created_at ASC, id COLLATE "C" ASC',
         [workspaceId, formId],
       )).rows.map(uploadRowToStored);
     },

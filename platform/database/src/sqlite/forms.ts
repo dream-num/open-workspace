@@ -1,5 +1,6 @@
 import type { FormsRepository } from "@open-workspace/forms-server/repository";
 import {
+  challengeRowToStored,
   dedupKeyRowToStored,
   formRowToStored,
   formStoredToValues,
@@ -7,6 +8,7 @@ import {
   responseStoredToValues,
   sheetSyncRowToStored,
   uploadRowToStored,
+  type FormChallengeRow,
   type FormDedupKeyRow,
   type FormDefinitionRow,
   type FormResponseRow,
@@ -22,7 +24,7 @@ export function sqliteForms(database: SqliteDatabase): FormsRepository {
   const qGetFormByFile = sql("SELECT * FROM forms_definitions WHERE workspace_id = ? AND file_id = ?");
   const qGetFormByToken = sql("SELECT * FROM forms_definitions WHERE public_token = ?");
   const qListForms = sql("SELECT * FROM forms_definitions WHERE workspace_id = ? ORDER BY updated_at DESC, id ASC");
-  const qListFormsByBase = sql("SELECT * FROM forms_definitions WHERE workspace_id = ? AND base_file_id = ? ORDER BY created_at ASC");
+  const qListFormsByBase = sql("SELECT * FROM forms_definitions WHERE workspace_id = ? AND base_file_id = ? ORDER BY created_at ASC, id ASC");
   const qInsertForm = sql(`
     INSERT INTO forms_definitions (
       workspace_id, id, file_id, base_file_id, table_id, table_name, linked_sheet_file_id, upload_folder_id,
@@ -46,7 +48,7 @@ export function sqliteForms(database: SqliteDatabase): FormsRepository {
   const qGetResponse = sql("SELECT * FROM forms_responses WHERE workspace_id = ? AND id = ?");
   const qListResponses = sql("SELECT * FROM forms_responses WHERE workspace_id = ? AND form_id = ? ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?");
   const qCountResponses = sql("SELECT COUNT(*) AS cnt FROM forms_responses WHERE workspace_id = ? AND form_id = ?");
-  const qListByRespondent = sql("SELECT * FROM forms_responses WHERE workspace_id = ? AND form_id = ? AND respondent_user_id = ? ORDER BY created_at DESC");
+  const qListByRespondent = sql("SELECT * FROM forms_responses WHERE workspace_id = ? AND form_id = ? AND respondent_user_id = ? ORDER BY created_at DESC, id ASC");
   const qHasDedupHash = sql("SELECT 1 AS ok FROM forms_responses WHERE workspace_id = ? AND form_id = ? AND dedup_hash = ? LIMIT 1");
   const qInsertResponse = sql(`
     INSERT INTO forms_responses (
@@ -62,6 +64,22 @@ export function sqliteForms(database: SqliteDatabase): FormsRepository {
     WHERE workspace_id = ? AND id = ? AND version = ?
   `);
   const qDeleteResponse = sql("DELETE FROM forms_responses WHERE workspace_id = ? AND id = ?");
+  const qListLockedByBase = sql(`
+    SELECT r.base_record_id
+    FROM forms_responses r
+    INNER JOIN forms_definitions f ON f.workspace_id = r.workspace_id AND f.id = r.form_id
+    WHERE r.workspace_id = ? AND f.base_file_id = ? AND r.record_locked = 1
+    GROUP BY r.base_record_id
+    ORDER BY r.base_record_id ASC
+  `);
+  const qListLockedByBaseTable = sql(`
+    SELECT r.base_record_id
+    FROM forms_responses r
+    INNER JOIN forms_definitions f ON f.workspace_id = r.workspace_id AND f.id = r.form_id
+    WHERE r.workspace_id = ? AND f.base_file_id = ? AND f.table_id = ? AND r.record_locked = 1
+    GROUP BY r.base_record_id
+    ORDER BY r.base_record_id ASC
+  `);
 
   const qUpsertRate = sql(`
     INSERT INTO forms_public_rate_limits (workspace_id, form_id, bucket_key, window_start, hit_count, updated_at)
@@ -76,6 +94,7 @@ export function sqliteForms(database: SqliteDatabase): FormsRepository {
     INSERT INTO forms_public_challenges (workspace_id, nonce, form_id, client_hash, expected_answer, expires_at, used_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
+  const qGetChallenge = sql("SELECT * FROM forms_public_challenges WHERE workspace_id = ? AND nonce = ?");
   const qConsumeChallenge = sql(`
     UPDATE forms_public_challenges SET used_at = ?
     WHERE workspace_id = ? AND nonce = ? AND form_id = ? AND client_hash = ? AND expected_answer = ? AND used_at IS NULL AND expires_at >= ?
@@ -88,7 +107,7 @@ export function sqliteForms(database: SqliteDatabase): FormsRepository {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const qGetUpload = sql("SELECT * FROM forms_response_uploads WHERE workspace_id = ? AND id = ?");
-  const qListUploads = sql("SELECT * FROM forms_response_uploads WHERE workspace_id = ? AND form_id = ? ORDER BY created_at ASC");
+  const qListUploads = sql("SELECT * FROM forms_response_uploads WHERE workspace_id = ? AND form_id = ? ORDER BY created_at ASC, id ASC");
 
   const qGetSheetSync = sql("SELECT * FROM forms_sheet_sync_state WHERE workspace_id = ? AND form_id = ?");
   const qPutSheetSync = sql(`
@@ -206,6 +225,12 @@ export function sqliteForms(database: SqliteDatabase): FormsRepository {
         .run(locked ? 1 : 0, updatedAt, workspaceId, formId, ...responseIds);
       return Number(res.changes);
     },
+    listLockedBaseRecordIds: (workspaceId, baseFileId, tableId) => {
+      const rows = (tableId
+        ? qListLockedByBaseTable.all(workspaceId, baseFileId, tableId)
+        : qListLockedByBase.all(workspaceId, baseFileId)) as { base_record_id: string }[];
+      return rows.map((row) => row.base_record_id);
+    },
 
     incrementRateLimit: (workspaceId, formId, bucketKey, windowStart, now) => {
       qUpsertRate.run(workspaceId, formId, bucketKey, windowStart, now);
@@ -219,6 +244,10 @@ export function sqliteForms(database: SqliteDatabase): FormsRepository {
     pruneRateLimits: (beforeWindowStart) => Number(qPruneRate.run(beforeWindowStart).changes),
     createChallenge: (c) => {
       qInsertChallenge.run(c.workspaceId, c.nonce, c.formId, c.clientHash, c.expectedAnswer, c.expiresAt, c.usedAt);
+    },
+    getChallenge: (workspaceId, nonce) => {
+      const row = qGetChallenge.get(workspaceId, nonce) as FormChallengeRow | undefined;
+      return row ? challengeRowToStored(row) : undefined;
     },
     consumeChallenge: (workspaceId, nonce, formId, clientHash, answer, now) => {
       const res = qConsumeChallenge.run(now, workspaceId, nonce, formId, clientHash, answer.trim(), now);

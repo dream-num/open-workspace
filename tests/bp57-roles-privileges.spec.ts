@@ -7,7 +7,7 @@ import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "
  * module-grouped privilege picker, scoped department assignment, scoped console access, revocation)
  * and Admin › Directory › Organization roles (functional role with DoA approval limit, department
  * holder with inheritance, interactive resolution test, Separation of Duties conflict enforcement),
- * desktop (1440x900) & mobile (390x844) layout checks, and zh-CN labels (ROL-BP-AT-01 to ROL-BP-AT-06).
+ * desktop (1440x900) & mobile (390x844) layout checks, and zh-CN labels (ROL-BP-AT-01 to ROL-BP-AT-04).
  */
 
 const madePassword = () => `${randomBytes(24).toString("base64url")}A1!`;
@@ -36,7 +36,7 @@ async function assertNoHorizontalOverflow(page: Page, width: number, height: num
   expect(metrics.scrollWidth, `Horizontal overflow at ${width}x${height}`).toBeLessThanOrEqual(metrics.innerWidth + 1);
 }
 
-test("ROL-BP-AT-01 to ROL-BP-AT-06: prebuilt & custom admin roles, scoped assignments, organization roles, inheritance resolution and SoD enforcement", async ({ browser }) => {
+test("ROL-BP-AT-01 to ROL-BP-AT-04: prebuilt & custom admin roles, scoped assignments, organization roles, inheritance resolution and SoD enforcement", async ({ browser }) => {
   test.setTimeout(180_000);
   const pages = await prepareAccounts(browser);
   const [hedy] = pages;

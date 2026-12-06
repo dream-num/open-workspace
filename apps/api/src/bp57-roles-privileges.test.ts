@@ -7,25 +7,91 @@ import { test } from "node:test";
 import { ORGANIZATION_ROLE_SUBJECT } from "@open-workspace/core/access";
 import { DEPARTMENT_ADMIN_ROLE_ID, prebuiltAdminRoleIds, SUPER_ADMIN_ROLE_ID, type AdminPrivilegeDefinition, type AdminRole, type AdminRoleAssignment } from "@open-workspace/core/admin-roles";
 import { toolName } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Department } from "@open-workspace/core/departments";
 import type { OrgRoleCsvImportResult, OrganizationRole, OrganizationRoleConflict, OrganizationRoleHolder, ResolvedRoleHolders } from "@open-workspace/core/org-roles";
 import type { Group } from "@open-workspace/core/organization";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import {
+  grantedAdminPrivilege, isUnrestrictedOrgAdmin, originalWorkspaceRole, stripAdminPrivilege, withAdminPrivilege,
+} from "@open-workspace/server-core/admin-roles";
 import { accountsServer, type Headers } from "./testing.ts";
 
 /*
  * BP57 Steps A & B — Privilege catalog, 8 prebuilt & custom admin roles, scoped assignments,
  * privilege/scope ceilings, <=5s revocation & audit, functional organization roles with Workday-style
  * nearest-ancestor inheritance & DoA approval limits, Separation of Duties (SoD), CSV imports,
- * Drive `organization.role` sharing + noExternalSharing, and BP52 published data node grants
- * (decision 0076; ROL-BP-001 to ROL-BP-007; ROL-BP-AT-01 to ROL-BP-AT-06),
+ * Drive `organization.role` sharing + noExternalSharing, BP52 published data node grants, and
+ * adversarial privilege-escalation regressions (decision 0076; ROL-BP-001 to ROL-BP-007; ROL-BP-AT-01 to ROL-BP-AT-04),
  * tested on both SQLite and PostgreSQL over HTTP and MCP.
  */
 
 const engines = ["sqlite", "postgres"] as const;
 
-for (const engine of engines) test(`${engine}: BP57 privilege catalog, prebuilt/custom admin roles, scoped enforcement, org roles, inheritance, SoD, Drive & BP52 (ROL-BP-AT-01 to ROL-BP-AT-06)`, { timeout: 180_000 }, async (t) => {
+test("stripAdminPrivilege restores original context.role and tracks true underlying role", () => {
+  const memberCtx: ExecutionContext = {
+    workspace: "default",
+    actor: { id: "u1", name: "u1", kind: "person" },
+    role: "member",
+    scopes: ["read", "write"],
+    channel: "http",
+    requestId: "req-1",
+  };
+  const elevated = withAdminPrivilege(memberCtx, {
+    mode: "organization",
+    privilegeId: "people.manage",
+    roleId: "prebuilt:user_management",
+    roleName: "User management",
+  });
+  assert.equal(elevated.role, "admin");
+  assert.equal(originalWorkspaceRole(elevated), "member");
+  assert.equal(isUnrestrictedOrgAdmin(elevated), false);
+  assert.equal(grantedAdminPrivilege(elevated)?.mode, "organization");
+
+  const stripped = stripAdminPrivilege(elevated);
+  assert.equal(stripped.role, "member");
+  assert.equal(originalWorkspaceRole(stripped), "member");
+  assert.equal(grantedAdminPrivilege(stripped), undefined);
+
+  // Undefined original role stays absent after stripAdminPrivilege (never leaks "admin").
+  const noRoleCtx: ExecutionContext = {
+    workspace: "default",
+    actor: { id: "u2", name: "u2", kind: "person" },
+    scopes: ["read", "write"],
+    channel: "http",
+    requestId: "req-2",
+  };
+  const elevatedNoRole = withAdminPrivilege(noRoleCtx, {
+    mode: "organization",
+    privilegeId: "audit.read",
+    roleId: "prebuilt:audit_reader",
+    roleName: "Audit reader",
+  });
+  assert.equal(elevatedNoRole.role, "admin");
+  const strippedNoRole = stripAdminPrivilege(elevatedNoRole);
+  assert.equal(strippedNoRole.role, undefined);
+  assert.equal("role" in strippedNoRole, false);
+
+  // Super admin grant counts as unrestricted; baseline owner/admin also counts as unrestricted.
+  const superGranted = withAdminPrivilege(memberCtx, {
+    mode: "organization",
+    privilegeId: "*",
+    roleId: SUPER_ADMIN_ROLE_ID,
+    roleName: "Super administrator",
+  });
+  assert.equal(isUnrestrictedOrgAdmin(superGranted), true);
+  assert.equal(isUnrestrictedOrgAdmin({ ...memberCtx, role: "owner" }), true);
+  assert.equal(isUnrestrictedOrgAdmin({ ...memberCtx, role: "admin" }), true);
+  // Delegated app without administer is never unrestricted even for an owner!
+  assert.equal(isUnrestrictedOrgAdmin({
+    ...memberCtx,
+    role: "owner",
+    delegation: { client: "app-1", name: "App", grant: "g-1" },
+  }), false);
+});
+
+for (const engine of engines) test(`${engine}: BP57 privilege catalog, prebuilt/custom admin roles, scoped enforcement, org roles, inheritance, SoD, Drive & BP52 (ROL-BP-AT-01 to ROL-BP-AT-04)`, { timeout: 180_000 }, async (t) => {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   if (pg) t.after(() => pg.stop());
 
@@ -423,7 +489,8 @@ for (const engine of engines) test(`${engine}: BP57 privilege catalog, prebuilt/
   assert.deepEqual(resEng.holders.map((h) => h.userId), ["carol"]);
 
   // ============================================================================
-  // ROL-BP-AT-05: Separation of Duties (SoD) — direct, inherited, root & CSV
+  // Separation of Duties (SoD) — direct, inherited, root, shadow-holder,
+  // department.move, and CSV (ROL-BP-006; ROL-BP-AT-04)
   // ============================================================================
   const sodRule = await ok<OrganizationRoleConflict>("organization.role.conflict.add", {
     roleAId: financeRole.id,
@@ -524,8 +591,8 @@ for (const engine of engines) test(`${engine}: BP57 privilege catalog, prebuilt/
   assert.ok(resWestBudgetAfterMemberCsv.holders.some((h) => h.email === "nina@example.com"));
 
   // ============================================================================
-  // ROL-BP-AT-06: Drive sharing (`organization.role` subject + dynamic holder
-  //               updates + `via: "role"` + `noExternalSharing`) & BP52 Data Node
+  // Drive sharing (`organization.role` subject + admin grant/revoke + dynamic
+  // holder updates + `via: "role"` + `noExternalSharing`) & BP52 Data Node (ROL-BP-007)
   // ============================================================================
   // Create a Drive folder with a `noExternalSharing` sensitivity label + child folder.
   const confidentialLabel = await ok<{ id: string }>("drive.label.definition.create", {
@@ -620,4 +687,408 @@ for (const engine of engines) test(`${engine}: BP57 privilege catalog, prebuilt/
 
   // Clean up remaining root holder check.
   await ok("organization.role.holder.remove", { id: rootHolder.id }, owner);
+
+  // ============================================================================
+  // Adversarial Security & Edge-Case Regression Suite (Findings #1-#14)
+  // ============================================================================
+
+  // Finding #14: drive.admin.access.grant & drive.admin.access.revoke accept `organization.role`!
+  const adminGrantFolder = await ok<{ id: string }>("drive.folder.create", { name: "Admin Role Shared Folder" }, alice);
+  const adminGranted = await ok<{ grants: { subject: { kind: string; id?: string }; role: string }[] }>("drive.admin.access.grant", {
+    id: adminGrantFolder.id,
+    subject: { kind: ORGANIZATION_ROLE_SUBJECT, id: financeRole.id },
+    role: "viewer",
+  }, owner);
+  assert.ok(adminGranted.grants.some((g) => g.subject.kind === ORGANIZATION_ROLE_SUBJECT && g.subject.id === financeRole.id && g.role === "viewer"));
+  const adminRevoked = await ok<{ grants: { subject: { kind: string; id?: string } }[] }>("drive.admin.access.revoke", {
+    id: adminGrantFolder.id,
+    subject: { kind: ORGANIZATION_ROLE_SUBJECT, id: financeRole.id },
+  }, owner);
+  assert.ok(!adminRevoked.grants.some((g) => g.subject.kind === ORGANIZATION_ROLE_SUBJECT && g.subject.id === financeRole.id));
+
+  // Finding #1: Delegated OAuth apps without `administer` scope CANNOT bypass admin authorization!
+  const secRoleMgrAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: "prebuilt:security",
+    principalKind: "user",
+    principalId: "sec",
+    scopeKind: "organization",
+  }, owner);
+  const orgRoleMgrRole = await ok<AdminRole>("admin.role.create", {
+    name: "Org Role Manager",
+    privileges: ["organization.roles.manage", "chat.policy.manage"],
+  }, owner);
+  const secOrgRoleAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: orgRoleMgrRole.id,
+    principalKind: "user",
+    principalId: "sec",
+    scopeKind: "organization",
+  }, owner);
+  const secNoAdminApp = await server.app("Sec Regular App", securityAdmin, "read write");
+  assert.equal((await capability("admin.role.list", {}, secNoAdminApp.headers)).status, 403);
+  assert.equal((await capability("organization.role.create", { name: "Unauthorized App Role" }, secNoAdminApp.headers)).status, 403);
+  assert.equal((await capability("admin.setting.change", { key: "chat.historyDefault", value: "off", expectedVersion: 0 }, secNoAdminApp.headers)).status, 403);
+  // Owner's OAuth app without `administer` is also refused, while with `administer` succeeds!
+  const ownerNoAdminApp = await server.app("Owner Regular App", owner, "read write");
+  assert.equal((await capability("admin.role.list", {}, ownerNoAdminApp.headers)).status, 403);
+  const ownerAdminApp = await server.app("Owner Admin App", owner, "read write administer");
+  await ok("admin.role.list", {}, ownerAdminApp.headers);
+  await ok("admin.role.assignment.revoke", { id: secOrgRoleAssign.id }, owner);
+  await ok("admin.role.delete", { id: orgRoleMgrRole.id }, owner);
+
+  // Finding #2: `prebuilt:user_management` CANNOT promote to admin/owner, invite admin, CSV-import admin,
+  //             or suspend/remove an admin/owner/higher-privileged role holder!
+  const userMgr = await person("usermgr", "member");
+  const userMgrAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: "prebuilt:user_management",
+    principalKind: "user",
+    principalId: "usermgr",
+    scopeKind: "organization",
+  }, owner);
+  // Cannot promote self or bob to admin or owner.
+  assert.equal((await capability("organization.member.update", { userId: "usermgr", role: "admin" }, userMgr)).status, 403);
+  assert.equal((await capability("organization.member.update", { userId: "bob", role: "admin" }, userMgr)).status, 403);
+  assert.equal((await capability("organization.member.update", { userId: "bob", role: "owner" }, userMgr)).status, 403);
+  // Cannot invite an admin or owner.
+  assert.equal((await capability("organization.invitation.create", { email: "newadmin@example.com", role: "admin" }, userMgr)).status, 403);
+  assert.equal((await capability("organization.invitation.create", { email: "newowner@example.com", role: "owner" }, userMgr)).status, 403);
+  // Cannot suspend or remove an org admin, owner, or `prebuilt:security` role holder (`sec`)!
+  assert.equal((await capability("organization.member.update", { userId: "alan", state: "suspended" }, userMgr)).status, 403);
+  assert.equal((await capability("organization.member.remove", { userId: "alan" }, userMgr)).status, 403);
+  assert.equal((await capability("organization.member.update", { userId: "ada", state: "suspended" }, userMgr)).status, 403);
+  assert.equal((await capability("organization.member.update", { userId: "sec", state: "suspended" }, userMgr)).status, 403);
+  // Cannot promote via CSV import!
+  const escCsv = await ok<{ errors: number; rows: { email: string; action: string; error?: string }[] }>(
+    "organization.member.import.csv",
+    { csv: "email,name,role\nbob@example.com,bob,admin\nnewadm@example.com,New Adm,admin\nsec@example.com,sec,member\n", dryRun: false },
+    userMgr,
+  );
+  assert.equal(escCsv.errors, 3);
+  assert.ok(escCsv.rows.every((r) => r.action === "error"));
+  // CAN manage a regular non-privileged member (suspend & reactivate bob).
+  await ok("organization.member.update", { userId: "bob", state: "suspended" }, userMgr);
+  await ok("organization.member.update", { userId: "bob", state: "active" }, userMgr);
+  await ok("admin.role.assignment.revoke", { id: userMgrAssign.id }, owner);
+
+  // Finding #4: Privilege escalation via group membership on role-assigned groups!
+  const openGroup = await ok<Group>("organization.group.save", { name: "Open Social Group" }, owner);
+  await ok("organization.group.settings.update", { id: openGroup.id, settings: { joinPolicy: "open" } }, owner);
+  // Refuses assigning an admin role to an open group (409)!
+  assert.equal(
+    (await capability("admin.role.assignment.assign", {
+      roleId: SUPER_ADMIN_ROLE_ID,
+      principalKind: "group",
+      principalId: openGroup.id,
+      scopeKind: "organization",
+    }, owner)).status,
+    409,
+  );
+  // Refuses assigning an admin role to an invite-only parent group that nests an open subgroup (409)!
+  const parentOfOpen = await ok<Group>("organization.group.save", { name: "Parent Holding Open" }, owner);
+  await ok("organization.group.add", { id: parentOfOpen.id, kind: "group", member: openGroup.id }, owner);
+  assert.equal(
+    (await capability("admin.role.assignment.assign", {
+      roleId: SUPER_ADMIN_ROLE_ID,
+      principalKind: "group",
+      principalId: parentOfOpen.id,
+      scopeKind: "organization",
+    }, owner)).status,
+    409,
+  );
+
+  // Create an invite-only Super Admin group + nested subgroup, with non-admin `alice` as group owner.
+  const superGroup = await ok<Group>("organization.group.save", { name: "Super Admins Group" }, owner);
+  const superChildGroup = await ok<Group>("organization.group.save", { name: "Super Admins Nested Child" }, owner);
+  await ok("organization.group.member.add", { id: superGroup.id, kind: "user", member: "alice", role: "owner" }, owner);
+  await ok("organization.group.add", { id: superGroup.id, kind: "group", member: superChildGroup.id }, owner);
+  const superGroupAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: SUPER_ADMIN_ROLE_ID,
+    principalKind: "group",
+    principalId: superGroup.id,
+    scopeKind: "organization",
+  }, owner);
+  // Cannot switch joinPolicy to open/ask on either the role-assigned group or its nested child (403)!
+  assert.equal((await capability("organization.group.settings.update", { id: superGroup.id, settings: { joinPolicy: "open" } }, owner)).status, 403);
+  assert.equal((await capability("organization.group.settings.update", { id: superChildGroup.id, settings: { joinPolicy: "ask" } }, owner)).status, 403);
+  // Cannot nest an open group underneath a role-assigned group (409)!
+  assert.equal((await capability("organization.group.add", { id: superGroup.id, kind: "group", member: openGroup.id }, owner)).status, 409);
+  // Self-join blocked (403)!
+  assert.equal((await capability("organization.group.join", { id: superGroup.id }, bob)).status, 403);
+  // Non-admin group owner (`alice`) is blocked from adding/removing members in the role-assigned group (403)!
+  // Note: Alice is currently inside superGroup as a member so she actually inherits Super Admin! Use `carol` as non-admin owner of a separate role-assigned group!
+  const secGroup = await ok<Group>("organization.group.save", { name: "Security Ops Group" }, owner);
+  await ok("organization.group.member.add", { id: secGroup.id, kind: "user", member: "carol", role: "owner" }, owner);
+  const secGroupAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: "prebuilt:security",
+    principalKind: "group",
+    principalId: secGroup.id,
+    scopeKind: "organization",
+  }, owner);
+  // Wait: carol is in secGroup (which has prebuilt:security -> admin.roles.manage!). Make a group holding Super Admin owned by a member NOT in the group, OR give secGroup a role WITHOUT admin.roles.manage (`prebuilt:audit_reader`)!
+  const auditGroup = await ok<Group>("organization.group.save", { name: "Audit Group" }, owner);
+  await ok("organization.group.member.add", { id: auditGroup.id, kind: "user", member: "bob", role: "owner" }, owner);
+  const auditGroupAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: "prebuilt:audit_reader",
+    principalKind: "group",
+    principalId: auditGroup.id,
+    scopeKind: "organization",
+  }, owner);
+  // Non-admin group owner `bob` (holds only audit_reader, NOT admin.roles.manage) CANNOT add/remove members!
+  assert.equal((await capability("organization.group.member.add", { id: auditGroup.id, kind: "user", member: "grace" }, bob)).status, 403);
+  assert.equal((await capability("organization.group.member.remove", { id: auditGroup.id, kind: "user", member: "bob" }, bob)).status, 403);
+
+  // `prebuilt:groups` holder (`grpAdmin`) CANNOT add self/others/subgroup to `Super Admins Group`, its nested child,
+  // delete it, or add via CSV import `groups` column!
+  const grpAdmin = await person("grpadmin", "member");
+  const grpAdminAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: "prebuilt:groups",
+    principalKind: "user",
+    principalId: "grpadmin",
+    scopeKind: "organization",
+  }, owner);
+  assert.equal((await capability("organization.group.add", { id: superGroup.id, kind: "user", member: "grpadmin" }, grpAdmin)).status, 403);
+  assert.equal((await capability("organization.group.add", { id: superChildGroup.id, kind: "user", member: "grpadmin" }, grpAdmin)).status, 403);
+  assert.equal((await capability("organization.group.member.add", { id: superGroup.id, kind: "user", member: "grpadmin" }, grpAdmin)).status, 403);
+  assert.equal((await capability("organization.group.member.add", { id: superChildGroup.id, kind: "user", member: "grpadmin" }, grpAdmin)).status, 403);
+  assert.equal((await capability("organization.group.delete", { id: superGroup.id }, grpAdmin)).status, 403);
+  // Even with `people.manage` + `prebuilt:groups`, CSV import `groups` column CANNOT add to `Super Admins Group`!
+  const grpPeopleAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: "prebuilt:user_management",
+    principalKind: "user",
+    principalId: "grpadmin",
+    scopeKind: "organization",
+  }, owner);
+  const csvGroupEsc = await ok<{ errors: number; rows: { action: string; error?: string }[] }>(
+    "organization.member.import.csv",
+    { csv: "email,name,groups\ngrpadmin@example.com,grpadmin,Super Admins Group\n", dryRun: false },
+    grpAdmin,
+  );
+  assert.equal(csvGroupEsc.errors, 1);
+  assert.equal(csvGroupEsc.rows[0].action, "error");
+  // Clean up group assignments before next checks.
+  await ok("admin.role.assignment.revoke", { id: grpPeopleAssign.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: grpAdminAssign.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: auditGroupAssign.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: secGroupAssign.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: superGroupAssign.id }, owner);
+
+  // Finding #5: Scope/privilege escalation via `admin.role.update` and cross-dept revocation via `admin.role.delete`!
+  const salesChatRole = await ok<AdminRole>("admin.role.create", {
+    name: "Sales Chat Helper",
+    privileges: ["chat.policy.manage"],
+  }, owner);
+  const secSalesChatAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: salesChatRole.id,
+    principalKind: "user",
+    principalId: "sec",
+    scopeKind: "department",
+    scopes: [{ departmentId: sales.id, includeDescendants: true }],
+  }, owner);
+  // `sec` holds org-wide `prebuilt:security` (`admin.roles.manage`, `audit.read`) + Sales-only `chat.policy.manage`.
+  const secOwnedRole = await ok<AdminRole>("admin.role.create", {
+    name: "Sec Audit Wrapper",
+    privileges: ["audit.read"],
+  }, securityAdmin);
+  const secSelfOrgAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: secOwnedRole.id,
+    principalKind: "user",
+    principalId: "sec",
+    scopeKind: "organization",
+  }, securityAdmin);
+  // Trying to widen `Sec Audit Wrapper` with `chat.policy.manage` while it has an org-wide assignment MUST fail (403)!
+  assert.equal(
+    (await capability("admin.role.update", {
+      id: secOwnedRole.id,
+      privileges: ["audit.read", "chat.policy.manage"],
+      expectedVersion: secOwnedRole.version,
+    }, securityAdmin)).status,
+    403,
+  );
+  // Cross-department `admin.role.delete`: `bob` holds Sales-scoped `admin.roles.manage` + `audit.read`,
+  // while `Eng Audit Role` is assigned to `carol` at Engineering -> `bob` MUST be refused (403) deleting it!
+  const salesRoleMgrRole = await ok<AdminRole>("admin.role.create", {
+    name: "Sales Role Manager",
+    privileges: ["admin.roles.manage", "audit.read"],
+  }, owner);
+  const bobSalesMgrAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: salesRoleMgrRole.id,
+    principalKind: "user",
+    principalId: "bob",
+    scopeKind: "department",
+    scopes: [{ departmentId: sales.id, includeDescendants: true }],
+  }, owner);
+  const engAuditRole = await ok<AdminRole>("admin.role.create", {
+    name: "Eng Audit Role",
+    privileges: ["audit.read"],
+  }, owner);
+  const carolEngAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: engAuditRole.id,
+    principalKind: "user",
+    principalId: "carol",
+    scopeKind: "department",
+    scopes: [{ departmentId: engineering.id, includeDescendants: true }],
+  }, owner);
+  assert.equal((await capability("admin.role.delete", { id: engAuditRole.id }, bob)).status, 403);
+
+  // Finding #9: Department-scoped `admin.roles.manage` (`bob` at Sales) calling `admin.role.assignment.list`
+  //             sees ONLY self + Sales assignments, NEVER org-wide (`sec`) or Engineering (`carol`) assignments!
+  const bobVisibleAssignments = await ok<{ assignments: AdminRoleAssignment[] }>("admin.role.assignment.list", {}, bob);
+  assert.ok(bobVisibleAssignments.assignments.some((a) => a.id === bobSalesMgrAssign.id), "Expected caller's own assignment");
+  assert.ok(bobVisibleAssignments.assignments.some((a) => a.id === secSalesChatAssign.id), "Expected Sales-scoped assignment");
+  assert.ok(!bobVisibleAssignments.assignments.some((a) => a.id === secRoleMgrAssign.id), "Must NOT expose org-wide assignment");
+  assert.ok(!bobVisibleAssignments.assignments.some((a) => a.id === carolEngAssign.id), "Must NOT expose Engineering assignment");
+
+  await ok("admin.role.assignment.revoke", { id: carolEngAssign.id }, owner);
+  await ok("admin.role.delete", { id: engAuditRole.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: bobSalesMgrAssign.id }, owner);
+  await ok("admin.role.delete", { id: salesRoleMgrRole.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: secSelfOrgAssign.id }, owner);
+  await ok("admin.role.delete", { id: secOwnedRole.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: secSalesChatAssign.id }, owner);
+  await ok("admin.role.delete", { id: salesChatRole.id }, owner);
+
+  // Finding #6: Updating a legacy `workspace_admin_scopes` assignment via `admin.role.assignment.assign`
+  //             immediately supersedes the stale legacy row!
+  const upgradedScope = await ok<{ id: string }>("organization.adminscope.assign", {
+    principalKind: "user",
+    principalId: "dave",
+    scopes: [{ departmentId: sales.id, includeDescendants: true }],
+    privileges: ["people.manage"],
+  }, owner);
+  // Before narrowing, dave can manage bob (in /Sales/West/Field).
+  await ok("organization.member.update", { userId: "bob", state: "suspended" }, dave);
+  await ok("organization.member.update", { userId: "bob", state: "active" }, dave);
+  // Narrow the SAME assignment id via BP57 `admin.role.assignment.assign` to East-only (`prebuilt:department_admin`)!
+  const narrowed = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    id: upgradedScope.id,
+    roleId: DEPARTMENT_ADMIN_ROLE_ID,
+    principalKind: "user",
+    principalId: "dave",
+    scopeKind: "department",
+    scopes: [{ departmentId: east.id, includeDescendants: true }],
+    expectedVersion: 1,
+  }, owner);
+  assert.equal(narrowed.scopes[0].departmentId, east.id);
+  // Dave MUST immediately lose access to bob (in /Sales/West/Field) — stale legacy Sales row must NOT override!
+  assert.equal((await capability("organization.member.update", { userId: "bob", state: "suspended" }, dave)).status, 403);
+  await ok("admin.role.assignment.revoke", { id: upgradedScope.id }, owner);
+
+  // Finding #7: Org-wide admin `departmentId` filter on audit.list/export + 404 for unknown dept + audit_reader != reports!
+  const engOnlyAudit = await ok<{ actor: { id: string } }[]>("admin.audit.list", {
+    departmentId: engineering.id,
+    limit: 100,
+  }, owner);
+  assert.ok(engOnlyAudit.length > 0, "Expected Engineering audit events");
+  assert.ok(engOnlyAudit.every((r) => r.actor.id === "carol"), `Org admin departmentId filter leaked non-Engineering actor: ${engOnlyAudit.map((r) => r.actor.id).join(",")}`);
+  const engOnlyExport = await ok<{ content: string; count: number }>("admin.audit.export", {
+    departmentId: engineering.id,
+    format: "json",
+  }, owner);
+  const exportedEntries = JSON.parse(engOnlyExport.content) as { actor: { id: string } }[];
+  assert.ok(exportedEntries.length > 0 && exportedEntries.every((r) => r.actor.id === "carol"));
+  assert.equal((await capability("admin.audit.list", { departmentId: "no-such-dept" }, owner)).status, 404);
+  assert.equal((await capability("admin.audit.export", { departmentId: "no-such-dept", format: "json" }, owner)).status, 404);
+  // Custom `audit.read`-only role holder (`dave`) CANNOT call `admin.report.trends` (`403`)!
+  const auditOnlyRole = await ok<AdminRole>("admin.role.create", {
+    name: "Dept Audit Only",
+    privileges: ["audit.read"],
+  }, owner);
+  const auditOnlyAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: auditOnlyRole.id,
+    principalKind: "user",
+    principalId: "dave",
+    scopeKind: "department",
+    scopes: [{ departmentId: sales.id, includeDescendants: true }],
+  }, owner);
+  assert.equal((await capability("admin.report.trends", { days: 7 }, dave)).status, 403);
+  await ok("admin.role.assignment.revoke", { id: auditOnlyAssign.id }, owner);
+  await ok("admin.role.delete", { id: auditOnlyRole.id }, owner);
+
+  // Finding #8: Department-scoped `prebuilt:help_desk` (`identity.sessions.manage`) vs org-only `identity.transport.read`!
+  const helpDeskAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: "prebuilt:help_desk",
+    principalKind: "user",
+    principalId: "dave",
+    scopeKind: "department",
+    scopes: [{ departmentId: sales.id, includeDescendants: true }],
+  }, owner);
+  // In-scope regular member (`alice` in /Sales/East/SMB) -> 200!
+  await ok("identity.session.list", { user: "alice" }, dave);
+  // Out-of-scope member (`carol` in /Engineering), org admin (`alan`), owner (`ada`), and org-only `identity.transport.get` -> 403!
+  assert.equal((await capability("identity.session.list", { user: "carol" }, dave)).status, 403);
+  assert.equal((await capability("identity.session.list", { user: "alan" }, dave)).status, 403);
+  assert.equal((await capability("identity.session.list", { user: "ada" }, dave)).status, 403);
+  assert.equal((await capability("identity.transport.get", {}, dave)).status, 403);
+  // `prebuilt:security` (`sec`) CAN call org-only `identity.transport.get` (`200`)!
+  await ok("identity.transport.get", {}, securityAdmin);
+  await ok("admin.role.assignment.revoke", { id: helpDeskAssign.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: secRoleMgrAssign.id }, owner);
+
+  // Finding #10: SoD bypass defenses — shadow-holder overlap AND `organization.department.move`!
+  // Re-assign `alice` to `Finance partner` at `/Sales/East` (`department_and_below`), AND shadow her at `/Sales/East/SMB` with `bob`.
+  const aliceEastFinAgain = await ok<OrganizationRoleHolder>("organization.role.holder.assign", {
+    roleId: financeRole.id,
+    userId: "alice",
+    departmentId: east.id,
+    scope: "department_and_below",
+  }, owner);
+  const bobShadowSmb = await ok<OrganizationRoleHolder>("organization.role.holder.assign", {
+    roleId: financeRole.id,
+    userId: "bob",
+    departmentId: smb.id,
+    scope: "department_only",
+  }, owner);
+  // Even though `bob` shadows `alice` at `/Sales/East/SMB`, assigning `alice` to conflicting `Budget owner` at `/Sales/East/SMB` MUST be refused (409)!
+  assert.equal(
+    (await capability("organization.role.holder.assign", {
+      roleId: budgetOwnerRole.id,
+      userId: "alice",
+      departmentId: smb.id,
+      scope: "department_only",
+    }, owner)).status,
+    409,
+  );
+  // `alice` already holds `Budget owner` in `/Engineering` (from `aliceEngBudget`) and `Finance partner` in `/Sales/East` (`department_and_below`).
+  // Moving `/Engineering` under `/Sales/East` would create an SoD conflict -> MUST be refused with 409!
+  assert.equal(
+    (await capability("organization.department.move", {
+      id: engineering.id,
+      parentId: east.id,
+    }, owner)).status,
+    409,
+  );
+  await ok("organization.role.holder.remove", { id: bobShadowSmb.id }, owner);
+  await ok("organization.role.holder.remove", { id: aliceEastFinAgain.id }, owner);
+
+  // Finding #11: Member CSV import dry-run with `createDepartments: true` preserves disjoint new departments!
+  const disjointNewDeptCsv = [
+    "email,name,organization_roles",
+    "disjoint@example.com,Disjoint User,Finance partner@/NewAlpha:only;Budget owner@/NewBeta:only",
+  ].join("\n");
+  const disjointDry = await ok<{ errors: number; created: number; rows: { action: string; error?: string }[] }>(
+    "organization.member.import.csv",
+    { csv: disjointNewDeptCsv, dryRun: true, createDepartments: true },
+    owner,
+  );
+  assert.equal(disjointDry.errors, 0, `Disjoint new departments should not collide at root: ${JSON.stringify(disjointDry.rows)}`);
+  assert.equal(disjointDry.created, 1);
+  // Meanwhile, conflicting roles across a new parent + child department ARE caught in dry-run!
+  const nestedNewDeptCsv = [
+    "email,name,organization_roles",
+    "nested@example.com,Nested User,Finance partner@/NewParent:below;Budget owner@/NewParent/Child:only",
+  ].join("\n");
+  const nestedDry = await ok<{ errors: number; rows: { action: string; error?: string }[] }>(
+    "organization.member.import.csv",
+    { csv: nestedNewDeptCsv, dryRun: true, createDepartments: true },
+    owner,
+  );
+  assert.equal(nestedDry.errors, 1);
+  assert.match(nestedDry.rows[0].error ?? "", /Separation of duties/i);
+  // Apply the disjoint CSV and confirm both new departments and non-conflicting holders apply cleanly!
+  const disjointApplied = await ok<{ errors: number; created: number }>(
+    "organization.member.import.csv",
+    { csv: disjointNewDeptCsv, dryRun: false, createDepartments: true },
+    owner,
+  );
+  assert.equal(disjointApplied.errors, 0);
+  assert.equal(disjointApplied.created, 1);
 });

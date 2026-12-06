@@ -16,7 +16,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft, House, Lock, Menu } from "@open-workspace/client-core/ui/icons";
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf } from "./console";
 import { SetupList } from "./setup-list";
-import OntologyMappings from "./ontology-mappings";
+import OntologyMappings, { type OntologyFocusRequest } from "./ontology-mappings";
 import { knowledgeOcrSettings, ontologySuggestionSetting, searchBackendSettings } from "@open-workspace/core/knowledge";
 import Indexing from "./indexing";
 import Ontology from "./ontology";
@@ -437,6 +437,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const locale = useLocale();
   const phone = useFormFactor() === "mobile";
   const [ontologyRevision, setOntologyRevision] = useState(0);
+  const [ontologyFocus, setOntologyFocus] = useState<OntologyFocusRequest>();
   const [settings, setSettings] = useState<Setting[]>();
   const [failure, setFailure] = useState<string>();
   const [query, setQuery] = useState("");
@@ -542,8 +543,20 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       <h1>{words ? t("admin.searchResults") : moduleName(module)}</h1>
       {module === "localization" && !words && deployment && <a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a>}
       {module === "knowledge" && !words && principal?.workspace && listed.length > 0 && <div key={principal.workspace.id}>
-        <Indexing workspace={principal.workspace.id}/><SearchBackend deployment={deployment} revision={searchVersion}/><Ontology revision={ontologyRevision}/>
-        <OntologyMappings workspace={principal.workspace.id} onPublished={setOntologyRevision} suggestions={settings.some(setting => setting.key === ontologySuggestionSetting && setting.effective.value === true)}/>
+        <Indexing workspace={principal.workspace.id}/><SearchBackend deployment={deployment} revision={searchVersion}/>
+        <Ontology
+          workspace={principal.workspace.id}
+          revision={ontologyRevision}
+          onOpenMapping={(termId, kind, createFromSource) => setOntologyFocus((prev) => ({ termId, kind, ...(createFromSource ? { createFromSource } : {}), seq: (prev?.seq ?? 0) + 1 }))}
+          onDraftCreated={(rev) => setOntologyRevision(rev)}
+        />
+        <OntologyMappings
+          workspace={principal.workspace.id}
+          onPublished={setOntologyRevision}
+          suggestions={settings.some(setting => setting.key === ontologySuggestionSetting && setting.effective.value === true)}
+          focusRequest={ontologyFocus}
+          externalRevision={ontologyRevision}
+        />
       </div>}
       {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}
       {listed.length ? listed.map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}

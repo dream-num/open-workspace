@@ -82,6 +82,7 @@
     "./identity": "./src/identity.ts",
     "./knowledge-query": "./src/knowledge-query.ts",
     "./knowledge": "./src/knowledge.ts",
+    "./learning": "./src/learning.ts",
     "./localization": "./src/localization.ts",
     "./manifest": "./src/manifest.ts",
     "./directory": "./src/directory.ts",

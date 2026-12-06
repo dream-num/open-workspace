@@ -52,6 +52,7 @@
     "./html-text": "./src/html-text.ts",
     "./knowledge": "./src/knowledge.ts",
     "./language-packs": "./src/language-packs.ts",
+    "./learning": "./src/learning.ts",
     "./media-service": "./src/media-service.ts",
     "./mail-import": "./src/mail-import.ts",
     "./recorder-service": "./src/recorder-service.ts",

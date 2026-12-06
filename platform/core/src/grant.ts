@@ -180,6 +180,7 @@ const resourceKindFlags = {
   "models.budget": true, // A spending limit or quota for workspace model calls.
   "models.usage": true, // Recorded model usage and cost.
   "models.preference": true, // A person's model or voice preferences.
+  "models.learning": true, // Learning capture policies, dataset definitions, releases, exports, erasures, evaluations and rollouts.
   "copilot.agent": true, // A person's or organization's Workspace Agent and its operating state.
   "copilot.profile": true, // The assistant profile and instructions for a person or organization.
   "copilot.policy": true, // Rules governing an agent's actions and automatic approvals.

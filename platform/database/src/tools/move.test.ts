@@ -37,6 +37,7 @@ import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
 import type { ModelBudgetReservation } from "@open-workspace/models-server/repository";
 import { postgresModels } from "../postgres/models.ts";
+import { postgresLearning } from "../postgres/learning.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -62,6 +63,7 @@ import { sqliteFiles } from "../sqlite/files.ts";
 import { postgresKnowledge } from "../postgres/knowledge.ts";
 import { sqliteKnowledge } from "../sqlite/knowledge.ts";
 import { sqliteModels } from "../sqlite/models.ts";
+import { sqliteLearning } from "../sqlite/learning.ts";
 import { sqliteSites } from "../sqlite/sites.ts";
 import { sqliteNotifications } from "../sqlite/notifications.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
@@ -405,6 +407,59 @@ async function seeded() {
     model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0, meter: "service",
     place: { type: "rtc.call", id: "call-move" },
   });
+  // BP54 learning data tables (migrations 620-624): policies, opt-outs, captures, datasets, releases, samples, contributors, exports, erasures, evaluations, rollouts.
+  const learning = sqliteLearning(database);
+  await learning.putPolicy({ workspace: "default", scopeType: "organization", scopeId: "", app: "*", structureCapture: true, contentCapture: false, version: 1, updatedAt: now, updatedBy: "u-ada" });
+  await learning.putOptOut({ workspace: "default", userId: "u-grace", structureOptOut: false, contentOptOut: true, reason: "prefer structure only", updatedAt: now });
+  await learning.addCapture({
+    id: "cap-move-1", workspace: "default", kind: "trajectory", app: "copilot", departmentId: "dept-eng", userId: "u-ada",
+    captureMode: "structure_only", outcome: "approved", modelId: "small", provider: "openrouter",
+    capabilityIds: ["drive.file.get"], objectTypes: ["Document"], approvals: [{ capability: "drive.file.get", decision: "approved", at: now }],
+    timings: { startedAt: now, endedAt: now + 50, durationMs: 50 }, audience: "org_wide", sensitivityLabels: [], deletedSinceCapture: false, createdAt: now,
+  });
+  const dsDef = {
+    id: "ds-move-1", workspace: "default", name: "Org Trajectories", description: "Tool trajectories", kinds: ["trajectories" as const],
+    apps: ["copilot"], departments: ["dept-eng"], excludedProviders: ["openai"],
+    deidentificationRules: { replacePerson: true, replaceMoney: true, replaceIdentifier: true },
+    ontologyVersion: 2, version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
+  };
+  await learning.putDataset(dsDef);
+  await learning.putRelease({
+    id: "rel-move-1", workspace: "default", datasetId: "ds-move-1", releaseNumber: 1, status: "exported",
+    definitionSnapshot: dsDef, ontologyVersion: 2, deidentificationRules: dsDef.deidentificationRules,
+    consentState: { structureCaptureDefault: true, contentCaptureEnabledScopes: [], optedOutUsersExcluded: 0, erasedUsersExcluded: 0 },
+    stats: { totalCandidates: 1, includedCount: 1, excludedByProvider: 0, excludedByAudience: 0, excludedByHoldOrDeletion: 0, excludedBySensitivity: 0, excludedByOptOutOrErasure: 0, approvedSamples: 1, rejectedSamples: 0, pendingSamples: 0 },
+    reviewers: [{ userId: "u-ada", name: "Ada", reviewedAt: now }], createdAt: now, createdBy: "u-ada", approvedAt: now, exportedAt: now,
+  });
+  await learning.putSample({
+    id: "smp-move-1", workspace: "default", releaseId: "rel-move-1", sampleKind: "trajectories", captureId: "cap-move-1",
+    sourceApp: "copilot", sourceDepartmentId: "dept-eng", captureMode: "structure_only",
+    payload: { format: "trl_sft", messages: [{ role: "user", content: "Inspect Document" }, { role: "assistant", content: "Called drive.file.get" }] },
+    placeholders: { Person: 0 }, reviewStatus: "approved", reviewedBy: "u-ada", reviewedAt: now, createdAt: now,
+  });
+  await learning.putContributor({ workspace: "default", releaseId: "rel-move-1", userId: "u-ada", sampleCount: 1 });
+  await learning.putExport({
+    id: "exp-move-1", workspace: "default", releaseId: "rel-move-1", target: "download", format: "trl_jsonl",
+    targetConfig: {}, status: "completed", archiveKey: "learning-exp-move-1.zip", archiveSize: 1024,
+    archiveSha256: "a".repeat(64), checksums: { "train.jsonl": "b".repeat(64) }, deliveryLocation: "/workspace-api/models/learning/exports/exp-move-1/download",
+    createdAt: now, createdBy: "u-ada", completedAt: now,
+  });
+  await learning.addErasure({
+    id: "era-move-1", workspace: "default", userId: "u-grace", requestedBy: "u-grace", reason: "erasure right",
+    affectedReleases: [], exportedReleases: [], adminNotice: "No exported releases contained samples from u-grace.",
+    capturesPurged: 0, createdAt: now,
+  });
+  await learning.putEvaluation({
+    id: "eval-move-1", workspace: "default", name: "Eval v1", releaseId: "rel-move-1", useId: "minutes.summary",
+    baselineModel: { connection: "c1", model: "small" }, candidateModel: { connection: "c1", model: "small" },
+    status: "completed", metrics: { totalItems: 1, baselinePassRate: 1, candidatePassRate: 1, baselineAvgScore: 1, candidateAvgScore: 1, baselineAvgLatencyMs: 20, candidateAvgLatencyMs: 18, candidateWins: 0, baselineWins: 0, ties: 1 },
+    items: [], createdAt: now, createdBy: "u-ada", completedAt: now,
+  });
+  await learning.putRollout({
+    id: "roll-move-1", workspace: "default", useId: "minutes.summary", departmentId: "dept-eng",
+    baselineModel: { connection: "c1", model: "small" }, candidateModel: { connection: "c1", model: "small" },
+    evaluationId: "eval-move-1", percentage: 50, status: "active", version: 1, createdAt: now, createdBy: "u-ada", updatedAt: now, updatedBy: "u-ada",
+  });
   const chat = sqliteChat(database);
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
@@ -714,6 +769,10 @@ function expectedTables() {
     { table: "sso_apps", rows: 0 }, { table: "signing_keys", rows: 0 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 2 }, { table: "models_budget_reservations", rows: 1 }, { table: "models_features", rows: 1 }, { table: "models_feature_arrivals", rows: 1 }, { table: "models_feature_moves", rows: 0 },
+    { table: "models_learning_policies", rows: 1 }, { table: "models_learning_opt_outs", rows: 1 }, { table: "models_learning_captures", rows: 1 },
+    { table: "models_learning_datasets", rows: 1 }, { table: "models_learning_releases", rows: 1 }, { table: "models_learning_release_samples", rows: 1 },
+    { table: "models_learning_release_contributors", rows: 1 }, { table: "models_learning_exports", rows: 1 }, { table: "models_learning_erasures", rows: 1 },
+    { table: "models_learning_evaluations", rows: 1 }, { table: "models_learning_rollouts", rows: 1 },
     { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 }, { table: "drive_minutes_documents", rows: 1 }, { table: "drive_ai_organize_plans", rows: 0 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
@@ -939,6 +998,18 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresCopilot(target).gem("default", "gem-move"), await sqliteCopilot(source).gem("default", "gem-move"));
   assert.deepEqual(await postgresCopilot(target).researchReport("default", "rep-move"), await sqliteCopilot(source).researchReport("default", "rep-move"));
   assert.deepEqual(await postgresCopilot(target).dailyBriefing("default", "u-ada", "2026-12-05"), await sqliteCopilot(source).dailyBriefing("default", "u-ada", "2026-12-05"));
+  const [learningBefore, learningMoved] = [sqliteLearning(source), postgresLearning(target)];
+  assert.deepEqual(await learningMoved.listPolicies("default"), await learningBefore.listPolicies("default"));
+  assert.deepEqual(await learningMoved.listOptOuts("default"), await learningBefore.listOptOuts("default"));
+  assert.deepEqual(await learningMoved.listCaptures("default"), await learningBefore.listCaptures("default"));
+  assert.deepEqual(await learningMoved.listDatasets("default"), await learningBefore.listDatasets("default"));
+  assert.deepEqual(await learningMoved.listReleases("default"), await learningBefore.listReleases("default"));
+  assert.deepEqual(await learningMoved.listSamples("default", "rel-move-1"), await learningBefore.listSamples("default", "rel-move-1"));
+  assert.deepEqual(await learningMoved.listContributors("default", "rel-move-1"), await learningBefore.listContributors("default", "rel-move-1"));
+  assert.deepEqual(await learningMoved.listExports("default"), await learningBefore.listExports("default"));
+  assert.deepEqual(await learningMoved.listErasures("default"), await learningBefore.listErasures("default"));
+  assert.deepEqual(await learningMoved.listEvaluations("default"), await learningBefore.listEvaluations("default"));
+  assert.deepEqual(await learningMoved.listRollouts("default"), await learningBefore.listRollouts("default"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

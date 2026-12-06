@@ -23,6 +23,7 @@ import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
 import { AUDIENCE_ANSWERS, INDEXING_CONTROLS, PASSAGE_SOURCES, PDF_PASSAGES, SHARED_FILE_ANSWERS, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
+import { LEARNING_GOVERNANCE, ONTOLOGY_INFO, type CitedQaCandidate } from "@open-workspace/server-core/learning";
 import { PLATFORM_API, SERVICE_LABELS, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
@@ -52,7 +53,7 @@ const extractionSources = [
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS, LEARNING_GOVERNANCE], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS, ONTOLOGY_INFO],
     privileges: [
       {
         id: "knowledge.ontology.manage",
@@ -187,6 +188,91 @@ export const knowledge: ServerModule = {
     const expertise = expertiseCapabilities(graph, index, store, memberships, services.get(EVENTS), expertiseEnabled, ownProfile);
     const organization = organizationOntology(store, graph, services.find(MEMBERSHIPS), services.get(EVENTS), services.find(CAPABILITIES), async workspace =>
       await extractionEnabled(workspace, "chat.message") && await services.get(CONFIGURATION).value<boolean>(ontologySuggestionSetting, { organization: workspace }) === true);
+    // BP54: expose active published ontology version, entity types, and org-wide cited Q&A candidates to `modules/models` without cross-module imports.
+    services.provide(ONTOLOGY_INFO, {
+      async activeVersion(workspace) {
+        const state = await store.mappingState(workspace);
+        const described = ontology.describe(await off(workspace));
+        const published = state.published > 0 ? (await store.publishedMappings(workspace))?.mappings ?? [] : [];
+        return {
+          version: state.published,
+          types: [...new Set([...described.types.map((t) => t.id), ...published.filter((m) => m.kind === "type").map((m) => m.id)])],
+        };
+      },
+      async citedQaCandidates(context, options) {
+        const governance = services.find(LEARNING_GOVERNANCE);
+        if (!governance?.isFileOrgWide) return [];
+        const limit = Math.min(Math.max(options?.limit ?? 100, 1), 250);
+        const deptFilter = options?.departments?.length ? new Set(options.departments) : undefined;
+        const changes = await store.searchChanges(context.workspace, { version: 0, key: "" }, Math.min(limit * 3, 500));
+        const passageIds: string[] = [];
+        for (const change of changes) {
+          if (passageIds.length >= limit * 4) break;
+          const exported = await store.searchExport(context.workspace, change.key, "", 4);
+          for (const entry of exported) {
+            if (entry.type === "drive.file" || entry.type === "file") passageIds.push(entry.id);
+          }
+        }
+        if (!passageIds.length) return [];
+        const rows = await store.searchPassages(context.workspace, passageIds);
+        const passages = rows.map((r) => r.passage);
+        const visibleIds = await index.visible(context, passages);
+        const orgWideCache = new Map<string, boolean>();
+        const ownerCache = new Map<string, string | undefined>();
+        const results: CitedQaCandidate[] = [];
+        for (const passage of passages) {
+          if (results.length >= limit) break;
+          if (!visibleIds.has(passage.id)) continue;
+          const resType = passage.resource.type;
+          const resId = passage.resource.id;
+          if (resType !== "drive.file" && resType !== "file") continue;
+          let isOrgWide = orgWideCache.get(resId);
+          if (isOrgWide === undefined) {
+            isOrgWide = await governance.isFileOrgWide(context.workspace, resId);
+            orgWideCache.set(resId, isOrgWide);
+          }
+          if (!isOrgWide) continue;
+          const text = passage.text.trim();
+          if (text.length < 24) continue;
+          const contributors = new Set<string>(passage.people ?? []);
+          if (governance.fileOwner) {
+            let owner = ownerCache.get(resId);
+            if (!ownerCache.has(resId)) {
+              owner = await governance.fileOwner(context.workspace, resId);
+              ownerCache.set(resId, owner);
+            }
+            if (owner) contributors.add(owner);
+          }
+          let departmentId: string | undefined;
+          if (contributors.size && memberships?.departmentChain) {
+            for (const personId of contributors) {
+              const chain = await memberships.departmentChain(context.workspace, { user: personId }).catch(() => []);
+              const primary = chain.at(-1);
+              if (primary) {
+                departmentId = primary;
+                if (!deptFilter || deptFilter.has(primary)) break;
+              }
+            }
+          }
+          if (deptFilter && (!departmentId || !deptFilter.has(departmentId))) continue;
+          const firstLine = text.split(/\r?\n/, 1)[0]?.trim() ?? "";
+          const title = firstLine.length > 0 && firstLine.length <= 80 ? firstLine : `Document ${resId}`;
+          results.push({
+            id: `kg-qa-${passage.id}`,
+            question: `What does "${title}" state regarding this organization topic?`,
+            answer: text.slice(0, 1200),
+            ...(departmentId ? { departmentId } : {}),
+            ...(contributors.size ? { contributorIds: [...contributors] } : {}),
+            audience: "org_wide",
+            citations: [{ resourceType: resType, resourceId: resId, quote: text.slice(0, 320) }],
+            sourceResourceType: resType,
+            sourceResourceId: resId,
+            createdAt: passage.updatedAt,
+          });
+        }
+        return results;
+      },
+    });
     const searchSources = workspaceSearch(index, queries, key, off, (workspace, module, places) => store.enabled(workspace, module, places),
       async (ids, { entity, ...filters }, context, shared) => {
         if (!ids.length) return [];

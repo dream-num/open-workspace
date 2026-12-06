@@ -82,4 +82,12 @@ export default {
   "localization.packs.restores": "restores version {version}",
   "localization.packs.restore": "Publish again",
   "localization.packs.restoreVersion": "Publish version {version} again",
+  "localization.learning.title": "AI learning data notice",
+  "localization.learning.contentOn": "Content capture is enabled for your department on: {apps}.",
+  "localization.learning.contentOff": "Content capture is off for your department. Only structure-only signals are collected unless you opt out.",
+  "localization.learning.optOutContent": "Opt out of content capture for model training",
+  "localization.learning.optOutStructure": "Opt out of structure-only workflow capture",
+  "localization.learning.requestErasure": "Erase my learning data",
+  "localization.learning.saved": "Learning data privacy preference saved.",
+  "localization.learning.erased": "Your learning data erasure request has been recorded.",
 };

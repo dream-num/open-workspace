@@ -7,6 +7,8 @@
   "exports": {
     ".": "./index.ts",
     "./fixture": "./fixture.ts",
+    "./learning-export-format": "./learning-export-format.ts",
+    "./learning-repository": "./learning-repository.ts",
     "./memory": "./memory.ts",
     "./repository": "./repository.ts",
     "./testing": "./testing.ts"

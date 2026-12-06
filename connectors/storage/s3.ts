@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { Agent as HttpAgent } from "node:http";
+import type { Agent as HttpsAgent } from "node:https";
 import type { Readable } from "node:stream";
 import {
   AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CopyObjectCommand, CreateMultipartUploadCommand, DeleteObjectCommand,
@@ -22,13 +24,28 @@ import { checkedKey, checkedRange, verify } from "@open-workspace/server-core/st
 
 export const PART = 8 * 1024 * 1024;
 
+export interface S3ClientOptions {
+  httpAgent?: HttpAgent;
+  httpsAgent?: HttpsAgent;
+  requestTimeoutMs?: number;
+}
+
 /** The workspace's client for a store, with what the settings name. Request checksums only where S3 requires them, as most compatible stores ask. */
-export function s3Client(settings: S3Settings) {
+export function s3Client(settings: S3Settings, options?: S3ClientOptions) {
   return new S3Client({
     region: settings.region,
     ...(settings.endpoint ? { endpoint: settings.endpoint } : {}),
     forcePathStyle: settings.pathStyle,
     ...(settings.accessKeyId && settings.secretAccessKey ? { credentials: { accessKeyId: settings.accessKeyId, secretAccessKey: settings.secretAccessKey } } : {}),
+    ...(options?.httpAgent || options?.httpsAgent || options?.requestTimeoutMs !== undefined
+      ? {
+          requestHandler: {
+            ...(options.httpAgent ? { httpAgent: options.httpAgent } : {}),
+            ...(options.httpsAgent ? { httpsAgent: options.httpsAgent } : {}),
+            ...(options.requestTimeoutMs !== undefined ? { requestTimeout: options.requestTimeoutMs } : {}),
+          },
+        }
+      : {}),
     requestChecksumCalculation: "WHEN_REQUIRED",
     responseChecksumValidation: "WHEN_REQUIRED",
     maxAttempts: 3,

@@ -122,6 +122,8 @@ export interface CallsOptions {
    * now; without it the organization's choice holds for everyone (A2).
    */
   personal?(context: ExecutionContext): Promise<{ ref: ModelRef; refused?: string } | undefined>;
+  /** Gradual model rollout override for one use and caller department (BP54). */
+  rollout?(use: string, context: ExecutionContext): Promise<ModelRef | undefined>;
   /** Where a call refused by the policy or the budget is recorded, with which of the two it was. */
   audit?: AuditRepository;
   now?(): number;
@@ -216,6 +218,8 @@ export interface Calls {
   candidates(use: string, workspace: string): Promise<ModelRef[]>;
   /** The models a call of the use would try now for this caller, in order, their own model first where it applies, and why it does not where not. */
   serving(use: string, context: ExecutionContext): Promise<{ list: ModelRef[]; notice?: string }>;
+  /** Evaluates one explicitly chosen model ref through policy, residency, budget, metering, and error sanitization (BP54). */
+  evaluateModel(ref: ModelRef, input: GenerateInput, context: ExecutionContext): Promise<GenerateResult>;
   /** Until when this server leaves a model alone, if it does. */
   resting(model: ModelEntry): number | undefined;
 }
@@ -292,10 +296,11 @@ export function createCalls(options: CallsOptions): Calls {
     // The model confirmed for the use, never its kind's default (decision 0054, point 2).
     const primary = setting?.model;
     const wanted = [...use.declaration.needs ?? [], ...needs];
-    // A person's own choice goes first; the organization's model is then its first fallback.
+    // A person's own choice goes first; then any active gradual rollout for this use/department (BP54); then the organization's model and fallbacks.
     const own = context.actor ? await personalOf(use, context as ExecutionContext, wanted) : {};
     const mine = own.candidate ? { connection: own.candidate.connection.id, model: own.candidate.model.model } : undefined;
-    const refs = [mine, primary, ...setting?.fallbacks ?? []].filter((ref, index, all): ref is ModelRef => Boolean(ref) && all.findIndex((other) => same(other, ref)) === index);
+    const rolledOut = context.actor && options.rollout ? await options.rollout(id, context as ExecutionContext).catch(() => undefined) : undefined;
+    const refs = [mine, rolledOut, primary, ...setting?.fallbacks ?? []].filter((ref, index, all): ref is ModelRef => Boolean(ref) && all.findIndex((other) => same(other, ref)) === index);
     const list: Candidate[] = [];
     for (const ref of refs) {
       const candidate = await candidateOf(ref, kind, wanted);
@@ -532,7 +537,7 @@ export function createCalls(options: CallsOptions): Calls {
         }
       }
       await finish("done", undefined, answer.usage);
-      return { ok: true, result: answer };
+      return { ok: true, result: { ...answer, source: { connection: connection.id, model: model.model, provider: connection.preset } } };
     } catch (error) {
       if (budgetDenied(error) || allowanceDenied(error)) return { ok: false, outcome: "rate_limited", detail: error.message, denied: error };
       const failure = failureOf(error, signal);
@@ -1160,6 +1165,51 @@ export function createCalls(options: CallsOptions): Calls {
     async serving(use, context) {
       const found = await resolve(use, context);
       return { list: found.list.map(({ connection, model }) => ({ connection: connection.id, model: model.model })), ...(found.notice ? { notice: found.notice } : {}) };
+    },
+    /**
+     * Evaluates one explicitly chosen connection/model under the full organization policy, region residency,
+     * capability (`serves`), budget reservation, usage metering, rate-limit queue, and error sanitization pipeline (BP54).
+     */
+    async evaluateModel(ref: ModelRef, input: GenerateInput, context: ExecutionContext): Promise<GenerateResult> {
+      const use = uses.get(input.use);
+      if (!use) throw new WorkspaceError("not_found", `No module declares the use ${input.use}.`);
+      const candidate = await candidateOf(ref, "chat", []);
+      if (!candidate) {
+        throw new WorkspaceError("invalid_input", `Model ${ref.connection}/${ref.model} is missing, disabled, or does not serve chat.`);
+      }
+      if (options.policy) {
+        const refused = await options.policy.refuses(candidate, use.declaration, context, { check: true });
+        if (refused) throw new WorkspaceError("forbidden", refused);
+      }
+      if (!input.messages.length) throw new WorkspaceError("invalid_input", "A call needs at least one message.");
+      const current: Call = {
+        operation: "generate",
+        use,
+        context,
+        priority: input.priority ?? "batch",
+        delivered: false,
+        ...(input.signal ? { signal: input.signal } : {}),
+        generate: input,
+      };
+      const outcome = await attempt(current, candidate, 0);
+      if (outcome.ok) return outcome.result as GenerateResult;
+      const denied: unknown = outcome.denied;
+      if (allowanceDenied(denied)) {
+        await refusal(context, use, "rate_limited", "allowance");
+        throw denied;
+      }
+      if (budgetDenied(denied)) {
+        await refusal(context, use, "rate_limited", "budget");
+        throw budgetRefused(denied.message, Boolean(current.dispatched));
+      }
+      if (denied instanceof WorkspaceError) throw denied;
+      if (outcome.outcome === "rate_limited") {
+        throw new WorkspaceError("rate_limited", outcome.detail, {
+          retryable: true,
+          ...(outcome.retryAfterMs !== undefined ? { retryAfter: Math.max(1, Math.ceil(outcome.retryAfterMs / 1000)) } : {}),
+        });
+      }
+      throw new WorkspaceError("unavailable", outcome.detail, outcome.temporary ? { retryable: true } : {});
     },
     resting: model => model.restingUntil && model.restingUntil > now() ? model.restingUntil : undefined,
   };

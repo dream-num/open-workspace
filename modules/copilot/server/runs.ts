@@ -34,6 +34,7 @@ import type { Requests } from "@open-workspace/server-core/requests";
 import { PLAN_ACTS_MAX, requestPage, type RequestRef, type RequestState } from "@open-workspace/core/request";
 import type { Identity } from "@open-workspace/server-core/identity";
 import type { Events } from "@open-workspace/server-core/events";
+import type { LearningCapturePort } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
@@ -179,6 +180,7 @@ interface Live {
   events: RunEvent[];
   listeners: Set<() => void>;
   agent?: AgentRun;
+  modelSource?: { connection: string; model: string; provider: string };
   asks: Map<string, { ask: RunAsk; settle: (allow: boolean) => void }>;
   gates: Map<string, GateAnswer>;
   texts: Map<string, string>;
@@ -228,6 +230,7 @@ export interface RunsOptions {
   taskModel?(context: ExecutionContext): Promise<Availability>;
   registry: CapabilityRegistry;
   provider: AgentProvider;
+  learningCapture?: LearningCapturePort;
   contexts: Contexts;
   profiles: Profiles;
   events?: Events;
@@ -1204,6 +1207,46 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       ...(record.state === "done" && live.slideParagraphs && { slideParagraphs: live.slideParagraphs }), ...(live.record.error ? { error: live.record.error } : {}) });
     const key = runKey(record.workspace, record.id);
     setTimeout(() => { if (lives.get(key) === live) lives.delete(key); }, KEEP_MS).unref?.();
+    // BP54: push structure-only (or opt-in department content) trajectory capture without blocking the run; never capture guests.
+    if (options.learningCapture && record.state === "done" && live.base.actor.kind === "person" && live.base.role !== "guest") {
+      const doneSteps = record.steps.filter((s) => s.capability !== ANSWER_TOOL);
+      const capabilityIds = [...new Set(doneSteps.filter((s) => s.outcome === "done").map((s) => s.capability))];
+      const approvals = doneSteps.map((s) => ({
+        capability: s.capability,
+        decision: (s.outcome === "declined" || s.outcome === "refused" ? "declined" : "approved") as "approved" | "declined",
+        at: s.endedAt ?? s.at,
+      }));
+      const objectTypes = [...new Set([
+        ...(record.target?.resource.type ? [record.target.resource.type] : []),
+        ...capabilityIds.map((c) => c.split(".")[1] ?? "Resource"),
+      ])];
+      const hasDeclined = approvals.some((a) => a.decision === "declined");
+      const hasApproved = approvals.some((a) => a.decision === "approved");
+      void options.learningCapture.recordTrajectory(live.base, {
+        app: "copilot",
+        outcome: hasApproved ? "approved" : hasDeclined ? "declined" : "accepted",
+        ...(live.modelSource ? { modelId: live.modelSource.model, provider: live.modelSource.provider } : {}),
+        capabilityIds,
+        objectTypes,
+        approvals,
+        timings: {
+          startedAt: record.startedAt,
+          endedAt: record.endedAt ?? now(),
+          durationMs: Math.max(0, (record.endedAt ?? now()) - record.startedAt),
+        },
+        audience: "private",
+        ...(record.target?.resource ? { sourceResourceType: record.target.resource.type, sourceResourceId: record.target.resource.id } : {}),
+        content: {
+          prompt: record.prompt,
+          answer: record.answer,
+          toolCalls: doneSteps.map((s, idx) => ({
+            id: `call_${idx + 1}`,
+            capability: s.capability,
+            objectType: record.target?.resource.type ?? (s.capability.split(".")[1] ?? "Resource"),
+          })),
+        },
+      }).catch(() => undefined);
+    }
   }
 
   async function purge(workspace: string, context: ExecutionContext) {
@@ -1488,7 +1531,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           await requireKeptRun(live);
           await currentCitations(sources, registry, await sourceCaller(record, context));
         });
-        live.agent = provider.start({ system, ...(sourceRead && { sourceRead }), ...(authorizeSources && { authorizeSources }), history: bounded ? [] : earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })), prompt, use: CHAT_USE, maxTurns, context }, tools, hooks(live));
+        live.agent = provider.start({
+          system, ...(sourceRead && { sourceRead }), ...(authorizeSources && { authorizeSources }),
+          history: bounded ? [] : earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })),
+          prompt, use: CHAT_USE, maxTurns, context,
+          onModelSource: (src) => { live.modelSource = src; },
+        }, tools, hooks(live));
         const abort = () => stop(live);
         signal?.addEventListener("abort", abort, { once: true });
         void live.agent.done.then((result) => finish(live, result), () => finish(live, { answer: "", state: "failed", error: "The agent run failed." }))

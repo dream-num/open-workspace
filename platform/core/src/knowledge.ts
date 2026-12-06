@@ -275,6 +275,58 @@ export interface MappingPreview {
   flows?: { id: string; name: string }[];
 }
 
+export type OntologyGraphSourceKind = "core" | "module" | "organization";
+export type OntologyGraphStatus = "published" | "draft" | "suggested";
+export interface OntologyGraphSource {
+  id: string;
+  label: string;
+  display?: ServiceDisplay;
+  kind: OntologyGraphSourceKind;
+}
+export interface OntologyGraphNode {
+  id: string;
+  label: string;
+  sourceGroup: string;
+  sourceKind: OntologyGraphSourceKind;
+  sourceDisplay?: ServiceDisplay;
+  description: string;
+  sameAs?: string;
+  kindOf?: string;
+  resources: string[];
+  properties: { id: string; description: string; sameAs?: string }[];
+  status: OntologyGraphStatus;
+  topic?: string;
+  suggestionCount?: number;
+  editable: boolean;
+  mapping?: OntologyMapping;
+}
+export interface OntologyGraphEdge {
+  id: string;
+  edgeKey: string;
+  label: string;
+  from: string;
+  to: string;
+  sourceGroup: string;
+  sourceKind: OntologyGraphSourceKind;
+  sourceDisplay?: ServiceDisplay;
+  description: string;
+  sameAs?: string;
+  inverseOf?: string;
+  events: string[];
+  status: "published" | "draft";
+  editable: boolean;
+  mapping?: OntologyMapping;
+}
+export interface OntologyGraphView {
+  version: number;
+  publishedVersion: number;
+  draftRevision: number;
+  availableVersions: number[];
+  sources: OntologyGraphSource[];
+  nodes: OntologyGraphNode[];
+  edges: OntologyGraphEdge[];
+}
+
 export interface KnowledgeAnswerInput extends KnowledgeFilters {
   question: string;
   limit?: number;
@@ -360,6 +412,35 @@ export const knowledgeMappingCapabilities = {
     description: "Applies one organization term at a specific published version to an accessible graph entity. Flow steps keep this version on later runs.",
     input: object({ version: publishedVersion, term: nonempty, example: object(entityReference, []) }),
     output: mappedSample },
+  graph: {
+    ...query, id: "knowledge.ontology.graph", administrative: true, openWorld: false,
+    channels: ["http", "cli", "automation"], leftOut: { mcp: administrationLeftOut.mcp },
+    acts: [...readOntology],
+    description: "Returns the organization's ontology as a grouped graph of entity type nodes and relation edges across core, installed modules, organization mappings, unpublished drafts and suggested recurring topic drafts, filterable by source and published version.",
+    input: object({
+      version: { ...publishedVersion, description: "Optional published ontology version to inspect; omit to inspect active terms with current drafts." },
+      source: { ...nonempty, maxLength: 80, description: "Optional source group filter such as core, a module id, or organization." },
+      includeDrafts: { type: "boolean", description: "Include unpublished org.* mapping drafts (default true when viewing current state)." },
+      includeSuggestions: { type: "boolean", description: "Include recurring topic suggestions as draft nodes when suggestions are enabled (default true)." },
+    }, []),
+    output: object({
+      version: offset, publishedVersion: offset, draftRevision: offset,
+      availableVersions: { type: "array", items: publishedVersion },
+      sources: { type: "array", items: object({ id: nonempty, label: nonempty, display: displaySchema, kind: { enum: ["core", "module", "organization"] } }, ["id", "label", "kind"]) },
+      nodes: { type: "array", items: object({
+        id: nonempty, label: nonempty, sourceGroup: nonempty, sourceKind: { enum: ["core", "module", "organization"] }, sourceDisplay: displaySchema,
+        description: { type: "string" }, sameAs: nonempty, kindOf: nonempty, resources: words,
+        properties: { type: "array", items: object({ id: nonempty, description: { type: "string" }, sameAs: nonempty }, ["id", "description"]) },
+        status: { enum: ["published", "draft", "suggested"] }, topic: nonempty, suggestionCount: offset, editable: { type: "boolean" }, mapping: mappingSchema,
+      }, ["id", "label", "sourceGroup", "sourceKind", "description", "resources", "properties", "status", "editable"]) },
+      edges: { type: "array", items: object({
+        id: nonempty, edgeKey: nonempty, label: nonempty, from: nonempty, to: nonempty, sourceGroup: nonempty,
+        sourceKind: { enum: ["core", "module", "organization"] }, sourceDisplay: displaySchema,
+        description: { type: "string" }, sameAs: nonempty, inverseOf: nonempty, events: words,
+        status: { enum: ["published", "draft"] }, editable: { type: "boolean" }, mapping: mappingSchema,
+      }, ["id", "edgeKey", "label", "from", "to", "sourceGroup", "sourceKind", "description", "events", "status", "editable"]) },
+    }, ["version", "publishedVersion", "draftRevision", "availableVersions", "sources", "nodes", "edges"]),
+  },
 } satisfies Record<string, CapabilityDefinition>;
 
 export const knowledgeAnswerUse = "knowledge.answer";

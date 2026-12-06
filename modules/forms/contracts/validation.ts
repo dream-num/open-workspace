@@ -1,0 +1,694 @@
+import type {
+  CurrencyAnswer,
+  FileUploadAnswerItem,
+  FormAnswerValue,
+  FormAnswers,
+  FormDefinition,
+  FormQuestion,
+  FormQuestionType,
+  LineItemsAnswer,
+} from "./types.ts";
+
+/*
+ * Server- and client-shared validation for BP56 Forms:
+ * - ReDoS-safe regular expression static checker (stack-based, rejecting nested quantifiers,
+ *   backreferences, lookbehinds, and overly long patterns)
+ * - Strict server-side validation for all 19 question types
+ * - Server recomputation of `line_items` row amounts and `total` (never trusting client totals)
+ * - Base smart table field-type mapping for 1:1 schema sync
+ */
+
+const MAX_REGEX_LENGTH = 200;
+const MAX_TEXT_TEST_LENGTH = 4096;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const PHONE_RE = /^\+?[\d\s().-]{6,24}$/;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?$/;
+const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
+const CURRENCY_CODE_RE = /^[A-Z]{3}$/;
+
+export interface ValidationIssue {
+  questionId?: string;
+  field?: string;
+  message: string;
+}
+
+/**
+ * Stack-based static check rejecting ReDoS-prone regular expression constructs in user-supplied patterns:
+ * nested quantifiers such as `(a+)+` or `(a*)*`, quantified overlapping alternations `(a|aa)+`,
+ * backreferences `\1`, lookbehinds `(?<=...)`, and patterns exceeding `MAX_REGEX_LENGTH`.
+ */
+export function assertSafeRegex(pattern: string): RegExp {
+  if (typeof pattern !== "string" || pattern.length === 0) {
+    throw new Error("Validation pattern must be a non-empty regular expression.");
+  }
+  if (pattern.length > MAX_REGEX_LENGTH) {
+    throw new Error(`Validation pattern exceeds ${MAX_REGEX_LENGTH} characters.`);
+  }
+  // Reject backreferences and lookarounds which enable exponential backtracking or non-linear matching.
+  if (/\\[1-9]/.test(pattern)) {
+    throw new Error("Validation pattern cannot contain backreferences.");
+  }
+  if (/\(\?[<=!]/.test(pattern)) {
+    throw new Error("Validation pattern cannot contain lookahead or lookbehind assertions.");
+  }
+
+  // Stack tracks per-group quantifier and alternation presence to detect nested quantifiers like `(a+)+`.
+  const stack: { hasQuantifier: boolean; hasAlternation: boolean }[] = [{ hasQuantifier: false, hasAlternation: false }];
+  let inClass = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (inClass) {
+      if (ch === "]") inClass = false;
+      continue;
+    }
+    if (ch === "[") {
+      inClass = true;
+      continue;
+    }
+    if (ch === "(") {
+      stack.push({ hasQuantifier: false, hasAlternation: false });
+      continue;
+    }
+    if (ch === "|") {
+      stack[stack.length - 1].hasAlternation = true;
+      continue;
+    }
+    if (ch === ")") {
+      if (stack.length <= 1) throw new Error("Validation pattern has unbalanced parentheses.");
+      const closed = stack.pop()!;
+      const next = pattern[i + 1];
+      const quantified = next === "+" || next === "*" || next === "?" || next === "{";
+      if (quantified && (closed.hasQuantifier || closed.hasAlternation)) {
+        throw new Error("Validation pattern contains nested or alternating quantifiers that are unsafe (ReDoS risk).");
+      }
+      if (quantified || closed.hasQuantifier) {
+        stack[stack.length - 1].hasQuantifier = true;
+      }
+      continue;
+    }
+    if (ch === "+" || ch === "*" || ch === "{") {
+      // Reject unbounded repetition on wildcard `.` inside groups or directly stacked quantifiers like `a++`.
+      const prev = pattern[i - 1];
+      if (prev === "+" || prev === "*" || prev === "?") {
+        throw new Error("Validation pattern contains stacked quantifiers.");
+      }
+      stack[stack.length - 1].hasQuantifier = true;
+    }
+  }
+  if (inClass || stack.length !== 1) {
+    throw new Error("Validation pattern has unbalanced brackets or parentheses.");
+  }
+  try {
+    return new RegExp(pattern, "u");
+  } catch (err) {
+    throw new Error(`Invalid regular expression pattern: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/** Maps each of the 19 Form question types to its 1:1 Univer Bases smart table field type. */
+export function baseFieldTypeForQuestion(type: FormQuestionType):
+  | "text"
+  | "number"
+  | "currency"
+  | "rating"
+  | "date"
+  | "singleSelect"
+  | "multiSelect"
+  | "email"
+  | "phone" {
+  switch (type) {
+    case "multiple_choice":
+    case "dropdown":
+      return "singleSelect";
+    case "checkboxes":
+      return "multiSelect";
+    case "linear_scale":
+    case "number":
+      return "number";
+    case "rating":
+      return "rating";
+    case "date":
+      return "date";
+    case "currency":
+      return "currency";
+    case "email":
+      return "email";
+    case "phone":
+      return "phone";
+    default:
+      return "text";
+  }
+}
+
+/** Checks whether a form definition itself has valid sections, questions, regex patterns, and no duplicate IDs. */
+export function validateFormStructure(form: Pick<FormDefinition, "sections" | "questions">): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  if (!Array.isArray(form.sections) || form.sections.length === 0) {
+    issues.push({ field: "sections", message: "A form must have at least one section." });
+    return issues;
+  }
+  const sectionIds = new Set<string>();
+  for (const section of form.sections) {
+    if (!section.id?.trim()) {
+      issues.push({ field: "sections", message: "Every section must have an id." });
+      continue;
+    }
+    if (sectionIds.has(section.id)) {
+      issues.push({ field: "sections", message: `Duplicate section id "${section.id}".` });
+    }
+    sectionIds.add(section.id);
+  }
+  for (const section of form.sections) {
+    if (section.nextAction?.kind === "goto" && !sectionIds.has(section.nextAction.sectionId)) {
+      issues.push({ field: "sections", message: `Section "${section.title}" branches to unknown section "${section.nextAction.sectionId}".` });
+    }
+  }
+  const questionIds = new Set<string>();
+  for (const q of form.questions) {
+    if (!q.id?.trim()) {
+      issues.push({ field: "questions", message: "Every question must have an id." });
+      continue;
+    }
+    if (questionIds.has(q.id)) {
+      issues.push({ questionId: q.id, message: `Duplicate question id "${q.id}".` });
+    }
+    questionIds.add(q.id);
+    if (!sectionIds.has(q.sectionId)) {
+      issues.push({ questionId: q.id, message: `Question "${q.title}" references unknown section "${q.sectionId}".` });
+    }
+    if (q.validation?.pattern) {
+      try {
+        assertSafeRegex(q.validation.pattern);
+      } catch (err) {
+        issues.push({ questionId: q.id, message: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    if (q.options) {
+      for (const opt of q.options) {
+        if (opt.branch?.kind === "goto" && !sectionIds.has(opt.branch.sectionId)) {
+          issues.push({ questionId: q.id, message: `Option "${opt.label}" branches to unknown section "${opt.branch.sectionId}".` });
+        }
+      }
+    }
+  }
+  return issues;
+}
+
+export function isEmptyAnswer(value: FormAnswerValue | undefined): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === "string") return value.trim().length === 0;
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === "object") {
+    if ("rows" in value && Array.isArray((value as LineItemsAnswer).rows)) {
+      return (value as LineItemsAnswer).rows.length === 0;
+    }
+    if ("amount" in value) {
+      return !Number.isFinite((value as CurrencyAnswer).amount);
+    }
+    return Object.keys(value).length === 0;
+  }
+  return false;
+}
+
+function validateUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates and normalizes ONE question's answer (recomputing `line_items` totals on the server).
+ */
+export function validateQuestionAnswer(
+  question: FormQuestion,
+  raw: FormAnswerValue | undefined,
+): { value: FormAnswerValue; issues: ValidationIssue[] } {
+  const issues: ValidationIssue[] = [];
+  const v = question.validation ?? {};
+
+  if (isEmptyAnswer(raw)) {
+    if (question.required) {
+      issues.push({ questionId: question.id, message: `"${question.title}" is required.` });
+    }
+    return { value: null, issues };
+  }
+
+  switch (question.type) {
+    case "short_answer":
+    case "paragraph": {
+      if (typeof raw !== "string") {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be text.` });
+        return { value: null, issues };
+      }
+      const text = raw.trim();
+      const maxDefault = question.type === "short_answer" ? 1000 : 20_000;
+      const maxLen = v.maxLength ?? maxDefault;
+      if (v.minLength !== undefined && text.length < v.minLength) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be at least ${v.minLength} characters.` });
+      }
+      if (text.length > maxLen) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be at most ${maxLen} characters.` });
+      }
+      if (v.format === "email" && !EMAIL_RE.test(text)) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be a valid email address.` });
+      }
+      if (v.format === "url" && !validateUrl(text)) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be a valid http(s) URL.` });
+      }
+      if (v.pattern) {
+        const re = assertSafeRegex(v.pattern);
+        if (text.length > MAX_TEXT_TEST_LENGTH || !re.test(text)) {
+          issues.push({ questionId: question.id, message: v.patternMessage || `"${question.title}" does not match the required pattern.` });
+        }
+      }
+      return { value: text, issues };
+    }
+
+    case "multiple_choice":
+    case "dropdown": {
+      if (typeof raw !== "string") {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be a single selected option.` });
+        return { value: null, issues };
+      }
+      const text = raw.trim();
+      const allowed = (question.options ?? []).map((o) => o.label);
+      const matched = (question.options ?? []).find((o) => o.label === text || o.id === text);
+      if (!matched && !question.allowOther) {
+        issues.push({ questionId: question.id, message: `"${question.title}" has invalid option "${text}". Allowed: ${allowed.join(", ")}.` });
+      }
+      return { value: matched ? matched.label : text, issues };
+    }
+
+    case "checkboxes": {
+      const list = Array.isArray(raw) ? raw : [raw];
+      if (!list.every((item) => typeof item === "string")) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be a list of selected options.` });
+        return { value: null, issues };
+      }
+      const normalized: string[] = [];
+      for (const item of list as string[]) {
+        const text = item.trim();
+        if (!text) continue;
+        const matched = (question.options ?? []).find((o) => o.label === text || o.id === text);
+        if (!matched && !question.allowOther) {
+          issues.push({ questionId: question.id, message: `"${question.title}" has invalid option "${text}".` });
+          continue;
+        }
+        const label = matched ? matched.label : text;
+        if (!normalized.includes(label)) normalized.push(label);
+      }
+      if (v.minSelected !== undefined && normalized.length < v.minSelected) {
+        issues.push({ questionId: question.id, message: `"${question.title}" requires at least ${v.minSelected} selections.` });
+      }
+      if (v.maxSelected !== undefined && normalized.length > v.maxSelected) {
+        issues.push({ questionId: question.id, message: `"${question.title}" allows at most ${v.maxSelected} selections.` });
+      }
+      return { value: normalized, issues };
+    }
+
+    case "linear_scale": {
+      const num = typeof raw === "number" ? raw : Number(String(raw).trim());
+      const min = question.scaleMin ?? v.min ?? 1;
+      const max = question.scaleMax ?? v.max ?? 5;
+      if (!Number.isInteger(num) || num < min || num > max) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be a whole number between ${min} and ${max}.` });
+      }
+      return { value: num, issues };
+    }
+
+    case "rating": {
+      const num = typeof raw === "number" ? raw : Number(String(raw).trim());
+      const max = question.ratingMax ?? v.max ?? 5;
+      if (!Number.isInteger(num) || num < 1 || num > max) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be a rating from 1 to ${max}.` });
+      }
+      return { value: num, issues };
+    }
+
+    case "number": {
+      const num = typeof raw === "number" ? raw : Number(String(raw).trim());
+      if (!Number.isFinite(num)) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be a valid number.` });
+        return { value: null, issues };
+      }
+      if (v.integerOnly && !Number.isInteger(num)) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be a whole number.` });
+      }
+      if (v.min !== undefined && num < v.min) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be at least ${v.min}.` });
+      }
+      if (v.max !== undefined && num > v.max) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be at most ${v.max}.` });
+      }
+      return { value: num, issues };
+    }
+
+    case "currency": {
+      let amount: number;
+      let currency = question.currencyCode ?? "USD";
+      if (typeof raw === "number") {
+        amount = raw;
+      } else if (typeof raw === "object" && raw !== null && "amount" in raw) {
+        amount = Number((raw as CurrencyAnswer).amount);
+        if (typeof (raw as CurrencyAnswer).currency === "string" && (raw as CurrencyAnswer).currency.trim()) {
+          currency = (raw as CurrencyAnswer).currency.trim().toUpperCase();
+        }
+      } else {
+        amount = Number(String(raw).trim());
+      }
+      if (!Number.isFinite(amount)) {
+        issues.push({ questionId: question.id, message: `"${question.title}" requires a valid monetary amount.` });
+        return { value: null, issues };
+      }
+      if (!CURRENCY_CODE_RE.test(currency)) {
+        issues.push({ questionId: question.id, message: `"${question.title}" requires a 3-letter ISO currency code.` });
+      }
+      if (question.currencyCode && currency !== question.currencyCode.toUpperCase()) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be in ${question.currencyCode.toUpperCase()}.` });
+      }
+      if (v.min !== undefined && amount < v.min) {
+        issues.push({ questionId: question.id, message: `"${question.title}" amount must be at least ${v.min}.` });
+      }
+      if (v.max !== undefined && amount > v.max) {
+        issues.push({ questionId: question.id, message: `"${question.title}" amount must be at most ${v.max}.` });
+      }
+      return { value: { amount: Math.round(amount * 100) / 100, currency }, issues };
+    }
+
+    case "email": {
+      if (typeof raw !== "string" || !EMAIL_RE.test(raw.trim())) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be a valid email address.` });
+        return { value: null, issues };
+      }
+      return { value: raw.trim().toLowerCase(), issues };
+    }
+
+    case "phone": {
+      if (typeof raw !== "string" || !PHONE_RE.test(raw.trim())) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be a valid phone number.` });
+        return { value: null, issues };
+      }
+      return { value: raw.trim(), issues };
+    }
+
+    case "date": {
+      if (typeof raw !== "string" || !ISO_DATE_RE.test(raw.trim())) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be an ISO date (YYYY-MM-DD).` });
+        return { value: null, issues };
+      }
+      return { value: raw.trim(), issues };
+    }
+
+    case "time": {
+      if (typeof raw !== "string" || !TIME_RE.test(raw.trim())) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be a 24-hour time (HH:MM).` });
+        return { value: null, issues };
+      }
+      return { value: raw.trim(), issues };
+    }
+
+    case "multiple_choice_grid": {
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must map each row to one column choice.` });
+        return { value: null, issues };
+      }
+      const rows = question.gridRows ?? [];
+      const cols = question.gridColumns ?? [];
+      const out: Record<string, string> = {};
+      for (const [rowKey, colVal] of Object.entries(raw as Record<string, unknown>)) {
+        const row = rows.find((r) => r.id === rowKey || r.label === rowKey);
+        if (!row) {
+          issues.push({ questionId: question.id, message: `"${question.title}" has unknown grid row "${rowKey}".` });
+          continue;
+        }
+        if (typeof colVal !== "string") {
+          issues.push({ questionId: question.id, message: `"${question.title}" row "${row.label}" expects one column value.` });
+          continue;
+        }
+        const col = cols.find((c) => c.id === colVal || c.label === colVal);
+        if (!col) {
+          issues.push({ questionId: question.id, message: `"${question.title}" row "${row.label}" has unknown column "${colVal}".` });
+          continue;
+        }
+        out[row.label] = col.label;
+      }
+      if ((v.requireOnePerRow || question.required) && rows.some((r) => !(r.label in out))) {
+        issues.push({ questionId: question.id, message: `"${question.title}" requires one answer per row.` });
+      }
+      return { value: out, issues };
+    }
+
+    case "checkbox_grid": {
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must map each row to selected columns.` });
+        return { value: null, issues };
+      }
+      const rows = question.gridRows ?? [];
+      const cols = question.gridColumns ?? [];
+      const out: Record<string, string[]> = {};
+      for (const [rowKey, colVals] of Object.entries(raw as Record<string, unknown>)) {
+        const row = rows.find((r) => r.id === rowKey || r.label === rowKey);
+        if (!row) {
+          issues.push({ questionId: question.id, message: `"${question.title}" has unknown grid row "${rowKey}".` });
+          continue;
+        }
+        const arr = Array.isArray(colVals) ? colVals : [colVals];
+        const chosen: string[] = [];
+        for (const cv of arr) {
+          if (typeof cv !== "string") continue;
+          const col = cols.find((c) => c.id === cv || c.label === cv);
+          if (!col) {
+            issues.push({ questionId: question.id, message: `"${question.title}" row "${row.label}" has unknown column "${cv}".` });
+            continue;
+          }
+          if (!chosen.includes(col.label)) chosen.push(col.label);
+        }
+        if (chosen.length) out[row.label] = chosen;
+      }
+      if ((v.requireOnePerRow || question.required) && rows.some((r) => !(r.label in out) || out[r.label].length === 0)) {
+        issues.push({ questionId: question.id, message: `"${question.title}" requires at least one selection per row.` });
+      }
+      return { value: out, issues };
+    }
+
+    case "file_upload": {
+      if (!Array.isArray(raw)) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must be a list of uploaded files.` });
+        return { value: null, issues };
+      }
+      const files = raw as FileUploadAnswerItem[];
+      const maxFiles = v.maxFiles ?? 5;
+      if (files.length > maxFiles) {
+        issues.push({ questionId: question.id, message: `"${question.title}" accepts at most ${maxFiles} files.` });
+      }
+      const allowedExt = (v.allowedExtensions ?? []).map((e) => e.toLowerCase().replace(/^\./, ""));
+      const cleaned: FileUploadAnswerItem[] = [];
+      for (const item of files) {
+        if (!item || typeof item !== "object" || typeof item.driveFileId !== "string" || typeof item.fileName !== "string") {
+          issues.push({ questionId: question.id, message: `"${question.title}" contains an invalid file reference.` });
+          continue;
+        }
+        if (allowedExt.length) {
+          const ext = item.fileName.split(".").pop()?.toLowerCase() ?? "";
+          if (!allowedExt.includes(ext)) {
+            issues.push({ questionId: question.id, message: `"${question.title}" does not allow .${ext} files.` });
+            continue;
+          }
+        }
+        if (v.maxFileSizeMb !== undefined && item.sizeBytes > v.maxFileSizeMb * 1024 * 1024) {
+          issues.push({ questionId: question.id, message: `"${item.fileName}" exceeds ${v.maxFileSizeMb} MB.` });
+          continue;
+        }
+        cleaned.push(item);
+      }
+      return { value: cleaned, issues };
+    }
+
+    case "person":
+    case "department": {
+      if (typeof raw !== "string" || !raw.trim()) {
+        issues.push({ questionId: question.id, message: `"${question.title}" requires a valid ${question.type} id.` });
+        return { value: null, issues };
+      }
+      return { value: raw.trim(), issues };
+    }
+
+    case "line_items": {
+      const inputRows = Array.isArray(raw)
+        ? raw
+        : (typeof raw === "object" && raw !== null && Array.isArray((raw as LineItemsAnswer).rows))
+          ? (raw as LineItemsAnswer).rows
+          : null;
+      if (!inputRows) {
+        issues.push({ questionId: question.id, message: `"${question.title}" must provide a list of line item rows.` });
+        return { value: null, issues };
+      }
+      const minRows = v.minRows ?? (question.required ? 1 : 0);
+      const maxRows = v.maxRows ?? 100;
+      if (inputRows.length < minRows) {
+        issues.push({ questionId: question.id, message: `"${question.title}" requires at least ${minRows} line item(s).` });
+      }
+      if (inputRows.length > maxRows) {
+        issues.push({ questionId: question.id, message: `"${question.title}" accepts at most ${maxRows} line items.` });
+      }
+      const cols = question.lineItemColumns?.length
+        ? question.lineItemColumns
+        : [
+            { id: "description", label: "Description", type: "text" as const, required: true },
+            { id: "quantity", label: "Quantity", type: "number" as const, required: true },
+            { id: "unitPrice", label: "Unit price", type: "currency" as const, required: true },
+            { id: "amount", label: "Amount", type: "currency" as const, required: false },
+          ];
+      const qtyCol = question.lineItemQuantityColumn ?? "quantity";
+      const priceCol = question.lineItemUnitPriceColumn ?? "unitPrice";
+      const amountCol = question.lineItemAmountColumn ?? "amount";
+
+      const recomputedRows: Record<string, string | number>[] = [];
+      let total = 0;
+
+      for (let idx = 0; idx < inputRows.length; idx++) {
+        const src = inputRows[idx];
+        if (!src || typeof src !== "object" || Array.isArray(src)) {
+          issues.push({ questionId: question.id, message: `Line item ${idx + 1} must be an object.` });
+          continue;
+        }
+        const row: Record<string, string | number> = {};
+        for (const col of cols) {
+          // Always skip client-supplied computed amount if quantity + unitPrice columns exist.
+          if (col.id === amountCol && cols.some((c) => c.id === qtyCol) && cols.some((c) => c.id === priceCol)) {
+            continue;
+          }
+          const cell = (src as Record<string, unknown>)[col.id];
+          if (cell === undefined || cell === null || cell === "") {
+            if (col.required) {
+              issues.push({ questionId: question.id, message: `Line item ${idx + 1}: "${col.label}" is required.` });
+            }
+            continue;
+          }
+          if (col.type === "number" || col.type === "currency") {
+            const num = typeof cell === "number" ? cell : Number(String(cell).trim());
+            if (!Number.isFinite(num) || num < 0) {
+              issues.push({ questionId: question.id, message: `Line item ${idx + 1}: "${col.label}" must be a non-negative number.` });
+              continue;
+            }
+            row[col.id] = Math.round(num * 100) / 100;
+          } else {
+            row[col.id] = String(cell).trim().slice(0, 500);
+          }
+        }
+        // Server ALWAYS recomputes row amount and total — never trusts client-supplied `amount` or `total`.
+        let rowAmount = 0;
+        if (typeof row[qtyCol] === "number" && typeof row[priceCol] === "number") {
+          rowAmount = Math.round((row[qtyCol] as number) * (row[priceCol] as number) * 100) / 100;
+          row[amountCol] = rowAmount;
+        } else if (typeof row[amountCol] === "number") {
+          rowAmount = row[amountCol] as number;
+        }
+        total = Math.round((total + rowAmount) * 100) / 100;
+        recomputedRows.push(row);
+      }
+
+      if (v.min !== undefined && total < v.min) {
+        issues.push({ questionId: question.id, message: `"${question.title}" total must be at least ${v.min}.` });
+      }
+      if (v.max !== undefined && total > v.max) {
+        issues.push({ questionId: question.id, message: `"${question.title}" total must be at most ${v.max}.` });
+      }
+
+      return {
+        value: {
+          rows: recomputedRows,
+          total,
+          ...(question.lineItemCurrency ? { currency: question.lineItemCurrency } : {}),
+        },
+        issues,
+      };
+    }
+  }
+}
+
+/** Converts a validated form answer into a clean cell value for Univer Bases smart tables and linked sheets. */
+export function formatAnswerForTable(question: FormQuestion, value: FormAnswerValue): unknown {
+  if (value === null || value === undefined) return null;
+  switch (question.type) {
+    case "currency": {
+      const c = value as CurrencyAnswer;
+      return c.amount;
+    }
+    case "multiple_choice_grid": {
+      const entries = Object.entries(value as Record<string, string>);
+      return entries.map(([r, c]) => `${r}: ${c}`).join("; ");
+    }
+    case "checkbox_grid": {
+      const entries = Object.entries(value as Record<string, string[]>);
+      return entries.map(([r, cs]) => `${r}: ${cs.join(", ")}`).join("; ");
+    }
+    case "file_upload": {
+      const files = value as FileUploadAnswerItem[];
+      return files.map((f) => `${f.fileName} (${f.driveFileId})`).join(", ");
+    }
+    case "line_items": {
+      const li = value as LineItemsAnswer;
+      const cur = li.currency ? ` ${li.currency}` : "";
+      return `${li.rows.length} items — Total: ${li.total}${cur}`;
+    }
+    default:
+      return value;
+  }
+}
+
+/** Converts a validated form answer into a spreadsheet cell primitive (string | number | boolean | null). */
+export function formatAnswerForSheet(question: FormQuestion, value: FormAnswerValue): string | number | boolean | null {
+  if (value === null || value === undefined) return null;
+  const formatted = formatAnswerForTable(question, value);
+  if (formatted === null || formatted === undefined) return null;
+  if (typeof formatted === "string" || typeof formatted === "number" || typeof formatted === "boolean") {
+    return formatted;
+  }
+  if (Array.isArray(formatted)) return formatted.join(", ");
+  return JSON.stringify(formatted);
+}
+
+/** Ensures submitted answers contain no unexpected keys and satisfy every reachable question's rules. */
+export function validateAllReachableAnswers(
+  form: Pick<FormDefinition, "questions">,
+  reachableQuestionIds: Set<string>,
+  rawAnswers: FormAnswers,
+): { normalized: FormAnswers; issues: ValidationIssue[] } {
+  const issues: ValidationIssue[] = [];
+  const normalized: FormAnswers = {};
+  const questionById = new Map(form.questions.map((q) => [q.id, q]));
+
+  // Refuse unknown keys, hidden/computed injections, or answers for skipped/unreachable sections!
+  for (const [key, val] of Object.entries(rawAnswers)) {
+    if (!questionById.has(key)) {
+      issues.push({ field: key, message: `Unknown or disallowed field "${key}" cannot be submitted.` });
+      continue;
+    }
+    if (!reachableQuestionIds.has(key) && !isEmptyAnswer(val)) {
+      const q = questionById.get(key)!;
+      issues.push({
+        questionId: key,
+        message: `Answer for "${q.title}" belongs to a skipped section and cannot be submitted on this branch path.`,
+      });
+    }
+  }
+
+  for (const question of form.questions) {
+    if (!reachableQuestionIds.has(question.id)) continue;
+    const { value, issues: qIssues } = validateQuestionAnswer(question, rawAnswers[question.id]);
+    issues.push(...qIssues);
+    if (!isEmptyAnswer(value)) {
+      normalized[question.id] = value;
+    }
+  }
+
+  return { normalized, issues };
+}

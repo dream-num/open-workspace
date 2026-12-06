@@ -1,0 +1,26 @@
+{
+  "name": "@open-workspace/forms-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Forms on the server: 1:1 smart table binding, branching validation, quizzes, 4-audience permissions, public challenges, AI drafting",
+  "exports": {
+    ".": "./index.ts",
+    "./repository": "./repository.ts",
+    "./testing": "./testing.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/forms-contracts": "workspace:*",
+    "@open-workspace/intl": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [
+      {
+        "export": "forms",
+        "order": 152
+      }
+    ]
+  }
+}

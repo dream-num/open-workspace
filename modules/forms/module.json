@@ -1,0 +1,15 @@
+{
+  "name": "Forms",
+  "description": "Surveys, questionnaires and quizzes bound 1:1 to smart tables.",
+  "order": 42,
+  "requires": [
+    "drive",
+    "office"
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "表单",
+      "description": "与智能多维表格 1:1 绑定的调研表单、问卷与测验。"
+    }
+  }
+}

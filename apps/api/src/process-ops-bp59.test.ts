@@ -1463,7 +1463,21 @@ for (const engine of engines) {
         "Finding #5: observed p95 trace latency > latencyCeilingMs must skip slow specialist");
       assert.equal(resolvedLat.primary?.model, "baseline-v1", "Finding #5: fast fallback model must be selected");
 
-      // Wire specialist fallback capture test: failing primary specialist + working role fallback -> captures "edited" outcome!
+      // Round 2 Fix #2: updating useId or clearing evalReleaseId on a task with an existing overrideModel MUST return 412!
+      assert.equal((await capability("models.task.upsert", {
+        id: "sub-inherited-task",
+        useId: "copilot.chat",
+        name: "Sub Inherited Task (changed useId)",
+      }, ada)).status, 412, "Round 2 #2: changing useId on a task with an existing overrideModel must re-check replay gate and fail (412)");
+      assert.equal((await capability("models.task.upsert", {
+        id: "sub-inherited-task",
+        useId: "modelsfixture.summary",
+        name: "Sub Inherited Task (cleared evalReleaseId)",
+        evalReleaseId: "",
+      }, ada)).status, 412, "Round 2 #2: clearing evalReleaseId on a task with an existing overrideModel must fail (412)");
+
+      // Wire specialist fallback capture test (Round 2 Fix #1): failing primary specialist + working role fallback ->
+      // captures structure-only private sample under the calling use's actual module (`modelsfixture`), NEVER raw prompt/output or `org_wide`!
       const failSpecConn = await ok<{ id: string }>("models.connection.create", {
         preset: "openai-compatible",
         name: "Specialist Fallback Primary",
@@ -1501,13 +1515,34 @@ for (const engine of engines) {
         createdAt: Date.now(),
         updatedAt: Date.now(),
       });
-      const beforeFallbackCaptures = (await database.learning.listCaptures("default", { userId: "bob", app: "models" })).length;
-      const fallbackCall = await ok<{ summary: string }>("modelsfixture.text.summarize", { text: "Trigger specialist fallback" }, bob);
+      const beforeFallbackCaptures = (await database.learning.listCaptures("default", { userId: "bob", app: "modelsfixture" })).length;
+      const fallbackCall = await ok<{ summary: string }>("modelsfixture.text.summarize", { text: "Confidential board memo secret" }, bob);
       assert.match(fallbackCall.summary, /Model\[baseline-v1\]/, "Live call must succeed via fallback model");
-      const afterFallbackCaptures = await database.learning.listCaptures("default", { userId: "bob", app: "models" });
-      assert.ok(afterFallbackCaptures.length > beforeFallbackCaptures,
-        "Finding #5: specialist fallback must automatically record candidate training sample via recordSpecialistFallback");
-      assert.ok(afterFallbackCaptures.some((c) => c.objectTypes.includes("live-fallback-task") && c.outcome === "edited"));
+      const afterFallbackCaptures = await database.learning.listCaptures("default", { userId: "bob", app: "modelsfixture" });
+      assert.equal(afterFallbackCaptures.length, beforeFallbackCaptures + 1,
+        "Round 2 #1: specialist fallback must record candidate training sample under calling use's actual module (modelsfixture)");
+      const recordedFallback = afterFallbackCaptures.find((c) => c.objectTypes.includes("live-fallback-task"));
+      assert.ok(recordedFallback, "Fallback sample must carry ModelTask/taskId metadata");
+      assert.equal(recordedFallback!.app, "modelsfixture");
+      assert.equal(recordedFallback!.outcome, "edited");
+      assert.equal(recordedFallback!.audience, "private", "Round 2 #1: live fallback capture must stay private (never org_wide)");
+      assert.equal(recordedFallback!.captureMode, "structure_only", "Round 2 #1: live fallback capture must be structure_only");
+      assert.equal(recordedFallback!.content, undefined, "Round 2 #1: live fallback capture must NEVER persist raw prompt/output text");
+
+      // Turning structureCapture + contentCapture OFF for app `modelsfixture` on Sales MUST block fallback capture completely!
+      await ok("models.learning.policy.set", {
+        scopeType: "department",
+        scopeId: sales.id,
+        app: "modelsfixture",
+        structureCapture: false,
+        contentCapture: false,
+      }, ada);
+      const countBeforeDisabledApp = (await database.learning.listCaptures("default", { userId: "bob", app: "modelsfixture" })).length;
+      const fallbackBlockedCall = await ok<{ summary: string }>("modelsfixture.text.summarize", { text: "Should not capture when app disabled" }, bob);
+      assert.match(fallbackBlockedCall.summary, /Model\[baseline-v1\]/);
+      const countAfterDisabledApp = (await database.learning.listCaptures("default", { userId: "bob", app: "modelsfixture" })).length;
+      assert.equal(countAfterDisabledApp, countBeforeDisabledApp,
+        "Round 2 #1: disabling structureCapture & contentCapture for modelsfixture must block fallback capture completely");
 
       // -----------------------------------------------------------------------
       // Finding #6: Subtree aggregation in models.process.{metrics,map}

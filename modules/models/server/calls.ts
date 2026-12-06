@@ -148,15 +148,13 @@ export interface CallsOptions {
     promptText?: string;
     outputText?: string;
   }): Promise<void>;
-  /** Triggered when a primary model candidate fails and a fallback candidate succeeds (BP59 Part L.3 specialist fallback capture). */
+  /** Triggered when a primary model candidate fails and a fallback candidate succeeds (BP59 Part L.3 specialist fallback capture — metadata only, never raw prompt/output). */
   onFallbackSucceeded?(fallback: {
     context: ExecutionContext;
     useId: string;
     primaryModel: ModelRef;
     fallbackModel: ModelRef;
     reason: string;
-    promptText?: string;
-    fallbackOutput?: string;
   }): Promise<void>;
   /** Rules-only degradation notifier when primary and all fallbacks fail (BP59 Part M.8). */
   onProviderUnavailable?(context: ExecutionContext, useId: string, reason: string): Promise<void>;
@@ -766,19 +764,12 @@ export function createCalls(options: CallsOptions): Calls {
         if (outcome.ok) {
           const { result } = outcome;
           if (index > 0 && options.onFallbackSucceeded && list[0]) {
-            const promptMsg = generate?.messages.findLast((m) => m.role === "user");
-            const promptText = promptMsg
-              ? (typeof promptMsg.content === "string" ? promptMsg.content : promptMsg.content.map((p) => (p.type === "text" ? p.text : "")).join(" "))
-              : undefined;
-            const fallbackOutput = !Array.isArray(result) && "text" in result && typeof result.text === "string" ? result.text : undefined;
             await options.onFallbackSucceeded({
               context,
               useId,
               primaryModel: { connection: list[0].connection.id, model: list[0].model.model },
               fallbackModel: { connection: candidate.connection.id, model: candidate.model.model },
               reason: last || "primary model failed",
-              ...(promptText ? { promptText } : {}),
-              ...(fallbackOutput ? { fallbackOutput } : {}),
             }).catch(() => undefined);
           }
           return notices.length && !Array.isArray(result) && ("usage" in result || operation === "draw") ? { ...result, notices } : result;

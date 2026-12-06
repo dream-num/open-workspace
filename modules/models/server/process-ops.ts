@@ -4,7 +4,7 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { DEFAULT_DEIDENTIFICATION_RULES, type LearningSensitivityTag } from "@open-workspace/core/learning";
+import { DEFAULT_DEIDENTIFICATION_RULES, type LearningAudience, type LearningSensitivityTag } from "@open-workspace/core/learning";
 import {
   AI_RELEASE_STATUSES,
   DEFAULT_REPLAY_TOLERANCE,
@@ -263,8 +263,6 @@ export interface ProcessOpsService {
     primaryModel: ModelRefContract;
     fallbackModel: ModelRefContract;
     reason: string;
-    promptText?: string;
-    fallbackOutput?: string;
   }): Promise<void>;
   recordSpecialistFallback(input: {
     context: ExecutionContext;
@@ -273,6 +271,10 @@ export interface ProcessOpsService {
     specialistModel: ModelRefContract;
     fallbackModel: ModelRefContract;
     reason: string;
+    audience?: LearningAudience;
+    sourceResourceType?: string;
+    sourceResourceId?: string;
+    sensitivityLabels?: LearningSensitivityTag[];
     promptText?: string;
     specialistOutput?: string;
     fallbackOutput?: string;
@@ -1350,8 +1352,8 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
 
   /**
    * L.3: Invoked automatically when a live model call's primary candidate fails and a fallback succeeds.
-   * If the failed primary was a specialist override (task card or release task/use override), captures a
-   * candidate training sample for the next training cycle.
+   * Records a structure-only (`audience: "private"`, no raw prompt/output text) candidate sample under
+   * the calling use's actual module so private/confidential/held text is never laundered into org_wide captures.
    */
   async function handleModelFallback(input: {
     context: ExecutionContext;
@@ -1359,8 +1361,6 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     primaryModel: ModelRefContract;
     fallbackModel: ModelRefContract;
     reason: string;
-    promptText?: string;
-    fallbackOutput?: string;
   }) {
     if (sandboxReleaseOverride.getStore()) return;
     const tasks = await repository.listTasks(input.context.workspace, input.useId);
@@ -1381,8 +1381,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         specialistModel: input.primaryModel,
         fallbackModel: input.fallbackModel,
         reason: input.reason,
-        ...(input.promptText ? { promptText: input.promptText } : {}),
-        ...(input.fallbackOutput ? { fallbackOutput: input.fallbackOutput } : {}),
+        audience: "private",
       });
       return;
     }
@@ -1393,8 +1392,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       specialistModel: input.primaryModel,
       fallbackModel: input.fallbackModel,
       reason: input.reason,
-      ...(input.promptText ? { promptText: input.promptText } : {}),
-      ...(input.fallbackOutput ? { fallbackOutput: input.fallbackOutput } : {}),
+      audience: "private",
     });
   }
 
@@ -1406,20 +1404,30 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     specialistModel: ModelRefContract;
     fallbackModel: ModelRefContract;
     reason: string;
+    audience?: LearningAudience;
+    sourceResourceType?: string;
+    sourceResourceId?: string;
+    sensitivityLabels?: LearningSensitivityTag[];
     promptText?: string;
     specialistOutput?: string;
     fallbackOutput?: string;
   }) {
     if (!capturePort) return;
+    const app = declaredUses.get(input.useId)?.module ?? input.useId.split(".")[0] ?? "models";
+    const audience: LearningAudience = input.audience ?? "private";
+    const includeContent = audience === "org_wide" && Boolean(input.promptText || input.specialistOutput || input.fallbackOutput);
     await capturePort.recordAiOutcome(input.context, {
-      app: "models",
+      app,
       outcome: "edited",
       modelId: input.specialistModel.model,
       provider: input.specialistModel.connection,
       capabilityIds: ["models.task.resolve", input.useId],
       objectTypes: ["ModelTask", input.taskId],
-      audience: "org_wide",
-      ...(input.promptText || input.specialistOutput || input.fallbackOutput
+      audience,
+      ...(input.sourceResourceType ? { sourceResourceType: input.sourceResourceType } : {}),
+      ...(input.sourceResourceId ? { sourceResourceId: input.sourceResourceId } : {}),
+      ...(input.sensitivityLabels ? { sensitivityLabels: input.sensitivityLabels } : {}),
+      ...(includeContent
         ? {
             content: {
               ...(input.promptText ? { prompt: input.promptText } : {}),
@@ -3432,9 +3440,14 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       const resolvedEvalReleaseId = input.evalReleaseId !== undefined ? input.evalReleaseId.trim() : existing?.evalReleaseId;
       const needs = declared.declaration.needs ?? [];
 
-      // L.3 Replay Gate + Model Validation (Finding #5): specialist overrides MUST be validated against enabled
-      // models/allowedModels AND backed by a replay-passed/rolling-out/active release containing that override!
-      if (input.overrideModel !== undefined && input.overrideModel !== null && overrideConn && overrideMod) {
+      // L.3 Replay Gate + Model Validation: whenever an override is present and overrideModel, evalReleaseId,
+      // or useId is created/changed, re-validate enabled models/allowedModels AND the replay-passed release!
+      const mustValidateOverride = Boolean(
+        overrideConn
+        && overrideMod
+        && (input.overrideModel !== undefined || input.evalReleaseId !== undefined || !existing || existing.useId !== input.useId),
+      );
+      if (mustValidateOverride && overrideConn && overrideMod) {
         await validateModelRef(context.workspace, { connection: overrideConn, model: overrideMod }, declared.declaration.kind, needs);
         if (!resolvedEvalReleaseId) {
           throw precondition("Setting a specialist task override requires evalReleaseId referencing a replay-passed AI release containing that override (Part L.3).");
@@ -3445,15 +3458,21 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         }
         const matchesOverride = Object.entries(evalRel.config.taskOverrides ?? {}).some(
           ([k, ov]) =>
-            (k === id || ov.taskId === id || ov.useId === input.useId)
+            ov.useId === input.useId
+            && (k === id || ov.taskId === id)
             && ov.model.connection === overrideConn
             && ov.model.model === overrideMod,
         );
         if (!matchesOverride) {
-          throw precondition(`Release "${resolvedEvalReleaseId}" does not contain the specialist task override ${overrideConn}/${overrideMod} for task "${id}" (Part L.3).`);
+          throw precondition(`Release "${resolvedEvalReleaseId}" does not contain the specialist task override ${overrideConn}/${overrideMod} for task "${id}" and use "${input.useId}" (Part L.3).`);
         }
       }
-      if (input.fallbackModel !== undefined && input.fallbackModel !== null && fbConn && fbMod) {
+      const mustValidateFallback = Boolean(
+        fbConn
+        && fbMod
+        && (input.fallbackModel !== undefined || !existing || existing.useId !== input.useId),
+      );
+      if (mustValidateFallback && fbConn && fbMod) {
         await validateModelRef(context.workspace, { connection: fbConn, model: fbMod }, declared.declaration.kind, needs);
       }
 

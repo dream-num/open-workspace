@@ -6,7 +6,8 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { localizationSettingKeys } from "@open-workspace/core/localization-settings";
 import { administers } from "@open-workspace/core/organization";
-import { ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, grantedAdminPrivilege, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import { MINIMUM_GROUP_SIZE_SETTING_KEY, validateMinimumGroupSize } from "@open-workspace/core/privacy";
+import { ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, grantedAdminPrivilege, isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf, type ChangeRequest, type ConfigContext, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { AUDIT_LOG, noteAudit } from "@open-workspace/server-core/audit";
@@ -16,6 +17,7 @@ import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/membe
 import { LOCALIZATION, type LocalizationService } from "@open-workspace/server-core/localization";
 import { PLATFORM_API, SERVICE_LABELS, type ServerModule } from "@open-workspace/server-core/module";
 import { MONITORING_HEALTH } from "@open-workspace/server-core/monitoring";
+import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { INDEXING_CONTROLS } from "@open-workspace/server-core/knowledge";
@@ -348,11 +350,35 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
     "admin.setting.preview": async (input: Change, context: ExecutionContext) => {
       const { scope, at } = await target(input, context);
       settable(input.key, scope);
+      if (input.key === MINIMUM_GROUP_SIZE_SETTING_KEY) {
+        if (!isUnrestrictedOrgAdmin(context)) {
+          const privScope = await adminPrivileges?.scopeForPrivileges(context, ["organization.privacy.manage"]);
+          if (privScope?.mode !== "organization") {
+            throw new WorkspaceError("forbidden", "Changing the minimum group size requires the organization.privacy.manage privilege.");
+          }
+        }
+        if (input.value !== undefined) {
+          const checked = validateMinimumGroupSize(input.value);
+          if (!checked.ok) throw new WorkspaceError("invalid_input", checked.error);
+        }
+      }
       return configuration.preview(input.key, scope, at, request(input, context));
     },
     "admin.setting.change": async (input: Change, context: ExecutionContext) => {
       const { scope, at, adminScope } = await target(input, context);
       settable(input.key, scope);
+      if (input.key === MINIMUM_GROUP_SIZE_SETTING_KEY) {
+        if (!isUnrestrictedOrgAdmin(context)) {
+          const privScope = await adminPrivileges?.scopeForPrivileges(context, ["organization.privacy.manage"]);
+          if (privScope?.mode !== "organization") {
+            throw new WorkspaceError("forbidden", "Changing the minimum group size requires the organization.privacy.manage privilege.");
+          }
+        }
+        if (input.value !== undefined) {
+          const checked = validateMinimumGroupSize(input.value);
+          if (!checked.ok) throw new WorkspaceError("invalid_input", checked.error);
+        }
+      }
       const change = request(input, context);
       if (scope === "department") {
         if (!context.scopes.includes("write")) throw new WorkspaceError("forbidden", "Changing department policy requires write access.");
@@ -384,6 +410,12 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
             source: "admin",
             ...(input.departmentId ? { departmentId: input.departmentId } : {}),
           },
+        });
+      }
+      if (input.key === MINIMUM_GROUP_SIZE_SETTING_KEY) {
+        noteAudit(context, {
+          service: "organization",
+          resource: { workspace: context.workspace, type: "organization.privacy", id: MINIMUM_GROUP_SIZE_SETTING_KEY },
         });
       }
       return { own, effective: await effective(input.key, at) };
@@ -425,7 +457,7 @@ export const admin: ServerModule = {
     id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [CONFIGURATION, SETUP_REPOSITORY],
     provides: [SETUP],
-    optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, EXPORT_IMPORT_REPOSITORY, { ...DRIVE_IMPORT_PORT, lookup: "on-use" }, { ...CALENDAR_IMPORT_PORT, lookup: "on-use" }, { ...CONTACTS_IMPORT_PORT, lookup: "on-use" }, SECURITY_ALERT_REPOSITORY, POSTURE_SIGNALS, RETENTION_PORT, STORAGE_QUOTA_PORT, SERVICE_LABELS, MONITORING_HEALTH, REGION_POLICY],
+    optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, MINIMUM_GROUP_SIZE, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, EXPORT_IMPORT_REPOSITORY, { ...DRIVE_IMPORT_PORT, lookup: "on-use" }, { ...CALENDAR_IMPORT_PORT, lookup: "on-use" }, { ...CONTACTS_IMPORT_PORT, lookup: "on-use" }, SECURITY_ALERT_REPOSITORY, POSTURE_SIGNALS, RETENTION_PORT, STORAGE_QUOTA_PORT, SERVICE_LABELS, MONITORING_HEALTH, REGION_POLICY],
     configuration: translateSettings(dataExportSettings, { "zh-CN": settingsZhCN }),
     privileges: [
       {
@@ -448,9 +480,11 @@ export const admin: ServerModule = {
       {
         id: "audit.read",
         name: "Audit logs",
-        description: "Reads and exports workspace audit logs organization-wide or scoped to assigned departments.",
+        description: "Reads and exports workspace audit logs and cross-app access reviews organization-wide or scoped to assigned departments.",
         acts: ["read", "export"],
         resourceKinds: ["admin.audit"],
+        capabilities: ["authorization.review.byPerson", "authorization.review.bySubject", "authorization.review.export", "admin.whoCan"],
+        crossModule: true,
         departmentScopable: true,
       },
       {
@@ -505,9 +539,10 @@ export const admin: ServerModule = {
       {
         id: "admin.access.read",
         name: "Access explanations",
-        description: "Explains effective resource access for any member in the organization.",
+        description: "Explains effective resource access for any member in the organization and discovers privilege holders.",
         acts: ["read"],
         resourceKinds: ["authorization.grant"],
+        capabilities: ["admin.whoCan"],
         departmentScopable: false,
       },
       {
@@ -551,6 +586,22 @@ export const admin: ServerModule = {
         departmentScopable: false,
         deploymentOnly: true,
       },
+    ],
+    resourceRoles: [
+      { resourceKind: "admin.setting", label: "Organization or department setting", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "admin.setup", label: "First-run setup checklist", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "admin.brand", label: "Organization branding", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "admin.audit", label: "Audit log", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "admin.report", label: "Organization report", roles: [{ role: "viewer", coreRole: "viewer" }] },
+      { resourceKind: "admin.alert", label: "Security alert", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "admin.export", label: "Organization data export", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "admin.import", label: "Archive import job", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "admin.retention", label: "Retention rule & legal hold", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "admin.security.posture", label: "Security posture", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "admin.storage", label: "Storage quota & usage", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "admin.indexing", label: "Search indexing control", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "admin.role", label: "Administrator role", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "admin.role.assignment", label: "Administrator role assignment", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
     ],
     events: [departmentSettingChanged, groupSettingChanged, groupExceptionOrderChanged, brandChanged, setupStepChanged, ...Object.values(adminRoleEvents), ...Object.values(dataExportEvents), ...Object.values(exportImportEvents), ...Object.values(securityAlertEvents), ...Object.values(retentionEvents), ...Object.values(storageEvents)],
   },
@@ -608,8 +659,8 @@ export const admin: ServerModule = {
       memberships: services.find(MEMBERSHIPS), identity: () => services.find(IDENTITY) });
     services.provide(SETUP, setup.setup);
     setup.serve(context.app);
-    // Organization reports (trends, app adoption, member/admin activity) and security Alert Center (BP16).
-    const reports = reportCapabilities({ audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS), adminPrivileges, now: context.now });
+    // Organization reports (trends, app adoption, member/admin activity) and security Alert Center (BP16 + Part S.1).
+    const reports = reportCapabilities({ audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS), adminPrivileges, minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE), now: context.now });
     const adminRoles = adminRoleServiceCapabilities({
       privileges: adminPrivileges,
       repository: services.find(ADMIN_ROLE_REPOSITORY),

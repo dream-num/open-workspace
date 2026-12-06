@@ -70,6 +70,10 @@ export const todos: ServerModule = {
     id: "todos", version: "0.1.0", platform: PLATFORM_API, requires: [TODO_REPOSITORY, EVENTS],
     provides: [MEETING_TODOS, PERSONAL_TASK_RULES, SPACE_TODOS], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }],
     configuration: settings, events: Object.values(todoEvents),
+    resourceRoles: [
+      { resourceKind: "todos.list", label: "Task list", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "todos.todo", label: "Task item", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+    ],
   },
   start(server, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

@@ -45,6 +45,11 @@ export const localization: ServerModule = {
         departmentScopable: false,
       },
     ],
+    resourceRoles: [
+      { resourceKind: "localization.catalog", label: "Language pack catalog", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "localization.glossary", label: "Organization glossary", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "localization.preferences", label: "Locale preferences", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+    ],
   },
   async start(_context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

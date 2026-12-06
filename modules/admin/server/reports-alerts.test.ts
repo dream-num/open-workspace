@@ -106,6 +106,7 @@ test("reports aggregate trends, app adoption, member/admin activity with injecta
   const trends = await caps.get("admin.report.trends")!.run({ days: 3 }, adminCtx()) as OrganizationTrendReport;
   assert.equal(trends.workspace, "org-a");
   assert.equal(trends.days, 3);
+  assert.ok(trends.series && trends.totals);
   assert.equal(trends.series.length, 3);
   assert.equal(trends.totals.totalEvents, 7);
   assert.equal(trends.totals.activeUsers, 3);
@@ -120,6 +121,7 @@ test("reports aggregate trends, app adoption, member/admin activity with injecta
   const apps = await caps.get("admin.report.apps")!.run({ days: 7 }, adminCtx()) as AppAdoptionReport;
   assert.equal(apps.totalMembers, 3);
   assert.equal(apps.activeMembers, 3);
+  assert.ok(apps.apps);
   const drive = apps.apps.find((a) => a.app === "drive")!;
   assert.equal(drive.activeUsers, 3);
   assert.equal(drive.adoptionRate, 1);
@@ -147,6 +149,7 @@ test("reports aggregate trends, app adoption, member/admin activity with injecta
   // Advance clock by 30 days so old events fall outside 7-day window.
   clock += 30 * DAY_MS;
   const emptyTrends = await caps.get("admin.report.trends")!.run({ days: 7 }, adminCtx()) as OrganizationTrendReport;
+  assert.ok(emptyTrends.totals);
   assert.equal(emptyTrends.totals.totalEvents, 0);
 });
 

@@ -380,7 +380,7 @@ export function adminRoleServiceCapabilities(options: {
               if (ineligible === "automatic_group") {
                 throw new WorkspaceError(
                   "conflict",
-                  "Cannot assign an administrator role to an automatic or non-standard group (such as a department group), or a group nesting one.",
+                  "Cannot assign an administrator role to an automatic or non-standard group (such as a department group or dynamic group), or a group nesting one.",
                 );
               }
               if (ineligible === "self_join") {
@@ -504,6 +504,66 @@ export function adminRoleServiceCapabilities(options: {
           resource: { workspace: context.workspace, type: ADMIN_ROLE_ASSIGNMENT_RESOURCE, id },
         });
         return { revoked: id };
+      },
+    ),
+
+    {
+      definition: adminRoleCapabilities.me,
+      availability: async (context: ExecutionContext) => (
+        context.role === "guest" || context.actor.kind !== "person"
+          ? { state: "not_enabled" as const, reason: "Administrative standing is only available to active organization members." }
+          : { state: "ready" as const }
+      ),
+      run: (async (_input: Record<string, never>, context: ExecutionContext) => {
+        if (context.role === "guest" || context.actor.kind !== "person") {
+          throw new WorkspaceError("forbidden", "Administrative standing is only available to active organization members.");
+        }
+        const { service } = requireService();
+        return service.myStanding(context);
+      }) as Capability["run"],
+    },
+
+    make<{ privilege: string; departmentId?: string }>(
+      adminRoleCapabilities.whoCan,
+      async (input, context) => {
+        const { service } = requireService();
+        const privilege = input.privilege.trim();
+        if (!privilege) {
+          throw new WorkspaceError("invalid_input", "Specify a privilege id to look up.");
+        }
+        const departmentId = input.departmentId?.trim() || undefined;
+        // Require org-wide admin/privilege for organization-wide lookup, or matching department scope for department lookup.
+        const unrestricted = await service.isUnrestrictedAdmin(context);
+        if (!unrestricted) {
+          const scope = await service.scopeForPrivileges(context, ["admin.roles.manage", "admin.access.read", "audit.read"]);
+          if (!scope) {
+            throw new WorkspaceError("forbidden", "Looking up who holds an administrative privilege requires admin.roles.manage, admin.access.read, or audit.read.");
+          }
+          if (scope.mode === "department") {
+            if (!departmentId) {
+              throw new WorkspaceError("forbidden", "Department-scoped administrators must specify a departmentId within their assigned scope when calling admin.whoCan.");
+            }
+            const allowedMembers = await service.scopedMemberIdsForPrivilege(
+              context.workspace,
+              context.actor.id,
+              ["admin.roles.manage", "audit.read"],
+              departmentId,
+            );
+            if (!allowedMembers) {
+              throw new WorkspaceError("forbidden", "You may inspect privilege holders only for departments within your assigned scope.");
+            }
+          }
+        }
+        const result = await service.whoCan(context.workspace, privilege, departmentId ? { departmentId } : undefined);
+        noteAudit(context, {
+          service: "admin",
+          resource: {
+            workspace: context.workspace,
+            type: ADMIN_ROLE_ASSIGNMENT_RESOURCE,
+            id: departmentId ? `${privilege}@${departmentId}` : privilege,
+          },
+        });
+        return result;
       },
     ),
   ];

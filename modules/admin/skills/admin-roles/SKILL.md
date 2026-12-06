@@ -23,6 +23,8 @@ Open Workspace {{version}}. Use this when an administrator inspects the declared
 - `capability:admin.role.list`: inspect all eight read-only prebuilt roles and existing organization custom roles.
 - `capability:admin.role.get`: inspect a single prebuilt or custom role definition by `id`.
 - `capability:admin.role.assignment.list`: inspect active role assignments (pass `mine: true` to view the caller's own active assignments, or filter by `roleId`, `principalId` or `departmentId`).
+- `capability:admin.me`: inspect the caller's own effective administrative standing (roles, privileges, organization-wide vs department scopes).
+- `capability:admin.whoCan`: inspect every active person holding a given declared privilege across the organization or over a specific `departmentId`.
 
 ## Steps
 

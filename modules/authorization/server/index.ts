@@ -2,6 +2,7 @@ import { accessSettingKeys, ORGANIZATION_ROLE_SUBJECT, roles, type AccessSetting
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
 import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
+import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { AUDIENCE_DEFAULTS } from "@open-workspace/core/audience";
 import { TARGET_AUDIENCE_SUBJECT } from "@open-workspace/core/groups";
 import { hkdfSync } from "node:crypto";
@@ -28,6 +29,7 @@ import { withinAudience } from "./audience.ts";
 import { AUDIENCE_REUSE_SECONDS, createAudiences } from "./audiences.ts";
 import { protectionOf } from "./protection.ts";
 import { ACCESS_REPOSITORY } from "./repository.ts";
+import { createAccessReview } from "./review.ts";
 import { createAuthorization, initialAgentTargets, type AccessPolicy } from "./service.ts";
 import settingsZhCN from "./settings.zh-CN.ts";
 
@@ -163,7 +165,7 @@ const grantList: CapabilityDefinition = {
 
 export const authorization: ServerModule = {
   manifest: {
-    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, TRUSTED_DOMAINS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS, SERVER_SKILLS],
+    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, TRUSTED_DOMAINS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS, SERVER_SKILLS],
     provides: [AUTHORIZATION, AUDIENCES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
       {
@@ -174,6 +176,20 @@ export const authorization: ServerModule = {
         resourceKinds: ["authorization.grant"],
         departmentScopable: false,
       },
+      {
+        id: "authorization.review.read",
+        name: "Cross-app Access Review",
+        description: "Inspects and exports cross-app access reviews by person or by group, organization role, department, or admin role.",
+        acts: ["read", "export"],
+        resourceKinds: ["authorization.review"],
+        departmentScopable: false,
+      },
+    ],
+    resourceRoles: [
+      { resourceKind: "authorization.grant", label: "Resource access grant", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "authorization.approval", label: "Protected content approval", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "authorization.protection", label: "Protected place rule", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "authorization.review", label: "Cross-app Access Review", roles: [{ role: "viewer", coreRole: "viewer" }] },
     ],
     events: [protectionEvent, {
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",
@@ -295,10 +311,18 @@ export const authorization: ServerModule = {
         memberships?.roles && (ids => memberships.roles!(workspace, ids)),
         memberships?.membersByAddress && (addresses => memberships.membersByAddress!(workspace, addresses))),
     });
+    const review = createAccessReview({
+      repository,
+      memberships,
+      orgRoles: () => services.find(ORGANIZATION_ROLES),
+      adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+      manifests: context.modules ?? [],
+      now: context.now,
+    });
     const capabilities: Capability[] = [{
       definition: grantList,
       run: (async (input: { subject: Subject }, context) => ({ grants: await service.grantedTo!(context, input.subject) })) as Capability["run"],
-    }, ...protection.capabilities];
+    }, ...protection.capabilities, ...review.capabilities];
     return { capabilities, close: () => audiences.close() };
   },
 };

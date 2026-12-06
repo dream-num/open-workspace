@@ -1323,6 +1323,11 @@ export const contacts: ServerModule = {
         departmentScopable: false,
       },
     ],
+    resourceRoles: [
+      { resourceKind: "contacts.list", label: "Contact list", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "contacts.contact", label: "Personal contact", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "contacts.external", label: "Shared external contact", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+    ],
   },
   start(host, services) {
     services.find(SERVER_SKILLS)?.add("contacts", new URL("../skills/", import.meta.url));

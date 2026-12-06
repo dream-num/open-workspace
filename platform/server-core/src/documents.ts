@@ -60,7 +60,7 @@ export interface Documents {
    * it there: covers, downloads, previews. Only the collaboration service writes this way, after a change it has
    * confirmed; it is not a way to change a document (DOC-02). `by` made the change, in the file's organization.
    */
-  mirror(by: Caller, id: string, content: SavedContent, collabRevision?: number): Promise<void>;
+  mirror(by: Caller, id: string, content: SavedContent, collabRevision?: number, options?: { skipVersionTracking?: boolean }): Promise<void>;
   /**
    * Returns the active approval lock on a file when locked, so collaborative editors and Office tools can
    * refuse edits with a clear 409 conflict (BP55 Step 1).

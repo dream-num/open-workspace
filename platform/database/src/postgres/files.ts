@@ -331,7 +331,7 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
     },
     async allLockedFiles(on, workspace) {
       return (await on.query<FileLockRow>(
-        "SELECT * FROM drive_file_locks WHERE workspace_id = $1 AND locked = 1 ORDER BY file_id",
+        `SELECT * FROM drive_file_locks WHERE workspace_id = $1 AND locked = 1 ORDER BY file_id COLLATE "C"`,
         [workspace],
       )).rows.map(fileLockFromRow);
     },
@@ -354,7 +354,7 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       let limitSql = "";
       if (filter.limit !== undefined) { params.push(filter.limit); limitSql = ` LIMIT $${params.length}`; }
       return (await on.query<FileApprovalRow>(
-        `SELECT * FROM drive_file_approvals WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id DESC${limitSql}`,
+        `SELECT * FROM drive_file_approvals WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id COLLATE "C" DESC${limitSql}`,
         params,
       )).rows.map(fileApprovalFromRow);
     },
@@ -387,7 +387,7 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
     async allFileApprovalSteps(on, workspace, approvalIds) {
       if (!approvalIds.length) return [];
       return (await on.query<FileApprovalStepRow>(
-        "SELECT * FROM drive_file_approval_steps WHERE workspace_id = $1 AND approval_id = ANY($2::text[]) ORDER BY approval_id ASC, step_order ASC",
+        `SELECT * FROM drive_file_approval_steps WHERE workspace_id = $1 AND approval_id = ANY($2::text[]) ORDER BY approval_id COLLATE "C" ASC, step_order ASC`,
         [workspace, approvalIds],
       )).rows.map(fileApprovalStepFromRow);
     },
@@ -408,7 +408,7 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       if (filter.fileId) { params.push(filter.fileId); clauses.push(`file_id = $${params.length}`); }
       if (filter.approvalId) { params.push(filter.approvalId); clauses.push(`approval_id = $${params.length}`); }
       return (await on.query<FileApprovalHistoryRow>(
-        `SELECT * FROM drive_file_approval_history WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC, id ASC`,
+        `SELECT * FROM drive_file_approval_history WHERE ${clauses.join(" AND ")} ORDER BY created_at ASC, id COLLATE "C" ASC`,
         params,
       )).rows.map(fileApprovalHistoryFromRow);
     },

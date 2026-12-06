@@ -15,6 +15,12 @@ export interface ServerConfigDefinition extends ConfigDefinition {
   minimumItems?: number;
   /** Keep the last version when a place clears its value. */
   retainResetVersion?: boolean;
+  /**
+   * When multiple group overrides apply with no explicit `config.exception.order` ranking them,
+   * resolve deterministically by picking the strictest value (`within`), while still permitting
+   * organization, department, and ranked group overrides in either direction.
+   */
+  restrictiveUnorderedGroups?: boolean;
 }
 
 /** A variable's text as the setting's value. An empty text means the variable is not set. */

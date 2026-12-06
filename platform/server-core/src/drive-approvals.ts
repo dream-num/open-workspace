@@ -26,7 +26,7 @@ export interface DriveApprovalsPort {
   /** Records an approver's decision on an active step of a file approval request. */
   decide(
     context: ExecutionContext,
-    input: { id: string; decision: "approved" | "declined"; comment?: string; stepId?: string },
+    input: { id: string; decision: "approved" | "declined"; comment?: string; stepId?: string; expectedVersion?: number },
   ): Promise<FileApprovalView>;
   /** Cancels a pending file approval request on behalf of the requester or file manager. */
   cancel(context: ExecutionContext, id: string, reason?: string): Promise<FileApprovalView>;

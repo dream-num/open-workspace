@@ -33,6 +33,8 @@ export interface Memberships {
    * address nobody proved is never taken for a member's. For a grant limited to the organization (AGP-020, AGP-025).
    */
   membersByAddress?(workspace: string, addresses: string[]): Promise<Map<string, WorkspaceRole>>;
+  /** Active member role for a profile email in `workspace` (case-insensitive, including link-joined members). */
+  memberRoleByEmail?(workspace: string, email: string): Promise<WorkspaceRole | undefined>;
   /**
    * Called each time someone signs in, once their account is stored. Accepts what the organizations' rules accept
    * for them: invitations to their verified address, a verified domain of theirs, an organization open to everyone

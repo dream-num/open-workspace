@@ -79,8 +79,14 @@ export interface RequestDraft {
   message?: string;
   fingerprint?: string;
   payload?: unknown;
-  /** Optional custom expiry timestamp in ms (e.g. a file approval's due date); falls back to organization request lifetime. */
+  /** Optional custom expiry timestamp in ms; falls back to organization request lifetime. */
   expiresAt?: number;
+  /**
+   * Whether organization administrators are appended as a fallback escalation stage.
+   * Defaults to the service's standard rule for `kind` and `context`. Set `false` for
+   * resource-scoped approvals (such as Drive file approvals) where only assigned approvers may decide.
+   */
+  escalateToAdministrators?: boolean;
   /**
    * When the newest request with the same key was made. The new one is made after it, so that it is the newest
    * however soon it follows: a request taken back and asked anew in the same millisecond is still found as the new one.
@@ -88,10 +94,11 @@ export interface RequestDraft {
   after?: number;
 }
 
-/** Module-registered hook invoked when a matching AP3 request is decided via `workspace.request.decide` (e.g. phone/link). */
+/** Module-registered hook invoked before committing a matching AP3 decision or cancellation. */
 export interface RequestDecisionHandler {
   capability: string;
   decide(request: RequestRecord, decider: ExecutionContext, decision: "approve" | "decline", reason?: string): Promise<void>;
+  cancel?(request: RequestRecord, context: ExecutionContext): Promise<void>;
 }
 
 export interface Requests {
@@ -463,14 +470,14 @@ export function createRequests(options: RequestsOptions): Requests {
     listen(listener) { listeners.push(listener); },
 
     async ask(context, draft) {
-      const { route, after, reviewInput, expiresAt, ...rest } = draft;
+      const { route, after, reviewInput, expiresAt, escalateToAdministrators, ...rest } = draft;
       const at = Math.max(now(), after === undefined ? -Infinity : after + 1);
       const lifeMs = await lifeOf(context.workspace);
       const record: RequestRecord = {
         id: randomUUID(), workspace: context.workspace, state: "waiting", ...rest,
         asker: { id: context.actor.id, name: context.actor.name, kind: context.actor.kind },
         ...(throughOf(context) ? { app: throughOf(context)! } : {}),
-        route: await settled(context.workspace, route, administratorsLast(draft.kind, context)), stage: 0, lifeMs, createdAt: at,
+        route: await settled(context.workspace, route, escalateToAdministrators ?? administratorsLast(draft.kind, context)), stage: 0, lifeMs, createdAt: at,
         expiresAt: expiresAt !== undefined && expiresAt > at ? expiresAt : at + lifeMs,
         ...(context.taskId ? { task: context.taskId } : {}),
       };
@@ -715,6 +722,12 @@ export function createRequests(options: RequestsOptions): Requests {
       if (wanted === "approved" && requiresReviewInput(request) && !await inputForDecision(request)) {
         throw new WorkspaceError("precondition_failed", "The full proposed action is unavailable. Open the request again, or ask the sender to submit a new request.");
       }
+      const handler = request.capability ? decisionHandlers.get(request.capability) : undefined;
+      if (handler) {
+        // Execute and validate module-owned decision state BEFORE ending the AP3 request so a refusal
+        // (e.g. stale file version or out-of-order step) never leaves the AP3 request in a split-brain state.
+        await handler.decide(request, context, decision, reason);
+      }
       const commit = () => repository.atomically(async (store) => {
         const run = reviewRun(request);
         const review = run ? await options.taskReviewers?.()?.forRun(request.workspace, run, request.asker.id, true) : undefined;
@@ -737,10 +750,6 @@ export function createRequests(options: RequestsOptions): Requests {
       }
       await wake(ended);
       await tell(wanted, ended);
-      if (ended.capability) {
-        const handler = decisionHandlers.get(ended.capability);
-        if (handler) await handler.decide(ended, context, decision, reason);
-      }
       return viewOf(ended, keys, context, alone);
     },
 
@@ -748,6 +757,10 @@ export function createRequests(options: RequestsOptions): Requests {
       const { request, keys } = await visible(context, id);
       if (!askedBy(request, context)) throw new WorkspaceError("forbidden", "Only whoever asked takes a request back.");
       if (request.state !== "waiting") return viewOf(request, keys, context);
+      const handler = request.capability ? decisionHandlers.get(request.capability) : undefined;
+      if (handler?.cancel) {
+        await handler.cancel(request, context);
+      }
       const ended = await repository.atomically(async (store) => {
         const after = await store.end(id, { state: "cancelled", at: now() });
         if (after) await publish(context, "cancelled", after);

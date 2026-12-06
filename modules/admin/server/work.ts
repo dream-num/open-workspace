@@ -4,6 +4,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { taskStates, type TaskState } from "@open-workspace/core/task";
+import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { AuditRecord, AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
@@ -108,6 +109,14 @@ const auditSchema: JsonSchema = {
             apps: { type: "array", items: { type: "string" } }, usersCount: { type: "integer" }, fileCount: { type: "integer" }, archiveSize: { type: "integer" }, reason: { type: "string" },
           },
         },
+        adminPrivilege: {
+          type: "object", description: "Assigned admin role privilege metadata when authorized through a prebuilt or custom role (BP57; ROL-BP-004).",
+          properties: {
+            roleId: { type: "string" }, roleName: { type: "string" }, privilegeId: { type: "string" },
+            scope: { type: "string", enum: ["organization", "department"] }, assignmentId: { type: "string" },
+            departmentId: { type: "string" }, includeDescendants: { type: "boolean" },
+          },
+        },
       },
     },
     delegation: { type: "object", description: "The app the actor acted through, when an app did it for them, with the grant.", properties: { client: { type: "string" }, name: { type: "string" }, grant: { type: "string" }, task: { type: "string" } } },
@@ -123,7 +132,7 @@ type AuditQuery = {
   actor?: string; capability?: string; outcome?: string; kind?: string; resource?: string; from?: number; to?: number;
   task?: string; operation?: string; grant?: string; agent?: string; query?: string;
   family?: AuditFamily; sender?: string; recipient?: string; messageId?: string; deliveryStatus?: string;
-  ruleId?: string; exportStage?: string; exportScope?: string; searchScope?: string; changeKind?: string;
+  ruleId?: string; exportStage?: string; exportScope?: string; searchScope?: string; changeKind?: string; departmentId?: string;
 };
 const auditQuery = {
   actor: { type: "string", description: "The id of the person, app or service that acted." },
@@ -148,6 +157,7 @@ const auditQuery = {
   exportScope: { type: "string", enum: [...takeoutScopes], description: "Takeout family filter: match organization or personal export scope." },
   searchScope: { type: "string", maxLength: 100, description: "Organization search family filter: match searched app or scope (e.g. drive, mail, notebook, all)." },
   changeKind: { type: "string", maxLength: 100, description: "Groups or Profile family filter: match group action or profile change kind." },
+  departmentId: { type: "string", minLength: 1, maxLength: 128, description: "Optional department scope filter; department-scoped audit readers must pass a department inside their assigned scope." },
 } as const;
 /** The most records one export holds. Google's Admin console exports a log's search to a sheet by the same tens of thousands. */
 const EXPORT_MOST = 10_000;
@@ -211,13 +221,28 @@ export function auditCsv(records: AuditRecord[]) {
   return [CSV_COLUMNS.join(","), ...rows].join("\r\n") + "\r\n";
 }
 
-export function workCapabilities(options: { tasks?: Tasks; audit?: AuditRepository; events?: Events; memberships?: Memberships }): Capability[] {
-  const { tasks, audit, events, memberships } = options;
-  /** Returns undefined for full org/deployment admins, or the set of allowed actor ids for a scoped reports.read dept admin. */
-  const auditScope = async (context: ExecutionContext): Promise<Set<string> | undefined> => {
-    if (administers(context.role) || context.scopes.includes("admin")) return undefined;
-    const scoped = await memberships?.scopedMemberIds?.(context.workspace, context.actor.id, "reports.read");
-    if (!scoped) throw new WorkspaceError("forbidden", "Only the organization's administrators or department administrators with reports.read see audit logs.");
+export function workCapabilities(options: { tasks?: Tasks; audit?: AuditRepository; events?: Events; memberships?: Memberships; adminPrivileges?: AdminPrivilegeService }): Capability[] {
+  const { tasks, audit, events, memberships, adminPrivileges } = options;
+  /** Returns undefined for unfiltered org-wide admins, or the set of allowed actor ids for a department filter or scoped admin. */
+  const auditScope = async (context: ExecutionContext, departmentId?: string): Promise<Set<string> | undefined> => {
+    const orgWide = isUnrestrictedOrgAdmin(context)
+      || Boolean(await adminPrivileges?.isUnrestrictedAdmin(context))
+      || (await adminPrivileges?.scopeForPrivileges(context, ["audit.read", "reports.read"]))?.mode === "organization"
+      || (!adminPrivileges && (administers(context.role) || context.scopes.includes("admin")));
+    if (orgWide) {
+      if (!departmentId) return undefined;
+      if (!adminPrivileges) return undefined;
+      const deptMembers = await adminPrivileges.departmentMemberIds(context.workspace, departmentId);
+      if (deptMembers === undefined) {
+        throw new WorkspaceError("not_found", `Department "${departmentId}" does not exist in this organization.`);
+      }
+      return new Set(deptMembers);
+    }
+    const byPrivilege = await adminPrivileges?.scopedMemberIdsForPrivilege(
+      context.workspace, context.actor.id, ["audit.read", "reports.read"], departmentId,
+    );
+    const scoped = byPrivilege ?? await memberships?.scopedMemberIds?.(context.workspace, context.actor.id, "reports.read");
+    if (!scoped) throw new WorkspaceError("forbidden", "Only the organization's administrators or department administrators with audit.read or reports.read see audit logs.");
     return new Set([...scoped, context.actor.id]);
   };
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
@@ -234,15 +259,16 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
     input: { type: "object", additionalProperties: false, properties: { ...auditQuery, before: { type: "string" }, limit } },
     output: { type: "array", items: auditSchema },
   }, async (input, context) => {
-    const allowedActors = await auditScope(context);
-    if (allowedActors && input.actor && !allowedActors.has(input.actor)) return [];
-    const want = input.limit ?? 100;
-    if (!allowedActors) return audit.list({ workspace: context.workspace, ...input, limit: want });
+    const { departmentId, ...queryFilter } = input;
+    const allowedActors = await auditScope(context, departmentId);
+    if (allowedActors && queryFilter.actor && !allowedActors.has(queryFilter.actor)) return [];
+    const want = queryFilter.limit ?? 100;
+    if (!allowedActors) return audit.list({ workspace: context.workspace, ...queryFilter, limit: want });
     const records: AuditRecord[] = [];
-    let before = input.before;
+    let before = queryFilter.before;
     let scanned = 0;
     while (records.length < want && scanned < SCOPED_AUDIT_SCAN_LIMIT) {
-      const page = await audit.list({ workspace: context.workspace, ...input, ...(before ? { before } : {}), limit: 200 });
+      const page = await audit.list({ workspace: context.workspace, ...queryFilter, ...(before ? { before } : {}), limit: 200 });
       scanned += page.length;
       for (const entry of page) {
         if (allowedActors.has(entry.actor.id)) {
@@ -272,8 +298,8 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
         truncated: { type: "boolean", description: "Whether more records matched than it holds." },
       },
     },
-  }, async ({ format, limit: most = EXPORT_MOST, ...filter }, context) => {
-    const allowedActors = await auditScope(context);
+  }, async ({ format, limit: most = EXPORT_MOST, departmentId, ...filter }, context) => {
+    const allowedActors = await auditScope(context, departmentId);
     const records: AuditRecord[] = [];
     let before: string | undefined;
     let truncated = false;

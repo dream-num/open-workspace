@@ -656,6 +656,26 @@ export const region: ServerModule = {
     id: "region", version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [REGION_REPOSITORY, CONFIGURATION, EVENTS, TASKS], optional: [AUDIT_LOG, REGION_TRANSPORT, TIME, SERVER_SKILLS, { ...MEMBERSHIPS, lookup: "on-use" }], provides: [REGION_POLICY],
     configuration: translateSettings(regionSettings, { "zh-CN": settingsZhCN }), events: regionEvents,
+    privileges: [
+      {
+        id: "region.residency.manage",
+        name: "Data regions & migrations",
+        description: "Configures data regions, department residency overrides, and organization region migrations.",
+        acts: ["read", "create", "edit", "delete", "set_policy", "cancel", "run_once"],
+        resourceKinds: ["region.assignment", "region.migration", "region.region"],
+        settingPrefixes: ["region."],
+        departmentScopable: false,
+      },
+      {
+        id: "region.operations.read",
+        name: "Region deployment diagnostics",
+        description: "Reads deployment-level region storage and transport operations status.",
+        acts: ["read"],
+        resourceKinds: ["workspace.deployment"],
+        departmentScopable: false,
+        deploymentOnly: true,
+      },
+    ],
   },
   async start(_context, services) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

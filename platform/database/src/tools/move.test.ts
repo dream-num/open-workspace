@@ -174,6 +174,38 @@ async function seeded() {
   await organization.setMemberDepartments("default", "u-ada", "dept-core", ["dept-eng"], now);
   await organization.updateMemberProfile("default", "u-ada", { title: "VP Engineering", employeeId: "E-001", costCenter: "CC-ENG" });
   await organization.putAdminScope({ id: "scope-eng", workspaceId: "default", principalKind: "user", principalId: "u-ada", role: "department_admin", scopes: [{ departmentId: "dept-eng", includeDescendants: true }], privileges: ["departments.manage", "settings.department"], createdAt: now, createdBy: "u-ada", updatedAt: now, version: 1 });
+  // BP57 admin roles, scoped role assignments, functional org roles, holders (dept + root), and SoD conflict.
+  await organization.createAdminRole({
+    id: "ar-move-1", workspaceId: "default", name: "Sales Chat Ops", description: "Chat policy and audit for Sales",
+    prebuilt: false, privileges: ["chat.policy.manage", "audit.read"], departmentScopable: true,
+    createdAt: now, createdBy: "u-ada", updatedAt: now, version: 1,
+  });
+  await organization.saveAdminRoleAssignment({
+    id: "ara-move-1", workspaceId: "default", roleId: "ar-move-1", principalKind: "user", principalId: "u-ada",
+    scopeKind: "department", scopes: [{ departmentId: "dept-eng", includeDescendants: true }],
+    createdAt: now, createdBy: "u-ada", updatedAt: now, version: 1,
+  });
+  await organization.createOrgRole({
+    id: "or-fin", workspaceId: "default", name: "Finance partner", description: "Finance approver",
+    approvalLimit: { amount: 50000, currency: "USD" }, attributes: { tier: "regional" },
+    createdAt: now, createdBy: "u-ada", updatedAt: now, version: 1,
+  });
+  await organization.createOrgRole({
+    id: "or-bud", workspaceId: "default", name: "Budget owner", description: "Budget requester",
+    createdAt: now, createdBy: "u-ada", updatedAt: now, version: 1,
+  });
+  await organization.putOrgRoleHolder({
+    id: "orh-move-1", workspaceId: "default", roleId: "or-fin", departmentId: "dept-eng", userId: "u-ada",
+    scope: "department_and_below", createdAt: now, createdBy: "u-ada", updatedAt: now,
+  });
+  await organization.putOrgRoleHolder({
+    id: "orh-move-root", workspaceId: "default", roleId: "or-fin", departmentId: null, userId: "u-ada",
+    scope: "department_and_below", createdAt: now, createdBy: "u-ada", updatedAt: now,
+  });
+  await organization.putOrgRoleConflict({
+    id: "orc-move-1", workspaceId: "default", roleAId: "or-bud", roleBId: "or-fin", reason: "Requester cannot approve own spend",
+    createdAt: now, createdBy: "u-ada",
+  });
   await accounts.putSession("session", "u-ada", now, now + 1000);
   await accounts.putAttempt({ state: "state", method: "oidc", memo: "{}", returnTo: "", createdAt: now });
   await accounts.addAdministrator("ada@example.com", now);
@@ -634,6 +666,7 @@ function expectedTables() {
     { table: "workspace_group_settings", rows: 1 }, { table: "workspace_group_topics", rows: 1 }, { table: "workspace_group_posts", rows: 1 },
     { table: "workspace_group_join_requests", rows: 1 }, { table: "workspace_target_audiences", rows: 1 },
     { table: "workspace_departments", rows: 2 }, { table: "workspace_department_members", rows: 2 }, { table: "workspace_department_heads", rows: 1 }, { table: "workspace_admin_scopes", rows: 1 }, { table: "workspace_directory_attributes", rows: 0 },
+    { table: "workspace_admin_roles", rows: 1 }, { table: "workspace_admin_role_assignments", rows: 1 }, { table: "workspace_org_roles", rows: 2 }, { table: "workspace_org_role_holders", rows: 2 }, { table: "workspace_org_role_conflicts", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "config_exception_orders", rows: 1 }, { table: "secrets", rows: 5 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
@@ -863,6 +896,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));
   assert.deepEqual(await postgresOrganization(target).adminScopes("default"), await sqliteOrganization(source).adminScopes("default"));
+  assert.deepEqual(await postgresOrganization(target).adminRoles("default"), await sqliteOrganization(source).adminRoles("default"));
+  assert.deepEqual(await postgresOrganization(target).adminRoleAssignments("default"), await sqliteOrganization(source).adminRoleAssignments("default"));
+  assert.deepEqual(await postgresOrganization(target).orgRoles("default"), await sqliteOrganization(source).orgRoles("default"));
+  assert.deepEqual(await postgresOrganization(target).orgRoleHolders("default"), await sqliteOrganization(source).orgRoleHolders("default"));
+  assert.deepEqual(await postgresOrganization(target).orgRoleConflicts("default"), await sqliteOrganization(source).orgRoleConflicts("default"));
   assert.deepEqual(await postgresOrganization(target).departments("default"), await sqliteOrganization(source).departments("default"));
   assert.deepEqual(await postgresOrganization(target).departmentHeads("default"), await sqliteOrganization(source).departmentHeads("default"));
   assert.deepEqual(await postgresOrganization(target).memberDepartments("default", "u-ada"), { primaryDepartmentId: "dept-core", secondaryDepartmentIds: ["dept-eng"] });

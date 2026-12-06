@@ -169,6 +169,25 @@ export const copilot: ServerModule = {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
     requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [SECRETS, PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...CALL_ATTENDEE_NOTES, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY, REGION_POLICY, { ...DATA_NODES_PORT, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, ATTENDEE_NOTES_DELIVERY, PLACE_MEMORY, WORKSPACE_CONNECTOR_PORT],
     setup: [agentStep], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions, ...placeMemoryEvents, ...workspaceConnectorEvents, ...gemEvents, ...researchEvents, ...briefingEvents, ...copilotImageEvents, ...scheduledActionEvents],
+    privileges: [
+      {
+        id: "copilot.agents.manage",
+        name: "Workspace agents administration",
+        description: "Inspects organization Workspace Agents, finishes agent setup, and governs Copilot settings.",
+        acts: ["read", "edit"],
+        resourceKinds: ["copilot.agent", "admin.setup"],
+        settingPrefixes: ["copilot."],
+        departmentScopable: false,
+      },
+      {
+        id: "copilot.skills.manage",
+        name: "Organization skills catalog",
+        description: "Publishes and unpublishes organization-wide agent skills.",
+        acts: ["publish", "unpublish"],
+        resourceKinds: ["copilot.skill"],
+        departmentScopable: false,
+      },
+    ],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
       description: "Answers a person in Copilot's panel and acts for them through the workspace's capabilities, as their assistant.",

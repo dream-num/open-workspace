@@ -1,7 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { AdminRole, AdminRoleAssignment } from "@open-workspace/core/admin-roles";
 import { isDescendantPath, rewriteSubtreePath, type AdminScope, type Department, type DepartmentHead, type DepartmentMember } from "@open-workspace/core/departments";
 import type { DirectoryAttributeDefinition } from "@open-workspace/core/directory-admin";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { GroupJoinRequest, GroupPost, GroupRole, GroupSettings, GroupTopic, TargetAudience } from "@open-workspace/core/groups";
+import type { OrganizationRole, OrganizationRoleConflict, OrganizationRoleHolder } from "@open-workspace/core/org-roles";
 import type { Group, GroupMember, Invitation, InvitationDestination, Member, Organization, OrganizationDomain } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "./repository.ts";
@@ -34,6 +37,11 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     departmentMembers: new Map<string, { workspace: string; departmentId: string; memberId: string; isPrimary: boolean; addedAt: number }>(),
     departmentHeads: new Map<string, { workspace: string; departmentId: string; memberId: string; sortOrder: number }>(),
     adminScopes: new Map<string, Omit<AdminScope, "principalName" | "principalEmail">>(),
+    adminRoles: new Map<string, AdminRole>(),
+    adminRoleAssignments: new Map<string, AdminRoleAssignment>(),
+    orgRoles: new Map<string, OrganizationRole>(),
+    orgRoleHolders: new Map<string, OrganizationRoleHolder>(),
+    orgRoleConflicts: new Map<string, OrganizationRoleConflict>(),
     directoryAttributes: new Map<string, DirectoryAttributeDefinition>(),
     /** Invitation links: the hash of a link's token, to its invitation's id. */
     links: new Map<string, string>(),
@@ -127,6 +135,9 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
         if (entry.workspace === workspace && entry.managerId === userId) delete entry.managerId;
       }
       for (const [at, scope] of state.adminScopes) if (scope.workspaceId === workspace && scope.principalKind === "user" && scope.principalId === userId) state.adminScopes.delete(at);
+      for (const [at, assignment] of state.adminRoleAssignments) if (assignment.workspaceId === workspace && assignment.principalKind === "user" && assignment.principalId === userId) state.adminRoleAssignments.delete(at);
+      for (const [at, entry] of state.groupMembers) if (entry.workspace === workspace && entry.kind === "user" && entry.id === userId) state.groupMembers.delete(at);
+      for (const [at, holder] of state.orgRoleHolders) if (holder.workspaceId === workspace && holder.userId === userId) state.orgRoleHolders.delete(at);
       for (const [at, dm] of state.departmentMembers) if (dm.workspace === workspace && dm.memberId === userId) state.departmentMembers.delete(at);
       for (const [at, dh] of state.departmentHeads) if (dh.workspace === workspace && dh.memberId === userId) state.departmentHeads.delete(at);
       for (const [at, req] of state.groupJoinRequests) if (req.workspace === workspace && req.userId === userId) state.groupJoinRequests.delete(at);
@@ -210,6 +221,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       state.groups.delete(id);
       state.groupSettings.delete(key(workspace, id));
       for (const [at, scope] of state.adminScopes) if (scope.workspaceId === workspace && scope.principalKind === "group" && scope.principalId === id) state.adminScopes.delete(at);
+      for (const [at, assignment] of state.adminRoleAssignments) if (assignment.workspaceId === workspace && assignment.principalKind === "group" && assignment.principalId === id) state.adminRoleAssignments.delete(at);
       for (const [at, entry] of state.groupMembers) if (entry.group === id || (entry.workspace === workspace && entry.kind === "group" && entry.id === id)) state.groupMembers.delete(at);
       for (const [at, entry] of state.groupTopics) if (entry.workspace === workspace && entry.groupId === id) state.groupTopics.delete(at);
       for (const [at, entry] of state.groupPosts) if (entry.workspace === workspace && entry.groupId === id) state.groupPosts.delete(at);
@@ -580,6 +592,214 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       const existing = state.adminScopes.get(id);
       if (!existing || existing.workspaceId !== workspace) return false;
       return state.adminScopes.delete(id);
+    },
+    adminRoles: async (workspace) => [...state.adminRoles.values()]
+      .filter((entry) => entry.workspaceId === workspace)
+      .sort((a, b) => byName(a, b) || a.id.localeCompare(b.id))
+      .map((entry) => structuredClone(entry)),
+    adminRole: async (workspace, id) => {
+      const found = state.adminRoles.get(id);
+      return found && found.workspaceId === workspace ? structuredClone(found) : undefined;
+    },
+    createAdminRole: async (role) => {
+      state.adminRoles.set(role.id, structuredClone(role));
+      return structuredClone(role);
+    },
+    updateAdminRole: async (role, expectedVersion) => {
+      const existing = state.adminRoles.get(role.id);
+      if (!existing || existing.workspaceId !== role.workspaceId || (expectedVersion !== undefined && existing.version !== expectedVersion)) {
+        throw new WorkspaceError("conflict", "That admin role was changed by someone else. Read it again and retry.");
+      }
+      state.adminRoles.set(role.id, structuredClone(role));
+      return structuredClone(role);
+    },
+    deleteAdminRole: async (workspace, id) => {
+      const existing = state.adminRoles.get(id);
+      if (!existing || existing.workspaceId !== workspace) return { deleted: false, revokedAssignments: 0 };
+      let revokedAssignments = 0;
+      for (const [aid, assignment] of state.adminRoleAssignments) {
+        if (assignment.workspaceId === workspace && assignment.roleId === id) {
+          state.adminRoleAssignments.delete(aid);
+          revokedAssignments++;
+        }
+      }
+      state.adminRoles.delete(id);
+      return { deleted: true, revokedAssignments };
+    },
+    adminRoleAssignments: async (workspace) => [...state.adminRoleAssignments.values()]
+      .filter((entry) => entry.workspaceId === workspace)
+      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+      .map((entry) => {
+        const principalName = entry.principalKind === "user" ? person(entry.principalId)?.name : state.groups.get(entry.principalId)?.name;
+        const principalEmail = entry.principalKind === "user" ? person(entry.principalId)?.email : state.groups.get(entry.principalId)?.email;
+        return { ...structuredClone(entry), ...(principalName ? { principalName } : {}), ...(principalEmail ? { principalEmail } : {}) };
+      }),
+    adminRoleAssignment: async (workspace, id) => {
+      const entry = state.adminRoleAssignments.get(id);
+      if (!entry || entry.workspaceId !== workspace) return undefined;
+      const principalName = entry.principalKind === "user" ? person(entry.principalId)?.name : state.groups.get(entry.principalId)?.name;
+      const principalEmail = entry.principalKind === "user" ? person(entry.principalId)?.email : state.groups.get(entry.principalId)?.email;
+      return { ...structuredClone(entry), ...(principalName ? { principalName } : {}), ...(principalEmail ? { principalEmail } : {}) };
+    },
+    saveAdminRoleAssignment: async (entry, expectedVersion) => {
+      const existing = state.adminRoleAssignments.get(entry.id);
+      if (expectedVersion !== undefined && (!existing || existing.workspaceId !== entry.workspaceId || existing.version !== expectedVersion)) {
+        throw new WorkspaceError("conflict", "That admin role assignment was changed by someone else. Read it again and retry.");
+      }
+      state.adminRoleAssignments.set(entry.id, structuredClone(entry));
+      if (entry.privilegesOverride === undefined) {
+        const legacy = state.adminScopes.get(entry.id);
+        if (legacy && legacy.workspaceId === entry.workspaceId) state.adminScopes.delete(entry.id);
+      }
+      return structuredClone(entry);
+    },
+    deleteAdminRoleAssignment: async (workspace, id) => {
+      const existing = state.adminRoleAssignments.get(id);
+      const legacy = state.adminScopes.get(id);
+      if (legacy && legacy.workspaceId === workspace) state.adminScopes.delete(id);
+      if (!existing || existing.workspaceId !== workspace) return false;
+      return state.adminRoleAssignments.delete(id);
+    },
+    orgRoles: async (workspace) => [...state.orgRoles.values()]
+      .filter((entry) => entry.workspaceId === workspace)
+      .sort((a, b) => byName(a, b) || a.id.localeCompare(b.id))
+      .map((entry) => ({
+        ...structuredClone(entry),
+        holderCount: [...state.orgRoleHolders.values()].filter((h) => h.workspaceId === workspace && h.roleId === entry.id).length,
+      })),
+    orgRole: async (workspace, id) => {
+      const entry = state.orgRoles.get(id);
+      if (!entry || entry.workspaceId !== workspace) return undefined;
+      return {
+        ...structuredClone(entry),
+        holderCount: [...state.orgRoleHolders.values()].filter((h) => h.workspaceId === workspace && h.roleId === entry.id).length,
+      };
+    },
+    orgRoleByName: async (workspace, name) => {
+      const needle = name.toLowerCase();
+      const entry = [...state.orgRoles.values()].find((r) => r.workspaceId === workspace && r.name.toLowerCase() === needle);
+      if (!entry) return undefined;
+      return {
+        ...structuredClone(entry),
+        holderCount: [...state.orgRoleHolders.values()].filter((h) => h.workspaceId === workspace && h.roleId === entry.id).length,
+      };
+    },
+    createOrgRole: async (role) => {
+      state.orgRoles.set(role.id, structuredClone(role));
+      return { ...structuredClone(role), holderCount: 0 };
+    },
+    updateOrgRole: async (role, expectedVersion) => {
+      const existing = state.orgRoles.get(role.id);
+      if (!existing || existing.workspaceId !== role.workspaceId || (expectedVersion !== undefined && existing.version !== expectedVersion)) {
+        throw new WorkspaceError("conflict", "That organization role was changed by someone else. Read it again and retry.");
+      }
+      state.orgRoles.set(role.id, structuredClone(role));
+      return {
+        ...structuredClone(role),
+        holderCount: [...state.orgRoleHolders.values()].filter((h) => h.workspaceId === role.workspaceId && h.roleId === role.id).length,
+      };
+    },
+    deleteOrgRole: async (workspace, id) => {
+      const existing = state.orgRoles.get(id);
+      if (!existing || existing.workspaceId !== workspace) return false;
+      state.orgRoles.delete(id);
+      for (const [hid, holder] of state.orgRoleHolders) {
+        if (holder.workspaceId === workspace && holder.roleId === id) state.orgRoleHolders.delete(hid);
+      }
+      for (const [cid, conflict] of state.orgRoleConflicts) {
+        if (conflict.workspaceId === workspace && (conflict.roleAId === id || conflict.roleBId === id)) state.orgRoleConflicts.delete(cid);
+      }
+      return true;
+    },
+    orgRoleHolders: async (workspace, filter) => [...state.orgRoleHolders.values()]
+      .filter((h) => h.workspaceId === workspace
+        && (filter?.roleId === undefined || h.roleId === filter.roleId)
+        && (filter?.departmentId === undefined || h.departmentId === filter.departmentId)
+        && (filter?.userId === undefined || h.userId === filter.userId))
+      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+      .map((h) => {
+        const r = state.orgRoles.get(h.roleId);
+        const d = h.departmentId ? state.departments.get(h.departmentId) : undefined;
+        const u = person(h.userId);
+        return {
+          ...structuredClone(h),
+          ...(r?.name ? { roleName: r.name } : {}),
+          ...(d?.name ? { departmentName: d.name } : {}),
+          ...(u?.name ? { userName: u.name } : {}),
+          ...(u?.email ? { userEmail: u.email } : {}),
+        };
+      }),
+    orgRoleHolder: async (workspace, id) => {
+      const h = state.orgRoleHolders.get(id);
+      if (!h || h.workspaceId !== workspace) return undefined;
+      const r = state.orgRoles.get(h.roleId);
+      const d = h.departmentId ? state.departments.get(h.departmentId) : undefined;
+      const u = person(h.userId);
+      return {
+        ...structuredClone(h),
+        ...(r?.name ? { roleName: r.name } : {}),
+        ...(d?.name ? { departmentName: d.name } : {}),
+        ...(u?.name ? { userName: u.name } : {}),
+        ...(u?.email ? { userEmail: u.email } : {}),
+      };
+    },
+    putOrgRoleHolder: async (holder) => {
+      const existing = [...state.orgRoleHolders.values()].find((h) =>
+        h.workspaceId === holder.workspaceId && h.roleId === holder.roleId && h.departmentId === holder.departmentId && h.userId === holder.userId);
+      const saved: OrganizationRoleHolder = existing
+        ? { ...existing, scope: holder.scope, updatedAt: holder.updatedAt }
+        : { ...holder };
+      state.orgRoleHolders.set(saved.id, structuredClone(saved));
+      const r = state.orgRoles.get(saved.roleId);
+      const d = saved.departmentId ? state.departments.get(saved.departmentId) : undefined;
+      const u = person(saved.userId);
+      return {
+        ...structuredClone(saved),
+        ...(r?.name ? { roleName: r.name } : {}),
+        ...(d?.name ? { departmentName: d.name } : {}),
+        ...(u?.name ? { userName: u.name } : {}),
+        ...(u?.email ? { userEmail: u.email } : {}),
+      };
+    },
+    removeOrgRoleHolder: async (workspace, id) => {
+      const existing = state.orgRoleHolders.get(id);
+      if (!existing || existing.workspaceId !== workspace) return false;
+      return state.orgRoleHolders.delete(id);
+    },
+    orgRoleConflicts: async (workspace) => [...state.orgRoleConflicts.values()]
+      .filter((c) => c.workspaceId === workspace)
+      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+      .map((c) => ({
+        ...structuredClone(c),
+        ...(state.orgRoles.get(c.roleAId)?.name ? { roleAName: state.orgRoles.get(c.roleAId)!.name } : {}),
+        ...(state.orgRoles.get(c.roleBId)?.name ? { roleBName: state.orgRoles.get(c.roleBId)!.name } : {}),
+      })),
+    orgRoleConflict: async (workspace, id) => {
+      const c = state.orgRoleConflicts.get(id);
+      if (!c || c.workspaceId !== workspace) return undefined;
+      return {
+        ...structuredClone(c),
+        ...(state.orgRoles.get(c.roleAId)?.name ? { roleAName: state.orgRoles.get(c.roleAId)!.name } : {}),
+        ...(state.orgRoles.get(c.roleBId)?.name ? { roleBName: state.orgRoles.get(c.roleBId)!.name } : {}),
+      };
+    },
+    putOrgRoleConflict: async (conflict) => {
+      const [roleAId, roleBId] = conflict.roleAId < conflict.roleBId ? [conflict.roleAId, conflict.roleBId] : [conflict.roleBId, conflict.roleAId];
+      const existing = [...state.orgRoleConflicts.values()].find((c) => c.workspaceId === conflict.workspaceId && c.roleAId === roleAId && c.roleBId === roleBId);
+      const saved: OrganizationRoleConflict = existing
+        ? { ...existing, reason: conflict.reason }
+        : { ...conflict, roleAId, roleBId };
+      state.orgRoleConflicts.set(saved.id, structuredClone(saved));
+      return {
+        ...structuredClone(saved),
+        ...(state.orgRoles.get(roleAId)?.name ? { roleAName: state.orgRoles.get(roleAId)!.name } : {}),
+        ...(state.orgRoles.get(roleBId)?.name ? { roleBName: state.orgRoles.get(roleBId)!.name } : {}),
+      };
+    },
+    removeOrgRoleConflict: async (workspace, id) => {
+      const existing = state.orgRoleConflicts.get(id);
+      if (!existing || existing.workspaceId !== workspace) return false;
+      return state.orgRoleConflicts.delete(id);
     },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {

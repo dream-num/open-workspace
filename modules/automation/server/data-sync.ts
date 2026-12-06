@@ -16,6 +16,7 @@ import {
 } from "@open-workspace/automation-contracts/data-sync";
 import type { FlowDocument } from "@open-workspace/automation-contracts";
 import { readFlow, walk } from "@open-workspace/automation-contracts/tree";
+import { ORGANIZATION_ROLE_SUBJECT } from "@open-workspace/core/access";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { CopilotDataNode, CopilotDataNodeResult, FileSyncFreshness } from "@open-workspace/core/data-sync";
@@ -31,6 +32,7 @@ import type { DataNodesPort, FileFreshnessPort, FileLabelsPort } from "@open-wor
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { OrganizationRolesPort } from "@open-workspace/server-core/org-roles";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { Requests } from "@open-workspace/server-core/requests";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
@@ -85,6 +87,7 @@ export interface DataSyncOptions {
   registry: CapabilityRegistry;
   configuration?: ConfigurationService;
   memberships?: Memberships;
+  orgRoles?: () => OrganizationRolesPort | undefined;
   documents?: Documents;
   fileLabels?: FileLabelsPort;
   audit?: AuditRepository;
@@ -293,7 +296,7 @@ export async function findFlowNodeUpgrades(
 }
 
 export function startDataSync(options: DataSyncOptions) {
-  const { repository, secrets, events, registry, configuration, memberships, documents, fileLabels, audit, notifications, requests, serviceAccounts } = options;
+  const { repository, secrets, events, registry, configuration, memberships, orgRoles, documents, fileLabels, audit, notifications, requests, serviceAccounts } = options;
   const now = options.now ?? Date.now;
   const limiter = new ConnectionConcurrencyLimiter();
 
@@ -534,20 +537,23 @@ export function startDataSync(options: DataSyncOptions) {
     if (!grants.length) return [];
     const userId = context.actor.id;
     const isService = context.actor.kind === "service";
-    const [chain, groups, depts] = isService
-      ? [[] as string[], [] as string[], new Map<string, DeptInfo>()]
+    const [chain, groups, heldRoles, depts] = isService
+      ? [[] as string[], [] as string[], [] as string[], new Map<string, DeptInfo>()]
       : await Promise.all([
           memberships?.departmentChain?.(context.workspace, { user: userId }) ?? Promise.resolve([]),
           memberships?.groupsOf(context.workspace, userId) ?? Promise.resolve([]),
+          orgRoles?.()?.rolesHeldBy(context.workspace, userId) ?? Promise.resolve([]),
           departmentMap(context.workspace),
         ]);
     const groupSet = new Set(groups);
+    const roleSet = new Set(heldRoles);
     const primaryDeptId = chain.length ? chain[chain.length - 1] : undefined;
 
     return grants.filter((grant) => {
       if (grant.subjectKind === "user") return grant.subjectId === userId;
       if (isService) return false;
       if (grant.subjectKind === "group") return groupSet.has(grant.subjectId);
+      if (grant.subjectKind === ORGANIZATION_ROLE_SUBJECT) return roleSet.has(grant.subjectId);
       if (grant.subjectKind === "department") {
         if (!primaryDeptId) return false;
         return departmentCovers(depts, grant.subjectId, grant.includeDescendants, primaryDeptId);
@@ -1404,12 +1410,14 @@ export function startDataSync(options: DataSyncOptions) {
       if (!enabledNodes.length) return [];
       const userId = context.actor.id;
       const admin = isOrgAdmin(context);
-      const [chain, groups, depts] = await Promise.all([
+      const [chain, groups, heldRoles, depts] = await Promise.all([
         memberships?.departmentChain?.(context.workspace, { user: userId }) ?? Promise.resolve([]),
         memberships?.groupsOf(context.workspace, userId) ?? Promise.resolve([]),
+        orgRoles?.()?.rolesHeldBy(context.workspace, userId) ?? Promise.resolve([]),
         departmentMap(context.workspace),
       ]);
       const groupSet = new Set(groups);
+      const roleSet = new Set(heldRoles);
       const primaryDeptId = chain.length ? chain[chain.length - 1] : undefined;
       const grantsByNode = new Map<string, StoredDataNodeGrant[]>();
       for (const g of allGrants) {
@@ -1424,6 +1432,7 @@ export function startDataSync(options: DataSyncOptions) {
         const hasGrant = admin || grants.some((grant) =>
           (grant.subjectKind === "user" && grant.subjectId === userId)
           || (grant.subjectKind === "group" && groupSet.has(grant.subjectId))
+          || (grant.subjectKind === ORGANIZATION_ROLE_SUBJECT && roleSet.has(grant.subjectId))
           || (grant.subjectKind === "department" && Boolean(primaryDeptId) && departmentCovers(depts, grant.subjectId, grant.includeDescendants, primaryDeptId!)),
         );
         if (!hasGrant) continue;
@@ -3377,9 +3386,11 @@ export function startDataSync(options: DataSyncOptions) {
       }
       const userIds = visible.filter((g) => g.subjectKind === "user").map((g) => g.subjectId);
       const groupIds = visible.filter((g) => g.subjectKind === "group").map((g) => g.subjectId);
-      const [people, groupNames] = await Promise.all([
+      const roleIds = visible.filter((g) => g.subjectKind === ORGANIZATION_ROLE_SUBJECT).map((g) => g.subjectId);
+      const [people, groupNames, roleNames] = await Promise.all([
         userIds.length && memberships ? memberships.people(context.workspace, userIds) : Promise.resolve([]),
         groupIds.length && memberships?.groupNames ? memberships.groupNames(context.workspace, groupIds) : Promise.resolve(new Map<string, string>()),
+        roleIds.length && orgRoles?.() ? orgRoles()!.roleNames(context.workspace, roleIds) : Promise.resolve(new Map<string, string>()),
       ]);
       const peopleById = new Map(people.map((p) => [p.id, p.name]));
       const views: DataNodeGrantView[] = visible.map((g) => ({
@@ -3390,7 +3401,8 @@ export function startDataSync(options: DataSyncOptions) {
         subjectId: g.subjectId,
         subjectName: g.subjectKind === "department" ? depts.get(g.subjectId)?.displayPath ?? depts.get(g.subjectId)?.name
           : g.subjectKind === "group" ? groupNames.get(g.subjectId)
-            : peopleById.get(g.subjectId),
+            : g.subjectKind === ORGANIZATION_ROLE_SUBJECT ? roleNames.get(g.subjectId)
+              : peopleById.get(g.subjectId),
         includeDescendants: g.includeDescendants,
         canRegrant: g.canRegrant,
         allowAdhocSql: g.allowAdhocSql,
@@ -3420,8 +3432,8 @@ export function startDataSync(options: DataSyncOptions) {
         required: ["nodeId", "subjectKind", "subjectId"],
         properties: {
           nodeId: { type: "string", minLength: 1, description: "Published data node id." },
-          subjectKind: { enum: [...dataNodeGrantSubjectKinds], description: "department, group, or user." },
-          subjectId: { type: "string", minLength: 1, description: "Target department id, group id, or user/service-account id." },
+          subjectKind: { enum: [...dataNodeGrantSubjectKinds], description: "department, group, user, or organization.role." },
+          subjectId: { type: "string", minLength: 1, description: "Target department id, group id, user/service-account id, or organization role id." },
           includeDescendants: { type: "boolean", description: "For department grants, include descendant sub-departments (default true)." },
           canRegrant: { type: "boolean", description: "Allows department administrators in scope holding departments.nodeGrants to grant onward (default true for org department grants, false otherwise)." },
           allowAdhocSql: { type: "boolean", description: "Explicitly grants ad-hoc SQL on the node's connection (off by default)." },
@@ -3439,6 +3451,12 @@ export function startDataSync(options: DataSyncOptions) {
       }
       if (input.subjectKind === "group" && memberships?.groupExists && !await memberships.groupExists(context.workspace, input.subjectId)) {
         throw new WorkspaceError("not_found", `Group "${input.subjectId}" does not exist in this organization.`);
+      }
+      if (input.subjectKind === ORGANIZATION_ROLE_SUBJECT) {
+        const port = orgRoles?.();
+        if (!port || !await port.roleExists(context.workspace, input.subjectId)) {
+          throw new WorkspaceError("not_found", `Organization role "${input.subjectId}" does not exist in this organization.`);
+        }
       }
 
       const includeDescendants = input.subjectKind === "department" ? (input.includeDescendants ?? true) : false;
@@ -3538,7 +3556,9 @@ export function startDataSync(options: DataSyncOptions) {
         ? depts.get(grant.subjectId)?.displayPath ?? depts.get(grant.subjectId)?.name
         : grant.subjectKind === "group"
           ? (await memberships?.groupNames?.(context.workspace, [grant.subjectId]))?.get(grant.subjectId)
-          : (await memberships?.people(context.workspace, [grant.subjectId]))?.[0]?.name;
+          : grant.subjectKind === ORGANIZATION_ROLE_SUBJECT
+            ? (await orgRoles?.()?.roleNames(context.workspace, [grant.subjectId]))?.get(grant.subjectId)
+            : (await memberships?.people(context.workspace, [grant.subjectId]))?.[0]?.name;
 
       return {
         id: grant.id,

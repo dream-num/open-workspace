@@ -64,7 +64,7 @@ export type DataNodeAccessMode = (typeof dataNodeAccessModes)[number];
 export const callerBindingTargets = ["caller.id", "caller.email", "caller.department", "caller.departmentPath"] as const;
 export type CallerBindingTarget = (typeof callerBindingTargets)[number];
 
-export const dataNodeGrantSubjectKinds = ["department", "group", "user"] as const;
+export const dataNodeGrantSubjectKinds = ["department", "group", "user", "organization.role"] as const;
 export type DataNodeGrantSubjectKind = (typeof dataNodeGrantSubjectKinds)[number];
 
 /** Optional allowed execution window for protecting source databases (e.g., 22:00–06:00 night-only). */

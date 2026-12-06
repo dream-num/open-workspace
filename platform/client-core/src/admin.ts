@@ -1,4 +1,5 @@
 import { useEffect, useState, type ComponentType } from "react";
+import type { AdminRoleAssignment } from "@open-workspace/core/admin-roles";
 import type { AdminScope } from "@open-workspace/core/departments";
 import type { SetupStepView } from "@open-workspace/core/setup";
 import { callCapability } from "./capabilities";
@@ -17,21 +18,23 @@ export type AdminSection = "directory" | "devices" | "apps" | "connections" | "s
 export const adminSections: readonly AdminSection[] = ["directory", "devices", "apps", "connections", "security", "reporting", "billing", "account"];
 
 /** What an Admin page is given: the address after `#/admin/p/<id>`, if any. */
-export interface AdminPageProps { route: string; delegatedScopes?: AdminScope[] }
+export interface AdminPageProps { route: string; delegatedScopes?: AdminScope[]; roleAssignments?: AdminRoleAssignment[] }
 
-/** Resolves the signed-in member's active delegated department admin scopes (BP51 Step B). */
+/** Resolves the signed-in member's active delegated department admin scopes and BP57 admin role assignments. */
 export function useDelegatedAdminScopes(identity?: string, route = "") {
-  const [result, setResult] = useState<{ identity: string; route: string; scopes: AdminScope[] }>();
+  const [result, setResult] = useState<{ identity: string; route: string; scopes: AdminScope[]; roleAssignments: AdminRoleAssignment[] }>();
   useEffect(() => {
     if (!identity) return;
     let current = true;
     let version = 0;
     const read = () => {
       const pass = ++version;
-      void callCapability<{ scopes: AdminScope[] }>("organization.adminscope.list", { mine: true }).then(
-        (answer) => { if (current && pass === version) setResult({ identity, route, scopes: answer.scopes ?? [] }); },
-        () => { if (current && pass === version) setResult({ identity, route, scopes: [] }); },
-      );
+      void Promise.all([
+        callCapability<{ scopes: AdminScope[] }>("organization.adminscope.list", { mine: true }).then((a) => a.scopes ?? [], () => [] as AdminScope[]),
+        callCapability<{ assignments: AdminRoleAssignment[] }>("admin.role.assignment.list", { mine: true }).then((a) => a.assignments ?? [], () => [] as AdminRoleAssignment[]),
+      ]).then(([scopes, roleAssignments]) => {
+        if (current && pass === version) setResult({ identity, route, scopes, roleAssignments });
+      });
     };
     read();
     window.addEventListener("focus", read);

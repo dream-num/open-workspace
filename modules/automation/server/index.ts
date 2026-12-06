@@ -42,6 +42,7 @@ import { HANDOVERS } from "@open-workspace/server-core/handovers";
 import { SKILLS } from "@open-workspace/server-core/skills";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { ORGANIZATION_ROLES } from "@open-workspace/server-core/org-roles";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -268,11 +269,30 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
     aiFeatures: translateFeatures(automationFeatures, { "zh-CN": featuresZhCN }),
+    privileges: [
+      {
+        id: "automation.flows.manage",
+        name: "Flows & approvals administration",
+        description: "Supervises organization flows, pauses flows, prunes runs, creates data-sync templates, and decides administrative flow approvals.",
+        acts: ["read", "disable", "create", "delete", "respond"],
+        resourceKinds: ["automation.flow", "automation.approval", "automation.run"],
+        settingPrefixes: ["automation."],
+        departmentScopable: false,
+      },
+      {
+        id: "automation.connections.manage",
+        name: "Connections, connectors & data nodes",
+        description: "Manages organization automation connections, connectors, data connections, personal connection governance, and published data nodes and grants.",
+        acts: ["read", "create", "edit", "delete", "rotate", "test_connection", "connect", "disconnect", "use_connection"],
+        resourceKinds: ["automation.connection", "automation.connector", "automation.dataconnection", "automation.datanode"],
+        departmentScopable: false,
+      },
+    ],
   },
   async start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -347,6 +367,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     const dataSync: DataSyncService | undefined = secrets ? startDataSync({
       repository, secrets, events, registry, configuration,
       memberships: services.find(MEMBERSHIPS),
+      orgRoles: () => services.find(ORGANIZATION_ROLES),
       documents,
       fileLabels: services.find(FILE_LABELS),
       audit: services.find(AUDIT_LOG),

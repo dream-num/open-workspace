@@ -1411,6 +1411,33 @@ export const teamDrives: ServerModule = {
     events: [...Object.values(teamDriveEvents), ...Object.values(driveLabelEvents), ...Object.values(driveAiEvents)],
     models: [...driveModelUses],
     aiFeatures: translateFeatures(driveModelFeatures, { "zh-CN": featuresZhCN }),
+    privileges: [
+      {
+        id: "drive.sharing.manage",
+        name: "Drive sharing & file governance",
+        description: "Searches organization files, manages Drive sharing policy and access grants, transfers file ownership, and ensures starter files.",
+        acts: ["read", "reach", "share", "revoke", "manage_access", "transfer_ownership", "create", "edit"],
+        resourceKinds: ["drive.file", "organization.member"],
+        settingPrefixes: ["files.", "drive.", "authorization."],
+        departmentScopable: false,
+      },
+      {
+        id: "drive.drives.manage",
+        name: "Shared drives administration",
+        description: "Lists and manages shared drives, shared drive memberships, roles, and access settings.",
+        acts: ["read", "reach", "add_member", "remove_member", "change_role", "manage_access"],
+        resourceKinds: ["drive.drive"],
+        departmentScopable: false,
+      },
+      {
+        id: "drive.labels.manage",
+        name: "Drive classification labels",
+        description: "Creates, edits, and archives Drive classification and sensitivity label definitions.",
+        acts: ["create", "edit", "delete"],
+        resourceKinds: ["drive.label"],
+        departmentScopable: false,
+      },
+    ],
   },
   start(_context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

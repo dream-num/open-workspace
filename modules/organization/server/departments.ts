@@ -27,6 +27,7 @@ import {
   syncLinkedChatSpaces, type SyncedDepartmentGroup,
 } from "./department-sync.ts";
 import type { MemberNews } from "./index.ts";
+import { checkAllOrgRoleSod } from "./org-roles.ts";
 import type { OrganizationRepository } from "./repository.ts";
 
 export { parseDepartmentPath, mapScimDepartmentPath, mapScimEnterpriseUser };
@@ -536,6 +537,30 @@ export function createDepartments(options: {
             });
             affectedIds = [target.id];
           } else {
+            // Re-evaluate all organization role SoD conflict rules over the post-move department tree before mutating.
+            const orgConflicts = await store.orgRoleConflicts(context.workspace);
+            if (orgConflicts.length > 0) {
+              const orgRoles = await store.orgRoles(context.workspace);
+              const orgHolders = await store.orgRoleHolders(context.workspace);
+              const allMembers = await store.members(context.workspace);
+              const projectedDepartments = all.map((entry) => {
+                if (!isDescendantPath(entry.path, target.path)) return entry;
+                const suffix = entry.path.slice(target.path.length);
+                return {
+                  ...entry,
+                  parentId: entry.id === target.id ? input.parentId : entry.parentId,
+                  path: `${newPath}${suffix}`,
+                };
+              });
+              const sodViolation = checkAllOrgRoleSod({
+                roles: orgRoles,
+                conflicts: orgConflicts,
+                departments: projectedDepartments,
+                holders: orgHolders,
+                membersById: new Map(allMembers.map((m) => [m.userId, m])),
+              });
+              if (sodViolation) throw new WorkspaceError("conflict", sodViolation);
+            }
             affectedIds = await store.moveDepartmentSubtree(
               context.workspace, target.id, input.parentId, nextSortOrder, target.path, newPath, now,
             );

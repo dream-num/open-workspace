@@ -1,12 +1,15 @@
 import { rewriteSubtreePath } from "@open-workspace/core/departments";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { GroupRole } from "@open-workspace/core/groups";
 import type { GroupMember } from "@open-workspace/core/organization";
 import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
+  adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
   adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, directoryAttributeRow, type DirectoryAttributeRow, domainRow,
   groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
-  invitationRow, memberRow, organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
+  invitationRow, memberRow, orgRoleConflictRow, type OrgRoleConflictRow, orgRoleHolderRow, type OrgRoleHolderRow, orgRoleRow, type OrgRoleRow,
+  organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase, type Queryable } from "./database.ts";
 
@@ -80,6 +83,8 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     async removeMember(on, workspace, userId) {
       await on.query("UPDATE memberships SET manager_id = NULL WHERE workspace_id = $1 AND manager_id = $2", [workspace, userId]);
       await on.query("DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND principal_kind = 'user' AND principal_id = $2", [workspace, userId]);
+      await on.query("DELETE FROM workspace_admin_role_assignments WHERE workspace_id = $1 AND principal_kind = 'user' AND principal_id = $2", [workspace, userId]);
+      await on.query("DELETE FROM workspace_group_members WHERE workspace_id = $1 AND member_kind = 'user' AND member_id = $2", [workspace, userId]);
       await on.query("DELETE FROM memberships WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]);
     },
     owners: async (on, workspace) => (await on.query<{ owners: number }>(
@@ -166,6 +171,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     async removeGroup(on, workspace, id) {
       await on.query("DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND principal_kind = 'group' AND principal_id = $2", [workspace, id]);
+      await on.query("DELETE FROM workspace_admin_role_assignments WHERE workspace_id = $1 AND principal_kind = 'group' AND principal_id = $2", [workspace, id]);
       await on.query("DELETE FROM workspace_groups WHERE workspace_id = $1 AND id = $2", [workspace, id]);
     },
     groupMembers: async (on, workspace, id) => (await on.query<{ kind: GroupMember["kind"]; id: string; role: string | null; name: string; email: string | null }>(`
@@ -634,6 +640,302 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     removeAdminScope: async (on, workspace, id) => ((await on.query(
       "DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND id = $2", [workspace, id],
     )).rowCount ?? 0) > 0,
-  }, { lock: "organization", readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "departments", "department", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute"] });
+    adminRoles: async (on, workspace) => (await on.query<AdminRoleRow>(
+      'SELECT * FROM workspace_admin_roles WHERE workspace_id = $1 ORDER BY lower(name) COLLATE "C", id COLLATE "C"', [workspace],
+    )).rows.map(adminRoleRow),
+    async adminRole(on, workspace, id) {
+      const [row] = (await on.query<AdminRoleRow>(
+        "SELECT * FROM workspace_admin_roles WHERE workspace_id = $1 AND id = $2", [workspace, id],
+      )).rows;
+      return row && adminRoleRow(row);
+    },
+    async createAdminRole(on, role) {
+      const [row] = (await on.query<AdminRoleRow>(
+        `INSERT INTO workspace_admin_roles (id, workspace_id, name, description, privileges_json, created_at, created_by, updated_at, version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+        [
+          role.id, role.workspaceId!, role.name, role.description, JSON.stringify(role.privileges),
+          role.createdAt ?? Date.now(), role.createdBy ?? "", role.updatedAt ?? Date.now(), role.version,
+        ],
+      )).rows;
+      return adminRoleRow(row);
+    },
+    async updateAdminRole(on, role, expectedVersion) {
+      const result = expectedVersion === undefined
+        ? await on.query<AdminRoleRow>(
+            `UPDATE workspace_admin_roles SET name = $1, description = $2, privileges_json = $3, updated_at = $4, version = $5
+             WHERE workspace_id = $6 AND id = $7 RETURNING *`,
+            [role.name, role.description, JSON.stringify(role.privileges), role.updatedAt ?? Date.now(), role.version, role.workspaceId!, role.id],
+          )
+        : await on.query<AdminRoleRow>(
+            `UPDATE workspace_admin_roles SET name = $1, description = $2, privileges_json = $3, updated_at = $4, version = $5
+             WHERE workspace_id = $6 AND id = $7 AND version = $8 RETURNING *`,
+            [role.name, role.description, JSON.stringify(role.privileges), role.updatedAt ?? Date.now(), role.version, role.workspaceId!, role.id, expectedVersion],
+          );
+      if (!result.rows[0]) throw new WorkspaceError("conflict", "That admin role was changed by someone else. Read it again and retry.");
+      return adminRoleRow(result.rows[0]);
+    },
+    async deleteAdminRole(on, workspace, id) {
+      const revoked = (await on.query("DELETE FROM workspace_admin_role_assignments WHERE workspace_id = $1 AND role_id = $2", [workspace, id])).rowCount ?? 0;
+      const deleted = ((await on.query("DELETE FROM workspace_admin_roles WHERE workspace_id = $1 AND id = $2", [workspace, id])).rowCount ?? 0) > 0;
+      return { deleted, revokedAssignments: revoked };
+    },
+    adminRoleAssignments: async (on, workspace) => (await on.query<AdminRoleAssignmentRow>(
+      `SELECT a.*,
+         CASE WHEN a.principal_kind = 'user' THEN u.name ELSE g.name END AS principal_name,
+         CASE WHEN a.principal_kind = 'user' THEN u.email ELSE g.email END AS principal_email
+       FROM workspace_admin_role_assignments AS a
+       LEFT JOIN users AS u ON a.principal_kind = 'user' AND u.id = a.principal_id
+       LEFT JOIN workspace_groups AS g ON a.principal_kind = 'group' AND g.workspace_id = a.workspace_id AND g.id = a.principal_id
+       WHERE a.workspace_id = $1 ORDER BY a.created_at, a.id COLLATE "C"`,
+      [workspace],
+    )).rows.map(adminRoleAssignmentRow),
+    async adminRoleAssignment(on, workspace, id) {
+      const [row] = (await on.query<AdminRoleAssignmentRow>(
+        `SELECT a.*,
+           CASE WHEN a.principal_kind = 'user' THEN u.name ELSE g.name END AS principal_name,
+           CASE WHEN a.principal_kind = 'user' THEN u.email ELSE g.email END AS principal_email
+         FROM workspace_admin_role_assignments AS a
+         LEFT JOIN users AS u ON a.principal_kind = 'user' AND u.id = a.principal_id
+         LEFT JOIN workspace_groups AS g ON a.principal_kind = 'group' AND g.workspace_id = a.workspace_id AND g.id = a.principal_id
+         WHERE a.workspace_id = $1 AND a.id = $2`,
+        [workspace, id],
+      )).rows;
+      return row && adminRoleAssignmentRow(row);
+    },
+    async saveAdminRoleAssignment(on, entry, expectedVersion) {
+      if (expectedVersion !== undefined) {
+        const updated = await on.query(
+          `UPDATE workspace_admin_role_assignments
+           SET role_id = $1, principal_kind = $2, principal_id = $3, scope_kind = $4, scopes_json = $5,
+               privileges_override_json = $6, updated_at = $7, version = $8
+           WHERE workspace_id = $9 AND id = $10 AND version = $11`,
+          [
+            entry.roleId, entry.principalKind, entry.principalId, entry.scopeKind, JSON.stringify(entry.scopes),
+            entry.privilegesOverride ? JSON.stringify(entry.privilegesOverride) : null, entry.updatedAt, entry.version,
+            entry.workspaceId, entry.id, expectedVersion,
+          ],
+        );
+        if ((updated.rowCount ?? 0) === 0) throw new WorkspaceError("conflict", "That admin role assignment was changed by someone else. Read it again and retry.");
+      } else {
+        await on.query(
+          `INSERT INTO workspace_admin_role_assignments (
+             id, workspace_id, role_id, principal_kind, principal_id, scope_kind, scopes_json, privileges_override_json,
+             created_at, created_by, updated_at, version
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+           ON CONFLICT (id) DO UPDATE SET
+             role_id = excluded.role_id, principal_kind = excluded.principal_kind, principal_id = excluded.principal_id,
+             scope_kind = excluded.scope_kind, scopes_json = excluded.scopes_json,
+             privileges_override_json = excluded.privileges_override_json, updated_at = excluded.updated_at, version = excluded.version
+           WHERE workspace_admin_role_assignments.workspace_id = excluded.workspace_id`,
+          [
+            entry.id, entry.workspaceId, entry.roleId, entry.principalKind, entry.principalId, entry.scopeKind,
+            JSON.stringify(entry.scopes), entry.privilegesOverride ? JSON.stringify(entry.privilegesOverride) : null,
+            entry.createdAt, entry.createdBy, entry.updatedAt, entry.version,
+          ],
+        );
+      }
+      if (entry.privilegesOverride === undefined) {
+        await on.query("DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND id = $2", [entry.workspaceId, entry.id]);
+      }
+      const [row] = (await on.query<AdminRoleAssignmentRow>(
+        `SELECT a.*,
+           CASE WHEN a.principal_kind = 'user' THEN u.name ELSE g.name END AS principal_name,
+           CASE WHEN a.principal_kind = 'user' THEN u.email ELSE g.email END AS principal_email
+         FROM workspace_admin_role_assignments AS a
+         LEFT JOIN users AS u ON a.principal_kind = 'user' AND u.id = a.principal_id
+         LEFT JOIN workspace_groups AS g ON a.principal_kind = 'group' AND g.workspace_id = a.workspace_id AND g.id = a.principal_id
+         WHERE a.workspace_id = $1 AND a.id = $2`,
+        [entry.workspaceId, entry.id],
+      )).rows;
+      return adminRoleAssignmentRow(row);
+    },
+    async deleteAdminRoleAssignment(on, workspace, id) {
+      const removed = ((await on.query("DELETE FROM workspace_admin_role_assignments WHERE workspace_id = $1 AND id = $2", [workspace, id])).rowCount ?? 0) > 0;
+      await on.query("DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+      return removed;
+    },
+    orgRoles: async (on, workspace) => (await on.query<OrgRoleRow>(
+      `SELECT r.*, (SELECT COUNT(*)::integer FROM workspace_org_role_holders AS h WHERE h.workspace_id = r.workspace_id AND h.role_id = r.id) AS holder_count
+       FROM workspace_org_roles AS r WHERE r.workspace_id = $1 ORDER BY lower(r.name) COLLATE "C", r.id COLLATE "C"`,
+      [workspace],
+    )).rows.map(orgRoleRow),
+    async orgRole(on, workspace, id) {
+      const [row] = (await on.query<OrgRoleRow>(
+        `SELECT r.*, (SELECT COUNT(*)::integer FROM workspace_org_role_holders AS h WHERE h.workspace_id = r.workspace_id AND h.role_id = r.id) AS holder_count
+         FROM workspace_org_roles AS r WHERE r.workspace_id = $1 AND r.id = $2`,
+        [workspace, id],
+      )).rows;
+      return row && orgRoleRow(row);
+    },
+    async orgRoleByName(on, workspace, name) {
+      const [row] = (await on.query<OrgRoleRow>(
+        `SELECT r.*, (SELECT COUNT(*)::integer FROM workspace_org_role_holders AS h WHERE h.workspace_id = r.workspace_id AND h.role_id = r.id) AS holder_count
+         FROM workspace_org_roles AS r WHERE r.workspace_id = $1 AND lower(r.name) = lower($2)`,
+        [workspace, name],
+      )).rows;
+      return row && orgRoleRow(row);
+    },
+    async createOrgRole(on, role) {
+      await on.query(
+        `INSERT INTO workspace_org_roles (
+           id, workspace_id, name, description, approval_limit_amount, approval_limit_currency, attributes_json,
+           created_at, created_by, updated_at, version
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [
+          role.id, role.workspaceId, role.name, role.description,
+          role.approvalLimit ? role.approvalLimit.amount : null, role.approvalLimit ? role.approvalLimit.currency : null,
+          JSON.stringify(role.attributes ?? {}), role.createdAt, role.createdBy, role.updatedAt, role.version,
+        ],
+      );
+      const [row] = (await on.query<OrgRoleRow>(
+        `SELECT r.*, (SELECT COUNT(*)::integer FROM workspace_org_role_holders AS h WHERE h.workspace_id = r.workspace_id AND h.role_id = r.id) AS holder_count
+         FROM workspace_org_roles AS r WHERE r.workspace_id = $1 AND r.id = $2`,
+        [role.workspaceId, role.id],
+      )).rows;
+      return orgRoleRow(row);
+    },
+    async updateOrgRole(on, role, expectedVersion) {
+      const res = expectedVersion === undefined
+        ? await on.query(
+            `UPDATE workspace_org_roles
+             SET name = $1, description = $2, approval_limit_amount = $3, approval_limit_currency = $4, attributes_json = $5,
+                 updated_at = $6, version = $7
+             WHERE workspace_id = $8 AND id = $9`,
+            [
+              role.name, role.description, role.approvalLimit ? role.approvalLimit.amount : null,
+              role.approvalLimit ? role.approvalLimit.currency : null, JSON.stringify(role.attributes ?? {}),
+              role.updatedAt, role.version, role.workspaceId, role.id,
+            ],
+          )
+        : await on.query(
+            `UPDATE workspace_org_roles
+             SET name = $1, description = $2, approval_limit_amount = $3, approval_limit_currency = $4, attributes_json = $5,
+                 updated_at = $6, version = $7
+             WHERE workspace_id = $8 AND id = $9 AND version = $10`,
+            [
+              role.name, role.description, role.approvalLimit ? role.approvalLimit.amount : null,
+              role.approvalLimit ? role.approvalLimit.currency : null, JSON.stringify(role.attributes ?? {}),
+              role.updatedAt, role.version, role.workspaceId, role.id, expectedVersion,
+            ],
+          );
+      if ((res.rowCount ?? 0) === 0) throw new WorkspaceError("conflict", "That organization role was changed by someone else. Read it again and retry.");
+      const [row] = (await on.query<OrgRoleRow>(
+        `SELECT r.*, (SELECT COUNT(*)::integer FROM workspace_org_role_holders AS h WHERE h.workspace_id = r.workspace_id AND h.role_id = r.id) AS holder_count
+         FROM workspace_org_roles AS r WHERE r.workspace_id = $1 AND r.id = $2`,
+        [role.workspaceId, role.id],
+      )).rows;
+      return orgRoleRow(row);
+    },
+    deleteOrgRole: async (on, workspace, id) => ((await on.query(
+      "DELETE FROM workspace_org_roles WHERE workspace_id = $1 AND id = $2", [workspace, id],
+    )).rowCount ?? 0) > 0,
+    async orgRoleHolders(on, workspace, filter) {
+      const rows = (await on.query<OrgRoleHolderRow>(
+        `SELECT h.*, r.name AS role_name, d.name AS department_name, u.name AS user_name, u.email AS user_email
+         FROM workspace_org_role_holders AS h
+         JOIN workspace_org_roles AS r ON r.workspace_id = h.workspace_id AND r.id = h.role_id
+         LEFT JOIN workspace_departments AS d ON d.workspace_id = h.workspace_id AND d.id = h.department_id
+         LEFT JOIN users AS u ON u.id = h.user_id
+         WHERE h.workspace_id = $1 ORDER BY lower(r.name) COLLATE "C", h.created_at, h.id COLLATE "C"`,
+        [workspace],
+      )).rows.map(orgRoleHolderRow);
+      if (!filter) return rows;
+      return rows.filter((entry) =>
+        (filter.roleId === undefined || entry.roleId === filter.roleId)
+        && (filter.departmentId === undefined || entry.departmentId === filter.departmentId)
+        && (filter.userId === undefined || entry.userId === filter.userId),
+      );
+    },
+    async orgRoleHolder(on, workspace, id) {
+      const [row] = (await on.query<OrgRoleHolderRow>(
+        `SELECT h.*, r.name AS role_name, d.name AS department_name, u.name AS user_name, u.email AS user_email
+         FROM workspace_org_role_holders AS h
+         JOIN workspace_org_roles AS r ON r.workspace_id = h.workspace_id AND r.id = h.role_id
+         LEFT JOIN workspace_departments AS d ON d.workspace_id = h.workspace_id AND d.id = h.department_id
+         LEFT JOIN users AS u ON u.id = h.user_id
+         WHERE h.workspace_id = $1 AND h.id = $2`,
+        [workspace, id],
+      )).rows;
+      return row && orgRoleHolderRow(row);
+    },
+    async putOrgRoleHolder(on, holder) {
+      const existing = holder.departmentId === null
+        ? (await on.query<{ id: string }>(
+            "SELECT id FROM workspace_org_role_holders WHERE workspace_id = $1 AND role_id = $2 AND department_id IS NULL AND user_id = $3",
+            [holder.workspaceId, holder.roleId, holder.userId],
+          )).rows[0]
+        : (await on.query<{ id: string }>(
+            "SELECT id FROM workspace_org_role_holders WHERE workspace_id = $1 AND role_id = $2 AND department_id = $3 AND user_id = $4",
+            [holder.workspaceId, holder.roleId, holder.departmentId, holder.userId],
+          )).rows[0];
+      const targetId = existing ? existing.id : holder.id;
+      if (existing) {
+        await on.query(
+          "UPDATE workspace_org_role_holders SET scope = $1, updated_at = $2 WHERE workspace_id = $3 AND id = $4",
+          [holder.scope, holder.updatedAt, holder.workspaceId, targetId],
+        );
+      } else {
+        await on.query(
+          `INSERT INTO workspace_org_role_holders (id, workspace_id, role_id, department_id, user_id, scope, created_at, created_by, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [holder.id, holder.workspaceId, holder.roleId, holder.departmentId, holder.userId, holder.scope, holder.createdAt, holder.createdBy, holder.updatedAt],
+        );
+      }
+      const [row] = (await on.query<OrgRoleHolderRow>(
+        `SELECT h.*, r.name AS role_name, d.name AS department_name, u.name AS user_name, u.email AS user_email
+         FROM workspace_org_role_holders AS h
+         JOIN workspace_org_roles AS r ON r.workspace_id = h.workspace_id AND r.id = h.role_id
+         LEFT JOIN workspace_departments AS d ON d.workspace_id = h.workspace_id AND d.id = h.department_id
+         LEFT JOIN users AS u ON u.id = h.user_id
+         WHERE h.workspace_id = $1 AND h.id = $2`,
+        [holder.workspaceId, targetId],
+      )).rows;
+      return orgRoleHolderRow(row);
+    },
+    removeOrgRoleHolder: async (on, workspace, id) => ((await on.query(
+      "DELETE FROM workspace_org_role_holders WHERE workspace_id = $1 AND id = $2", [workspace, id],
+    )).rowCount ?? 0) > 0,
+    orgRoleConflicts: async (on, workspace) => (await on.query<OrgRoleConflictRow>(
+      `SELECT c.*, ra.name AS role_a_name, rb.name AS role_b_name
+       FROM workspace_org_role_conflicts AS c
+       JOIN workspace_org_roles AS ra ON ra.workspace_id = c.workspace_id AND ra.id = c.role_a_id
+       JOIN workspace_org_roles AS rb ON rb.workspace_id = c.workspace_id AND rb.id = c.role_b_id
+       WHERE c.workspace_id = $1 ORDER BY c.created_at, c.id COLLATE "C"`,
+      [workspace],
+    )).rows.map(orgRoleConflictRow),
+    async orgRoleConflict(on, workspace, id) {
+      const [row] = (await on.query<OrgRoleConflictRow>(
+        `SELECT c.*, ra.name AS role_a_name, rb.name AS role_b_name
+         FROM workspace_org_role_conflicts AS c
+         JOIN workspace_org_roles AS ra ON ra.workspace_id = c.workspace_id AND ra.id = c.role_a_id
+         JOIN workspace_org_roles AS rb ON rb.workspace_id = c.workspace_id AND rb.id = c.role_b_id
+         WHERE c.workspace_id = $1 AND c.id = $2`,
+        [workspace, id],
+      )).rows;
+      return row && orgRoleConflictRow(row);
+    },
+    async putOrgRoleConflict(on, conflict) {
+      const [roleAId, roleBId] = conflict.roleAId < conflict.roleBId ? [conflict.roleAId, conflict.roleBId] : [conflict.roleBId, conflict.roleAId];
+      await on.query(
+        `INSERT INTO workspace_org_role_conflicts (id, workspace_id, role_a_id, role_b_id, reason, created_at, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (workspace_id, role_a_id, role_b_id) DO UPDATE SET reason = excluded.reason`,
+        [conflict.id, conflict.workspaceId, roleAId, roleBId, conflict.reason, conflict.createdAt, conflict.createdBy],
+      );
+      const [row] = (await on.query<OrgRoleConflictRow>(
+        `SELECT c.*, ra.name AS role_a_name, rb.name AS role_b_name
+         FROM workspace_org_role_conflicts AS c
+         JOIN workspace_org_roles AS ra ON ra.workspace_id = c.workspace_id AND ra.id = c.role_a_id
+         JOIN workspace_org_roles AS rb ON rb.workspace_id = c.workspace_id AND rb.id = c.role_b_id
+         WHERE c.workspace_id = $1 AND c.role_a_id = $2 AND c.role_b_id = $3`,
+        [conflict.workspaceId, roleAId, roleBId],
+      )).rows;
+      return orgRoleConflictRow(row);
+    },
+    removeOrgRoleConflict: async (on, workspace, id) => ((await on.query(
+      "DELETE FROM workspace_org_role_conflicts WHERE workspace_id = $1 AND id = $2", [workspace, id],
+    )).rowCount ?? 0) > 0,
+  }, { lock: "organization", readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

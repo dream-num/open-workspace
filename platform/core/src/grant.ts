@@ -199,6 +199,8 @@ const resourceKindFlags = {
   "admin.security.posture": true, // Organization and deployment security posture recommendations and score.
   "admin.storage": true, // Organization pooled storage overview, per-user and per-shared-drive quotas and cleanup recommendations.
   "admin.indexing": true, // An indexing control for one module or place.
+  "admin.role": true, // A prebuilt or custom administrative role definition built from declared module privileges (BP57).
+  "admin.role.assignment": true, // A scoped assignment of an administrative role to a user or group over the organization or departments (BP57).
   "identity.account": true, // A workspace sign-in account and its recovery options.
   "identity.credential": true, // An account's password, passkey or second factor.
   "identity.session": true, // A sign-in or embedded session and its permitted resources.
@@ -219,6 +221,7 @@ const resourceKindFlags = {
   "organization.member": true, // A membership and role in an organization.
   "organization.department": true, // A department node in an organization's tree, its heads and its members.
   "organization.adminscope": true, // A delegated department administrator scope binding.
+  "organization.role": true, // A functional organization role with department holders, approval limit and separation of duties (BP57).
   "organization.group": true, // A directory group and its members.
   "organization.audience": true, // An administrator-managed preset sharing audience backed by groups or departments.
   "organization.invitation": true, // An invitation to become an organization member.

@@ -1,9 +1,13 @@
+import type { AdminRole, AdminRoleAssignment, AdminRoleScopeKind } from "@open-workspace/core/admin-roles";
 import type { AdminScope, AdminScopeTarget, DelegatableAdminPrivilege, Department, DepartmentHead, DepartmentMember, DepartmentState } from "@open-workspace/core/departments";
 import type { DirectoryAttributeDefinition, DirectoryAttributeType, DirectoryAttributeValue, DirectoryAttributeVisibility } from "@open-workspace/core/directory-admin";
 import type {
   GroupArchiveVisibility, GroupJoinPolicy, GroupJoinRequest, GroupJoinRequestState, GroupModerationPolicy, GroupModerationState,
   GroupPost, GroupPostPolicy, GroupRole, GroupSettings, GroupTopic, GroupTopicStatus, TargetAudience, TargetAudienceDepartmentTarget,
 } from "@open-workspace/core/groups";
+import type {
+  OrganizationRole, OrganizationRoleAttributes, OrganizationRoleConflict, OrganizationRoleHolder, OrganizationRoleScope,
+} from "@open-workspace/core/org-roles";
 import type { Group, GroupKind, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import type { Migration } from "./migration.ts";
@@ -292,6 +296,154 @@ const directoryAdminTables = (time: "INTEGER" | "BIGINT") => `
   CREATE INDEX workspace_directory_attributes_workspace ON workspace_directory_attributes (workspace_id, key);
 `;
 
+const adminRolesTables = (time: "INTEGER" | "BIGINT") => `
+  CREATE TABLE workspace_admin_roles (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    privileges_json TEXT NOT NULL,
+    created_at ${time} NOT NULL,
+    created_by TEXT NOT NULL,
+    updated_at ${time} NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (workspace_id, id)
+  );
+  CREATE UNIQUE INDEX workspace_admin_roles_name ON workspace_admin_roles (workspace_id, lower(name));
+  CREATE TABLE workspace_admin_role_assignments (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    role_id TEXT NOT NULL,
+    principal_kind TEXT NOT NULL,
+    principal_id TEXT NOT NULL,
+    scope_kind TEXT NOT NULL DEFAULT 'organization',
+    scopes_json TEXT NOT NULL DEFAULT '[]',
+    privileges_override_json TEXT,
+    created_at ${time} NOT NULL,
+    created_by TEXT NOT NULL,
+    updated_at ${time} NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (workspace_id, id)
+  );
+  CREATE INDEX workspace_admin_role_assignments_principal ON workspace_admin_role_assignments (workspace_id, principal_kind, principal_id);
+  CREATE INDEX workspace_admin_role_assignments_role ON workspace_admin_role_assignments (workspace_id, role_id);
+`;
+
+const upgradeAdminScopesToAssignments = `
+  ALTER TABLE workspace_admin_scopes ADD COLUMN role_id TEXT NOT NULL DEFAULT 'prebuilt:department_admin';
+  INSERT INTO workspace_admin_role_assignments (
+    id, workspace_id, role_id, principal_kind, principal_id, scope_kind, scopes_json, privileges_override_json,
+    created_at, created_by, updated_at, version
+  )
+  SELECT
+    s.id, s.workspace_id, 'prebuilt:department_admin', s.principal_kind, s.principal_id, 'department',
+    s.scopes_json, s.privileges_json, s.created_at, s.created_by, s.updated_at, s.version
+  FROM workspace_admin_scopes AS s
+  WHERE NOT EXISTS (
+    SELECT 1 FROM workspace_admin_role_assignments AS a WHERE a.id = s.id
+  );
+`;
+
+const orgRolesTable = (time: "INTEGER" | "BIGINT", real: "REAL" | "DOUBLE PRECISION") => `
+  CREATE TABLE workspace_org_roles (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    approval_limit_amount ${real},
+    approval_limit_currency TEXT,
+    attributes_json TEXT NOT NULL DEFAULT '{}',
+    created_at ${time} NOT NULL,
+    created_by TEXT NOT NULL,
+    updated_at ${time} NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (workspace_id, id)
+  );
+  CREATE UNIQUE INDEX workspace_org_roles_name ON workspace_org_roles (workspace_id, lower(name));
+`;
+
+const orgRoleHoldersTable = (time: "INTEGER" | "BIGINT") => `
+  CREATE TABLE workspace_org_role_holders (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    role_id TEXT NOT NULL,
+    department_id TEXT,
+    user_id TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'department_and_below',
+    created_at ${time} NOT NULL,
+    created_by TEXT NOT NULL,
+    updated_at ${time} NOT NULL,
+    FOREIGN KEY (workspace_id, role_id) REFERENCES workspace_org_roles (workspace_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, department_id) REFERENCES workspace_departments (workspace_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, user_id) REFERENCES memberships (workspace_id, user_id) ON DELETE CASCADE
+  );
+  CREATE UNIQUE INDEX workspace_org_role_holders_dept_unique ON workspace_org_role_holders (workspace_id, role_id, department_id, user_id) WHERE department_id IS NOT NULL;
+  CREATE UNIQUE INDEX workspace_org_role_holders_root_unique ON workspace_org_role_holders (workspace_id, role_id, user_id) WHERE department_id IS NULL;
+  CREATE INDEX workspace_org_role_holders_user ON workspace_org_role_holders (workspace_id, user_id);
+  CREATE INDEX workspace_org_role_holders_dept ON workspace_org_role_holders (workspace_id, department_id);
+`;
+
+const orgRoleConflictsTable = (time: "INTEGER" | "BIGINT", collation: "" | ' COLLATE "C"' = "") => `
+  CREATE TABLE workspace_org_role_conflicts (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    role_a_id TEXT NOT NULL,
+    role_b_id TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at ${time} NOT NULL,
+    created_by TEXT NOT NULL,
+    CHECK (role_a_id${collation} < role_b_id${collation}),
+    UNIQUE (workspace_id, role_a_id, role_b_id),
+    FOREIGN KEY (workspace_id, role_a_id) REFERENCES workspace_org_roles (workspace_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, role_b_id) REFERENCES workspace_org_roles (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX workspace_org_role_conflicts_workspace ON workspace_org_role_conflicts (workspace_id, role_a_id, role_b_id);
+`;
+
+const widenDataNodeGrantsSubjectSqlite = `
+  CREATE TABLE automation_data_node_grants_new (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    parent_grant_id TEXT,
+    subject_kind TEXT NOT NULL CHECK (subject_kind IN ('department', 'group', 'user', 'organization.role')),
+    subject_id TEXT NOT NULL,
+    include_descendants INTEGER NOT NULL DEFAULT 1,
+    can_regrant INTEGER NOT NULL DEFAULT 0,
+    allow_adhoc_sql INTEGER NOT NULL DEFAULT 0,
+    granted_by TEXT NOT NULL,
+    granted_at INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, id),
+    FOREIGN KEY (workspace_id, node_id) REFERENCES automation_data_nodes (workspace_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, parent_grant_id) REFERENCES automation_data_node_grants_new (workspace_id, id) ON DELETE CASCADE
+  );
+  WITH RECURSIVE ordered(workspace_id, id, node_id, parent_grant_id, subject_kind, subject_id, include_descendants, can_regrant, allow_adhoc_sql, granted_by, granted_at, depth) AS (
+    SELECT workspace_id, id, node_id, parent_grant_id, subject_kind, subject_id, include_descendants, can_regrant, allow_adhoc_sql, granted_by, granted_at, 0
+    FROM automation_data_node_grants
+    WHERE parent_grant_id IS NULL
+    UNION ALL
+    SELECT g.workspace_id, g.id, g.node_id, g.parent_grant_id, g.subject_kind, g.subject_id, g.include_descendants, g.can_regrant, g.allow_adhoc_sql, g.granted_by, g.granted_at, o.depth + 1
+    FROM automation_data_node_grants g
+    JOIN ordered o ON o.workspace_id = g.workspace_id AND o.id = g.parent_grant_id
+  )
+  INSERT INTO automation_data_node_grants_new (
+    workspace_id, id, node_id, parent_grant_id, subject_kind, subject_id, include_descendants, can_regrant, allow_adhoc_sql, granted_by, granted_at
+  )
+  SELECT workspace_id, id, node_id, parent_grant_id, subject_kind, subject_id, include_descendants, can_regrant, allow_adhoc_sql, granted_by, granted_at
+  FROM ordered
+  ORDER BY depth ASC;
+  UPDATE automation_data_node_grants SET parent_grant_id = NULL;
+  DROP TABLE automation_data_node_grants;
+  ALTER TABLE automation_data_node_grants_new RENAME TO automation_data_node_grants;
+  CREATE INDEX automation_data_node_grants_node ON automation_data_node_grants (workspace_id, node_id);
+  CREATE INDEX automation_data_node_grants_parent ON automation_data_node_grants (workspace_id, parent_grant_id);
+`;
+
+const widenDataNodeGrantsSubjectPostgres = `
+  ALTER TABLE automation_data_node_grants DROP CONSTRAINT IF EXISTS automation_data_node_grants_subject_kind_check;
+  ALTER TABLE automation_data_node_grants ADD CONSTRAINT automation_data_node_grants_subject_kind_check CHECK (subject_kind IN ('department', 'group', 'user', 'organization.role'));
+`;
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
@@ -316,7 +468,26 @@ export const organizationMigrations: Migration[] = [{
 // Groups for Business: group roles, settings, discussion topics & posts, collaborative inbox, join requests and target audiences (BP25).
 { id: 495, name: "groups for business settings, discussions, collaborative inbox, join requests and target audiences", sqlite: groupsForBusinessTables("INTEGER"), postgres: groupsForBusinessTables("BIGINT") },
 // Employee directory administration: extended profile fields, hide-from-directory flag, and custom directory attribute definitions (BP38).
-{ id: 575, name: "employee directory administration attributes and extended member profile fields", sqlite: directoryAdminTables("INTEGER"), postgres: directoryAdminTables("BIGINT") }];
+{ id: 575, name: "employee directory administration attributes and extended member profile fields", sqlite: directoryAdminTables("INTEGER"), postgres: directoryAdminTables("BIGINT") },
+// Custom admin roles and scoped admin role assignments (BP57 Step A; decision 0076; ROL-BP-002, ROL-BP-003).
+{ id: 590, name: "custom administrator roles and scoped role assignments", sqlite: adminRolesTables("INTEGER"), postgres: adminRolesTables("BIGINT") },
+// Preserve and upgrade legacy BP51 workspace_admin_scopes into Department administrator role assignments (BP57 Step A).
+{ id: 591, name: "upgrade legacy department admin scopes into role assignments", sqlite: upgradeAdminScopesToAssignments, postgres: upgradeAdminScopesToAssignments },
+// Functional organization role definitions with optional DoA approval limits (BP57 Step B; decision 0076; ROL-BP-005).
+{ id: 592, name: "functional organization roles and approval limits", sqlite: orgRolesTable("INTEGER", "REAL"), postgres: orgRolesTable("BIGINT", "DOUBLE PRECISION") },
+// Department and organization-root holders of functional organization roles (BP57 Step B; ROL-BP-005).
+{ id: 593, name: "organization role holders per department and root", sqlite: orgRoleHoldersTable("INTEGER"), postgres: orgRoleHoldersTable("BIGINT") },
+// Separation of Duties conflicting organization role pairs + widen data node grant subject_kind for organization.role (BP57 Step B; ROL-BP-006, ROL-BP-007).
+{
+  id: 594,
+  name: "organization role separation of duties conflicts and data node role subject",
+  sqlite: orgRoleConflictsTable("INTEGER", "") + widenDataNodeGrantsSubjectSqlite,
+  postgres: orgRoleConflictsTable("BIGINT", ' COLLATE "C"') + widenDataNodeGrantsSubjectPostgres,
+  dataMigration: {
+    strategy: "copy-table",
+    description: "Widen automation_data_node_grants.subject_kind CHECK constraint to allow organization.role while preserving all existing grants and parent-child hierarchy.",
+  },
+}];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
 export interface OrganizationRow { id: string; name: string; join_policy: string; created_at: number; created_by: string; group_members?: string }
@@ -542,3 +713,107 @@ export const targetAudienceRow = (row: TargetAudienceRow): TargetAudience => ({
 
 export const groupMemberRoleOf = (role: string | null | undefined): GroupRole | undefined =>
   role === "owner" || role === "manager" ? role : undefined;
+
+export interface AdminRoleRow {
+  id: string; workspace_id: string; name: string; description: string; privileges_json: string;
+  created_at: number; created_by: string; updated_at: number; version: number;
+}
+export const adminRoleRow = (row: AdminRoleRow): AdminRole => ({
+  id: row.id,
+  workspaceId: row.workspace_id,
+  name: row.name,
+  description: row.description,
+  prebuilt: false,
+  privileges: JSON.parse(row.privileges_json) as string[],
+  departmentScopable: false,
+  createdAt: Number(row.created_at),
+  createdBy: row.created_by,
+  updatedAt: Number(row.updated_at),
+  version: Number(row.version),
+});
+
+export interface AdminRoleAssignmentRow {
+  id: string; workspace_id: string; role_id: string; principal_kind: string; principal_id: string;
+  scope_kind: string; scopes_json: string; privileges_override_json: string | null;
+  created_at: number; created_by: string; updated_at: number; version: number;
+  principal_name?: string | null; principal_email?: string | null;
+}
+export const adminRoleAssignmentRow = (row: AdminRoleAssignmentRow): AdminRoleAssignment => ({
+  id: row.id,
+  workspaceId: row.workspace_id,
+  roleId: row.role_id,
+  principalKind: row.principal_kind as "user" | "group",
+  principalId: row.principal_id,
+  ...(row.principal_name ? { principalName: row.principal_name } : {}),
+  ...(row.principal_email ? { principalEmail: row.principal_email } : {}),
+  scopeKind: (row.scope_kind === "department" ? "department" : "organization") as AdminRoleScopeKind,
+  scopes: JSON.parse(row.scopes_json) as AdminScopeTarget[],
+  ...(row.privileges_override_json ? { privilegesOverride: JSON.parse(row.privileges_override_json) as string[] } : {}),
+  createdAt: Number(row.created_at),
+  createdBy: row.created_by,
+  updatedAt: Number(row.updated_at),
+  version: Number(row.version),
+});
+
+export interface OrgRoleRow {
+  id: string; workspace_id: string; name: string; description: string;
+  approval_limit_amount: number | null; approval_limit_currency: string | null;
+  attributes_json: string; created_at: number; created_by: string; updated_at: number; version: number;
+  holder_count?: number;
+}
+export const orgRoleRow = (row: OrgRoleRow): OrganizationRole => {
+  const attrs = row.attributes_json ? JSON.parse(row.attributes_json) as OrganizationRoleAttributes : {};
+  const approvalLimit = row.approval_limit_amount !== null && row.approval_limit_currency
+    ? { amount: Number(row.approval_limit_amount), currency: row.approval_limit_currency }
+    : undefined;
+  return {
+    id: row.id,
+    workspaceId: row.workspace_id,
+    name: row.name,
+    description: row.description,
+    ...(approvalLimit ? { approvalLimit } : {}),
+    ...(Object.keys(attrs).length > 0 ? { attributes: attrs } : {}),
+    ...(row.holder_count === undefined ? {} : { holderCount: Number(row.holder_count) }),
+    createdAt: Number(row.created_at),
+    createdBy: row.created_by,
+    updatedAt: Number(row.updated_at),
+    version: Number(row.version),
+  };
+};
+
+export interface OrgRoleHolderRow {
+  id: string; workspace_id: string; role_id: string; department_id: string | null; user_id: string;
+  scope: string; created_at: number; created_by: string; updated_at: number;
+  role_name?: string | null; department_name?: string | null; user_name?: string | null; user_email?: string | null;
+}
+export const orgRoleHolderRow = (row: OrgRoleHolderRow): OrganizationRoleHolder => ({
+  id: row.id,
+  workspaceId: row.workspace_id,
+  roleId: row.role_id,
+  ...(row.role_name ? { roleName: row.role_name } : {}),
+  departmentId: row.department_id,
+  ...(row.department_name ? { departmentName: row.department_name } : {}),
+  userId: row.user_id,
+  ...(row.user_name ? { userName: row.user_name } : {}),
+  ...(row.user_email ? { userEmail: row.user_email } : {}),
+  scope: (row.scope === "department_only" ? "department_only" : "department_and_below") as OrganizationRoleScope,
+  createdAt: Number(row.created_at),
+  createdBy: row.created_by,
+  updatedAt: Number(row.updated_at),
+});
+
+export interface OrgRoleConflictRow {
+  id: string; workspace_id: string; role_a_id: string; role_b_id: string; reason: string;
+  created_at: number; created_by: string; role_a_name?: string | null; role_b_name?: string | null;
+}
+export const orgRoleConflictRow = (row: OrgRoleConflictRow): OrganizationRoleConflict => ({
+  id: row.id,
+  workspaceId: row.workspace_id,
+  roleAId: row.role_a_id,
+  ...(row.role_a_name ? { roleAName: row.role_a_name } : {}),
+  roleBId: row.role_b_id,
+  ...(row.role_b_name ? { roleBName: row.role_b_name } : {}),
+  reason: row.reason,
+  createdAt: Number(row.created_at),
+  createdBy: row.created_by,
+});

@@ -9,6 +9,7 @@ import { platformSteps, type SetupStepDeclaration } from "@open-workspace/core/s
 import { grantCapabilities, grantNarrowed, grantCreated, grantRevoked, grantSettings } from "./grants.ts";
 import { organizationGrantRevoked } from "@open-workspace/core/developer";
 import { serviceAccountEvents } from "@open-workspace/core/service-account";
+import { ADMIN_PRIVILEGES, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { AUDIT_LOG, type AuditRepository } from "@open-workspace/server-core/audit";
 import { SERVICE_ACCOUNTS, type ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { REQUESTS } from "@open-workspace/server-core/requests";
@@ -163,11 +164,62 @@ export const administratorStep: SetupStepDeclaration = {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, { ...SCIM_DIRECTORY, lookup: "on-use" }, POSTURE_SIGNALS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, DELEGATION_POLICY],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, ADMIN_PRIVILEGES, { ...SCIM_DIRECTORY, lookup: "on-use" }, POSTURE_SIGNALS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, DELEGATION_POLICY],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES, ACCOUNT_PROVISIONING, AGENT_DELEGATIONS, HOST_ACTS],
       configuration: translateSettings([chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...passwordPolicySettings, ...transportSettings, ...browserSettings], { "zh-CN": settingsZhCN }),
       setup: [administratorStep],
       events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(ssoProviderEvents), ...Object.values(scimEvents), ...Object.values(browserEvents), ...Object.values(sessionEvents), ...Object.values(delegationEvents)],
+      privileges: [
+        {
+          id: "identity.apps.manage",
+          name: "Apps, grants & chat platforms",
+          description: "Manages registered applications, OAuth client policies, user grants, chat platform installations, targets, schedules, and identity settings.",
+          acts: ["read", "create", "edit", "delete", "rotate", "set_policy", "send_external", "revoke"],
+          resourceKinds: ["identity.app", "identity.grant", "identity.grant.item", "identity.account", "workspace.catalog"],
+          settingPrefixes: ["identity."],
+          departmentScopable: false,
+        },
+        {
+          id: "identity.sso.manage",
+          name: "SSO providers & SAML/OIDC apps",
+          description: "Creates, edits, rotates, and removes organization SSO identity providers and IdP service applications.",
+          acts: ["read", "create", "edit", "delete", "rotate"],
+          resourceKinds: ["identity.ssoprovider", "identity.ssoapp"],
+          departmentScopable: false,
+        },
+        {
+          id: "identity.scim.manage",
+          name: "SCIM provisioning tokens",
+          description: "Creates, lists, and revokes SCIM 2.0 directory provisioning bearer tokens.",
+          acts: ["read", "create", "revoke"],
+          resourceKinds: ["identity.scim.token"],
+          departmentScopable: false,
+        },
+        {
+          id: "identity.serviceaccounts.manage",
+          name: "Service accounts",
+          description: "Creates, updates, rotates, revokes, and audits organization service accounts and credentials.",
+          acts: ["read", "create", "edit", "rotate", "revoke"],
+          resourceKinds: ["identity.serviceaccount", "identity.activity"],
+          departmentScopable: false,
+        },
+        {
+          id: "identity.sessions.manage",
+          name: "User session control",
+          description: "Lists and ends active member sessions (org-wide or scoped to non-admin members within assigned departments).",
+          acts: ["read", "revoke"],
+          resourceKinds: ["identity.session"],
+          departmentScopable: true,
+        },
+        {
+          id: "identity.transport.read",
+          name: "Transport security posture",
+          description: "Inspects the organization's encrypted connections (HTTPS/TLS) posture and trusted proxy configuration.",
+          acts: ["read"],
+          resourceKinds: ["identity.transport"],
+          departmentScopable: false,
+        },
+      ],
     },
     start(context, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -185,6 +237,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       if (apps && settings) endTrustsWhenOff(settings, apps, { events: services.find(EVENTS), audit: services.find(AUDIT_LOG) });
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
         catalog, apps, configuration: services.find(CONFIGURATION), events: services.find(EVENTS), audit: services.find(AUDIT_LOG), installation,
+        adminPrivileges: services.find(ADMIN_PRIVILEGES),
         secrets: services.find(SECRETS), mail: services.find(OUTBOUND_MAIL),
         readTask: async (workspace, task, purpose) => services.find(MENTION_TASK_RECORD)?.(workspace, task, purpose),
         mentionable: () => services.find(MENTIONABLE), authorization: () => services.find(AUTHORIZATION),
@@ -448,7 +501,7 @@ const everyoneInFirst: Memberships = {
  * started the server, when the settings do not add up to a way of signing in.
  */
 export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst,
-  extra: { catalog?: CapabilityRegistry; apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; audit?: AuditRepository; installation?: InstallationSessions; secrets?: SecretStore; mail?: OutboundMail; readTask?: ReadMentionTask; mentionable?: () => Mentionable | undefined; authorization?: () => Authorization | undefined; scimDirectory?: () => ScimDirectory | undefined } = {}):
+  extra: { catalog?: CapabilityRegistry; apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; audit?: AuditRepository; installation?: InstallationSessions; adminPrivileges?: AdminPrivilegeService; secrets?: SecretStore; mail?: OutboundMail; readTask?: ReadMentionTask; mentionable?: () => Mentionable | undefined; authorization?: () => Authorization | undefined; scimDirectory?: () => ScimDirectory | undefined } = {}):
   { identity: Identity; sessionCookie: string; taskCredentials: TaskCredentials; authenticateTask: AuthenticateTaskBearer; serviceAccounts: ServiceAccounts; provisioning: ReturnType<typeof createAccountProvisioning>; browsers?: BrowserKeys; serve(context: ServerContext): RunningModule } {
   const installation = extra.installation;
   if (!installation && !WITH_ACCOUNTS.includes(config.auth)) {
@@ -935,7 +988,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
           ...orgSso?.capabilities ?? [],
           ...scim?.capabilities ?? [],
           // Where a member is signed in, and an administrator's sign-out (ADP-003). An installation console has no members.
-          ...installation ? [] : [...sessionControl({ repository, apps: extra.apps, memberships, configuration: extra.configuration, events: extra.events }), ...transportCapabilityList(transport)],
+          ...installation ? [] : [...sessionControl({ repository, apps: extra.apps, memberships, configuration: extra.configuration, events: extra.events, adminPrivileges: extra.adminPrivileges }), ...transportCapabilityList(transport)],
         ],
         notes: async () => {
           if (installation) return [];

@@ -116,6 +116,25 @@ export const chat: ServerModule = {
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
       { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY],
     configuration: translateSettings(chatSettings, { "zh-CN": settingsZhCN }), events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION)],
+    privileges: [
+      {
+        id: "chat.policy.manage",
+        name: "Chat policies & settings",
+        description: "Reads and updates Chat policy settings (history default, message expiry, external messaging, file sharing, third-party apps) org-wide or scoped to departments.",
+        acts: ["read", "edit"],
+        resourceKinds: ["workspace.module"],
+        settingPrefixes: ["chat."],
+        departmentScopable: true,
+      },
+      {
+        id: "chat.spaces.manage",
+        name: "Chat spaces & supervision",
+        description: "Lists, modifies, and removes organization Chat spaces, manages space managers, announcement publishers, department space links, forwarding supervision, and retention sweeps.",
+        acts: ["read", "edit", "delete", "change_role", "remove_member", "manage_access"],
+        resourceKinds: ["chat.conversation"],
+        departmentScopable: false,
+      },
+    ],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
     knowledge: { facts: [{ event: "chat.message.created", source: { resource: "chat.message", id: "message" }, relations: [
@@ -738,7 +757,7 @@ export const chat: ServerModule = {
       },
     });
     return {
-      capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, agents: spaceAgent, configuration, events, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
+      capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, agents: spaceAgent, configuration, events, memberships, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
         ...[...spaceAgent.capabilities, ...answers.capabilities].map((capability) => ({ ...capability, availability: chatAvailability(settings) }) as Capability),
         ...[false, true].map(sourcesOnly => ({ ...spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS), sourcesOnly), availability: chatAvailability(settings) }) as Capability),
         { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) },

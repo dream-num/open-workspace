@@ -21,6 +21,7 @@ import { administrationLeftOut, type CapabilityDefinition } from "@open-workspac
 import { openBlobStores, s3BlobStores, s3Client, storageSkills } from "@open-workspace/connector-storage";
 import { operationsEvents } from "@open-workspace/core/operations";
 import { ACCESS_REASONS, accessReasons } from "@open-workspace/server-core/access-reasons";
+import { ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, createAdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { SERVER_SKILLS, platformSkills, serverSkills } from "@open-workspace/server-core/server-skills";
 import { createJournal, journalKey, journalTarget, type Journal } from "@open-workspace/server-core/operations/journal";
 import { createHold, heldIdentity, holdGate, operationsCapabilityList } from "@open-workspace/server-core/operations/restore";
@@ -490,6 +491,14 @@ export async function compose(config: Config, available: ServerModule[] = instal
       for (const { resource, action } of uses) await authorization.check(context, resource, action as Parameters<typeof authorization.check>[2]);
     },
   });
+  const adminPrivileges = createAdminPrivilegeService({
+    manifests: all.map((entry) => entry.manifest),
+    repository: database.organization,
+    directory: database.organization,
+    notices,
+    now: machine.clock,
+  });
+  registry.registerAdminPrivileges(adminPrivileges);
   tasks.defineQueue({ name: "capabilities", concurrency: 4, timeoutMs: 10 * 60_000, maxWaiting: 100_000, maxWaitingPerOrganization: 10_000, organizationShare: 2 });
   tasks.define({
     kind: CAPABILITY_RUN, queue: "capabilities", maxAttempts: 3,
@@ -535,6 +544,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(CHAT_PLATFORM_REPOSITORY, database.chatPlatforms)
     .bind(CHAT_TARGET_REPOSITORY, database.chatTargets)
     .bind(ORGANIZATION_REPOSITORY, database.organization)
+    .bind(ADMIN_ROLE_REPOSITORY, database.organization)
+    .bind(ADMIN_PRIVILEGES, adminPrivileges)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)
     .bind(CONTACTS_REPOSITORY, database.contacts)
@@ -1186,6 +1197,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       stopCallStages?.();
       await host.close();
       servicesOff.close();
+      adminPrivileges.close();
       notices.close();
       // Prometheus reads this process until the end, its draining included.
       await scraped?.close();

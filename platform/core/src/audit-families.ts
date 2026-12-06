@@ -156,6 +156,8 @@ export const auditFamilyPrefixes: Record<AuditFamily, readonly string[]> = {
     "organization.department.",
     "organization.directory.",
     "organization.adminscope.",
+    "organization.role.",
+    "admin.role.",
     "identity.scim.user.",
   ],
   rules: ["mail.org.rule.", "admin.retention.", "admin.alert.", "automation."],

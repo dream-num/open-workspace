@@ -641,6 +641,7 @@ export default {
   "workspace.people.source.other": "其他联系人",
   "workspace.people.source.external": "共享外部",
   "workspace.people.source.label": "标签",
+  "workspace.people.source.role": "组织角色",
   "workspace.people.labelContacts": "{count, plural, other {# 位联系人}}",
   "workspace.people.company": "公司：{company}",
   "workspace.people.phone": "电话：{phone}",

@@ -849,6 +849,7 @@ export default {
   "flows.datasync.principalType": "Grant to",
   "flows.datasync.principal.department": "Department",
   "flows.datasync.principal.group": "Group",
+  "flows.datasync.principal.organization.role": "Organization role",
   "flows.datasync.principal.user": "Person",
   "flows.datasync.principalTarget": "Target",
   "flows.datasync.includeDescendants": "Include sub-departments",

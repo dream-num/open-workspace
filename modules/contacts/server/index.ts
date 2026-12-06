@@ -1312,6 +1312,17 @@ export const contacts: ServerModule = {
     provides: [ADDRESS_BOOK, CONTACTS_IMPORT_PORT],
     configuration: contactsSettings,
     events: changes,
+    privileges: [
+      {
+        id: "contacts.external.manage",
+        name: "Shared external contacts",
+        description: "Creates, edits, and deletes organization-wide shared external directory contacts.",
+        acts: ["create", "edit", "delete"],
+        resourceKinds: ["contacts.external"],
+        settingPrefixes: ["contacts."],
+        departmentScopable: false,
+      },
+    ],
   },
   start(host, services) {
     services.find(SERVER_SKILLS)?.add("contacts", new URL("../skills/", import.meta.url));

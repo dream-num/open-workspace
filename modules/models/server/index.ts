@@ -43,6 +43,33 @@ export const models: ServerModule = {
     // The module's own use: the fast text model that tidies what was said, where an organization turned that on (V5).
     models: [tidyUse],
     aiFeatures: translateFeatures([tidyFeature], { "zh-CN": featuresZhCN }),
+    privileges: [
+      {
+        id: "models.connections.manage",
+        name: "AI model connections",
+        description: "Creates, updates, tests, and removes AI model provider connections and model entries.",
+        acts: ["read", "create", "edit", "delete", "test_connection"],
+        resourceKinds: ["models.connection", "models.model"],
+        departmentScopable: false,
+      },
+      {
+        id: "models.budget.manage",
+        name: "AI model policies & budgets",
+        description: "Configures default model assignments, use routing, model usage reports, and AI budget policies.",
+        acts: ["read", "edit", "set_policy"],
+        resourceKinds: ["models.policy", "models.usage", "models.use"],
+        settingPrefixes: ["models."],
+        departmentScopable: false,
+      },
+      {
+        id: "models.features.manage",
+        name: "AI features governance",
+        description: "Enables, disables, and acknowledges organization AI features.",
+        acts: ["read", "edit", "enable", "disable"],
+        resourceKinds: ["models.feature"],
+        departmentScopable: false,
+      },
+    ],
     // Its steps of the first set-up (FR1): a model that works, one for speech where something listens, the features.
     setup: setupSteps,
   },

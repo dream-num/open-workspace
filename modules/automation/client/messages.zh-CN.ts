@@ -926,6 +926,7 @@ export default {
   "flows.datasync.principalType": "授权对象类型",
   "flows.datasync.principal.department": "部门",
   "flows.datasync.principal.group": "群组",
+  "flows.datasync.principal.organization.role": "组织角色",
   "flows.datasync.principal.user": "个人",
   "flows.datasync.principalTarget": "授权对象",
   "flows.datasync.includeDescendants": "包含子部门",

@@ -1,4 +1,4 @@
-import { accessSettingKeys, accessSettings, actions, atLeast, capabilityOf, fixedRole, higher, roles, settingOf, type AccessSetting, type Action, type FileCapabilities, type Role, type Subject } from "@open-workspace/core/access";
+import { accessSettingKeys, accessSettings, actions, atLeast, capabilityOf, fixedRole, higher, ORGANIZATION_ROLE_SUBJECT, roles, settingOf, type AccessSetting, type Action, type FileCapabilities, type Role, type Subject } from "@open-workspace/core/access";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
@@ -120,8 +120,8 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
             ...(rule.noDownload ? { actions: { download: false, export: false, print: false } } : {}),
             ...(rule.noExternalSharing ? {
               async permitsGrant(subject) {
-                // "members" reaches active non-guest organization members only (authorization/service.ts).
-                if (subject.kind === "members") return true;
+                // "members" and "organization.role" reach active non-guest organization members only (authorization/service.ts, org-roles.ts).
+                if (subject.kind === "members" || subject.kind === ORGANIZATION_ROLE_SUBJECT) return true;
                 if (subject.kind === "group") {
                   if (!memberships?.groupMemberUsers || !memberships?.roles) return false;
                   const memberIds = await memberships.groupMemberUsers(caller.workspace, subject.id);

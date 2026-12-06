@@ -96,6 +96,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "admin_brand_color_check", "admin_brand_get",
     // Member self-service Takeout exports (BP37; gated by admin.memberTakeoutAllowed).
     "admin_export_personal_cancel", "admin_export_personal_create", "admin_export_personal_get", "admin_export_personal_list", "admin_export_personal_sources",
+    // File-based export importers (BP53): dry-run preview and queued import execution across Drive, Calendar and Contacts.
+    "admin_import_cancel", "admin_import_get", "admin_import_list", "admin_import_preview", "admin_import_start",
     "automation_connection_list",
     // A person's connections to outside MCP servers, and the calls through them their Copilot and agent make (X8).
     "automation_connection_operations", "automation_connection_read", "automation_connection_write",
@@ -129,6 +131,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Organizers manage their own appointment schedules. Guests use the published booking page.
     "calendar_appointment_available", "calendar_appointment_create", "calendar_appointment_get", "calendar_appointment_list", "calendar_appointment_publish", "calendar_appointment_reserve", "calendar_appointment_update", "calendar_appointment_withdraw", "calendar_booking_cancel", "calendar_booking_get",
     "calendar_event_list", "calendar_event_get", "calendar_event_create", "calendar_event_update", "calendar_event_delete", "calendar_event_import", "calendar_event_export",
+    // RFC 5545 .ics import with UID deduplication (BP53).
+    "calendar_ics_import",
     // Answering an invitation, for the whole event or one occurrence, or by a mail program's iTIP reply (G7).
     "calendar_event_respond", "calendar_reminder_set",
     "calendar_freebusy_query", "calendar_access_list", "calendar_access_share", "calendar_access_remove",

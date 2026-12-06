@@ -1,0 +1,351 @@
+{
+  "name": "Release Checklist Base",
+  "schemaVersion": 2,
+  "tableOrder": [
+    "table-1"
+  ],
+  "tables": {
+    "table-1": {
+      "id": "table-1",
+      "name": "Release Tasks",
+      "primaryFieldId": "_RsYzq",
+      "fieldOrder": [
+        "__record_id",
+        "_RsYzq",
+        "aeyk12",
+        "lrtar7",
+        "eG_EHi",
+        "DiUYB4",
+        "qu1H3T",
+        "w3_Yw2"
+      ],
+      "fields": {
+        "__record_id": {
+          "id": "__record_id",
+          "name": "record-id",
+          "type": "recordId",
+          "config": {},
+          "system": true,
+          "readonly": true
+        },
+        "_RsYzq": {
+          "id": "_RsYzq",
+          "name": "Name",
+          "type": "text",
+          "config": {
+            "placeholder": "bases.fieldConfig.textPlaceholder"
+          }
+        },
+        "aeyk12": {
+          "id": "aeyk12",
+          "name": "Owner",
+          "type": "text",
+          "config": {}
+        },
+        "lrtar7": {
+          "config": {
+            "options": [
+              {
+                "id": "opt-x6at9avs",
+                "name": "Planned",
+                "color": "blue"
+              },
+              {
+                "id": "opt-x41odk75",
+                "name": "In Progress",
+                "color": "green"
+              },
+              {
+                "id": "opt-2vao09r1",
+                "name": "Done",
+                "color": "orange"
+              }
+            ]
+          },
+          "id": "lrtar7",
+          "name": "Status",
+          "type": "singleSelect"
+        },
+        "eG_EHi": {
+          "id": "eG_EHi",
+          "name": "Points",
+          "type": "number",
+          "config": {}
+        },
+        "DiUYB4": {
+          "id": "DiUYB4",
+          "name": "Budget",
+          "type": "currency",
+          "config": {}
+        },
+        "qu1H3T": {
+          "id": "qu1H3T",
+          "name": "Verified",
+          "type": "checkbox",
+          "config": {}
+        },
+        "w3_Yw2": {
+          "id": "w3_Yw2",
+          "name": "Due",
+          "type": "date",
+          "config": {}
+        }
+      },
+      "records": {
+        "VMPPWh": {
+          "id": "VMPPWh",
+          "values": {
+            "_RsYzq": "Schema snapshots gate",
+            "aeyk12": "Ada Lovelace",
+            "lrtar7": "opt-2vao09r1",
+            "eG_EHi": 5,
+            "DiUYB4": 1200,
+            "qu1H3T": true,
+            "w3_Yw2": 46362,
+            "__record_id": "VMPPWh"
+          },
+          "orderKey": "1796510865311",
+          "createdAt": 1796510865311,
+          "updatedAt": 1796510865311
+        },
+        "aqktUv": {
+          "id": "aqktUv",
+          "values": {
+            "_RsYzq": "Multi-module upgrade drill",
+            "aeyk12": "Grace Hopper",
+            "lrtar7": "opt-x41odk75",
+            "eG_EHi": 8,
+            "DiUYB4": 2500,
+            "qu1H3T": true,
+            "w3_Yw2": 46364,
+            "__record_id": "aqktUv"
+          },
+          "orderKey": "1796510865312",
+          "createdAt": 1796510865312,
+          "updatedAt": 1796510865312
+        },
+        "JHq5xQ": {
+          "id": "JHq5xQ",
+          "values": {
+            "_RsYzq": "LAN trial rollout",
+            "aeyk12": "Linus Kernel",
+            "lrtar7": "opt-x6at9avs",
+            "eG_EHi": 3,
+            "DiUYB4": 800,
+            "qu1H3T": false,
+            "w3_Yw2": 46368,
+            "__record_id": "JHq5xQ"
+          },
+          "orderKey": "1796510865313",
+          "createdAt": 1796510865313,
+          "updatedAt": 1796510865313
+        }
+      },
+      "recordOrder": [
+        "VMPPWh",
+        "aqktUv",
+        "JHq5xQ"
+      ],
+      "rowIndex": {
+        "VMPPWh": 0,
+        "aqktUv": 1,
+        "JHq5xQ": 2
+      },
+      "rowId": {
+        "0": "VMPPWh",
+        "1": "aqktUv",
+        "2": "JHq5xQ"
+      },
+      "colIndex": {
+        "__record_id": 0,
+        "_RsYzq": 1,
+        "aeyk12": 2,
+        "lrtar7": 3,
+        "eG_EHi": 4,
+        "DiUYB4": 5,
+        "qu1H3T": 6,
+        "w3_Yw2": 7
+      },
+      "colId": {
+        "0": "__record_id",
+        "1": "_RsYzq",
+        "2": "aeyk12",
+        "3": "lrtar7",
+        "4": "eG_EHi",
+        "5": "DiUYB4",
+        "6": "qu1H3T",
+        "7": "w3_Yw2"
+      },
+      "resources": {
+        "attachmentSets": {},
+        "attachments": {}
+      },
+      "views": {
+        "8spGTq": {
+          "id": "8spGTq",
+          "tableId": "table-1",
+          "name": "Grid",
+          "type": "grid",
+          "fieldOrder": [
+            "__record_id",
+            "_RsYzq",
+            "aeyk12",
+            "lrtar7",
+            "eG_EHi",
+            "DiUYB4",
+            "qu1H3T",
+            "w3_Yw2"
+          ],
+          "fieldSettings": {
+            "__record_id": {
+              "hidden": true
+            }
+          },
+          "config": {
+            "frozenFieldCount": 1
+          }
+        }
+      },
+      "viewOrder": [
+        "8spGTq"
+      ],
+      "formulaName": "Table_1",
+      "cellData": {
+        "0": {
+          "0": {
+            "v": "VMPPWh",
+            "t": 1
+          },
+          "1": {
+            "v": "Schema snapshots gate",
+            "t": 1
+          },
+          "2": {
+            "v": "Ada Lovelace",
+            "t": 1
+          },
+          "3": {
+            "v": "opt-2vao09r1",
+            "t": 1
+          },
+          "4": {
+            "v": 5,
+            "t": 2
+          },
+          "5": {
+            "v": 1200,
+            "t": 2
+          },
+          "6": {
+            "v": true,
+            "t": 3
+          },
+          "7": {
+            "v": 46362,
+            "t": 2
+          }
+        },
+        "1": {
+          "0": {
+            "v": "aqktUv",
+            "t": 1
+          },
+          "1": {
+            "v": "Multi-module upgrade drill",
+            "t": 1
+          },
+          "2": {
+            "v": "Grace Hopper",
+            "t": 1
+          },
+          "3": {
+            "v": "opt-x41odk75",
+            "t": 1
+          },
+          "4": {
+            "v": 8,
+            "t": 2
+          },
+          "5": {
+            "v": 2500,
+            "t": 2
+          },
+          "6": {
+            "v": true,
+            "t": 3
+          },
+          "7": {
+            "v": 46364,
+            "t": 2
+          }
+        },
+        "2": {
+          "0": {
+            "v": "JHq5xQ",
+            "t": 1
+          },
+          "1": {
+            "v": "LAN trial rollout",
+            "t": 1
+          },
+          "2": {
+            "v": "Linus Kernel",
+            "t": 1
+          },
+          "3": {
+            "v": "opt-x6at9avs",
+            "t": 1
+          },
+          "4": {
+            "v": 3,
+            "t": 2
+          },
+          "5": {
+            "v": 800,
+            "t": 2
+          },
+          "6": {
+            "v": false,
+            "t": 3
+          },
+          "7": {
+            "v": 46368,
+            "t": 2
+          }
+        }
+      }
+    }
+  },
+  "resources": [
+    {
+      "name": "UNIVER_EMBED_RESOURCE_PLUGIN",
+      "data": "{\"version\":1,\"embeds\":{}}"
+    },
+    {
+      "name": "BASE_OBJECT_PERMISSION_PLUGIN",
+      "data": "[]"
+    },
+    {
+      "name": "BASE_DASHBOARD_PLUGIN",
+      "data": "{\"version\":1,\"dashboardOrder\":[],\"dashboards\":{}}"
+    },
+    {
+      "name": "BASE_UNIVER_THREAD_COMMENT_PLUGIN",
+      "data": "{}"
+    },
+    {
+      "name": "SHEET_EXTERNAL_DATA_PLUGIN",
+      "data": "{\"links\":[]}"
+    },
+    {
+      "name": "UNIVER_EXTERNAL_REFERENCE_PLUGIN",
+      "data": "{\"references\":{}}"
+    }
+  ],
+  "createdAt": 1796510864461,
+  "updatedAt": 1796510864461,
+  "locale": "zhCN",
+  "appVersion": "1.6.0",
+  "id": "compat-sample-table",
+  "rev": 9
+}

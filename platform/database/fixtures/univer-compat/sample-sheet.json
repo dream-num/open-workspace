@@ -1,0 +1,386 @@
+{
+  "id": "compat-sample-sheet",
+  "rev": 4,
+  "name": "Regional Revenue Model",
+  "sheetOrder": [
+    "heW-GUxmd0UJyVfWGZVqL",
+    "P9j1z5sJpZR9krorqWbge"
+  ],
+  "appVersion": "1.6.0",
+  "locale": "zhCN",
+  "sheets": {
+    "P9j1z5sJpZR9krorqWbge": {
+      "id": "P9j1z5sJpZR9krorqWbge",
+      "name": "Summary",
+      "rowCount": 1000,
+      "columnCount": 20,
+      "columnData": {},
+      "columnHeader": {
+        "height": 20,
+        "hidden": 0
+      },
+      "defaultColumnWidth": 88,
+      "defaultRowHeight": 24,
+      "freeze": {
+        "startColumn": -1,
+        "startRow": -1,
+        "xSplit": 0,
+        "ySplit": 0
+      },
+      "hidden": 0,
+      "mergeData": [],
+      "rightToLeft": 0,
+      "rowData": {},
+      "rowHeader": {
+        "hidden": 0,
+        "width": 46
+      },
+      "scrollLeft": 0,
+      "scrollTop": 0,
+      "showGridlines": 1,
+      "tabColor": "",
+      "zoomRatio": 1,
+      "cellData": {
+        "0": {
+          "0": {
+            "t": 1,
+            "v": "Metric"
+          },
+          "1": {
+            "t": 1,
+            "v": "Value"
+          }
+        },
+        "1": {
+          "0": {
+            "t": 1,
+            "v": "Grand Total"
+          },
+          "1": {
+            "f": "=Revenue!E5",
+            "t": 2,
+            "v": 15000
+          }
+        },
+        "2": {
+          "0": {
+            "t": 1,
+            "v": "Mean Regional Average"
+          },
+          "1": {
+            "f": "=Revenue!F5",
+            "t": 2,
+            "v": 1666.6666666666667
+          }
+        },
+        "3": {
+          "0": {
+            "t": 1,
+            "v": "Target Status"
+          },
+          "1": {
+            "f": "=IF(Revenue!E5>10000,\"On Track\",\"Review\")",
+            "t": 1,
+            "v": "On Track"
+          }
+        }
+      }
+    },
+    "heW-GUxmd0UJyVfWGZVqL": {
+      "id": "heW-GUxmd0UJyVfWGZVqL",
+      "name": "Revenue",
+      "rowCount": 1000,
+      "columnCount": 20,
+      "columnData": {},
+      "columnHeader": {
+        "height": 20,
+        "hidden": 0
+      },
+      "defaultColumnWidth": 88,
+      "defaultRowHeight": 24,
+      "freeze": {
+        "startColumn": -1,
+        "startRow": -1,
+        "xSplit": 0,
+        "ySplit": 0
+      },
+      "hidden": 0,
+      "mergeData": [],
+      "rightToLeft": 0,
+      "rowData": {},
+      "rowHeader": {
+        "hidden": 0,
+        "width": 46
+      },
+      "scrollLeft": 0,
+      "scrollTop": 0,
+      "showGridlines": 1,
+      "tabColor": "",
+      "zoomRatio": 1,
+      "cellData": {
+        "0": {
+          "0": {
+            "t": 1,
+            "v": "Region",
+            "s": "hdr-style"
+          },
+          "1": {
+            "t": 1,
+            "v": "Q1",
+            "s": "hdr-style"
+          },
+          "2": {
+            "t": 1,
+            "v": "Q2",
+            "s": "hdr-style"
+          },
+          "3": {
+            "t": 1,
+            "v": "Q3",
+            "s": "hdr-style"
+          },
+          "4": {
+            "t": 1,
+            "v": "Total",
+            "s": "hdr-style"
+          },
+          "5": {
+            "t": 1,
+            "v": "Average",
+            "s": "hdr-style"
+          }
+        },
+        "1": {
+          "0": {
+            "t": 1,
+            "v": "North"
+          },
+          "1": {
+            "t": 2,
+            "v": 1200
+          },
+          "2": {
+            "t": 2,
+            "v": 1500
+          },
+          "3": {
+            "t": 2,
+            "v": 1800
+          },
+          "4": {
+            "f": "=SUM(B2:D2)",
+            "t": 2,
+            "v": 4500
+          },
+          "5": {
+            "f": "=AVERAGE(B2:D2)",
+            "t": 2,
+            "v": 1500
+          }
+        },
+        "2": {
+          "0": {
+            "t": 1,
+            "v": "South"
+          },
+          "1": {
+            "t": 2,
+            "v": 900
+          },
+          "2": {
+            "t": 2,
+            "v": 1100
+          },
+          "3": {
+            "t": 2,
+            "v": 1300
+          },
+          "4": {
+            "f": "=SUM(B3:D3)",
+            "t": 2,
+            "v": 3300
+          },
+          "5": {
+            "f": "=AVERAGE(B3:D3)",
+            "t": 2,
+            "v": 1100
+          }
+        },
+        "3": {
+          "0": {
+            "t": 1,
+            "v": "West"
+          },
+          "1": {
+            "t": 2,
+            "v": 2100
+          },
+          "2": {
+            "t": 2,
+            "v": 2400
+          },
+          "3": {
+            "t": 2,
+            "v": 2700
+          },
+          "4": {
+            "f": "=SUM(B4:D4)",
+            "t": 2,
+            "v": 7200
+          },
+          "5": {
+            "f": "=AVERAGE(B4:D4)",
+            "t": 2,
+            "v": 2400
+          }
+        },
+        "4": {
+          "0": {
+            "t": 1,
+            "v": "Totals"
+          },
+          "1": {
+            "f": "=SUM(B2:B4)",
+            "t": 2,
+            "v": 4200
+          },
+          "2": {
+            "f": "=SUM(C2:C4)",
+            "t": 2,
+            "v": 5000
+          },
+          "3": {
+            "f": "=SUM(D2:D4)",
+            "t": 2,
+            "v": 5800
+          },
+          "4": {
+            "f": "=SUM(E2:E4)",
+            "t": 2,
+            "v": 15000
+          },
+          "5": {
+            "f": "=AVERAGE(F2:F4)",
+            "t": 2,
+            "v": 1666.6666666666667
+          }
+        }
+      }
+    }
+  },
+  "styles": {
+    "hdr-style": {
+      "bl": 1,
+      "bg": {
+        "rgb": "#1a73e8"
+      },
+      "cl": {
+        "rgb": "#ffffff"
+      },
+      "fs": 11
+    }
+  },
+  "resources": [
+    {
+      "data": "{\"files\":{},\"objects\":{}}",
+      "name": "UNIVER_OLE_ATTACHMENT_PLUGIN"
+    },
+    {
+      "data": "{\"version\":1,\"embeds\":{}}",
+      "name": "UNIVER_EMBED_RESOURCE_PLUGIN"
+    },
+    {
+      "data": "",
+      "name": "SHEET_RANGE_PROTECTION_PLUGIN"
+    },
+    {
+      "data": "{}",
+      "name": "SHEET_AuthzIoMockService_PLUGIN"
+    },
+    {
+      "data": "{}",
+      "name": "SHEET_SPARKLINE_PLUGIN"
+    },
+    {
+      "data": "{}",
+      "name": "SHEET_WORKSHEET_PROTECTION_PLUGIN"
+    },
+    {
+      "data": "{}",
+      "name": "SHEET_WORKSHEET_PROTECTION_POINT_PLUGIN"
+    },
+    {
+      "data": "",
+      "name": "SHEET_CONDITIONAL_FORMATTING_PLUGIN"
+    },
+    {
+      "data": "{\"dataFieldManagerConfig\":{\"7021eb73-77bd-42ec-8233-f87969bdda17\":{\"collections\":{},\"dataFields\":{}}},\"pivotTableConfigs\":{},\"pivotCacheConfigs\":{\"7021eb73-77bd-42ec-8233-f87969bdda17\":{}}}",
+      "name": "SHEET_PIVOT_TABLE_PLUGIN"
+    },
+    {
+      "data": "{}",
+      "name": "SHEET_OUTLINE_PLUGIN"
+    },
+    {
+      "data": "{}",
+      "name": "SHEET_DRAWING_PLUGIN"
+    },
+    {
+      "data": "{}",
+      "name": "SHEET_CHART_PLUGIN"
+    },
+    {
+      "data": "",
+      "name": "SHEET_NOTE_PLUGIN"
+    },
+    {
+      "data": "{}",
+      "name": "SHEET_SHAPE_PLUGIN"
+    },
+    {
+      "data": "{\"charts\":{}}",
+      "name": "SHEET_PIVOT_CHART_PLUGIN"
+    },
+    {
+      "data": "{\"slicerCaches\":[],\"slicers\":[],\"timelineCaches\":[],\"timelines\":[]}",
+      "name": "SHEET_SLICER_PLUGIN"
+    },
+    {
+      "data": "{}",
+      "name": "SHEET_UNIVER_THREAD_COMMENT_PLUGIN"
+    },
+    {
+      "data": "{\"links\":[]}",
+      "name": "SHEET_EXTERNAL_DATA_PLUGIN"
+    },
+    {
+      "data": "{\"references\":{}}",
+      "name": "UNIVER_EXTERNAL_REFERENCE_PLUGIN"
+    },
+    {
+      "data": "{}",
+      "name": "SHEET_DEFINED_NAME_PLUGIN"
+    },
+    {
+      "data": "{}",
+      "name": "SHEET_RANGE_THEME_MODEL_PLUGIN"
+    },
+    {
+      "data": "{}",
+      "name": "SHEET_DATA_VALIDATION_PLUGIN"
+    },
+    {
+      "data": "{}",
+      "name": "SHEET_FILTER_PLUGIN"
+    },
+    {
+      "data": "{}",
+      "name": "SHEET_TABLE_PLUGIN"
+    }
+  ],
+  "calculationSettings": {
+    "iterativeCalculation": false,
+    "maxChange": 0.001,
+    "maxIterations": 100
+  }
+}

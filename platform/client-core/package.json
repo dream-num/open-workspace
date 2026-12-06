@@ -19,6 +19,7 @@
     "./covers": "./src/covers.tsx",
     "./direction": "./src/direction.ts",
     "./embed": "./src/embed/Frame.tsx",
+    "./export-import": "./src/export-import/ImportWizard.tsx",
     "./editor/session": "./src/editor/session.ts",
     "./fonts": "./src/fonts.ts",
     "./form-factor": "./src/formFactor.ts",

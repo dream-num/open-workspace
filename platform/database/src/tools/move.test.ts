@@ -68,6 +68,9 @@ import { sqliteOrganization } from "../sqlite/organization.ts";
 import { postgresOrganization } from "../postgres/organization.ts";
 import { sqliteDataExports } from "../sqlite/data-export.ts";
 import { postgresDataExports } from "../postgres/data-export.ts";
+import { sqliteExportImports } from "../sqlite/export-import.ts";
+import { postgresExportImports } from "../postgres/export-import.ts";
+import { emptyExportImportCounts } from "@open-workspace/core/export-import";
 import { sqliteOffice } from "../sqlite/office.ts";
 import { sqliteSecurityAlerts } from "../sqlite/security-alerts.ts";
 import { postgresSecurityAlerts } from "../postgres/security-alerts.ts";
@@ -486,6 +489,19 @@ async function seeded() {
     startedAt: now + 100, completedAt: now + 500, expiresAt: now + 86_400_000,
     archiveKey: "default-export-1.zip", archiveSize: 1024, archiveSha256: "e".repeat(64), fileCount: 2,
   });
+  await sqliteExportImports(database).createJob({
+    id: "import-move-1", workspace: "default", sourceRequested: "auto", sourceDetected: "google_takeout",
+    archiveName: "takeout.zip", status: "completed", requestedBy: { id: "u-ada", name: "Ada" },
+    targetUser: { id: "u-ada", name: "Ada" }, destinationFolderName: "Google Takeout Import",
+    convertOffice: true, taskId: "task-import-1",
+    counts: { ...emptyExportImportCounts(), totalItems: 1, willImport: 1, driveFiles: 1, succeeded: 1, importedRecords: 1, estimatedDriveBytes: 64 },
+    warnings: [], createdAt: now, startedAt: now + 50, completedAt: now + 200,
+  }, [{
+    id: "import-item-1", jobId: "import-move-1", index: 0, sourcePath: "Takeout/Drive/Readme.md",
+    kind: "drive_file", targetApp: "drive", targetPath: "Google Takeout Import/Readme.md",
+    targetKind: "upload", mediaType: "text/markdown", sizeBytes: 64, estimatedCount: 1,
+    status: "succeeded", createdId: "file-moved-1", createdCount: 1,
+  }]);
   await sqliteSecurityAlerts(database).upsert({
     id: "alert-move-1", workspace: "default", kind: "saml_sso_failure", severity: "high", status: "acknowledged",
     title: "SAML sign-in failure", summary: "SAML assertion signature check failed.",
@@ -651,6 +667,8 @@ function expectedTables() {
     { table: "chat_platform_schedules", rows: 1 }, { table: "chat_targets", rows: 3 },
     { table: "setup_steps", rows: 0 },
     { table: "data_exports", rows: 1 },
+    { table: "archive_import_jobs", rows: 1 },
+    { table: "archive_import_items", rows: 1 },
     { table: "admin_security_alerts", rows: 1 },
     { table: "workspace_retention_rules", rows: 1 },
     { table: "workspace_legal_holds", rows: 1 },
@@ -746,6 +764,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));
   assert.deepEqual(await postgresLanguagePacks(target).get("default", "en-US", 1), await sqliteLanguagePacks(source).get("default", "en-US", 1));
   assert.deepEqual(await postgresDataExports(target).get("default", "export-1"), await sqliteDataExports(source).get("default", "export-1"));
+  assert.deepEqual(await postgresExportImports(target).getJob("default", "import-move-1", true), await sqliteExportImports(source).getJob("default", "import-move-1", true));
   assert.deepEqual(await postgresSecurityAlerts(target).get("default", "alert-move-1"), await sqliteSecurityAlerts(source).get("default", "alert-move-1"));
   assert.deepEqual(await postgresRetention(target).getRule("default", "rule-move-1"), await sqliteRetention(source).getRule("default", "rule-move-1"));
   assert.deepEqual(await postgresRetention(target).getHold("default", "hold-move-1"), await sqliteRetention(source).getHold("default", "hold-move-1"));

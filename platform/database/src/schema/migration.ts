@@ -14,4 +14,14 @@ export interface Migration {
    * it; on PostgreSQL the step runs only once every other machine of the cluster runs that release or a later one.
    */
   removes?: { since: string };
+  /**
+   * Required on any post-baseline migration that drops or renames a table or column, narrows a column type,
+   * adds a required column without a default, or executes destructive DDL from the first trial version onward
+   * (BP45, decision 0075). Explains how existing stored rows are carried over (or names the owner approval for
+   * intentional deletion) and must be paired with the `migration` PR label.
+   */
+  dataMigration?: {
+    strategy: "backfill" | "copy-table" | "rename" | "owner-approved-delete";
+    description: string;
+  };
 }

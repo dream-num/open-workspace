@@ -10,10 +10,11 @@ import { accountsServer, bearer, kindGrant, PAGE, type Headers } from "./testing
 
 /** Reading the organization's brand is Admin's non-administrative tool for every caller including service accounts (U4). */
 const everyone = new Set(["admin_brand_get", "admin_brand_color_check"]);
-/** Member self-service personal Takeout (BP37): non-administrative for human members, never offered to service accounts. */
+/** Member self-service personal Takeout (BP37) and file-based export imports (BP53): non-administrative for human members, never offered to service accounts. */
 const memberNonAdmin = new Set([
   ...everyone,
   "admin_export_personal_sources", "admin_export_personal_create", "admin_export_personal_list", "admin_export_personal_get", "admin_export_personal_cancel",
+  "admin_import_cancel", "admin_import_get", "admin_import_list", "admin_import_preview", "admin_import_start",
 ]);
 
 /*

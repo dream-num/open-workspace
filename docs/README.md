@@ -110,6 +110,7 @@ Decisions so far:
 | [0072](decisions/0072-the-agent-hosts-and-manages.md) | The host's own Workspace Agent hosts a meeting as a participant the server holds, under an appointment bound to that meeting; it hears the room once the host turns that on and everyone is shown it; in Chat a space's agent acts on its own only in managed mode; in public it uses only what everyone present may read |
 | [0073](decisions/0073-business-plus-scope.md) | Phase 1 Business Plus scope: internal Stalwart mail and media services first, external integrations accepted by the owner, workspace CRM and GitHub connectors, no SAML identity provider, platform retention port before policy deletion, and 57 excluded rows |
 | [0074](decisions/0074-departments.md) | Departments as a tree inside one organization with primary and secondary membership, automatic department groups, scoped department administrators, strict separation of business and IT roles, removal of W16 group administrators, and ordered IT exceptions on groups (amends 0042) |
+| [0075](decisions/0075-trial-internet-stored-data-imports-data-nodes.md) | Local-network trial reaches the internet (push notifications and AI features); stored data survives every upgrade from the first trial version guarded by four CI checks (BP45) while APIs freeze at v1.0; phase 1 file-export imports without live accounts (BP53); three-layer Flows data connections, caller-bound nodes, two BP51 privileges and safeguards (BP52) |
 
 ## Rules
 

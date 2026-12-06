@@ -12,7 +12,11 @@ import type {
   DataSyncSchemaView, PersonalConnectionPolicy, PersonalOutboundWritePolicy, UsableDataNode,
 } from "@open-workspace/automation-contracts/data-sync";
 import type { FlowDecision } from "@open-workspace/automation-contracts/durable";
+import type {
+  IncomingWebhookListView, IncomingWebhookView, IncomingWebhookWithSecret,
+} from "@open-workspace/automation-contracts/incoming-webhooks";
 import type { FlowJudgmentView } from "@open-workspace/automation-contracts/judgment";
+import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace/core/service-account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 
 /*
@@ -66,7 +70,7 @@ export const api = {
     } while (after);
     return { conversation, channels };
   },
-  flows: (starter?: "manual" | "event" | "schedule") => callCapability<FlowView[]>("automation.flow.list", { format: "document", ...(starter ? { starter } : {}) }),
+  flows: (starter?: "manual" | "event" | "schedule" | "incoming_webhook") => callCapability<FlowView[]>("automation.flow.list", { format: "document", ...(starter ? { starter } : {}) }),
   flow: (id: string) => callCapability<FlowView>("automation.flow.get", { id }),
   flowAt: (id: string, revision: number) => callCapability<FlowView>("automation.flow.get", { id, revision }),
   create: (definition: FlowDocument, name?: string) => callCapability<FlowView>("automation.flow.create", { definition, ...(name ? { name } : {}) }),
@@ -145,6 +149,15 @@ export const api = {
   groups: () => callCapability<{ id: string; name: string }[]>("organization.group.list", {}).catch(() => []),
   members: () => callCapability<{ userId: string; name: string; email?: string }[]>("organization.member.list", {}).catch(() => []),
   labels: () => callCapability<{ id: string; name: string; color?: string; state: string }[]>("drive.label.definition.list", { includeArchived: false }).catch(() => []),
+  // BP52 Step C: Incoming-webhook flow starters.
+  webhooks: (flowId?: string) => callCapability<IncomingWebhookListView>("automation.webhook.list", flowId ? { flowId } : {}),
+  webhook: (id: string) => callCapability<IncomingWebhookView>("automation.webhook.get", { id }),
+  createWebhook: (input: object) => callCapability<IncomingWebhookWithSecret>("automation.webhook.create", input),
+  updateWebhook: (input: object) => callCapability<IncomingWebhookView>("automation.webhook.update", input),
+  rotateWebhookSecret: (id: string) => callCapability<IncomingWebhookWithSecret>("automation.webhook.rotatesecret", { id }),
+  deleteWebhook: (id: string) => callCapability<{ deleted: string }>("automation.webhook.delete", { id }),
+  serviceAccounts: () => callCapability<{ accounts: ServiceAccount[] }>(serviceAccountCapabilities.list.id)
+    .then((result) => result.accounts.filter((account) => account.state === "active"), () => [] as ServiceAccount[]),
 };
 
 /** An answer read when a page opens and again on `reload`; a newer reading wins over an older one. */

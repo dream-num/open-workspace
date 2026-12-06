@@ -1435,6 +1435,12 @@ export function aiopsService(options: AiopsServiceOptions): {
                 "Department-scoped administrators may only inspect department-scoped settings for their assigned departments.",
               );
             }
+            if (!definition.scopes.includes("department")) {
+              throw new WorkspaceError(
+                "forbidden",
+                `Setting "${key}" is not department-scoped and cannot be inspected by department-scoped administrators.`,
+              );
+            }
             if (memberships?.departmentExists && !await memberships.departmentExists(context.workspace, deptId)) {
               throw new WorkspaceError("not_found", "There is no such department in this organization.");
             }

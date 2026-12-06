@@ -933,6 +933,29 @@ copilotScenario(
     }, deptAdmin);
     assert.equal(deptAllowed.key, "chat.historyDefault");
 
+    // Round 2 regression: prebuilt:department_admin (whose settings.department has wildcard prefix "*")
+    // MUST still receive 403 on organization-only settings even when passing their assigned departmentId!
+    const prebuiltDeptAdmin = await person("prebuiltdeptadmin", "member");
+    await ok(adminRoleCapabilities.assignmentAssign.id, {
+      roleId: prebuiltAdminRoleIds[7], // prebuilt:department_admin
+      principalKind: "user",
+      principalId: "prebuiltdeptadmin",
+      scopeKind: "department",
+      scopes: [{ departmentId: deptA.id, includeDescendants: true }],
+    }, ada);
+    const orgOnlyMcpSetting = await capability(aiopsCapabilities.explainSetting.id, {
+      key: "workspace.mcpAdministration", scope: "department", departmentId: deptA.id,
+    }, prebuiltDeptAdmin);
+    assert.equal(orgOnlyMcpSetting.status, 403, "prebuilt:department_admin must be refused org-only setting workspace.mcpAdministration");
+    const orgOnlyFilesSetting = await capability(aiopsCapabilities.explainSetting.id, {
+      key: "files.maxUploadMegabytes", scope: "department", departmentId: deptA.id,
+    }, prebuiltDeptAdmin);
+    assert.equal(orgOnlyFilesSetting.status, 403, "prebuilt:department_admin must be refused non-department setting files.maxUploadMegabytes");
+    const prebuiltDeptAllowed = await ok<SettingExplanation>(aiopsCapabilities.explainSetting.id, {
+      key: "chat.historyDefault", scope: "department", departmentId: deptA.id,
+    }, prebuiltDeptAdmin);
+    assert.equal(prebuiltDeptAllowed.key, "chat.historyDefault");
+
     // Org admin passing non-member userId gets 404.
     const foreignUser = await capability(aiopsCapabilities.explainSetting.id, {
       key: "files.maxUploadMegabytes", scope: "user", userId: "outsider-not-in-workspace",

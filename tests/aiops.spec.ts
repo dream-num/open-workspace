@@ -23,55 +23,74 @@ async function callCap(id: string, input: object) {
 }
 
 test("correlated incidents appear on Admin Home and Alert Center with diagnosis, confirmed remediation, and daily patrol", async ({ page }) => {
-  const now = Date.now();
-  const s1 = await callCap("admin.incident.correlate", {
-    signals: [{ kind: "mail.tls_expiring", title: "Mail TLS certificate expires in 5 days", severity: "p1", occurredAt: now }],
-  });
-  expect(s1.status).toBe(200);
-  const s2 = await callCap("admin.incident.correlate", {
-    signals: [{ kind: "mail.bounce_spike", title: "Outbound mail bounce spike (18%)", severity: "p0", occurredAt: now + 60_000 }],
-  });
-  expect(s2.status).toBe(200);
-  const s3 = await callCap("admin.incident.correlate", {
-    signals: [{ kind: "mail.dns_dkim_changed", title: "DKIM TXT record mismatch", severity: "p1", occurredAt: now + 120_000 }],
-  });
-  expect(s3.status).toBe(200);
-  expect(s3.body.incident.id).toBe(s1.body.incident.id);
+  // Isolate from any incidents left open by earlier specs sharing the dev E2E server.
+  const clearOpenIncidents = async () => {
+    for (const state of ["open", "acknowledged", "mitigated"] as const) {
+      const listed = await callCap("admin.incident.list", { state, limit: 100 });
+      if (listed.status === 200 && Array.isArray(listed.body)) {
+        for (const inc of listed.body as { id: string }[]) {
+          await callCap("admin.incident.resolve", { id: inc.id, summary: "E2E cleanup" });
+        }
+      }
+    }
+    const notifs = await callCap("notifications.notification.list", { limit: 100 });
+    const ids = (notifs.body?.notifications as { id: string }[] | undefined)?.map((n) => n.id) ?? [];
+    if (ids.length) await callCap("notifications.notification.remove", { ids });
+  };
+  await clearOpenIncidents();
+  try {
+    const now = Date.now();
+    const s1 = await callCap("admin.incident.correlate", {
+      signals: [{ kind: "mail.tls_expiring", title: "Mail TLS certificate expires in 5 days", severity: "p1", occurredAt: now }],
+    });
+    expect(s1.status).toBe(200);
+    const s2 = await callCap("admin.incident.correlate", {
+      signals: [{ kind: "mail.bounce_spike", title: "Outbound mail bounce spike (18%)", severity: "p0", occurredAt: now + 60_000 }],
+    });
+    expect(s2.status).toBe(200);
+    const s3 = await callCap("admin.incident.correlate", {
+      signals: [{ kind: "mail.dns_dkim_changed", title: "DKIM TXT record mismatch", severity: "p1", occurredAt: now + 120_000 }],
+    });
+    expect(s3.status).toBe(200);
+    expect(s3.body.incident.id).toBe(s1.body.incident.id);
 
-  // Admin Home shows the correlated incident summary card.
-  await page.goto("/#/admin");
-  const homeCard = page.getByTestId("admin-home-incidents");
-  await expect(homeCard).toBeVisible();
-  await expect(homeCard).toContainText("1 open");
-  await expect(homeCard).toContainText("3 correlated signals");
-  await expect(homeCard).toContainText("ops-mail-delivery");
+    // Admin Home shows the correlated incident summary card.
+    await page.goto("/#/admin");
+    const homeCard = page.getByTestId("admin-home-incidents");
+    await expect(homeCard).toBeVisible();
+    await expect(homeCard).toContainText("1 open");
+    await expect(homeCard).toContainText("3 correlated signals");
+    await expect(homeCard).toContainText("ops-mail-delivery");
 
-  // Open Alert Center -> inspect & diagnose -> confirm remediation.
-  await homeCard.getByRole("link", { name: "Open Alert center" }).click();
-  const section = page.getByTestId("aiops-incidents-section");
-  await expect(section).toBeVisible();
-  const row = section.locator(`tr[data-incident-id="${s1.body.incident.id}"]`);
-  await expect(row).toBeVisible();
-  await expect(row).toContainText("P0");
+    // Open Alert Center -> inspect & diagnose -> confirm remediation.
+    await homeCard.getByRole("link", { name: "Open Alert center" }).click();
+    const section = page.getByTestId("aiops-incidents-section");
+    await expect(section).toBeVisible();
+    const row = section.locator(`tr[data-incident-id="${s1.body.incident.id}"]`);
+    await expect(row).toBeVisible();
+    await expect(row).toContainText("P0");
 
-  await row.getByRole("button", { name: "Inspect & diagnose" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText("Correlated evidence (3)");
-  await expect(dialog).toContainText("Read-only diagnosis");
-  await expect(dialog).toContainText("Proposed remediation steps");
+    await row.getByRole("button", { name: "Inspect & diagnose" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("Correlated evidence (3)");
+    await expect(dialog).toContainText("Read-only diagnosis");
+    await expect(dialog).toContainText("Proposed remediation steps");
 
-  await dialog.getByRole("button", { name: "Confirm & execute" }).first().click();
-  await expect(section).toContainText("Remediation executed and post-action verification passed.");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.getByRole("button", { name: "Confirm & execute" }).first().click();
+    await expect(section).toContainText("Remediation executed and post-action verification passed.");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
 
-  // Trigger daily patrol from the UI.
-  await page.getByTestId("run-patrol-btn").click();
-  await expect(page.getByTestId("latest-patrol-card")).toBeVisible();
+    // Trigger daily patrol from the UI.
+    await page.getByTestId("run-patrol-btn").click();
+    await expect(page.getByTestId("latest-patrol-card")).toBeVisible();
 
-  // Resolve the incident cleanly.
-  await row.getByRole("button", { name: "Resolve" }).click();
-  await expect(section).toContainText("Incident resolved.");
+    // Resolve the incident cleanly.
+    await row.getByRole("button", { name: "Resolve" }).click();
+    await expect(section).toContainText("Incident resolved.");
+  } finally {
+    await clearOpenIncidents();
+  }
 });
 
 test("organization-wide Emergency Stop displays a persistent banner across Admin and Drive until lifted", async ({ page }) => {

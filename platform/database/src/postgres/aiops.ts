@@ -169,5 +169,5 @@ export function postgresAiops(database: PostgresDatabase): AiopsRepository {
       const row = (await on.query<EmergencyStopRow>(upsertEmergencyStopSql, emergencyStopValues(state))).rows[0];
       return emergencyStopFromRow(row);
     },
-  });
+  }, { joinMethods: ["getEmergencyStop"] });
 }

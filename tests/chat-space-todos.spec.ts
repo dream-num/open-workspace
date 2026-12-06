@@ -73,7 +73,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
       // AGH-231: Before any agent is appointed, Grace opens Tasks and adds a space task by hand.
       await grace.goto(href);
-      await grace.getByRole("button", { name: "Tasks", exact: true }).click();
+      await grace.getByRole("region", { name: "Sales" }).getByRole("button", { name: "Tasks", exact: true }).click();
       const gracePanel = grace.getByRole("complementary", { name: "Tasks" });
       await expect(gracePanel).toBeVisible();
       await gracePanel.getByLabel("Add a space task").fill("Prepare renewal deck");
@@ -82,7 +82,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
       // Bob opens Tasks too and sees Grace's task, with a disabled complete ring because Grace owns it.
       await bob.goto(href);
-      await bob.getByRole("button", { name: "Tasks", exact: true }).click();
+      await bob.getByRole("region", { name: "Sales" }).getByRole("button", { name: "Tasks", exact: true }).click();
       const bobPanel = bob.getByRole("complementary", { name: "Tasks" });
       await expect(bobPanel.getByText("Prepare renewal deck")).toBeVisible();
       await expect(bobPanel.getByRole("button", { name: "Mark Prepare renewal deck done" })).toBeDisabled();

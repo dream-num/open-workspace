@@ -515,7 +515,11 @@ export const exchange: ServerModule = {
         return reply.type("application/vnd.openxmlformats-officedocument.presentationml.presentation").send(Buffer.from(pptx));
       } catch (error) {
         app.log.warn({ err: error }, "Whiteboard export failed");
-        return reply.code(422).send({ message: "The whiteboard could not be exported." });
+        const raw = error instanceof Error ? error.message : String(error);
+        const message = /nothing to export|empty|no (?:exportable )?elements|no page/i.test(raw)
+          ? "This whiteboard has nothing to export yet."
+          : "The whiteboard could not be exported.";
+        return reply.code(422).send({ message });
       }
     });
 

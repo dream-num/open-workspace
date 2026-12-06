@@ -156,5 +156,5 @@ export function sqliteAiops(database: SqliteDatabase): AiopsRepository {
       const row = upsertEmergencyStop.get(...emergencyStopValues(state)) as EmergencyStopRow;
       return emergencyStopFromRow(row);
     },
-  });
+  }, { joinMethods: ["getEmergencyStop"] });
 }

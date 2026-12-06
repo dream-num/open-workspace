@@ -25,14 +25,27 @@ import { personalSenders } from "./personal-agent.ts";
 import type { Renderer } from "./render.ts";
 import type { DeviceRevocation, NotificationsRepository, StoredAttentionItem, StoredDevice, StoredNotification } from "./repository.ts";
 
+/** Pre-resolved cross-repository inputs gathered outside `notifications.atomically` so joined transactions never nest reads. */
+export interface PreparedNotificationAttention {
+  p0DailyCap: number;
+  delegates: Map<string, { delegateUserId?: string; delegatedTo?: { userId: string; onBehalfOf: string } }>;
+}
+
 /** Optional Part K attention hook attached by `modules/notifications/server/index.ts`. */
 export interface NotificationAttentionHook {
+  prepareForNotification?(
+    workspace: string,
+    recipients: readonly string[],
+    request: NotificationRequest,
+    at: number,
+  ): Promise<PreparedNotificationAttention>;
   createForNotification(
     store: NotificationsRepository,
     context: ExecutionContext,
     notification: StoredNotification,
     request: NotificationRequest,
     departmentId?: string,
+    prepared?: PreparedNotificationAttention,
   ): Promise<{ item: StoredAttentionItem; suppressPush: boolean; delegatedTo?: { userId: string; onBehalfOf: string } }>;
   afterNotify(
     context: ExecutionContext,
@@ -475,6 +488,15 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
           // May be called from inside another module's transaction; omit departmentId safely.
         }
       }
+      let preparedAttention: PreparedNotificationAttention | undefined;
+      if (attentionHook?.prepareForNotification && recipients.length > 0 && (delivery.list !== false || request.attention)) {
+        try {
+          preparedAttention = await attentionHook.prepareForNotification(context.workspace, recipients, request, at);
+        } catch {
+          // May be called from inside another module's transaction; fall back safely to defaults without cross-repo reads.
+          preparedAttention = { p0DailyCap: 5, delegates: new Map() };
+        }
+      }
       await repository.atomically(async (store) => {
         for (const user of recipients) {
           const preference = await preferenceOf(store, context.workspace, user, request.app);
@@ -493,7 +515,7 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
           told.push(user);
           let suppressPush = false;
           if (attentionHook && (delivery.list !== false || request.attention)) {
-            const created = await attentionHook.createForNotification(store, context, stored, request, recipientDepartments?.get(user));
+            const created = await attentionHook.createForNotification(store, context, stored, request, recipientDepartments?.get(user), preparedAttention);
             suppressPush = created.suppressPush;
             postCommit.push({ stored, created });
           }

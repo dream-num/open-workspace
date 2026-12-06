@@ -1180,7 +1180,7 @@ dualDb("S.3 audit remediations: public bookings, Univer collab transport, OAuth 
 
   let dcrLimited = false;
   let lastDynamicClientId = "";
-  for (let i = 0; i < 25; i++) {
+  for (let i = 0; i < 35; i++) {
     const res = await server.app.inject({
       method: "POST",
       url: "/workspace-api/oauth/register",
@@ -1197,7 +1197,7 @@ dualDb("S.3 audit remediations: public bookings, Univer collab transport, OAuth 
       break;
     }
   }
-  assert.equal(dcrLimited, true, "POST /oauth/register must enforce per-IP rate limit (20/min/IP)");
+  assert.equal(dcrLimited, true, "POST /oauth/register must enforce per-IP rate limit (30/min/IP)");
   assert.ok(lastDynamicClientId);
   // R2-M1: Unlinked chat-platform installation OAuth clients (>24h old) MUST NEVER be pruned by pruneUnusedClients!
   const chatInstId = randomUUID();

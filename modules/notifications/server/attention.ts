@@ -68,6 +68,7 @@ import type {
   StoredNotification,
   StoredP0CapAlert,
 } from "./repository.ts";
+import type { PreparedNotificationAttention } from "./service.ts";
 
 /*
  * Part K (K.1–K.9) Unified Attention Engine:
@@ -154,6 +155,13 @@ export interface AttentionEngineOptions {
 export interface AttentionEngine {
   registerKinds(kinds: readonly AttentionKindDeclaration[]): void;
   declaredKinds(): AttentionKindDeclaration[];
+  /** Pre-resolves cross-repository inputs (P0 cap, OOO, away delegates) before opening `notifications.atomically`. */
+  prepareForNotification(
+    workspace: string,
+    recipients: readonly string[],
+    request: NotificationRequest,
+    at: number,
+  ): Promise<PreparedNotificationAttention>;
   /** Called inside notify() to create the paired unified attention item and apply P0 cap & OOO delegation. */
   createForNotification(
     store: NotificationsRepository,
@@ -161,6 +169,7 @@ export interface AttentionEngine {
     notification: StoredNotification,
     request: NotificationRequest,
     departmentId?: string,
+    prepared?: PreparedNotificationAttention,
   ): Promise<{ item: StoredAttentionItem; suppressPush: boolean; delegatedTo?: { userId: string; onBehalfOf: string } }>;
   /** Handles post-commit side effects like creating a delegate's "on behalf of" item when recipient is OOO. */
   afterNotify(
@@ -596,7 +605,34 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       return [...kindMap.values()];
     },
 
-    async createForNotification(store, context, notification, request, departmentId) {
+    async prepareForNotification(workspace, recipients, request, at) {
+      const p0DailyCap = await configuration.value<number>(P0_DAILY_CAP_SETTING, placesOf(workspace)).catch(() => undefined) ?? DEFAULT_P0_DAILY_CAP;
+      const meta = request.attention;
+      const kind = inferKind(request);
+      const delegates = new Map<string, { delegateUserId?: string; delegatedTo?: { userId: string; onBehalfOf: string } }>();
+      for (const user of recipients) {
+        let delegateUserId = await isEligibleDelegate(workspace, meta?.delegateUserId, user, request.actor).catch(() => false)
+          ? meta?.delegateUserId
+          : undefined;
+        let delegatedTo: { userId: string; onBehalfOf: string } | undefined;
+        if (!meta?.onBehalfOfUserId && kind !== "notifications.digest") {
+          const ooo = await options.calendarOoo?.()?.isOutOfOffice(workspace, user, at).catch(() => ({ outOfOffice: false }));
+          if (ooo?.outOfOffice) {
+            const resolvedDelegate = await resolveDelegateFor(repository, workspace, user, at, delegateUserId, request.actor).catch(() => undefined);
+            if (resolvedDelegate) {
+              delegateUserId = resolvedDelegate;
+              delegatedTo = { userId: resolvedDelegate, onBehalfOf: user };
+            }
+          }
+        }
+        if (delegateUserId || delegatedTo) {
+          delegates.set(user, { ...(delegateUserId ? { delegateUserId } : {}), ...(delegatedTo ? { delegatedTo } : {}) });
+        }
+      }
+      return { p0DailyCap, delegates };
+    },
+
+    async createForNotification(store, context, notification, request, departmentId, prepared) {
       const at = notification.at;
       const meta = request.attention;
       const kind = inferKind(request);
@@ -624,7 +660,9 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       }
 
       // Check P0 daily cap (K.3) — excess P0s stay in Bell with level P0, suppress intrusive popups, and alert admins!
-      const p0DailyCap = await configuration.value<number>(P0_DAILY_CAP_SETTING, placesOf(notification.workspace)) ?? DEFAULT_P0_DAILY_CAP;
+      const p0DailyCap = prepared?.p0DailyCap
+        ?? await configuration.value<number>(P0_DAILY_CAP_SETTING, placesOf(notification.workspace)).catch(() => undefined)
+        ?? DEFAULT_P0_DAILY_CAP;
       let popupSuppressed = false;
       if (level === "P0") {
         const { day, start, end } = dayBoundsUtc(at);
@@ -655,16 +693,23 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
 
       // Check Calendar OOO + Away Delegate (K.6) for non-delegated actionable items.
       let delegatedTo: { userId: string; onBehalfOf: string } | undefined;
-      let delegateUserId = await isEligibleDelegate(notification.workspace, meta?.delegateUserId, notification.user, notification.actor?.id)
-        ? meta?.delegateUserId
-        : undefined;
-      if (!meta?.onBehalfOfUserId && kind !== "notifications.digest") {
-        const ooo = await options.calendarOoo?.()?.isOutOfOffice(notification.workspace, notification.user, at).catch(() => ({ outOfOffice: false }));
-        if (ooo?.outOfOffice) {
-          const resolvedDelegate = await resolveDelegateFor(store, notification.workspace, notification.user, at, delegateUserId, notification.actor?.id);
-          if (resolvedDelegate) {
-            delegateUserId = resolvedDelegate;
-            delegatedTo = { userId: resolvedDelegate, onBehalfOf: notification.user };
+      let delegateUserId: string | undefined;
+      if (prepared) {
+        const resolved = prepared.delegates.get(notification.user);
+        delegateUserId = resolved?.delegateUserId;
+        delegatedTo = resolved?.delegatedTo;
+      } else {
+        delegateUserId = await isEligibleDelegate(notification.workspace, meta?.delegateUserId, notification.user, notification.actor?.id).catch(() => false)
+          ? meta?.delegateUserId
+          : undefined;
+        if (!meta?.onBehalfOfUserId && kind !== "notifications.digest") {
+          const ooo = await options.calendarOoo?.()?.isOutOfOffice(notification.workspace, notification.user, at).catch(() => ({ outOfOffice: false }));
+          if (ooo?.outOfOffice) {
+            const resolvedDelegate = await resolveDelegateFor(store, notification.workspace, notification.user, at, delegateUserId, notification.actor?.id).catch(() => undefined);
+            if (resolvedDelegate) {
+              delegateUserId = resolvedDelegate;
+              delegatedTo = { userId: resolvedDelegate, onBehalfOf: notification.user };
+            }
           }
         }
       }

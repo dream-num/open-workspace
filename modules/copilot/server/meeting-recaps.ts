@@ -3,6 +3,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError } from "@open-workspace/core/errors";
 import { PROACTIVE_RULE } from "@open-workspace/copilot-contracts";
 import { epochMilliseconds, type ITimeService } from "@open-workspace/intl/time";
+import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
 import type { CallMeetingInfo } from "@open-workspace/server-core/call-agents";
 import type { MeetingMinutesSource } from "@open-workspace/server-core/call-permissions";
 import type { Calls } from "@open-workspace/server-core/calls";
@@ -62,6 +63,7 @@ export function absentMeetingRecaps(options: {
   memberships?: Memberships;
   calls?: Calls;
   documents?: Pick<Documents, "allowed">;
+  emergencyStop?: EmergencyStopPort;
   minutes(): MeetingMinutesSource | undefined;
   meetingInfo(): CallMeetingInfo | undefined;
 }) {
@@ -137,19 +139,21 @@ export function absentMeetingRecaps(options: {
     const session = personalAgentSession(person);
     if (await repository.notice(workspace, session, noticeId)) return;
 
+    // Organization-wide Emergency Stop halts all proactive absent-meeting recaps (BP63 O.7).
+    if (await options.emergencyStop?.isActive(workspace)) return;
+
     const at = epochMilliseconds(time.now());
     const agent = await repository.agent(workspace, person);
     const proactiveOn = (await configuration.value<boolean>(PROACTIVE_RULE, placesOf(workspace, person))) !== false;
     const paused = (await agents.pausedAt(workspace, person)) !== undefined;
     const currentWork = await repository.work(workspace, person);
-    const idleReason = await work.idle(personCtx);
-    const agentWorksOnOwn = Boolean(agent && proactiveOn && !paused && currentWork?.stoppedAt === undefined && !idleReason);
+    const agentWorksOnOwn = Boolean(agent && proactiveOn && !paused && currentWork?.stoppedAt === undefined);
 
     if (agentWorksOnOwn && agent) {
       await repository.atomically(async (store) => {
         const latestAgent = await store.agent(workspace, person);
         const latestWork = await store.work(workspace, person);
-        if (!latestAgent || latestWork?.stoppedAt !== undefined || await work.idle(personCtx)) return;
+        if (!latestAgent || latestWork?.stoppedAt !== undefined || await options.emergencyStop?.isActive(workspace)) return;
         await work.conversation.deliver(store, personCtx, latestAgent, {
           id: noticeId,
           at,

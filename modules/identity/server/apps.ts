@@ -820,9 +820,9 @@ export function appsServer(options: AppsOptions) {
     const oauthTrustedProxy = parseTrustedProxies(options.trustedProxies ?? []);
     const oauthRateLimiter = new BoundedRateLimiter({ windowMs: 60_000, maxBuckets: 10_000 });
     const OAUTH_BODY_LIMIT = 16 * 1024;
-    const OAUTH_REGISTER_LIMIT_IP = 20;
-    const OAUTH_DEVICE_LIMIT_IP = 20;
-    const OAUTH_TOKEN_LIMIT_IP = 60;
+    const OAUTH_REGISTER_LIMIT_IP = 30;
+    const OAUTH_DEVICE_LIMIT_IP = 40;
+    const OAUTH_TOKEN_LIMIT_IP = 120;
     const OAUTH_REVOKE_LIMIT_IP = 60;
     const UNUSED_CLIENT_TTL_MS = 24 * 60 * 60 * 1000;
     const maxUnusedClients = options.maxUngrantedDynamicClients ?? 500;

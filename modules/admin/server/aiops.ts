@@ -340,8 +340,8 @@ export function aiopsService(options: AiopsServiceOptions): {
       ...(s.details ? { details: s.details } : {}),
     }));
 
-    let batchSeverity: IncidentSeverity = unified.defaultSeverity;
-    for (let i = 0; i < signals.length; i++) {
+    let batchSeverity: IncidentSeverity = signals[0].severity ?? classifications[0].defaultSeverity;
+    for (let i = 1; i < signals.length; i++) {
       const sigSev = signals[i].severity ?? classifications[i].defaultSeverity;
       batchSeverity = higherSeverity(batchSeverity, sigSev);
     }
@@ -506,7 +506,10 @@ export function aiopsService(options: AiopsServiceOptions): {
           eventCount?: number;
         };
         if (!data.id || !data.title) return;
-        const severity: IncidentSeverity = data.severity === "critical" || data.severity === "high" ? "p0" : "p1";
+        // Only high/critical security alerts escalate into AIOps operational incidents;
+        // routine medium/low alerts (such as admin data export requests) stay in Security Alert Center.
+        if (data.severity !== "critical" && data.severity !== "high") return;
+        const severity: IncidentSeverity = data.severity === "critical" ? "p0" : "p1";
         const ctx = systemContext(event.workspace, event.correlationid);
         await ingestAndCorrelateSignals(ctx, [{
           kind: `security.${data.kind ?? "alert"}`,

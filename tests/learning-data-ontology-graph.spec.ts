@@ -202,6 +202,7 @@ test("Admin uses Ontology Graph View to inspect Core, Module and org. types, fil
   await editor.getByLabel("Source term").last().selectOption("Document");
   await editor.getByLabel("Meaning").last().fill("Signed customer contract.");
   await editor.getByRole("button", { name: "Save mapping draft" }).click();
+  await expect(editor.getByRole("button", { name: "Save mapping draft" })).toBeDisabled();
   await editor.getByRole("button", { name: "Preview changes" }).click();
   await editor.getByRole("button", { name: "Publish this draft" }).click();
 
@@ -216,6 +217,7 @@ test("Admin uses Ontology Graph View to inspect Core, Module and org. types, fil
   await editor.getByLabel("Source term").last().selectOption("Document");
   await editor.getByLabel("Meaning").last().fill("Annual renewal draft.");
   await editor.getByRole("button", { name: "Save mapping draft" }).click();
+  await expect(editor.getByRole("button", { name: "Save mapping draft" })).toBeDisabled();
   const renewalNode = graph.locator('[data-node-id="org.Renewal"]');
   await expect(renewalNode).toBeVisible();
   await expect(renewalNode).toHaveAttribute("data-node-status", "draft");
@@ -243,6 +245,7 @@ test("Admin uses Ontology Graph View to inspect Core, Module and org. types, fil
   const contractCard = editor.locator("[data-mapping-id='org.Contract']");
   await contractCard.getByLabel("Meaning").fill("Contract updated from ontology graph view.");
   await editor.getByRole("button", { name: "Save mapping draft" }).click();
+  await expect(editor.getByRole("button", { name: "Save mapping draft" })).toBeDisabled();
   await editor.getByRole("button", { name: "Preview changes" }).click();
   await expect(editor.getByText(/Changed terms:.*org\.Contract/)).toBeVisible();
   await editor.getByRole("button", { name: "Publish this draft" }).click();

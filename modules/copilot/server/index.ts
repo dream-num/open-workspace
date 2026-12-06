@@ -546,6 +546,7 @@ export const copilot: ServerModule = {
     absentMeetingRecaps({
       work, repository, configuration, agents, time, events, tasks, notifications, memberships,
       calls: services.find(CALLS), documents: services.find(DOCUMENTS),
+      emergencyStop: services.find(EMERGENCY_STOP_PORT),
       minutes: () => services.find(MEETING_MINUTES_SOURCE),
       meetingInfo: () => services.find(CALL_MEETING_INFO),
     });

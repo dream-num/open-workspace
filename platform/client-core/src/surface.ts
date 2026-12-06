@@ -1,5 +1,4 @@
 import { ADMIN_CONTEXT_PROVIDER, GENERAL_CONTEXT, type AdminSurfaceContext, type ContentRef, type ContextEnvelope } from "@open-workspace/core/surface";
-import { ensurePanelOpen } from "./panels";
 
 export { ADMIN_CONTEXT_PROVIDER, type AdminSurfaceContext };
 
@@ -110,8 +109,14 @@ export function provideAdminSurface(
 
 let secretaryFocusRelease: (() => void) | undefined;
 let secretaryPrompt: string | undefined;
+let panelOpener: ((id: string) => void) | undefined;
 const secretaryListeners = new Set<() => void>();
 let hashListenerBound = false;
+
+/** Registers the UI side-panel opener so pure-TS surface callers need not import TSX modules. */
+export function registerPanelOpener(opener: (id: string) => void): void {
+  panelOpener = opener;
+}
 
 /** Removes any item-specific Admin focus set by "Ask the secretary". */
 export function clearSecretaryFocus(): void {
@@ -140,7 +145,7 @@ export function askSecretary(options: (
     : provideSurface(() => options.surface, "focus");
   secretaryPrompt = options.prompt;
   for (const listener of secretaryListeners) listener();
-  ensurePanelOpen("copilot");
+  panelOpener?.("copilot");
 }
 
 /** Returns and clears any pending prompt passed by `askSecretary`. */

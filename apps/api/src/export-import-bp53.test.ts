@@ -778,6 +778,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(stored?.status, "expired");
       assert.equal(stored?.payloadKey, undefined);
     }
+    // Background worker sweep may race with the direct purge call: wait briefly for async blob deletion to settle.
+    for (let attempt = 0; attempt < 40 && await importBlobs.stat(secondStored.payloadKey); attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
     assert.equal(await importBlobs.stat(secondStored.payloadKey), undefined, "expired preview blob must be removed by purge sweep");
 
     // Once expired previews are purged, Linus can immediately create a fresh preview again.

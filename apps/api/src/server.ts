@@ -28,6 +28,7 @@ import { createJournal, journalKey, journalTarget, type Journal } from "@open-wo
 import { createHold, heldIdentity, holdGate, operationsCapabilityList } from "@open-workspace/server-core/operations/restore";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
+import { APPROVALS_REPOSITORY } from "@open-workspace/approvals-server/repository";
 import { AUTOMATION_REPOSITORY, purgeExpiredRunDetails } from "@open-workspace/automation-server/repository";
 import { CALENDAR_REPOSITORY } from "@open-workspace/calendar-server/repository";
 import { CONTACTS_REPOSITORY } from "@open-workspace/contacts-server/repository";
@@ -46,12 +47,14 @@ import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-
 import { POSTURE_SIGNALS, postureSignals } from "@open-workspace/server-core/security-posture";
 import { ACCOUNT_PROVISIONING } from "@open-workspace/server-core/scim";
 import { createRetentionService, RETENTION_PORT, RETENTION_REPOSITORY } from "@open-workspace/server-core/retention";
+import { PENDING_CHANGES_REPOSITORY } from "@open-workspace/server-core/pending-changes";
 import { createStorageQuotaService, STORAGE_QUOTA_PORT, STORAGE_QUOTA_REPOSITORY } from "@open-workspace/server-core/storage-quota";
 import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { LEARNING_REPOSITORY } from "@open-workspace/models-server/learning-repository";
 import { LEARNING_GOVERNANCE, LEARNING_S3_UPLOADER } from "@open-workspace/server-core/learning";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
+import { FORMS_REPOSITORY } from "@open-workspace/forms-server/repository";
 import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repository";
 import { MEETING_SUMMARIES } from "@open-workspace/minutes-server/repository";
 import { TRANSCRIPTS } from "@open-workspace/transcription-server/repository";
@@ -549,6 +552,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ORGANIZATION_REPOSITORY, database.organization)
     .bind(ADMIN_ROLE_REPOSITORY, database.organization)
     .bind(ADMIN_PRIVILEGES, adminPrivileges)
+    .bind(APPROVALS_REPOSITORY, database.approvals)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)
     .bind(CONTACTS_REPOSITORY, database.contacts)
@@ -565,6 +569,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(POSTURE_SIGNALS, postureSignals())
     .bind(RETENTION_REPOSITORY, database.retention)
     .bind(RETENTION_PORT, createRetentionService({ repository: database.retention, events, audit: database.work.audit, now: machine.clock }))
+    .bind(PENDING_CHANGES_REPOSITORY, database.pendingChanges)
     .bind(STORAGE_QUOTA_REPOSITORY, database.storageQuota)
     .bind(STORAGE_QUOTA_PORT, createStorageQuotaService({
       repository: database.storageQuota,
@@ -736,6 +741,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(MEET_REPOSITORY, database.meet)
     .bind(BLOB_STORAGE, storage.stores)
     .bind(SITES_REPOSITORY, database.sites)
+    .bind(FORMS_REPOSITORY, database.forms)
     .bind(TRANSLATION_REPOSITORY, database.translations)
     .bind(RECORDING_REPOSITORY, database.recordings)
     .bind(TRANSCRIPTS, database.transcripts)

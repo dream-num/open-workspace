@@ -20,10 +20,12 @@
 // Usage: node --experimental-strip-types scripts/capabilities.mjs [--parity] [module …]
 // Each file named exports modules to add to the server's, to see what the check says about them.
 import { Ajv } from "ajv";
+import { roles as coreRoles } from "../platform/core/src/access.ts";
 import { PRIVILEGE_ID_PATTERN, prebuiltAdminRoles, privilegeCoversCapability } from "../platform/core/src/admin-roles.ts";
 import { actConditionProblems, actTargetProblems, capabilityActsSchema } from "../platform/core/src/capability.ts";
-import { grantVocabularyProblems, isFixtureGrantResourceKind } from "../platform/core/src/grant.ts";
+import { grantVocabularyProblems, isFixtureGrantResourceKind, isGrantResourceKind } from "../platform/core/src/grant.ts";
 import { platformAdminPrivileges } from "../platform/server-core/src/admin-roles.ts";
+import { platformResourceRoleMappings } from "../platform/server-core/src/resource-roles.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -150,6 +152,69 @@ export function privilegeProblems(privileges, capabilities) {
   return found;
 }
 
+/**
+ * Every rule broken by module resource-role mappings (BP57 Step D; Part A.3.4):
+ * - Every mapping must name a valid grant resource kind, be unique across modules, and map one or more
+ *   app roles onto the four core roles (`viewer`, `commenter`, `editor`, `manager`).
+ * - Every resource kind used by any non-testing capability must have a declared mapping in its owning
+ *   module's `manifest.resourceRoles` (or `platformResourceRoleMappings` for `workspace.*`).
+ */
+export function resourceRoleProblems(resourceRoles, capabilities, fixtureCapabilities = new Set()) {
+  const found = [];
+  const validCoreRoles = new Set(coreRoles);
+  const byKind = new Map();
+  for (const mapping of resourceRoles) {
+    if (!mapping || typeof mapping !== "object") {
+      found.push("resourceRoles entry must be an object");
+      continue;
+    }
+    const kind = mapping.resourceKind;
+    if (typeof kind !== "string" || !kind.trim()) {
+      found.push(`module ${mapping.module ?? "unknown"}: resourceRoles entry is missing resourceKind`);
+      continue;
+    }
+    if (!isGrantResourceKind(kind)) {
+      found.push(`module ${mapping.module ?? "unknown"}: resourceKind "${kind}" is not declared in platform/core/src/grant.ts`);
+    }
+    if (byKind.has(kind)) {
+      found.push(`resourceKind "${kind}" is mapped twice (${byKind.get(kind)} and ${mapping.module})`);
+    } else {
+      byKind.set(kind, mapping.module ?? "unknown");
+    }
+    if (!Array.isArray(mapping.roles) || mapping.roles.length === 0) {
+      found.push(`module ${mapping.module ?? "unknown"}: resourceKind "${kind}" must declare at least one app-to-core role entry`);
+      continue;
+    }
+    const seenRoles = new Set();
+    for (const entry of mapping.roles) {
+      if (!entry || typeof entry.role !== "string" || !entry.role.trim()) {
+        found.push(`module ${mapping.module ?? "unknown"}: resourceKind "${kind}" has a role entry without a role name`);
+        continue;
+      }
+      if (seenRoles.has(entry.role)) {
+        found.push(`module ${mapping.module ?? "unknown"}: resourceKind "${kind}" declares role "${entry.role}" twice`);
+      }
+      seenRoles.add(entry.role);
+      if (!validCoreRoles.has(entry.coreRole)) {
+        found.push(`module ${mapping.module ?? "unknown"}: resourceKind "${kind}" role "${entry.role}" maps to invalid coreRole "${String(entry.coreRole)}" (expected one of ${coreRoles.join(", ")})`);
+      }
+    }
+  }
+  const missingChecked = new Set();
+  for (const capability of capabilities) {
+    if (fixtureCapabilities.has(capability.id)) continue;
+    for (const { resource } of capability.acts ?? []) {
+      if (isFixtureGrantResourceKind(resource)) continue;
+      if (!byKind.has(resource) && !missingChecked.has(resource)) {
+        missingChecked.add(resource);
+        const owner = resource.split(".")[0] ?? capability.module;
+        found.push(`module ${owner}: resource kind "${resource}" (used by ${capability.id}) lacks a manifest resourceRoles mapping onto core roles (viewer, commenter, editor, manager)`);
+      }
+    }
+  }
+  return found;
+}
+
 /** Whether an export is a server module: a manifest and a start. */
 const isModule = (value) => isObject(value) && isObject(value.manifest) && typeof value.start === "function";
 
@@ -170,6 +235,7 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
   let skills;
   let settings;
   let privileges = [];
+  let resourceRoles = [];
   // Started like any module, it is handed the registry and the events the server built.
   const reader = {
     manifest: { id: "capabilitycheck", version: "0.0.0", platform: PLATFORM_API, requires: [CAPABILITIES, EVENTS, SERVER_SKILLS, CONFIGURATION] },
@@ -183,6 +249,10 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
       privileges = [
         ...platformAdminPrivileges.map((priv) => ({ ...priv, module: priv.module ?? "workspace" })),
         ...(context.modules ?? []).flatMap((manifest) => (manifest.privileges ?? []).map((priv) => ({ ...priv, module: priv.module ?? manifest.id }))),
+      ];
+      resourceRoles = [
+        ...platformResourceRoleMappings.map((mapping) => ({ ...mapping, module: "workspace" })),
+        ...(context.modules ?? []).flatMap((manifest) => (manifest.resourceRoles ?? []).map((mapping) => ({ ...mapping, module: manifest.id }))),
       ];
       return {};
     },
@@ -211,7 +281,7 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
       await server.app.ready();
       const httpRoutes = extractHttpRoutes(server.app.swagger());
       return {
-        capabilities: registry.definitions(), fixtureCapabilities, events: events.definitions(), privileges,
+        capabilities: registry.definitions(), fixtureCapabilities, events: events.definitions(), privileges, resourceRoles,
         httpRoutes, skills: skills.all(), settings, variables: [...toolVariables, ...serviceVariables(root)], version,
       };
     } finally {
@@ -254,6 +324,12 @@ export async function checkCapabilities(extra = [], removeDirectory = removeTest
     return 1;
   }
   console.log(`Privilege catalog verified: ${catalog.privileges.length} declared privileges cover all ${catalog.capabilities.filter((c) => c.administrative).length} administrative capabilities.`);
+  const brokenResourceRoles = resourceRoleProblems(catalog.resourceRoles, catalog.capabilities, catalog.fixtureCapabilities);
+  if (brokenResourceRoles.length) {
+    console.error(`${brokenResourceRoles.length} resource-role mapping rule${brokenResourceRoles.length === 1 ? " is" : "s are"} broken (BP57 Step D, Part A.3.4):\n  ${brokenResourceRoles.join("\n  ")}`);
+    return 1;
+  }
+  console.log(`Resource-role mappings verified: ${catalog.resourceRoles.length} resource kinds mapped onto core roles.`);
   const { problems: broken } = checkSkills(catalog);
   if (broken.length) {
     console.error(`${broken.length} rule${broken.length === 1 ? " is" : "s are"} broken by the skills the server gives agents (scripts/skills.mjs, AGF-018):\n  ${broken.join("\n  ")}`);

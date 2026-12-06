@@ -66,17 +66,44 @@ export interface TablesOptions {
 }
 
 const READ = "office.range.read";
+const READ_BASE = "office.base.read";
 const targetInput = (target: TableTarget) => ({ id: target.file, sheet: target.sheet, ...(target.table ? { table: target.table } : { name: target.name! }) });
 
 export function startTables(options: TablesOptions) {
   const { repository, registry, events, runner } = options;
   const now = options.now ?? Date.now;
   const hasOffice = () => registry.definitions().some((definition) => definition.id === READ);
+  const hasBase = () => registry.definitions().some((definition) => definition.id === READ_BASE);
 
-  /** Reads a table through the office module's capability, as the caller and nobody else. */
+  /** Reads a spreadsheet table or smart table through the office module's capability, as the caller and nobody else. */
   async function read(context: ExecutionContext, target: TableTarget): Promise<TableRead> {
-    if (!hasOffice()) throw new WorkspaceError("unavailable", "Spreadsheets are not available in this workspace, so a table cannot be read.", { retryable: false });
     const { idempotencyKey: _key, ...asked } = context;
+    if (target.isBase) {
+      if (!hasBase()) throw new WorkspaceError("unavailable", "Smart tables are not available in this workspace, so a table cannot be read.", { retryable: false });
+      try {
+        const result = await registry.execute(READ_BASE, { id: target.file, ...(target.table ? { table: target.table } : {}), limit: 1000 }, asked) as {
+          table: string;
+          fields: { id: string; name: string }[];
+          records: { id: string; values: Record<string, unknown> }[];
+        };
+        const headers = result.fields.map((f) => f.name);
+        const rows = result.records.map((rec) =>
+          headers.map((header) => {
+            const val = rec.values[header];
+            if (val === undefined || val === null) return null;
+            if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") return val;
+            return Array.isArray(val) ? val.join(", ") : JSON.stringify(val);
+          }),
+        );
+        return { state: "found", sheet: { id: result.table, name: result.table }, range: "A1", headers, rows };
+      } catch (problem) {
+        if (isWorkspaceError(problem) && problem.code === "invalid_input" && /no table/i.test(problem.message)) {
+          return { state: "missing", missing: "table" };
+        }
+        throw problem;
+      }
+    }
+    if (!hasOffice()) throw new WorkspaceError("unavailable", "Spreadsheets are not available in this workspace, so a table cannot be read.", { retryable: false });
     return await registry.execute(READ, targetInput(target), asked) as TableRead;
   }
   const missingText = (missing: string) => `The ${missing === "name" ? "named range" : missing === "sheet" ? "worksheet" : "table"} the flow reads was deleted.`;
@@ -87,8 +114,8 @@ export function startTables(options: TablesOptions) {
     const error = (code: string, message: string, fix: string): FlowFinding => ({ severity: "error", code, message, fix, pointer: "/schedule/on/one/with/data" });
     const target = tableStarterOf(definition);
     if (!target) return [error("table_unnamed", "The starter names no table.", "Choose the spreadsheet, then its table or named range.")];
-    if (Object.values(target).some((value) => /^\s*\$\{/.test(value))) return [error("table_expression", "The starter names its table by an expression.", "Choose the table itself: a starter is set before anything runs.")];
-    if (!hasOffice()) return [error("table_unavailable", "Spreadsheets are not available in this workspace.", "Ask an administrator to install the office module, or choose another starter.")];
+    if (Object.values(target).some((value) => typeof value === "string" && /^\s*\$\{/.test(value))) return [error("table_expression", "The starter names its table by an expression.", "Choose the table itself: a starter is set before anything runs.")];
+    if (target.isBase ? !hasBase() : !hasOffice()) return [error("table_unavailable", "Spreadsheets and smart tables are not available in this workspace.", "Ask an administrator to install the office module, or choose another starter.")];
     try {
       const found = await read(context, target);
       if (found.state === "missing") return [error("table_missing", missingText(found.missing), "Choose the table again.")];
@@ -142,7 +169,7 @@ export function startTables(options: TablesOptions) {
       // A change in a chain of work this flow already ran in is its own doing: its records start no run (EVT-06).
       const looped = fresh.length > 0 && await store.documentRanInChain(flow.id, change.correlationid, `table:${watch.armedAt}:-`);
       for (const [index, record] of fresh.entries()) {
-        const data = { flow: flow.id, file: watch.target.file, sheet: watch.target.sheet, ...(watch.target.table ? { table: watch.target.table } : { name: watch.target.name! }), row: record.row };
+        const data = { flow: flow.id, file: watch.target.file, sheet: watch.target.sheet || (found.state === "found" ? found.sheet.id : "base"), ...(watch.target.table ? { table: watch.target.table } : { name: watch.target.name! }), row: record.row };
         const published = await events.publish(publisher, TABLE_RECORD_ADDED, data, { subject: watch.target.file });
         const run: DocumentRun = {
           id: randomUUID(), flow: flow.id, workspace: flow.workspace, revision: watch.revision, mode: "live", state: "queued", at: now(),

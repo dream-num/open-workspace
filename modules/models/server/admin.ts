@@ -32,10 +32,16 @@ export const modelEvents = [{
   },
 }, {
   type: "models.use.changed", version: 1, resource: "models.use",
-  description: "Which model serves a use changed: an organization's choice for one use (`use`), or the deployment's default for a kind of use (`kind`), which is what is proposed when an AI feature is turned on. `fields` says what changed.",
+  description: "Which model serves a use changed: an organization's role binding (`role`), an organization's choice for one use (`use`), or the deployment's default for a kind of use (`kind`). `fields` says what changed and `affectedUses` lists following uses updated by a role change.",
   data: {
     type: "object" as const, required: ["fields"],
-    properties: { use: { type: "string" }, kind: { type: "string" }, fields: { type: "array", items: { type: "string" } } },
+    properties: {
+      use: { type: "string" },
+      kind: { type: "string" },
+      role: { type: "string", description: "The model role kind whose binding changed for the organization." },
+      affectedUses: { type: "array", items: { type: "string" }, description: "Enabled following uses immediately affected by a role change." },
+      fields: { type: "array", items: { type: "string" } },
+    },
   },
 }];
 
@@ -74,13 +80,18 @@ const modelSchema: JsonSchema = {
 };
 const availabilitySchema: JsonSchema = { type: "object", required: ["state"], properties: { state: { type: "string" }, reason: { type: "string" } } };
 const useSchema: JsonSchema = {
-  type: "object", required: ["id", "module", "kind", "needs", "label", "description", "enabled", "fallbacks", "version", "availability", "serving"],
+  type: "object", required: ["id", "module", "kind", "role", "followsRole", "needs", "label", "description", "enabled", "fallbacks", "version", "availability", "serving"],
   properties: {
     id: { type: "string" }, module: { type: "string" }, feature: { type: "string", description: "The AI feature it belongs to, which is turned on with models.feature.enable." },
-    kind: { enum: [...modelKinds] }, needs: { type: "array", items: { type: "string" } },
+    kind: { enum: [...modelKinds] }, role: { enum: [...modelKinds], description: "The named model role this use follows by default." },
+    followsRole: { type: "boolean", description: "True when this use dynamically follows its role's model rather than holding an explicit override." },
+    overrideReason: { type: "string", description: "Reason recorded when an administrator explicitly overrode this use's role." },
+    overrideBy: { type: "string", description: "Actor id who set the explicit override." },
+    overrideAt: { type: "number", description: "Timestamp when the explicit override was set." },
+    needs: { type: "array", items: { type: "string" } },
     label: { type: "string" }, description: { type: "string" }, priority: { enum: ["interactive", "batch"] }, enabled: { type: "boolean" },
     model: refSchema, fallbacks: { type: "array", items: refSchema }, version: { type: "integer" }, availability: availabilitySchema,
-    serving: { type: "array", items: refSchema, description: "The models a call would try now, in order: its model, then its fallbacks. A kind's default is never taken by a call." },
+    serving: { type: "array", items: refSchema, description: "The models a call would try now, in order: its resolved primary model, then its inherited role fallback and per-use fallbacks." },
   },
 };
 const usageSchema: JsonSchema = {
@@ -146,6 +157,8 @@ export interface AdminOptions {
   now?(): number;
   /** The AI feature a use belongs to. */
   featureOf?(use: string): { declaration: { id: string } } | undefined;
+  /** Resolves the effective model for a use when it follows its role (Part R). */
+  roleModelForUse?(workspace: string, use: DeclaredUse): Promise<{ model?: ModelRef; fallback?: ModelRef; role: ModelKind; source: string }>;
 }
 
 export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
@@ -203,9 +216,18 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
   async function shownUse(context: ExecutionContext, declared: DeclaredUse) {
     const { declaration } = declared;
     const setting = await repository.use(context.workspace, declaration.id);
+    const followsRole = Boolean(setting?.followsRole);
+    const resolvedRole = followsRole ? await options.roleModelForUse?.(context.workspace, declared) : undefined;
+    const effectiveModel = followsRole ? resolvedRole?.model : setting?.model;
     return {
-      id: declaration.id, module: declared.module, ...(options.featureOf?.(declaration.id) ? { feature: options.featureOf(declaration.id)!.declaration.id } : {}), kind: declaration.kind, needs: declaration.needs ?? [], label: declaration.label, description: declaration.description,
-      ...(declaration.priority ? { priority: declaration.priority } : {}), enabled: setting?.enabled ?? true, ...(setting?.model ? { model: setting.model } : {}),
+      id: declaration.id, module: declared.module, ...(options.featureOf?.(declaration.id) ? { feature: options.featureOf(declaration.id)!.declaration.id } : {}),
+      kind: declaration.kind, role: declaration.kind, followsRole,
+      ...(!followsRole && setting?.overrideReason ? { overrideReason: setting.overrideReason } : {}),
+      ...(!followsRole && setting?.overrideBy ? { overrideBy: setting.overrideBy } : {}),
+      ...(!followsRole && setting?.overrideAt !== undefined ? { overrideAt: setting.overrideAt } : {}),
+      needs: declaration.needs ?? [], label: declaration.label, description: declaration.description,
+      ...(declaration.priority ? { priority: declaration.priority } : {}), enabled: setting?.enabled ?? true,
+      ...(effectiveModel ? { model: effectiveModel } : {}),
       fallbacks: setting?.fallbacks ?? [], version: setting?.version ?? 0,
       availability: await calls.service.available(declaration.id, context), serving: await calls.candidates(declaration.id, context.workspace),
     };
@@ -512,14 +534,16 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       return { kind, ...(model ? { model } : {}) };
     }),
 
-    capability<{ use: string; expectedVersion: number; enabled?: boolean; model?: ModelRef | null; fallbacks?: ModelRef[] }>({
+    capability<{ use: string; expectedVersion: number; enabled?: boolean; followsRole?: boolean; model?: ModelRef | null; fallbacks?: ModelRef[]; overrideReason?: string | null }>({
       ...change, id: "models.use.update", acts: [{ act: "edit", resource: "models.use" }],
-      description: "Changes, for the caller's organization, one use of an AI feature: turns it on or off within its feature (off, what is built on it is not offered, with the reason), changes its model (null: none, until its feature is turned on again with one) and its fallbacks in order. It does not turn the feature on: models.feature.enable does. Against the version it was read at, 0 before its first change. For the organization's administrators.",
+      description: "Changes, for the caller's organization, one use of an AI feature: resets it to follow its model role (`followsRole: true`), overrides its role with an explicit model and optional `overrideReason` (`followsRole: false` or `model`), clears its assignment (`model: null`), updates per-use fallbacks, or turns the use on or off within its feature. It does not turn the feature on: models.feature.enable does. Against the version it was read at, 0 before its first change. For the organization's administrators.",
       input: {
         type: "object", required: ["use", "expectedVersion"], additionalProperties: false,
         properties: {
           use: { type: "string", description: "The use's id, as models.use.list gives it." }, expectedVersion: { type: "integer", minimum: 0 }, enabled: { type: "boolean" },
+          followsRole: { type: "boolean", description: "True to dynamically follow the use's model role; false to set an explicit override model." },
           model: { oneOf: [refSchema, { type: "null" }] }, fallbacks: { type: "array", items: refSchema, maxItems: 5 },
+          overrideReason: { type: ["string", "null"], maxLength: 300, description: "Optional reason explaining why this use overrides its role." },
         },
       },
       output: useSchema,
@@ -527,6 +551,9 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       administering(context);
       const declared = uses.get(input.use);
       if (!declared) throw new WorkspaceError("not_found", `No module declares the use ${input.use}.`);
+      if (input.followsRole === true && input.model) {
+        throw new WorkspaceError("invalid_input", "Cannot specify an explicit override model when followsRole is true.");
+      }
       const { kind, needs = [] } = declared.declaration;
       for (const ref of [...(input.model ? [input.model] : []), ...input.fallbacks ?? []]) {
         if (!serves(await modelOf(ref), kind, needs)) throw new WorkspaceError("invalid_input", `${ref.model} cannot serve ${declared.declaration.label}: it needs a ${kind} model${needs.length ? ` with ${needs.join(" and ")}` : ""}.`);
@@ -537,13 +564,73 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
         if (version !== input.expectedVersion) {
           throw new WorkspaceError("conflict", `${declared.declaration.label} was changed by someone else since it was read (version ${version}, read at ${input.expectedVersion}). Read it again before saving.`);
         }
-        const next: UseSetting = { workspace: context.workspace, use: input.use, enabled: current?.enabled ?? true, fallbacks: current?.fallbacks ?? [], version: version + 1, changedAt: now(), changedBy: context.actor.id };
-        if (current?.model) next.model = current.model;
+        const at = now();
+        const next: UseSetting = {
+          workspace: context.workspace, use: input.use, enabled: current?.enabled ?? true,
+          ...(current?.followsRole ? { followsRole: true } : {}),
+          ...(current?.model ? { model: current.model } : {}),
+          fallbacks: current?.fallbacks ?? [],
+          ...(current?.overrideReason ? { overrideReason: current.overrideReason } : {}),
+          ...(current?.overrideBy ? { overrideBy: current.overrideBy } : {}),
+          ...(current?.overrideAt !== undefined ? { overrideAt: current.overrideAt } : {}),
+          version: version + 1, changedAt: at, changedBy: context.actor.id,
+        };
         if (input.enabled !== undefined) next.enabled = input.enabled;
-        if (input.model !== undefined) { if (input.model) next.model = input.model; else delete next.model; }
+        if (input.followsRole === true) {
+          next.followsRole = true;
+          delete next.model;
+          delete next.overrideReason;
+          delete next.overrideBy;
+          delete next.overrideAt;
+        } else if (input.followsRole === false) {
+          delete next.followsRole;
+          if (input.model === null) {
+            delete next.model;
+            delete next.overrideReason;
+            delete next.overrideBy;
+            delete next.overrideAt;
+          } else if (input.model) {
+            next.model = input.model;
+            next.overrideBy = context.actor.id;
+            next.overrideAt = at;
+            if (input.overrideReason !== undefined) {
+              const trimmed = input.overrideReason?.trim();
+              if (trimmed) next.overrideReason = trimmed; else delete next.overrideReason;
+            }
+          } else if (!next.model) {
+            throw new WorkspaceError("invalid_input", "Specify a model when overriding a role.");
+          } else if (input.overrideReason !== undefined) {
+            const trimmed = input.overrideReason?.trim();
+            if (trimmed) next.overrideReason = trimmed; else delete next.overrideReason;
+            next.overrideBy = context.actor.id;
+            next.overrideAt = at;
+          }
+        } else if (input.model !== undefined) {
+          if (input.model) {
+            delete next.followsRole;
+            next.model = input.model;
+            next.overrideBy = context.actor.id;
+            next.overrideAt = at;
+            if (input.overrideReason !== undefined) {
+              const trimmed = input.overrideReason?.trim();
+              if (trimmed) next.overrideReason = trimmed; else delete next.overrideReason;
+            }
+          } else {
+            delete next.followsRole;
+            delete next.model;
+            delete next.overrideReason;
+            delete next.overrideBy;
+            delete next.overrideAt;
+          }
+        } else if (input.overrideReason !== undefined && !next.followsRole && next.model) {
+          const trimmed = input.overrideReason?.trim();
+          if (trimmed) next.overrideReason = trimmed; else delete next.overrideReason;
+          next.overrideBy = context.actor.id;
+          next.overrideAt = at;
+        }
         if (input.fallbacks !== undefined) next.fallbacks = input.fallbacks;
         await store.putUse(next);
-        const fields = (["enabled", "model", "fallbacks"] as const).filter((field) => input[field] !== undefined);
+        const fields = (["enabled", "followsRole", "model", "fallbacks", "overrideReason"] as const).filter((field) => input[field] !== undefined);
         await announce(context, "models.use.changed", { use: input.use, fields }, input.use);
       });
       return shownUse(context, declared);

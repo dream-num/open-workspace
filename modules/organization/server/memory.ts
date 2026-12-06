@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { AdminRole, AdminRoleAssignment } from "@open-workspace/core/admin-roles";
 import { isDescendantPath, rewriteSubtreePath, type AdminScope, type Department, type DepartmentHead, type DepartmentMember } from "@open-workspace/core/departments";
 import type { DirectoryAttributeDefinition } from "@open-workspace/core/directory-admin";
+import type { DynamicGroupRuleRecord, MemberCustomAttribute } from "@open-workspace/core/dynamic-groups";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { GroupJoinRequest, GroupPost, GroupRole, GroupSettings, GroupTopic, TargetAudience } from "@open-workspace/core/groups";
 import type { OrganizationRole, OrganizationRoleConflict, OrganizationRoleHolder } from "@open-workspace/core/org-roles";
@@ -43,6 +44,8 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     orgRoleHolders: new Map<string, OrganizationRoleHolder>(),
     orgRoleConflicts: new Map<string, OrganizationRoleConflict>(),
     directoryAttributes: new Map<string, DirectoryAttributeDefinition>(),
+    dynamicGroupRules: new Map<string, DynamicGroupRuleRecord>(),
+    memberCustomAttributes: new Map<string, MemberCustomAttribute>(),
     /** Invitation links: the hash of a link's token, to its invitation's id. */
     links: new Map<string, string>(),
   };
@@ -205,7 +208,14 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     },
     removeTrustedDomain: async (workspace, name) => state.trustedDomains.delete(key(workspace, name.toLowerCase())),
     groups: async (workspace) => [...state.groups.values()].filter((entry) => entry.workspace === workspace)
-      .map((entry) => ({ ...structuredClone(entry), memberCount: [...state.groupMembers.values()].filter((one) => one.group === entry.id).length })).sort(byName),
+      .map((entry) => {
+        const dyn = state.dynamicGroupRules.get(entry.id);
+        return {
+          ...structuredClone(entry),
+          memberCount: [...state.groupMembers.values()].filter((one) => one.group === entry.id).length,
+          ...(dyn ? { ruleExpression: dyn.expression, lastEvaluatedAt: dyn.lastEvaluatedAt } : {}),
+        };
+      }).sort(byName),
     group: async (workspace, id) => (await store.groups(workspace)).find((entry) => entry.id === id),
     groupByEmail: async (workspace, email) => {
       const target = email.trim().toLowerCase();
@@ -219,6 +229,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     removeGroup: async (workspace, id) => {
       if (state.groups.get(id)?.workspace !== workspace) return;
       state.groups.delete(id);
+      state.dynamicGroupRules.delete(id);
       state.groupSettings.delete(key(workspace, id));
       for (const [at, scope] of state.adminScopes) if (scope.workspaceId === workspace && scope.principalKind === "group" && scope.principalId === id) state.adminScopes.delete(at);
       for (const [at, assignment] of state.adminRoleAssignments) if (assignment.workspaceId === workspace && assignment.principalKind === "group" && assignment.principalId === id) state.adminRoleAssignments.delete(at);
@@ -266,6 +277,35 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
         state.groupMembers.set(key(id, "user", userId), { workspace, group: id, kind: "user", id: userId, role: "member" });
       }
     },
+    allGroupMemberEdges: async (workspace) => [...state.groupMembers.values()]
+      .filter((entry) => entry.workspace === workspace)
+      .map((entry) => ({ groupId: entry.group, memberKind: entry.kind, memberId: entry.id })),
+    dynamicGroupRules: async (workspace) => [...state.dynamicGroupRules.values()]
+      .filter((entry) => entry.workspaceId === workspace)
+      .sort((a, b) => a.updatedAt - b.updatedAt || a.groupId.localeCompare(b.groupId))
+      .map((entry) => structuredClone(entry)),
+    dynamicGroupRule: async (workspace, groupId) => {
+      const found = state.dynamicGroupRules.get(groupId);
+      return found && found.workspaceId === workspace ? structuredClone(found) : undefined;
+    },
+    putDynamicGroupRule: async (record) => {
+      state.dynamicGroupRules.set(record.groupId, structuredClone(record));
+      return structuredClone(record);
+    },
+    updateDynamicGroupEvaluation: async (workspace, groupId, memberCount, lastEvaluatedAt) => {
+      const found = state.dynamicGroupRules.get(groupId);
+      if (found && found.workspaceId === workspace) {
+        state.dynamicGroupRules.set(groupId, { ...found, memberCount, lastEvaluatedAt });
+      }
+    },
+    memberCustomAttributes: async (workspace, userId) => [...state.memberCustomAttributes.values()]
+      .filter((entry) => entry.workspaceId === workspace && (userId === undefined || entry.userId === userId))
+      .sort((a, b) => a.userId.localeCompare(b.userId) || a.key.localeCompare(b.key))
+      .map((entry) => structuredClone(entry)),
+    putMemberCustomAttribute: async (entry) => {
+      state.memberCustomAttributes.set(key(entry.workspaceId, entry.userId, entry.key.toLowerCase()), structuredClone({ ...entry, key: entry.key.toLowerCase() }));
+    },
+    removeMemberCustomAttribute: async (workspace, userId, attrKey) => state.memberCustomAttributes.delete(key(workspace, userId, attrKey.toLowerCase())),
     groupsOf: async (workspace, userId) => holding(workspace, "user", userId),
     groupsHolding: async (workspace, id) => holding(workspace, "group", id),
     groupSettings: async (workspace, groupId) => {
@@ -540,6 +580,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       if ("managerId" in profile) { if (profile.managerId) next.managerId = profile.managerId; else delete next.managerId; }
       if ("employeeId" in profile) { if (profile.employeeId) next.employeeId = profile.employeeId; else delete next.employeeId; }
       if ("costCenter" in profile) { if (profile.costCenter) next.costCenter = profile.costCenter; else delete next.costCenter; }
+      if ("employeeType" in profile) { if (profile.employeeType) next.employeeType = profile.employeeType; else delete next.employeeType; }
       state.members.set(key(workspace, userId), next);
       return true;
     },

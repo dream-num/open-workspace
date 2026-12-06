@@ -513,3 +513,18 @@
 .ag-scheduled-preview ul { margin: 6px 0 0; padding-inline-start: 18px; }
 .ag-scheduled-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ag-scheduled-links { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 4px; }
+
+/* Unified Pending Changes panel (BP60 Part N). Logical properties and --ow-* tokens only. */
+.cp-pending-list { display: flex; flex-direction: column; gap: 12px; }
+.cp-pending-card { display: flex; flex-direction: column; gap: 8px; padding-block: 12px; padding-inline: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.cp-pending-head { display: flex; flex-direction: column; gap: 4px; }
+.cp-pending-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.cp-pending-warn { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.cp-pending-facts { margin-block: 0; padding-inline-start: 18px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
+.cp-pending-gate { margin-block: 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.cp-pending-details { display: flex; flex-direction: column; gap: 6px; padding-block: 8px; padding-inline: 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); }
+.cp-pending-note { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cp-pending-note input { flex: 1 1 200px; min-inline-size: 0; padding-block: 6px; padding-inline: 10px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; }
+.cp-pending-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cp-pending-recent { margin-block-start: 16px; padding-block-start: 12px; border-block-start: 1px solid var(--ow-color-outline-variant); }
+.cp-pending-recent h3 { margin-block: 0 8px; font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); }

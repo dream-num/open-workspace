@@ -339,7 +339,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const endpoint = participant.endpoints[0].id;
     await ws.eventually(() => ws.snapshot(call.id, ws.who.ada), (view) => ws.agentOf(view)[0]?.endpoints[0]?.state === "connected", "a worker holds the agent's endpoint");
     await ws.eventually(() => ws.media.leases(call.id)[endpoint], (until) => until !== undefined, "the holder renews the agent's media lease");
-    const { lives } = await ws.connect(ws.who.ada, ada);
+    const { client, lives } = await ws.connect(ws.who.ada, ada);
+    await client.ok("transport.create", { direction: "send" });
 
     // The worker dies and its lease stands for a minute: no process holds the session, and none will soon.
     await ws.killHolder(call.id, 60_000);

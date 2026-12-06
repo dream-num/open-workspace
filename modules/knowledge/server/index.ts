@@ -65,6 +65,15 @@ export const knowledge: ServerModule = {
         departmentScopable: false,
       },
     ],
+    resourceRoles: [
+      { resourceKind: "knowledge.profile", label: "Expertise profile", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "knowledge.notebook", label: "Research notebook", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "knowledge.source", label: "Indexed knowledge source", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "knowledge.passage", label: "Knowledge passage", roles: [{ role: "viewer", coreRole: "viewer" }] },
+      { resourceKind: "knowledge.summary", label: "Knowledge summary", roles: [{ role: "viewer", coreRole: "viewer" }] },
+      { resourceKind: "knowledge.entity", label: "Knowledge graph entity", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "knowledge.ontology", label: "Knowledge ontology", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+    ],
     events: [{ type: "knowledge.expertise.changed", version: 1, resource: knowledgeProfile, audience: "actor", flowSubjectRead: true, description: "An employee changed their own expertise suggestions. No names or source text travel in the event.",
       data: { type: "object", required: ["hidden"], properties: { hidden: { type: "boolean" } } } }, { type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
       type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },

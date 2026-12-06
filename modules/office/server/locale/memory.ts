@@ -47,6 +47,19 @@ export function memoryOffice(): OfficeRepository {
       return [...worktrees.values()].filter((entry) => entry.workspace === workspace && entry.file === file)
         .sort((left, right) => right.written.at - left.written.at || right.id.localeCompare(left.id)).map(copy);
     },
+    async listAllWorktrees(workspace, states) {
+      return [...worktrees.values()]
+        .filter((entry) => entry.workspace === workspace && (!states || states.length === 0 || states.includes(entry.state)))
+        .sort((left, right) => left.written.at - right.written.at || left.id.localeCompare(right.id))
+        .map(copy);
+    },
+    async listWorktreeWorkspaces(states) {
+      const seen = new Set<string>();
+      for (const entry of worktrees.values()) {
+        if (!states || states.length === 0 || states.includes(entry.state)) seen.add(entry.workspace);
+      }
+      return [...seen].sort();
+    },
     async openWorktree(workspace, file, author, scope) {
       const found = [...worktrees.values()].find((entry) => entry.workspace === workspace && entry.file === file && entry.author === author && entry.scope === scope && entry.state === "written");
       return found && copy(found);

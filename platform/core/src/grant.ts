@@ -108,6 +108,9 @@ const resourceKindFlags = {
   "drive.upload": true, // A resumable upload to Drive.
   "drive.label": true, // An organization-defined classification label and its fields.
   "drive.approval": true, // A version-bound approval request on a Drive file.
+  "approvals.template": true, // An approval template with its versioned form, chain rules, and reporting binding.
+  "approvals.request": true, // An approval request record with its form values, chain steps, and discussion.
+  "approvals.delegate": true, // An approver's away delegation rule for routing approvals while away.
   "drive.storage": true, // A person's own pooled storage usage and effective quota summary.
   "office.input": false, // Content supplied by the caller without a stored Office file.
   "office.worktree": true, // A branch of an Office document that can be edited and submitted for merge.
@@ -118,6 +121,9 @@ const resourceKindFlags = {
   "sites.binding": true, // A Site's binding to a spreadsheet, including the records it exposes.
   "sites.proposal": true, // A proposed change awaiting review by a Site editor.
   "sites.home": true, // An organization's designated home Site and its navigation and publishers.
+  "forms.form": true, // A Form bound 1:1 to a smart table, its questions, sections, theme, quiz rules and publishing settings.
+  "forms.response": true, // A single response submitted to a Form, its answers, score and grading state.
+  "forms.policy": true, // Organization, department and group policy settings governing Forms publishing, anonymity, uploads and retention.
   "knowledge.profile": true, // A person’s own evidence for expertise suggestions.
   "knowledge.notebook": true, // A research notebook, its selected sources and its saved briefing notes.
   "knowledge.source": true, // An indexed source against which Knowledge may search.
@@ -190,6 +196,8 @@ const resourceKindFlags = {
   "copilot.run": true, // A single Copilot run with its input, output and control messages.
   "copilot.activity": true, // A recorded act in an agent's activity history.
   "copilot.skill": true, // An assistant skill, its template and its publication state.
+  "copilot.pending_change": true, // A unified pending change (document worktree or confirmation request) awaiting review.
+  "copilot.injection_flag": true, // An untrusted content source flagged for prompt-injection review.
   "admin.setting": true, // A named deployment, organization or group setting and its history.
   "admin.setup": true, // The steps of the first set-up and what is left of them for an organization.
   "admin.brand": true, // The organization's brand, images and launcher settings.
@@ -231,7 +239,9 @@ const resourceKindFlags = {
   "organization.domain": true, // A domain registered or verified by the organization.
   "organization.trusteddomain": true, // A partner domain trusted for external sharing, guest invitations and outside messaging.
   "organization.directory": true, // Directory entries and mention cards for people, groups and agents.
+  "organization.privacy": true, // Organization privacy settings such as minimum group size for people dashboards (Part S.1).
   "authorization.grant": true, // An access grant on a resource under the authorization module's rules.
+  "authorization.review": true, // Cross-app access review queries and audit exports (BP57 Step D).
   "authorization.approval": true, // An approval request for access to protected content.
   "authorization.protection": true, // The protection rules attached to a workspace resource.
   "localization.catalog": true, // A language catalog, its text overrides and publication history.

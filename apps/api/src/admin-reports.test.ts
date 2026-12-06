@@ -75,6 +75,11 @@ async function on(context: TestContext, engine: Engine) {
   const grace = sessionOf(createdGrace);
   const graceId = ((await call("GET", "/workspace-api/session", undefined, grace)).body as { principal: { user: { id: string } } }).principal.user.id;
 
+  // Populate org A to 10 active non-guest members so Part S.1 minimum group size (default 10) allows aggregate trends/apps.
+  for (let i = 1; i <= 8; i++) {
+    await server.person(`org-a-member-${i}`, "member", orgA);
+  }
+
   // Keep org A invite-only so accounts created for org B stay strictly outside org A.
   assert.equal((await capability("organization.organization.update", { joinPolicy: "invitation" }, ada)).status, 200);
 
@@ -174,6 +179,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const trends = trendsHttp.body as OrganizationTrendReport;
     assert.equal(trends.workspace, orgA);
     assert.equal(trends.days, 7);
+    assert.ok(trends.totals);
     assert.ok(trends.totals.totalEvents >= 8);
     assert.ok(trends.totals.filesCreated >= 1);
     assert.ok(trends.totals.filesDownloaded >= 1);
@@ -189,12 +195,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const appsReport = appsHttp.body as AppAdoptionReport;
     assert.equal(appsReport.workspace, orgA);
     assert.ok(appsReport.totalMembers >= 2);
+    assert.ok(appsReport.apps);
     const driveAdoption = appsReport.apps.find((row) => row.app === "drive")!;
     assert.ok(driveAdoption.activeUsers >= 2);
     assert.ok(driveAdoption.totalActions >= 2);
     const appsMcp = await tool("admin.report.apps", { days: 30 }, adminApp.headers);
     assert.equal(appsMcp.refused, false);
     assert.equal((appsMcp.body as AppAdoptionReport).workspace, orgA);
+
+    // Org B (only 1 member) is strictly suppressed at the top level under Part S.1.
+    const orgBTrends = (await capability("admin.report.trends", { days: 7 }, bob)).body as OrganizationTrendReport;
+    assert.equal(orgBTrends.suppressed, true);
+    assert.equal(orgBTrends.totals, undefined);
 
     // 5. Member/admin activity report + role filters + OWASP CSV escaping over HTTP and MCP.
     const adminsActivity = (await capability("admin.report.activity", { days: 30, role: "admins" }, ada)).body as MemberActivityReport;
@@ -306,9 +318,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(triageAudit.filter((entry) => entry.outcome === "done").length, 2);
     assert.ok(triageAudit.some((entry) => entry.outcome === "forbidden"));
 
-    // Verify Bob's org-B trend report has 0 leakage from org A.
+    // Verify Bob's org-B trend report (once org B meets Part S.1 minimum group size 10) has 0 leakage from org A.
+    for (let i = 1; i <= 9; i++) {
+      await env.server.person(`org-b-member-${i}`, "member", orgB);
+    }
     const bobTrends = (await capability("admin.report.trends", { days: 7 }, bob)).body as OrganizationTrendReport;
     assert.equal(bobTrends.workspace, orgB);
+    assert.ok(bobTrends.totals);
     assert.equal(bobTrends.totals.failedSignIns, 0);
   });
 }

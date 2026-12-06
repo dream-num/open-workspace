@@ -265,6 +265,8 @@ export interface ModuleStatus {
   covers: { ready: boolean; reason?: "page" | "browser" | "unconfigured" | "unavailable" };
   /** Present when the server keeps the file catalog and the content, so the page stores nothing itself. */
   files: { ready: boolean };
+  /** Present when the Forms module is active. */
+  forms?: { ready: boolean };
   /** The deployment's public language choices for the sign-in page. */
   localization: { allowedUiLocales: string[]; fallback: string };
 }

@@ -1,7 +1,8 @@
 import {
   adminReportCapabilities, appOfCapability, escapeCsvCell, reportApps,
   type ActivityRoleFilter, type ActorActivityRow, type AppAdoptionReport, type AppAdoptionRow,
-  type MemberActivityReport, type OrganizationTrendReport, type ReportAppId, type TrendBucket, type TrendMetrics,
+  type DepartmentAiAdoptionRow, type MemberActivityReport, type OrganizationTrendReport,
+  type ReportAppId, type ReportCohortFilter, type TrendBucket, type TrendMetrics,
 } from "@open-workspace/core/admin-reports";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -11,6 +12,7 @@ import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-ro
 import type { AuditFilter, AuditRecord, AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { applyComplementarySuppression, getMinimumGroupSize, smallGroupMessage, suppressSmallGroup, type MinimumGroupSizeService } from "@open-workspace/server-core/privacy";
 
 /*
  * Organization reporting capabilities (BP16):
@@ -178,9 +180,10 @@ export function reportCapabilities(options: {
   audit?: AuditRepository;
   memberships?: Memberships;
   adminPrivileges?: AdminPrivilegeService;
+  minimumGroupSize?: () => MinimumGroupSizeService | undefined;
   now?: () => number;
 }): Capability[] {
-  const { audit, memberships, adminPrivileges } = options;
+  const { audit, memberships, adminPrivileges, minimumGroupSize } = options;
   if (!audit) return [];
   const now = options.now ?? Date.now;
   const make = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({
@@ -188,22 +191,127 @@ export function reportCapabilities(options: {
     run: run as Capability["run"],
   });
 
-  const reportScope = async (context: ExecutionContext): Promise<Set<string> | undefined> => {
-    if (administers(context.role) || context.scopes.includes("admin")) return undefined;
-    const byPrivilege = await adminPrivileges?.scopedMemberIdsForPrivilege(
-      context.workspace, context.actor.id, ["admin.reports.read", "reports.read"],
-    );
-    const scoped = byPrivilege ?? await memberships?.scopedMemberIds?.(context.workspace, context.actor.id, "reports.read");
+  const reportScope = async (context: ExecutionContext): Promise<{ allowedActors?: Set<string>; allowedDepartmentIds?: Set<string> }> => {
+    if (administers(context.role) || context.scopes.includes("admin")) return {};
+    if (adminPrivileges) {
+      const privScope = await adminPrivileges.scopeForPrivileges(context, ["admin.reports.read", "reports.read"]);
+      if (privScope?.mode === "organization") return {};
+      if (privScope?.mode === "department") {
+        const [byPrivilege, deptIds] = await Promise.all([
+          adminPrivileges.scopedMemberIdsForPrivilege(context.workspace, context.actor.id, ["admin.reports.read", "reports.read"]),
+          adminPrivileges.activeScopedDepartmentIds(context.workspace, context.actor.id, ["admin.reports.read", "reports.read"]),
+        ]);
+        if (byPrivilege) {
+          return { allowedActors: new Set(byPrivilege), allowedDepartmentIds: deptIds ?? new Set() };
+        }
+      }
+    }
+    const scoped = await memberships?.scopedMemberIds?.(context.workspace, context.actor.id, "reports.read");
     if (!scoped) throw new WorkspaceError("forbidden", "Only the organization's administrators or department administrators with reports.read see reports.");
-    return new Set(scoped);
+    return { allowedActors: new Set(scoped), allowedDepartmentIds: new Set() };
+  };
+
+  /**
+   * Resolves the effective people population for trends/apps (Part S.1):
+   * starts from active non-guest members, intersects with `allowedActors` (when department-scoped),
+   * and intersects with any explicit cohort filters (`departmentId`, `groupId`, `role`).
+   */
+  const resolvePopulation = async (
+    workspace: string,
+    input: { departmentId?: string; includeDescendants?: boolean; groupId?: string; role?: ActivityRoleFilter },
+    allowedActors: Set<string> | undefined,
+    allowedDepartmentIds: Set<string> | undefined,
+  ): Promise<{ cohort?: ReportCohortFilter; userIds?: Set<string> }> => {
+    const departmentId = input.departmentId?.trim() || undefined;
+    const groupId = input.groupId?.trim() || undefined;
+    const roleFilter: ActivityRoleFilter | undefined = input.role && input.role !== "all" ? input.role : undefined;
+    const includeDescendants = departmentId ? (input.includeDescendants ?? true) : undefined;
+    const cohort: ReportCohortFilter | undefined = (departmentId || groupId || roleFilter)
+      ? {
+          ...(departmentId ? { departmentId, includeDescendants } : {}),
+          ...(groupId ? { groupId } : {}),
+          ...(roleFilter ? { role: roleFilter } : {}),
+        }
+      : undefined;
+
+    if (!memberships && !allowedActors) {
+      return { cohort, userIds: undefined };
+    }
+
+    const allMembers = memberships?.listMembersForReview
+      ? await memberships.listMembersForReview(workspace)
+      : [];
+    const activeMembers = allMembers.filter((m) => m.state === "active" && m.role !== "guest");
+    let pool = new Set<string>(
+      activeMembers.length > 0
+        ? activeMembers.map((m) => m.userId)
+        : (await memberships?.memberIds?.(workspace) ?? []),
+    );
+    if (allowedActors) {
+      pool = pool.size > 0
+        ? new Set([...pool].filter((id) => allowedActors.has(id)))
+        : new Set(allowedActors);
+    }
+    if (departmentId) {
+      if (allowedDepartmentIds && !allowedDepartmentIds.has(departmentId)) {
+        throw new WorkspaceError("forbidden", "You may read reports only for departments within your assigned scope.");
+      }
+      if (memberships?.departmentExists && !(await memberships.departmentExists(workspace, departmentId))) {
+        throw new WorkspaceError("not_found", `Department "${departmentId}" does not exist or is archived.`);
+      }
+      const deptUsers = new Set(await memberships?.departmentMemberUserIds?.(workspace, departmentId, includeDescendants) ?? []);
+      pool = new Set([...pool].filter((id) => deptUsers.has(id)));
+    }
+    if (groupId) {
+      if (memberships?.groupExists && !(await memberships.groupExists(workspace, groupId))) {
+        throw new WorkspaceError("not_found", `Group "${groupId}" does not exist in this organization.`);
+      }
+      const groupUsers = new Set(await memberships?.groupMemberUsers?.(workspace, groupId) ?? []);
+      pool = new Set([...pool].filter((id) => groupUsers.has(id)));
+    }
+    if (roleFilter) {
+      const roleByUser = new Map(activeMembers.map((m) => [m.userId, m.role]));
+      pool = new Set([...pool].filter((id) => {
+        const r = roleByUser.get(id);
+        const isAdmin = r === "owner" || r === "admin";
+        return roleFilter === "admins" ? isAdmin : !isAdmin;
+      }));
+    }
+    return { cohort, userIds: pool };
   };
 
   return [
-    make<{ days?: number; from?: number; to?: number }>(adminReportCapabilities.trends, async (input, context): Promise<OrganizationTrendReport> => {
-      const allowedActors = await reportScope(context);
+    make<{
+      days?: number; from?: number; to?: number;
+      departmentId?: string; includeDescendants?: boolean; groupId?: string; role?: ActivityRoleFilter;
+    }>(adminReportCapabilities.trends, async (input, context): Promise<OrganizationTrendReport> => {
+      const { allowedActors, allowedDepartmentIds } = await reportScope(context);
       const { from, to, days } = resolveRange(input, 7, now());
+      const { cohort, userIds: populationIds } = await resolvePopulation(context.workspace, input, allowedActors, allowedDepartmentIds);
+      const minSize = populationIds !== undefined
+        ? await getMinimumGroupSize(minimumGroupSize?.(), context.workspace)
+        : undefined;
+      if (populationIds !== undefined && minSize !== undefined) {
+        const gate = suppressSmallGroup(populationIds.size, minSize, {});
+        if (gate.suppressed) {
+          return {
+            workspace: context.workspace,
+            from,
+            to,
+            days,
+            truncated: false,
+            ...(cohort ? { cohort } : {}),
+            headcount: gate.headcount,
+            suppressed: true,
+            minimumGroupSize: gate.minimumGroupSize,
+            message: gate.message,
+          };
+        }
+      }
+
       const { records: rawRecords, truncated } = await scanAudit(audit, { workspace: context.workspace, from, to });
-      const records = allowedActors ? rawRecords.filter((r) => allowedActors.has(r.actor.id)) : rawRecords;
+      const effectiveActors = (cohort || allowedActors) ? populationIds : undefined;
+      const records = effectiveActors ? rawRecords.filter((r) => effectiveActors.has(r.actor.id)) : rawRecords;
 
       const firstDay = utcDayStart(from);
       const buckets = new Map<string, { metrics: TrendMetrics; users: Set<string> }>();
@@ -230,18 +338,106 @@ export function reportCapabilities(options: {
         .sort(([left], [right]) => left.localeCompare(right))
         .map(([date, { metrics, users }]) => ({ date, ...metrics, activeUsers: users.size }));
 
-      return { workspace: context.workspace, from, to, days: series.length, truncated, totals, series };
+      return {
+        workspace: context.workspace,
+        from,
+        to,
+        days: series.length,
+        truncated,
+        ...(cohort ? { cohort } : {}),
+        ...(populationIds !== undefined && minSize !== undefined ? {
+          headcount: populationIds.size,
+          suppressed: false,
+          minimumGroupSize: minSize,
+        } : {}),
+        totals,
+        series,
+      };
     }),
 
-    make<{ days?: number; from?: number; to?: number }>(adminReportCapabilities.apps, async (input, context): Promise<AppAdoptionReport> => {
-      const allowedActors = await reportScope(context);
+    make<{
+      days?: number; from?: number; to?: number;
+      departmentId?: string; includeDescendants?: boolean; groupId?: string; role?: ActivityRoleFilter; byDepartment?: boolean;
+    }>(adminReportCapabilities.apps, async (input, context): Promise<AppAdoptionReport> => {
+      const { allowedActors, allowedDepartmentIds } = await reportScope(context);
       const { from, to } = resolveRange(input, 30, now());
-      const [{ records: rawRecords, truncated }, rawMemberIds] = await Promise.all([
-        scanAudit(audit, { workspace: context.workspace, from, to }),
-        allowedActors ? Promise.resolve([...allowedActors]) : (memberships?.memberIds?.(context.workspace) ?? Promise.resolve(undefined)),
-      ]);
-      const records = allowedActors ? rawRecords.filter((r) => allowedActors.has(r.actor.id)) : rawRecords;
-      const memberIds = rawMemberIds;
+      const { cohort, userIds: populationIds } = await resolvePopulation(context.workspace, input, allowedActors, allowedDepartmentIds);
+      const minSize = (populationIds !== undefined || input.byDepartment)
+        ? await getMinimumGroupSize(minimumGroupSize?.(), context.workspace)
+        : undefined;
+
+      const { records: rawRecords, truncated } = await scanAudit(audit, { workspace: context.workspace, from, to });
+
+      let byDepartment: DepartmentAiAdoptionRow[] | undefined;
+      if (input.byDepartment && memberships?.listDepartments) {
+        const allDepts = await memberships.listDepartments(context.workspace);
+        const scopedDepts = allowedDepartmentIds
+          ? allDepts.filter((dept) => allowedDepartmentIds.has(dept.id))
+          : allDepts;
+        const sortedDepts = [...scopedDepts].sort((a, b) => (a.displayPath || a.name).localeCompare(b.displayPath || b.name));
+        const rawEntries: { row: DepartmentAiAdoptionRow; userIds: Set<string>; suppress: () => DepartmentAiAdoptionRow }[] = [];
+        for (const dept of sortedDepts) {
+          const deptUsersRaw = await memberships.departmentMemberUserIds?.(context.workspace, dept.id, input.includeDescendants ?? true) ?? [];
+          const deptUserSet = new Set(
+            populationIds ? deptUsersRaw.filter((u) => populationIds.has(u)) : deptUsersRaw,
+          );
+          const deptRecords = rawRecords.filter((r) => deptUserSet.has(r.actor.id));
+          const aiUsers = new Set<string>();
+          const activeUsers = new Set<string>();
+          let aiActions = 0;
+          for (const rec of deptRecords) {
+            if (rec.actor.kind !== "system") activeUsers.add(rec.actor.id);
+            if (isAiRun(rec) || appOfCapability(rec.capability) === "copilot") {
+              aiActions++;
+              if (rec.actor.kind !== "system") aiUsers.add(rec.actor.id);
+            }
+          }
+          const denom = deptUserSet.size;
+          const deptName = dept.displayPath || dept.name;
+          const gated = suppressSmallGroup(denom, minSize!, {
+            aiActiveUsers: aiUsers.size,
+            aiAdoptionRate: denom > 0 ? Math.min(1, Math.round((aiUsers.size / denom) * 10_000) / 10_000) : 0,
+            aiActions,
+            totalActiveUsers: activeUsers.size,
+            totalAdoptionRate: denom > 0 ? Math.min(1, Math.round((activeUsers.size / denom) * 10_000) / 10_000) : 0,
+          });
+          rawEntries.push({
+            row: { departmentId: dept.id, departmentName: deptName, ...gated },
+            userIds: deptUserSet,
+            suppress: () => ({
+              departmentId: dept.id,
+              departmentName: deptName,
+              headcount: denom,
+              suppressed: true,
+              minimumGroupSize: minSize!,
+              message: smallGroupMessage(minSize!),
+            }),
+          });
+        }
+        byDepartment = applyComplementarySuppression(populationIds ?? new Set(), minSize!, rawEntries);
+      }
+
+      if (populationIds !== undefined && minSize !== undefined) {
+        const gate = suppressSmallGroup(populationIds.size, minSize, {});
+        if (gate.suppressed) {
+          return {
+            workspace: context.workspace,
+            from,
+            to,
+            totalMembers: gate.headcount,
+            truncated: false,
+            ...(cohort ? { cohort } : {}),
+            headcount: gate.headcount,
+            suppressed: true,
+            minimumGroupSize: gate.minimumGroupSize,
+            message: gate.message,
+            ...(byDepartment ? { byDepartment } : {}),
+          };
+        }
+      }
+
+      const effectiveActors = (cohort || allowedActors) ? populationIds : undefined;
+      const records = effectiveActors ? rawRecords.filter((r) => effectiveActors.has(r.actor.id)) : rawRecords;
 
       const stats = new Map<ReportAppId, { users: Set<string>; total: number; succeeded: number; refused: number; lastAt?: number }>();
       for (const app of reportApps) {
@@ -262,7 +458,7 @@ export function reportCapabilities(options: {
         if (entry.lastAt === undefined || record.at > entry.lastAt) entry.lastAt = record.at;
       }
 
-      const totalMembers = memberIds ? memberIds.length : activeOverall.size;
+      const totalMembers = populationIds !== undefined ? populationIds.size : activeOverall.size;
       const denominator = Math.max(totalMembers, activeOverall.size);
       const apps: AppAdoptionRow[] = reportApps
         .map((app): AppAdoptionRow => {
@@ -289,7 +485,14 @@ export function reportCapabilities(options: {
         totalMembers,
         activeMembers: activeOverall.size,
         truncated,
+        ...(cohort ? { cohort } : {}),
+        ...(populationIds !== undefined && minSize !== undefined ? {
+          headcount: populationIds.size,
+          suppressed: false,
+          minimumGroupSize: minSize,
+        } : {}),
         apps,
+        ...(byDepartment ? { byDepartment } : {}),
       };
     }),
 
@@ -297,7 +500,7 @@ export function reportCapabilities(options: {
       days?: number; from?: number; to?: number;
       actor?: string; role?: ActivityRoleFilter; kind?: string; format?: "json" | "csv"; limit?: number;
     }>(adminReportCapabilities.activity, async (input, context): Promise<MemberActivityReport> => {
-      const allowedActors = await reportScope(context);
+      const { allowedActors } = await reportScope(context);
       const { from, to } = resolveRange(input, 30, now());
       const roleFilter: ActivityRoleFilter = input.role ?? "all";
       const limit = input.limit ?? 100;

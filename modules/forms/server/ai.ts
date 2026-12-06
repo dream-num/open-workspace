@@ -1,0 +1,265 @@
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import {
+  formQuestionTypes,
+  type FormDefinition,
+  type FormQuestion,
+  type FormResponseView,
+  type FormSection,
+} from "@open-workspace/forms-contracts";
+import type { ModelFeatureDeclaration, ModelService, ModelUseDeclaration } from "@open-workspace/server-core/models";
+
+/*
+ * Forms AI capabilities backed by declared `models` uses (BP56 C.2):
+ * - `forms.draft`: drafts a form (title, description, sections, questions, optional quiz answer keys) from a description
+ * - `forms.suggest`: suggests additional questions or improvements for an existing form
+ * - `forms.summarize`: summarizes responses and groups open-ended answers into themes
+ */
+
+export const FORMS_DRAFT_USE = "forms.draft";
+export const FORMS_SUGGEST_USE = "forms.suggest";
+export const FORMS_SUMMARIZE_USE = "forms.summarize";
+
+export const formsModelUses: ModelUseDeclaration[] = [
+  {
+    id: FORMS_DRAFT_USE,
+    kind: "chat",
+    needs: ["structured-output"],
+    sends: ["typed"],
+    label: "Draft forms from description",
+    description: "Drafts a structured form with sections, questions, options, validation, and optional quiz keys from a natural-language prompt.",
+  },
+  {
+    id: FORMS_SUGGEST_USE,
+    kind: "chat",
+    needs: ["structured-output"],
+    sends: ["typed"],
+    label: "Suggest form questions",
+    description: "Suggests additional relevant questions and improvements for an existing form.",
+  },
+  {
+    id: FORMS_SUMMARIZE_USE,
+    kind: "chat",
+    needs: ["structured-output"],
+    sends: ["typed"],
+    label: "Summarize form responses",
+    description: "Summarizes form responses and groups open-ended answers into themes.",
+  },
+];
+
+export const formsAiFeatures: ModelFeatureDeclaration[] = [
+  {
+    id: "forms.assistant",
+    name: "Forms AI assistant",
+    description: "Drafts forms from a description, suggests questions, and summarizes open responses.",
+    uses: [FORMS_DRAFT_USE, FORMS_SUGGEST_USE, FORMS_SUMMARIZE_USE],
+    runs: "asked",
+    proposed: true,
+  },
+];
+
+export interface DraftedFormSpec {
+  title: string;
+  description: string;
+  sections: FormSection[];
+  questions: FormQuestion[];
+  isQuiz?: boolean;
+}
+
+const draftedQuestionSchema = {
+  type: "object",
+  required: ["title", "type"],
+  properties: {
+    title: { type: "string" },
+    type: { type: "string", enum: [...formQuestionTypes] },
+    description: { type: "string" },
+    required: { type: "boolean" },
+    options: { type: "array", items: { type: "string" } },
+    points: { type: "number" },
+    correctAnswers: { type: "array", items: { type: "string" } },
+  },
+};
+
+function sanitizeDraftedQuestions(rawList: unknown[], sectionId: string, startOrder = 0): FormQuestion[] {
+  const validTypes = new Set<string>(formQuestionTypes);
+  const out: FormQuestion[] = [];
+  for (let i = 0; i < rawList.length && out.length < 30; i++) {
+    const item = rawList[i] as Record<string, unknown> | undefined;
+    if (!item || typeof item !== "object") continue;
+    const title = typeof item.title === "string" && item.title.trim() ? item.title.trim().slice(0, 200) : `Question ${out.length + 1}`;
+    const rawType = typeof item.type === "string" && validTypes.has(item.type) ? item.type as FormQuestion["type"] : "short_answer";
+    const opts = Array.isArray(item.options)
+      ? item.options.filter((o): o is string => typeof o === "string" && o.trim().length > 0).map((label, idx) => ({ id: `opt-${i}-${idx}`, label: label.trim() }))
+      : undefined;
+    const q: FormQuestion = {
+      id: `q-${startOrder + out.length + 1}`,
+      sectionId,
+      order: startOrder + out.length,
+      type: rawType,
+      title,
+      ...(typeof item.description === "string" && item.description.trim() ? { description: item.description.trim() } : {}),
+      required: Boolean(item.required),
+      ...((rawType === "multiple_choice" || rawType === "checkboxes" || rawType === "dropdown")
+        ? { options: opts?.length ? opts : [{ id: `opt-${i}-0`, label: "Option 1" }, { id: `opt-${i}-1`, label: "Option 2" }] }
+        : {}),
+      ...(typeof item.points === "number" && item.points > 0
+        ? {
+            quiz: {
+              points: item.points,
+              ...(Array.isArray(item.correctAnswers) && item.correctAnswers.length
+                ? { correctAnswers: item.correctAnswers.map(String) }
+                : { manualGrading: rawType === "paragraph" }),
+            },
+          }
+        : {}),
+    };
+    out.push(q);
+  }
+  return out;
+}
+
+function tryParseJson(text: string): Record<string, unknown> | undefined {
+  const trimmed = text.trim();
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed)?.[1] ?? trimmed;
+  try {
+    const parsed = JSON.parse(fenced);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function draftFormWithModel(
+  models: ModelService | undefined,
+  context: ExecutionContext,
+  input: { prompt: string; quiz?: boolean; language?: string },
+): Promise<DraftedFormSpec> {
+  if (!models) throw new WorkspaceError("unavailable", "No AI models service is available in this workspace.");
+  const schema = {
+    type: "object",
+    required: ["title", "description", "questions"],
+    properties: {
+      title: { type: "string" },
+      description: { type: "string" },
+      questions: { type: "array", items: draftedQuestionSchema },
+    },
+  };
+  const result = await models.generate({
+    use: FORMS_DRAFT_USE,
+    messages: [
+      {
+        role: "system",
+        content: "You draft clean, well-structured forms as JSON. Choose appropriate question types from short_answer, paragraph, multiple_choice, checkboxes, dropdown, linear_scale, rating, date, time, number, currency, email, phone, person, department, line_items. Keep titles concise.",
+      },
+      {
+        role: "user",
+        content: `Draft a ${input.quiz ? "graded quiz form with points and correctAnswers" : "form"} based on this description${input.language ? ` in ${input.language}` : ""}:\n\n${input.prompt}`,
+      },
+    ],
+    output: schema,
+  }, context);
+
+  const raw = (result.output && typeof result.output === "object" ? result.output as Record<string, unknown> : tryParseJson(result.text)) ?? {};
+  const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim().slice(0, 160) : input.prompt.trim().slice(0, 80) || "Untitled form";
+  const description = typeof raw.description === "string" ? raw.description.trim() : "";
+  const sectionId = "sec-1";
+  const questions = Array.isArray(raw.questions) && raw.questions.length > 0
+    ? sanitizeDraftedQuestions(raw.questions, sectionId)
+    : [{ id: "q-1", sectionId, order: 0, type: "short_answer" as const, title: "Name", required: true }];
+  return {
+    title,
+    description,
+    sections: [{ id: sectionId, title: "Section 1", order: 0, nextAction: { kind: "submit" } }],
+    questions,
+    isQuiz: Boolean(input.quiz),
+  };
+}
+
+export async function suggestQuestionsWithModel(
+  models: ModelService | undefined,
+  context: ExecutionContext,
+  form: FormDefinition,
+  goal?: string,
+): Promise<FormQuestion[]> {
+  if (!models) throw new WorkspaceError("unavailable", "No AI models service is available in this workspace.");
+  const existingTitles = form.questions.map((q) => `- ${q.title} (${q.type})`).join("\n");
+  const schema = {
+    type: "object",
+    required: ["questions"],
+    properties: { questions: { type: "array", items: draftedQuestionSchema } },
+  };
+  const result = await models.generate({
+    use: FORMS_SUGGEST_USE,
+    messages: [
+      { role: "system", content: "Suggest 3 to 5 helpful additional questions for this form without duplicating existing ones. Respond as JSON." },
+      {
+        role: "user",
+        content: `Form title: ${form.title}\nDescription: ${form.description}\nExisting questions:\n${existingTitles || "(none)"}\n${goal ? `Goal: ${goal}` : ""}`,
+      },
+    ],
+    output: schema,
+  }, context);
+
+  const raw = (result.output && typeof result.output === "object" ? result.output as Record<string, unknown> : tryParseJson(result.text)) ?? {};
+  const sectionId = form.sections[0]?.id ?? "sec-1";
+  const startOrder = form.questions.length;
+  return Array.isArray(raw.questions) ? sanitizeDraftedQuestions(raw.questions, sectionId, startOrder) : [];
+}
+
+export async function summarizeResponsesWithModel(
+  models: ModelService | undefined,
+  context: ExecutionContext,
+  form: FormDefinition,
+  responses: FormResponseView[],
+): Promise<{ overview: string; themes: { theme: string; count: number; examples: string[] }[]; openQuestionsAnalyzed: number }> {
+  if (!models) throw new WorkspaceError("unavailable", "No AI models service is available in this workspace.");
+  const openQuestions = form.questions.filter((q) => q.type === "short_answer" || q.type === "paragraph");
+  const corpus = openQuestions.map((q) => {
+    const snippets = responses
+      .map((r) => r.answers[q.id])
+      .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+      .slice(0, 60);
+    return `Question: ${q.title}\nAnswers (${snippets.length}):\n${snippets.map((s) => `- ${s.slice(0, 300)}`).join("\n")}`;
+  }).join("\n\n");
+
+  const schema = {
+    type: "object",
+    required: ["overview", "themes"],
+    properties: {
+      overview: { type: "string" },
+      themes: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["theme", "count", "examples"],
+          properties: {
+            theme: { type: "string" },
+            count: { type: "integer" },
+            examples: { type: "array", items: { type: "string" } },
+          },
+        },
+      },
+    },
+  };
+  const result = await models.generate({
+    use: FORMS_SUMMARIZE_USE,
+    messages: [
+      { role: "system", content: "Summarize form responses accurately and group open-ended answers into concise themes. Never invent answers." },
+      { role: "user", content: `Form: ${form.title} (${responses.length} total responses)\n\n${corpus || "No open-text answers yet."}` },
+    ],
+    output: schema,
+  }, context);
+
+  const raw = (result.output && typeof result.output === "object" ? result.output as Record<string, unknown> : tryParseJson(result.text)) ?? {};
+  const overview = typeof raw.overview === "string" && raw.overview.trim() ? raw.overview.trim() : result.text.trim() || `Analyzed ${responses.length} response(s).`;
+  const themes = Array.isArray(raw.themes)
+    ? raw.themes
+        .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === "object"))
+        .map((t) => ({
+          theme: typeof t.theme === "string" ? t.theme : "General",
+          count: typeof t.count === "number" ? Math.max(0, Math.round(t.count)) : 0,
+          examples: Array.isArray(t.examples) ? t.examples.filter((e): e is string => typeof e === "string").slice(0, 5) : [],
+        }))
+    : [];
+  return { overview, themes, openQuestionsAnalyzed: openQuestions.length };
+}

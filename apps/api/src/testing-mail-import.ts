@@ -536,9 +536,11 @@ export async function qualifyMigration(t: TestContext, options: {
       const deadline = Date.now() + 20_000;
       for (;;) {
         const { messages } = await ok<{ messages: { subject: string }[] }>("mail.message.search", query, actor);
-        assert.ok(messages.length <= 2);
-        if (messages.length === 2) {
-          assert.deepEqual(messages.map(row => row.subject).sort(), ["Migration late-" + own.person.owner, "Migration shared-message-id"]);
+        // Binding a member's first local Stalwart mailbox asynchronously delivers the first-day welcome email into INBOX.
+        const migrated = messages.filter((row) => row.subject !== "Welcome to your Open Workspace");
+        assert.ok(migrated.length <= 2, JSON.stringify(migrated));
+        if (migrated.length === 2) {
+          assert.deepEqual(migrated.map(row => row.subject).sort(), ["Migration late-" + own.person.owner, "Migration shared-message-id"]);
           break;
         }
         assert.ok(Date.now() < deadline, "The recipient's migrated mail was not indexed.");

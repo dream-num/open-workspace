@@ -245,6 +245,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         const keyedQuote = { ...quote, subject: "Quote, keyed" };
         const askedKeyed = await call("apfixture.quote.send", keyedQuote, assistant.headers, ownKey);
         assert.deepEqual([askedKeyed.ok, askedKeyed.value.detail?.request?.state], [false, "waiting"], JSON.stringify(askedKeyed.value));
+        await ok("workspace.request.get", { id: askedKeyed.value.detail.request.id }, member);
         await ok("workspace.request.decide", { id: askedKeyed.value.detail.request.id, decision: "approve" }, member);
         const sentKeyed = await done("apfixture.quote.send", keyedQuote, assistant.headers, ownKey);
         assert.deepEqual(sentKeyed, { sent: sentBefore + 2 });
@@ -263,6 +264,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         const notices = () => mails.filter((mail) => mail.kind === "notice").length;
         const noticesBefore = notices();
         const noticeAsked = (await refused("apfixture.notice.send", notice, assistant.headers, "approve_yourself")).detail!.request!;
+        await ok("workspace.request.get", { id: noticeAsked.id }, member);
         await ok("workspace.request.decide", { id: noticeAsked.id, decision: "approve" }, member);
         const both = await Promise.all([call("apfixture.notice.send", notice, assistant.headers), call("apfixture.notice.send", notice, assistant.headers)]);
         assert.deepEqual(both.map((answer) => answer.ok).sort(), [false, true], JSON.stringify(both));
@@ -294,6 +296,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         // Put back and approved, a recipient slipped in between the admission and the act is caught just before it.
         await done("apfixture.draft.save", { ...draft, to: ["chen@customer.example"] }, assistant.headers);
         const back = (await refused("apfixture.draft.send", draft, assistant.headers, "approve_yourself")).detail!.request!;
+        await ok("workspace.request.get", { id: back.id }, member);
         await ok("workspace.request.decide", { id: back.id, decision: "approve" }, member);
         sneak = "late@outside.example";
         const caught = await call("apfixture.draft.send", draft, assistant.headers);

@@ -292,6 +292,7 @@ scenario("separate grants can repeat their own writes while a one-time subscript
   const confirmed = async (given: object) => {
     const asked = await invoke(a.headers, "workspace_subscription_create", given);
     assert.deepEqual([asked.isError, asked.structuredContent.detail.resolution, asked.structuredContent.detail.request.state], [true, "approve_yourself", "waiting"]);
+    assert.equal((await capability("workspace.request.get", { id: asked.structuredContent.detail.request.id }, ada)).status, 200);
     assert.equal((await capability("workspace.request.decide", { id: asked.structuredContent.detail.request.id, decision: "approve" }, ada)).status, 200);
     return invoke(a.headers, "workspace_subscription_create", given);
   };

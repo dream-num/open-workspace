@@ -15,7 +15,11 @@ interface Preset { id: string; name: string; address?: string; key: "required" |
 interface Ref { connection: string; model: string }
 interface Model { connection: string; connectionName: string; model: string; name: string; capabilities: string[]; enabled: boolean }
 interface Connected { connection: { id: string; name: string }; greeting: string; proposal: { main: Ref; fast?: Ref; vision?: Ref; speech?: Ref } }
-interface Feature { id: string; name: string; description: string; translations?: Record<string, { name?: string; description?: string }>; sends: string[]; runs: "asked" | "itself"; proposed: boolean; enabled: boolean; withheld: boolean; uses: { model?: Ref; proposal?: Ref }[] }
+interface Feature {
+  id: string; name: string; description: string; translations?: Record<string, { name?: string; description?: string }>;
+  sends: string[]; runs: "asked" | "itself"; proposed: boolean; enabled: boolean; withheld: boolean;
+  uses: { role?: string; proposalFollowsRole?: boolean; model?: Ref; proposal?: Ref }[];
+}
 
 const key = (ref?: Ref) => ref ? `${ref.connection}/${ref.model}` : "";
 const refOf = (value: string): Ref | undefined => {
@@ -207,7 +211,11 @@ export function Features({ done, later }: SetupStepProps) {
           <span>{pickLocalized(feature.name, fieldOf(feature, "name"), locale, `models.feature.${feature.id}.name`)}</span>
         </label>
         <small>{pickLocalized(feature.description, fieldOf(feature, "description"), locale, `models.feature.${feature.id}.description`)}</small>
-        <small>{modelOf(feature) ? t("models.setup.features.model", { model: modelOf(feature)! }) : t("models.setup.features.noModel")}</small>
+        <small>{modelOf(feature)
+          ? (feature.uses[0]?.proposalFollowsRole && feature.uses[0]?.role
+            ? t("models.setup.features.followsRole", { role: t(`models.roles.${feature.uses[0].role}`), model: modelOf(feature)! })
+            : t("models.setup.features.model", { model: modelOf(feature)! }))
+          : t("models.setup.features.noModel")}</small>
         {feature.runs === "itself" && <small>{t("models.setup.features.itself", { sends: feature.sends.join(", ") })}</small>}
       </li>)}
     </ul>

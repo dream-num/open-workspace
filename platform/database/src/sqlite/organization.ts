@@ -8,8 +8,9 @@ import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationReposit
 import {
   adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
   adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, directoryAttributeRow, type DirectoryAttributeRow, domainRow,
+  dynamicGroupRuleRow, type DynamicGroupRuleRow,
   groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
-  invitationRow, memberRow, orgRoleConflictRow, type OrgRoleConflictRow, orgRoleHolderRow, type OrgRoleHolderRow, orgRoleRow, type OrgRoleRow,
+  invitationRow, memberCustomAttributeRow, type MemberCustomAttributeRow, memberRow, orgRoleConflictRow, type OrgRoleConflictRow, orgRoleHolderRow, type OrgRoleHolderRow, orgRoleRow, type OrgRoleRow,
   organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
@@ -30,7 +31,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     SELECT memberships.workspace_id AS workspace, workspaces.name, memberships.role, memberships.state FROM memberships
     JOIN workspaces ON workspaces.id = memberships.workspace_id WHERE memberships.user_id = ? ORDER BY memberships.joined_at, workspaces.id
   `);
-  const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes
+  const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.employee_type, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes
     FROM memberships JOIN users ON users.id = memberships.user_id`;
   const member = sql(`SELECT ${memberColumns} WHERE memberships.workspace_id = ? AND memberships.user_id = ?`);
   const workspaceMembers = `SELECT ${memberColumns} WHERE memberships.workspace_id = ?`;
@@ -85,11 +86,36 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     ON CONFLICT (workspace_id, domain) DO UPDATE SET note = excluded.note, added_by = excluded.added_by, added_at = excluded.added_at
   `);
   const removeTrustedDomain = sql("DELETE FROM workspace_trusted_domains WHERE workspace_id = ? AND domain = ?");
-  const groupColumns = `workspace_groups.*, (SELECT COUNT(*) FROM workspace_group_members WHERE group_id = workspace_groups.id) AS member_count
-    FROM workspace_groups`;
-  const groups = sql(`SELECT ${groupColumns} WHERE workspace_id = ? ORDER BY name COLLATE NOCASE, id`);
-  const group = sql(`SELECT ${groupColumns} WHERE workspace_id = ? AND id = ?`);
-  const groupByEmail = sql(`SELECT ${groupColumns} WHERE workspace_id = ? AND lower(email) = lower(?)`);
+  const groupColumns = `workspace_groups.*, (SELECT COUNT(*) FROM workspace_group_members WHERE group_id = workspace_groups.id) AS member_count,
+    dgr.expression AS rule_expression, dgr.last_evaluated_at AS last_evaluated_at
+    FROM workspace_groups
+    LEFT JOIN workspace_dynamic_group_rules AS dgr ON dgr.workspace_id = workspace_groups.workspace_id AND dgr.group_id = workspace_groups.id`;
+  const groups = sql(`SELECT ${groupColumns} WHERE workspace_groups.workspace_id = ? ORDER BY workspace_groups.name COLLATE NOCASE, workspace_groups.id`);
+  const group = sql(`SELECT ${groupColumns} WHERE workspace_groups.workspace_id = ? AND workspace_groups.id = ?`);
+  const groupByEmail = sql(`SELECT ${groupColumns} WHERE workspace_groups.workspace_id = ? AND lower(workspace_groups.email) = lower(?)`);
+  const allGroupMemberEdges = sql("SELECT group_id, member_kind, member_id FROM workspace_group_members WHERE workspace_id = ?");
+  const listDynamicGroupRules = sql("SELECT * FROM workspace_dynamic_group_rules WHERE workspace_id = ? ORDER BY group_id");
+  const getDynamicGroupRule = sql("SELECT * FROM workspace_dynamic_group_rules WHERE workspace_id = ? AND group_id = ?");
+  const putDynamicGroupRule = sql(`
+    INSERT INTO workspace_dynamic_group_rules (workspace_id, group_id, rule_json, expression, last_evaluated_at, member_count, updated_at, updated_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, group_id) DO UPDATE SET
+      rule_json = excluded.rule_json, expression = excluded.expression, last_evaluated_at = excluded.last_evaluated_at,
+      member_count = excluded.member_count, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+  `);
+  const updateDynamicGroupEval = sql(`
+    UPDATE workspace_dynamic_group_rules SET member_count = ?, last_evaluated_at = ?
+    WHERE workspace_id = ? AND group_id = ?
+  `);
+  const listAllMemberCustomAttrs = sql("SELECT * FROM workspace_member_custom_attributes WHERE workspace_id = ? ORDER BY user_id, attr_key");
+  const listUserMemberCustomAttrs = sql("SELECT * FROM workspace_member_custom_attributes WHERE workspace_id = ? AND user_id = ? ORDER BY attr_key");
+  const putMemberCustomAttr = sql(`
+    INSERT INTO workspace_member_custom_attributes (workspace_id, user_id, attr_key, value_json, updated_at, updated_by)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, user_id, attr_key) DO UPDATE SET
+      value_json = excluded.value_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+  `);
+  const removeMemberCustomAttr = sql("DELETE FROM workspace_member_custom_attributes WHERE workspace_id = ? AND user_id = ? AND attr_key = ?");
   const putGroup = sql(`
     INSERT INTO workspace_groups (id, workspace_id, name, email, description, created_at, kind, department_id, include_descendants) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, description = excluded.description,
@@ -319,8 +345,9 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       title = CASE WHEN ?1 = 1 THEN ?2 ELSE title END,
       manager_id = CASE WHEN ?3 = 1 THEN ?4 ELSE manager_id END,
       employee_id = CASE WHEN ?5 = 1 THEN ?6 ELSE employee_id END,
-      cost_center = CASE WHEN ?7 = 1 THEN ?8 ELSE cost_center END
-    WHERE workspace_id = ?9 AND user_id = ?10
+      cost_center = CASE WHEN ?7 = 1 THEN ?8 ELSE cost_center END,
+      employee_type = CASE WHEN ?9 = 1 THEN ?10 ELSE employee_type END
+    WHERE workspace_id = ?11 AND user_id = ?12
   `);
   const listAdminRoles = sql("SELECT * FROM workspace_admin_roles WHERE workspace_id = ? ORDER BY lower(name), id");
   const getAdminRole = sql("SELECT * FROM workspace_admin_roles WHERE workspace_id = ? AND id = ?");
@@ -654,6 +681,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       "managerId" in profile ? 1 : 0, profile.managerId ?? null,
       "employeeId" in profile ? 1 : 0, profile.employeeId ?? null,
       "costCenter" in profile ? 1 : 0, profile.costCenter ?? null,
+      "employeeType" in profile ? 1 : 0, profile.employeeType ?? null,
       workspace, userId,
     ).changes > 0,
     updateDirectoryProfile: (workspace, userId, profile) => updateDirectoryProfile.run(
@@ -811,6 +839,46 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       return orgRoleConflictRow(getOrgRoleConflictByPair.get(conflict.workspaceId, roleAId, roleBId) as OrgRoleConflictRow);
     },
     removeOrgRoleConflict: (workspace, id) => deleteOrgRoleConflictSql.run(workspace, id).changes > 0,
-  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute"] });
+    allGroupMemberEdges: (workspace) => (allGroupMemberEdges.all(workspace) as { group_id: string; member_kind: "user" | "group"; member_id: string }[]).map((row) => ({
+      groupId: row.group_id,
+      memberKind: row.member_kind,
+      memberId: row.member_id,
+    })),
+    dynamicGroupRules: (workspace) => (listDynamicGroupRules.all(workspace) as DynamicGroupRuleRow[]).map(dynamicGroupRuleRow),
+    dynamicGroupRule: (workspace, groupId) => {
+      const row = getDynamicGroupRule.get(workspace, groupId) as DynamicGroupRuleRow | undefined;
+      return row && dynamicGroupRuleRow(row);
+    },
+    putDynamicGroupRule: (record) => {
+      putDynamicGroupRule.run(
+        record.workspaceId,
+        record.groupId,
+        JSON.stringify(record.rule),
+        record.expression,
+        record.lastEvaluatedAt ?? null,
+        record.memberCount,
+        record.updatedAt,
+        record.updatedBy,
+      );
+      return dynamicGroupRuleRow(getDynamicGroupRule.get(record.workspaceId, record.groupId) as DynamicGroupRuleRow);
+    },
+    updateDynamicGroupEvaluation: (workspace, groupId, memberCount, lastEvaluatedAt) => {
+      updateDynamicGroupEval.run(memberCount, lastEvaluatedAt, workspace, groupId);
+    },
+    memberCustomAttributes: (workspace, userId) => (
+      (userId ? listUserMemberCustomAttrs.all(workspace, userId) : listAllMemberCustomAttrs.all(workspace)) as MemberCustomAttributeRow[]
+    ).map(memberCustomAttributeRow),
+    putMemberCustomAttribute: (entry) => {
+      putMemberCustomAttr.run(
+        entry.workspaceId,
+        entry.userId,
+        entry.key,
+        JSON.stringify(entry.value),
+        entry.updatedAt,
+        entry.updatedBy,
+      );
+    },
+    removeMemberCustomAttribute: (workspace, userId, key) => removeMemberCustomAttr.run(workspace, userId, key).changes > 0,
+  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

@@ -108,6 +108,10 @@ export interface Requests {
   registerAccess(provider: AccessProvider): void;
   /** Registers a handler invoked after a request for `capability` is decided via `workspace.request.decide` (e.g. phone/link). */
   registerDecisionHandler?(handler: RequestDecisionHandler): void;
+  /** Runs a pre-decision validation guard before a person's approve/decline decision is committed (e.g. mandatory detail-review gate). */
+  registerBeforeDecide?(guard: (request: RequestRecord, context: ExecutionContext, decision: "approve" | "decline") => Promise<void>): void;
+  /** Runs when a signed-in human decider opens full details of a request via `workspace.request.get`. */
+  registerOnRead?(listener: (request: RequestRecord, context: ExecutionContext) => Promise<void> | void): void;
   /** This capability requires its displayable input to be available before a person can approve it. */
   registerReviewInput(capability: string, project: (input: Record<string, unknown>) => Record<string, unknown> | undefined): void;
   requiresReviewInput(capability: string): boolean;
@@ -239,6 +243,8 @@ export function createRequests(options: RequestsOptions): Requests {
   let actsOf: ((id: string) => Pick<CapabilityDefinition, "administrative"> | undefined) | undefined;
   const accesses = new Map<string, AccessProvider>();
   const decisionHandlers = new Map<string, RequestDecisionHandler>();
+  const beforeDecideGuards: ((request: RequestRecord, context: ExecutionContext, decision: "approve" | "decline") => Promise<void>)[] = [];
+  const readListeners: ((request: RequestRecord, context: ExecutionContext) => Promise<void> | void)[] = [];
   const reviewInputs = new Map<string, (input: Record<string, unknown>) => Record<string, unknown> | undefined>();
   const listeners: ((news: RequestNews) => Promise<void>)[] = [];
   const lifeOf = async (workspace: string) => await options.lifeMs?.(workspace) ?? REQUEST_LIFE_DAYS * DAY_MS;
@@ -462,6 +468,12 @@ export function createRequests(options: RequestsOptions): Requests {
       if (decisionHandlers.has(handler.capability)) throw new Error(`Two modules register a decision handler for ${handler.capability}.`);
       decisionHandlers.set(handler.capability, handler);
     },
+    registerBeforeDecide(guard) {
+      beforeDecideGuards.push(guard);
+    },
+    registerOnRead(listener) {
+      readListeners.push(listener);
+    },
     requiresReviewInput: capability => reviewInputs.has(capability),
     registerReviewInput(capability, project) {
       if (reviewInputs.has(capability)) throw new Error(`Two modules provide the approval preview for ${capability}.`);
@@ -665,7 +677,14 @@ export function createRequests(options: RequestsOptions): Requests {
     async get(context, id) {
       const { request, keys } = await visible(context, id);
       const view = await viewOf(request, keys, context, ownAsking(request, context) && await aloneIn(context.workspace));
-      if (view.mayDecide) view.input = await inputForDecision(request);
+      if (view.mayDecide) {
+        view.input = await inputForDecision(request);
+        if (inPerson(context)) {
+          for (const listener of readListeners) {
+            await listener(request, context);
+          }
+        }
+      }
       return view;
     },
     async list(context, input) {
@@ -721,6 +740,9 @@ export function createRequests(options: RequestsOptions): Requests {
       }
       if (wanted === "approved" && requiresReviewInput(request) && !await inputForDecision(request)) {
         throw new WorkspaceError("precondition_failed", "The full proposed action is unavailable. Open the request again, or ask the sender to submit a new request.");
+      }
+      for (const guard of beforeDecideGuards) {
+        await guard(request, context, decision);
       }
       const handler = request.capability ? decisionHandlers.get(request.capability) : undefined;
       if (handler) {

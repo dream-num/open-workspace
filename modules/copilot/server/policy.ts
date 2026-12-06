@@ -3,7 +3,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
   actDecisions, actRuleKeys, agentApps, APPOINTMENT_RULES, appointingCapabilities, appsInDrive, agentChannels, AUTONOMY_RULE, autonomyLevels, appAccesses, appRuleKey, DEFAULT_AUTONOMY,
-  delegationRulings, HOST_ACT_RULES, knownEffects, MEETING_POLICY_RULES, MEMORY_RULE, NAMES_SETTING, OUTSIDE_MAIL_RULE, PROACTIVE_RULE, SPACE_ACT_RULES, SPACE_POLICY_RULES,
+  delegationRulings, FORM_SUBMIT_RULE, HOST_ACT_RULES, knownEffects, MEETING_POLICY_RULES, MEMORY_RULE, NAMES_SETTING, OUTSIDE_MAIL_RULE, PROACTIVE_RULE, SPACE_ACT_RULES, SPACE_POLICY_RULES,
   speakingCapabilities, speakRuleKey, agentRuleKeys,
   type ActDecision, type AgentRule, type Autonomy, type DelegationPolicyRuling, type PolicyExplanation, type RuleLevel,
 } from "@open-workspace/copilot-contracts";
@@ -55,6 +55,7 @@ export const policySettings: ServerConfigDefinition[] = [
   act(actRuleKeys.external, "Agent actions outside the workspace", "The most an agent may do outside the workspace: forbid the action, ask first, or allow it.", "ask", true),
   act(actRuleKeys.destructive, "Agent actions that cannot be undone", "Whether a person's agent may call capabilities that cannot be undone, such as deleting for good: ask first by default, or forbidden.", "ask", true),
   act(OUTSIDE_MAIL_RULE, "Agent mail outside the organization", "Whether a person's agent may send mail that leaves the organization: allowed, ask first or forbidden.", "ask"),
+  act(FORM_SUBMIT_RULE, "Agent submitting forms", "Whether a person's agent may submit a form response on their behalf: ask first by default (show before submitting), allowed, or forbidden.", "ask"),
   ...agentChannels.map((channel) => act(speakRuleKey(channel), `Agent speaking ${channelNames[channel]}`,
     `Whether a person's agent may speak for its person ${channelNames[channel]}: allowed, ask first or forbidden. What affects others is still proposed under the autonomy For me.`, "allowed")),
   ...agentApps.map((app): ServerConfigDefinition => ({
@@ -182,6 +183,7 @@ export function createPolicy(configuration: ConfigurationService, effectOf: (cap
     const channel = speakingCapabilities[capability];
     if (channel) await add(speakRuleKey(channel), (value) => value as ActDecision);
     if (module === "mail" && effect === "external") await add(OUTSIDE_MAIL_RULE, (value) => value as ActDecision);
+    if (capability === "forms.response.submit") await add(FORM_SUBMIT_RULE, (value) => value as ActDecision);
     // Appointing the person's agent in a role is forbidden where the role's rule is off (HAT-04).
     const role = appointingCapabilities[capability];
     if (role) await add(APPOINTMENT_RULES[role], (value) => value === false ? "forbidden" : "allowed");

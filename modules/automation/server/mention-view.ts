@@ -136,7 +136,8 @@ const base = {
 } as const;
 
 export function mentionViews(repository: AutomationRepository, registry: CapabilityRegistry, audit: AuditRepository | undefined,
-  accept: (task: StoredMentionTask, answer: MentionTaskAnswer, context: ExecutionContext) => Promise<void>): Capability[] {
+  accept: (task: StoredMentionTask, answer: MentionTaskAnswer, context: ExecutionContext) => Promise<void>,
+  onViewAsk?: (askId: string, context: ExecutionContext) => Promise<void>): Capability[] {
   async function read(id: string, context: ExecutionContext) {
     const task = await repository.mentionTask(context.workspace, id);
     if (!task) throw new WorkspaceError("not_found", "There is no such mention task.");
@@ -176,6 +177,9 @@ export function mentionViews(repository: AutomationRepository, registry: Capabil
         if (task.kept === "audience" && !own) return view;
         if (!await canReadAnswer(registry, task, reads, context)) {
           return own && task.refused ? { ...view, reason: task.reason } : view;
+        }
+        if (own && task.waitReason === "input" && task.question && task.askId) {
+          await onViewAsk?.(task.askId, context);
         }
         return { ...view, author: task.author, canCancel: own && !endedMention(task), ...((!reads.incomplete || reads.resources.length > 0) && { read: reads.resources }),
           ...(own && task.reason && { reason: task.reason }),

@@ -21,8 +21,11 @@ export const adminPrivilegeIds = {
   adminRolesManage: "admin.roles.manage",
   adminReportsRead: "admin.reports.read",
   adminSettingsManage: "admin.settings.manage",
+  approvalsTemplatesManage: "approvals.templates.manage",
   auditRead: "audit.read",
+  authorizationReviewRead: "authorization.review.read",
   chatPolicyManage: "chat.policy.manage",
+  organizationPrivacyManage: "organization.privacy.manage",
   organizationRolesManage: "organization.roles.manage",
 } as const;
 
@@ -154,6 +157,7 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
       "admin.roles.manage",
       "admin.access.read",
       "authorization.grants.read",
+      "authorization.review.read",
       "audit.read",
       "identity.sso.manage",
       "identity.scim.manage",
@@ -161,6 +165,7 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
       "identity.serviceaccounts.manage",
       "identity.sessions.manage",
       "identity.transport.read",
+      "organization.privacy.manage",
       "organization.trusteddomains.manage",
     ],
     departmentScopable: false,
@@ -188,8 +193,10 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
       "calendar.resources.manage",
       "contacts.external.manage",
       "sites.home.manage",
+      "forms.policy.manage",
       "automation.flows.manage",
       "automation.connections.manage",
+      "approvals.templates.manage",
       "copilot.agents.manage",
       "copilot.skills.manage",
       "models.connections.manage",
@@ -213,6 +220,7 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
       "admin.events.read",
       "admin.access.read",
       "authorization.grants.read",
+      "authorization.review.read",
     ],
     departmentScopable: false,
   },
@@ -265,6 +273,63 @@ export interface AdminRoleAssignment {
   createdBy: string;
   updatedAt: number;
   version: number;
+}
+
+/** One active administrative role standing returned by `admin.me` (SR-I.2, Part O.1). */
+export interface AdminMeRoleEntry {
+  assignmentId?: string;
+  roleId: string;
+  roleName: string;
+  prebuilt: boolean;
+  source: "workspace_role" | "direct" | "group";
+  viaGroupId?: string;
+  viaGroupName?: string;
+  scopeKind: AdminRoleScopeKind;
+  scopes: AdminScopeTarget[];
+  privileges: string[];
+}
+
+/** Caller's effective administrative standing returned by `admin.me` (SR-I.2, Part O.1/O.6). */
+export interface AdminMeResult {
+  workspace: string;
+  userId: string;
+  workspaceRole: string;
+  isUnrestrictedAdmin: boolean;
+  hasAnyAdminAccess: boolean;
+  /** Declared privileges the caller holds across the entire organization. */
+  orgWidePrivileges: string[];
+  /** Union of all declared privileges the caller holds (organization-wide or department-scoped). */
+  privileges: string[];
+  /** Department scopes grouped per privilege for department-scoped grants. */
+  departmentScopes: { privilege: string; scopes: AdminScopeTarget[] }[];
+  /** Effective admin roles held by the caller, including baseline owner/admin standing and scoped assignments. */
+  roles: AdminMeRoleEntry[];
+}
+
+/** One active person holding a queried administrative privilege returned by `admin.whoCan` (SR-I.2, Part O.6). */
+export interface AdminWhoCanHolder {
+  userId: string;
+  name: string;
+  email?: string;
+  workspaceRole: string;
+  scopeKind: AdminRoleScopeKind;
+  scopes: AdminScopeTarget[];
+  via: {
+    source: "workspace_role" | "direct" | "group";
+    roleId: string;
+    roleName: string;
+    assignmentId?: string;
+    groupId?: string;
+    groupName?: string;
+  }[];
+}
+
+/** Result of `admin.whoCan`: every active person who holds a privilege in the organization or department (SR-I.2, Part O.6). */
+export interface AdminWhoCanResult {
+  workspace: string;
+  privilege: string;
+  departmentId?: string;
+  holders: AdminWhoCanHolder[];
 }
 
 /**
@@ -371,6 +436,86 @@ function lazyValidator<T>(schema: JsonSchema): (value: unknown) => value is T {
 
 export const isValidAdminRole = lazyValidator<AdminRole>(adminRoleSchema);
 export const isValidAdminRoleAssignment = lazyValidator<AdminRoleAssignment>(adminRoleAssignmentSchema);
+
+export const adminMeRoleEntrySchema: JsonSchema = {
+  type: "object", additionalProperties: false,
+  required: ["roleId", "roleName", "prebuilt", "source", "scopeKind", "scopes", "privileges"],
+  properties: {
+    assignmentId: { type: "string" },
+    roleId: { type: "string" },
+    roleName: { type: "string" },
+    prebuilt: { type: "boolean" },
+    source: { enum: ["workspace_role", "direct", "group"] },
+    viaGroupId: { type: "string" },
+    viaGroupName: { type: "string" },
+    scopeKind: { enum: [...adminRoleScopeKinds] },
+    scopes: { type: "array", items: adminScopeTargetSchema },
+    privileges: { type: "array", items: { type: "string" } },
+  },
+};
+
+export const adminMeResultSchema: JsonSchema = {
+  type: "object", additionalProperties: false,
+  required: ["workspace", "userId", "workspaceRole", "isUnrestrictedAdmin", "hasAnyAdminAccess", "orgWidePrivileges", "privileges", "departmentScopes", "roles"],
+  properties: {
+    workspace: { type: "string" },
+    userId: { type: "string" },
+    workspaceRole: { type: "string" },
+    isUnrestrictedAdmin: { type: "boolean" },
+    hasAnyAdminAccess: { type: "boolean" },
+    orgWidePrivileges: { type: "array", items: { type: "string" } },
+    privileges: { type: "array", items: { type: "string" } },
+    departmentScopes: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false, required: ["privilege", "scopes"],
+        properties: {
+          privilege: { type: "string" },
+          scopes: { type: "array", items: adminScopeTargetSchema },
+        },
+      },
+    },
+    roles: { type: "array", items: adminMeRoleEntrySchema },
+  },
+};
+
+export const adminWhoCanHolderSchema: JsonSchema = {
+  type: "object", additionalProperties: false,
+  required: ["userId", "name", "workspaceRole", "scopeKind", "scopes", "via"],
+  properties: {
+    userId: { type: "string" },
+    name: { type: "string" },
+    email: { type: "string" },
+    workspaceRole: { type: "string" },
+    scopeKind: { enum: [...adminRoleScopeKinds] },
+    scopes: { type: "array", items: adminScopeTargetSchema },
+    via: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false, required: ["source", "roleId", "roleName"],
+        properties: {
+          source: { enum: ["workspace_role", "direct", "group"] },
+          roleId: { type: "string" },
+          roleName: { type: "string" },
+          assignmentId: { type: "string" },
+          groupId: { type: "string" },
+          groupName: { type: "string" },
+        },
+      },
+    },
+  },
+};
+
+export const adminWhoCanResultSchema: JsonSchema = {
+  type: "object", additionalProperties: false,
+  required: ["workspace", "privilege", "holders"],
+  properties: {
+    workspace: { type: "string" },
+    privilege: { type: "string" },
+    departmentId: { type: "string" },
+    holders: { type: "array", items: adminWhoCanHolderSchema },
+  },
+};
 
 // Capabilities & Events
 
@@ -510,6 +655,28 @@ export const adminRoleCapabilities = {
       type: "object", additionalProperties: false, required: ["revoked"],
       properties: { revoked: { type: "string", description: "Revoked role assignment id." } },
     },
+  },
+  me: {
+    version: 1, module: "admin", execution: "inline", openWorld: false,
+    channels: ["http", "mcp", "cli", "automation"],
+    id: "admin.me", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: ADMIN_ROLE_ASSIGNMENT_RESOURCE }],
+    description: "Returns the signed-in caller's effective administrative standing in the active organization: effective admin roles (direct, via groups, or baseline owner/admin), declared privileges, organization-wide vs department scopes, and whether they hold unrestricted organization administration. Callable by any active signed-in member so the Admin UI and Workspace Agent know what the caller can administer.",
+    input: { type: "object", additionalProperties: false, properties: {} },
+    output: adminMeResultSchema,
+  },
+  whoCan: {
+    ...base, id: "admin.whoCan", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: ADMIN_ROLE_ASSIGNMENT_RESOURCE }],
+    description: "Lists every active person in the caller's organization who holds a given administrative privilege across the organization or over an optional department, explaining whether each person holds it as an unrestricted administrator, directly, or through an admin-role group. Used for delegation discovery, access audits, and escalation routing.",
+    input: {
+      type: "object", additionalProperties: false, required: ["privilege"],
+      properties: {
+        privilege: { type: "string", minLength: 1, description: "Declared administrative privilege id to look up, such as admin.roles.manage or chat.policy.manage." },
+        departmentId: { type: "string", minLength: 1, description: "Optional department id; when supplied, returns everyone who holds the privilege over this department (including organization-wide holders)." },
+      },
+    },
+    output: adminWhoCanResultSchema,
   },
 } as const satisfies Record<string, CapabilityDefinition>;
 

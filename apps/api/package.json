@@ -6,6 +6,7 @@
   "description": "The workspace server: its entry, put together from the server packages",
   "dependencies": {
     "@open-workspace/admin-server": "workspace:*",
+    "@open-workspace/approvals-server": "workspace:*",
     "@open-workspace/authorization-server": "workspace:*",
     "@open-workspace/automation-server": "workspace:*",
     "@open-workspace/calendar-server": "workspace:*",
@@ -25,6 +26,7 @@
     "@open-workspace/core": "workspace:*",
     "@open-workspace/database": "workspace:*",
     "@open-workspace/drive-server": "workspace:*",
+    "@open-workspace/forms-server": "workspace:*",
     "@open-workspace/identity-server": "workspace:*",
     "@open-workspace/knowledge-server": "workspace:*",
     "@open-workspace/localization-server": "workspace:*",

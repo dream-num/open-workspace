@@ -21,6 +21,12 @@ export interface ServerConfigDefinition extends ConfigDefinition {
    * organization, department, and ranked group overrides in either direction.
    */
   restrictiveUnorderedGroups?: boolean;
+  /**
+   * For a safety-floor setting (`floor: true`) whose code default is conservative (such as `"pending"`),
+   * allows an organization administrator to choose a looser value when no deployment file, environment,
+   * or installation value was configured. Departments, groups, and users may still ONLY narrow.
+   */
+  organizationMayLoosenDefault?: boolean;
 }
 
 /** A variable's text as the setting's value. An empty text means the variable is not set. */

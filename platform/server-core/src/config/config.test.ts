@@ -348,3 +348,63 @@ test("department layer inherits down the ancestor chain, locks stop layers below
   userDept = "top";
   assert.equal((await config.resolve(floorRule.key, { organization: "acme", user: "lee" })).value, "forbidden");
 });
+
+test("organizationMayLoosenDefault lets org opt into direct over conservative pending default while never letting lower layers loosen (BP60 N.3)", async () => {
+  const autonomousMode: ConfigDefinition & { organizationMayLoosenDefault?: boolean } = {
+    key: "copilot.pendingChanges.autonomous", version: 1, type: "enum", label: "Autonomous changes",
+    description: "Pending or direct.", options: ["pending", "direct"], default: "pending",
+    scopes: ["organization", "group", "user"], narrows: true, floor: true, organizationMayLoosenDefault: true, effect: "live",
+  };
+  const repository = memoryConfig();
+  const config = createConfiguration({
+    definitions: [autonomousMode],
+    deployment: loadDeployment([autonomousMode], {}),
+    repository,
+    secrets: sealedSecrets(repository, Buffer.alloc(32)),
+    departmentChainOf: async () => ["eng"],
+    groupsOf: async () => ["pilots"],
+  });
+
+  // Public definition strips internal server-only flag.
+  assert.equal("organizationMayLoosenDefault" in config.definition(autonomousMode.key)!, false);
+  assert.equal(await config.value(autonomousMode.key, { organization: "acme", user: "lee" }), "pending");
+
+  // Lower layers CANNOT loosen the conservative "pending" default to "direct".
+  await assert.rejects(
+    config.change(autonomousMode.key, "department", { organization: "acme", department: "eng" }, { value: "direct", expectedVersion: 0, actor: "dept-admin" }),
+    /safety floor/,
+  );
+  await assert.rejects(
+    config.change(autonomousMode.key, "group", { organization: "acme", group: "pilots" }, { value: "direct", expectedVersion: 0, actor: "admin" }),
+    /safety floor/,
+  );
+  await assert.rejects(
+    config.change(autonomousMode.key, "user", { organization: "acme", user: "lee" }, { value: "direct", expectedVersion: 0, actor: "lee" }),
+    /safety floor/,
+  );
+
+  // Organization admin CAN opt into "direct" when deployment has not set a stricter override.
+  await config.change(autonomousMode.key, "organization", { organization: "acme" }, { value: "direct", expectedVersion: 0, actor: "admin" });
+  assert.equal(await config.value(autonomousMode.key, { organization: "acme", user: "lee" }), "direct");
+
+  // Once org sets "direct", a department can narrow back to "pending", and user/group cannot loosen it again.
+  await config.change(autonomousMode.key, "department", { organization: "acme", department: "eng" }, { value: "pending", expectedVersion: 0, actor: "dept-admin" });
+  assert.equal(await config.value(autonomousMode.key, { organization: "acme", user: "lee" }), "pending");
+  await assert.rejects(
+    config.change(autonomousMode.key, "user", { organization: "acme", user: "lee" }, { value: "direct", expectedVersion: 0, actor: "lee" }),
+    /safety floor/,
+  );
+
+  // If deployment explicitly pins "pending", even organization admin cannot loosen it to "direct".
+  const envRepo = memoryConfig();
+  const pinned = createConfiguration({
+    definitions: [autonomousMode],
+    deployment: loadDeployment([autonomousMode], { WORKSPACE_COPILOT_PENDING_CHANGES_AUTONOMOUS: "pending" }),
+    repository: envRepo,
+    secrets: sealedSecrets(envRepo, Buffer.alloc(32)),
+  });
+  await assert.rejects(
+    pinned.change(autonomousMode.key, "organization", { organization: "acme" }, { value: "direct", expectedVersion: 0, actor: "admin" }),
+    /safety floor/,
+  );
+});

@@ -97,7 +97,6 @@ export type DirectorySelfEditableField = (typeof directorySelfEditableFields)[nu
 export const DEFAULT_DIRECTORY_EDITABLE_FIELDS: readonly DirectorySelfEditableField[] = [
   "reading",
   "phone",
-  "location",
 ];
 
 export const directoryAttributeTypes = ["text", "number", "boolean", "date"] as const;

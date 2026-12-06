@@ -23,6 +23,8 @@ export interface TrustedDomains {
    * accounts pass.
    */
   checkUser(workspace: string, userId: string, action: TrustedDomainAction, options?: { requireTrusted?: boolean }): Promise<void>;
+  /** Returns the organization's verified domain names (lowercase), or empty when none are verified. */
+  verifiedDomains?(workspace: string): Promise<string[]>;
 }
 
 /** The organization module provides it. */

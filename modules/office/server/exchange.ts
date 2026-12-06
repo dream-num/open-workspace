@@ -55,6 +55,8 @@ import { brandedBlankSnapshot, readBrandingDefaults } from "./branding.ts";
 import { COLLABORATION, setUpCollaboration } from "./collaboration.ts";
 import { EMBEDDED_FILES } from "./embedded-files.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
+import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
+import { BASE_RECORD_LOCKS } from "@open-workspace/server-core/office-tables";
 import { additionalExports } from "./additional-exports.ts";
 import { DOCUMENT_EXPORT, documentExporter, queuedConversions } from "./conversions.ts";
 import { COLLABORATION_STORAGE } from "./storage.ts";
@@ -87,7 +89,7 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }],
     provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
       {
@@ -231,13 +233,14 @@ export const exchange: ServerModule = {
       admit: (context: ExecutionContext, capability: string, input: Record<string, unknown>) => registry.admitRoute(capability, input, context),
       admits: async (context: ExecutionContext, capability: string, input: Record<string, unknown>) => !(await registry.check(capability, input, context)).refusal,
     };
-    const holds = reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration));
+    const holds = reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration), configuration, documents);
     const collaborating = setUpCollaboration({
       service, endpoint, history: historyService, comments: commentService, documents, memberships, serviceAccounts,
       toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,
       runtime, log: (error) => app.log.error(error),
       reviewHolds: holds, ...(pipeline ? { pipeline } : {}),
       presentations: () => services.find(CALL_PRESENTATIONS),
+      baseRecordLocks: () => services.find(BASE_RECORD_LOCKS),
       brandedBlank: async (workspace, kind, id, name) => {
         const defaults = await readBrandingDefaults(configuration, workspace);
         return brandedBlankSnapshot(kind, id, name, defaults.effective);
@@ -324,7 +327,20 @@ export const exchange: ServerModule = {
     // Worktrees (AP5): the SDK's Worktree service on the main one, its drafts in the same database, asked the
     // workspace's rules on every way in (review/sdk.ts). The document tools reach it as WORKTREE_ENGINE.
     const worktreeService = new UniverCollabWorktreeService({ trunk: { service, dbAdapter: storage.database }, dbAdapter: storage.worktrees, runtime });
-    const worktreeGuard = guardWorktrees(worktreeService, { repository: reviews, documents, ...(pipeline ? { pipeline } : {}) });
+    const worktreeGuard = guardWorktrees(worktreeService, {
+      repository: reviews,
+      documents,
+      ...(pipeline ? { pipeline } : {}),
+      onHumanDraftEdit: async (workspace, worktreeId) => {
+        if (reviews) {
+          const kept = await reviews.worktree(workspace, worktreeId);
+          if (kept && !kept.editedByPerson) {
+            await reviews.moveWorktree({ ...kept, editedByPerson: true, updatedAt: Date.now() }, [kept.state]).catch(() => false);
+          }
+        }
+        await services.find(PENDING_CHANGES_PORT)?.markWorktreeEditedByPerson(workspace, worktreeId).catch(() => undefined);
+      },
+    });
     if (events && tasks) {
       registerCommitDelivery(service, worktreeService, storage.worktrees, collaborating.dataOf, events, tasks, (error) => app.log.error(error));
       registerCommentDelivery(commentService, canonical, events, tasks);

@@ -214,6 +214,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.match(asking.reason ?? "", /^Waiting for ada to approve tell/);
     assert.deepEqual(await ok<unknown[]>("flowsfixture.chat.message.list", { space: "finance" }, ada), [], "nothing is sent before Ada's yes");
     assert.equal((await capability("workspace.request.decide", { id: tell!.awaiting!.request!, decision: "approve" }, assistant.headers)).status, 403, "an app does not decide for its person");
+    await ok("workspace.request.get", { id: tell!.awaiting!.request! }, ada);
     await ok("workspace.request.decide", { id: tell!.awaiting!.request!, decision: "approve" }, ada);
     const ended = await settled(started.run, ada, "done");
     assert.deepEqual(ended.steps.map((step) => [step.name, step.state]), [["pause", "done"], ["reply", "done"], ["file", "failed"], ["guard", "done"], ["tell", "done"]]);

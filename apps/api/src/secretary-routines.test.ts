@@ -173,6 +173,7 @@ copilotScenario("an employee schedules one private weekly report and reviews a s
   const stale = await ok("copilot.agent.followup.reply", { notice: pending.id, recipients: [aliceBox], text: "Proposed status update." });
   const original = (await ok("mail.message.search", { mailbox: bobBox, folder: "inbox", subject: "Status request" })).messages[0].id;
   await ok("mail.message.reply", { mailbox: bobBox, message: original, text: "I already answered personally." });
+  await ok("workspace.request.get", { id: stale.request });
   await ok("workspace.request.decide", { id: stale.request, decision: "approve" });
   await t.waitFor(async () => assert.equal((await ok("workspace.task.get", { id: stale.task })).state, "failed"), { timeout: 15000 });
   assert.equal((await ok("mail.message.search", { mailbox: aliceBox, folder: "inbox", subject: "Status request" }, alice)).total, 1);

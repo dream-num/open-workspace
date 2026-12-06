@@ -134,6 +134,17 @@ export const models: ServerModule = {
       },
     });
     let evaluateModelRef: ((ref: { connection: string; model: string }, input: Parameters<typeof calls.evaluateModel>[1], caller: Parameters<typeof calls.evaluateModel>[2]) => ReturnType<typeof calls.evaluateModel>) | undefined;
+    const declaredFeatureMap = declaredFeatures(modules);
+    const roles = createRoles({
+      repository,
+      uses,
+      features: declaredFeatureMap,
+      configuration,
+      events,
+      adminPrivileges: services.find(ADMIN_PRIVILEGES),
+      ...(now ? { now } : {}),
+    });
+    services.provide(MODEL_ROLES_PORT, roles.port);
     const learning = createLearningService({
       repository: services.find(LEARNING_REPOSITORY) ?? memoryLearning(),
       modelsRepository: repository,
@@ -151,6 +162,7 @@ export const models: ServerModule = {
       blobs: services.find(BLOB_STORAGE),
       s3Uploader: services.find(LEARNING_S3_UPLOADER),
       declaredUses: uses,
+      roleModelForUse: roles.roleModelForUse,
       evaluateModel: (ref, input, caller) => evaluateModelRef!(ref, input, caller),
       runsQueues: config.worker !== "off",
       testing: Boolean(config.testing),
@@ -158,17 +170,6 @@ export const models: ServerModule = {
     });
     services.provide(LEARNING_CAPTURE, learning.capturePort);
     learning.serve(context);
-    const declaredFeatureMap = declaredFeatures(modules);
-    const roles = createRoles({
-      repository,
-      uses,
-      features: declaredFeatureMap,
-      configuration,
-      events,
-      adminPrivileges: services.find(ADMIN_PRIVILEGES),
-      ...(now ? { now } : {}),
-    });
-    services.provide(MODEL_ROLES_PORT, roles.port);
     // The organization's policy (A2) beside voice input's own (V1): the first refusal holds, every warning is told.
     const policy = withPrivateConnections(combinedPolicy(voicePolicy(configuration, repository), organizationPolicy({ configuration, repository, region, ...(now ? { now } : {}) })), configuration);
     // A use is served only while its feature is on (A6, decision 0054): the calls ask the features before the policy.

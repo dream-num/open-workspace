@@ -65,6 +65,7 @@ test("a program signed in for Grace follows the files made in Ada's folder: sign
     expect(asked.result.isError).toBe(true);
     const request = /Request ([0-9a-f-]{36}) waits for a decision/.exec(asked.result.content[0].text)?.[1];
     expect(request, asked.result.content[0].text).toBeTruthy();
+    await call(grace, "workspace.request.get", { id: request });
     await call(grace, "workspace.request.decide", { id: request, decision: "approve" });
     const answer = await subscribe();
     expect(answer.result.isError, answer.result.content[0].text).toBeFalsy();

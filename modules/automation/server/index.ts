@@ -379,6 +379,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     notifications?.catalog("automation", notificationTexts);
     const mentionTasks = startMentionTasks({ repository, registry, mentionable, tasks, events, dispatch, now, audit: services.find(AUDIT_LOG), notifications,
       memberships: services.find(MEMBERSHIPS), posts: () => services.find(CHAT_POSTS), runs: () => services.find(AGENT_RUNS),
+      requests: services.find(REQUESTS),
       grantDays: workspace => value<number>("automation.mentionGrantDays", workspace), inputHours: workspace => value<number>("automation.mentionInputHours", workspace) });
     services.provide(MENTION_TASKS, mentionTasks);
     services.provide(MENTION_TASK_RECORD, mentionTasks.record);

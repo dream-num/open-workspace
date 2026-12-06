@@ -244,7 +244,7 @@ export function reviewTools({ reviews, offered, engine }: ReviewToolOptions): Ca
           discardedIds: { type: "array", items: { type: "string" } },
         },
       },
-    }, (input, context) => reviews.sweepStale(context.workspace, input.asOfMs)),
+    }, (input, context) => reviews.sweepStale(context.workspace, input.asOfMs), offeredTo),
 
     defined<Record<string, never>>({
       version: 1, module: "office", kind: "query", effect: "none", idempotent: true, openWorld: false, execution: "inline",
@@ -253,6 +253,6 @@ export function reviewTools({ reviews, offered, engine }: ReviewToolOptions): Ca
       description: "Summarizes active Office agent worktree storage usage across the organization: total bytes, active count, stale count, and per-owner breakdown contributing to BP26 pooled storage quotas. For organization administrators.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: worktreeStorageSummarySchema,
-    }, (_input, context) => reviews.worktreeStorageSummary(context.workspace)),
+    }, (_input, context) => reviews.worktreeStorageSummary(context.workspace), offeredTo),
   ];
 }

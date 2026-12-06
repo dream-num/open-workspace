@@ -6,6 +6,38 @@
     "zh-CN": {
       "name": "审批",
       "description": "统一审批中心、版本化审批模板、条件与审批额度链（DoA）及严格的记录级可见性控制。"
+    },
+    "zh-TW": {
+      "name": "簽核",
+      "description": "統一簽核中心、版本化簽核範本、條件與授權額度鏈（DoA）及嚴格的記錄級可見性控制。"
+    },
+    "ja-JP": {
+      "name": "承認",
+      "description": "統合承認ハブ、バージョン管理された承認テンプレート、条件付き・権限委譲（DoA）承認チェーン、厳格なレコード単位の可視性制御。"
+    },
+    "ko-KR": {
+      "name": "승인",
+      "description": "통합 승인 허브, 버전 관리 승인 템플릿, 조건부 및 권한 위임(DoA) 승인 체인, 엄격한 레코드 수준 가시성 제어."
+    },
+    "de-DE": {
+      "name": "Genehmigungen",
+      "description": "Zentrale Genehmigungsübersicht, versionierte Vorlagen, bedingte und Vollmacht-Genehmigungsketten (DoA) sowie strenge Sichtbarkeit pro Datensatz."
+    },
+    "fr-FR": {
+      "name": "Approbations",
+      "description": "Centre d'approbations unifié, modèles versionnés, chaînes conditionnelles et de délégation d'autorité (DoA), et visibilité stricte par enregistrement."
+    },
+    "es-ES": {
+      "name": "Aprobaciones",
+      "description": "Centro unificado de aprobaciones, plantillas con versiones, cadenas condicionales y de delegación de autoridad (DoA), y visibilidad estricta por registro."
+    },
+    "pt-BR": {
+      "name": "Aprovações",
+      "description": "Central unificada de aprovações, modelos com versões, cadeias condicionais e de delegação de autoridade (DoA) e visibilidade estrita por registro."
+    },
+    "ar-SA": {
+      "name": "الموافقات",
+      "description": "مركز موافقات موحد وقوالب بإصدارات وسلاسل موافقة مشروطة وتفويض صلاحيات (DoA) وتحكم صارم في الرؤية على مستوى السجل."
     }
   }
 }

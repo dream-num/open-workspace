@@ -10,6 +10,38 @@
     "zh-CN": {
       "name": "表单",
       "description": "与智能多维表格 1:1 绑定的调研表单、问卷与测验。"
+    },
+    "zh-TW": {
+      "name": "表單",
+      "description": "與智慧多維表格一對一綁定的問卷、調查與測驗。"
+    },
+    "ja-JP": {
+      "name": "フォーム",
+      "description": "スマートテーブルと1対1で連携するアンケート、フォーム、クイズ。"
+    },
+    "ko-KR": {
+      "name": "설문지",
+      "description": "스마트 테이블과 1:1로 연동되는 설문조사, 양식 및 퀴즈."
+    },
+    "de-DE": {
+      "name": "Formulare",
+      "description": "Umfragen, Fragebögen und Quizze, 1:1 mit Smart Tables verbunden."
+    },
+    "fr-FR": {
+      "name": "Formulaires",
+      "description": "Sondages, questionnaires et quiz liés un à un aux tables intelligentes."
+    },
+    "es-ES": {
+      "name": "Formularios",
+      "description": "Encuestas, cuestionarios y pruebas vinculados 1:1 con tablas inteligentes."
+    },
+    "pt-BR": {
+      "name": "Formulários",
+      "description": "Pesquisas, questionários e testes vinculados 1:1 a tabelas inteligentes."
+    },
+    "ar-SA": {
+      "name": "النماذج",
+      "description": "استطلاعات واستبيانات واختبارات مرتبطة واحدًا لواحد بالجداول الذكية."
     }
   }
 }

@@ -291,6 +291,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const request = confirming.steps[0].awaiting!.request!;
     assert.equal((await capability("workspace.request.decide", { id: request, decision: "approve" }, assistant.headers)).status, 403, "an app does not decide for its person");
     assert.equal(agent.calls.length, 0);
+    await ok("workspace.request.get", { id: request }, ada);
     await ok("workspace.request.decide", { id: request, decision: "approve" }, ada);
 
     // The first use then waits for an administrator, and nothing is sent until one approves (AGT-11).

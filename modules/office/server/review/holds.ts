@@ -86,6 +86,15 @@ export function reviewHolds(
 
     // 3. Initiation-based defaults (Part N.3): verified own conversation on actor's OWN personal doc defaults to direct;
     //    everything else (mention tasks, personal/org flows, another person's document, schedules, routines, outside apps) defaults to pending.
+    //    If the copilot pending-changes settings are not declared in this deployment (e.g. copilot is not loaded), do not hold non-strict docs.
+    const readMode = async (key: string, at: ReturnType<typeof placesOf>, fallback: PendingChangeMode): Promise<PendingChangeMode | "unregistered"> => {
+      try {
+        return (await configuration.value<PendingChangeMode>(key, at)) ?? fallback;
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "not_found") return "unregistered";
+        return fallback;
+      }
+    };
     const places = placesOf(context.workspace, context.actor.kind === "person" ? context.actor.id : undefined);
     if (isOwnSecretaryConversationCall(context)) {
       const docs = resolveDocuments();
@@ -96,11 +105,13 @@ export function reviewHolds(
         isOwnPersonalDoc = Boolean(entry && !entry.sharedDriveId && (entry.owner ?? entry.accessOwner) === context.actor.id);
       }
       if (isOwnPersonalDoc) {
-        const mode = await configuration.value<PendingChangeMode>(PENDING_CHANGES_OWN_REQUESTS_SETTING, places).catch(() => undefined) ?? "direct";
+        const mode = await readMode(PENDING_CHANGES_OWN_REQUESTS_SETTING, places, "direct");
+        if (mode === "unregistered") return false;
         return mode === "pending";
       }
     }
-    const mode = await configuration.value<PendingChangeMode>(PENDING_CHANGES_AUTONOMOUS_SETTING, places).catch(() => undefined) ?? "pending";
+    const mode = await readMode(PENDING_CHANGES_AUTONOMOUS_SETTING, places, "pending");
+    if (mode === "unregistered") return false;
     return mode === "pending";
   };
 }

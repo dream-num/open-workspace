@@ -92,6 +92,7 @@ export interface LearningServiceOptions {
   blobs?: BlobStores;
   s3Uploader?: LearningS3Uploader;
   declaredUses?: ReadonlyMap<string, DeclaredUse>;
+  roleModelForUse?(workspace: string, use: DeclaredUse): Promise<{ model?: ModelRef }>;
   evaluateModel?(ref: ModelRef, input: GenerateInput, context: ExecutionContext): Promise<GenerateResult>;
   runsQueues: boolean;
   testing: boolean;
@@ -469,7 +470,7 @@ function buildSampleFromCapture(capture: LearningCapture, targetKind: LearningDa
 }
 
 export function createLearningService(options: LearningServiceOptions): LearningService {
-  const { repository, modelsRepository, secrets, tasks, audit, events, notifications, adminPrivileges, minimumGroupSize, memberships, retention, ontology, governance, blobs, s3Uploader, declaredUses, evaluateModel, runsQueues, testing } = options;
+  const { repository, modelsRepository, secrets, tasks, audit, events, notifications, adminPrivileges, minimumGroupSize, memberships, retention, ontology, governance, blobs, s3Uploader, declaredUses, roleModelForUse, evaluateModel, runsQueues, testing } = options;
   const now = options.now ?? Date.now;
   const providerFor = options.providerFor ?? sdkProvider;
 
@@ -2387,7 +2388,17 @@ export function createLearningService(options: LearningServiceOptions): Learning
       }
 
       const useSetting = await modelsRepository.use(workspace, input.useId);
-      const baselineModel = input.baselineModel ?? useSetting?.model;
+      const declaredUse = declaredUses?.get(input.useId);
+      let baselineModel = input.baselineModel;
+      if (!baselineModel) {
+        if (useSetting && !useSetting.followsRole && useSetting.model) {
+          baselineModel = useSetting.model;
+        } else if (declaredUse && roleModelForUse) {
+          baselineModel = (await roleModelForUse(workspace, declaredUse)).model ?? useSetting?.model;
+        } else {
+          baselineModel = useSetting?.model;
+        }
+      }
       if (!baselineModel) {
         throw invalid(`No baseline model was specified and use "${input.useId}" has no configured model.`);
       }

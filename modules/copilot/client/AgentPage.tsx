@@ -164,8 +164,6 @@ function WorkPage({ app }: AppPageProps) {
             : <p className="ag-empty">{t("copilot.work.nothingNow")}</p>}
         </section>
 
-        <PendingChangesPanel/>
-
         <section className="ag-section" aria-labelledby="ag-proposals">
           <h2 id="ag-proposals">{t("copilot.work.proposals")}{waiting.length > 0 && <span className="ag-count">{waiting.length}</span>}</h2>
           {waiting.length
@@ -174,6 +172,8 @@ function WorkPage({ app }: AppPageProps) {
               onDecline={() => act(request.id, () => callCapability(requestOperations.decide.id, { id: request.id, decision: "decline" }))}/>)}</ul>
             : <p className="ag-empty">{t("copilot.work.noProposals")}</p>}
         </section>
+
+        <PendingChangesPanel/>
 
         {status.failures.length > 0 && <section className="ag-section" aria-labelledby="ag-failures">
           <h2 id="ag-failures">{t("copilot.work.failures")}</h2>

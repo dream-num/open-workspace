@@ -175,6 +175,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const request = asking.steps[step].awaiting!.request!;
       assert.match(asking.reason ?? "", /^Waiting for ada to approve/i);
       assert.equal((await tool("workspace_request_decide", { id: request, decision: "approve" }, assistant.headers)).isError, true, "an app does not decide for its person");
+      await ok("workspace.request.get", { id: request }, ada);
       await ok("workspace.request.decide", { id: request, decision: "approve" }, ada);
       return request;
     };
@@ -311,6 +312,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const first = await done<{ run: string }>("automation_flow_run", { id: flow.id, mode: "live", input: { item: "Grace" } }, assistant.headers);
     const confirming = await until(() => run(first.run), (view) => view.state !== "queued" && view.state !== "running");
     assert.deepEqual([confirming.state, confirming.steps[0].awaiting?.for], ["waiting", "request"], JSON.stringify(confirming.steps));
+    await ok("workspace.request.get", { id: confirming.steps[0].awaiting!.request! }, ada);
     await ok("workspace.request.decide", { id: confirming.steps[0].awaiting!.request!, decision: "approve" }, ada);
     // Then the flow waits for the connection's approval and says so; nothing has been sent.
     const waiting = await until(() => done<FlowRunView>("automation_run_get", { id: first.run }, assistant.headers), (view) => (view.state === "waiting" && view.steps[0].waiting !== undefined) || view.state === "failed" || view.state === "done");

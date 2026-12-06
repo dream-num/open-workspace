@@ -84,6 +84,7 @@ async function workspace(context: TestContext, variables: Record<string, string>
    */
   const confirming = async (refusal: { detail?: { request?: { id: string; state: string } } } | undefined, who: Headers) => {
     assert.equal(refusal?.detail?.request?.state, "waiting", `it was not asked about first: ${JSON.stringify(refusal)}`);
+    await ok("workspace.request.get", { id: refusal!.detail!.request!.id }, who);
     await ok("workspace.request.decide", { id: refusal!.detail!.request!.id, decision: "approve" }, who);
   };
   const confirmedOk = async <T>(id: string, input: object, headers: Headers, who: Headers): Promise<T> => {

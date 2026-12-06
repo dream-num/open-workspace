@@ -66,6 +66,7 @@ export interface PromptInjectionFlagRecord {
   outsideOrg: boolean;
   matchedRulesJson: string;
   excerptRedacted: string;
+  contentHash?: string;
   status: PromptInjectionFlagStatus;
   flaggedAt: number;
   clearedBy?: string;
@@ -173,6 +174,7 @@ export interface PendingChangeWorktreePort {
     fileId: string,
     snapshot: unknown,
     reason: string,
+    options?: { expectedCurrentRevision?: number },
   ): Promise<{ revision: number }>;
   worktreeStorageSummary(workspaceId: string): Promise<WorktreeStorageSummary>;
   siblingWorktreeInfo(workspaceId: string, fileId: string, excludeWorktreeId: string): Promise<{ count: number; hasConflict: boolean }>;
@@ -218,6 +220,24 @@ export interface PendingChangesPort {
       decisionLabel?: PendingChangeDecisionLabel;
     },
   ): Promise<void>;
+  /** Refuses direct `office.worktree.merge` with 409 Conflict when the linked pending change requires opening details first. */
+  assertWorktreeMergeAllowed?(context: ExecutionContext, worktreeId: string): Promise<void>;
+  /** Records decision label, shown-snapshot audit metadata, undo payload, event, and learning signal for a direct `office.worktree.merge`. */
+  recordDirectWorktreeMerge?(
+    context: ExecutionContext,
+    input: {
+      worktreeId: string;
+      revision: number;
+      fileId: string;
+      fileKind: string;
+      beforeSnapshot?: unknown;
+      afterSnapshot?: unknown;
+    },
+  ): Promise<void>;
+  /** Marks a stale worktree's linked pending change expired with low-weight label, audit metadata, and discarded/expired event. */
+  recordWorktreeExpired?(context: ExecutionContext, worktreeId: string, at: number): Promise<void>;
+  /** Records that a signed-in human decider opened full details of an AP3 request (e.g. via `workspace.request.get` or live Copilot `run.ask`). */
+  markRequestDetailOpened?(context: ExecutionContext, requestId: string): Promise<void>;
   recordDirectSecretaryEdit(record: Omit<DirectSecretaryEditRecord, "id" | "createdAt">): Promise<DirectSecretaryEditView>;
   checkContentSource(
     context: ExecutionContext,
@@ -293,7 +313,7 @@ export function pendingChangeViewFromRecord(
     changesRequestedCount: record.changesRequestedCount,
     editedBeforeConfirm: record.editedBeforeConfirm,
     ...(extra?.siblingWorktreeCount !== undefined ? { siblingWorktreeCount: extra.siblingWorktreeCount } : {}),
-    ...(extra?.siblingConflict !== undefined ? { siblingConflict: extra.siblingConflict } : {}),
+    ...(extra?.siblingConflict !== undefined || record.conflictMessage ? { siblingConflict: Boolean(extra?.siblingConflict || record.conflictMessage) } : {}),
     ...(record.conflictMessage ? { conflictMessage: record.conflictMessage } : {}),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,

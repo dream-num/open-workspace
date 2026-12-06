@@ -200,6 +200,7 @@ export interface WorktreeStorageSummary {
   activeCount: number;
   staleCount: number;
   byOwner: { userId: string; bytes: number; count: number }[];
+  byDrive?: { driveId: string; name?: string; bytes: number; count: number }[];
 }
 
 export const pendingChangeProvenanceSchema: JsonSchema = {
@@ -393,7 +394,22 @@ export const worktreeStorageSummarySchema: JsonSchema = {
           count: { type: "integer", minimum: 0 },
         },
       },
-      description: "Active worktree bytes and count attributed to each document owner.",
+      description: "Active worktree bytes and count attributed to each personal document owner.",
+    },
+    byDrive: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["driveId", "bytes", "count"],
+        properties: {
+          driveId: { type: "string" },
+          name: { type: "string" },
+          bytes: { type: "integer", minimum: 0 },
+          count: { type: "integer", minimum: 0 },
+        },
+      },
+      description: "Active worktree bytes and count attributed to each shared drive.",
     },
   },
 };
@@ -772,6 +788,73 @@ export function computeDocumentFacts(kind: string, beforeSnapshot: unknown, afte
     };
   }
 
+  if (kind === "base") {
+    type BaseTableLike = { id?: string; name?: string; records?: Record<string, unknown> };
+    type BaseLike = { tables?: Record<string, BaseTableLike> };
+    const beforeTables = ((beforeSnapshot as BaseLike | undefined)?.tables ?? {}) as Record<string, BaseTableLike>;
+    const afterTables = ((afterSnapshot as BaseLike | undefined)?.tables ?? {}) as Record<string, BaseTableLike>;
+    let tablesDeleted = 0;
+    let rowsAdded = 0;
+    let rowsRemoved = 0;
+    let rowsChanged = 0;
+    const touchedNames: string[] = [];
+
+    const allTableIds = new Set([...Object.keys(beforeTables), ...Object.keys(afterTables)]);
+    for (const tableId of allTableIds) {
+      const prev = beforeTables[tableId];
+      const next = afterTables[tableId];
+      const prevRecs = prev?.records ?? {};
+      const nextRecs = next?.records ?? {};
+      const label = next?.name ?? prev?.name ?? tableId;
+      if (prev && !next) {
+        tablesDeleted += 1;
+        rowsRemoved += Object.keys(prevRecs).length;
+        touchedNames.push(label);
+        continue;
+      }
+      if (!prev && next) {
+        rowsAdded += Object.keys(nextRecs).length;
+        touchedNames.push(label);
+        continue;
+      }
+      let tableDirty = false;
+      const allRecIds = new Set([...Object.keys(prevRecs), ...Object.keys(nextRecs)]);
+      for (const recId of allRecIds) {
+        const prevRec = prevRecs[recId];
+        const nextRec = nextRecs[recId];
+        if (prevRec === undefined && nextRec !== undefined) {
+          rowsAdded += 1;
+          tableDirty = true;
+        } else if (prevRec !== undefined && nextRec === undefined) {
+          rowsRemoved += 1;
+          tableDirty = true;
+        } else if (JSON.stringify(prevRec) !== JSON.stringify(nextRec)) {
+          rowsChanged += 1;
+          tableDirty = true;
+        }
+      }
+      if (tableDirty) touchedNames.push(label);
+    }
+
+    const summaryLines: string[] = [];
+    if (tablesDeleted > 0) summaryLines.push(`${plural(tablesDeleted, "table")} removed`);
+    if (rowsRemoved > 0) summaryLines.push(`${plural(rowsRemoved, "row")} removed`);
+    if (rowsAdded > 0) summaryLines.push(`${plural(rowsAdded, "row")} added`);
+    if (rowsChanged > 0) summaryLines.push(`${plural(rowsChanged, "row")} changed`);
+    if (touchedNames.length > 0) summaryLines.push(`Tables touched: ${touchedNames.slice(0, 5).join(", ")}`);
+    if (!summaryLines.length) summaryLines.push("Smart table updated");
+
+    return {
+      kind: "document",
+      documentKind: kind,
+      tablesDeleted,
+      rowsAdded,
+      rowsRemoved,
+      rowsChanged,
+      summaryLines,
+    };
+  }
+
   const beforeStr = JSON.stringify(beforeSnapshot ?? null);
   const afterStr = JSON.stringify(afterSnapshot ?? null);
   const changed = beforeStr === afterStr ? 0 : 1;
@@ -939,10 +1022,10 @@ export function evaluateDetailReviewGate(input: {
 }
 
 /**
- * Enforces Part N.5 invariant: content from outside the organization NEVER raises a P0 (capped at P2 or lower).
+ * Enforces Part N.5 invariant: anything originating from outside the organization NEVER raises a P0/P1 (capped at P2 or lower).
  */
 export function capPriorityForProvenance(priority: PendingChangePriority, provenance: PendingChangeProvenance): PendingChangePriority {
-  if (provenance.outsideOrg && provenance.suggestedByContent) {
+  if (provenance.outsideOrg) {
     if (priority === "P0" || priority === "P1") return "P2";
   }
   return priority;

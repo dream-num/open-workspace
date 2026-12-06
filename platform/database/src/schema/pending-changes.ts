@@ -3,7 +3,7 @@ import type { DirectSecretaryEditRecord, PendingChangeRecord, PromptInjectionFla
 import type { Migration } from "./migration.ts";
 
 /*
- * BP60: Part N Unified Pending Changes revising AP5 (migrations 645–647, strictly additive).
+ * BP60: Part N Unified Pending Changes revising AP5 (migrations 645–648, strictly additive).
  * Every table carries transitive ON DELETE CASCADE from `workspaces(id)`.
  */
 
@@ -93,10 +93,15 @@ const migration647 = (big: string) => `
   CREATE INDEX office_direct_secretary_edits_file ON office_direct_secretary_edits (workspace_id, file_id, created_at DESC);
 `;
 
+const migration648 = () => `
+  ALTER TABLE prompt_injection_flags ADD COLUMN content_hash TEXT NOT NULL DEFAULT '';
+`;
+
 export const pendingChangesMigrations: Migration[] = [
   { id: 645, name: "copilot: unified pending changes metadata (BP60 Part N)", sqlite: migration645("INTEGER"), postgres: migration645("BIGINT") },
   { id: 646, name: "copilot: prompt-injection flags for untrusted content sources (BP60 Part N)", sqlite: migration646("INTEGER"), postgres: migration646("BIGINT") },
   { id: 647, name: "office: direct secretary edits with one-step undo snapshots (BP60 Part N)", sqlite: migration647("INTEGER"), postgres: migration647("BIGINT") },
+  { id: 648, name: "copilot: content hash digest on prompt-injection flags (BP60 Part N)", sqlite: migration648(), postgres: migration648() },
 ];
 
 export const pendingChangesTables = [
@@ -205,6 +210,7 @@ export interface PromptInjectionFlagRow {
   outside_org: number | string;
   matched_rules_json: string;
   excerpt_redacted: string;
+  content_hash: string;
   status: string;
   flagged_at: number | string;
   cleared_by: string | null;
@@ -214,12 +220,12 @@ export interface PromptInjectionFlagRow {
 
 export const promptInjectionFlagColumns = [
   "workspace_id", "id", "source_kind", "source_id", "outside_org", "matched_rules_json",
-  "excerpt_redacted", "status", "flagged_at", "cleared_by", "cleared_at", "clear_reason",
+  "excerpt_redacted", "content_hash", "status", "flagged_at", "cleared_by", "cleared_at", "clear_reason",
 ] as const;
 
 export const promptInjectionFlagValues = (r: PromptInjectionFlagRecord): unknown[] => [
   r.workspaceId, r.id, r.sourceKind, r.sourceId, r.outsideOrg ? 1 : 0, r.matchedRulesJson,
-  r.excerptRedacted, r.status, r.flaggedAt, r.clearedBy ?? null, r.clearedAt ?? null, r.clearReason ?? null,
+  r.excerptRedacted, r.contentHash ?? "", r.status, r.flaggedAt, r.clearedBy ?? null, r.clearedAt ?? null, r.clearReason ?? null,
 ];
 
 export const promptInjectionFlagFromRow = (row: PromptInjectionFlagRow): PromptInjectionFlagRecord => ({
@@ -230,6 +236,7 @@ export const promptInjectionFlagFromRow = (row: PromptInjectionFlagRow): PromptI
   outsideOrg: Number(row.outside_org) === 1,
   matchedRulesJson: row.matched_rules_json,
   excerptRedacted: row.excerpt_redacted,
+  ...(row.content_hash ? { contentHash: row.content_hash } : {}),
   status: row.status as PromptInjectionFlagStatus,
   flaggedAt: Number(row.flagged_at),
   ...(row.cleared_by !== null ? { clearedBy: row.cleared_by } : {}),

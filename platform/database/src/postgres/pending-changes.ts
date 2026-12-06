@@ -15,14 +15,14 @@ export function postgresPendingChanges(database: PostgresDatabase): PendingChang
     },
     async getPendingChangeByWorktree(on, workspaceId, worktreeId) {
       const row = (await on.query<PendingChangeRow>(
-        "SELECT * FROM pending_changes WHERE workspace_id = $1 AND worktree_id = $2 ORDER BY updated_at DESC, id DESC LIMIT 1",
+        "SELECT * FROM pending_changes WHERE workspace_id = $1 AND worktree_id = $2 ORDER BY updated_at DESC, id COLLATE \"C\" DESC LIMIT 1",
         [workspaceId, worktreeId],
       )).rows[0];
       return row && pendingChangeFromRow(row);
     },
     async getPendingChangeByRequest(on, workspaceId, requestId) {
       const row = (await on.query<PendingChangeRow>(
-        "SELECT * FROM pending_changes WHERE workspace_id = $1 AND request_id = $2 ORDER BY updated_at DESC, id DESC LIMIT 1",
+        "SELECT * FROM pending_changes WHERE workspace_id = $1 AND request_id = $2 ORDER BY updated_at DESC, id COLLATE \"C\" DESC LIMIT 1",
         [workspaceId, requestId],
       )).rows[0];
       return row && pendingChangeFromRow(row);
@@ -40,7 +40,7 @@ export function postgresPendingChanges(database: PostgresDatabase): PendingChang
       const limit = Math.max(1, Math.min(500, filter.limit ?? 100));
       params.push(limit);
       const rows = (await on.query<PendingChangeRow>(
-        `SELECT * FROM pending_changes WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id DESC LIMIT $${params.length}`,
+        `SELECT * FROM pending_changes WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC, id COLLATE "C" DESC LIMIT $${params.length}`,
         params,
       )).rows;
       return rows.map(pendingChangeFromRow);
@@ -94,7 +94,7 @@ export function postgresPendingChanges(database: PostgresDatabase): PendingChang
     },
     async getInjectionFlagBySource(on, workspaceId, sourceKind, sourceId) {
       const row = (await on.query<PromptInjectionFlagRow>(
-        "SELECT * FROM prompt_injection_flags WHERE workspace_id = $1 AND source_kind = $2 AND source_id = $3 ORDER BY flagged_at DESC, id DESC LIMIT 1",
+        "SELECT * FROM prompt_injection_flags WHERE workspace_id = $1 AND source_kind = $2 AND source_id = $3 ORDER BY flagged_at DESC, id COLLATE \"C\" DESC LIMIT 1",
         [workspaceId, sourceKind, sourceId],
       )).rows[0];
       return row && promptInjectionFlagFromRow(row);
@@ -102,12 +102,12 @@ export function postgresPendingChanges(database: PostgresDatabase): PendingChang
     async listInjectionFlags(on, workspaceId, status) {
       if (status) {
         return (await on.query<PromptInjectionFlagRow>(
-          "SELECT * FROM prompt_injection_flags WHERE workspace_id = $1 AND status = $2 ORDER BY flagged_at DESC, id DESC",
+          "SELECT * FROM prompt_injection_flags WHERE workspace_id = $1 AND status = $2 ORDER BY flagged_at DESC, id COLLATE \"C\" DESC",
           [workspaceId, status],
         )).rows.map(promptInjectionFlagFromRow);
       }
       return (await on.query<PromptInjectionFlagRow>(
-        "SELECT * FROM prompt_injection_flags WHERE workspace_id = $1 ORDER BY flagged_at DESC, id DESC",
+        "SELECT * FROM prompt_injection_flags WHERE workspace_id = $1 ORDER BY flagged_at DESC, id COLLATE \"C\" DESC",
         [workspaceId],
       )).rows.map(promptInjectionFlagFromRow);
     },
@@ -119,6 +119,7 @@ export function postgresPendingChanges(database: PostgresDatabase): PendingChang
            outside_org = EXCLUDED.outside_org,
            matched_rules_json = EXCLUDED.matched_rules_json,
            excerpt_redacted = EXCLUDED.excerpt_redacted,
+           content_hash = EXCLUDED.content_hash,
            status = EXCLUDED.status,
            flagged_at = EXCLUDED.flagged_at,
            cleared_by = EXCLUDED.cleared_by,
@@ -142,7 +143,7 @@ export function postgresPendingChanges(database: PostgresDatabase): PendingChang
       const limit = Math.max(1, Math.min(200, options.limit ?? 50));
       params.push(limit);
       return (await on.query<DirectSecretaryEditRow>(
-        `SELECT * FROM office_direct_secretary_edits WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT $${params.length}`,
+        `SELECT * FROM office_direct_secretary_edits WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id COLLATE "C" DESC LIMIT $${params.length}`,
         params,
       )).rows.map(directSecretaryEditFromRow);
     },

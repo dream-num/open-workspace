@@ -46,12 +46,14 @@ export const forcedAsk = Symbol("asked first by its module");
 export const planOf = Symbol("the approved plan a call is part of");
 /** A person's conversation with their own Workspace Agent, there and then: where its administrator's answer 22 holds. */
 export const ownConversation = Symbol("in a conversation with its person");
+/** Server-only propagation of a verified `isInOwnConversation` call across an internal synchronous Office headless queue wrapper. */
+export const queuedOwnConversation = Symbol("queued from verified own conversation");
 export const admittedReach = Symbol("admitted task reach");
 export const itemCeiling = Symbol("grant items available when work started");
 export type ActTargets = { act: string; resource: string; ids: string[] };
 export const boundTargets = Symbol("targets of each selected act");
 export const receiptRoot = Symbol("root of this queued use");
-export type GrantContext = ExecutionContext & { [boundTargets]?: ActTargets[]; [receiptRoot]?: { id: string; reach: TaskReach; descendant: boolean }; [approval]?: string; [inPerson]?: true; [forcedAsk]?: { because: string; rule?: { key: string; level: string }; title?: string; request?: string }; [planOf]?: { request: string; index: number }; [ownConversation]?: true; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
+export type GrantContext = ExecutionContext & { [boundTargets]?: ActTargets[]; [receiptRoot]?: { id: string; reach: TaskReach; descendant: boolean }; [approval]?: string; [inPerson]?: true; [forcedAsk]?: { because: string; rule?: { key: string; level: string }; title?: string; request?: string }; [planOf]?: { request: string; index: number }; [ownConversation]?: true; [queuedOwnConversation]?: true; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
 
 /** A worker may reconstruct its context for the next step. It still acts under the same identity and ceiling. */
 export const taskPrincipal = new AsyncLocalStorage<GrantContext>();

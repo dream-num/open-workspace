@@ -334,7 +334,7 @@ async function seeded() {
   await pending.saveInjectionFlag({
     id: "inj-move-1", workspaceId: "default", sourceKind: "mail.message", sourceId: "msg-ext-1",
     outsideOrg: true, matchedRulesJson: JSON.stringify(["override_instructions"]),
-    excerptRedacted: "[override_instructions] ignore previous instructions", status: "flagged", flaggedAt: now,
+    excerptRedacted: "[override_instructions] ignore previous instructions", contentHash: "sha256-move-1", status: "flagged", flaggedAt: now,
   });
   await pending.saveDirectSecretaryEdit({
     id: "dse-move-1", workspaceId: "default", fileId: "sheet", fileKind: "sheet", fileName: "Budget",

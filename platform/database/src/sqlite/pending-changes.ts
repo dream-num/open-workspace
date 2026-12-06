@@ -55,6 +55,7 @@ export function sqlitePendingChanges(database: SqliteDatabase): PendingChangesRe
       outside_org = excluded.outside_org,
       matched_rules_json = excluded.matched_rules_json,
       excerpt_redacted = excluded.excerpt_redacted,
+      content_hash = excluded.content_hash,
       status = excluded.status,
       flagged_at = excluded.flagged_at,
       cleared_by = excluded.cleared_by,

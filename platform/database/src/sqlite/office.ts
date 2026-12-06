@@ -67,6 +67,13 @@ export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
       }
       return (sql("SELECT * FROM office_worktrees WHERE workspace_id = ? ORDER BY created_at ASC, id ASC").all(workspace) as WorktreeRow[]).map(worktreeRow);
     },
+    listWorktreeWorkspaces: (states) => {
+      if (states && states.length > 0) {
+        return (sql(`SELECT DISTINCT workspace_id FROM office_worktrees WHERE state IN (${states.map(() => "?").join(", ")}) ORDER BY workspace_id ASC`)
+          .all(...states) as { workspace_id: string }[]).map((r) => r.workspace_id);
+      }
+      return (sql("SELECT DISTINCT workspace_id FROM office_worktrees ORDER BY workspace_id ASC").all() as { workspace_id: string }[]).map((r) => r.workspace_id);
+    },
     openWorktree: (workspace, file, author, scope) => { const row = openWorktree.get(workspace, file, author, scope) as WorktreeRow | undefined; return row && worktreeRow(row); },
     addWorktree: (record) => void addWorktree.run(...worktreeValues(record)),
     // The states come from the caller's own list, never from a request.

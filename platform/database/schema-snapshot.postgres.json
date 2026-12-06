@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
-  "lastMigrationId": 647,
-  "migrationCount": 228,
+  "lastMigrationId": 648,
+  "migrationCount": 229,
   "migrations": {
     "1": {
       "name": "files",
@@ -914,9 +914,13 @@
     "647": {
       "name": "office: direct secretary edits with one-step undo snapshots (BP60 Part N)",
       "sha256": "59c3c621e21461004e3c781d1699767338389b02f3c45c98dc963ff9ea06d55e"
+    },
+    "648": {
+      "name": "copilot: content hash digest on prompt-injection flags (BP60 Part N)",
+      "sha256": "81611a5c427a66478d198d023fcacfc763acf3f795e87cb8669de6f958402f8c"
     }
   },
-  "migrationsHash": "2e79816e6460ead14abe9e09f5c017c2ecdc52e2739b9b89b73f26fbc308bcd4",
+  "migrationsHash": "51166da7bdb7376755f50fd84ec22e22a8493e1aef1e7860c2e4202d08abe659",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -25362,6 +25366,13 @@
           "default": null,
           "generated": false,
           "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "content_hash": {
+          "default": "''::text",
+          "generated": false,
+          "notNull": true,
           "primaryKey": 0,
           "type": "text"
         },

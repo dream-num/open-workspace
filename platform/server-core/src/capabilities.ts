@@ -10,7 +10,7 @@ import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef, ResourceUse } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
 import { stripAdminPrivilege, withAdminPrivilege, type AdminPrivilegeService } from "./admin-roles.ts";
-import { admittedReach, approval, boundTargets, forcedAsk, inPerson, ownConversation, planOf, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, receiptRoot, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
+import { admittedReach, approval, boundTargets, forcedAsk, inPerson, ownConversation, planOf, queuedOwnConversation, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, receiptRoot, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import { appointmentMark, type AgentDelegations, type DelegationAnswer } from "./agent-delegations.ts";
 import type { ResolvedResources } from "./agent-grants.ts";
@@ -372,14 +372,44 @@ export function inOwnConversation(context: ExecutionContext): ExecutionContext {
   return Object.assign({ ...context }, { [ownConversation]: true as const });
 }
 /**
+ * Server-only check that `context` is genuinely a person's own Workspace Agent acting directly in conversation
+ * with them (`inOwnConversation`), never a mention task, personal flow step, proactive run, outside app, or forged context.
+ */
+export function isInOwnConversation(context: ExecutionContext): boolean {
+  return (context as GrantContext)[ownConversation] === true
+    && context.taskId === undefined
+    && !context.flowStep
+    && context.channel !== "automation"
+    && context.actor.kind === "person"
+    && Boolean(context.actor.agent)
+    && !context.actor.agent!.onItsOwn
+    && !context.delegation;
+}
+/**
+ * Server-only mark re-attached strictly by internal synchronous tool-queue wrappers (e.g. `office-headless`)
+ * when `isInOwnConversation` was already verified at submission time. Never grants administration privileges.
+ */
+export function inQueuedOwnConversation(context: ExecutionContext): ExecutionContext {
+  return Object.assign({ ...context }, { [queuedOwnConversation]: true as const });
+}
+/** Whether `context` carries the server-only mark from an internal tool-queue wrapper of a verified own conversation. */
+export function isInQueuedOwnConversation(context: ExecutionContext): boolean {
+  return (context as GrantContext)[queuedOwnConversation] === true
+    && !context.flowStep
+    && context.channel !== "automation"
+    && context.actor.kind === "person"
+    && Boolean(context.actor.agent)
+    && !context.actor.agent!.onItsOwn
+    && !context.delegation;
+}
+/**
  * Whether the context is an administrator's own Workspace Agent in a conversation with them (`inOwnConversation`),
  * through no app and in no task: it may call administration capabilities whether or not the organization opened
  * administration to programs, and asks its administrator first, for a whole plan or act by act (section 13.1).
  * `workspace.mcpAdministration` governs apps and everything else.
  */
 export function administratorsOwnAgent(context: ExecutionContext): boolean {
-  return (context as GrantContext)[ownConversation] === true && context.taskId === undefined && context.channel !== "automation" && context.actor.kind === "person" && Boolean(context.actor.agent)
-    && !context.delegation && (administers(context.role) || context.scopes.includes("admin"));
+  return isInOwnConversation(context) && (administers(context.role) || context.scopes.includes("admin"));
 }
 /** The rule an administrator's own agent's administration act is asked by, outside an approved plan. */
 export const ADMINISTRATION_RULE = { key: "workspace.administrationByAgent", level: "default" } as const;

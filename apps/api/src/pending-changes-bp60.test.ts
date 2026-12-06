@@ -479,6 +479,10 @@ dualDb("PND-BP-AT-05: preference_pair (highest), multi_turn (high), negative (hi
   const server = await accountsServer(context, vars);
   const { ok, mcpTool } = helpers(server);
   const ada = await server.person("ada", "admin");
+  // Ensure 10 active non-guest members so Part S.1 minimum group size (default 10) allows org-level learning capture listing.
+  for (let i = 1; i <= 9; i++) {
+    await server.person(`emp${i}`, "member");
+  }
   const assistant = await server.app("Ada's assistant", ada);
   await ok("admin.setting.change", { key: "features.worktree.enabled", value: true, expectedVersion: 0 }, ada);
 

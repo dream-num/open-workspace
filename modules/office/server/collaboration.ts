@@ -402,15 +402,7 @@ export function changesetTouchesLockedBaseRecords(
           && "r" in comp
           && "i" in comp
           && isStrictlyAdditiveOptionsArray(comp.r, comp.i);
-        const isPureOptionElementInsert = path.length === 7
-          && String(path[4]) === "config"
-          && String(path[5]) === "options"
-          && typeof path[6] === "number"
-          && Number.isInteger(path[6])
-          && path[6] >= 0
-          && keys.length === 1
-          && keys[0] === "i";
-        if (!isPureNewFieldInsert && !isAdditiveConfigUpdate && !isAdditiveOptionsArrayUpdate && !isPureOptionElementInsert) return true;
+        if (!isPureNewFieldInsert && !isAdditiveConfigUpdate && !isAdditiveOptionsArrayUpdate) return true;
         continue;
       }
 

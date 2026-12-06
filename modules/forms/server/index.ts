@@ -177,6 +177,38 @@ export const forms: ServerModule = {
         departmentScopable: true,
       },
     ],
+    resourceRoles: [
+      {
+        resourceKind: FORM_RESOURCE_TYPE,
+        label: "Form bound to a smart table",
+        roles: [
+          { role: "reader", coreRole: "viewer", description: "Smart-table readers: view the form definition and collected responses without editing." },
+          { role: "respondent", coreRole: "commenter", description: "Write-only respondent grant: submit responses without reading the bound smart table or other responses." },
+          { role: "editor", coreRole: "editor", description: "Smart-table editors: edit questions, branching rules, publish settings, and manage responses." },
+          { role: "manager", coreRole: "manager", description: "Smart-table managers: govern permissions, locks, and form lifecycle." },
+        ],
+        notes: "Forms editors are smart-table editors, readers are smart-table readers, and respondents hold a write-only grant that never reads the bound smart table.",
+      },
+      {
+        resourceKind: FORM_RESPONSE_RESOURCE_TYPE,
+        label: "Form response",
+        roles: [
+          { role: "own_respondent", coreRole: "viewer", description: "View own submitted response receipt and edit own response when the form allows it." },
+          { role: "respondent", coreRole: "commenter", description: "Submit a response without reading other people's responses or the bound smart table." },
+          { role: "reader", coreRole: "viewer", description: "Smart-table readers: read collected responses (redacted when anonymous)." },
+          { role: "editor", coreRole: "editor", description: "Smart-table editors: review, export, and manage collected responses." },
+          { role: "manager", coreRole: "manager", description: "Smart-table managers: govern response retention and deletion." },
+        ],
+      },
+      {
+        resourceKind: FORM_POLICY_RESOURCE_TYPE,
+        label: "Forms governance policy",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "Read effective Forms governance policies." },
+          { role: "manager", coreRole: "manager", description: "Configure organization, department, and group Forms governance policies." },
+        ],
+      },
+    ],
   },
   async start(context, services) {
     services.find(SERVER_SKILLS)?.add("forms", new URL("../skills/", import.meta.url));

@@ -152,6 +152,36 @@ export const approvals: ServerModule = {
         ],
       },
     ],
+    resourceRoles: [
+      {
+        resourceKind: APPROVAL_REQUEST_RESOURCE,
+        label: "Approval request",
+        roles: [
+          { role: "submitter", coreRole: "viewer", description: "View own submitted approval request, comment, or withdraw before completion." },
+          { role: "copy_to", coreRole: "viewer", description: "Copied observer: read-only visibility into the approval request once reached." },
+          { role: "approver", coreRole: "editor", description: "Reached step approver: view request details and record approve, reject, return, forward, or add-approver decisions." },
+          { role: "template_admin", coreRole: "manager", description: "Approval template administrator: inspect and administer requests under scoped templates." },
+        ],
+        notes: "Approvals enforce strict record-level READ visibility: only the submitter, reached approvers, copy-to recipients, and scoped template admins can read a request.",
+      },
+      {
+        resourceKind: APPROVAL_TEMPLATE_RESOURCE,
+        label: "Approval template",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "Inspect published approval templates available to submit." },
+          { role: "editor", coreRole: "editor", description: "Draft and revise approval templates and chain rules." },
+          { role: "manager", coreRole: "manager", description: "Publish, archive, configure reporting sync, and govern approval templates." },
+        ],
+      },
+      {
+        resourceKind: APPROVAL_DELEGATE_RESOURCE,
+        label: "Approval delegation rule",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "Read personal away-delegation and template agent-delegation rules." },
+          { role: "manager", coreRole: "manager", description: "Configure personal away-delegation and explicit template agent-delegation rules." },
+        ],
+      },
+    ],
   },
 
   start(server, services) {

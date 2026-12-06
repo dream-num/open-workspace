@@ -205,6 +205,23 @@ export const copilot: ServerModule = {
       { resourceKind: "copilot.run", label: "Copilot run", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }] },
       { resourceKind: "copilot.activity", label: "Agent activity", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }] },
       { resourceKind: "copilot.skill", label: "Assistant skill", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      {
+        resourceKind: "copilot.pending_change",
+        label: "Agent pending change",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "Inspect pending agent changes and diffs waiting for review." },
+          { role: "editor", coreRole: "editor", description: "Approve, reject, or apply pending agent changes." },
+          { role: "manager", coreRole: "manager", description: "Govern organization pending-change thresholds and audit pending-change activity." },
+        ],
+      },
+      {
+        resourceKind: "copilot.injection_flag",
+        label: "Prompt-injection flag",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "Inspect prompt-injection flags raised during agent runs." },
+          { role: "manager", coreRole: "manager", description: "Review and resolve prompt-injection flags across the organization." },
+        ],
+      },
     ],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],

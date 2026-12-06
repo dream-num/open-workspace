@@ -874,4 +874,8 @@ export default {
   "chat.policy.openRetention": "管理保留规则与法律保全",
   "chat.policy.sweepPreviewResult": "预览：检查了 {checked} 条候选消息；将过期 {removed} 条，法律保全保留 {holds} 条，保留规则保留 {rules} 条。",
   "chat.policy.sweepResult": "清理完成：检查了 {checked} 条候选消息；已过期 {removed} 条，法律保全保留 {holds} 条，保留规则保留 {rules} 条。",
+  "chat.approvalCard.card": "审批卡片",
+  "chat.approvalCard.approve": "批准",
+  "chat.approvalCard.decline": "拒绝",
+  "chat.approvalCard.open": "查看详情",
 } satisfies Record<string, string>;

@@ -871,4 +871,8 @@ export default {
   "chat.policy.openRetention": "Manage retention rules & legal holds",
   "chat.policy.sweepPreviewResult": "Preview: checked {checked} candidate(s); {removed} would expire, {holds} preserved by legal holds, {rules} preserved by retention rules.",
   "chat.policy.sweepResult": "Sweep complete: checked {checked} candidate(s); {removed} expired, {holds} preserved by legal holds, {rules} preserved by retention rules.",
+  "chat.approvalCard.card": "Approval request card",
+  "chat.approvalCard.approve": "Approve",
+  "chat.approvalCard.decline": "Decline",
+  "chat.approvalCard.open": "Open",
 } satisfies Record<string, string>;

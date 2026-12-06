@@ -1,4 +1,4 @@
-import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TodoReminderCard } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TodoReminderCard } from "@open-workspace/chat-contracts";
 import { Quote } from "./Quote";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
@@ -248,6 +248,41 @@ function TodoReminderCardView({ card }: { card: TodoReminderCard }) {
   </div>;
 }
 
+/** Interactive Approval card in Chat: approvers click Approve or Decline directly from the card (BP55; B.2). */
+function ApprovalCardView({ card, conversationId, messageId }: { card: ChatApprovalCard; conversationId: string; messageId: string }) {
+  const t = useT();
+  const [live, setLive] = useState(card);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => setLive(card), [card]);
+  async function decide(decision: "approved" | "declined") {
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await chatApi.decideApprovalCard(conversationId, messageId, decision);
+      setLive(updated);
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div className={`ch-todo-reminder ${live.status}`} role="group" aria-label={t("chat.approvalCard.card")} data-approval-card={live.requestId} data-state={live.status}>
+    <div className="ch-todo-reminder-info">
+      <strong>{live.title}</strong>
+      <small>{live.requesterName} · {live.summary}</small>
+    </div>
+    {live.canDecide
+      ? <span style={{ display: "inline-flex", gap: 8 }}>
+          <button type="button" className="text-button" disabled={busy} onClick={() => void decide("approved")}>{t("chat.approvalCard.approve")}</button>
+          <button type="button" className="text-button" disabled={busy} onClick={() => void decide("declined")}>{t("chat.approvalCard.decline")}</button>
+        </span>
+      : <span className="ch-chip" role="status">{live.status}</span>}
+    <a className="text-button" href={live.link}>{t("chat.approvalCard.open")}</a>
+    {error && <span className="ch-error" role="alert">{error}</span>}
+  </div>;
+}
+
 /** What a member says of an answer of the space's agent: helpful or wrong; a wrong one shows disputed until a manager corrects it (AGH-215). */
 function AnswerFeedback({ message, conversation }: { message: ChatMessage; conversation: ConversationView }) {
   const t = useT();
@@ -416,6 +451,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {message.files.filter((card) => !app || message.agentAnswer || card.shared).map((card) => <Card key={card.id} card={card} message={message}/>)}
         {message.agentAnswer && <AnswerFeedback message={message} conversation={conversation}/>}
         {message.todoReminder && <TodoReminderCardView card={message.todoReminder}/>}
+        {message.approvalCard && <ApprovalCardView card={message.approvalCard} conversationId={conversation.id} messageId={message.id}/>}
         {message.meetingProposal && <MeetingProposalCard proposal={message.meetingProposal} conversation={conversation} me={me} people={people} meetReady={meetReady}/>}
         {message.poll && <PollCard poll={message.poll} conversation={conversation} me={me} people={people}/>}
         {message.survey && <SurveyCard survey={message.survey} conversation={conversation} me={me}/>}

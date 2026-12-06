@@ -7,6 +7,7 @@ import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { newBlobKey } from "./blobs.ts";
 import { driveIdOf, type FilesAccess } from "./access.ts";
+import type { FileApprovalService } from "./approvals.ts";
 import { blobOf } from "./blobs.ts";
 import { assertSharedDrivePlacementLimits, type SharedDriveLimits } from "./limits.ts";
 import type { PutNewFile } from "./projects.ts";
@@ -28,6 +29,8 @@ export interface UploadBytes {
   checkQuota?(caller: Caller, target: { parentId?: string | null; fileId?: string }, deltaBytes: number, operation?: "write" | "upload"): Promise<void>;
   /** Reads the organization's shared-drive item and folder nesting depth limits (BP32). */
   readSharedDriveLimits?(workspace: string): Promise<Pick<SharedDriveLimits, "maxItems" | "maxDepth">>;
+  /** Enforces file approval locks and resets active approvals on edits (BP55 Step 1). */
+  approvals?: Pick<FileApprovalService, "assertUnlocked" | "lockSummary" | "onFileEditedInTransaction" | "syncAfterEditReset" | "onExternalEdit">;
 }
 
 /**
@@ -162,11 +165,17 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       return !use || access.reaches(caller, id, use);
     },
     // What may be done with a protected file's content needs an approved browser: without one there is nothing to do
-    // in it, and an editor open without one is put out (EN2, ENT-025).
+    // in it, and an editor open without one is put out (EN2, ENT-025). A locked file opens read-only in editors (BP55).
     capabilities: async (caller, id) => {
       const view = await access.view(caller, id);
       if (!view) return undefined;
-      return view.protected && !await access.reaches(caller, id, "collaborate") ? undefined : view.capabilities;
+      if (view.protected && !await access.reaches(caller, id, "collaborate")) return undefined;
+      const locked = await uploads.approvals?.lockSummary(caller.workspace, id);
+      return locked?.locked ? { ...view.capabilities, canEdit: false } : view.capabilities;
+    },
+    lockState: async (workspace, id) => uploads.approvals?.lockSummary(workspace, id),
+    onExternalEdit: async (caller, id, collabRevision, contentHash) => {
+      await uploads.approvals?.onExternalEdit(caller, id, collabRevision, contentHash);
     },
     protect: (caller, id, use) => access.guard(caller, id, use),
     async entry(workspace, id) {
@@ -184,34 +193,54 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const key = blobOf(id, content);
       return key && content ? { key, size: content.size ?? file.size, sha256: content.sha256, type: content.mediaType ?? file.mediaType ?? "application/octet-stream" } : undefined;
     },
-    mirror: (by, id, content) => repository.atomically(async (store) => {
-      const { workspace } = by;
-      const file = (await store.catalog(workspace)).find((entry) => entry.id === id);
-      // Nothing is kept here for a mounted file, whoever asks: its content is its source's.
-      if (!file || file.source) return;
-      const now = Date.now();
-      const { owner, ownerName: _name, ...entry } = file;
-      await store.put(workspace, owner, { ...entry, preview: content.preview || entry.preview, savedAt: now, modifiedAt: now });
-      await store.putContent(workspace, id, { kind: "snapshot", body: JSON.stringify(content.snapshot) });
-      await announce(by, "files.file.saved", { id, kind: entry.kind, revision: now }, id, entry.parentId);
-    }),
+    mirror: async (by, id, content, collabRevision) => {
+      const serialized = JSON.stringify(content.snapshot);
+      const hash = createHash("sha256").update(serialized).digest("hex");
+      const size = Buffer.byteLength(serialized, "utf8");
+      const mirrored = await repository.atomically(async (store) => {
+        const { workspace } = by;
+        const file = (await store.catalog(workspace)).find((entry) => entry.id === id);
+        // Nothing is kept here for a mounted file, whoever asks: its content is its source's.
+        if (!file || file.source) return undefined;
+        const now = Date.now();
+        const { owner, ownerName: _name, ...entry } = file;
+        const updated = { ...entry, preview: content.preview || entry.preview, savedAt: now, modifiedAt: now };
+        await store.put(workspace, owner, updated);
+        await store.putContent(workspace, id, { kind: "snapshot", body: serialized });
+        await announce(by, "files.file.saved", { id, kind: entry.kind, revision: now }, id, entry.parentId);
+        const reset = await uploads.approvals?.onFileEditedInTransaction(store, by, updated, { contentHash: hash, size, collabRevision, now });
+        return { file: updated, reset };
+      });
+      if (mirrored?.reset && (mirrored.reset.resetRequestsToWithdraw.length || mirrored.reset.resetApprovalIds.length)) {
+        await uploads.approvals?.syncAfterEditReset(by, mirrored.file, mirrored.reset.resetRequestsToWithdraw, mirrored.reset.resetApprovalIds);
+      }
+    },
     save: async (caller, id, content, base, onSaved) => {
       await access.check(caller, id, "edit");
+      await uploads.approvals?.assertUnlocked(caller.workspace, id);
       await uploads.heldForReview?.(caller, id);
       const serialized = JSON.stringify(content.snapshot);
+      const hash = createHash("sha256").update(serialized).digest("hex");
+      const nextBytes = Buffer.byteLength(serialized, "utf8");
       const existing = await repository.content(caller.workspace, id);
       const oldBytes = existing?.kind === "bytes" ? (existing.size ?? 0) : Buffer.byteLength(existing?.body ?? "", "utf8");
-      const deltaBytes = Math.max(0, Buffer.byteLength(serialized, "utf8") - oldBytes);
+      const deltaBytes = Math.max(0, nextBytes - oldBytes);
       if (deltaBytes > 0) await uploads.checkQuota?.(caller, { fileId: id }, deltaBytes, "write");
-      return repository.atomically(async (store) => {
+      const saved = await repository.atomically(async (store) => {
         const { workspace, user } = caller;
+        await uploads.approvals?.assertUnlocked(workspace, id, store);
         const entry = planSave(await store.catalog(workspace), id, content.preview, Date.now(), base);
         await store.put(workspace, user, entry);
         await store.putContent(workspace, id, { kind: "snapshot", body: serialized });
         await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id, entry.parentId);
+        const reset = await uploads.approvals?.onFileEditedInTransaction(store, caller, entry, { contentHash: hash, size: nextBytes, now: entry.savedAt });
         await onSaved?.(entry);
-        return entry;
+        return { entry, reset };
       });
+      if (saved.reset && (saved.reset.resetRequestsToWithdraw.length || saved.reset.resetApprovalIds.length)) {
+        await uploads.approvals?.syncAfterEditReset(caller, saved.entry, saved.reset.resetRequestsToWithdraw, saved.reset.resetApprovalIds);
+      }
+      return saved.entry;
     },
   };
 }

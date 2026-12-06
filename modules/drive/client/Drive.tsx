@@ -1,8 +1,8 @@
 import {
   Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, Clock3, Cloud, Copy, Download,
   EllipsisVertical, ExternalLink, Eye, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban,
-  FolderPlus, FolderUp, HardDrive, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, RotateCcw, Search,
-  Settings, Star, Trash2, X,
+  FolderPlus, FolderUp, HardDrive, History, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, RotateCcw, Search,
+  Settings, ShieldCheck, Star, Trash2, X,
   StarFilled,
   ArrowRight, Link, Lock, UserPlus, Users,
 } from "@open-workspace/client-core/ui/icons";
@@ -18,6 +18,7 @@ import { WorkspaceSearch } from "@open-workspace/client-core/knowledge";
 import { Miniature } from "@open-workspace/client-core/Miniature";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import type { CreationPolicy, LabelDefinition } from "@open-workspace/core/document-management";
+import { driveApprovalEvents, type DriveApprovalPolicy } from "@open-workspace/core/drive-approvals";
 import { isPdfFile, type SharedDriveStorageStatus } from "@open-workspace/core/drive-ai";
 import { driveStorageSummaryCapability, formatStorageBytes, type PersonalStorageSummary } from "@open-workspace/core/storage-quota";
 import { CONTEXT_MAX_RESOURCES, FILE_RESOURCE } from "@open-workspace/core/surface";
@@ -76,6 +77,8 @@ const menus = import("./menus");
 const FloatingMenu = lazy(() => menus.then((module) => ({ default: module.FloatingMenu })));
 const TeamDriveDialog = lazy(() => import("./TeamDrive"));
 const ImportWizard = lazy(() => import("@open-workspace/client-core/export-import"));
+const FileApprovalModal = lazy(() => import("./FileApprovalModal"));
+const FileApprovalsPanel = lazy(() => import("./FileApprovalsPanel").then((m) => ({ default: m.FileApprovalsPanel })));
 
 const isTeamDrive = (file: WorkspaceFile) => file.kind === "project" && file.driveId === file.id;
 const mayManageDrive = (file: WorkspaceFile) => isTeamDrive(file) && can(file, "canManageAccess");
@@ -184,6 +187,9 @@ export function Drive({ route, files }: AppPageProps) {
   const [labelFilter, setLabelFilter] = useState<string>();
   const [labelDefs, setLabelDefs] = useState<LabelDefinition[]>([]);
   const [creationPolicy, setCreationPolicy] = useState<CreationPolicy>();
+  const [approvalPolicy, setApprovalPolicy] = useState<DriveApprovalPolicy>();
+  const [approvalTarget, setApprovalTarget] = useState<WorkspaceFile>();
+  const [detailsKey, setDetailsKey] = useState(0);
   const [orgTemplatesOpen, setOrgTemplatesOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [sort, setSort] = useState<{ key: SortKey; reverse: boolean }>({ key: "name", reverse: false });
@@ -229,6 +235,14 @@ export function Drive({ route, files }: AppPageProps) {
   const [rosterVersion, setRosterVersion] = useState(0);
   const refreshRoster = () => setRosterVersion(value => value + 1);
   useLiveEvents(showCounts ? [teamDriveEvents.changed.type, "organization.member.*"] : [], refreshRoster, refreshRoster);
+  const refreshApprovals = () => {
+    filesChanged();
+    setDetailsKey((k) => k + 1);
+  };
+  useLiveEvents(
+    sharingHere() ? Object.values(driveApprovalEvents).map((event) => event.type) : [],
+    refreshApprovals,
+  );
   const [roster, setRoster] = useState<{ files: WorkspaceFile[]; scope: string; counts: Map<string, number> }>();
   useEffect(() => {
     if (!showCounts || !scope) return;
@@ -269,6 +283,9 @@ export function Drive({ route, files }: AppPageProps) {
       .catch(() => undefined);
     callCapability<LabelDefinition[]>("drive.label.definition.list", {})
       .then((defs) => { if (active) setLabelDefs(defs); })
+      .catch(() => undefined);
+    callCapability<DriveApprovalPolicy>("drive.policy.approvals.get")
+      .then((policy) => { if (active) setApprovalPolicy(policy); })
       .catch(() => undefined);
     return () => { active = false; };
   }, [scope]);
@@ -591,6 +608,25 @@ export function Drive({ route, files }: AppPageProps) {
       ] },
       ...(one ? [{ id: "details", label: t(isContainer(file.kind) ? "drive.folderInformation" : "drive.fileInformation"), icon: <Info size={20}/>,
         run: () => setDetails(file) },
+      ...(sharingHere() && !isContainer(file.kind) && !file.source ? [
+        {
+          id: "request-approval",
+          label: t("drive.approvals.requestAction"),
+          icon: <ShieldCheck size={20}/>,
+          ...(!can(file, "canEdit")
+            ? { disabled: true, title: notAllowed }
+            : approvalPolicy?.requestAllowed === false
+              ? { disabled: true, title: approvalPolicy.requestReason ?? t("drive.approvals.requestDisabled") }
+              : {}),
+          run: () => setApprovalTarget(file),
+        },
+        {
+          id: "versions",
+          label: t("drive.approvals.versionsMenu"),
+          icon: <History size={20}/>,
+          run: () => setDetails(file),
+        },
+      ] : []),
       ...(sharingHere() && labelDefs.length > 0 ? [{ id: "labels", label: t("drive.labels.menu"), icon: <Info size={20}/>,
         run: () => setDetails(file) }] : []),
       { id: "offline", label: t("drive.makeAvailableOffline"), icon: <CircleCheck size={20}/>, disabled: true,
@@ -712,6 +748,11 @@ export function Drive({ route, files }: AppPageProps) {
   });
   /** A protected file's mark (EN2): its content opens only in an approved browser, and no cover of it is drawn here. */
   const shield = (file: WorkspaceFile) => file.protected ? <Lock size={14} className="dr-protected" role="img" aria-label={t("drive.protected")}/> : null;
+  const lockBadge = (file: WorkspaceFile) => file.lock?.locked
+    ? <span className="dr-lock-badge" title={file.lock.note ?? t(file.lock.lockReason === "approved" ? "drive.approvals.lockReason.approved" : file.lock.lockReason === "pending_approval" ? "drive.approvals.lockReason.pending" : "drive.approvals.lockReason.manual")}>
+      <Lock size={12} aria-hidden/>{t("drive.approvals.lockedBadge")}
+    </span>
+    : null;
   const sample = (file: WorkspaceFile) => file.firstDaySample && <small>{t("drive.firstDaySample")}</small>;
   const labelBadges = (file: WorkspaceFile) => file.labels?.length
     ? file.labels.map((entry) => <span key={entry.labelId} className={`dr-label-chip dr-label-${entry.color ?? "gray"}`}><UserText>{entry.labelName}</UserText></span>)
@@ -726,7 +767,7 @@ export function Drive({ route, files }: AppPageProps) {
   </div>;
   const card = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className={`dr-item dr-card ${home ? "with-reason" : ""}`}
     aria-describedby={home ? `dr-foot-${file.id}` : undefined} {...itemProps(file)}>
-    <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{sample(file)}{labelBadges(file)}{shield(file)}
+    <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{sample(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}</div>
     <div className={`dr-card-thumb ${kindById(file.kind)?.margins ? "padded" : ""}`}>
       {isDocument(file.kind) && file.protected ? <Miniature kind={file.kind} templateId={file.templateId}/>
@@ -740,7 +781,7 @@ export function Drive({ route, files }: AppPageProps) {
     : page === "storage" && !searching ? ["drive.column.name", "drive.column.storageUsed"]
       : trash ? ["drive.column.name", "drive.column.owner", "drive.column.trashed", "drive.column.size"] : ["drive.column.name", "drive.column.owner", page === "recent" ? "drive.column.opened" : "drive.column.modified", "drive.column.size"];
   const row = (file: WorkspaceFile) => <tr key={file.id} role="row" className="dr-item dr-row" {...itemProps(file)}>
-    <td><span className="dr-row-name">{driveList ? <span className="dr-drive-picture"><FolderKanban size={16}/></span> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>{sample(file)}{labelBadges(file)}{shield(file)}
+    <td><span className="dr-row-name">{driveList ? <span className="dr-drive-picture"><FolderKanban size={16}/></span> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>{sample(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}</span></td>
     {driveList ? <td>{memberLabel(file) ?? "—"}</td> : home ? <><td>{reason(file)}</td><td>{owner(file)}</td><td>{location(file)}</td></>
       : page === "storage" && !searching ? <td>{formatSize(file.size ?? 0)}</td>
@@ -1056,7 +1097,31 @@ export function Drive({ route, files }: AppPageProps) {
       name={source => source.resource.type === FILE_RESOURCE ? files.find(file => file.id === source.resource.id)?.name : undefined}/>}
     {details && <DetailsDialog file={details} files={files} onClose={() => setDetails(undefined)}>
       {sharingHere() && <FileLabelsEditor file={files.find((entry) => entry.id === details.id) ?? details} canEdit={can(details, "canEdit")} definitions={labelDefs} onChanged={() => filesChanged()}/>}
+      {sharingHere() && !isContainer(details.kind) && <Suspense fallback={null}>
+        <FileApprovalsPanel
+          key={details.id}
+          file={files.find((entry) => entry.id === details.id) ?? details}
+          canEdit={can(details, "canEdit")}
+          policy={approvalPolicy}
+          refreshToken={detailsKey}
+          onRequestApproval={() => setApprovalTarget(files.find((entry) => entry.id === details.id) ?? details)}
+          onChanged={() => { filesChanged(); setDetailsKey((k) => k + 1); }}
+        />
+      </Suspense>}
     </DetailsDialog>}
+    {approvalTarget && <Suspense fallback={null}>
+      <FileApprovalModal
+        file={approvalTarget}
+        policy={approvalPolicy}
+        onClose={() => setApprovalTarget(undefined)}
+        onRequested={() => {
+          setApprovalTarget(undefined);
+          filesChanged();
+          setDetailsKey((k) => k + 1);
+          setNotice({ text: t("drive.approvals.requestedNotice") });
+        }}
+      />
+    </Suspense>}
     {orgTemplatesOpen && <OrgTemplatesModal parentId={parentId} creationPolicy={creationPolicy} onClose={() => setOrgTemplatesOpen(false)}
       onCreated={(file) => { setOrgTemplatesOpen(false); filesChanged(); open(file); }}/>}
     {importOpen && <Dialog title={t("drive.importFromTools")} className="ow-iw-dialog" onClose={() => setImportOpen(false)}>

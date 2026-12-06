@@ -17,6 +17,7 @@ import { getSlidesEmptySnapshot, PageElementTypeEnum, PlaceholderTypeEnum, type 
 import { ErrorCode, UnitAction, UniverType } from "@univerjs/protocol";
 import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { reviewHeld, type DocumentReview } from "@open-workspace/server-core/document-review";
@@ -245,13 +246,20 @@ export function setUpCollaboration(options: CollaborationOptions) {
     await require(ctx.customData, changeset.unitID, action, action === "edit" ? "You can view this document but not change it." : "You cannot comment on this document.");
     // "Agent changes need review" (AGP-053): an agent's change to the content never reaches the main document, by
     // whatever way it came, a collaboration session opened with a delegation included. A comment is not content.
-    if (action === "edit" && context && options.reviewHolds && (await unitOf(changeset.unitID))?.file) {
-      // Where the organization offers no worktrees the rule refuses with its own reason, which the session is told.
-      const held = await options.reviewHolds(context, changeset.unitID).catch((error: unknown) => {
-        if (error instanceof WorkspaceError) throw denied(error.message);
-        throw error;
-      });
-      if (held) throw denied(reviewHeld().message);
+    if (action === "edit") {
+      const unitInfo = await unitOf(changeset.unitID);
+      if (unitInfo?.file && documents?.lockState) {
+        const lock = await documents.lockState(unitInfo.file.workspace, changeset.unitID);
+        if (lock?.locked) throw new CollabError("OT_CONFLICT", fileLockRefusalMessage(lock), { retryable: false });
+      }
+      if (context && options.reviewHolds && unitInfo?.file) {
+        // Where the organization offers no worktrees the rule refuses with its own reason, which the session is told.
+        const held = await options.reviewHolds(context, changeset.unitID).catch((error: unknown) => {
+          if (error instanceof WorkspaceError) throw denied(error.message);
+          throw error;
+        });
+        if (held) throw denied(reviewHeld().message);
+      }
     }
     await next();
   });
@@ -473,6 +481,13 @@ export function setUpCollaboration(options: CollaborationOptions) {
     async submit(caller, id, mutations, baseRevision, change) {
       if (!mutations.length) return baseRevision;
       if ((await fileFor(caller, id)).protected) await protectedFor(caller, id, "collaborate");
+      const lock = await documents?.lockState?.(caller.workspace, id);
+      if (lock?.locked) {
+        throw new WorkspaceError("conflict", fileLockRefusalMessage(lock), {
+          detail: { reason: "file_locked", lockReason: lock.lockReason ?? "manual", ...(lock.lockedForApprovalId ? { approvalId: lock.lockedForApprovalId } : {}) },
+          retryable: false,
+        });
+      }
       const { type } = await collaboration.open(caller, id);
       const stable = change && "submissionId" in change ? change.submissionId : undefined;
       const notification = change && !("submissionId" in change) && caller.context
@@ -494,6 +509,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
       }
       // The SDK commitment already succeeded. The durable intent retries an unavailable outbox without editing twice.
       if (notification) await notification.publish(result.changeset.revision).catch(log);
+      await documents?.onExternalEdit?.(caller, id, result.changeset.revision).catch(log);
       return result.changeset.revision;
     },
   };
@@ -540,7 +556,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
     if (!found?.file || !documents) return;
     const loaded = await service.getUnitLoadDataWithBlocks({ unitID, type: found.unit.type, revision: 0 }, { userID: "workspace", customData: { trusted: true } });
     const snapshot = await dataOf(found.unit.type, loaded);
-    await documents.mirror(by, unitID, { snapshot, preview: previewOf(found.unit.type, snapshot) });
+    await documents.mirror(by, unitID, { snapshot, preview: previewOf(found.unit.type, snapshot) }, loaded.targetRevision);
   }
   service.on("changesetCommitted", ({ changeset, customData, userID }) => {
     const context = contextIn(customData);

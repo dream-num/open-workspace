@@ -24,6 +24,7 @@ import {
   MAX_BATCH_MOVE_ITEMS, SHARED_DRIVE_DEFAULT_MAX_DEPTH, SHARED_DRIVE_DEFAULT_MAX_ITEMS, SHARED_DRIVE_DEFAULT_MAX_MEMBERS,
   driveAiEvents, type DriveBatchMoveInput, type DriveBatchMoveResult,
 } from "@open-workspace/core/drive-ai";
+import { driveApprovalEvents } from "@open-workspace/core/drive-approvals";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AUTHORIZATION, type AudienceGain } from "@open-workspace/server-core/authorization";
@@ -44,6 +45,7 @@ import { WHOLE_FILE, type ProgramRoute, type ServerModule } from "@open-workspac
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { DOCUMENT_REVIEW, reviewHeld } from "@open-workspace/server-core/document-review";
 import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
+import { DRIVE_APPROVALS_PORT } from "@open-workspace/server-core/drive-approvals";
 import { FILE_LABELS } from "@open-workspace/server-core/data-sync";
 import { HANDOVERS, handovers } from "@open-workspace/server-core/handovers";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
@@ -56,6 +58,7 @@ import { DRIVE_SOURCES } from "@open-workspace/drive-contracts";
 import type { FastifyRequest } from "fastify";
 import { accessCapabilities, driveIdOf, fileRef, filesAccess, FILE } from "./access.ts";
 import { driveAiCapabilities, driveModelFeatures, driveModelUses } from "./ai.ts";
+import { createDriveApprovals, driveApprovalSettings } from "./approvals.ts";
 import { driveAccessRequests } from "./requests.ts";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { adminFileCapabilities } from "./admin.ts";
@@ -75,6 +78,7 @@ import { directUpload, sweepUploads, uploadCapabilities, uploadRoutesOf, uploads
 import { moveVerification } from "./verify.ts";
 import { createDriveQuotaCheck, driveStorageContributor, driveStorageSummaryCap } from "./storage-quota.ts";
 import { draftEvents, draftsOf } from "./drafts.ts";
+import driveSettingsZhCN from "./drive-settings.zh-CN.ts";
 import settingsZhCN from "./settings.zh-CN.ts";
 
 /*
@@ -168,7 +172,7 @@ const settings: ServerConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY], provides: [DOCUMENTS, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY], provides: [DOCUMENTS, DRIVE_APPROVALS_PORT, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -261,10 +265,9 @@ export const files: ServerModule = {
     // Shared-drive creation policy (including department & group exceptions) is checked outside `atomically` via `checkCreation`.
     const putNewFile = fileWriter(async () => true);
     const events = services.find(EVENTS);
-    const declaredDriveEvents = new Set(events?.definitions().map(({ type }) => type));
     // Called inside the change's transaction, so the event is kept exactly when the change is.
     const announce: Announce = async (caller, type, data, subject, parent) => {
-      if (events && caller.context && (!type.startsWith("drive.") || declaredDriveEvents.has(type))) {
+      if (events && caller.context && (!type.startsWith("drive.") || events.definitions().some((entry) => entry.type === type))) {
         await events.publish(caller.context, type, data, { subject });
         const folder = type === "files.file.created" ? data.parentId : parent;
         if (typeof folder === "string") {
@@ -304,6 +307,8 @@ export const files: ServerModule = {
     const handing = handovers();
     services.provide(HANDOVERS, handing);
     const access = filesAccess(repository, authorization, memberships, (file) => mountRefusal(file, sources.nameOf(file.source!.provider)), services.find(SERVICE_ACCOUNTS));
+    const approvals = createDriveApprovals({ repository, access, announce, configuration, memberships, requests: services.find(REQUESTS) });
+    services.provide(DRIVE_APPROVALS_PORT, approvals.port);
     /** The most bytes of a mounted file that are read from its source: the largest file the organization takes. */
     const largest = async ({ workspace, user }: Caller) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024;
     services.provide(DRIVE_IMPORT_PORT, createDriveImportPort({
@@ -333,7 +338,7 @@ export const files: ServerModule = {
       if (caller.context && await services.find(DOCUMENT_REVIEW)?.holds(caller.context, id)) throw reviewHeld();
     };
     const documentStore = (store: FilesRepository) => documentsOf(store, announce, access, putNewFile, {
-      blobs, release, heldForReview, checkCreation,
+      blobs, release, heldForReview, checkCreation, approvals,
       // Quota checks query storage_quotas and cross-app repositories, so they must run outside an active
       // Drive transaction (store !== repository); transactional publishers check quota before entering it.
       ...(store === repository ? { checkQuota, readSharedDriveLimits: readLimits } : {}),
@@ -355,7 +360,7 @@ export const files: ServerModule = {
     sweeping.unref?.();
     firstSweep.unref?.();
     // Files sent in parts (K4): the same rules for the page's routes and for programs' capabilities.
-    const uploads = uploadsOf({ repository, putNewFile, access, blobs, announce, largest, release, checkCreation, checkQuota, readSharedDriveLimits: readLimits });
+    const uploads = uploadsOf({ repository, putNewFile, access, blobs, announce, largest, release, checkCreation, checkQuota, readSharedDriveLimits: readLimits, approvals });
     /** A file of the organization the caller may do `action` to, or a refusal. */
     const allowed = async (caller: Caller, id: string, action: Parameters<typeof access.check>[2]) => {
       await access.check(caller, id, action);
@@ -393,6 +398,9 @@ export const files: ServerModule = {
         await access.check(caller, id, "edit");
         required.push("edit");
       }
+      if (Object.keys(fields).length) {
+        await approvals.assertUnlocked(workspace, id);
+      }
       let checkedKindChange: string | undefined;
       if (fields.kind !== undefined) {
         const current = (await repository.catalog(workspace, [id])).find((file) => file.id === id);
@@ -416,6 +424,7 @@ export const files: ServerModule = {
     }
     async function changeEntry(store: FilesRepository, caller: Caller, id: string, fields: FilePatch, required: Action[], move?: Awaited<ReturnType<typeof prepareMove>>, checkedKindChange?: string) {
       const { workspace, user } = caller;
+      await approvals.assertUnlocked(workspace, id, store);
       const catalog = await store.catalog(workspace);
       const previous = catalog.find((file) => file.id === id);
       if (fields.kind !== undefined && (previous?.kind === "project") !== (fields.kind === "project")) {
@@ -541,7 +550,8 @@ export const files: ServerModule = {
       scope.get(routes.files, { preHandler: allow("read", { capability: "drive.file.list" }), schema: { summary: "The caller's file catalog", tags } },
         async (request, reply) => {
           const caller = me(request);
-          const views = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
+          const labeled = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
+          const views = await approvals.enrichViews(caller.workspace, labeled);
           return reply.header("Cache-Control", PRIVATE).send(views);
         });
 
@@ -572,6 +582,7 @@ export const files: ServerModule = {
         const { workspace, user } = caller;
         const { id } = request.params;
         const file = await allowed(caller, id, "edit");
+        await approvals.assertUnlocked(workspace, id);
         const megabytes = await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024;
         const limit = megabytes * 1024 * 1024;
         const announcedLength = Number(request.headers["content-length"] ?? 0);
@@ -600,8 +611,10 @@ export const files: ServerModule = {
           const facts = await pending.commit({ size: Number.isFinite(announced) ? announced : counted.bytes, sha256: counted.hash.digest("hex") });
           state = "committed";
           await checkQuota(caller, { fileId: id, ...(file.driveId ? { driveId: file.driveId } : {}) }, Math.max(0, facts.size - existingBytes), "upload");
+          let bytesReset: { file: { id: string; name: string }; resetRequestsToWithdraw: string[]; resetApprovalIds: string[] } | undefined;
           await repository.atomically(async (store) => {
             await access.checkMove(store, caller, id, null, ["edit"]);
+            await approvals.assertUnlocked(workspace, id, store);
             const catalog = await store.catalog(workspace);
             const current = catalog.find((entry) => entry.id === id);
             // A completed upload keeps the entry's current metadata. It must not put a moved file back in its old folder.
@@ -615,7 +628,14 @@ export const files: ServerModule = {
             await store.put(workspace, user, entry);
             await store.putContent(workspace, id, { kind: "bytes", mediaType: current.mediaType, blob: key, ...facts });
             await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry), ...(personalUpload ? { personalUpload: true } : {}) }, id, entry.parentId);
+            const reset = await approvals.onFileEditedInTransaction(store, caller, entry, { contentHash: facts.sha256, size: facts.size, now: savedAt });
+            if (reset.resetRequestsToWithdraw.length || reset.resetApprovalIds.length) {
+              bytesReset = { file: entry, resetRequestsToWithdraw: reset.resetRequestsToWithdraw, resetApprovalIds: reset.resetApprovalIds };
+            }
           });
+          if (bytesReset) {
+            await approvals.syncAfterEditReset(caller, bytesReset.file, bytesReset.resetRequestsToWithdraw, bytesReset.resetApprovalIds);
+          }
           state = "named";
           return reply.send(await access.view(caller, id));
         } catch (error) {
@@ -631,8 +651,12 @@ export const files: ServerModule = {
         preHandler: allow("read", { capability: "drive.file.read", input: (request) => ({ id: (request.params as { id: string }).id }) }),
         schema: { summary: "Read one file's entry", description: "The file as the caller sees it, with their role and what they may do. 404 for one they have no role on.", tags, params: idParams },
       }, async (request, reply) => {
-        const view = await access.view(me(request), request.params.id);
-        return view ? reply.header("Cache-Control", PRIVATE).send(view) : reply.code(404).send({ message: "There is no such file, or it has not been shared with you." });
+        const caller = me(request);
+        const view = await access.view(caller, request.params.id);
+        if (!view) return reply.code(404).send({ message: "There is no such file, or it has not been shared with you." });
+        const [enriched] = await approvals.enrichViews(caller.workspace, [view]);
+        const fileApprovals = caller.context ? await approvals.port.list(caller.context, { fileId: view.id }).catch(() => []) : [];
+        return reply.header("Cache-Control", PRIVATE).send(fileApprovals.length ? { ...enriched, approvals: fileApprovals } : enriched);
       });
 
       scope.patch<WithId & { Body: Record<string, unknown> }>(routes.file(":id"), {
@@ -673,6 +697,7 @@ export const files: ServerModule = {
         }
         const removed = await repository.atomically(async (store) => {
           const ids = planRemoval(await store.catalog(workspace), request.params.id);
+          for (const targetId of ids) await approvals.assertUnlocked(workspace, targetId, store);
           await store.remove(workspace, ids);
           await announce(caller, "files.file.deleted", { ids }, request.params.id);
           return ids;
@@ -749,19 +774,31 @@ export const files: ServerModule = {
         const { workspace, user } = caller;
         const { id } = request.params;
         await access.check(caller, id, "edit");
+        await approvals.assertUnlocked(workspace, id);
         await heldForReview(caller, id);
         const serialized = JSON.stringify(request.body.content);
+        const contentHash = createHash("sha256").update(serialized).digest("hex");
+        const serializedBytes = Buffer.byteLength(serialized, "utf8");
         const existingSnapshot = await repository.content(workspace, id);
         const oldBytes = existingSnapshot?.kind === "bytes" ? (existingSnapshot.size ?? 0) : Buffer.byteLength(existingSnapshot?.body ?? "", "utf8");
-        const deltaBytes = Math.max(0, Buffer.byteLength(serialized, "utf8") - oldBytes);
+        const deltaBytes = Math.max(0, serializedBytes - oldBytes);
         if (deltaBytes > 0) await checkQuota(caller, { fileId: id }, deltaBytes, "write");
+        let contentReset: { file: { id: string; name: string }; resetRequestsToWithdraw: string[]; resetApprovalIds: string[] } | undefined;
         const file = await repository.atomically(async (store) => {
+          await approvals.assertUnlocked(workspace, id, store);
           const entry = planSave(await store.catalog(workspace), id, request.body.preview, Date.now(), request.body.base);
           await store.put(workspace, user, entry);
           await store.putContent(workspace, id, { kind: "snapshot", body: serialized });
           await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id, entry.parentId);
+          const reset = await approvals.onFileEditedInTransaction(store, caller, entry, { contentHash, size: serializedBytes, now: entry.savedAt });
+          if (reset.resetRequestsToWithdraw.length || reset.resetApprovalIds.length) {
+            contentReset = { file: entry, resetRequestsToWithdraw: reset.resetRequestsToWithdraw, resetApprovalIds: reset.resetApprovalIds };
+          }
           return entry;
         });
+        if (contentReset) {
+          await approvals.syncAfterEditReset(caller, contentReset.file, contentReset.resetRequestsToWithdraw, contentReset.resetApprovalIds);
+        }
         // An Office file that waited here to be converted has become the snapshot just saved: its bytes went with the
         // change (blobs.ts).
         return reply.send(await access.view(caller, file.id));
@@ -1020,6 +1057,7 @@ export const files: ServerModule = {
               id: { type: "string" }, name: { type: "string" }, kind: { type: "string" }, parentId: { type: ["string", "null"] }, driveId: { type: "string" }, modifiedAt: { type: "number" }, mine: { type: "boolean" }, role: { enum: ["viewer", "commenter", "editor", "manager"] },
               source: fileEntrySchema.properties.source, firstDaySample: fileEntrySchema.properties.firstDaySample,
               labels: { type: "array", items: fileLabelSummarySchema, description: "Organization classification labels attached to the file." },
+              lock: fileEntrySchema.properties.lock,
             },
           },
         },
@@ -1028,14 +1066,16 @@ export const files: ServerModule = {
           throw new WorkspaceError("invalid_input", "Filtering by labelField requires labelId.");
         }
         const caller = callerOf(context);
-        const views = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
+        const labeled = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
+        const views = await approvals.enrichViews(caller.workspace, labeled);
         const trashed = trashedIds(views);
         return views
           .filter((file) => !trashed.has(file.id) && (!input?.folder || file.parentId === input.folder) && matchesLabelFilter(file.labels, input?.labelId, input?.labelField))
-          .map(({ id, name, kind, parentId, driveId, modifiedAt, owner, role, source, firstDaySample, labels }) => ({
+          .map(({ id, name, kind, parentId, driveId, modifiedAt, owner, role, source, firstDaySample, labels, lock }) => ({
             id, name, kind, parentId, ...(driveId ? { driveId } : {}), modifiedAt, mine: owner.me, role,
             ...(source ? { source } : {}), ...(firstDaySample && { firstDaySample }),
             ...(labels?.length ? { labels } : {}),
+            ...(lock?.locked ? { lock } : {}),
           }));
       }),
       capability<FileSearchInput>({ ...query, ...fileSearchDefinition }, async (input, context) => {
@@ -1293,6 +1333,8 @@ export const files: ServerModule = {
       },
     }, (_input, context) => creationPolicyOf(callerOf(context))));
     capabilities.push(...labelCapabilities({ repository, access, announce }));
+    // Version-bound file approvals, locking and audited unlock (BP55 Step 1).
+    capabilities.push(...approvals.capabilities);
     // A move proved against what its source held (ENT-004).
     capabilities.push(moveVerification({ repository, access, blobs }).capability as Capability);
     // What a person changed, kept beside the file when a save was refused or kept failing (ENT-001, ENT-002).
@@ -1408,7 +1450,8 @@ export const teamDrives: ServerModule = {
   manifest: {
     id: "drive", version: "0.1.0", platform: 1, essential: true,
     requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS, TRUSTED_DOMAINS, SERVICE_ACCOUNTS, SERVER_SKILLS, CONFIGURATION],
-    events: [...Object.values(teamDriveEvents), ...Object.values(driveLabelEvents), ...Object.values(driveAiEvents)],
+    configuration: translateSettings(driveApprovalSettings, { "zh-CN": driveSettingsZhCN }),
+    events: [...Object.values(teamDriveEvents), ...Object.values(driveLabelEvents), ...Object.values(driveAiEvents), ...Object.values(driveApprovalEvents)],
     models: [...driveModelUses],
     aiFeatures: translateFeatures(driveModelFeatures, { "zh-CN": featuresZhCN }),
   },

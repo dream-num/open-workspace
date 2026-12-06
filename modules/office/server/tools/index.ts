@@ -12,6 +12,7 @@ import { selectCapabilityActs } from "@open-workspace/core/capability";
 import { contentRevision, fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { contentDigest } from "@open-workspace/server-core/requests";
+import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { savedResult, submitToolChange } from "./recovery.ts";
@@ -305,6 +306,13 @@ export const office: ServerModule = {
         if (written === undefined) throw new WorkspaceError("invalid_input", "There is no text to write.");
         const owner = callerOf(context);
         const file = await fileOf(context, given, "doc", "smartdoc");
+        const lock = await documents.lockState?.(owner.workspace, file.id);
+        if (lock?.locked) {
+          throw new WorkspaceError("conflict", fileLockRefusalMessage(lock), {
+            detail: { reason: "file_locked", lockReason: lock.lockReason ?? "manual", ...(lock.lockedForApprovalId ? { approvalId: lock.lockedForApprovalId } : {}) },
+            retryable: false,
+          });
+        }
         if (collaboration) return withUniver(license, { id: file.id, type: kinds.doc }, async (api) => {
           const { snapshot: before, revision } = await collaboration.read(owner, file.id);
           const document = openDocument(api, file.id, file.name, before);

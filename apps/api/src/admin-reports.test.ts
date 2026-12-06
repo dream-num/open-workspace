@@ -174,6 +174,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const trends = trendsHttp.body as OrganizationTrendReport;
     assert.equal(trends.workspace, orgA);
     assert.equal(trends.days, 7);
+    assert.ok(trends.totals);
     assert.ok(trends.totals.totalEvents >= 8);
     assert.ok(trends.totals.filesCreated >= 1);
     assert.ok(trends.totals.filesDownloaded >= 1);
@@ -189,6 +190,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const appsReport = appsHttp.body as AppAdoptionReport;
     assert.equal(appsReport.workspace, orgA);
     assert.ok(appsReport.totalMembers >= 2);
+    assert.ok(appsReport.apps);
     const driveAdoption = appsReport.apps.find((row) => row.app === "drive")!;
     assert.ok(driveAdoption.activeUsers >= 2);
     assert.ok(driveAdoption.totalActions >= 2);
@@ -309,6 +311,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Verify Bob's org-B trend report has 0 leakage from org A.
     const bobTrends = (await capability("admin.report.trends", { days: 7 }, bob)).body as OrganizationTrendReport;
     assert.equal(bobTrends.workspace, orgB);
+    assert.ok(bobTrends.totals);
     assert.equal(bobTrends.totals.failedSignIns, 0);
   });
 }

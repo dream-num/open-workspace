@@ -116,7 +116,7 @@ export default function OrganizationReports() {
     }
   }
 
-  const maxDayEvents = Math.max(1, ...(trends?.series.map((bucket) => bucket.totalEvents) ?? [1]));
+  const maxDayEvents = Math.max(1, ...(trends?.series?.map((bucket) => bucket.totalEvents) ?? [1]));
 
   return <>
     <h1>{t("admin.reports.title")}</h1>
@@ -177,7 +177,9 @@ export default function OrganizationReports() {
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {loading && <p className="ad-message" role="status">{t("admin.loading")}</p>}
 
-    {tab === "trends" && trends && !loading && <>
+    {tab === "trends" && trends && !loading && (trends.suppressed || !trends.totals || !trends.series
+      ? <p className="ad-message" role="status">{trends.message ?? t("admin.loading")}</p>
+      : <>
       <div className="rp-metrics" aria-label={t("admin.reports.summaryHeading")}>
         <div className="rp-metric"><span className="rp-metric-label">{t("admin.reports.metric.activeUsers")}</span><span className="rp-metric-value">{trends.totals.activeUsers}</span></div>
         <div className="rp-metric"><span className="rp-metric-label">{t("admin.reports.metric.totalEvents")}</span><span className="rp-metric-value">{trends.totals.totalEvents}</span></div>
@@ -233,11 +235,14 @@ export default function OrganizationReports() {
           </table>
         </div>
       </section>
-    </>}
+    </>)}
 
     {tab === "apps" && apps && !loading && (
       <section className="ad-section">
-        <p className="ad-hint">{t("admin.reports.appsSummary", { active: apps.activeMembers, total: apps.totalMembers })}</p>
+        {apps.suppressed || !apps.apps ? (
+          <p className="ad-message" role="status">{apps.message ?? t("admin.loading")}</p>
+        ) : <>
+        <p className="ad-hint">{t("admin.reports.appsSummary", { active: apps.activeMembers ?? 0, total: apps.totalMembers })}</p>
         <div className="rp-scroll">
           <table className="ad-table" aria-label={t("admin.reports.tab.apps")}>
             <thead>
@@ -274,6 +279,7 @@ export default function OrganizationReports() {
             </tbody>
           </table>
         </div>
+        </>}
       </section>
     )}
 

@@ -286,10 +286,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Detailed Drive activity reports (BP16 trends + apps + member activity) reflect the Drive operations.
     const trends = await ok<OrganizationTrendReport>("admin.report.trends", { days: 7 }, ada);
+    assert.ok(trends.totals);
     assert.ok(trends.totals.filesShared >= 1, `expected filesShared >= 1, got ${trends.totals.filesShared}`);
     assert.ok(trends.totals.filesDownloaded >= 1, `expected filesDownloaded >= 1, got ${trends.totals.filesDownloaded}`);
 
     const apps = await ok<AppAdoptionReport>("admin.report.apps", { days: 7 }, ada);
+    assert.ok(apps.apps);
     const driveApp = apps.apps.find((entry) => entry.app === "drive");
     assert.ok(driveApp && driveApp.activeUsers >= 2 && driveApp.succeededActions >= 4, `unexpected drive app report: ${JSON.stringify(driveApp)}`);
 

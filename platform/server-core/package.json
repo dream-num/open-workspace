@@ -9,6 +9,7 @@
     "./extension-installation": "./src/extension-installation.ts",
     "./access-reasons": "./src/access-reasons.ts",
     "./admin-roles": "./src/admin-roles.ts",
+    "./aiops": "./src/aiops.ts",
     "./address-book": "./src/address-book.ts",
     "./approvals": "./src/approvals.ts",
     "./handovers": "./src/handovers.ts",

@@ -212,6 +212,9 @@ const resourceKindFlags = {
   "admin.indexing": true, // An indexing control for one module or place.
   "admin.role": true, // A prebuilt or custom administrative role definition built from declared module privileges (BP57).
   "admin.role.assignment": true, // A scoped assignment of an administrative role to a user or group over the organization or departments (BP57).
+  "admin.incident": true, // Correlated operational incidents, secretary diagnosis, remediation actions, and runbook effectiveness tracking (Part O).
+  "admin.patrol": true, // Daily operational patrol runs, health checks, and predictive resource warnings (Part O).
+  "admin.emergencystop": true, // Organization-wide emergency stop state pausing proactive agent wakes and automatic remediations (Part O).
   "identity.account": true, // A workspace sign-in account and its recovery options.
   "identity.credential": true, // An account's password, passkey or second factor.
   "identity.session": true, // A sign-in or embedded session and its permitted resources.

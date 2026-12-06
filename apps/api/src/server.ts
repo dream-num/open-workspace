@@ -44,6 +44,7 @@ import { DATA_EXPORT_RESOURCE, dataExportEvents, type DataExportScope } from "@o
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, dataExporters, purgeExpiredExports } from "@open-workspace/server-core/data-export";
 import { EXPORT_IMPORT_AREA, EXPORT_IMPORT_REPOSITORY, purgeExpiredImportPreviews } from "@open-workspace/server-core/export-import/repository";
 import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
+import { AIOPS_REPOSITORY, createEmergencyStopPort, EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
 import { POSTURE_SIGNALS, postureSignals } from "@open-workspace/server-core/security-posture";
 import { ACCOUNT_PROVISIONING } from "@open-workspace/server-core/scim";
 import { createRetentionService, RETENTION_PORT, RETENTION_REPOSITORY } from "@open-workspace/server-core/retention";
@@ -566,6 +567,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(DATA_EXPORT_REPOSITORY, database.dataExports)
     .bind(EXPORT_IMPORT_REPOSITORY, database.exportImports)
     .bind(SECURITY_ALERT_REPOSITORY, database.securityAlerts)
+    .bind(AIOPS_REPOSITORY, database.aiops)
+    .bind(EMERGENCY_STOP_PORT, createEmergencyStopPort(database.aiops))
     .bind(POSTURE_SIGNALS, postureSignals())
     .bind(RETENTION_REPOSITORY, database.retention)
     .bind(RETENTION_PORT, createRetentionService({ repository: database.retention, events, audit: database.work.audit, now: machine.clock }))
@@ -1057,7 +1060,11 @@ export async function compose(config: Config, available: ServerModule[] = instal
       delegation: async (grant, user, since) => await identity?.delegation?.(grant, user, undefined, since) ?? null, modulesOff, apps: Boolean(identity?.delegation),
       enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],
     });
-    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...requestCapabilities(requests), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), enableCapability(config, keys, () => events), ...certificateCapabilities(certificates), ...skillCapabilities(skills, version), ...resultCapabilities(() => registry, results)]);
+    const hasSpecialistAdminAccess = async (ctx: ExecutionContext) => {
+      const standing = await adminPrivileges.myStanding(ctx);
+      return standing.orgWidePrivileges.length > 0;
+    };
+    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...requestCapabilities(requests), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), enableCapability(config, keys, () => events), ...certificateCapabilities(certificates), ...skillCapabilities(skills, version, hasSpecialistAdminAccess), ...resultCapabilities(() => registry, results)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
@@ -1165,6 +1172,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   serveCapabilities(context, registry, taskBearer);
   serveTools(context, registry, {
     version, ...guidance, results, taskBearer,
+    hasAdminAccess: async (ctx) => (await adminPrivileges.myStanding(ctx)).orgWidePrivileges.length > 0,
     responseHeaders: async (raw, workspace) => {
       const hsts = await hstsFor(raw, workspace);
       const headers: Record<string, string> = { ...apiSecurityHeaders };

@@ -3,7 +3,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { ExternalRecordReference, ResourceRef } from "@open-workspace/core/resource";
 import type { UsedSkill } from "@open-workspace/core/skills";
-import type { ContentRef, ContextEnvelope } from "@open-workspace/core/surface";
+import type { AdminSurfaceContext, ContentRef, ContextEnvelope } from "@open-workspace/core/surface";
 import type { AgentPersona } from "./agent.ts";
 import type { RunTime, TimeAsk, TimeFrame } from "./time.ts";
 
@@ -62,6 +62,8 @@ export interface ResolvedContext {
   refused: { ref: ResourceRef; reason: string }[];
   selection?: unknown;
   viewState?: unknown;
+  /** Structured operational context from Admin console pages (Part O.5). */
+  adminContext?: AdminSurfaceContext;
   /** Only for the resources kept. */
   contentRefs: ContentRef[];
   /** What Copilot sees here, in a sentence. */

@@ -883,4 +883,7 @@ export default {
   "workspace.attention.handedOver": "Item handed over.",
   "workspace.attention.snoozed": "Snoozed for later.",
   "workspace.attention.dismissed": "Item dismissed.",
+  "workspace.emergencyStop.active": "Emergency Stop is active",
+  "workspace.emergencyStop.detail": "All proactive agent wakes and automatic AIOps actions are paused until an administrator lifts it.",
+  "workspace.emergencyStop.manage": "Manage in Admin",
 } satisfies Record<string, string>;

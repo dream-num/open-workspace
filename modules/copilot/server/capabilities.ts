@@ -7,7 +7,7 @@ import { personalAgentSession, requirePrivateChat } from "./conversation.ts";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { usedSkillSchema } from "@open-workspace/core/skills";
 import { knowledgePassageSchema } from "@open-workspace/core/knowledge";
-import { CONTEXT_MAX_RESOURCES, contextEnvelopeSchema, type ContextEnvelope } from "@open-workspace/core/surface";
+import { adminSurfaceContextSchema, CONTEXT_MAX_RESOURCES, contextEnvelopeSchema, type ContextEnvelope } from "@open-workspace/core/surface";
 import { INSTRUCTIONS_MAX, chatActions, docActions, mailActions, sheetActions, slideActions, profileItems, promptInputs, runStates, stepOutcomes, type PromptInput, type StartRun } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { WeekDay } from "@open-workspace/core/localization";
@@ -168,6 +168,7 @@ const resolved: JsonSchema = {
     resources: { type: "array", items: { type: "object", required: ["ref", "may"], properties: { ref, name: { type: "string" }, kind: { type: "string" }, revision: { type: "number" }, may: { type: "object", properties: { read: { type: "boolean" }, edit: { type: "boolean" } } } } } },
     refused: { type: "array", items: { type: "object", required: ["ref", "reason"], properties: { ref, reason: { type: "string" } } } },
     selection: { description: "The selection, as the app's provider described it." }, viewState: { description: "What the surface shows, as the provider described it." },
+    adminContext: adminSurfaceContextSchema,
     contentRefs: { type: "array", items: { type: "object", properties: { resource: ref, capability: { type: "string" }, input: { type: "object" }, description: { type: "string" } } } },
     note: { type: "string" },
     time: { type: "object", description: "The time a run started now would read its prompt in: the clock, the caller's time zone, week rule and language, and the version of the context they were resolved from." },

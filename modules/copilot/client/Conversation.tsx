@@ -7,7 +7,7 @@ import { knowledgeCapabilities } from "@open-workspace/core/knowledge";
 import { UserText } from "@open-workspace/client-core/text";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
-import { describeSurface, insertSurfaceDraft, providerId, surfaceDraftTarget, surfaceGeneration, watchSurface } from "@open-workspace/client-core/surface";
+import { ADMIN_CONTEXT_PROVIDER, clearSecretaryFocus, consumeSecretaryPrompt, describeSurface, insertSurfaceDraft, providerId, surfaceDraftTarget, surfaceGeneration, watchSecretaryRequests, watchSurface } from "@open-workspace/client-core/surface";
 import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { capability, useAvailability, useOffered } from "./availability";
@@ -92,6 +92,29 @@ function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext
     <summary>{t("copilot.sight.driveDocuments", { count: resolved.resources.length })}</summary>
     <ul>{resolved.resources.map(({ ref, name }) => <li key={ref.id}>{name ?? ref.id}</li>)}</ul>
   </details>;
+  const adminCtx = resolved?.adminContext;
+  if (resolved && (adminCtx || resolved.providerId === ADMIN_CONTEXT_PROVIDER)) {
+    const label = adminCtx?.openIncidentId ? t("copilot.sight.adminIncident", { id: adminCtx.openIncidentId })
+      : adminCtx?.openAlertId ? t("copilot.sight.adminAlert", { id: adminCtx.openAlertId })
+      : adminCtx?.selectedSettingKey
+        ? (adminCtx.settingLocked
+          ? t("copilot.sight.adminSettingLocked", { key: adminCtx.selectedSettingKey, source: adminCtx.settingSource ?? "organization" })
+          : t("copilot.sight.adminSetting", { key: adminCtx.selectedSettingKey, source: adminCtx.settingSource ?? "organization" }))
+      : adminCtx?.selectedUserId ? t("copilot.sight.adminUser", { id: adminCtx.selectedUserId })
+      : adminCtx?.selectedDepartmentId ? t("copilot.sight.adminDepartment", { id: adminCtx.selectedDepartmentId })
+      : adminCtx?.selectedGroupId ? t("copilot.sight.adminGroup", { id: adminCtx.selectedGroupId })
+      : adminCtx?.selectedRoleId ? t("copilot.sight.adminRole", { id: adminCtx.selectedRoleId })
+      : t("copilot.sight.adminPage", { page: adminCtx?.page ?? "admin" });
+    return <p
+      className="cp-context cp-context-content"
+      role="status"
+      data-sight={resolved.sight}
+      data-admin-page={adminCtx?.page}
+      data-admin-setting={adminCtx?.selectedSettingKey}
+      data-admin-incident={adminCtx?.openIncidentId}
+      data-admin-alert={adminCtx?.openAlertId}
+    >{label}</p>;
+  }
   const text = !resolved ? t("copilot.sight.none")
     : resolved.providerId === providerId("drive", "documents") ? t("copilot.sight.chooseDocuments")
     : resolved.providerId === providerId("drive", "document") ? (driveDocument(resolved) ? t("copilot.sight.driveDocument", { name }) : t("copilot.sight.page"))
@@ -395,6 +418,19 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
   const mailbox = editor?.moduleId === "mail" && ["mail:mailbox", "mail:conversation"].includes(editor.surfaceId) ? routedMailbox() : undefined;
   const currentDoc = editor && (editor.providerId === providerId("office", "doc") || editor.providerId === providerId("office", "smartdoc")) ? editor.resources[0]?.ref.id : undefined;
   const [draft, setDraft] = useState("");
+  useEffect(() => {
+    if (setupStore || privateThread) return;
+    const take = () => {
+      const prompt = consumeSecretaryPrompt();
+      if (prompt) {
+        setDraft(prompt);
+        requestAnimationFrame(() => field.current?.focus());
+      }
+    };
+    take();
+    const stopWatch = watchSecretaryRequests(take);
+    return () => { stopWatch(); clearSecretaryFocus(); };
+  }, [setupStore, privateThread]);
   // Whether the draft holds words the person said and kept to review: sent after editing, it is still a spoken prompt.
   const [dictated, setDictated] = useState(false);
   const identity = sessionScope(who);

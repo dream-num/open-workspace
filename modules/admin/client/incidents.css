@@ -1,0 +1,32 @@
+/* AIOps Incidents, Daily Patrol & Emergency Stop controls (BP63 Part O). */
+.aiops-card { max-width: 1040px; margin-bottom: 24px; padding: 18px 22px; background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); display: flex; flex-direction: column; gap: 12px; }
+.aiops-card.active { border-color: var(--ow-color-error); background: color-mix(in srgb, var(--ow-color-error-container) 36%, var(--ow-color-surface)); }
+.aiops-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.aiops-card-title { display: flex; align-items: center; gap: 8px; margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.aiops-card-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+.aiops-severity { display: inline-flex; align-items: center; padding-block: 2px; padding-inline: 10px; border-radius: var(--ow-radius-12); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); text-transform: uppercase; white-space: nowrap; }
+.aiops-severity.p0 { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.aiops-severity.p1 { background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
+.aiops-severity.p2 { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+
+.aiops-badge { display: inline-flex; align-items: center; gap: 4px; padding-block: 2px; padding-inline: 10px; border-radius: var(--ow-radius-12); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); white-space: nowrap; }
+.aiops-badge.warn { background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
+.aiops-badge.danger { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.aiops-badge.ok { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
+
+.aiops-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.aiops-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.aiops-list-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-block: 10px; padding-inline: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); }
+.aiops-item-main { display: flex; flex-direction: column; gap: 2px; min-width: 200px; flex: 1; }
+.aiops-item-title { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+
+.aiops-subhead { margin: 16px 0 6px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.aiops-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.aiops-check-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding-block: 6px; padding-inline: 10px; border-radius: var(--ow-radius-6); background: var(--ow-color-surface-container-low); font-size: var(--ow-font-size-13); }
+.aiops-plan-card { padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.aiops-plan-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.aiops-explain-box { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); display: flex; flex-direction: column; gap: 6px; font-size: var(--ow-font-size-13); }
+.aiops-explain-layers { margin: 4px 0 0; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 3px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.aiops-button-danger { border-color: var(--ow-color-error); background: var(--ow-color-error); color: var(--ow-color-on-error); }
+.aiops-button-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-error) 88%, var(--ow-color-on-surface)); }

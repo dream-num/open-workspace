@@ -11,6 +11,7 @@ import { refreshLocalization, useLocalizationPreferences } from "./localization"
 import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { errorText, filePath } from "./shell";
 import { AttentionHost } from "./AttentionHost";
+import { EmergencyStopBanner } from "./EmergencyStopBanner";
 import { PanelHost } from "./panels";
 import { provideSurface } from "./surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
@@ -223,7 +224,7 @@ function WorkspacePage({ route }: { route: string }) {
     const back = parents.length ? filePath(parents[parents.length - 1]) : "#/files";
     // An editor is made for one form factor, so turning the phone into a desktop opens the file again.
     const View = viewFor(kind, form) ?? EditorShell;
-    return <><Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
+    return <><EmergencyStopBanner/><Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
       <View key={`${file.id}:${form}`} file={file} files={all} back={back} {...(returnTo ? { returnTo } : {})}/>
     </Suspense><PanelHost/><AttentionHost/></>;
   }
@@ -233,6 +234,7 @@ function WorkspacePage({ route }: { route: string }) {
   // A dedicated mobile page has its own component type. A shared page keeps its state on resize.
   const Page = pageFor(shown, form);
   return <>
+    <EmergencyStopBanner/>
     {PageIdentity && <PageIdentity>{identity =>
       <TabTitle title={identity ? `${appIdentityName(shown, identity)} - Open ${appName(shown)}` : tabTitle}/>
     }</PageIdentity>}

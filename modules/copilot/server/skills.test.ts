@@ -3,9 +3,10 @@ import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { BUILTIN_ROLE_SKILLS, ROLE_INSTRUCTIONS_LIMIT, SKILL_KIND, skillMarkdown } from "@open-workspace/core/skills";
 import type { WorkspaceFile } from "@open-workspace/core/files";
+import { serverSkills } from "@open-workspace/server-core/server-skills";
 import { memoryCopilot } from "./memory.ts";
 import { roleSkillBlock } from "./prompt.ts";
-import { builtinRoleSkill, createSkills } from "./skills.ts";
+import { builtinRoleSkill, createSkills, serverSkillsForRun } from "./skills.ts";
 
 function fakeDocuments() {
   const files = new Map<string, { file: WorkspaceFile; snapshot: unknown; revision: number }>();
@@ -168,4 +169,38 @@ test("organization role skill publishing replaces shipped skills, enforces tenan
   assert.equal((await skills.forRole("org-a", "host"))?.source, "workspace");
   // SKILL_KIND stays unchanged.
   assert.equal(SKILL_KIND, "skill");
+});
+
+test("serverSkillsForRun forwards adminAccess for BP57 specialist admins and enforces delegation.administer (BP63)", () => {
+  const registry = serverSkills("1.0.0");
+  registry.add("admin", new URL("../../admin/skills/", import.meta.url));
+  registry.add("mcp", new URL("../../../protocols/mcp/skills/", import.meta.url));
+
+  const memberBase = ctx("org-a", "specialist", "member");
+  const withoutAccess = serverSkillsForRun(registry, memberBase, "diagnose mail delivery");
+  assert.equal(withoutAccess.some((s) => s.name === "ops-mail-delivery"), false, "plain member must not see ops-* skills");
+
+  const withSpecialistAccess = serverSkillsForRun(registry, { ...memberBase, adminAccess: true }, "diagnose ops-mail-delivery");
+  const mailSkill = withSpecialistAccess.find((s) => s.name === "ops-mail-delivery");
+  assert.ok(mailSkill, "BP57 specialist admin (role: member, adminAccess: true) must see ops-* skills");
+  assert.ok(mailSkill.text, "matched ops-mail-delivery runbook must be expanded into full text");
+
+  const ownerNonAdminDelegation = ctx("org-a", "ada", "owner", {
+    delegation: { client: "viewer-app", name: "Viewer App", grant: "g-1" },
+  });
+  const blockedDelegated = serverSkillsForRun(registry, { ...ownerNonAdminDelegation, adminAccess: true }, "diagnose ops-mail-delivery");
+  assert.equal(
+    blockedDelegated.some((s) => s.name === "ops-mail-delivery"),
+    false,
+    "delegated app without administer must never see ops-* skills even for an owner",
+  );
+
+  const specialistAdminDelegation = ctx("org-a", "specialist", "member", {
+    delegation: { client: "ops-cli", name: "Ops CLI", grant: "g-2", administer: true },
+  });
+  const allowedDelegated = serverSkillsForRun(registry, { ...specialistAdminDelegation, adminAccess: true }, "diagnose ops-mail-delivery");
+  assert.ok(
+    allowedDelegated.some((s) => s.name === "ops-mail-delivery"),
+    "delegated app with administer and specialist adminAccess may see ops-* skills",
+  );
 });

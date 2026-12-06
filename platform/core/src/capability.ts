@@ -13,8 +13,8 @@ export type JsonSchema = { [keyword: string]: unknown };
 /** The ways in that can serve a capability. */
 export type Channel = "http" | "mcp" | "cli" | "automation";
 
-/** Modules use dotted noun/verb IDs. Spec-defined names include knowledge.search/answer, admin.me/whoCan, and authorization.review.byPerson/bySubject. */
-export const CAPABILITY_ID = /^(?:knowledge\.(?:search|answer)|admin\.(?:me|whoCan)|authorization\.review\.(?:byPerson|bySubject)|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
+/** Modules use dotted noun/verb IDs. Spec-defined names include knowledge.search/answer, admin.me/whoCan, admin.context.explainSetting, and authorization.review.byPerson/bySubject. */
+export const CAPABILITY_ID = /^(?:knowledge\.(?:search|answer)|admin\.(?:me|whoCan|context\.explainSetting)|authorization\.review\.(?:byPerson|bySubject)|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
 
 /** The module's description of one grantable act. Undo names the capability that reverses it. */
 export interface CapabilityAct {

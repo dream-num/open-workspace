@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
+import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ArrowLeft, Bolt, Building, Lock, RefreshCw, Users as GroupIcon, UserMinus } from "@open-workspace/client-core/ui/icons";
@@ -98,6 +99,11 @@ function GroupPage({ id }: { id: string }) {
   const [editingDynamic, setEditingDynamic] = useState<DynamicGroupDetail | undefined>();
   const [deleting, setDeleting] = useState(false);
   const [failure, setFailure] = useState("");
+  useEffect(() => provideAdminSurface({
+    app: "admin",
+    page: here.slice("#/admin/p/".length),
+    selectedGroupId: id,
+  }, `${here}/${encodeURIComponent(id)}`, "editor"), [id]);
   const group = groups.answer?.find((each) => each.id === id);
   const isDepartmentGroup = group?.kind === "department";
   const isDynamicGroup = group?.kind === "dynamic";

@@ -4,6 +4,7 @@ import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { Modal } from "@open-workspace/client-core/shell";
+import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import {
   Archive, Building, ChevronDown, ChevronRight, FolderInput, FolderPlus, GitBranch, MessageSquare, PenLine, Plus, RefreshCw, ShieldCheck, Upload, Users as UsersIcon,
 } from "@open-workspace/client-core/ui/icons";
@@ -108,6 +109,12 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
   useEffect(() => {
     if (routeDeptId) setSelectedId(routeDeptId);
   }, [routeDeptId]);
+
+  useEffect(() => provideAdminSurface({
+    app: "admin",
+    page: unitsPath.slice("#/admin/p/".length),
+    ...(selectedId ? { selectedDepartmentId: selectedId } : {}),
+  }, selectedId ? `${unitsPath}/${encodeURIComponent(selectedId)}` : unitsPath, "editor"), [selectedId]);
 
   const selectDepartment = useCallback((id: string) => {
     setSelectedId(id);

@@ -1296,4 +1296,13 @@ export default {
   "copilot.adminControls.cadence.peakRate": "Peak wakes / minute",
   "copilot.adminControls.cadence.recommendedConcurrency": "Recommended concurrency",
   "copilot.adminControls.cadence.queueWait": "Estimated queue wait",
+  "copilot.sight.adminPage": "Viewing Admin page: {page}",
+  "copilot.sight.adminSetting": "Admin setting: {key} (source: {source})",
+  "copilot.sight.adminSettingLocked": "Admin setting: {key} (source: {source}, locked)",
+  "copilot.sight.adminIncident": "Admin incident: {id}",
+  "copilot.sight.adminAlert": "Security alert: {id}",
+  "copilot.sight.adminUser": "Admin directory user: {id}",
+  "copilot.sight.adminDepartment": "Admin department: {id}",
+  "copilot.sight.adminGroup": "Admin group: {id}",
+  "copilot.sight.adminRole": "Admin role: {id}",
 } satisfies Record<string, string>;

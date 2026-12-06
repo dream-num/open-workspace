@@ -7,6 +7,7 @@
   "exports": {
     "./AccountMenu": "./src/AccountMenu.tsx",
     "./ConsentItems": "./src/ConsentItems.tsx",
+    "./EmergencyStopBanner": "./src/EmergencyStopBanner.tsx",
     "./FileDetails": "./src/FileDetails.tsx",
     "./Miniature": "./src/Miniature.tsx",
     "./account": "./src/account.ts",

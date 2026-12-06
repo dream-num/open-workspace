@@ -142,13 +142,14 @@ export function absentMeetingRecaps(options: {
     const proactiveOn = (await configuration.value<boolean>(PROACTIVE_RULE, placesOf(workspace, person))) !== false;
     const paused = (await agents.pausedAt(workspace, person)) !== undefined;
     const currentWork = await repository.work(workspace, person);
-    const agentWorksOnOwn = Boolean(agent && proactiveOn && !paused && currentWork?.stoppedAt === undefined);
+    const idleReason = await work.idle(personCtx);
+    const agentWorksOnOwn = Boolean(agent && proactiveOn && !paused && currentWork?.stoppedAt === undefined && !idleReason);
 
     if (agentWorksOnOwn && agent) {
       await repository.atomically(async (store) => {
         const latestAgent = await store.agent(workspace, person);
         const latestWork = await store.work(workspace, person);
-        if (!latestAgent || latestWork?.stoppedAt !== undefined) return;
+        if (!latestAgent || latestWork?.stoppedAt !== undefined || await work.idle(personCtx)) return;
         await work.conversation.deliver(store, personCtx, latestAgent, {
           id: noticeId,
           at,

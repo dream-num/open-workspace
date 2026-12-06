@@ -22,7 +22,7 @@ export const skinClasses: readonly string[] = [
   "editor-titlerow", "editor-toast", "editor-tool", "editor-view-only", "emb-back", "emb-canvas", "emb-editor", "emb-file",
   "emb-files", "emb-message", "emb-picker", "emb-primary", "emb-search", "emb-tabs", "error", "expanded", "file-cover",
   "file-cover-icon", "gc-count", "gc-description", "gc-hidden", "gc-member", "gc-members", "gc-name", "group", "icon-button", "label", "labeled", "list", "me", "menus-hidden", "message", "move-list",
-  "move-place", "nested", "open", "ow-checkbox", "ow-colors", "ow-iw", "ow-iw-actions", "ow-iw-alert", "ow-iw-badges",
+  "move-place", "nested", "open", "ow-checkbox", "ow-colors", "ow-estop-banner", "ow-estop-link", "ow-estop-reason", "ow-estop-text", "ow-iw", "ow-iw-actions", "ow-iw-alert", "ow-iw-badges",
   "ow-iw-btn", "ow-iw-card", "ow-iw-check", "ow-iw-code", "ow-iw-dialog", "ow-iw-err", "ow-iw-field", "ow-iw-grid",
   "ow-iw-hint", "ow-iw-info", "ow-iw-job-head", "ow-iw-job-title", "ow-iw-lead", "ow-iw-ok", "ow-iw-pill",
   "ow-iw-section-head", "ow-iw-stat", "ow-iw-stats", "ow-iw-tab", "ow-iw-table", "ow-iw-table-wrap", "ow-iw-tabs",

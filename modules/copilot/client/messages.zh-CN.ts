@@ -1303,4 +1303,13 @@ export default {
   "copilot.adminControls.cadence.peakRate": "峰值每分钟唤醒数",
   "copilot.adminControls.cadence.recommendedConcurrency": "建议队列并发度",
   "copilot.adminControls.cadence.queueWait": "预计队列等待时长",
+  "copilot.sight.adminPage": "正在查看管理页面：{page}",
+  "copilot.sight.adminSetting": "管理设置：{key}（来源：{source}）",
+  "copilot.sight.adminSettingLocked": "管理设置：{key}（来源：{source}，已锁定）",
+  "copilot.sight.adminIncident": "运维事件：{id}",
+  "copilot.sight.adminAlert": "安全警报：{id}",
+  "copilot.sight.adminUser": "目录用户：{id}",
+  "copilot.sight.adminDepartment": "部门：{id}",
+  "copilot.sight.adminGroup": "群组：{id}",
+  "copilot.sight.adminRole": "角色：{id}",
 } satisfies Record<string, string>;

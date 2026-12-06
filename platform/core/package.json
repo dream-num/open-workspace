@@ -10,6 +10,7 @@
     "./address-book": "./src/address-book.ts",
     "./admin-reports": "./src/admin-reports.ts",
     "./admin-roles": "./src/admin-roles.ts",
+    "./aiops": "./src/aiops.ts",
     "./approvals": "./src/approvals.ts",
     "./attention": "./src/attention.ts",
     "./org-roles": "./src/org-roles.ts",

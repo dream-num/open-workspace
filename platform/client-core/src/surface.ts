@@ -1,4 +1,7 @@
-import { GENERAL_CONTEXT, type ContentRef, type ContextEnvelope } from "@open-workspace/core/surface";
+import { ADMIN_CONTEXT_PROVIDER, GENERAL_CONTEXT, type AdminSurfaceContext, type ContentRef, type ContextEnvelope } from "@open-workspace/core/surface";
+import { ensurePanelOpen } from "./panels";
+
+export { ADMIN_CONTEXT_PROVIDER, type AdminSurfaceContext };
 
 /*
  * What the person has open, for a reader such as Copilot's panel (context protocol, platform/core/src/surface.ts). The
@@ -29,7 +32,7 @@ export const providerId = (module: string, surface: string) => `${module}.${surf
 export const capability = (id: string, input: Record<string, unknown>, description: string): Omit<ContentRef, "resource"> => ({ capability: id, input, description });
 
 type Provider = () => SurfaceDescription;
-const levels = { page: 0, editor: 1 } as const;
+const levels = { page: 0, section: 1, editor: 2, focus: 3 } as const;
 const providers: { provider: Provider; level: number; visit: symbol; insertDraft?: (text: string) => boolean }[] = [];
 const listeners = new Set<() => void>();
 let generation = 0;
@@ -81,4 +84,73 @@ export function surfaceDraftTarget(): symbol | undefined {
 export function insertSurfaceDraft(visit: symbol, text: string): boolean {
   const current = providers.at(-1);
   return current?.visit === visit && current.insertDraft?.(text) === true;
+}
+
+/**
+ * Publishes structured Admin console context (BP63 O.5) onto the active surface protocol so Copilot
+ * automatically receives the current Admin page, selected setting/source/lock, incident, alert,
+ * user, group, department, or role.
+ */
+export function provideAdminSurface(
+  adminContext: AdminSurfaceContext,
+  surfaceId?: string,
+  level: "section" | "editor" | "focus" = "editor",
+): () => void {
+  const resolvedSurfaceId = surfaceId ?? (typeof window !== "undefined" ? (window.location.hash || "#/admin") : "#/admin");
+  return provideSurface(() => ({
+    moduleId: "admin",
+    surfaceId: resolvedSurfaceId,
+    resources: [],
+    providerId: ADMIN_CONTEXT_PROVIDER,
+    viewState: adminContext,
+    adminContext,
+    extensions: { admin: adminContext },
+  }), level);
+}
+
+let secretaryFocusRelease: (() => void) | undefined;
+let secretaryPrompt: string | undefined;
+const secretaryListeners = new Set<() => void>();
+let hashListenerBound = false;
+
+/** Removes any item-specific Admin focus set by "Ask the secretary". */
+export function clearSecretaryFocus(): void {
+  if (secretaryFocusRelease) {
+    const release = secretaryFocusRelease;
+    secretaryFocusRelease = undefined;
+    release();
+  }
+}
+
+/**
+ * Opens the Copilot secretary panel with an Admin item's full `ContextEnvelope` pre-attached
+ * and an optional prompt pre-filled in the composer (BP63 O.5).
+ */
+export function askSecretary(options: {
+  adminContext: AdminSurfaceContext;
+  surfaceId?: string;
+  prompt?: string;
+}): void {
+  if (!hashListenerBound && typeof window !== "undefined") {
+    hashListenerBound = true;
+    window.addEventListener("hashchange", clearSecretaryFocus);
+  }
+  clearSecretaryFocus();
+  secretaryFocusRelease = provideAdminSurface(options.adminContext, options.surfaceId, "focus");
+  secretaryPrompt = options.prompt;
+  for (const listener of secretaryListeners) listener();
+  ensurePanelOpen("copilot");
+}
+
+/** Returns and clears any pending prompt passed by `askSecretary`. */
+export function consumeSecretaryPrompt(): string | undefined {
+  const next = secretaryPrompt;
+  secretaryPrompt = undefined;
+  return next;
+}
+
+/** Notifies Copilot whenever `askSecretary` attaches a new Admin item or prompt. */
+export function watchSecretaryRequests(listener: () => void): () => void {
+  secretaryListeners.add(listener);
+  return () => secretaryListeners.delete(listener);
 }

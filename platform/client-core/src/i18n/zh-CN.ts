@@ -885,4 +885,7 @@ export default {
   "workspace.attention.handedOver": "已转交给同事。",
   "workspace.attention.snoozed": "已延后提醒。",
   "workspace.attention.dismissed": "已忽略此事项。",
+  "workspace.emergencyStop.active": "全组织紧急停止已生效",
+  "workspace.emergencyStop.detail": "在管理员解除前，所有主动智能体唤醒和自动 AIOps 运维操作均已暂停。",
+  "workspace.emergencyStop.manage": "前往管理控制台处理",
 } satisfies Record<string, string>;

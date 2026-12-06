@@ -16,3 +16,10 @@ bdi { unicode-bidi: isolate; }
 @media print {
   .editor-shell[data-print-restricted] { display: none; }
 }
+
+/* Persistent organization-wide Emergency Stop banner (BP63 O.6). */
+.ow-estop-banner { position: sticky; top: 0; z-index: 950; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-block: 8px; padding-inline: 16px; background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); border-bottom: 1px solid var(--ow-color-error); font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); }
+.ow-estop-text { flex: 1; min-width: 200px; }
+.ow-estop-reason { font-weight: var(--ow-font-weight-medium); }
+.ow-estop-link { flex: none; padding-block: 4px; padding-inline: 12px; border: 1px solid currentColor; border-radius: var(--ow-radius-pill); color: inherit; font-weight: var(--ow-font-weight-medium); text-decoration: none; white-space: nowrap; }
+.ow-estop-link:hover { background: color-mix(in srgb, currentColor 10%, transparent); }

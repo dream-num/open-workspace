@@ -115,6 +115,8 @@ export const PROACTIVE_RULE = "copilot.agentProactive";
 export const MEMORY_RULE = "copilot.agentMemory";
 /** Mail that leaves the organization: a mail capability whose effect is external. */
 export const OUTSIDE_MAIL_RULE = "copilot.agentOutsideMail";
+/** Submitting a form response on the person's behalf (BP56 C.4: ask-list by default so the agent shows answers first). */
+export const FORM_SUBMIT_RULE = "copilot.agentSubmitForms";
 export const NAMES_SETTING = "copilot.agentNames";
 
 /**
@@ -192,7 +194,7 @@ export const SPACE_ACT_RULES: Readonly<Record<string, string>> = {
 
 /** Every rule's setting, in the order the settings show them. */
 export const agentRuleKeys = [
-  AUTONOMY_RULE, PROACTIVE_RULE, MEMORY_RULE, ...Object.values(actRuleKeys), OUTSIDE_MAIL_RULE,
+  AUTONOMY_RULE, PROACTIVE_RULE, MEMORY_RULE, ...Object.values(actRuleKeys), OUTSIDE_MAIL_RULE, FORM_SUBMIT_RULE,
   ...agentChannels.map(speakRuleKey), ...agentApps.map(appRuleKey), ...Object.values(APPOINTMENT_RULES),
   ...Object.values(MEETING_POLICY_RULES), ...Object.values(SPACE_POLICY_RULES),
 ];

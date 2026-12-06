@@ -39,6 +39,11 @@ export interface Documents {
    */
   upload(caller: Caller, source: string, file: { name: string; parentId: string | null; mediaType: string }, bytes: Uint8Array, publication: { created(entry: WorkspaceFile): Promise<void>; previous(): Promise<string | undefined> }): Promise<WorkspaceFile>;
   /**
+   * Stores direct bytes as an uploaded Drive file owned by `caller` inside `parentId` (e.g., Form file-upload
+   * question responses placed into the form owner's dedicated uploads folder). Enforces quotas and size limits.
+   */
+  putUpload?(caller: Caller, file: { name: string; parentId: string | null; mediaType: string }, bytes: Uint8Array, options?: { maxBytes?: number; onCreated?: (entry: WorkspaceFile) => Promise<void> }): Promise<WorkspaceFile>;
+  /**
    * Stores new content for a file, the way an editor's save does. `base` is the revision the content was
    * made from: when the file has been saved by someone else since, this fails with a CatalogError whose
    * message is CHANGED_ELSEWHERE (platform/core/src/files.ts) and stores nothing.

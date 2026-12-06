@@ -1,14 +1,22 @@
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { baseChanges, fieldTypes, MOST, openBase, PAGE, previewOf, readTable, reshapeBase, writeRecords, type Base, type BaseChange, type RecordInput } from "./bases.ts";
+import { findLockedTargetRecords } from "./forms-port.ts";
 import { capability, command, id, kinds, present, query } from "./define.ts";
 import type { ToolKit } from "./kit.ts";
 import type { UnitKind } from "./session.ts";
 
 /* The tools for smart tables (T1): what a person does in a Base's grid, its tables and its fields. */
 
+const snapshotOf = new WeakMap<Base, unknown>();
+
 const bases: UnitKind<Base> = {
   type: kinds.base,
-  open: (api, file, snapshot) => openBase(api, file.id, file.name, snapshot),
+  open: (api, file, snapshot) => {
+    const unit = openBase(api, file.id, file.name, snapshot);
+    snapshotOf.set(unit, snapshot);
+    return unit;
+  },
   save: (base) => base.save(),
   preview: previewOf,
 };
@@ -82,7 +90,21 @@ export function baseTools(kit: ToolKit): Capability[] {
       },
     }, async ({ id: given, table: which, records, delete: remove }, context) => {
       const file = await kit.fileOf(context, given, "base");
-      return kit.change(context, "office.base.write", file, bases, (_api, base) => writeRecords(base, present(which), records, remove));
+      return kit.change(context, "office.base.write", file, bases, (_api, base) => {
+        const snapshot = snapshotOf.get(base) ?? base.save();
+        const tables = base.getTables();
+        const tableName = present(which);
+        const targetTable = tableName === undefined
+          ? tables[0]
+          : (base.getTableById(tableName) ?? base.getTableByName(tableName) ?? tables.find((t) => t.getName().toLowerCase() === tableName.toLowerCase()));
+        if (targetTable) {
+          const locked = findLockedTargetRecords(snapshot, targetTable.getId(), records ?? [], remove ?? []);
+          if (locked.length) {
+            throw new WorkspaceError("forbidden", `Record ${locked[0]} is locked read-only (graded quiz or closed form) and cannot be edited or deleted.`);
+          }
+        }
+        return writeRecords(base, tableName, records, remove);
+      });
     }),
     capability<{ id: string; change: BaseChange; table?: string; field?: string; name?: string; type?: string; options?: string[] }>({
       ...command, id: "office.base.reshape", idempotent: false,

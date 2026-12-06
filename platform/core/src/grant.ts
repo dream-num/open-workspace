@@ -118,6 +118,9 @@ const resourceKindFlags = {
   "sites.binding": true, // A Site's binding to a spreadsheet, including the records it exposes.
   "sites.proposal": true, // A proposed change awaiting review by a Site editor.
   "sites.home": true, // An organization's designated home Site and its navigation and publishers.
+  "forms.form": true, // A Form bound 1:1 to a smart table, its questions, sections, theme, quiz rules and publishing settings.
+  "forms.response": true, // A single response submitted to a Form, its answers, score and grading state.
+  "forms.policy": true, // Organization, department and group policy settings governing Forms publishing, anonymity, uploads and retention.
   "knowledge.profile": true, // A person’s own evidence for expertise suggestions.
   "knowledge.notebook": true, // A research notebook, its selected sources and its saved briefing notes.
   "knowledge.source": true, // An indexed source against which Knowledge may search.

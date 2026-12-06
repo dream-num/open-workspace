@@ -21,6 +21,8 @@ export interface FileLabelDefinitionSummary {
 export interface FileLabelsPort {
   /** Lists active organization sensitivity label definitions. */
   listDefinitions(workspace: string): Promise<FileLabelDefinitionSummary[]>;
+  /** Lists sensitivity labels currently attached to a file (BP30/BP56: enforces noExternalSharing before public publishing). */
+  fileLabels?(workspace: string, fileId: string): Promise<{ labelId: string; labelName: string; rules?: LabelPolicyRules }[]>;
   /** Attaches an active organization sensitivity label to a Drive file written by a labelled data node (BP52 section 4.2). */
   attachLabel(
     caller: Caller,

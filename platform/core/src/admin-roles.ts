@@ -188,6 +188,7 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
       "calendar.resources.manage",
       "contacts.external.manage",
       "sites.home.manage",
+      "forms.policy.manage",
       "automation.flows.manage",
       "automation.connections.manage",
       "copilot.agents.manage",

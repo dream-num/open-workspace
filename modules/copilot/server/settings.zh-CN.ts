@@ -7,6 +7,11 @@ export default {
     description: "选择智能体在工作区外执行操作时应遵循的规则：禁止、先询问或允许。",
     options: { "allowed": "允许", "ask": "先询问", "forbidden": "禁止" },
   },
+  "copilot.agentSubmitForms": {
+    label: "智能体提交表单",
+    description: "选择智能体代表用户提交表单答复时的规则：默认先询问（提交前展示内容）、允许或禁止。",
+    options: { "allowed": "允许", "ask": "先询问", "forbidden": "禁止" },
+  },
   "copilot.agentHearsMeetings": {
     label: "允许智能体收听会议（规则）",
     description: "已委任的智能体是否可以收听实时通话。默认开启，除非上级将其关闭。",

@@ -84,6 +84,25 @@ export class FormsPublicRateLimiter {
     return fresh.length;
   }
 
+  /** Atomically checks a single bucket and records the hit if under limit. */
+  check(
+    key: string,
+    limit: number,
+    nowMs: number,
+  ): { allowed: true; count: number } | { allowed: false; retryAfterSeconds: number } {
+    const cutoff = nowMs - this.windowMs;
+    this.maybeSweep(cutoff, nowMs);
+    const active = this.activeFor(key, cutoff);
+    if (active.length >= limit) {
+      this.putLru(key, active);
+      const oldest = active[0] ?? nowMs;
+      return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((oldest + this.windowMs - nowMs) / 1000)) };
+    }
+    active.push(nowMs);
+    this.putLru(key, active);
+    return { allowed: true, count: active.length };
+  }
+
   /** Atomically checks two buckets (e.g. per-IP and per-form) and records the hit only if BOTH are under limit. */
   checkTwo(
     keyA: string,

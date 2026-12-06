@@ -34,15 +34,16 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
   internal: 500,
 };
 
-function sendError(reply: FastifyReply, error: unknown) {
-  if (isWorkspaceError(error)) {
+function sendError(request: FastifyRequest, reply: FastifyReply, error: unknown) {
+  reply.header("Cache-Control", "no-store");
+  if (isWorkspaceError(error) && error.code !== "internal") {
     const body = error.toBody();
     const code = HTTP_STATUS[error.code] ?? 500;
     if (body.retryAfter !== undefined) reply.header("Retry-After", String(body.retryAfter));
     return reply.code(code).send(body);
   }
-  const message = error instanceof Error ? error.message : String(error);
-  return reply.code(500).send({ code: "internal", message });
+  request.log.error(error, "Unhandled forms route error.");
+  return reply.code(500).send({ code: "internal", message: "An internal error occurred." });
 }
 
 export function registerFormsRoutes(options: {
@@ -65,7 +66,7 @@ export function registerFormsRoutes(options: {
     try {
       return await service.getPublicForm(request.params.token, ipOf(request));
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(request, reply, error);
     }
   });
 
@@ -80,7 +81,7 @@ export function registerFormsRoutes(options: {
     try {
       return await service.issuePublicChallenge(request.params.token, ipOf(request));
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(request, reply, error);
     }
   });
 
@@ -118,7 +119,7 @@ export function registerFormsRoutes(options: {
         requestId,
       });
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(request, reply, error);
     }
   });
 
@@ -162,7 +163,7 @@ export function registerFormsRoutes(options: {
         bytes,
       });
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(request, reply, error);
     }
   });
 
@@ -201,7 +202,7 @@ export function registerFormsRoutes(options: {
       const baseHash = info.form?.publicToken ? `#/public-forms/${info.form.publicToken}` : `#/forms/${source.id}/respond`;
       return { query, url: query ? `${baseHash}?${query}` : baseHash };
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(request, reply, error);
     }
   });
 }

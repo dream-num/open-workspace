@@ -45,13 +45,22 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
     },
     waiting: (on, queue, workspace) => workspace === undefined
       ? count(on, `SELECT COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state IN (${WAITING})`, [queue])
-      : count(on, `SELECT COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state IN (${WAITING}) AND workspace_id = $2`, [queue, workspace]),
+      : count(on, `SELECT COALESCE(SUM(CASE WHEN workspace_id = $2 THEN 1 ELSE 0 END), 0)::integer AS n FROM tasks WHERE queue = $1 AND state IN (${WAITING})`, [queue, workspace]),
     async ahead(on, task, at, share) {
       const result = await on.query<TaskPositionCounts>(taskPositionCountsSql("$1", "$2"), [at, task.id]);
       return positionFromCounts(task.workspace, share, result.rows);
     },
-    due: (on, queue, now, limit, saturated = []) => rows(on, `SELECT * FROM tasks WHERE queue = $1 AND ((state IN (${WAITING}) AND run_after <= $2) OR (state = 'running' AND lease_until < $2))
-      AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3`, [queue, now, limit, saturated]),
+    // Use per-state UNION ALL branches so PostgreSQL seeks tasks_due (queue, state, priority, created_at)
+    // and never scans historical done/failed/cancelled rows under sustained 1-minute wake load (BP64 Step S.2).
+    due: (on, queue, now, limit, saturated = []) => rows(on, `SELECT * FROM (
+      (SELECT * FROM tasks WHERE queue = $1 AND state = 'queued' AND run_after <= $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
+      UNION ALL
+      (SELECT * FROM tasks WHERE queue = $1 AND state = 'waiting' AND run_after <= $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
+      UNION ALL
+      (SELECT * FROM tasks WHERE queue = $1 AND state = 'retrying' AND run_after <= $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
+      UNION ALL
+      (SELECT * FROM tasks WHERE queue = $1 AND state = 'running' AND lease_until < $2 AND workspace_id <> ALL($4::text[]) ORDER BY priority, created_at, id LIMIT $3)
+    ) AS due_tasks ORDER BY priority, created_at, id LIMIT $3`, [queue, now, limit, saturated]),
     async running(on, queue, now) {
       const found = await on.query<{ workspace_id: string; n: number }>(
         "SELECT workspace_id, COUNT(*)::integer AS n FROM tasks WHERE queue = $1 AND state = 'running' AND lease_until >= $2 GROUP BY workspace_id", [queue, now]);

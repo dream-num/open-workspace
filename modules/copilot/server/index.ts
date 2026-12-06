@@ -1,4 +1,5 @@
 import { CAPABILITY_ID } from "@open-workspace/core/capability";
+import { isWorkspaceError } from "@open-workspace/core/errors";
 import { translateSettings } from "@open-workspace/core/configuration";
 import { SPACE_AGENT_RUNS } from "@open-workspace/server-core/space-agents";
 import { SPACE_MEETING_PLANNER } from "@open-workspace/server-core/space-meetings";
@@ -630,14 +631,22 @@ export const copilot: ServerModule = {
       try {
         await runs.read(request.params.id, context);
       } catch (error) {
-        return reply.code(404).send({ code: "not_found", message: error instanceof Error ? error.message : String(error) });
+        if (!isWorkspaceError(error) || error.code === "internal") throw error;
+        return reply.code(error.code === "forbidden" ? 403 : 404).send(error.toBody());
       }
       const last = request.headers["last-event-id"];
       const after = Number(request.query.after ?? (typeof last === "string" && /^\d+$/.test(last) ? last : 0));
       const stop = new AbortController();
       reply.hijack();
       const raw = reply.raw;
-      raw.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+      raw.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      });
       raw.write(": following\n\n");
       // A comment now and then keeps proxies from closing a quiet stream while the run waits.
       const alive = setInterval(() => raw.write(": still here\n\n"), 15_000);

@@ -591,6 +591,9 @@ export function createAdminPrivilegeService(options: {
         // Self-service exceptions explicitly permitted for non-admin members on admin-tagged queries.
         if (definition.id === "admin.setting.list" && inputRecord.scope === "user") return { mode: "bypass" };
         if (definition.id === "admin.role.assignment.list" && inputRecord.mine === true) return { mode: "bypass" };
+        // `drive.samples.ensure` validates its empty-object schema first, returns an existing personal sample set
+        // (with `checklistUpdates: "paused"`) to a demoted former admin, and delegates new provisioning auth to `admin.setup.get`.
+        if (definition.id === "drive.samples.ensure") return { mode: "bypass" };
 
         // Delegated OAuth/MCP apps must explicitly carry the `administer` permission to invoke administrative capabilities.
         if (context.delegation && !context.delegation.administer) {

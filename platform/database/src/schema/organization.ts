@@ -483,6 +483,7 @@ export const organizationMigrations: Migration[] = [{
   name: "organization role separation of duties conflicts and data node role subject",
   sqlite: orgRoleConflictsTable("INTEGER", "") + widenDataNodeGrantsSubjectSqlite,
   postgres: orgRoleConflictsTable("BIGINT", ' COLLATE "C"') + widenDataNodeGrantsSubjectPostgres,
+  removes: { since: "0.1.0" },
   dataMigration: {
     strategy: "copy-table",
     description: "Widen automation_data_node_grants.subject_kind CHECK constraint to allow organization.role while preserving all existing grants and parent-child hierarchy.",

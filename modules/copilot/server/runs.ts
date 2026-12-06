@@ -340,10 +340,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   halt(workspace: string, person: string, reason: string): number;
   /** What the agent is doing on its own now. */
   current(workspace: string, person: string): CurrentWork[];
-  close(): void;
+  close(): Promise<void>;
 } {
   const { repository, registry, provider, contexts, profiles, events, memberships } = options;
   const now = options.now ?? Date.now;
+  let closed = false;
+  const pendingCaptures = new Set<Promise<unknown>>();
   async function requireEnabled(workspace: string) {
     if (options.isOn && !await options.isOn(workspace)) throw new WorkspaceError("not_enabled", "Copilot is turned off in this organization.");
   }
@@ -1208,7 +1210,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const key = runKey(record.workspace, record.id);
     setTimeout(() => { if (lives.get(key) === live) lives.delete(key); }, KEEP_MS).unref?.();
     // BP54: push structure-only (or opt-in department content) trajectory capture without blocking the run; never capture guests.
-    if (options.learningCapture && record.state === "done" && live.base.actor.kind === "person" && live.base.role !== "guest") {
+    if (!closed && options.learningCapture && record.state === "done" && live.base.actor.kind === "person" && live.base.role !== "guest") {
       const doneSteps = record.steps.filter((s) => s.capability !== ANSWER_TOOL);
       const capabilityIds = [...new Set(doneSteps.filter((s) => s.outcome === "done").map((s) => s.capability))];
       const approvals = doneSteps.map((s) => ({
@@ -1222,7 +1224,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       ])];
       const hasDeclined = approvals.some((a) => a.decision === "declined");
       const hasApproved = approvals.some((a) => a.decision === "approved");
-      void options.learningCapture.recordTrajectory(live.base, {
+      const captureTask = options.learningCapture.recordTrajectory(live.base, {
         app: "copilot",
         outcome: hasApproved ? "approved" : hasDeclined ? "declined" : "accepted",
         ...(live.modelSource ? { modelId: live.modelSource.model, provider: live.modelSource.provider } : {}),
@@ -1246,6 +1248,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           })),
         },
       }).catch(() => undefined);
+      pendingCaptures.add(captureTask);
+      void captureTask.finally(() => pendingCaptures.delete(captureTask));
     }
   }
 
@@ -1885,10 +1889,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       return ended;
     },
 
-    close() {
+    async close() {
+      closed = true;
       unlisten?.();
       resumed?.();
       for (const live of lives.values()) stop(live);
+      if (pendingCaptures.size) await Promise.allSettled([...pendingCaptures]);
     },
   };
   return runs;

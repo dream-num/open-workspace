@@ -466,10 +466,15 @@ function OrganizationConsole({ app, route }: AppPageProps) {
     return pickLocalized(english, display?.translations, locale, `admin.module.${id}`);
   }, [displayByModule, locale]);
 
+  const hasFilesModule = useMemo(() => (settings ?? []).some((setting) => setting.module === "files"), [settings]);
+  // The files and drive server modules both belong to Drive in Admin (matching Overview in console.tsx),
+  // so group `drive.*` settings under `#/admin/files` instead of rendering two identical "Drive" links.
+  const settingGroup = useCallback((id: string) => (id === "drive" && hasFilesModule ? "files" : id), [hasFilesModule]);
+
   const modules = useMemo(() => {
-    const ids = [...new Set((settings ?? []).map((setting) => setting.module))];
+    const ids = [...new Set((settings ?? []).map((setting) => settingGroup(setting.module)))];
     return ids.sort((left, right) => moduleName(left).localeCompare(moduleName(right), locale));
-  }, [settings, locale, moduleName]);
+  }, [settings, locale, moduleName, settingGroup]);
   // A page for the deployment's administrators is not offered to an organization's.
   const principal = useSession()?.principal;
   const deployment = Boolean(principal?.scopes.includes("admin"));
@@ -482,7 +487,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const searchVersion = settings?.filter(setting => searchSettings.includes(setting.key)).map(setting => setting.own?.version).join(",");
   const listed = (settings ?? []).filter(setting => deployment || organizationSearchSettings.includes(setting.key) || !searchSettings.includes(setting.key)).filter((setting) => words
     ? `${label(setting, locale)} ${description(setting, locale)} ${setting.key}`.toLowerCase().includes(words)
-    : setting.module === module && !minuteFallbacks.has(setting.key));
+    : settingGroup(setting.module) === settingGroup(module) && !minuteFallbacks.has(setting.key));
   // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.
   const pageId = module === "p" ? route.split("/")[3] ?? "" : "";
   const page = pageId ? pages.find((entry) => entry.id === pageId) : undefined;
@@ -523,7 +528,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
           <h2>{sectionName(section)}</h2>
           <ul>{pages.filter((entry) => entry.section === section).map((entry) => <li key={entry.id}>
             <a href={entry.href} className={entry.planned !== undefined ? "planned" : undefined}>{name(entry)}</a>
-            {entry.href.startsWith("#/admin/p/") ? null : <span>{t("admin.settingCount", { count: (settings ?? []).filter((setting) => setting.module === entry.href.split("/")[2]).length })}</span>}
+            {entry.href.startsWith("#/admin/p/") ? null : <span>{t("admin.settingCount", { count: (settings ?? []).filter((setting) => settingGroup(setting.module) === entry.href.split("/")[2]).length })}</span>}
           </li>)}</ul>
         </section>)}
       </div>
@@ -533,7 +538,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       : page ? <Planned entry={page}/>
       : <p className="ad-message">{t("admin.noPage")}</p>)}
     {/* A module's own settings page: what it contributes, then its settings as the console draws any module's. */}
-    {contributed && settings && settingsModuleOf(contributed.id) && settings.filter((setting) => setting.module === settingsModuleOf(contributed.id) && !contributed.managedSettings?.includes(setting.key) && !minuteFallbacks.has(setting.key))
+    {contributed && settings && settingsModuleOf(contributed.id) && settings.filter((setting) => settingGroup(setting.module) === settingsModuleOf(contributed.id) && !contributed.managedSettings?.includes(setting.key) && !minuteFallbacks.has(setting.key))
       .map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
         setting={setting} onSaved={load} workspace={principal?.workspace?.id}/>)}
     {pageId === groupPageId && groupFromRoute(route) && <GroupPolicy key={route} groupId={groupFromRoute(route)!} workspace={principal?.workspace?.id}/>}

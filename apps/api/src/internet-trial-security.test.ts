@@ -24,6 +24,7 @@ import { SECRET_PREFIX } from "@open-workspace/core/subscription";
 import { VOICE_PROTOCOL, VOICE_ROUTE, VOICE_SESSIONS_ROUTE } from "@open-workspace/core/voice";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
+import { COPILOT_REPOSITORY, type CopilotRepository } from "@open-workspace/copilot-server/repository";
 import { FORMS_REPOSITORY, type FormsRepository } from "@open-workspace/forms-server/repository";
 import type { AuditRecord } from "@open-workspace/server-core/audit";
 import { allowedSocketAddress } from "@open-workspace/server-core/kept-connections";
@@ -184,26 +185,55 @@ test("SSRF guard rejects loopback, metadata, RFC 1918, IPv4-mapped IPv6, and rog
 
 dualDb("S.3 internet-trial entry points: auth, incoming webhooks, public forms, SSRF, chat platforms, Sites, voice/live, secret hygiene", async (context, _engine, vars) => {
   let injectFormDbFault = false;
-  const faultAwareModules = installed.map((module) => module.manifest.id !== "forms" ? module : {
-    ...module,
-    start(host: Parameters<typeof module.start>[0], services: Parameters<typeof module.start>[1]) {
-      const repo = services.get(FORMS_REPOSITORY);
-      const wrapped: FormsRepository = {
-        ...repo,
-        async getFormByPublicToken(token: string) {
-          if (injectFormDbFault) {
-            throw new Error("FATAL: password authentication failed for user 'workspace' at postgres://workspace:SuperSecretDBPass@10.0.0.9:5432/ow");
-          }
-          return repo.getFormByPublicToken(token);
+  let injectCopilotRunFault = false;
+  const faultAwareModules = installed.map((module) => {
+    if (module.manifest.id === "forms") {
+      return {
+        ...module,
+        start(host: Parameters<typeof module.start>[0], services: Parameters<typeof module.start>[1]) {
+          const repo = services.get(FORMS_REPOSITORY);
+          const wrapped: FormsRepository = {
+            ...repo,
+            async getFormByPublicToken(token: string) {
+              if (injectFormDbFault) {
+                throw new Error("FATAL: password authentication failed for user 'workspace' at postgres://workspace:SuperSecretDBPass@10.0.0.9:5432/ow");
+              }
+              return repo.getFormByPublicToken(token);
+            },
+          };
+          return module.start(host, {
+            ...services,
+            get<T>(token: Token<T>): T {
+              return token.key === FORMS_REPOSITORY.key ? wrapped as T : services.get(token);
+            },
+          });
         },
       };
-      return module.start(host, {
-        ...services,
-        get<T>(token: Token<T>): T {
-          return token.key === FORMS_REPOSITORY.key ? wrapped as T : services.get(token);
+    }
+    if (module.manifest.id === "copilot") {
+      return {
+        ...module,
+        start(host: Parameters<typeof module.start>[0], services: Parameters<typeof module.start>[1]) {
+          const repo = services.get(COPILOT_REPOSITORY);
+          const wrapped: CopilotRepository = {
+            ...repo,
+            async run(workspace: string, id: string) {
+              if (injectCopilotRunFault) {
+                throw new Error("FATAL: copilot DB fault at postgres://copilot:TopSecretCopilotPass@10.0.0.8:5432/ow");
+              }
+              return repo.run(workspace, id);
+            },
+          };
+          return module.start(host, {
+            ...services,
+            get<T>(token: Token<T>): T {
+              return token.key === COPILOT_REPOSITORY.key ? wrapped as T : services.get(token);
+            },
+          });
         },
-      });
-    },
+      };
+    }
+    return module;
   });
 
   const world = await accountsServer(context, vars, faultAwareModules);
@@ -374,11 +404,11 @@ dualDb("S.3 internet-trial entry points: auth, incoming webhooks, public forms, 
   }, {});
   assert.equal(unauthUpload.status, 401);
 
-  // Oversized public submission body (>512 KiB) -> 413
+  // Oversized public submission body (>256 KiB route bodyLimit) -> 413
   const bigFormRes = await server.app.inject({
     method: "POST",
     url: `/workspace-api/forms/public/${encodeURIComponent(formToken)}/responses`,
-    payload: JSON.stringify({ answers: { q1: "A".repeat(600 * 1024) } }),
+    payload: JSON.stringify({ answers: { q1: "A".repeat(270 * 1024) } }),
     headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.51" },
     remoteAddress: TRUSTED_PROXY,
   });
@@ -420,6 +450,43 @@ dualDb("S.3 internet-trial entry points: auth, incoming webhooks, public forms, 
   });
   assert.equal(s3.statusCode, 429);
   assert.ok(s3.headers["retry-after"]);
+
+  // Untrusted peer rotating X-Forwarded-For headers CANNOT evade the per-IP rate limit
+  const UNTRUSTED_PEER = "203.0.113.5";
+  const u1 = await server.app.inject({
+    method: "POST",
+    url: `/workspace-api/forms/public/${encodeURIComponent(formToken)}/responses`,
+    payload: { answers: { q1: "spoof-1" } },
+    headers: { "x-forwarded-for": "198.51.100.201" },
+    remoteAddress: UNTRUSTED_PEER,
+  });
+  assert.equal(u1.statusCode, 200);
+  const uCh = await server.app.inject({
+    method: "POST",
+    url: `/workspace-api/forms/public/${encodeURIComponent(formToken)}/responses`,
+    payload: { answers: { q1: "spoof-2" } },
+    headers: { "x-forwarded-for": "198.51.100.202" },
+    remoteAddress: UNTRUSTED_PEER,
+  });
+  assert.equal(uCh.statusCode, 412, "untrusted peer rotating XFF must still trigger challenge on same socket IP");
+  const uChDetail = (JSON.parse(uCh.body) as { detail: { challenge: { nonce: string; token: string; prompt: string } } }).detail.challenge;
+  const u2 = await server.app.inject({
+    method: "POST",
+    url: `/workspace-api/forms/public/${encodeURIComponent(formToken)}/responses`,
+    payload: { answers: { q1: "spoof-2" }, challenge: { nonce: uChDetail.nonce, token: uChDetail.token, answer: solveMathPrompt(uChDetail.prompt) } },
+    headers: { "x-forwarded-for": "198.51.100.203" },
+    remoteAddress: UNTRUSTED_PEER,
+  });
+  assert.equal(u2.statusCode, 200);
+  const u3 = await server.app.inject({
+    method: "POST",
+    url: `/workspace-api/forms/public/${encodeURIComponent(formToken)}/responses`,
+    payload: { answers: { q1: "spoof-3" } },
+    headers: { "x-forwarded-for": "198.51.100.204" },
+    remoteAddress: UNTRUSTED_PEER,
+  });
+  assert.equal(u3.statusCode, 429, "untrusted peer rotating XFF must NOT evade per-IP submission rate limit");
+  assert.ok(u3.headers["retry-after"]);
 
   // Regression test for S3-02: unexpected internal error on public form route is sanitized (no raw DB/secret leak)
   injectFormDbFault = true;
@@ -549,6 +616,64 @@ dualDb("S.3 internet-trial entry points: auth, incoming webhooks, public forms, 
   }, { ...admin, origin: PAGE });
   assert.equal(publicTicketOnData.status, 403);
 
+  // S3-04: Per-IP rate limiting on unauthenticated POST /sites/public-frame & /sites/public-frame-info
+  let sawPublicFrame429 = false;
+  for (let i = 0; i < 125; i++) {
+    const res = await server.app.inject({
+      method: "POST",
+      url: "/workspace-api/sites/public-frame",
+      payload: { site: `nonexistent-site-${i}` },
+      headers: { host: new URL(PAGE).host, "x-forwarded-for": "198.51.100.150" },
+      remoteAddress: TRUSTED_PROXY,
+    });
+    if (res.statusCode === 429) {
+      assert.ok(res.headers["retry-after"]);
+      assert.equal(res.headers["cache-control"], "no-store");
+      sawPublicFrame429 = true;
+      break;
+    }
+    assert.equal(res.statusCode, 404);
+  }
+  assert.equal(sawPublicFrame429, true, "POST /sites/public-frame must enforce per-IP rate limit (429)");
+
+  let sawPublicFrameInfo429 = false;
+  for (let i = 0; i < 125; i++) {
+    const res = await server.app.inject({
+      method: "POST",
+      url: "/workspace-api/sites/public-frame-info",
+      payload: { site: site.id, ticket: `invalid-ticket-${i}` },
+      headers: { host: new URL(PAGE).host, "x-forwarded-for": "198.51.100.151" },
+      remoteAddress: TRUSTED_PROXY,
+    });
+    if (res.statusCode === 429) {
+      assert.ok(res.headers["retry-after"]);
+      assert.equal(res.headers["cache-control"], "no-store");
+      sawPublicFrameInfo429 = true;
+      break;
+    }
+    assert.equal(res.statusCode, 403);
+  }
+  assert.equal(sawPublicFrameInfo429, true, "POST /sites/public-frame-info must enforce per-IP rate limit (429)");
+
+  // Untrusted peer rotating X-Forwarded-For cannot evade Sites public-frame rate limit
+  let sawUntrustedSites429 = false;
+  for (let i = 0; i < 125; i++) {
+    const res = await server.app.inject({
+      method: "POST",
+      url: "/workspace-api/sites/public-frame",
+      payload: { site: `spoof-site-${i}` },
+      headers: { host: new URL(PAGE).host, "x-forwarded-for": `198.51.100.${(i % 200) + 1}` },
+      remoteAddress: "203.0.113.9",
+    });
+    if (res.statusCode === 429) {
+      assert.ok(res.headers["retry-after"]);
+      sawUntrustedSites429 = true;
+      break;
+    }
+    assert.equal(res.statusCode, 404);
+  }
+  assert.equal(sawUntrustedSites429, true, "untrusted peer rotating XFF must NOT evade Sites public-frame rate limit");
+
   // --- (G) Entry Point 6: Voice & Live-Channel Endpoints (WS CSWSH/Auth + Copilot SSE) ---
   await server.app.listen({ port: 0, host: "127.0.0.1" });
   const port = (server.app.server.address() as AddressInfo).port;
@@ -571,9 +696,69 @@ dualDb("S.3 internet-trial entry points: auth, incoming webhooks, public forms, 
     "forbidden",
   );
 
-  // Verify Copilot SSE for unknown run returns clean 404 (S3-05)
+  // S3-05: Copilot SSE unknown run returns 404; unexpected DB fault returns sanitized 500;
+  // cross-user access is refused (404); owner receives 200 with hardened SSE security headers.
   const sseNotFound = await call("GET", "/workspace-api/copilot/runs/no-such-run/events", undefined, admin);
   assert.equal(sseNotFound.status, 404);
+
+  injectCopilotRunFault = true;
+  try {
+    const sseFault = await server.app.inject({
+      method: "GET",
+      url: "/workspace-api/copilot/runs/fault-probe/events",
+      headers: { host: new URL(PAGE).host, ...admin },
+    });
+    assert.equal(sseFault.statusCode, 500);
+    assert.equal(sseFault.headers["cache-control"], "no-store");
+    assert.doesNotMatch(sseFault.body, /TopSecretCopilotPass|postgres:|10\.0\.0\.8/);
+    assert.deepEqual(JSON.parse(sseFault.body), { code: "internal", message: "An internal error occurred." });
+  } finally {
+    injectCopilotRunFault = false;
+  }
+
+  const sseNow = Date.now();
+  const adminSessionId = "s3-sse-session-admin";
+  const adminRunId = "s3-sse-run-admin";
+  await database.copilot.putSession({
+    id: adminSessionId,
+    workspace: "default",
+    user: "admin",
+    title: "SSE Security Probe",
+    createdAt: sseNow,
+    updatedAt: sseNow,
+  });
+  await database.copilot.putRun({
+    id: adminRunId,
+    session: adminSessionId,
+    workspace: "default",
+    user: "admin",
+    state: "done",
+    prompt: "Hello",
+    answer: "Hi there.",
+    profileVersion: "p1",
+    provider: "pi",
+    use: "copilot.chat",
+    startedAt: sseNow,
+    endedAt: sseNow + 10,
+    steps: [],
+    artifacts: [],
+  });
+
+  // Another member (ada) cannot read admin's SSE stream
+  const crossUserSse = await call("GET", `/workspace-api/copilot/runs/${adminRunId}/events`, undefined, ada);
+  assert.ok(crossUserSse.status === 403 || crossUserSse.status === 404, `expected 403/404 for cross-user SSE, got ${crossUserSse.status}`);
+
+  // Owner (admin) receives 200 text/event-stream with hardened security headers over real HTTP wire
+  const ownerSse = await fetch(`http://127.0.0.1:${port}/workspace-api/copilot/runs/${adminRunId}/events`, {
+    headers: { cookie: admin.cookie, host: new URL(PAGE).host },
+  });
+  assert.equal(ownerSse.status, 200);
+  assert.equal(ownerSse.headers.get("content-type"), "text/event-stream; charset=utf-8");
+  assert.equal(ownerSse.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(ownerSse.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(ownerSse.headers.get("cache-control"), "no-store");
+  const ownerSseBody = await ownerSse.text();
+  assert.match(ownerSseBody, /^: following\n\n/);
 
   // --- (H) Secret Hygiene Across API Views, Audit Logs & Structured Log Masking ---
   const modelKey = "sk-trial-secret-model-key-9876543210";

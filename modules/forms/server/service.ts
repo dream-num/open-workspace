@@ -80,7 +80,12 @@ export interface FormsServiceOptions {
 }
 
 const RATE_WINDOW_MS = 60_000;
-const PUBLIC_LOOKUP_IP_LIMIT_PER_MINUTE = 120;
+// Pre-lookup IP protection for unauthenticated public form routes (BP64 Step S.3):
+// - Ceiling of 1,000 req/min/IP matches the max configurable `forms.public.rateLimitPerIpPerMinute`
+//   so legitimate high-density NATs (classrooms, offices) are never silently capped below admin policy.
+// - Separate invalid/unavailable-token miss limit of 120 misses/min/IP blocks enumeration floods before DB lookups.
+const PUBLIC_LOOKUP_IP_CEILING_PER_MINUTE = 1_000;
+const PUBLIC_MISS_IP_LIMIT_PER_MINUTE = 120;
 const MAX_UPLOAD_HARD_CAP = 100 * 1024 * 1024;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const MIME_TYPE_RE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
@@ -258,6 +263,29 @@ export function createFormsService(options: FormsServiceOptions) {
   const submitRateLimiter = new FormsPublicRateLimiter();
   const challengeRateLimiter = new FormsPublicRateLimiter();
   const publicLookupRateLimiter = new FormsPublicRateLimiter();
+  const publicMissRateLimiter = new FormsPublicRateLimiter();
+
+  function assertPreLookupAllowed(bucket: string, clientHash: string, ts: number, message: string): void {
+    const missKey = `public-miss:ip:${clientHash}`;
+    if (publicMissRateLimiter.count(missKey, ts) >= PUBLIC_MISS_IP_LIMIT_PER_MINUTE) {
+      const missCheck = publicMissRateLimiter.check(missKey, PUBLIC_MISS_IP_LIMIT_PER_MINUTE, ts);
+      throw new WorkspaceError("rate_limited", message, {
+        retryable: true,
+        retryAfter: missCheck.allowed ? 60 : missCheck.retryAfterSeconds,
+      });
+    }
+    const ceilingCheck = publicLookupRateLimiter.check(`${bucket}:ip:${clientHash}`, PUBLIC_LOOKUP_IP_CEILING_PER_MINUTE, ts);
+    if (!ceilingCheck.allowed) {
+      throw new WorkspaceError("rate_limited", message, {
+        retryable: true,
+        retryAfter: ceilingCheck.retryAfterSeconds,
+      });
+    }
+  }
+
+  function recordPublicMiss(clientHash: string, ts: number): void {
+    publicMissRateLimiter.check(`public-miss:ip:${clientHash}`, PUBLIC_MISS_IP_LIMIT_PER_MINUTE, ts);
+  }
   const inflightUnchallenged = new Map<string, number>();
   const uploadFolderLocks = new Map<string, Promise<string>>();
   let lastPrunedAt = 0;
@@ -1163,21 +1191,22 @@ export function createFormsService(options: FormsServiceOptions) {
     ): Promise<RespondentFormView> {
       const ts = now();
       const clientHash = hashClientIp(signingKey(), clientIp);
-      const lookupCheck = publicLookupRateLimiter.check(`public-get:ip:${clientHash}`, PUBLIC_LOOKUP_IP_LIMIT_PER_MINUTE, ts);
-      if (!lookupCheck.allowed) {
-        throw new WorkspaceError("rate_limited", "Too many public form requests from your network address. Please wait a minute and try again.", {
-          retryable: true,
-          retryAfter: lookupCheck.retryAfterSeconds,
-        });
-      }
+      assertPreLookupAllowed(
+        "public-get",
+        clientHash,
+        ts,
+        "Too many public form requests from your network address. Please wait a minute and try again.",
+      );
       const form = await repository.getFormByPublicToken(publicToken);
       if (!form || form.status !== "published" || form.publishing.audience.kind !== "public") {
+        recordPublicMiss(clientHash, ts);
         throw new WorkspaceError("not_found", "This public form is unavailable.");
       }
       // Evaluate creator's layered policy & BP30 label; return uniform 404 to prevent token/policy/label enumeration.
       const pol = await effectivePolicy(form.workspaceId, form.createdBy);
       const blockedLabel = await checkNoExternalSharingLabel(form.workspaceId, form.baseFileId);
       if (!pol.publicAllowed.value || blockedLabel) {
+        recordPublicMiss(clientHash, ts);
         throw new WorkspaceError("not_found", "This public form is unavailable.");
       }
       const signIn = evaluateSignInRequirement(form);
@@ -1223,20 +1252,21 @@ export function createFormsService(options: FormsServiceOptions) {
     async issuePublicChallenge(publicToken: string, clientIp: string): Promise<PublicChallengePayload> {
       const ts = now();
       const clientHash = hashClientIp(signingKey(), clientIp);
-      const preCheck = publicLookupRateLimiter.check(`public-challenge:ip:${clientHash}`, PUBLIC_LOOKUP_IP_LIMIT_PER_MINUTE, ts);
-      if (!preCheck.allowed) {
-        throw new WorkspaceError("rate_limited", "Too many verification challenge requests. Please wait a minute and try again.", {
-          retryable: true,
-          retryAfter: preCheck.retryAfterSeconds,
-        });
-      }
+      assertPreLookupAllowed(
+        "public-challenge",
+        clientHash,
+        ts,
+        "Too many verification challenge requests. Please wait a minute and try again.",
+      );
       const form = await repository.getFormByPublicToken(publicToken);
       if (!form || form.status !== "published" || form.publishing.audience.kind !== "public") {
+        recordPublicMiss(clientHash, ts);
         throw new WorkspaceError("not_found", "This public form is unavailable.");
       }
       const pol = await effectivePolicy(form.workspaceId, form.createdBy);
       const blockedLabel = await checkNoExternalSharingLabel(form.workspaceId, form.baseFileId);
       if (!pol.publicAllowed.value || blockedLabel) {
+        recordPublicMiss(clientHash, ts);
         throw new WorkspaceError("not_found", "This public form is unavailable.");
       }
       const signIn = evaluateSignInRequirement(form);
@@ -1296,20 +1326,21 @@ export function createFormsService(options: FormsServiceOptions) {
     }> {
       const ts = now();
       const clientHash = hashClientIp(signingKey(), input.clientIp);
-      const preCheck = publicLookupRateLimiter.check(`public-submit:ip:${clientHash}`, PUBLIC_LOOKUP_IP_LIMIT_PER_MINUTE, ts);
-      if (!preCheck.allowed) {
-        throw new WorkspaceError("rate_limited", "Too many submissions from your network address. Please wait a minute and try again.", {
-          retryable: true,
-          retryAfter: preCheck.retryAfterSeconds,
-        });
-      }
+      assertPreLookupAllowed(
+        "public-submit",
+        clientHash,
+        ts,
+        "Too many submissions from your network address. Please wait a minute and try again.",
+      );
       const form = await repository.getFormByPublicToken(input.publicToken);
       if (!form || form.status !== "published" || form.publishing.audience.kind !== "public") {
+        recordPublicMiss(clientHash, ts);
         throw new WorkspaceError("not_found", "This public form is unavailable.");
       }
       const pol = await effectivePolicy(form.workspaceId, form.createdBy);
       const blockedLabel = await checkNoExternalSharingLabel(form.workspaceId, form.baseFileId);
       if (!pol.publicAllowed.value || blockedLabel) {
+        recordPublicMiss(clientHash, ts);
         throw new WorkspaceError("not_found", "This public form is unavailable.");
       }
       const signIn = evaluateSignInRequirement(form);

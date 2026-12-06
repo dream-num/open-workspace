@@ -264,6 +264,9 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
     if (usage.heapUsed > heapPeakBytes) heapPeakBytes = usage.heapUsed;
   };
 
+  let tasksToStop: Tasks | undefined;
+  let runsToClose: ReturnType<typeof createRuns> | undefined;
+
   try {
     let simNow = BASE_TIME;
     const now = () => simNow;
@@ -524,6 +527,8 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
     });
     work.attach(runs);
     work.define();
+    tasksToStop = tasks;
+    runsToClose = runs;
 
     const utc = { timeZone: "UTC", uiLocale: "en-US" } as unknown as LocalizationContext;
     const contexts: ExecutionContext[] = Array.from({ length: people }, (_, idx) => ({
@@ -609,20 +614,21 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
       const statsBefore = (await tasks.stats()).find((s) => s.queue.name === QUEUE);
       const queuedBefore = (statsBefore?.counts.queued ?? 0) + (statsBefore?.counts.running ?? 0);
       totalQueuedSamples.push(queuedBefore);
-      dueDepthSamples.push(people);
+      dueDepthSamples.push(queuedBefore);
 
       tickCompleted = 0;
       expectedCompletedThisTick = people;
       let tickTimer: NodeJS.Timeout | undefined;
       const allDone = new Promise<void>((resolve, reject) => {
         tickResolve = () => {
-          if (tickTimer) clearTimeout(tickTimer);
+          if (tickTimer) { clearTimeout(tickTimer); tickTimer = undefined; }
           resolve();
         };
         tickTimer = setTimeout(() => {
           tickResolve = undefined;
           reject(new Error(`Tick ${tick} timed out on ${engine}/${people}: completed ${tickCompleted}/${expectedCompletedThisTick}`));
         }, 180_000);
+        tickTimer.unref?.();
       });
       tickDispatchWallMs = performance.now();
 
@@ -640,7 +646,12 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
         })()
         : Promise.resolve();
 
-      await Promise.all([allDone, interactivePromise]);
+      try {
+        await Promise.all([allDone, interactivePromise]);
+      } finally {
+        if (tickTimer) { clearTimeout(tickTimer); tickTimer = undefined; }
+        tickResolve = undefined;
+      }
       await tasks.idle();
 
       const tickElapsed = performance.now() - tickDispatchWallMs;
@@ -716,6 +727,7 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
 
     // Hard S.2 assertions.
     assert.equal(result.modelCalls.idleModelCalls, 0, `${engine}/${people}: idle wakes must make strictly zero model calls`);
+    assert.equal(result.modelCalls.interactiveModelCalls, options.interactive * 2, `${engine}/${people}: interactive model calls must equal baseline + under-load interactive conversations (no stray chat calls)`);
     assert.equal(result.wakes.failed, 0, `${engine}/${people}: wake tasks must not fail`);
     assert.equal(result.wakes.completed, people * options.ticks, `${engine}/${people}: every scheduled wake must complete`);
     assert.equal(result.wakes.idleWakesWithZeroCalls, result.wakes.idleWakes, `${engine}/${people}: every idle wake must return calls === 0`);
@@ -728,6 +740,8 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
     return result;
   } finally {
     lagHistogram.disable();
+    await tasksToStop?.stop().catch(() => undefined);
+    await runsToClose?.close().catch(() => undefined);
     await database.close().catch(() => undefined);
     removeTestDirectory(dataDir);
   }

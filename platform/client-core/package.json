@@ -13,6 +13,7 @@
     "./admin": "./src/admin.ts",
     "./setup": "./src/setup/index.ts",
     "./apps": "./src/apps.ts",
+    "./attention": "./src/attention.ts",
     "./base.css": "./src/base.css",
     "./brand": "./src/brand.ts",
     "./capabilities": "./src/capabilities.ts",

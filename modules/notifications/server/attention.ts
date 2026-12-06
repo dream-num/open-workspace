@@ -380,8 +380,9 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       } catch (err) { log(err); }
     }
 
-    return storedItems.map((item) => {
-      const n = rendered.get(item.id);
+    const activeItems = storedItems.filter((item) => rendered.has(item.id));
+    return activeItems.map((item) => {
+      const n = rendered.get(item.id)!;
       const actions = parseJson<AttentionAction[]>(item.actionsJson, []);
       const facts = parseJson<PendingChangeComputedFacts | undefined>(item.factsJson, undefined);
       const evidence = parseJson<AttentionEvidence[]>(item.evidenceJson, []);

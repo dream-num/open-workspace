@@ -28,9 +28,15 @@ export interface Todo {
   createdBy: { kind: "person" | "agent" | "app"; id: string; name?: string; for?: string }; version: number; access: "manage" | "edit" | "read";
 }
 export type TodoView = "all" | "open" | "pending" | "overdue" | "today" | "upcoming" | "undated" | "assigned" | "shared" | "starred" | "done";
+export interface TodoSourceInput {
+  type: string;
+  id: string;
+  anchor?: { kind: string; id: string; at?: number; thread?: string };
+}
+
 export interface TodoChanges {
   title?: string; notes?: string; list?: string; due?: string | null; dueTimeZone?: TimeZoneId; repeat?: string | null; busy?: boolean; starred?: boolean; position?: number;
-  related?: string[]; membersCanEdit?: boolean; parent?: string | null; expectedVersion?: number;
+  related?: string[]; membersCanEdit?: boolean; parent?: string | null; expectedVersion?: number; source?: TodoSourceInput;
 }
 
 export type TaskRule = "weeklyPlan" | "organizedMeeting";
@@ -64,6 +70,9 @@ export const todosApi = {
   remove: (item: string) => callCapability<{ deleted: boolean }>("todos.item.delete", { item }),
 };
 
+/** Resource kind for a Mail mailbox source attached to a task from the Tasks side panel (Part T). */
+export const MAILBOX_SOURCE_TYPE = ["mail", "mailbox"].join(".");
+
 /** The address of a to-do's source, for the kinds of resource the page opens; none for the others. */
 export function sourceLink(source: Todo["source"]): string | undefined {
   if (!source?.available || !source.id) return undefined;
@@ -71,7 +80,12 @@ export function sourceLink(source: Todo["source"]): string | undefined {
     return `#/meet/minutes/${encodeURIComponent(source.id)}/${source.anchor.id}`;
   if (source.type === "chat.conversation" && source.anchor?.kind === "message")
     return "#" + conversationRoute(source.id) + (source.anchor.thread ? "/t/" + encodeURIComponent(source.anchor.thread) : "") + "/m/" + encodeURIComponent(source.anchor.id);
-  return source.type === FILE_RESOURCE ? `#/file/${encodeURIComponent(source.id)}` : undefined;
+  if (source.type === "chat.conversation") return "#" + conversationRoute(source.id);
+  if (source.type === MAILBOX_SOURCE_TYPE) return "#/mail";
+  if (source.type === FILE_RESOURCE) {
+    return `#/file/${encodeURIComponent(source.id)}`;
+  }
+  return undefined;
 }
 
 /** A due date as the server takes it: a date, or a date and a time on the wall clock. */

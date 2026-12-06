@@ -1,3 +1,4 @@
+import type { AgentFace } from "./agent-face.ts";
 import type { JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 import {
@@ -37,6 +38,23 @@ export const DEFAULT_P0_ESCALATION_MINUTES = 30;
 export const DEFAULT_DIGEST_TIMES = ["09:00", "17:00"] as const;
 /** Number of ignores or snoozes of a kind before automatically lowering that kind's priority for the person (K.3). */
 export const REACTION_LOWER_THRESHOLD = 3;
+
+/** Live event types published for a person's unified attention items (K2, Part K). */
+export const ATTENTION_LIVE_EVENTS = [
+  "notifications.attention.updated",
+  "notifications.attention.escalated",
+  "notifications.attention.digest.created",
+] as const;
+
+/** Common attention kind filters offered in the Bell popover and Notifications page (K.2). */
+export const ATTENTION_FILTER_KINDS = [
+  { id: "todos.task.due", key: "todosDue" },
+  { id: "approvals.request.pending", key: "approvals" },
+  { id: "copilot.pending_change", key: "pendingChanges" },
+  { id: "notifications.request.pending", key: "requests" },
+  { id: "notifications.mention", key: "mentions" },
+  { id: "notifications.digest", key: "digest" },
+] as const;
 
 export const P0_DAILY_CAP_SETTING = "notifications.attention.p0DailyCap";
 export const P0_ESCALATION_MINUTES_SETTING = "notifications.attention.p0EscalationMinutes";
@@ -147,7 +165,7 @@ export interface AttentionItemView {
   link?: string;
   resource?: { type: string; id: string };
   actor?: { id: string; name: string; picture?: string };
-  personalAgent?: { id: string; name: string; face?: { shape: string; color: string; eyes: string }; state: "waiting" | "done" | "blocked" };
+  personalAgent?: { id: string; name: string; face?: AgentFace; state: "waiting" | "done" | "blocked" };
   level: AttentionLevel;
   baseLevel: AttentionLevel;
   levelReason?: string;

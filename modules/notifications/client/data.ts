@@ -1,11 +1,21 @@
 import { useSyncExternalStore } from "react";
+import { subscribeAttentionChanged } from "@open-workspace/client-core/attention";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import {
+  ATTENTION_LIVE_EVENTS,
+  type AttentionDecidedVia,
+  type AttentionItemView,
+  type AttentionLevel,
+  type AttentionNextCardResponse,
+  type AttentionPreferencesView,
+} from "@open-workspace/core/attention";
 import { notificationAlert, type DeviceView, type NotificationPage, type NotificationPreferences, type NotificationView } from "@open-workspace/core/notification";
 
 /*
- * What the bell and the Notifications page share: the calls to the module's capabilities, the same ones programs and
- * the native apps use, and how many notifications are unread, kept in one place so that the bell in the header and
- * the page under it never disagree. `version` moves whenever the lists should be read again.
+ * What the bell, bottom-right attention card, and Notifications page share: the calls to the module's capabilities,
+ * the same ones programs and the native apps use, and how many notifications are unread, kept in one place so that the
+ * bell in the header, the single bottom-right card, and the page never disagree. `version` moves whenever the lists
+ * should be read again.
  */
 
 export const readPage = (input: { limit?: number; before?: string; unread?: boolean } = {}) => callCapability<NotificationPage>("notifications.notification.list", input);
@@ -18,8 +28,35 @@ export const prefer = (input: { app: string; inApp?: boolean; push?: boolean }) 
 export const readDevices = () => callCapability<DeviceView[]>("notifications.device.list");
 export const revokeDevice = (device: string) => callCapability<DeviceView>("notifications.device.revoke", { device });
 
-/** The events of a person's own notifications, as the live channel carries them (K2). */
-export const liveTypes = ["created", "read"].map((what) => `notifications.notification.${what}`);
+// Part K Attention API wrappers.
+export const listAttention = (input: { status?: "todo" | "done" | "all"; kind?: string; level?: AttentionLevel; limit?: number; before?: string } = {}) =>
+  callCapability<{ items: AttentionItemView[]; unread: number; next?: string }>("notifications.attention.list", input);
+export const nextAttentionCard = () => callCapability<AttentionNextCardResponse>("notifications.attention.nextcard", {});
+export const presentAttention = (id: string) => callCapability<AttentionItemView>("notifications.attention.present", { id });
+export const collapseAttention = (id: string) => callCapability<AttentionItemView>("notifications.attention.collapse", { id });
+export const actAttention = (input: { id: string; actionId: string; via: AttentionDecidedVia; note?: string; delegateUserId?: string }) =>
+  callCapability<{ item: AttentionItemView; result?: unknown }>("notifications.attention.act", input);
+export const snoozeAttention = (id: string, until: number) => callCapability<AttentionItemView>("notifications.attention.snooze", { id, until });
+export const dismissAttention = (id: string) => callCapability<AttentionItemView>("notifications.attention.dismiss", { id });
+export const muteAttentionKind = (kind: string, itemId?: string) =>
+  callCapability<AttentionPreferencesView>("notifications.attention.mutekind", { kind, ...(itemId ? { itemId } : {}) });
+export const getAttentionPreferences = () => callCapability<AttentionPreferencesView>("notifications.attention.preferences.get", {});
+export const updateAttentionPreferences = (patch: Partial<{
+  allowP0OutsideHours: boolean;
+  cardCollapseSeconds: number;
+  desktopKinds: string[];
+  digestTimes: string[];
+  digestMail: boolean;
+  mutedKinds: string[];
+  delegateUserId: string | null;
+}>) => callCapability<AttentionPreferencesView>("notifications.attention.preferences.update", patch);
+export const buildAttentionDigest = () => callCapability<{ digestId?: string; itemCount: number; mailed: boolean }>("notifications.attention.digest", {});
+
+/** The events of a person's own notifications and unified attention items, as the live channel carries them (K2, Part K). */
+export const liveTypes = [
+  ...["created", "read"].map((what) => `notifications.notification.${what}`),
+  ...ATTENTION_LIVE_EVENTS,
+];
 
 interface State { unread?: number; version: number }
 let state: State = { version: 0 };
@@ -29,13 +66,16 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 
 /** How many are unread, or `undefined` until the server has said, and where there is no server to say. */
 export const useUnread = () => useSyncExternalStore(subscribe, () => state.unread);
-/** Moves when what the lists show changed elsewhere: on another device, or by a new notification. */
+/** Moves when what the lists show changed elsewhere: on another device, in the Detail Panel, or by a new notification. */
 export const useVersion = () => useSyncExternalStore(subscribe, () => state.version);
 export const setUnread = (unread: number | undefined) => { if (unread !== state.unread) set({ unread }); };
-/** Asks the server again how many are unread, and has every list read again. */
+/** Asks the server again how many are unread, and has every list and card read again. */
 export async function refresh() {
   try { set({ unread: (await readCount()).unread, version: state.version + 1 }); } catch { set({ unread: undefined }); }
 }
+
+// Keep Bell & bottom-right Card immediately synced whenever an action is taken in the shared Detail Panel.
+subscribeAttentionChanged(() => { void refresh(); });
 
 const DESKTOP = "open-workspace.notifications.desktop";
 export type DesktopState = "unsupported" | "blocked" | "ask" | "on" | "off";
@@ -58,7 +98,7 @@ export async function setDesktop(on: boolean): Promise<DesktopState> {
 export const addressOf = (notification: Pick<NotificationView, "link">) => notification.link ?? "/#/notifications";
 
 /** Shows a notification on the desktop, as Gmail does for new mail, when the person allowed it in this browser. */
-export async function showOnDesktop(notification: NotificationView) {
+export async function showOnDesktop(notification: Pick<NotificationView, "id" | "title" | "body" | "link" | "personalAgent">) {
   if (desktopState() !== "on") return;
   let icon: string | undefined;
   if (notification.personalAgent) {

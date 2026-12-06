@@ -67,12 +67,14 @@ test("reports aggregate trends, app adoption, member/admin activity with injecta
   let clock = BASE_NOW;
   const audit = memoryAudit();
   const memberships = {
-    memberIds: async (workspace: string) => workspace === "org-a" ? ["u-ada", "u-grace", "u-evil"] : ["u-bob"],
+    memberIds: async (workspace: string) => workspace === "org-a"
+      ? ["u-ada", "u-grace", "u-evil", "u-m4", "u-m5", "u-m6", "u-m7", "u-m8", "u-m9", "u-m10"]
+      : ["u-bob"],
     roles: async (_workspace: string, ids: string[]) => {
       const map = new Map<string, "owner" | "admin" | "member">();
       for (const id of ids) {
         if (id === "u-ada") map.set(id, "owner");
-        else if (id === "u-grace" || id === "u-evil") map.set(id, "member");
+        else map.set(id, "member");
       }
       return map;
     },
@@ -106,6 +108,7 @@ test("reports aggregate trends, app adoption, member/admin activity with injecta
   const trends = await caps.get("admin.report.trends")!.run({ days: 3 }, adminCtx()) as OrganizationTrendReport;
   assert.equal(trends.workspace, "org-a");
   assert.equal(trends.days, 3);
+  assert.ok(trends.series && trends.totals);
   assert.equal(trends.series.length, 3);
   assert.equal(trends.totals.totalEvents, 7);
   assert.equal(trends.totals.activeUsers, 3);
@@ -118,17 +121,27 @@ test("reports aggregate trends, app adoption, member/admin activity with injecta
 
   // App adoption report.
   const apps = await caps.get("admin.report.apps")!.run({ days: 7 }, adminCtx()) as AppAdoptionReport;
-  assert.equal(apps.totalMembers, 3);
+  assert.equal(apps.totalMembers, 10);
   assert.equal(apps.activeMembers, 3);
+  assert.ok(apps.apps);
   const drive = apps.apps.find((a) => a.app === "drive")!;
   assert.equal(drive.activeUsers, 3);
-  assert.equal(drive.adoptionRate, 1);
+  assert.equal(drive.adoptionRate, 0.3);
   assert.equal(drive.totalActions, 3);
   assert.equal(drive.succeededActions, 2);
   assert.equal(drive.refusedActions, 1);
   const chat = apps.apps.find((a) => a.app === "chat")!;
   assert.equal(chat.activeUsers, 1);
-  assert.equal(chat.adoptionRate, 0.3333);
+  assert.equal(chat.adoptionRate, 0.1);
+
+  // Small workspace (< minimum group size 10) is suppressed at the top level (Part S.1).
+  const smallTrends = await caps.get("admin.report.trends")!.run({ days: 7 }, adminCtx("org-b")) as OrganizationTrendReport;
+  assert.equal(smallTrends.suppressed, true);
+  assert.equal(smallTrends.totals, undefined);
+  assert.equal(smallTrends.series, undefined);
+  const smallApps = await caps.get("admin.report.apps")!.run({ days: 7 }, adminCtx("org-b")) as AppAdoptionReport;
+  assert.equal(smallApps.suppressed, true);
+  assert.equal(smallApps.apps, undefined);
 
   // Activity report filtered by role and OWASP CSV escaping.
   const adminsOnly = await caps.get("admin.report.activity")!.run({ days: 7, role: "admins" }, adminCtx()) as MemberActivityReport;
@@ -147,6 +160,7 @@ test("reports aggregate trends, app adoption, member/admin activity with injecta
   // Advance clock by 30 days so old events fall outside 7-day window.
   clock += 30 * DAY_MS;
   const emptyTrends = await caps.get("admin.report.trends")!.run({ days: 7 }, adminCtx()) as OrganizationTrendReport;
+  assert.ok(emptyTrends.totals);
   assert.equal(emptyTrends.totals.totalEvents, 0);
 });
 

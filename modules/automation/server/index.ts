@@ -302,6 +302,18 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
         departmentScopable: false,
       },
     ],
+    resourceRoles: [
+      { resourceKind: "automation.flow", label: "Automation flow", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "automation.run", label: "Flow run", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "automation.connection", label: "Flow connection", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "automation.dataconnection", label: "Data sync connection", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "automation.datanode", label: "Published data sync node", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "automation.webhook", label: "Incoming flow webhook", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "automation.connector", label: "External connector", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "automation.approval", label: "Flow connection approval", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "automation.decision", label: "Flow decision step", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }] },
+      { resourceKind: "automation.catalog", label: "Flow catalog", roles: [{ role: "viewer", coreRole: "viewer" }] },
+    ],
   },
   async start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

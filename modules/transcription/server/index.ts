@@ -51,7 +51,10 @@ export const transcription: ServerModule = {
       description: state === "ready" ? "All microphone tracks have been processed. Read the transcript with current permission." : "A private recording transcript was queued or a microphone track was checkpointed.",
       data: object({ transcript: id, state: { enum: processingStates }, revision }),
     })), { type: "transcription.transcript.corrected", version: 1, resource: "transcription.transcript", description: "A person or their authorized program corrected a passage. Read its revision with current permission.", data: object({ transcript: id, revision }) },
-    { type: "transcription.transcript.filed", version: 1, resource: "transcription.transcript", description: "A finished meeting transcript was filed as a document in Drive.", data: object({ transcript: id, file: id, revision }) }] },
+    { type: "transcription.transcript.filed", version: 1, resource: "transcription.transcript", description: "A finished meeting transcript was filed as a document in Drive.", data: object({ transcript: id, file: id, revision }) }],
+    resourceRoles: [
+      { resourceKind: "transcription.transcript", label: "Recording transcript", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+    ] },
   start(server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
     const permissions = services.get(ARTIFACT_PERMISSIONS);

@@ -26,6 +26,7 @@ import {
   activeDepartmentMemberIds, auditDepartmentGroupSync, departmentDirectGroupId, departmentSubtreeGroupId, syncDepartmentGroups,
   syncLinkedChatSpaces, type SyncedDepartmentGroup,
 } from "./department-sync.ts";
+import { syncDynamicGroups } from "./dynamic-groups.ts";
 import type { MemberNews } from "./index.ts";
 import { checkAllOrgRoleSod } from "./org-roles.ts";
 import type { OrganizationRepository } from "./repository.ts";
@@ -450,6 +451,7 @@ export function createDepartments(options: {
             if (fields.includes("name")) {
               const subtree = await store.departmentSubtree(context.workspace, target.path);
               await syncDepartmentGroups(store, context.workspace, subtree.map((entry) => entry.id), now);
+              await syncDynamicGroups(store, context.workspace, now);
             }
             await events?.publish(context, departmentEvents.changed.type, {
               departmentId: target.id,
@@ -567,6 +569,7 @@ export function createDepartments(options: {
             const syncIds = [...new Set([...affectedIds, ...ancestorIdsOf(target.path), ...ancestorIdsOf(newPath)])];
             touchedForSpaces = syncIds;
             await syncDepartmentGroups(store, context.workspace, syncIds, now);
+            await syncDynamicGroups(store, context.workspace, now);
           }
           await events?.publish(context, departmentEvents.moved.type, {
             departmentId: target.id,
@@ -639,6 +642,7 @@ export function createDepartments(options: {
             await store.setDepartmentChatSpace(context.workspace, target.id, null, target.chatSpaceIncludeDescendants ?? true, now, nextVersion);
           }
           await syncDepartmentGroups(store, context.workspace, [target.id], now);
+          await syncDynamicGroups(store, context.workspace, now);
           await events?.publish(context, departmentEvents.archived.type, {
             departmentId: target.id, parentId: target.parentId, path: target.path, version: nextVersion,
           }, { subject: target.id });
@@ -777,6 +781,7 @@ export function createDepartments(options: {
           if (touched.length) {
             syncedGroups = await syncDepartmentGroups(store, context.workspace, touched, now);
           }
+          await syncDynamicGroups(store, context.workspace, now);
           noteAudit(context, {
             service: "organization",
             resource: { workspace: context.workspace, type: "organization.member", id: input.userId },
@@ -836,6 +841,7 @@ export function createDepartments(options: {
         if ("title" in input && input.title !== undefined) patch.title = cleanOptionalText(input.title, "Title");
         if ("employeeId" in input && input.employeeId !== undefined) patch.employeeId = cleanOptionalText(input.employeeId, "Employee id");
         if ("costCenter" in input && input.costCenter !== undefined) patch.costCenter = cleanOptionalText(input.costCenter, "Cost center");
+        if ("employeeType" in input && input.employeeType !== undefined) patch.employeeType = cleanOptionalText(input.employeeType, "Employee type");
         if ("managerId" in input && input.managerId !== undefined) {
           patch.managerId = input.managerId === null || input.managerId.trim() === "" ? null : input.managerId.trim();
         }
@@ -874,6 +880,7 @@ export function createDepartments(options: {
 
           if (Object.keys(patch).length > 0) {
             await store.updateMemberProfile(context.workspace, input.userId, patch);
+            await syncDynamicGroups(store, context.workspace, clock());
             const changedFields = Object.keys(patch);
             noteAudit(context, {
               service: "organization",

@@ -680,11 +680,22 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     ]),
     [scopes, roleAssignments],
   );
+  const orgWidePrivileges = useMemo(
+    () => new Set(
+      roleAssignments
+        .filter((assignment) => assignment.scopeKind === "organization")
+        .flatMap((assignment) => assignment.effectivePrivileges ?? []),
+    ),
+    [roleAssignments],
+  );
   const deptPage = adminPages().find((page) => page.id === departmentPageId);
   const orgChartPage = adminPages().find((page) => page.id === orgChartPageId);
   const orgRolesPath = "/admin/p/organization.orgRoles";
   const orgRolesPageId = orgRolesPath.slice("/admin/p/".length);
   const orgRolesPage = adminPages().find((page) => page.id === orgRolesPageId);
+  const accessReviewPath = "/admin/p/organization.accessReview";
+  const accessReviewPageId = accessReviewPath.slice("/admin/p/".length);
+  const accessReviewPage = adminPages().find((page) => page.id === accessReviewPageId);
   const rolesPage = adminPages().find((page) => page.id === rolesPageId);
   const auditPage = adminPages().find((page) => page.id === auditPageId);
   const dataSyncPageId = "automation.datasync";
@@ -695,6 +706,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
 
   const canOpenRoles = (privileges.has("adminscopes.manage") || privileges.has(adminPrivilegeIds.adminRolesManage)) && Boolean(rolesPage);
   const canOpenOrgRoles = privileges.has(adminPrivilegeIds.organizationRolesManage) && Boolean(orgRolesPage);
+  const canOpenAccessReview = (orgWidePrivileges.has(adminPrivilegeIds.authorizationReviewRead) || orgWidePrivileges.has(adminPrivilegeIds.auditRead)) && Boolean(accessReviewPage);
   const canOpenAudit = (privileges.has("reports.read") || privileges.has(adminPrivilegeIds.auditRead) || privileges.has(adminPrivilegeIds.adminReportsRead)) && Boolean(auditPage);
   const canOpenDataSync = (privileges.has("departments.connections") || privileges.has("departments.nodeGrants") || privileges.has("automation.connections.manage")) && Boolean(dataSyncPage);
   const canEditPolicies = privileges.has("settings.department") || privileges.has(adminPrivilegeIds.chatPolicyManage) || privileges.has(adminPrivilegeIds.adminSettingsManage);
@@ -703,6 +715,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const defaultPageId = scopes.length > 0 || privileges.has("departments.manage") || privileges.has("people.manage") || canEditPolicies
     ? departmentPageId
     : canOpenAudit ? auditPageId
+    : canOpenAccessReview ? accessReviewPageId
     : canOpenRoles ? rolesPageId
     : canOpenOrgRoles ? orgRolesPageId
     : canOpenDataSync ? dataSyncPageId
@@ -725,6 +738,10 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
       <h2>{sectionName("account")}</h2>
       <a href={`#/admin/p/${rolesPageId}`} aria-current={activePageId === rolesPageId ? "page" : undefined}>{t("organization.roles.title")}</a>
     </div>}
+    {canOpenAccessReview && <div className="ad-nav-section">
+      <h2>{sectionName("security")}</h2>
+      <a href={`#/admin/p/${accessReviewPageId}`} aria-current={activePageId === accessReviewPageId ? "page" : undefined}>{t("organization.accessReview.title")}</a>
+    </div>}
     {canOpenAudit && <div className="ad-nav-section">
       <h2>{sectionName("reporting")}</h2>
       <a href={`#/admin/p/${auditPageId}`} aria-current={activePageId === auditPageId ? "page" : undefined}>{t("admin.audit.title")}</a>
@@ -734,6 +751,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const allowedPage = activePageId === departmentPageId ? deptPage
     : activePageId === orgChartPageId ? orgChartPage
     : activePageId === orgRolesPageId && canOpenOrgRoles ? orgRolesPage
+    : activePageId === accessReviewPageId && canOpenAccessReview ? accessReviewPage
     : activePageId === dataSyncPageId && canOpenDataSync ? dataSyncPage
     : activePageId === rolesPageId && canOpenRoles ? rolesPage
     : activePageId === auditPageId && canOpenAudit ? auditPage

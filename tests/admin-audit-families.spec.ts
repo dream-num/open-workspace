@@ -25,6 +25,7 @@ test("an administrator investigates all qualified audit event families in Admin,
   const pages = await prepareAccounts(browser, "Grace Hopper");
   const [hedy, grace] = pages;
   let previousRetention: number | undefined;
+  const importedUserIds: string[] = [];
   try {
     const graceId = await idOf(grace);
     const stamp = Date.now().toString(36);
@@ -137,12 +138,31 @@ test("an administrator investigates all qualified audit event families in Admin,
     expect(csvContent).toContain("drive.file.download");
     expect(csvContent).toContain(file.id);
 
-    // Confirm detailed Drive activity also shows in Admin › Reporting › Reports.
+    // Confirm detailed Drive activity also shows in Admin › Reporting › Reports (seed active headcount >= 10 for Part S.1).
+    const members = await call<{ userId: string; state: string; role: string }[]>(hedy, "organization.member.list", {});
+    const activeNonGuest = members.filter((m) => m.state === "active" && m.role !== "guest").length;
+    if (activeNonGuest < 10) {
+      const needed = 10 - activeNonGuest;
+      const csvLines = ["email,name,role"];
+      for (let i = 1; i <= needed; i++) {
+        csvLines.push(`audit-cohort-${stamp}-${i}@example.com,Audit Cohort ${i},member`);
+      }
+      const imported = await call<{ rows: { userId?: string; action: string }[] }>(hedy, "organization.member.import.csv", {
+        csv: csvLines.join("\n"),
+        dryRun: false,
+      });
+      for (const row of imported.rows) {
+        if (row.userId && row.action === "create") importedUserIds.push(row.userId);
+      }
+    }
     await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Reports", exact: true }).click();
     await expect(hedy.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
     await hedy.getByRole("tab", { name: "App adoption", exact: true }).click();
     await expect(hedy.getByRole("table", { name: "App adoption" }).getByRole("row").filter({ hasText: "Drive" }).first()).toBeVisible();
   } finally {
+    for (const userId of importedUserIds) {
+      await call(hedy, "organization.member.remove", { userId }).catch(() => undefined);
+    }
     if (previousRetention !== undefined) {
       try {
         const current = await call<{ key: string; own?: { version: number } }[]>(hedy, "admin.setting.list", { scope: "organization" });
@@ -413,6 +433,13 @@ test("an administrator audits interactive OAuth authorizations and workspace pas
     for (const secret of secrets) expect(signInCsvContent).not.toContain(secret);
 
     // 5. Verify Admin › Reporting › Reports › Trends reflects workspace sign-ins and failed sign-ins.
+    // Populate organization to 10 active non-guest members so Part S.1 minimum group size (default 10) displays aggregate trends.
+    const cohortCsv = ["email,name,role", ...Array.from({ length: 9 }, (_, i) => `trends-cohort-${i + 1}@example.com,Trends Member ${i + 1},member`)].join("\n");
+    const cohortRes = await page.request.post(`${server.origin}/workspace-api/capabilities/organization.member.import.csv`, {
+      headers: { origin: server.origin },
+      data: { csv: cohortCsv, dryRun: false },
+    });
+    expect(cohortRes.ok(), await cohortRes.text()).toBe(true);
     await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Reports", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
     const metrics = page.locator(".rp-metric");

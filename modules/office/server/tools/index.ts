@@ -147,7 +147,22 @@ export const office: ServerModule = {
     acts: ["read", "edit"],
     resourceKinds: ["office.worktree"],
     departmentScopable: false,
-  }] },
+  }], resourceRoles: [
+    {
+      resourceKind: "office.worktree",
+      label: "Office document worktree",
+      roles: [
+        { role: "viewer", coreRole: "viewer", description: "Inspects proposed worktree changes." },
+        { role: "editor", coreRole: "editor", description: "Writes changes to an Office worktree and merges reviewed branches." },
+        { role: "manager", coreRole: "manager", description: "Manages document worktrees and review settings." },
+      ],
+      notes: "Smart-table record and field permissions restrict editing only; read access is governed by the file grant.",
+    },
+    { resourceKind: "office.input", label: "Caller-supplied Office input", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }] },
+    { resourceKind: "office.export", label: "Office file export", roles: [{ role: "viewer", coreRole: "viewer" }] },
+    { resourceKind: "office.branding", label: "Office document branding", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+    { resourceKind: "office.template", label: "Office template", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+  ] },
   start({ config }, services) {
     const region = services.find(REGION_POLICY);
     region?.declareProviders("office", async () => [{

@@ -135,6 +135,24 @@ export const chat: ServerModule = {
         departmentScopable: false,
       },
     ],
+    resourceRoles: [
+      {
+        resourceKind: "chat.conversation",
+        label: "Chat space or conversation",
+        roles: [
+          { role: "owner", coreRole: "manager", description: "Owns the space, manages membership, settings, and deletion." },
+          { role: "manager", coreRole: "manager", description: "Moderates messages, manages members, and edits space settings." },
+          { role: "member", coreRole: "editor", description: "Reads messages, posts, replies, reacts, and participates." },
+          { role: "viewer", coreRole: "viewer", description: "Reads space messages and files without posting." },
+        ],
+      },
+      { resourceKind: "chat.thread", label: "Chat thread", roles: [{ role: "member", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "chat.message", label: "Chat message", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "member", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "chat.voice", label: "Chat voice message", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "member", coreRole: "editor" }] },
+      { resourceKind: "chat.preference", label: "Chat preference", roles: [{ role: "owner", coreRole: "manager" }] },
+      { resourceKind: "chat.target", label: "Chat external target", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "member", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "chat.forwardrule", label: "Chat forward rule", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+    ],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
     knowledge: { facts: [{ event: "chat.message.created", source: { resource: "chat.message", id: "message" }, relations: [

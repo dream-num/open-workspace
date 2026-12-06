@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -27,16 +28,13 @@ test("an administrator reviews organization trends, app adoption, and member act
   await page.goto("/#/admin");
   await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Reports", exact: true }).click();
 
-  // 1. Organization trend summary tab.
+  // 1. Organization trend summary tab: single-user local workspace (< S.1 minimum group size 10) suppresses aggregate trends.
   await expect(page.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
-  await expect(page.getByLabel("Organization trend summary")).toBeVisible();
-  await expect(page.getByRole("table", { name: "Daily trend" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /Fewer than 10 people/i })).toBeVisible();
 
-  // 2. Organization-level app adoption tab.
+  // 2. Organization-level app adoption tab: also suppressed when headcount is below the S.1 floor.
   await page.getByRole("tab", { name: "App adoption", exact: true }).click();
-  const appsTable = page.getByRole("table", { name: "App adoption" });
-  await expect(appsTable).toBeVisible();
-  await expect(appsTable.getByRole("row").filter({ hasText: "Drive" }).first()).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /Fewer than 10 people/i })).toBeVisible();
 
   // 3. Member & admin activity tab + role filter + CSV download.
   await page.getByRole("tab", { name: "Member & admin activity", exact: true }).click();
@@ -59,6 +57,57 @@ test("an administrator reviews organization trends, app adoption, and member act
   await expect(activityTable).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(2);
+});
+
+test("an administrator reviews full trends and app adoption tables when organization headcount meets minimum group size", async ({ browser }) => {
+  const pages = await prepareAccounts(browser, "Grace Hopper");
+  const [hedy] = pages;
+  const importedUserIds: string[] = [];
+  try {
+    const stamp = Date.now().toString(36);
+    const existing = await call<{ userId: string; state: string; role: string }[]>(hedy, "organization.member.list", {});
+    const activeNonGuest = existing.filter((m) => m.state === "active" && m.role !== "guest").length;
+    if (activeNonGuest < 10) {
+      const needed = 10 - activeNonGuest;
+      const csvLines = ["email,name,role"];
+      for (let i = 1; i <= needed; i++) {
+        csvLines.push(`reports-cohort-${stamp}-${i}@example.com,Cohort Member ${i},member`);
+      }
+      const imported = await call<{ rows: { userId?: string; action: string }[] }>(hedy, "organization.member.import.csv", {
+        csv: csvLines.join("\n"),
+        dryRun: false,
+      });
+      for (const row of imported.rows) {
+        if (row.userId && row.action === "create") importedUserIds.push(row.userId);
+      }
+    }
+
+    const made = await hedy.request.post(api("files"), {
+      data: { kind: "upload", name: `Cohort-Report-${stamp}.txt`, parentId: null, mediaType: "text/plain", size: 8 },
+    });
+    expect(made.status()).toBe(201);
+    const file = (await made.json()) as { id: string };
+    expect((await hedy.request.put(api(`files/${file.id}/bytes`), {
+      data: Buffer.from("Q4-Sales"), headers: { "content-type": "application/octet-stream" },
+    })).ok()).toBe(true);
+
+    await hedy.setViewportSize({ width: 1440, height: 900 });
+    await visit(hedy, "#/admin");
+    await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Reports", exact: true }).click();
+    await expect(hedy.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
+    await expect(hedy.getByLabel("Organization trend summary")).toBeVisible();
+    await expect(hedy.getByRole("table", { name: "Daily trend" })).toBeVisible();
+
+    await hedy.getByRole("tab", { name: "App adoption", exact: true }).click();
+    const appsTable = hedy.getByRole("table", { name: "App adoption" });
+    await expect(appsTable).toBeVisible();
+    await expect(appsTable.getByRole("row").filter({ hasText: "Drive" }).first()).toBeVisible();
+  } finally {
+    for (const userId of importedUserIds) {
+      await call(hedy, "organization.member.remove", { userId }).catch(() => undefined);
+    }
+    await closeAccounts(pages);
+  }
 });
 
 test("an administrator evaluates and triages security alerts in Alert center and investigates matching audit logs", async ({ page, request }) => {

@@ -62,8 +62,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "organization_seats_get", "organization_directory_settings_get", "organization_directory_attribute_list", "organization_directory_profile_update",
     // The directory every app finds people in, under who may find whom (PE1); its fixture stands for the places guests share.
     "organization_people_search", "organization_people_get", "organization_people_update", "directoryfixture_place_share", "directoryfixture_agent_add",
-    // Protected places the caller manages (EN2); protecting and approving are people's, not tools.
-    "authorization_protection_list",
+    // Protected places the caller manages (EN2) and module resource-role mappings (BP57 Step D).
+    "authorization_protection_list", "authorization_resourceroles_list",
     "drive_file_list", "drive_file_search", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
     // Personal samples can be read and withdrawn. Creating them follows the administration channel policy.
     "drive_samples_get", "drive_samples_remove",
@@ -103,6 +103,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "admin_export_personal_cancel", "admin_export_personal_create", "admin_export_personal_get", "admin_export_personal_list", "admin_export_personal_sources",
     // File-based export importers (BP53): dry-run preview and queued import execution across Drive, Calendar and Contacts.
     "admin_import_cancel", "admin_import_get", "admin_import_list", "admin_import_preview", "admin_import_start",
+    // Caller's own effective administrative standing (SR-I.2 / Part O.1).
+    "admin_me",
     "automation_connection_list",
     // A person's connections to outside MCP servers, and the calls through them their Copilot and agent make (X8).
     "automation_connection_operations", "automation_connection_read", "automation_connection_write",

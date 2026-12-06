@@ -421,6 +421,24 @@ export const calendar: ServerModule = {
         departmentScopable: false,
       },
     ],
+    resourceRoles: [
+      {
+        resourceKind: "calendar.calendar",
+        label: "Calendar",
+        roles: [
+          { role: "free_busy", coreRole: "viewer", description: "Sees only occupied free/busy intervals without event details." },
+          { role: "details", coreRole: "viewer", description: "Sees all event details on the calendar." },
+          { role: "edit", coreRole: "editor", description: "Creates, edits, and deletes events on the calendar." },
+          { role: "manage", coreRole: "manager", description: "Manages events and sharing permissions on the calendar." },
+        ],
+      },
+      { resourceKind: "calendar.event", label: "Calendar event", roles: [{ role: "details", coreRole: "viewer" }, { role: "edit", coreRole: "editor" }, { role: "manage", coreRole: "manager" }] },
+      { resourceKind: "calendar.invitation", label: "Calendar invitation", roles: [{ role: "details", coreRole: "viewer" }, { role: "edit", coreRole: "editor" }] },
+      { resourceKind: "calendar.booking", label: "Appointment booking", roles: [{ role: "details", coreRole: "viewer" }, { role: "edit", coreRole: "editor" }, { role: "manage", coreRole: "manager" }] },
+      { resourceKind: "calendar.bookingpage", label: "Appointment booking page", roles: [{ role: "details", coreRole: "viewer" }, { role: "manage", coreRole: "manager" }] },
+      { resourceKind: "calendar.businesscalendar", label: "Business calendar", roles: [{ role: "details", coreRole: "viewer" }, { role: "manage", coreRole: "manager" }] },
+      { resourceKind: "calendar.timezone", label: "Calendar time zone data", roles: [{ role: "details", coreRole: "viewer" }] },
+    ],
   },
   start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

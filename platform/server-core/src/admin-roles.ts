@@ -264,6 +264,24 @@ export interface AdminPrivilegeService {
     privilegeIds: readonly string[],
     departmentId?: string,
   ): Promise<string[] | undefined>;
+  /**
+   * Returns true iff `userId` holds any of `privilegeIds` organization-wide or over the active department `departmentId`.
+   */
+  canActOnDepartment(
+    workspace: string,
+    userId: string,
+    privilegeIds: readonly string[],
+    departmentId: string,
+  ): Promise<boolean>;
+  /**
+   * Returns the set of active department IDs covered by `userId`'s department-scoped assignments carrying
+   * any of `privilegeIds`, or `undefined` when `userId` holds none at department scope.
+   */
+  activeScopedDepartmentIds(
+    workspace: string,
+    userId: string,
+    privilegeIds: readonly string[],
+  ): Promise<Set<string> | undefined>;
   /** Immediately drops cached role/assignment snapshots for `workspace` (or all) and notifies cluster nodes. */
   invalidate(workspace?: string): void;
   /** Returns the signed-in caller's effective administrative standing (`admin.me`, SR-I.2 / Part O.1). */
@@ -864,7 +882,60 @@ export function createAdminPrivilegeService(options: {
         return result.sort();
       },
 
+      async canActOnDepartment(workspace, userId, privilegeIds, departmentId) {
+        const wanted = new Set(privilegeIds);
+        const { departmentsById } = await loadDepartments(workspace);
+        const requested = departmentsById.get(departmentId);
+        if (!requested || requested.state !== "active") return false;
+        const member = await dir.member(workspace, userId);
+        if (!member || member.state !== "active" || member.role === "guest") return false;
+        if (administers(member.role)) return true;
+        const snapshot = await getSnapshot(workspace);
+        const active = await activeUserAssignments(workspace, userId, snapshot);
+        for (const entry of active) {
+          if (entry.assignment.scopeKind === "organization") {
+            if (entry.privileges.some((id) => wanted.has(id))) return true;
+          } else if (entry.assignment.scopeKind === "department") {
+            const hasScopable = entry.privileges.some((id) => wanted.has(id) && catalogById.get(id)?.departmentScopable);
+            if (!hasScopable) continue;
+            const activeScopes = entry.assignment.scopes.filter((t) => departmentsById.get(t.departmentId)?.state === "active");
+            if (firstMatchingTarget(activeScopes, departmentId, departmentsById)) return true;
+          }
+        }
+        return false;
+      },
+
+      async activeScopedDepartmentIds(workspace, userId, privilegeIds) {
+        const wanted = new Set(privilegeIds);
+        const snapshot = await getSnapshot(workspace);
+        const active = await activeUserAssignments(workspace, userId, snapshot);
+        const targets: AdminScopeTarget[] = [];
+        for (const entry of active) {
+          if (entry.assignment.scopeKind !== "department") continue;
+          const hasMatch = entry.privileges.some((id) => wanted.has(id) && catalogById.get(id)?.departmentScopable);
+          if (hasMatch) targets.push(...entry.assignment.scopes);
+        }
+        if (!targets.length) return undefined;
+        const { departmentsById, activeDepartments } = await loadDepartments(workspace);
+        const covered = new Set<string>();
+        for (const target of targets) {
+          const root = departmentsById.get(target.departmentId);
+          if (!root || root.state !== "active") continue;
+          if (!target.includeDescendants) {
+            covered.add(root.id);
+            continue;
+          }
+          for (const dept of activeDepartments) {
+            if (isDescendantPath(dept.path, root.path)) covered.add(dept.id);
+          }
+        }
+        return covered;
+      },
+
       async scopeForPrivileges(context, privilegeIds) {
+        if (context.delegation && !context.delegation.administer) {
+          return undefined;
+        }
         if (await isCallerUnrestricted(context)) {
           return { mode: "organization" };
         }
@@ -880,11 +951,18 @@ export function createAdminPrivilegeService(options: {
             deptTargets.push(...entry.assignment.scopes);
           }
         }
-        if (deptTargets.length > 0) return { mode: "department", targets: normalizeTargetList(deptTargets) };
+        if (deptTargets.length > 0) {
+          const { departmentsById } = await loadDepartments(context.workspace);
+          const activeTargets = deptTargets.filter((t) => departmentsById.get(t.departmentId)?.state === "active");
+          if (activeTargets.length > 0) return { mode: "department", targets: normalizeTargetList(activeTargets) };
+        }
         return undefined;
       },
 
       async settingPrefixesFor(context, target) {
+        if (context.delegation && !context.delegation.administer) {
+          return [];
+        }
         if (await isCallerUnrestricted(context)) {
           return ["*"];
         }
@@ -1012,12 +1090,20 @@ export function createAdminPrivilegeService(options: {
           });
         }
 
+        const { departmentsById } = active.some((entry) => entry.assignment.scopeKind === "department")
+          ? await loadDepartments(workspace)
+          : { departmentsById: new Map<string, Department>() };
+
         for (const entry of active) {
           const roleName = entry.role?.name ?? entry.assignment.roleId;
           const prebuilt = entry.role?.prebuilt ?? isPrebuiltAdminRoleId(entry.assignment.roleId);
           const viaGroup = entry.assignment.principalKind === "group"
             ? groupsById.get(entry.assignment.principalId)
             : undefined;
+          const activeScopes = entry.assignment.scopeKind === "department"
+            ? entry.assignment.scopes.filter((s) => departmentsById.get(s.departmentId)?.state === "active")
+            : [];
+          if (entry.assignment.scopeKind === "department" && activeScopes.length === 0) continue;
           if (entry.assignment.scopeKind === "organization") {
             if (entry.role?.allPrivileges === true) unrestricted = true;
             for (const privId of entry.privileges) orgWide.add(privId);
@@ -1025,7 +1111,7 @@ export function createAdminPrivilegeService(options: {
             for (const privId of entry.privileges) {
               if (!catalogById.get(privId)?.departmentScopable) continue;
               const list = deptScopesByPriv.get(privId) ?? [];
-              list.push(...entry.assignment.scopes);
+              list.push(...activeScopes);
               deptScopesByPriv.set(privId, list);
             }
           }
@@ -1037,7 +1123,7 @@ export function createAdminPrivilegeService(options: {
             source: entry.assignment.principalKind === "user" ? "direct" : "group",
             ...(viaGroup ? { viaGroupId: viaGroup.id, viaGroupName: viaGroup.name } : {}),
             scopeKind: entry.assignment.scopeKind,
-            scopes: entry.assignment.scopes.map((s) => ({ ...s })),
+            scopes: activeScopes.map((s) => ({ ...s })),
             privileges: [...entry.privileges].sort(),
           });
         }
@@ -1066,6 +1152,20 @@ export function createAdminPrivilegeService(options: {
       },
 
       async myStanding(context) {
+        // Non-administering delegated app tokens must NEVER report administrative standing or privileges.
+        if (context.delegation && !context.delegation.administer) {
+          return {
+            workspace: context.workspace,
+            userId: context.actor.id,
+            workspaceRole: originalWorkspaceRole(context) ?? "member",
+            isUnrestrictedAdmin: false,
+            hasAnyAdminAccess: false,
+            orgWidePrivileges: [],
+            privileges: [],
+            departmentScopes: [],
+            roles: [],
+          };
+        }
         if (context.actor.kind === "system" || context.scopes.includes("admin")) {
           const allPrivs = [...orgPrivilegeIds].sort();
           return {
@@ -1124,7 +1224,7 @@ export function createAdminPrivilegeService(options: {
           throw new WorkspaceError("invalid_input", `Unknown administrative privilege: ${privilegeId}.`);
         }
         const departmentId = whoOptions?.departmentId?.trim() || undefined;
-        const { departmentsById } = departmentId ? await loadDepartments(workspace) : { departmentsById: new Map<string, Department>() };
+        const { departmentsById } = await loadDepartments(workspace);
         if (departmentId) {
           const dept = departmentsById.get(departmentId);
           if (!dept || dept.state !== "active") {
@@ -1134,16 +1234,30 @@ export function createAdminPrivilegeService(options: {
 
         const snapshot = await getSnapshot(workspace);
         const allMembers = await dir.members(workspace);
-        const matchingAssignments: { assignment: AdminRoleAssignment; role: AdminRole | undefined; privileges: string[] }[] = [];
+        const matchingAssignments: {
+          assignment: AdminRoleAssignment;
+          role: AdminRole | undefined;
+          privileges: string[];
+          effectiveScopes: AdminScopeTarget[];
+        }[] = [];
         let needsGroups = false;
         for (const assignment of snapshot.assignments) {
           const resolved = resolveAssignmentPrivileges(assignment, snapshot.rolesById);
           if (!resolved.privileges.includes(privilegeId)) continue;
+          let effectiveScopes: AdminScopeTarget[] = [];
           if (assignment.scopeKind === "department") {
             if (!priv.departmentScopable) continue;
-            if (departmentId && !firstMatchingTarget(assignment.scopes, departmentId, departmentsById)) continue;
+            const activeTargets = assignment.scopes.filter((t) => departmentsById.get(t.departmentId)?.state === "active");
+            if (activeTargets.length === 0) continue;
+            if (departmentId) {
+              const matchedTargets = activeTargets.filter((t) => Boolean(firstMatchingTarget([t], departmentId, departmentsById)));
+              if (matchedTargets.length === 0) continue;
+              effectiveScopes = matchedTargets;
+            } else {
+              effectiveScopes = activeTargets;
+            }
           }
-          matchingAssignments.push({ assignment, ...resolved });
+          matchingAssignments.push({ assignment, ...resolved, effectiveScopes });
           if (assignment.principalKind === "group") needsGroups = true;
         }
 
@@ -1179,7 +1293,7 @@ export function createAdminPrivilegeService(options: {
             if (entry.assignment.scopeKind === "organization") {
               hasOrgWide = true;
             } else {
-              deptTargets.push(...entry.assignment.scopes);
+              deptTargets.push(...entry.effectiveScopes);
             }
             const group = entry.assignment.principalKind === "group"
               ? groupsById.get(entry.assignment.principalId)

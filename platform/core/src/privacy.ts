@@ -79,6 +79,63 @@ export function suppressSmallGroup<T extends Record<string, unknown>>(
   };
 }
 
+/**
+ * Complementary suppression for Part S.1 department breakdowns:
+ * When an aggregate breakdown (`rows`) contains suppressed rows (or leaves unassigned people outside the
+ * unsuppressed rows) such that `overallUsers \ unsuppressedUsers` has strictly between `1` and `minSize - 1`
+ * people, subtracting the unsuppressed rows from the overall total would expose metrics for a small group.
+ * Iteratively suppresses the smallest remaining unsuppressed row until either the hidden residual reaches
+ * `>= minSize` (or `0`) or no unsuppressed rows remain.
+ */
+export function applyComplementarySuppression<
+  Row extends { suppressed: boolean; headcount: number; minimumGroupSize?: number; message?: string },
+>(
+  overallUserIds: ReadonlySet<string>,
+  minSize: number,
+  rows: readonly { row: Row; userIds: ReadonlySet<string>; suppress: () => Row }[],
+): Row[] {
+  const effectiveFloor = Math.max(HARD_FLOOR_MINIMUM_GROUP_SIZE, Math.floor(minSize));
+  const out = rows.map((entry) => entry.row);
+  const suppressedIdx = new Set<number>();
+  for (let i = 0; i < out.length; i += 1) {
+    if (out[i]!.suppressed) suppressedIdx.add(i);
+  }
+  if (suppressedIdx.size === 0 && overallUserIds.size === 0) return out;
+
+  const hiddenCount = (): number => {
+    const visibleUsers = new Set<string>();
+    for (let i = 0; i < rows.length; i += 1) {
+      if (suppressedIdx.has(i)) continue;
+      for (const uid of rows[i]!.userIds) visibleUsers.add(uid);
+    }
+    let hidden = 0;
+    for (const uid of overallUserIds) {
+      if (!visibleUsers.has(uid)) hidden += 1;
+    }
+    return hidden;
+  };
+
+  while (true) {
+    // Find remaining unsuppressed rows.
+    const candidates: number[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      if (!suppressedIdx.has(i)) candidates.push(i);
+    }
+    if (candidates.length === 0) break;
+    const residual = hiddenCount();
+    // Safe if 0 people are hidden AND no suppressed row has > 0 members, OR residual >= effectiveFloor.
+    const hasNonEmptySuppressed = [...suppressedIdx].some((idx) => rows[idx]!.userIds.size > 0);
+    if (residual >= effectiveFloor) break;
+    if (residual === 0 && !hasNonEmptySuppressed) break;
+    // Suppress the smallest remaining unsuppressed row (ties broken deterministically by index).
+    candidates.sort((a, b) => rows[a]!.row.headcount - rows[b]!.row.headcount || a - b);
+    const victim = candidates[0]!;
+    suppressedIdx.add(victim);
+    out[victim] = rows[victim]!.suppress();
+  }
+  return out;
+}
+
 const adminBase = {
   version: 1,
   module: "organization",

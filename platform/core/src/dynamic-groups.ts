@@ -18,6 +18,8 @@ export const DYNAMIC_GROUP_MAX_EXPRESSION_LENGTH = 4096;
 export const DYNAMIC_GROUP_MAX_IN_VALUES = 100;
 export const DYNAMIC_GROUP_MAX_VALUE_LENGTH = 200;
 export const DYNAMIC_GROUP_CUSTOM_KEY_PATTERN = /^[a-z][a-z0-9_]{1,47}$/;
+/** JavaScript Object.prototype keys strictly forbidden as custom attribute names (defense against prototype lookup). */
+export const RESERVED_CUSTOM_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 /** Built-in non-self-editable attributes permitted inside dynamic group membership rules. */
 export const dynamicGroupBuiltInAttributes = [
@@ -117,7 +119,7 @@ export function isValidDynamicGroupAttribute(attribute: string): boolean {
   if ((dynamicGroupBuiltInAttributes as readonly string[]).includes(attribute)) return true;
   if (attribute.startsWith("custom.")) {
     const key = attribute.slice("custom.".length);
-    return DYNAMIC_GROUP_CUSTOM_KEY_PATTERN.test(key);
+    return DYNAMIC_GROUP_CUSTOM_KEY_PATTERN.test(key) && !RESERVED_CUSTOM_ATTRIBUTE_KEYS.has(key);
   }
   return false;
 }
@@ -126,7 +128,8 @@ export function isValidDynamicGroupAttribute(attribute: string): boolean {
 export function customKeyOfAttribute(attribute: string): string | undefined {
   if (!attribute.startsWith("custom.")) return undefined;
   const key = attribute.slice("custom.".length);
-  return DYNAMIC_GROUP_CUSTOM_KEY_PATTERN.test(key) ? key : undefined;
+  if (!DYNAMIC_GROUP_CUSTOM_KEY_PATTERN.test(key) || RESERVED_CUSTOM_ATTRIBUTE_KEYS.has(key)) return undefined;
+  return key;
 }
 
 function isScalar(value: unknown): value is DynamicGroupScalar {
@@ -515,6 +518,9 @@ export function parseDynamicRuleCel(
   };
 
   const parseUnary = (depth: number): DynamicGroupRule => {
+    if (depth > DYNAMIC_GROUP_MAX_DEPTH + 2) {
+      return fail(`Rule nesting depth exceeds maximum ${DYNAMIC_GROUP_MAX_DEPTH}.`);
+    }
     const tok = peek();
     if (isOp(tok, "!")) {
       consume();
@@ -632,7 +638,7 @@ function scalarValuesForAttribute(
       return { values: [...member.groupIds], caseInsensitive: false };
     default: {
       const customKey = customKeyOfAttribute(attribute);
-      if (!customKey) return { values: [], caseInsensitive: true };
+      if (!customKey || !Object.hasOwn(member.customAttributes, customKey)) return { values: [], caseInsensitive: true };
       const val = member.customAttributes[customKey];
       return { values: val !== undefined && val !== "" ? [val] : [], caseInsensitive: true };
     }

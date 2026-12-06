@@ -945,7 +945,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       "SELECT group_id, member_kind, member_id FROM workspace_group_members WHERE workspace_id = $1", [workspace],
     )).rows.map((row) => ({ groupId: row.group_id, memberKind: row.member_kind, memberId: row.member_id })),
     dynamicGroupRules: async (on, workspace) => (await on.query<DynamicGroupRuleRow>(
-      "SELECT * FROM workspace_dynamic_group_rules WHERE workspace_id = $1 ORDER BY group_id", [workspace],
+      `SELECT * FROM workspace_dynamic_group_rules WHERE workspace_id = $1 ORDER BY group_id COLLATE "C"`, [workspace],
     )).rows.map(dynamicGroupRuleRow),
     dynamicGroupRule: async (on, workspace, groupId) => {
       const [row] = (await on.query<DynamicGroupRuleRow>(
@@ -979,11 +979,11 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     memberCustomAttributes: async (on, workspace, userId) => (await (userId
       ? on.query<MemberCustomAttributeRow>(
-          "SELECT * FROM workspace_member_custom_attributes WHERE workspace_id = $1 AND user_id = $2 ORDER BY attr_key",
+          `SELECT * FROM workspace_member_custom_attributes WHERE workspace_id = $1 AND user_id = $2 ORDER BY attr_key COLLATE "C"`,
           [workspace, userId],
         )
       : on.query<MemberCustomAttributeRow>(
-          "SELECT * FROM workspace_member_custom_attributes WHERE workspace_id = $1 ORDER BY user_id, attr_key",
+          `SELECT * FROM workspace_member_custom_attributes WHERE workspace_id = $1 ORDER BY user_id COLLATE "C", attr_key COLLATE "C"`,
           [workspace],
         )
     )).rows.map(memberCustomAttributeRow),

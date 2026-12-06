@@ -240,12 +240,13 @@ export interface AlertEvaluationResult {
 
 /**
  * Escapes a single CSV field (RFC 4180 + OWASP CSV injection mitigation).
- * Any value starting with `=`, `+`, `-`, `@`, tab or carriage return is prefixed with an apostrophe
- * so spreadsheet applications treat user-controlled strings as literal text rather than formulas.
+ * Any value starting with `=`, `+`, `-`, `@`, tab or carriage return — even after leading
+ * whitespace or ASCII control characters — or starting with a tab, CR, or LF is prefixed with
+ * an apostrophe so spreadsheet applications treat user-controlled strings as literal text rather than formulas.
  */
 export function escapeCsvCell(value: string | number | undefined): string {
   let text = value === undefined ? "" : String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (/^[\s\u0000-\u001f]*[=+\-@\t\r]|^[\t\r\n]/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 

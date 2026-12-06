@@ -28,6 +28,7 @@ export interface ScimGroupRecord {
   name: string;
   email?: string;
   description?: string;
+  kind?: Group["kind"];
   createdAt: number;
   members: { id: string; name: string; email?: string; kind: "user" | "group" }[];
 }

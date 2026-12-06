@@ -157,6 +157,11 @@ export interface Memberships {
    */
   audienceMemberUsers?(workspace: string, audienceId: string): Promise<string[]>;
   /**
+   * Returns directory attribute names and custom keys currently referenced by active dynamic group rules
+   * so `admin.setting.change` can refuse making any referenced attribute self-editable (BP57 Step C).
+   */
+  dynamicGroupReferencedFields?(workspace: string): Promise<{ attributes: string[]; customKeys: string[] }>;
+  /**
    * Who these people are, as their organization shows them: name, address and picture. For the names beside a
    * comment, a version and a cursor. Someone who is not a member is left out.
    */

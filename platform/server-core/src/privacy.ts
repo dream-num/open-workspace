@@ -1,4 +1,5 @@
 import {
+  applyComplementarySuppression,
   DEFAULT_MINIMUM_GROUP_SIZE,
   HARD_FLOOR_MINIMUM_GROUP_SIZE,
   MINIMUM_GROUP_SIZE_SETTING_KEY,
@@ -38,6 +39,7 @@ export async function getMinimumGroupSize(
 }
 
 export {
+  applyComplementarySuppression,
   DEFAULT_MINIMUM_GROUP_SIZE,
   HARD_FLOOR_MINIMUM_GROUP_SIZE,
   MINIMUM_GROUP_SIZE_SETTING_KEY,

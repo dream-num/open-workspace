@@ -638,7 +638,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       "DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND id = $2", [workspace, id],
     )).rowCount ?? 0) > 0,
     adminRoles: async (on, workspace) => (await on.query<AdminRoleRow>(
-      "SELECT * FROM workspace_admin_roles WHERE workspace_id = $1 ORDER BY lower(name), id", [workspace],
+      'SELECT * FROM workspace_admin_roles WHERE workspace_id = $1 ORDER BY lower(name) COLLATE "C", id COLLATE "C"', [workspace],
     )).rows.map(adminRoleRow),
     async adminRole(on, workspace, id) {
       const [row] = (await on.query<AdminRoleRow>(
@@ -684,7 +684,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
        FROM workspace_admin_role_assignments AS a
        LEFT JOIN users AS u ON a.principal_kind = 'user' AND u.id = a.principal_id
        LEFT JOIN workspace_groups AS g ON a.principal_kind = 'group' AND g.workspace_id = a.workspace_id AND g.id = a.principal_id
-       WHERE a.workspace_id = $1 ORDER BY a.created_at, a.id`,
+       WHERE a.workspace_id = $1 ORDER BY a.created_at, a.id COLLATE "C"`,
       [workspace],
     )).rows.map(adminRoleAssignmentRow),
     async adminRoleAssignment(on, workspace, id) {
@@ -732,6 +732,9 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
           ],
         );
       }
+      if (entry.privilegesOverride === undefined) {
+        await on.query("DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND id = $2", [entry.workspaceId, entry.id]);
+      }
       const [row] = (await on.query<AdminRoleAssignmentRow>(
         `SELECT a.*,
            CASE WHEN a.principal_kind = 'user' THEN u.name ELSE g.name END AS principal_name,
@@ -751,7 +754,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     },
     orgRoles: async (on, workspace) => (await on.query<OrgRoleRow>(
       `SELECT r.*, (SELECT COUNT(*)::integer FROM workspace_org_role_holders AS h WHERE h.workspace_id = r.workspace_id AND h.role_id = r.id) AS holder_count
-       FROM workspace_org_roles AS r WHERE r.workspace_id = $1 ORDER BY lower(r.name), r.id`,
+       FROM workspace_org_roles AS r WHERE r.workspace_id = $1 ORDER BY lower(r.name) COLLATE "C", r.id COLLATE "C"`,
       [workspace],
     )).rows.map(orgRoleRow),
     async orgRole(on, workspace, id) {
@@ -831,7 +834,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
          JOIN workspace_org_roles AS r ON r.workspace_id = h.workspace_id AND r.id = h.role_id
          LEFT JOIN workspace_departments AS d ON d.workspace_id = h.workspace_id AND d.id = h.department_id
          LEFT JOIN users AS u ON u.id = h.user_id
-         WHERE h.workspace_id = $1 ORDER BY lower(r.name), h.created_at, h.id`,
+         WHERE h.workspace_id = $1 ORDER BY lower(r.name) COLLATE "C", h.created_at, h.id COLLATE "C"`,
         [workspace],
       )).rows.map(orgRoleHolderRow);
       if (!filter) return rows;
@@ -895,7 +898,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
        FROM workspace_org_role_conflicts AS c
        JOIN workspace_org_roles AS ra ON ra.workspace_id = c.workspace_id AND ra.id = c.role_a_id
        JOIN workspace_org_roles AS rb ON rb.workspace_id = c.workspace_id AND rb.id = c.role_b_id
-       WHERE c.workspace_id = $1 ORDER BY c.created_at, c.id`,
+       WHERE c.workspace_id = $1 ORDER BY c.created_at, c.id COLLATE "C"`,
       [workspace],
     )).rows.map(orgRoleConflictRow),
     async orgRoleConflict(on, workspace, id) {

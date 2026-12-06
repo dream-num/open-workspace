@@ -11,7 +11,7 @@ import {
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { DEPARTMENT_CHAT_SPACES, type DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
 import { ADDRESS_BOOK_DIRECTORY } from "@open-workspace/server-core/address-book";
-import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
+import { ADMIN_PRIVILEGES, isUnrestrictedOrgAdmin, originalWorkspaceRole, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { AUDIT_LOG, noteAudit } from "@open-workspace/server-core/audit";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
@@ -42,7 +42,11 @@ import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TRUSTED_DOMAINS, type TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { createAddressBookDirectory } from "./address-book.ts";
-import { activeAdminScopesFor, createAdminScopes, isOrgAdmin, matchDepartmentAdmin, matchMemberAdmin, requireOrgOrMemberAdmin, scopedMemberIdsFor } from "./admin-scopes.ts";
+import {
+  activeAdminScopesFor, assertCanModifyRoleAssignedGroup, createAdminScopes, groupTreeAllowsSelfJoin,
+  isOrgAdmin, matchDepartmentAdmin, matchMemberAdmin, requireOrgOrMemberAdmin, scopedMemberIdsFor,
+  transitiveAdminAssignmentsForGroup,
+} from "./admin-scopes.ts";
 import { memberCsvImportCapabilities } from "./csv-import.ts";
 import { createDepartments, departmentSettings, syncDepartmentGroups, syncLinkedChatSpaces, visibleDepartmentIdsFor } from "./departments.ts";
 import { createDirectoryAdmin, directoryAdminSettings } from "./directory-admin.ts";
@@ -133,13 +137,19 @@ const groupId: JsonSchema = { type: "string", description: "The group's id, as o
 const none: JsonSchema & { type: "object" } = { type: "object", additionalProperties: false, properties: {} };
 
 /** The rules of one organization's members, written once for the capabilities and for admitting people. */
-function rules(repository: OrganizationRepository) {
+function rules(repository: OrganizationRepository, adminPrivileges?: AdminPrivilegeService) {
   const deny = (message: string) => new WorkspaceError("forbidden", message);
+  const isFullAdmin = async (context: ExecutionContext, store?: OrganizationRepository): Promise<boolean> => {
+    const privs = store ? adminPrivileges?.withStore(store) : adminPrivileges;
+    return isUnrestrictedOrgAdmin(context) || Boolean(await privs?.isUnrestrictedAdmin(context));
+  };
   return {
     /** Administers the context's organization: its owners and administrators, and the deployment's administrators. */
     administering(context: ExecutionContext) {
       if (!administers(context.role) && !context.scopes.includes("admin")) throw deny("Only the organization's administrators can do this.");
     },
+    /** Whether `context` holds unrestricted organization administration (owner, baseline admin, Super administrator, or deployment admin). */
+    isFullAdmin,
     /** Sees the directory: every member but a guest. */
     member(context: ExecutionContext) {
       if (context.role === "guest") throw deny("Guests do not see the organization's directory.");
@@ -148,14 +158,26 @@ function rules(repository: OrganizationRepository) {
       if (!context.scopes.includes("admin")) throw deny("Only the deployment's administrators can do this.");
     },
     /**
-     * Whether `context` may give `userId` the role and state asked for. Owners alone touch owners, and the last
-     * active owner stays one.
+     * Whether `context` may give `userId` the role and state asked for. Owners alone touch owners,
+     * unrestricted organization admins alone touch administrators or members holding privileges the caller
+     * does not hold, and the last active owner stays one.
      */
     async change(store: OrganizationRepository, context: ExecutionContext, target: string, next: { role?: WorkspaceRole; state?: MembershipState; remove?: boolean }) {
       const current = await store.member(context.workspace, target);
       if (!current) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
-      const owner = context.role === "owner" || context.scopes.includes("admin");
+      const owner = originalWorkspaceRole(context) === "owner" || context.scopes.includes("admin");
       if ((current.role === "owner" || next.role === "owner") && !owner) throw deny("Only an owner can make someone an owner or change an owner.");
+      const txPrivs = adminPrivileges?.withStore(store);
+      const fullAdmin = await isFullAdmin(context, store);
+      if ((current.role === "admin" || next.role === "admin") && !fullAdmin) {
+        throw deny("Only an organization owner or Super administrator can assign, modify, suspend, or remove an organization administrator.");
+      }
+      if (!fullAdmin && txPrivs) {
+        const targetAssignments = await txPrivs.assignmentsForUser(context.workspace, target);
+        for (const assignment of targetAssignments) {
+          await txPrivs.assertCanManageAssignment(context, assignment);
+        }
+      }
       const losesOwner = current.role === "owner" && current.state === "active" && (next.remove || (next.role && next.role !== "owner") || next.state === "suspended");
       if (losesOwner && await store.owners(context.workspace) <= 1) throw new WorkspaceError("conflict", "An organization keeps at least one owner. Make someone else an owner first.");
       return current;
@@ -429,10 +451,11 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
   trustedDomains?: TrustedDomains;
   seats?: SeatManagement;
   chatSpaces?: () => DepartmentChatSpaces | undefined;
+  adminPrivileges?: AdminPrivilegeService;
   log?: (error: unknown) => void;
 } = {}): Capability[] {
   const news = options.news ?? (async () => undefined);
-  const check = rules(repository);
+  const check = rules(repository, options.adminPrivileges);
   const sightOfGroups = groupSight(repository);
   const lookup = options.verifyDomain ?? ((domain: string) => resolveTxt(domain));
   const named = (value: unknown, what = "A name") => {
@@ -644,6 +667,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       if (touchedDepts.length) {
         await syncLinkedChatSpaces({ repository, chatSpaces: options.chatSpaces, context, touchedDepartmentIds: touchedDepts, log: options.log });
       }
+      options.adminPrivileges?.invalidate(context.workspace);
       return updated;
     }),
     capability<{ userId: string }>({
@@ -676,6 +700,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       if (touchedDepts.length) {
         await syncLinkedChatSpaces({ repository, chatSpaces: options.chatSpaces, context, touchedDepartmentIds: touchedDepts, log: options.log });
       }
+      options.adminPrivileges?.invalidate(context.workspace);
       return { removed: target };
     }),
 
@@ -695,7 +720,12 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       output: { ...invitationSchema, properties: { ...(invitationSchema.properties as Record<string, JsonSchema>), link: { type: "string", description: "The invitation's link, shown only in this answer." } } },
     }, async ({ email, role: as = "member", link, destination }, context) => {
       check.administering(context);
-      if (as === "owner" && context.role !== "owner" && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only an owner can invite an owner.");
+      if (as === "owner" && originalWorkspaceRole(context) !== "owner" && !context.scopes.includes("admin")) {
+        throw new WorkspaceError("forbidden", "Only an owner can invite an owner.");
+      }
+      if (as === "admin" && !(await check.isFullAdmin(context))) {
+        throw new WorkspaceError("forbidden", "Only an organization owner or Super administrator can invite an organization administrator.");
+      }
       const address = email.trim().toLowerCase();
       if (!EMAIL.test(address)) throw new WorkspaceError("invalid_input", "That is not an email address.");
       if (as === "guest") await options.trustedDomains?.checkAddress(context.workspace, address, "invite");
@@ -860,8 +890,9 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       await repository.atomically(async (store) => {
         const existing = await group(context, id, store);
         if (existing.kind === "department") {
-          throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be deleted manually.");
+          throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be edited manually.");
         }
+        await assertCanModifyRoleAssignedGroup(store, context, id, options.adminPrivileges);
         await store.removeGroup(context.workspace, id);
       });
       noteAudit(context, {
@@ -869,6 +900,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         resource: { workspace: context.workspace, type: "organization.group", id },
         groupChange: { groupId: id, action: "delete" },
       });
+      options.adminPrivileges?.invalidate(context.workspace);
       return { removed: id };
     }),
     capability<{ id: string }>({
@@ -915,10 +947,15 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         if (existing.kind === "department") {
           throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be edited manually.");
         }
+        await assertCanModifyRoleAssignedGroup(store, context, id, options.adminPrivileges);
         if (kind === "user" && !await store.member(context.workspace, member)) throw new WorkspaceError("not_found", "That person is not a member of this organization.");
         if (kind === "group") {
           await group(context, member, store);
           if (member === id || (await store.groupsHolding(context.workspace, id)).includes(member)) throw new WorkspaceError("conflict", "A group cannot hold a group that holds it.");
+          const roleLocked = await transitiveAdminAssignmentsForGroup(store, context.workspace, id);
+          if (roleLocked.length > 0 && await groupTreeAllowsSelfJoin(store, context.workspace, member)) {
+            throw new WorkspaceError("conflict", "Cannot nest a group that allows self-joining or join requests inside a group holding administrator role assignments.");
+          }
         }
         await store.addGroupMember(context.workspace, id, kind, member);
         noteAudit(context, {
@@ -927,6 +964,9 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
           groupChange: { groupId: id, groupName: existing.name, action: kind === "group" ? "nesting_add" : "member_add", memberId: member, memberKind: kind },
         });
         return store.groupMembers(context.workspace, id);
+      }).then((members) => {
+        options.adminPrivileges?.invalidate(context.workspace);
+        return members;
       });
     }, { explainAdminRefusal: explainGroupMembershipRefusal }),
     capability<{ id: string; kind: "user" | "group"; member: string }>({
@@ -955,6 +995,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         if (existing.kind === "department") {
           throw new WorkspaceError("forbidden", "Department groups are managed automatically from the department tree and cannot be edited manually.");
         }
+        await assertCanModifyRoleAssignedGroup(store, context, id, options.adminPrivileges);
         await store.removeGroupMember(context.workspace, id, kind, member);
         noteAudit(context, {
           service: "organization",
@@ -962,6 +1003,9 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
           groupChange: { groupId: id, groupName: existing.name, action: kind === "group" ? "nesting_remove" : "member_remove", memberId: member, memberKind: kind },
         });
         return store.groupMembers(context.workspace, id);
+      }).then((members) => {
+        options.adminPrivileges?.invalidate(context.workspace);
+        return members;
       });
     }, { explainAdminRefusal: explainGroupMembershipRefusal }),
   ];
@@ -1161,7 +1205,8 @@ export const organization: ServerModule = {
     let trusted: ReturnType<typeof createTrustedDomains> | undefined;
     const memberships = membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES), mayOpen, stillReads, () => trusted?.port, () => seatManagement);
     trusted = createTrustedDomains({ repository, configuration, memberships, events });
-    const groupsBusiness = createGroupsBusiness({ repository, configuration, events, mail });
+    const adminPrivileges = services.find(ADMIN_PRIVILEGES);
+    const groupsBusiness = createGroupsBusiness({ repository, configuration, events, mail, adminPrivileges });
     const region = services.find(REGION_POLICY);
     region?.declareProviders("organization", async () => [{
       id: "organization.groups",
@@ -1183,6 +1228,7 @@ export const organization: ServerModule = {
       audiencesOf: groupsBusiness.audiencesOf,
       audienceExists: groupsBusiness.audienceExists,
       audienceNames: groupsBusiness.audienceNames,
+      groupAllowsSelfJoin: (workspace, groupId) => groupTreeAllowsSelfJoin(repository, workspace, groupId),
     });
     services.provide(TRUSTED_DOMAINS, trusted.port);
     services.find(DATA_EXPORTERS)?.register({
@@ -1334,15 +1380,15 @@ export const organization: ServerModule = {
     });
     const welcome = memberIntroduction(configuration, services.find(CAPABILITIES), () => services.find(SKILLS));
     const entered = async (caller: ExecutionContext, receipt: string) => { await events?.publish(caller, invitationEntered.type, { member: caller.actor.id }, { id: receipt, subject: caller.actor.id }); };
-    const adminScopes = createAdminScopes({ repository, events, adminPrivileges: services.find(ADMIN_PRIVILEGES) });
+    const adminScopes = createAdminScopes({ repository, events, adminPrivileges });
     const orgRoles = createOrganizationRoles({ repository, events });
     services.provide(ORGANIZATION_ROLES, orgRoles.port);
     const csvImport = memberCsvImportCapabilities({
       repository, configuration, events, memberNews: news,
       provisioning: () => services.find(ACCOUNT_PROVISIONING),
       seats: seatManagement,
-      chatSpaces, log,
+      chatSpaces, adminPrivileges, log,
     });
-    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, seats: seatManagement, chatSpaces, log }), ...groupsBusiness.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...orgRoles.capabilities, ...seatManagement.capabilities, ...directoryAdmin.capabilities, ...csvImport, ...directory] };
+    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, seats: seatManagement, chatSpaces, adminPrivileges, log }), ...groupsBusiness.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...orgRoles.capabilities, ...seatManagement.capabilities, ...directoryAdmin.capabilities, ...csvImport, ...directory] };
   },
 };

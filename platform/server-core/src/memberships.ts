@@ -59,6 +59,8 @@ export interface Memberships {
   local(): Promise<WorkspaceSummary>;
   /** Whether a group belongs to this organization. */
   groupExists?(workspace: string, groupId: string): Promise<boolean>;
+  /** Whether a group or any nested child group inside it allows self-joining or join requests (`joinPolicy !== "invited_only"`). */
+  groupAllowsSelfJoin?(workspace: string, groupId: string): Promise<boolean>;
   /** Whether an active department belongs to this organization. */
   departmentExists?(workspace: string, departmentId: string): Promise<boolean>;
   /** Ordered ancestor department ids (root to leaf) for a department or a member's primary department. */

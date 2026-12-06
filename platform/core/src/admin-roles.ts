@@ -136,7 +136,7 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
   {
     id: "prebuilt:help_desk",
     name: "Help desk",
-    description: "Supports members with active sessions, sign-in recovery, transport posture inspection, and member profile assistance.",
+    description: "Supports members with active sessions, sign-in recovery, and member profile assistance.",
     privileges: [
       "identity.sessions.manage",
       "people.manage",
@@ -160,6 +160,7 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
       "identity.apps.manage",
       "identity.serviceaccounts.manage",
       "identity.sessions.manage",
+      "identity.transport.read",
       "organization.trusteddomains.manage",
     ],
     departmentScopable: false,

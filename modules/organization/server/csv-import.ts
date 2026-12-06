@@ -5,17 +5,20 @@ import {
   parseCsvTable, type MemberCsvImportInput, type MemberCsvImportResult, type MemberCsvImportRowResult,
 } from "@open-workspace/core/csv-import";
 import {
-  ancestorIdsOf, DEFAULT_DEPARTMENT_DEPTH_LIMIT, departmentSettingKeys, formatDepartmentPath, PROFILE_FIELD_MAX,
+  ancestorIdsOf, DEFAULT_DEPARTMENT_DEPTH_LIMIT, departmentIdPath, departmentSettingKeys, formatDepartmentPath,
+  PROFILE_FIELD_MAX, type Department,
 } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { orgRoleEvents, type OrganizationRole, type OrganizationRoleHolder, type OrganizationRoleScope } from "@open-workspace/core/org-roles";
 import { administers, workspaceRoles, type Member, type MembershipState, type WorkspaceRole } from "@open-workspace/core/organization";
+import { isUnrestrictedOrgAdmin, originalWorkspaceRole, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { AccountProvisioning } from "@open-workspace/server-core/scim";
+import { assertCanModifyRoleAssignedGroup } from "./admin-scopes.ts";
 import { syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
 import type { MemberNews } from "./index.ts";
 import { checkCandidateHolderSod } from "./org-roles.ts";
@@ -94,9 +97,10 @@ export function memberCsvImportCapabilities(options: {
   provisioning: () => AccountProvisioning | undefined;
   seats?: SeatManagement;
   chatSpaces?: () => DepartmentChatSpaces | undefined;
+  adminPrivileges?: AdminPrivilegeService;
   log?: (error: unknown) => void;
 }): Capability[] {
-  const { repository, configuration, events, memberNews, provisioning, seats, chatSpaces, log } = options;
+  const { repository, configuration, events, memberNews, provisioning, seats, chatSpaces, adminPrivileges, log } = options;
 
   return [{
     definition: memberCsvImportCapability,
@@ -119,7 +123,8 @@ export function memberCsvImportCapabilities(options: {
       const dryRun = input.dryRun !== false;
       const createDepartments = input.createDepartments !== false;
       const createGroups = input.createGroups !== false;
-      const isOwner = context.role === "owner" || context.scopes.includes("admin");
+      const isOwner = originalWorkspaceRole(context) === "owner" || context.scopes.includes("admin");
+      const fullAdmin = isUnrestrictedOrgAdmin(context) || Boolean(await adminPrivileges?.isUnrestrictedAdmin(context));
 
       const emailCol = columnIndex(parsed.headers, ["email", "user_email", "username", "mail"]);
       if (emailCol === -1) throw new WorkspaceError("invalid_input", "CSV header must include an 'email' column.");
@@ -230,6 +235,29 @@ export function memberCsvImportCapabilities(options: {
           recordError("Only an organization owner can assign or modify the owner role.");
           continue;
         }
+        if ((existing?.role === "admin" || role === "admin") && !fullAdmin) {
+          recordError("Only an organization owner or Super administrator can assign or modify the administrator role.");
+          continue;
+        }
+        if (existing && !fullAdmin && adminPrivileges) {
+          let assignmentError: string | undefined;
+          const targetAssignments = await adminPrivileges.assignmentsForUser(context.workspace, existing.userId);
+          for (const assignment of targetAssignments) {
+            try {
+              await adminPrivileges.assertCanManageAssignment(context, assignment);
+            } catch (error) {
+              if (error instanceof WorkspaceError) {
+                assignmentError = error.message;
+                break;
+              }
+              throw error;
+            }
+          }
+          if (assignmentError) {
+            recordError(assignmentError);
+            continue;
+          }
+        }
         if (existing && existing.role === "owner" && existing.state === "active") {
           const losesOwner = (role !== undefined && role !== "owner") || state === "suspended";
           if (losesOwner) {
@@ -306,6 +334,18 @@ export function memberCsvImportCapabilities(options: {
               recordError(`Group "${g}" does not exist and createGroups is disabled.`);
               groupFailed = true;
               break;
+            }
+            if (existingGroup) {
+              try {
+                await assertCanModifyRoleAssignedGroup(repository, context, existingGroup.id, adminPrivileges);
+              } catch (error) {
+                if (error instanceof WorkspaceError) {
+                  recordError(error.message);
+                  groupFailed = true;
+                  break;
+                }
+                throw error;
+              }
             }
           }
           if (groupFailed) continue;
@@ -532,6 +572,54 @@ export function memberCsvImportCapabilities(options: {
       if (orgRolesCol >= 0 && existingOrgRoleConflicts.length > 0) {
         const projectedMembersById = new Map<string, Member>(existingMembers.map((m) => [m.userId, m]));
         const projectedHolders: OrganizationRoleHolder[] = [...existingOrgRoleHolders];
+        // Synthesize virtual Department entries for not-yet-created department paths when createDepartments is enabled
+        // so disjoint new departments do not collapse to null (org root `/`) during dry-run SoD validation.
+        const projectedDepartments: Department[] = [...existingDepartments];
+        const projectedDeptById = new Map<string, Department>(existingDepartments.map((d) => [d.id, d]));
+        const projectedDeptByPathLower = new Map<string, string>(deptByPathLower);
+        const projectedDisplayById = new Map<string, string>(deptDisplayById);
+        let virtualDeptSeq = 0;
+        const ensureProjectedDepartment = (segments: readonly string[]): string | null => {
+          let parentId: string | null = null;
+          let parentPath: string | undefined;
+          let leafId: string | null = null;
+          for (let depth = 1; depth <= segments.length; depth++) {
+            const subPath = formatDepartmentPath(segments.slice(0, depth));
+            const key = subPath.toLowerCase();
+            const existingId = projectedDeptByPathLower.get(key);
+            if (existingId) {
+              const existingDept = projectedDeptById.get(existingId);
+              parentId = existingId;
+              parentPath = existingDept?.path;
+              leafId = existingId;
+            } else if (createDepartments) {
+              const virtualId = `csv-virtual-dept-${++virtualDeptSeq}`;
+              const virtualPath = departmentIdPath(parentPath, virtualId);
+              const virtualDept: Department = {
+                id: virtualId,
+                workspaceId: context.workspace,
+                parentId,
+                name: segments[depth - 1],
+                path: virtualPath,
+                sortOrder: 0,
+                state: "active",
+                createdAt: 0,
+                updatedAt: 0,
+                version: 1,
+              };
+              projectedDepartments.push(virtualDept);
+              projectedDeptById.set(virtualId, virtualDept);
+              projectedDeptByPathLower.set(key, virtualId);
+              projectedDisplayById.set(virtualId, subPath);
+              parentId = virtualId;
+              parentPath = virtualPath;
+              leafId = virtualId;
+            } else {
+              return null;
+            }
+          }
+          return leafId;
+        };
         const sodPassing: ParsedRow[] = [];
         for (const row of validRows) {
           if (!row.orgRoles?.length) {
@@ -557,10 +645,14 @@ export function memberCsvImportCapabilities(options: {
             let deptId: string | null = null;
             if (spec.departmentPath === "/") {
               deptId = null;
+            } else if (spec.departmentSegments) {
+              deptId = ensureProjectedDepartment(spec.departmentSegments);
             } else if (spec.departmentPath) {
-              deptId = deptByPathLower.get(spec.departmentPath.toLowerCase()) ?? null;
+              deptId = projectedDeptByPathLower.get(spec.departmentPath.toLowerCase()) ?? null;
+            } else if (row.departmentSegments) {
+              deptId = ensureProjectedDepartment(row.departmentSegments);
             } else if (row.departmentDisplay) {
-              deptId = deptByPathLower.get(row.departmentDisplay.toLowerCase()) ?? null;
+              deptId = projectedDeptByPathLower.get(row.departmentDisplay.toLowerCase()) ?? null;
             } else if (existing) {
               deptId = existingMemberDepts.get(existing.userId)?.primaryDepartmentId ?? null;
             }
@@ -579,10 +671,10 @@ export function memberCsvImportCapabilities(options: {
               candidate,
               rolesById: orgRolesById,
               conflicts: existingOrgRoleConflicts,
-              departments: existingDepartments,
+              departments: projectedDepartments,
               existingHolders: snapshot,
               membersById: projectedMembersById,
-              displayPaths: deptDisplayById,
+              displayPaths: projectedDisplayById,
             });
             if (sodErr) break;
             snapshot.push(candidate);
@@ -662,6 +754,19 @@ export function memberCsvImportCapabilities(options: {
 
             await repository.atomically(async (store) => {
               const live = await store.member(context.workspace, userId);
+              if ((live?.role === "owner" || nextRole === "owner") && !isOwner) {
+                throw new WorkspaceError("forbidden", "Only an organization owner can assign or modify the owner role.");
+              }
+              if ((live?.role === "admin" || nextRole === "admin") && !fullAdmin) {
+                throw new WorkspaceError("forbidden", "Only an organization owner or Super administrator can assign or modify the administrator role.");
+              }
+              if (live && !fullAdmin && adminPrivileges) {
+                const txPrivs = adminPrivileges.withStore(store);
+                const targetAssignments = await txPrivs.assignmentsForUser(context.workspace, userId);
+                for (const assignment of targetAssignments) {
+                  await txPrivs.assertCanManageAssignment(context, assignment);
+                }
+              }
               if (live && live.role === "owner" && live.state === "active") {
                 const losesOwner = nextRole !== "owner" || nextState === "suspended";
                 if (losesOwner && (await store.owners(context.workspace)) <= 1) {
@@ -721,6 +826,7 @@ export function memberCsvImportCapabilities(options: {
                     if (!appliedGroupsCreated.includes(groupName)) appliedGroupsCreated.push(groupName);
                   }
                   if (targetGroup) {
+                    await assertCanModifyRoleAssignedGroup(store, context, targetGroup.id, adminPrivileges);
                     await store.addGroupMember(context.workspace, targetGroup.id, "user", userId);
                   }
                 }
@@ -749,6 +855,19 @@ export function memberCsvImportCapabilities(options: {
                     targetDeptId = ensured.departmentId;
                     for (const createdPath of ensured.createdPaths) {
                       if (!appliedDepartmentsCreated.includes(createdPath)) appliedDepartmentsCreated.push(createdPath);
+                    }
+                    if (ensured.createdDepartments.length > 0) {
+                      for (const created of ensured.createdDepartments) {
+                        if (!liveDeptById.has(created.id)) {
+                          liveDepts.push(created);
+                          liveDeptById.set(created.id, created);
+                        }
+                      }
+                      for (const created of ensured.createdDepartments) {
+                        const disp = formatDepartmentPath(ancestorIdsOf(created.path).map((id) => liveDeptById.get(id)?.name ?? id));
+                        liveDisplayPaths.set(created.id, disp);
+                        liveDeptByPath.set(disp.toLowerCase(), created.id);
+                      }
                     }
                   } else {
                     targetDeptId = nextPrimaryDept ?? null;

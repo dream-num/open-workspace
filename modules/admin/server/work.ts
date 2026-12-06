@@ -4,7 +4,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { taskStates, type TaskState } from "@open-workspace/core/task";
-import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { AuditRecord, AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
@@ -223,9 +223,21 @@ export function auditCsv(records: AuditRecord[]) {
 
 export function workCapabilities(options: { tasks?: Tasks; audit?: AuditRepository; events?: Events; memberships?: Memberships; adminPrivileges?: AdminPrivilegeService }): Capability[] {
   const { tasks, audit, events, memberships, adminPrivileges } = options;
-  /** Returns undefined for full org/deployment admins, or the set of allowed actor ids for a scoped audit.read / reports.read admin. */
+  /** Returns undefined for unfiltered org-wide admins, or the set of allowed actor ids for a department filter or scoped admin. */
   const auditScope = async (context: ExecutionContext, departmentId?: string): Promise<Set<string> | undefined> => {
-    if (administers(context.role) || context.scopes.includes("admin")) return undefined;
+    const orgWide = isUnrestrictedOrgAdmin(context)
+      || Boolean(await adminPrivileges?.isUnrestrictedAdmin(context))
+      || (await adminPrivileges?.scopeForPrivileges(context, ["audit.read", "reports.read"]))?.mode === "organization"
+      || (!adminPrivileges && (administers(context.role) || context.scopes.includes("admin")));
+    if (orgWide) {
+      if (!departmentId) return undefined;
+      if (!adminPrivileges) return undefined;
+      const deptMembers = await adminPrivileges.departmentMemberIds(context.workspace, departmentId);
+      if (deptMembers === undefined) {
+        throw new WorkspaceError("not_found", `Department "${departmentId}" does not exist in this organization.`);
+      }
+      return new Set(deptMembers);
+    }
     const byPrivilege = await adminPrivileges?.scopedMemberIdsForPrivilege(
       context.workspace, context.actor.id, ["audit.read", "reports.read"], departmentId,
     );

@@ -136,7 +136,7 @@ export default function Roles({ delegatedScopes, roleAssignments }: AdminPagePro
             </span>
           </td>
           <td>
-            {role.privileges.includes("*")
+            {role.allPrivileges || role.privileges.includes("*")
               ? <span className="og-dept-badge primary">{t("organization.adminroles.allPrivileges")}</span>
               : <div className="og-chip-list">
                   {role.privileges.slice(0, 6).map((privId) => <span key={privId} className="og-dept-badge" title={privId}>

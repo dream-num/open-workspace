@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { DEPARTMENT_ADMIN_ROLE_ID, prebuiltAdminRoles } from "@open-workspace/core/admin-roles";
+import { DEPARTMENT_ADMIN_ROLE_ID, prebuiltAdminRoles, type AdminRoleAssignment } from "@open-workspace/core/admin-roles";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import {
   adminScopeCapabilities, DEFAULT_DEPARTMENT_ADMIN_ROLE, delegatableAdminPrivileges, departmentEvents, isDescendantPath,
@@ -7,7 +7,7 @@ import {
 } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
-import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
@@ -38,7 +38,7 @@ export function isOrgAdmin(context: ExecutionContext): boolean {
 
 const prebuiltById = new Map<string, readonly string[]>(prebuiltAdminRoles.map((r) => [r.id, r.privileges]));
 
-/** Active delegated scopes currently held by `userId` in `workspace` (directly or via groups, merging legacy scopes and BP57 department-scoped role assignments). */
+/** Active delegated scopes currently held by `userId` in `workspace` (directly or via groups, preferring BP57 assignments over legacy scopes). */
 export async function activeAdminScopesFor(
   store: OrganizationRepository,
   workspace: string,
@@ -47,21 +47,18 @@ export async function activeAdminScopesFor(
   const member = await store.member(workspace, userId);
   if (!member || member.state !== "active" || member.role === "guest") return [];
   // Sequential queries so callers running inside a single PostgreSQL transaction client never pipeline queries concurrently.
-  const allScopes = await store.adminScopes(workspace);
   const assignments = await store.adminRoleAssignments(workspace);
+  const allScopes = await store.adminScopes(workspace);
   const customRoles = await store.adminRoles(workspace);
   const groups = await store.groupsOf(workspace, userId);
   const groupSet = new Set(groups);
   const customById = new Map(customRoles.map((r) => [r.id, r.privileges]));
+  // Prefer workspace_admin_role_assignments as the source of truth; track every assignment id so stale
+  // legacy workspace_admin_scopes rows can never override narrowed or reassigned BP57 assignments.
+  const seenAssignmentIds = new Set<string>();
   const byId = new Map<string, AdminScope>();
-  for (const scope of allScopes) {
-    if ((scope.principalKind === "user" && scope.principalId === userId)
-      || (scope.principalKind === "group" && groupSet.has(scope.principalId))) {
-      byId.set(scope.id, scope);
-    }
-  }
   for (const assignment of assignments) {
-    if (byId.has(assignment.id)) continue;
+    seenAssignmentIds.add(assignment.id);
     if (assignment.scopeKind !== "department" || !assignment.scopes.length) continue;
     const applies = (assignment.principalKind === "user" && assignment.principalId === userId)
       || (assignment.principalKind === "group" && groupSet.has(assignment.principalId));
@@ -87,7 +84,109 @@ export async function activeAdminScopesFor(
       version: assignment.version,
     });
   }
+  for (const scope of allScopes) {
+    if (seenAssignmentIds.has(scope.id)) continue;
+    if ((scope.principalKind === "user" && scope.principalId === userId)
+      || (scope.principalKind === "group" && groupSet.has(scope.principalId))) {
+      byId.set(scope.id, scope);
+    }
+  }
   return [...byId.values()];
+}
+
+/**
+ * Returns every administrator role assignment (BP57 or legacy scope) attached directly to `groupId`
+ * or transitively to any ancestor group that holds `groupId`. Uses sequential queries for PG transaction safety.
+ */
+export async function transitiveAdminAssignmentsForGroup(
+  store: OrganizationRepository,
+  workspace: string,
+  groupId: string,
+): Promise<AdminRoleAssignment[]> {
+  const holding = await store.groupsHolding(workspace, groupId);
+  const groupIds = new Set<string>([groupId, ...holding]);
+  const assignments = await store.adminRoleAssignments(workspace);
+  const seenIds = new Set<string>();
+  const matched: AdminRoleAssignment[] = [];
+  for (const assignment of assignments) {
+    seenIds.add(assignment.id);
+    if (assignment.principalKind === "group" && groupIds.has(assignment.principalId)) {
+      matched.push(assignment);
+    }
+  }
+  const legacyScopes = await store.adminScopes(workspace);
+  for (const scope of legacyScopes) {
+    if (seenIds.has(scope.id)) continue;
+    if (scope.principalKind === "group" && groupIds.has(scope.principalId)) {
+      matched.push({
+        id: scope.id,
+        workspaceId: scope.workspaceId,
+        roleId: DEPARTMENT_ADMIN_ROLE_ID,
+        principalKind: "group",
+        principalId: scope.principalId,
+        scopeKind: "department",
+        scopes: scope.scopes,
+        privilegesOverride: scope.privileges,
+        createdAt: scope.createdAt,
+        createdBy: scope.createdBy,
+        updatedAt: scope.updatedAt,
+        version: scope.version,
+      });
+    }
+  }
+  return matched;
+}
+
+/**
+ * Enforces role-assignment locking on group membership mutations: if `groupId` or any ancestor holding it
+ * carries an active administrator role assignment or delegated admin scope, the caller must be an unrestricted
+ * organization admin or hold `admin.roles.manage` plus every privilege/scope on every transitive assignment.
+ */
+export async function assertCanModifyRoleAssignedGroup(
+  store: OrganizationRepository,
+  context: ExecutionContext,
+  groupId: string,
+  adminPrivileges?: AdminPrivilegeService,
+): Promise<void> {
+  const locked = await transitiveAdminAssignmentsForGroup(store, context.workspace, groupId);
+  if (!locked.length) return;
+  const scopedPrivs = adminPrivileges?.withStore(store);
+  if (isUnrestrictedOrgAdmin(context) || (await scopedPrivs?.isUnrestrictedAdmin(context))) return;
+  if (!scopedPrivs) {
+    throw new WorkspaceError("forbidden", "This group holds administrator role assignments; only an organization owner or Super administrator can change its membership.");
+  }
+  const manageScope = await scopedPrivs.scopeForPrivileges(context, ["admin.roles.manage"]);
+  if (!manageScope) {
+    throw new WorkspaceError("forbidden", "This group holds administrator role assignments; changing its membership requires admin.roles.manage and every privilege granted to the group.");
+  }
+  for (const assignment of locked) {
+    await scopedPrivs.assertCanManageAssignment(context, assignment);
+  }
+}
+
+/**
+ * Whether `groupId` or any group nested inside it allows self-joining or join requests (`joinPolicy !== "invited_only"`).
+ * Used to prevent privilege escalation by assigning an admin role to an open/ask group or nesting one underneath.
+ */
+export async function groupTreeAllowsSelfJoin(
+  store: OrganizationRepository,
+  workspace: string,
+  groupId: string,
+): Promise<boolean> {
+  const visited = new Set<string>();
+  const queue: string[] = [groupId];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    const settings = await store.groupSettings(workspace, current);
+    if (settings && settings.joinPolicy !== "invited_only") return true;
+    const members = await store.groupMembers(workspace, current);
+    for (const member of members) {
+      if (member.kind === "group" && !visited.has(member.id)) queue.push(member.id);
+    }
+  }
+  return false;
 }
 
 /** Whether a single `{ departmentId, includeDescendants }` target covers `targetDept`. */
@@ -271,11 +370,9 @@ export async function scopedMemberIdsFor(
   const scopes = (await activeAdminScopesFor(store, workspace, userId))
     .filter((scope) => scope.privileges.includes(privilege));
   if (!scopes.length) return undefined;
-  const [allDepts, allMembers, memberDeptMap] = await Promise.all([
-    store.departments(workspace, { includeArchived: false }),
-    store.members(workspace),
-    store.allMemberDepartments(workspace),
-  ]);
+  const allDepts = await store.departments(workspace, { includeArchived: false });
+  const allMembers = await store.members(workspace);
+  const memberDeptMap = await store.allMemberDepartments(workspace);
   const covered = coveredDepartmentIds(scopes, allDepts, privilege);
   const result: string[] = [];
   for (const member of allMembers) {

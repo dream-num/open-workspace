@@ -191,7 +191,7 @@ export function reportCapabilities(options: {
   const reportScope = async (context: ExecutionContext): Promise<Set<string> | undefined> => {
     if (administers(context.role) || context.scopes.includes("admin")) return undefined;
     const byPrivilege = await adminPrivileges?.scopedMemberIdsForPrivilege(
-      context.workspace, context.actor.id, ["admin.reports.read", "reports.read", "audit.read"],
+      context.workspace, context.actor.id, ["admin.reports.read", "reports.read"],
     );
     const scoped = byPrivilege ?? await memberships?.scopedMemberIds?.(context.workspace, context.actor.id, "reports.read");
     if (!scoped) throw new WorkspaceError("forbidden", "Only the organization's administrators or department administrators with reports.read see reports.");

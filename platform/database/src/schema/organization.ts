@@ -383,7 +383,7 @@ const orgRoleHoldersTable = (time: "INTEGER" | "BIGINT") => `
   CREATE INDEX workspace_org_role_holders_dept ON workspace_org_role_holders (workspace_id, department_id);
 `;
 
-const orgRoleConflictsTable = (time: "INTEGER" | "BIGINT") => `
+const orgRoleConflictsTable = (time: "INTEGER" | "BIGINT", collation: "" | ' COLLATE "C"' = "") => `
   CREATE TABLE workspace_org_role_conflicts (
     id TEXT PRIMARY KEY,
     workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -392,7 +392,7 @@ const orgRoleConflictsTable = (time: "INTEGER" | "BIGINT") => `
     reason TEXT NOT NULL DEFAULT '',
     created_at ${time} NOT NULL,
     created_by TEXT NOT NULL,
-    CHECK (role_a_id < role_b_id),
+    CHECK (role_a_id${collation} < role_b_id${collation}),
     UNIQUE (workspace_id, role_a_id, role_b_id),
     FOREIGN KEY (workspace_id, role_a_id) REFERENCES workspace_org_roles (workspace_id, id) ON DELETE CASCADE,
     FOREIGN KEY (workspace_id, role_b_id) REFERENCES workspace_org_roles (workspace_id, id) ON DELETE CASCADE
@@ -481,8 +481,8 @@ export const organizationMigrations: Migration[] = [{
 {
   id: 594,
   name: "organization role separation of duties conflicts and data node role subject",
-  sqlite: orgRoleConflictsTable("INTEGER") + widenDataNodeGrantsSubjectSqlite,
-  postgres: orgRoleConflictsTable("BIGINT") + widenDataNodeGrantsSubjectPostgres,
+  sqlite: orgRoleConflictsTable("INTEGER", "") + widenDataNodeGrantsSubjectSqlite,
+  postgres: orgRoleConflictsTable("BIGINT", ' COLLATE "C"') + widenDataNodeGrantsSubjectPostgres,
   dataMigration: {
     strategy: "copy-table",
     description: "Widen automation_data_node_grants.subject_kind CHECK constraint to allow organization.role while preserving all existing grants and parent-child hierarchy.",

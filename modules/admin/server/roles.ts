@@ -58,6 +58,8 @@ export function adminRoleServiceCapabilities(options: {
     }
     return { service: privileges, store: repository };
   };
+  const runTx = <T,>(store: AdminRoleRepository, work: (tx: AdminRoleRepository) => Promise<T>): Promise<T> =>
+    store.atomically ? store.atomically(work) : work(store);
 
   const make = <Input,>(
     definition: CapabilityDefinition,
@@ -134,20 +136,23 @@ export function adminRoleServiceCapabilities(options: {
           updatedAt: timestamp,
           version: 1,
         };
-        const saved = await store.createAdminRole(created);
+        const result = await runTx(store, async (tx) => {
+          const saved = await tx.createAdminRole(created);
+          const hydrated: AdminRole = { ...saved, prebuilt: false, departmentScopable };
+          await events?.publish(context, adminRoleEvents.roleChanged.type, {
+            action: "created",
+            roleId: hydrated.id,
+            name: hydrated.name,
+            privileges: hydrated.privileges,
+            version: hydrated.version,
+          }, { subject: hydrated.id });
+          return hydrated;
+        });
         service.invalidate(context.workspace);
-        const result: AdminRole = { ...saved, prebuilt: false, departmentScopable };
         noteAudit(context, {
           service: "admin",
           resource: { workspace: context.workspace, type: ADMIN_ROLE_RESOURCE, id: result.id },
         });
-        await events?.publish(context, adminRoleEvents.roleChanged.type, {
-          action: "created",
-          roleId: result.id,
-          name: result.name,
-          privileges: result.privileges,
-          version: result.version,
-        }, { subject: result.id });
         return result;
       },
     ),
@@ -187,12 +192,14 @@ export function adminRoleServiceCapabilities(options: {
         }
 
         const departmentScopable = nextPrivileges.every((id) => service.privilege(id)?.departmentScopable === true);
-        if (!departmentScopable) {
-          // Refuse adding an org-only privilege to a custom role that already has department-scoped assignments.
-          const currentAssignments = await store.adminRoleAssignments(context.workspace);
-          if (currentAssignments.some((a) => a.roleId === existing.id && a.scopeKind === "department")) {
-            throw new WorkspaceError("conflict", "This custom role has department-scoped assignments and cannot include organization-only privileges.");
-          }
+        const roleAssignments = (await store.adminRoleAssignments(context.workspace)).filter((a) => a.roleId === existing.id);
+        if (!departmentScopable && roleAssignments.some((a) => a.scopeKind === "department")) {
+          throw new WorkspaceError("conflict", "This custom role has department-scoped assignments and cannot include organization-only privileges.");
+        }
+        // Caller must be allowed to manage every existing assignment AND grant the new privileges at each assignment's scope (ROL-BP-004).
+        for (const assignment of roleAssignments) {
+          await service.assertCanManageAssignment(context, assignment);
+          await service.assertCanGrant(context, nextPrivileges, assignment.scopeKind, assignment.scopes);
         }
 
         const updated: AdminRole = {
@@ -204,20 +211,23 @@ export function adminRoleServiceCapabilities(options: {
           updatedAt: now(),
           version: existing.version + 1,
         };
-        const saved = await store.updateAdminRole(updated, input.expectedVersion);
+        const result = await runTx(store, async (tx) => {
+          const saved = await tx.updateAdminRole(updated, input.expectedVersion);
+          const hydrated: AdminRole = { ...saved, prebuilt: false, departmentScopable };
+          await events?.publish(context, adminRoleEvents.roleChanged.type, {
+            action: "updated",
+            roleId: hydrated.id,
+            name: hydrated.name,
+            privileges: hydrated.privileges,
+            version: hydrated.version,
+          }, { subject: hydrated.id });
+          return hydrated;
+        });
         service.invalidate(context.workspace);
-        const result: AdminRole = { ...saved, prebuilt: false, departmentScopable };
         noteAudit(context, {
           service: "admin",
           resource: { workspace: context.workspace, type: ADMIN_ROLE_RESOURCE, id: result.id },
         });
-        await events?.publish(context, adminRoleEvents.roleChanged.type, {
-          action: "updated",
-          roleId: result.id,
-          name: result.name,
-          privileges: result.privileges,
-          version: result.version,
-        }, { subject: result.id });
         return result;
       },
     ),
@@ -232,21 +242,31 @@ export function adminRoleServiceCapabilities(options: {
         const existing = await store.adminRole(context.workspace, id);
         if (!existing) throw new WorkspaceError("not_found", "There is no such custom administrator role in this organization.");
         await service.assertCanAuthorRole(context, existing.privileges);
+        // Deleting a role revokes all its assignments; caller must be authorized to manage every existing assignment.
+        const roleAssignments = (await store.adminRoleAssignments(context.workspace)).filter((a) => a.roleId === existing.id);
+        for (const assignment of roleAssignments) {
+          await service.assertCanManageAssignment(context, assignment);
+        }
 
-        const { deleted, revokedAssignments } = await store.deleteAdminRole(context.workspace, id);
+        const { deleted, revokedAssignments } = await runTx(store, async (tx) => {
+          const outcome = await tx.deleteAdminRole(context.workspace, id);
+          if (outcome.deleted) {
+            await events?.publish(context, adminRoleEvents.roleChanged.type, {
+              action: "deleted",
+              roleId: id,
+              name: existing.name,
+              privileges: existing.privileges,
+              version: existing.version,
+            }, { subject: id });
+          }
+          return outcome;
+        });
         if (!deleted) throw new WorkspaceError("not_found", "There is no such custom administrator role in this organization.");
         service.invalidate(context.workspace);
         noteAudit(context, {
           service: "admin",
           resource: { workspace: context.workspace, type: ADMIN_ROLE_RESOURCE, id },
         });
-        await events?.publish(context, adminRoleEvents.roleChanged.type, {
-          action: "deleted",
-          roleId: id,
-          name: existing.name,
-          privileges: existing.privileges,
-          version: existing.version,
-        }, { subject: id });
         return { deleted: id, revokedAssignments };
       },
     ),
@@ -258,7 +278,7 @@ export function adminRoleServiceCapabilities(options: {
         if (input.mine) {
           return { assignments: await service.assignmentsForUser(context.workspace, context.actor.id) };
         }
-        let assignments = await service.listAssignments(context.workspace);
+        let assignments = await service.filterVisibleAssignments(context, await service.listAssignments(context.workspace));
         if (input.roleId) assignments = assignments.filter((a) => a.roleId === input.roleId);
         if (input.principalId) assignments = assignments.filter((a) => a.principalId === input.principalId);
         if (input.departmentId) {
@@ -292,6 +312,12 @@ export function adminRoleServiceCapabilities(options: {
         } else {
           if (memberships?.groupExists && !(await memberships.groupExists(context.workspace, input.principalId))) {
             throw new WorkspaceError("not_found", "There is no such group in this organization.");
+          }
+          if (memberships?.groupAllowsSelfJoin && (await memberships.groupAllowsSelfJoin(context.workspace, input.principalId))) {
+            throw new WorkspaceError(
+              "conflict",
+              "Cannot assign an administrator role to a group (or nested group) that allows self-joining or join requests. Set its join policy to invited_only first.",
+            );
           }
         }
 
@@ -337,27 +363,30 @@ export function adminRoleServiceCapabilities(options: {
           updatedAt: timestamp,
           version: existing ? existing.version + 1 : 1,
         };
-        const saved = await store.saveAdminRoleAssignment(assignment, existing ? input.expectedVersion : undefined);
+        const enriched = await runTx(store, async (tx) => {
+          const saved = await tx.saveAdminRoleAssignment(assignment, existing ? input.expectedVersion : undefined);
+          const view: AdminRoleAssignment = {
+            ...saved,
+            roleName: role.name,
+            rolePrebuilt: role.prebuilt,
+            effectivePrivileges: [...role.privileges],
+          };
+          await events?.publish(context, adminRoleEvents.assignmentChanged.type, {
+            action: existing ? "updated" : "assigned",
+            assignmentId: view.id,
+            roleId: view.roleId,
+            principalKind: view.principalKind,
+            principalId: view.principalId,
+            scopeKind: view.scopeKind,
+            ...(view.scopes.length ? { scopes: view.scopes } : {}),
+          }, { subject: view.id });
+          return view;
+        });
         service.invalidate(context.workspace);
-        const enriched: AdminRoleAssignment = {
-          ...saved,
-          roleName: role.name,
-          rolePrebuilt: role.prebuilt,
-          effectivePrivileges: [...role.privileges],
-        };
         noteAudit(context, {
           service: "admin",
           resource: { workspace: context.workspace, type: ADMIN_ROLE_ASSIGNMENT_RESOURCE, id: enriched.id },
         });
-        await events?.publish(context, adminRoleEvents.assignmentChanged.type, {
-          action: existing ? "updated" : "assigned",
-          assignmentId: enriched.id,
-          roleId: enriched.roleId,
-          principalKind: enriched.principalKind,
-          principalId: enriched.principalId,
-          scopeKind: enriched.scopeKind,
-          ...(enriched.scopes.length ? { scopes: enriched.scopes } : {}),
-        }, { subject: enriched.id });
         return enriched;
       },
     ),
@@ -371,21 +400,23 @@ export function adminRoleServiceCapabilities(options: {
           throw new WorkspaceError("not_found", "There is no such administrator role assignment in this organization.");
         }
         await service.assertCanManageAssignment(context, existing);
-        await store.deleteAdminRoleAssignment(context.workspace, id);
+        await runTx(store, async (tx) => {
+          await tx.deleteAdminRoleAssignment(context.workspace, id);
+          await events?.publish(context, adminRoleEvents.assignmentChanged.type, {
+            action: "revoked",
+            assignmentId: id,
+            roleId: existing.roleId,
+            principalKind: existing.principalKind,
+            principalId: existing.principalId,
+            scopeKind: existing.scopeKind,
+            ...(existing.scopes.length ? { scopes: existing.scopes } : {}),
+          }, { subject: id });
+        });
         service.invalidate(context.workspace);
         noteAudit(context, {
           service: "admin",
           resource: { workspace: context.workspace, type: ADMIN_ROLE_ASSIGNMENT_RESOURCE, id },
         });
-        await events?.publish(context, adminRoleEvents.assignmentChanged.type, {
-          action: "revoked",
-          assignmentId: id,
-          roleId: existing.roleId,
-          principalKind: existing.principalKind,
-          principalId: existing.principalId,
-          scopeKind: existing.scopeKind,
-          ...(existing.scopes.length ? { scopes: existing.scopes } : {}),
-        }, { subject: id });
         return { revoked: id };
       },
     ),

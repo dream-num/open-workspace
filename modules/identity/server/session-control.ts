@@ -5,6 +5,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { appSessionScopes, deviceLabel, deviceParts, sessionCapabilities, sessionEvents, sessionSettingKeys, type AppSessionScope, type MemberSession } from "@open-workspace/core/session-control";
 import { ACCOUNT_RESOURCE } from "@open-workspace/core/accounts";
+import { grantedAdminPrivilege, isUnrestrictedOrgAdmin, originalWorkspaceRole, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -180,12 +181,13 @@ export interface SessionControlOptions {
   memberships: Memberships;
   configuration?: ConfigurationService;
   events?: Events;
+  adminPrivileges?: AdminPrivilegeService;
   now?(): number;
 }
 
 /** `identity.session.list` and `identity.session.end`, for an organization's administrators. */
 export function sessionControl(options: SessionControlOptions): Capability[] {
-  const { repository, apps, memberships, events } = options;
+  const { repository, apps, memberships, events, adminPrivileges } = options;
   const clock = options.now ?? (() => Date.now());
   const lifetimes = sessionLifetimes(options.configuration);
   const capability = <Input,>(definition: Capability["definition"], run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
@@ -195,7 +197,10 @@ export function sessionControl(options: SessionControlOptions): Capability[] {
    * for the organization's sign-in apps. An administrator's app or own agent is the administrator, asked first.
    */
   function administering(context: ExecutionContext) {
-    if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only the organization's administrators see where its members are signed in and sign them out.");
+    const deptGranted = grantedAdminPrivilege(context)?.mode === "department";
+    if (!administers(context.role) && !context.scopes.includes("admin") && !deptGranted) {
+      throw new WorkspaceError("forbidden", "Only the organization's administrators or department administrators with identity.sessions.manage see where its members are signed in and sign them out.");
+    }
     if (context.actor.kind === "service") throw new WorkspaceError("forbidden", "A service account signs nobody out. An administrator does that.");
   }
   /**
@@ -210,10 +215,36 @@ export function sessionControl(options: SessionControlOptions): Capability[] {
     // The same answer for someone of another organization, for a guest and for nobody: an administrator learns nothing
     // of any of them.
     if (!here || here.role === "guest") throw new WorkspaceError("not_found", "There is no member with this id in your organization.");
-    // Nobody signs out someone above them: an owner is another owner's, a deployment's administrator the deployment's.
+    // Nobody signs out someone above them: an owner is another owner's, an administrator is an unrestricted org admin's,
+    // and a deployment's administrator is the deployment's.
     const deployment = context.scopes.includes("admin");
-    if (here.role === "owner" && context.role !== "owner" && !deployment) throw new WorkspaceError("forbidden", "Only an owner sees where an owner is signed in or signs them out.");
-    if (!deployment && await repository.isAdministrator(user)) throw new WorkspaceError("forbidden", "Only a deployment administrator sees where a deployment administrator is signed in or signs them out.");
+    const callerRole = originalWorkspaceRole(context);
+    if (here.role === "owner" && callerRole !== "owner" && !deployment) {
+      throw new WorkspaceError("forbidden", "Only an owner sees where an owner is signed in or signs them out.");
+    }
+    const fullAdmin = isUnrestrictedOrgAdmin(context) || Boolean(await adminPrivileges?.isUnrestrictedAdmin(context));
+    if (here.role === "admin" && !fullAdmin) {
+      throw new WorkspaceError("forbidden", "Only an organization owner or Super administrator sees where an administrator is signed in or signs them out.");
+    }
+    if (!deployment && await repository.isAdministrator(user)) {
+      throw new WorkspaceError("forbidden", "Only a deployment administrator sees where a deployment administrator is signed in or signs them out.");
+    }
+    const grant = grantedAdminPrivilege(context);
+    if (grant?.mode === "department") {
+      if (administers(here.role)) {
+        throw new WorkspaceError("forbidden", "Department administrators cannot inspect or end sessions for organization administrators.");
+      }
+      const scoped = await adminPrivileges?.scopedMemberIdsForPrivilege(context.workspace, context.actor.id, ["identity.sessions.manage"]);
+      if (!scoped || !scoped.includes(user)) {
+        throw new WorkspaceError("forbidden", "This member is outside your assigned administrative scope.");
+      }
+    }
+    if (!fullAdmin && adminPrivileges) {
+      const targetAssignments = await adminPrivileges.assignmentsForUser(context.workspace, user);
+      for (const assignment of targetAssignments) {
+        await adminPrivileges.assertCanManageAssignment(context, assignment);
+      }
+    }
     // The audit names whose sessions were read or ended: the member's account, never a session.
     noteAudit(context, { resource: { workspace: context.workspace, type: ACCOUNT_RESOURCE, id: user } });
     return organizations;

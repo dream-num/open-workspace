@@ -643,6 +643,10 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
         throw new WorkspaceError("conflict", "That admin role assignment was changed by someone else. Read it again and retry.");
       }
       state.adminRoleAssignments.set(entry.id, structuredClone(entry));
+      if (entry.privilegesOverride === undefined) {
+        const legacy = state.adminScopes.get(entry.id);
+        if (legacy && legacy.workspaceId === entry.workspaceId) state.adminScopes.delete(entry.id);
+      }
       return structuredClone(entry);
     },
     deleteAdminRoleAssignment: async (workspace, id) => {

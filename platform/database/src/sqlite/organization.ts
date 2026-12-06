@@ -723,6 +723,9 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
           entry.createdAt, entry.createdBy, entry.updatedAt, entry.version,
         );
       }
+      if (entry.privilegesOverride === undefined) {
+        removeAdminScope.run(entry.workspaceId, entry.id);
+      }
       return adminRoleAssignmentRow(getAdminRoleAssignment.get(entry.workspaceId, entry.id) as AdminRoleAssignmentRow);
     },
     deleteAdminRoleAssignment: (workspace, id) => {

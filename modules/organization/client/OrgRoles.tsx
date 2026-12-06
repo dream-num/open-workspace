@@ -6,6 +6,7 @@ import { Pencil, Plus, Search, Trash2, Upload } from "@open-workspace/client-cor
 import { adminPrivilegeIds } from "@open-workspace/core/admin-roles";
 import { departmentCapabilities, type Department } from "@open-workspace/core/departments";
 import {
+  ORG_ROLE_REASON_MAX,
   orgRoleCapabilities,
   type ApprovalLimit,
   type OrgRoleCsvImportResult,
@@ -487,7 +488,7 @@ function AddConflictDialog({ roles, onClose, onSaved }: {
     </label>
     <label className="og-field">
       {t("organization.orgRoles.sodReason")}
-      <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={400} placeholder={t("organization.orgRoles.sodReasonPlaceholder")}/>
+      <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={ORG_ROLE_REASON_MAX} placeholder={t("organization.orgRoles.sodReasonPlaceholder")}/>
     </label>
   </FormDialog>;
 }

@@ -5,19 +5,33 @@ import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n
 import type { SettingTranslation } from "@open-workspace/core/configuration";
 import { errorText } from "@open-workspace/client-core/shell";
 import { APPOINTMENT_RULES, MEETING_POLICY_RULES, SPACE_POLICY_RULES, type AgentView } from "@open-workspace/copilot-contracts";
+import { officeReviewCapabilities } from "@open-workspace/core/office-review";
+import {
+  PENDING_CHANGES_AUTONOMOUS_SETTING,
+  PENDING_CHANGES_DELETE_CELLS_SETTING,
+  PENDING_CHANGES_DELETE_PARAGRAPHS_SETTING,
+  PENDING_CHANGES_OWN_REQUESTS_SETTING,
+  pendingChangeCapabilities,
+  WORKTREE_STALE_DISCARD_DAYS_SETTING,
+  WORKTREE_STALE_RESYNC_DAYS_SETTING,
+  type PromptInjectionFlagView,
+  type WorktreeStorageSummary,
+} from "@open-workspace/core/pending-changes";
+import { formatStorageBytes } from "@open-workspace/core/storage-quota";
 import { AgentFaceView } from "./face";
 import { OrganizationAgents } from "./OrganizationAgents";
 import "./copilot.css";
 
 /*
- * Admin › Apps › Workspace Agent (WSA-041, AGH-030 to AGH-034, HAT-16 to HAT-19):
+ * Admin › Apps › Workspace Agent (WSA-041, AGH-030 to AGH-034, HAT-16 to HAT-19, BP60 Part N):
  * - Agents: organization agents and each person's Workspace Agent.
  * - Meetings: 4-level narrowing policy rules, host act ceilings, per-meeting budget & flood limits, and AI features.
  * - Spaces: 4-level narrowing policy rules, space act ceilings, per-space budget & flood limits, and AI features.
+ * - Pending changes & safety: initiation defaults, deletion thresholds, worktree staleness/storage, and prompt-injection flags.
  * - Activity: recent appointed agent actions, delegation IDs and link to the full Audit log.
  */
 
-const TABS = ["agents", "meetings", "spaces", "activity"] as const;
+const TABS = ["agents", "meetings", "spaces", "pending", "activity"] as const;
 type Tab = (typeof TABS)[number];
 
 interface SettingEntry {
@@ -83,17 +97,29 @@ const SPACE_FEATURES = [
   settingKey("chat", "spaceTodos"),
   settingKey("knowledge", "answers"),
 ] as const;
+const PENDING_RULE_KEYS = [
+  PENDING_CHANGES_OWN_REQUESTS_SETTING,
+  PENDING_CHANGES_AUTONOMOUS_SETTING,
+  PENDING_CHANGES_DELETE_CELLS_SETTING,
+  PENDING_CHANGES_DELETE_PARAGRAPHS_SETTING,
+] as const;
+const PENDING_LIMIT_KEYS = [
+  WORKTREE_STALE_RESYNC_DAYS_SETTING,
+  WORKTREE_STALE_DISCARD_DAYS_SETTING,
+] as const;
 const AGENT_AUDIT_PREFIXES = [
   settingKey("meet", "agent."),
   settingKey("chat", "agent."),
   settingKey("identity", "delegation."),
   settingKey("identity", "activity."),
+  settingKey("copilot", "pendingchange."),
+  settingKey("copilot", "injection."),
 ] as const;
 
 function PolicyControlsPanel({
   area, ruleKeys, limitKeys, featureIds,
 }: {
-  area: "meetings" | "spaces";
+  area: "meetings" | "spaces" | "pending";
   ruleKeys: readonly string[];
   limitKeys: readonly string[];
   featureIds: readonly string[];
@@ -293,6 +319,111 @@ function PolicyControlsPanel({
   </section>;
 }
 
+function PendingSafetyPanel() {
+  const t = useT();
+  const locale = useLocale();
+  const [storage, setStorage] = useState<WorktreeStorageSummary>();
+  const [flags, setFlags] = useState<PromptInjectionFlagView[]>();
+  const [clearReasons, setClearReasons] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState("");
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setError("");
+    const [wtStorage, injFlags] = await Promise.all([
+      callCapability<WorktreeStorageSummary>(officeReviewCapabilities.storage, {}).catch(() => undefined),
+      callCapability<PromptInjectionFlagView[]>(pendingChangeCapabilities.injectionList, {}).catch(() => []),
+    ]);
+    setStorage(wtStorage);
+    setFlags(injFlags);
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function runSweep() {
+    setBusy("sweep"); setError(""); setNotice("");
+    try {
+      const res = await callCapability<{ checked: number; reminded: number; discarded: number }>(officeReviewCapabilities.sweepStale, {});
+      setNotice(t("copilot.adminControls.pending.sweepDone", { checked: res.checked, reminded: res.reminded, discarded: res.discarded }));
+      await load();
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function clearFlag(flag: PromptInjectionFlagView) {
+    const reason = (clearReasons[flag.id] ?? "").trim();
+    if (!reason) { setError(t("copilot.adminControls.pending.clearReasonRequired")); return; }
+    setBusy(flag.id); setError(""); setNotice("");
+    try {
+      await callCapability(pendingChangeCapabilities.injectionClear, { id: flag.id, reason });
+      setNotice(t("copilot.adminControls.pending.clearedNotice"));
+      await load();
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const formatTime = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
+
+  return <>
+    <PolicyControlsPanel area="pending" ruleKeys={PENDING_RULE_KEYS} limitKeys={PENDING_LIMIT_KEYS} featureIds={[]}/>
+    {error && <p className="ad-error" role="alert">{error}</p>}
+    {notice && <p className="ad-message" role="status">{notice}</p>}
+
+    <section className="ad-section" aria-label={t("copilot.adminControls.pending.storageHeading")}>
+      <h2>{t("copilot.adminControls.pending.storageHeading")}</h2>
+      {storage && <p className="ad-hint">
+        {t("copilot.adminControls.pending.storageSummary", {
+          bytes: formatStorageBytes(storage.totalBytes),
+          active: storage.activeCount,
+          stale: storage.staleCount,
+        })}
+      </p>}
+      <p><button type="button" className="ad-button" disabled={busy !== ""} onClick={() => void runSweep()}>
+        {t("copilot.adminControls.pending.runSweep")}
+      </button></p>
+    </section>
+
+    <section className="ad-section" aria-label={t("copilot.adminControls.pending.injectionHeading")}>
+      <h2>{t("copilot.adminControls.pending.injectionHeading")}</h2>
+      <p className="ad-hint">{t("copilot.adminControls.pending.injectionLead")}</p>
+      {flags && flags.length === 0 && <p className="ad-message">{t("copilot.adminControls.pending.injectionEmpty")}</p>}
+      {flags && flags.length > 0 && <table className="ad-table" aria-label={t("copilot.adminControls.pending.injectionHeading")}>
+        <thead><tr>
+          <th>{t("copilot.adminControls.when")}</th>
+          <th>{t("copilot.adminControls.pending.sourceCol")}</th>
+          <th>{t("copilot.adminControls.pending.rulesCol")}</th>
+          <th>{t("copilot.adminControls.pending.excerptCol")}</th>
+          <th>{t("copilot.adminAgents.state")}</th>
+          <th>{t("copilot.adminControls.pending.actionCol")}</th>
+        </tr></thead>
+        <tbody>{flags.map((flag) => <tr key={flag.id}>
+          <td>{formatTime(flag.flaggedAt)}</td>
+          <td><code>{flag.sourceKind}</code> · {flag.sourceId}</td>
+          <td>{flag.matchedRules.join(", ")}</td>
+          <td>{flag.excerptRedacted}</td>
+          <td><span className={`ad-status${flag.status === "flagged" ? " refused" : ""}`}>{flag.status}</span></td>
+          <td>
+            {flag.status === "flagged" ? <div className="ad-row-actions">
+              <input className="ad-input" type="text" placeholder={t("copilot.adminControls.pending.clearReasonPlaceholder")}
+                value={clearReasons[flag.id] ?? ""} onChange={(e) => setClearReasons((prev) => ({ ...prev, [flag.id]: e.target.value }))}/>
+              <button type="button" className="ad-button" disabled={busy !== ""} onClick={() => void clearFlag(flag)}>
+                {t("copilot.adminControls.pending.clearAction")}
+              </button>
+            </div> : (flag.clearReason ?? "—")}
+          </td>
+        </tr>)}</tbody>
+      </table>}
+    </section>
+  </>;
+}
+
 function ActivityPanel() {
   const t = useT();
   const locale = useLocale();
@@ -369,6 +500,7 @@ export default function AdminAgents({ route = "" }: Partial<AdminPageProps>) {
     </>}
     {tab === "meetings" && <PolicyControlsPanel area="meetings" ruleKeys={MEETING_RULE_KEYS} limitKeys={MEETING_LIMIT_KEYS} featureIds={MEETING_FEATURES}/>}
     {tab === "spaces" && <PolicyControlsPanel area="spaces" ruleKeys={SPACE_RULE_KEYS} limitKeys={SPACE_LIMIT_KEYS} featureIds={SPACE_FEATURES}/>}
+    {tab === "pending" && <PendingSafetyPanel/>}
     {tab === "activity" && <ActivityPanel/>}
   </>;
 }

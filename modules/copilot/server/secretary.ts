@@ -8,6 +8,7 @@ import type { Capability, CapabilityRegistry } from "@open-workspace/server-core
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
+import type { PendingChangesPort } from "@open-workspace/server-core/pending-changes";
 import { personalAgentSession, requirePrivateChat } from "./conversation.ts";
 import { effectiveWorkingHours, isWorking, localParts, nextWorking } from "./hours.ts";
 import { currentFollowup, currentMail, extractFollowup, mailCandidates, type MailSource } from "./mail-followups.ts";
@@ -26,9 +27,9 @@ const empty = { type: "object", additionalProperties: false, properties: {} } as
 const outcome = { type: "object", required: ["scheduled"], additionalProperties: false, properties: { scheduled: { type: "boolean" } } } as const;
 const string = { type: "string", minLength: 1 } as const;
 
-export function secretaryRoutines({ registry, repository, work, tasks, documents, events, time }: {
+export function secretaryRoutines({ registry, repository, work, tasks, documents, events, time, pendingChanges }: {
   registry: Pick<CapabilityRegistry, "execute" | "definitions">; repository: CopilotRepository; work: Work; tasks?: Tasks;
-  documents?: Pick<Documents, "metadata">; events?: Events; time: ITimeService;
+  documents?: Pick<Documents, "metadata">; events?: Events; time: ITimeService; pendingChanges?: PendingChangesPort;
 }): Capability[] {
   function availability(capabilities: string[]): Availability {
     if (!tasks || !documents?.metadata) return { state: "not_configured", reason: "Private routines need a worker and personal Drive." };
@@ -115,6 +116,16 @@ export function secretaryRoutines({ registry, repository, work, tasks, documents
     } else {
       const current = await currentMail(registry, acting, input.source);
       if (!current) return;
+      if (pendingChanges) {
+        const checked = await pendingChanges.checkContentSource(acting, {
+          sourceKind: "mail.message",
+          sourceId: input.source.message,
+          text: `${current.message.subject}\n${current.message.text}`,
+          outsideOrg: !current.outgoing,
+          sourceLabel: current.message.from,
+        }).catch(() => ({ allowed: true }));
+        if (!checked.allowed) return;
+      }
       const saved = run.checkpoint as { found: NonNullable<Awaited<ReturnType<typeof extractFollowup>>>; item?: string } | undefined;
       let found = saved?.found;
       if (!found) {

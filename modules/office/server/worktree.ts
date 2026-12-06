@@ -27,7 +27,8 @@ export const documentFeatures: ServerModule = {
   manifest: { id: "features", version: "0.2.0", platform: 1, essential: true, configuration: translateSettings([setting], { "zh-CN": settingsZhCN }), optional: [OFFICE_REPOSITORY, TASKS, CONFIGURATION], provides: [DOCUMENT_REVIEW] },
   start(_context, services) {
     const repository = services.find(OFFICE_REPOSITORY);
-    services.provide(DOCUMENT_REVIEW, { holds: repository ? reviewHolds(repository, services.find(TASKS), worktreesOffered(services.find(CONFIGURATION))) : async () => false });
+    const configuration = services.find(CONFIGURATION);
+    services.provide(DOCUMENT_REVIEW, { holds: repository ? reviewHolds(repository, services.find(TASKS), worktreesOffered(configuration), configuration) : async () => false });
     return {};
   },
 };

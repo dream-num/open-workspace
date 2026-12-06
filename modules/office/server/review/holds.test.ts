@@ -4,7 +4,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { TaskView } from "@open-workspace/core/task";
 import { memoryOffice } from "../locale/memory.ts";
-import { isNotOffered, reviewHolds } from "./holds.ts";
+import { isNotOffered, isOwnSecretaryConversationCall, reviewHolds } from "./holds.ts";
 
 /* Whose change to a document under review is held, and that turning the setting off lets no waiting task through (AGP-051, AGP-052). */
 
@@ -54,4 +54,64 @@ test("where the organization offers no worktrees, a change that would be held is
   assert.equal(await holds(person, "quote"), false, "a person editing as themselves is never held");
   offered = true;
   assert.equal(await holds(agent, "quote"), true);
+});
+
+test("initiation-based defaults: own secretary conversation is direct by default while autonomous/outside calls are held (BP60 N.3)", async () => {
+  const repository = memoryOffice();
+  const settings = new Map<string, string>([
+    ["copilot.pendingChanges.ownRequests", "direct"],
+    ["copilot.pendingChanges.autonomous", "pending"],
+  ]);
+  const configuration = {
+    value: async <T,>(key: string) => settings.get(key) as T,
+  };
+  let offered = true;
+  const holds = reviewHolds(repository, undefined, async () => offered, configuration);
+
+  const ownSecretary = callers["the person's Workspace Agent"];
+  const autonomousSecretary: ExecutionContext = {
+    ...person,
+    actor: { ...person.actor, agent: { id: "mochi", name: "Mochi", onItsOwn: true } },
+  };
+  const flowSecretary: ExecutionContext = {
+    ...ownSecretary,
+    flowStep: { file: "f1" },
+  };
+  const outsideApp = callers["an outside app acting for a person"];
+  const service = callers["a service account"];
+
+  assert.equal(isOwnSecretaryConversationCall(ownSecretary), true);
+  assert.equal(isOwnSecretaryConversationCall(autonomousSecretary), false);
+  assert.equal(isOwnSecretaryConversationCall(flowSecretary), false);
+  assert.equal(isOwnSecretaryConversationCall(outsideApp), false);
+  assert.equal(isOwnSecretaryConversationCall(service), false);
+
+  // Default settings with strict doc OFF and worktrees ON: own secretary writes direct, all autonomous/outside callers go to worktree.
+  assert.equal(await holds(person, "quote"), false);
+  assert.equal(await holds(ownSecretary, "quote"), false, "own request defaults to direct");
+  assert.equal(await holds(autonomousSecretary, "quote"), true, "proactive secretary defaults to pending");
+  assert.equal(await holds(flowSecretary, "quote"), true, "flow step defaults to pending");
+  assert.equal(await holds(outsideApp, "quote"), true, "outside app defaults to pending");
+  assert.equal(await holds(service, "quote"), true, "service account defaults to pending");
+
+  // Strict doc ON forces worktree even for person's own secretary conversation.
+  await repository.saveReview({ workspace: "default", file: "quote", enabled: true, reviewers: [], version: 1, updatedAt: 100, updatedBy: "ada" }, 0);
+  assert.equal(await holds(ownSecretary, "quote"), true, "strict doc overrides ownRequests=direct");
+  assert.equal(await holds(person, "quote"), false, "human editing directly is never held");
+
+  // Strict doc OFF + ownRequests=pending holds own secretary too.
+  await repository.saveReview({ workspace: "default", file: "quote", enabled: false, reviewers: [], version: 2, disabledAt: 200, updatedAt: 200, updatedBy: "ada" }, 1);
+  settings.set("copilot.pendingChanges.ownRequests", "pending");
+  assert.equal(await holds(ownSecretary, "quote"), true, "ownRequests=pending holds own secretary");
+
+  // autonomous=direct lets autonomous/outside callers write directly when strict doc is OFF.
+  settings.set("copilot.pendingChanges.autonomous", "direct");
+  assert.equal(await holds(autonomousSecretary, "quote"), false);
+  assert.equal(await holds(outsideApp, "quote"), false);
+  assert.equal(await holds(service, "quote"), false);
+
+  // When organization does not offer worktrees and strict doc is OFF, non-strict docs are not held.
+  settings.set("copilot.pendingChanges.autonomous", "pending");
+  offered = false;
+  assert.equal(await holds(outsideApp, "quote"), false);
 });

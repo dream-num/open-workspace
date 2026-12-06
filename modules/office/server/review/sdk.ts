@@ -144,8 +144,11 @@ export function sdkWorktrees({ worktrees, main, dataOf }: Options): WorktreeEngi
 }
 
 /** The checks of the Worktree service for whoever reaches it without the workspace's word: the SDK's endpoint. */
-export function guardWorktrees(worktrees: IUniverCollabWorktreeService, { repository, documents, pipeline }: {
-  repository: Pick<ReviewRepository, "worktree" | "review"> | undefined; documents: Documents | undefined; pipeline?: SessionPipeline;
+export function guardWorktrees(worktrees: IUniverCollabWorktreeService, { repository, documents, pipeline, onHumanDraftEdit }: {
+  repository: Pick<ReviewRepository, "worktree" | "review"> | undefined;
+  documents: Documents | undefined;
+  pipeline?: SessionPipeline;
+  onHumanDraftEdit?: (workspace: string, worktreeId: string) => Promise<void>;
 }) {
   const denied = (message: string) => new CollabError("PERMISSION_DENIED", message);
   type Asked = { customData: CustomData; request: { worktreeID: string } };
@@ -189,11 +192,16 @@ export function guardWorktrees(worktrees: IUniverCollabWorktreeService, { reposi
   worktrees.use("readUnitData", reading);
   worktrees.use("commitChangeset", reviewedRevision);
   worktrees.use("submitChangeset", async (ctx, next) => {
+    let humanEdit: { workspace: string; worktreeId: string } | undefined;
     if (!ctx.customData.trusted) {
-      const { kept } = await allowed(ctx, "edit", "You can view this worktree but not change it.");
+      const { context, kept } = await allowed(ctx, "edit", "You can view this worktree but not change it.");
       if (ctx.request.changeset.unitID !== kept.file) throw denied("That document is not in this worktree.");
+      if (!agentCall(context)) humanEdit = { workspace: context.workspace, worktreeId: kept.id };
     }
     await next();
+    if (humanEdit && onHumanDraftEdit) {
+      await onHumanDraftEdit(humanEdit.workspace, humanEdit.worktreeId).catch(() => undefined);
+    }
   });
   const workspaceOnly = async (ctx: { customData: CustomData }, next: () => Promise<void>) => {
     if (!ctx.customData.trusted) throw denied("A worktree is made, submitted, reviewed, merged and discarded through the workspace's capabilities, such as office.worktree.submit and office.worktree.merge.");

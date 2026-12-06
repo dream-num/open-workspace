@@ -380,11 +380,24 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     const workspace = caller.workspace;
     const at = editOpts.now ?? now();
     const collabTag = editOpts.collabRevision !== undefined ? `collab:${editOpts.collabRevision}` : undefined;
+    const bySecretary = Boolean(
+      caller.context?.actor.kind === "person"
+      && caller.context.actor.agent
+      && !caller.context.actor.agent.onItsOwn
+      && !caller.context.delegation
+      && !caller.context.flowStep,
+    );
+    const versionNote = collabTag
+      ? (bySecretary ? `${collabTag} · by your secretary` : collabTag)
+      : (bySecretary ? "by your secretary" : undefined);
+    const matchesCollabTag = (note: string | undefined) => Boolean(
+      collabTag && note && (note === collabTag || note.startsWith(`${collabTag} ·`)),
+    );
     const latest = await store.latestFileVersion(workspace, file.id);
     if (collabTag) {
-      const matched = latest?.note === collabTag
+      const matched = matchesCollabTag(latest?.note)
         ? latest
-        : (await store.fileVersions(workspace, file.id)).find((v) => v.note === collabTag);
+        : (await store.fileVersions(workspace, file.id)).find((v) => matchesCollabTag(v.note));
       if (matched) {
         const nextRev = Math.max(matched.contentRevision, file.savedAt ?? 0);
         if (
@@ -419,7 +432,7 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
       ...(size !== undefined ? { size } : {}),
       createdBy: caller.user,
       createdAt: at,
-      ...(collabTag ? { note: collabTag } : {}),
+      ...(versionNote ? { note: versionNote } : {}),
     };
     await store.putFileVersion(workspace, version);
 

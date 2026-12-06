@@ -24,6 +24,7 @@ Where things are in Admin: Admin › Apps › Document templates & branding (`#/
 
 - `capability:office.branding.defaults.get`: current values and resolved effective defaults for `setting:office.branding.enabled`, `setting:office.branding.useOrgBrand`, `setting:office.branding.fontFamily`, `setting:office.branding.accentColor`, `setting:office.branding.headerText`, `setting:office.branding.slideTheme` and `setting:office.branding.sheetHeaderStyle`.
 - `capability:office.template.org.list` with `includeArchived: true`: every published and archived organization template, its kind, category and version.
+- `capability:office.worktree.storage`: active document worktree count, total bytes counted under Drive storage, and effective staleness settings (`setting:office.worktree.staleResyncDays`, `setting:office.worktree.staleDiscardDays`).
 
 ## Steps
 
@@ -31,6 +32,7 @@ Where things are in Admin: Admin › Apps › Document templates & branding (`#/
 2. **Publish an organization template**: call `capability:office.template.org.publish` with `title`, optional `category` and `description`, and either `sourceFileId` (a readable, non-protected Drive file) or `kind` (`doc`, `smartdoc`, `sheet`, `slide`) with optional starter `text`, `rows` or `slides`. Members instantiate published templates with `capability:office.template.org.use`.
 3. **Update or archive an organization template**: call `capability:office.template.org.update` with `id`, `expectedVersion` and the fields to change (`title`, `description`, `category`, `status`: `"published"` or `"archived"`).
 4. **Delete an organization template**: ask the administrator to confirm first, then call `capability:office.template.org.delete` with `id`. Files previously created from the template remain untouched.
+5. **Manage document worktree staleness and storage**: read `capability:office.worktree.storage` first. Adjust `setting:office.worktree.staleResyncDays` (default 7 days before re-syncing and sending a P2 reminder) and `setting:office.worktree.staleDiscardDays` (default 30 days before discarding with notice and audit, keeping retention metadata) with `capability:admin.setting.change`. Ask the administrator before running an immediate stale sweep with `capability:office.worktree.sweepstale`.
 
 ## Outside the workspace
 
@@ -40,6 +42,7 @@ Nothing. Brand guidelines and template contents are the organization's own choic
 
 - Call `capability:office.branding.defaults.get` again to confirm the effective font, accent color, header text and slide theme.
 - Call `capability:office.template.org.list` to verify published and archived templates.
+- Call `capability:office.worktree.storage` to verify active worktree counts, storage bytes and staleness thresholds.
 
 ## When it fails
 

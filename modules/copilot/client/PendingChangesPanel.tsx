@@ -1,0 +1,222 @@
+import { useCallback, useEffect, useState } from "react";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { useT } from "@open-workspace/client-core/i18n";
+import { UserText } from "@open-workspace/client-core/text";
+import { Check, ExternalLink, X } from "@open-workspace/client-core/ui/icons";
+import {
+  DRIVE_FILE_TARGET_KIND,
+  pendingChangeCapabilities as pcIds,
+  type DirectSecretaryEditView,
+  type PendingChangeView,
+} from "@open-workspace/core/pending-changes";
+import { formatStorageBytes } from "@open-workspace/core/storage-quota";
+import "./copilot.css";
+
+/*
+ * Unified Pending Changes & Direct Secretary Edit Undo panel (BP60 Part N, N.3–N.8).
+ *
+ * - Displays document worktrees and non-document confirmation requests together with deterministic server-computed
+ *   facts, provenance badges ("Suggested by content"), "Cannot be undone" warnings, and sibling conflict badges.
+ * - Low-impact changes offer one-click Confirm right on the card.
+ * - High-impact or external-content changes hide card-only Confirm until "View details" is opened (`markopened`).
+ * - Supports "Ask for changes" (keeping the same worktree), Discard, and one-step Undo for reversible confirmed
+ *   changes as well as direct "by your secretary" document edits.
+ */
+
+export function PendingChangesPanel() {
+  const t = useT();
+  const [items, setItems] = useState<PendingChangeView[]>([]);
+  const [directEdits, setDirectEdits] = useState<DirectSecretaryEditView[]>([]);
+  const [expandedId, setExpandedId] = useState<string>();
+  const [noteForId, setNoteForId] = useState<string>();
+  const [revisionNote, setRevisionNote] = useState("");
+  const [busyId, setBusyId] = useState<string>();
+  const [statusMsg, setStatusMsg] = useState("");
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const res = await callCapability<{ items: PendingChangeView[]; directEdits?: DirectSecretaryEditView[] }>(pcIds.list, {
+        statuses: ["pending", "changes_requested", "confirmed"],
+        includeDirectEdits: true,
+        limit: 50,
+      });
+      setItems(res.items ?? []);
+      setDirectEdits((res.directEdits ?? []).filter((e) => e.canUndo));
+    } catch {
+      setItems([]);
+      setDirectEdits([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function runAction(id: string, work: () => Promise<void>, successMessage?: string) {
+    if (busyId) return;
+    setBusyId(id);
+    setError("");
+    setStatusMsg("");
+    try {
+      await work();
+      if (successMessage) setStatusMsg(successMessage);
+      await load();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusyId(undefined);
+    }
+  }
+
+  const openDetails = (item: PendingChangeView) => runAction(item.id, async () => {
+    if (!item.detailOpenedAt && (item.status === "pending" || item.status === "changes_requested")) {
+      await callCapability(pcIds.markOpened, { id: item.id });
+    }
+    setExpandedId((prev) => prev === item.id ? undefined : item.id);
+  });
+
+  const confirmItem = (item: PendingChangeView, fromCard: boolean) => runAction(item.id, async () => {
+    const res = await callCapability<{ status: "confirmed" | "conflict"; conflictMessage?: string }>(pcIds.confirm, {
+      id: item.id,
+      fromCard,
+    });
+    if (res.status === "conflict") {
+      setExpandedId(item.id);
+      throw new Error(res.conflictMessage || t("copilot.pending.conflict"));
+    }
+  }, t("copilot.pending.confirmedNotice"));
+
+  const requestChanges = (item: PendingChangeView) => runAction(item.id, async () => {
+    const trimmed = revisionNote.trim();
+    if (!trimmed) throw new Error(t("copilot.pending.noteRequired"));
+    await callCapability(pcIds.requestChanges, { id: item.id, note: trimmed });
+    setNoteForId(undefined);
+    setRevisionNote("");
+  }, t("copilot.pending.changesRequestedNotice"));
+
+  const discardItem = (item: PendingChangeView) => runAction(item.id, async () => {
+    await callCapability(pcIds.discard, { id: item.id });
+  }, t("copilot.pending.discardedNotice"));
+
+  const undoPending = (item: PendingChangeView) => runAction(item.id, async () => {
+    await callCapability(pcIds.undo, { id: item.id, kind: "pending_change" });
+  }, t("copilot.pending.undoneNotice"));
+
+  const undoDirect = (edit: DirectSecretaryEditView) => runAction(edit.id, async () => {
+    await callCapability(pcIds.undo, { id: edit.id, kind: "direct_edit" });
+  }, t("copilot.pending.undoneNotice"));
+
+  const activeItems = items.filter((i) => i.status === "pending" || i.status === "changes_requested");
+  const undoableConfirmed = items.filter((i) => i.status === "confirmed" && i.canUndo && !i.undoneAt).slice(0, 5);
+
+  return <section className="ag-section" aria-labelledby="ag-pending-changes">
+    <h2 id="ag-pending-changes">
+      {t("copilot.pending.title")}
+      {activeItems.length > 0 && <span className="ag-count">{activeItems.length}</span>}
+    </h2>
+    {error && <p className="cp-error" role="alert">{error}</p>}
+    {statusMsg && <p className="cp-bp-ok" role="status">{statusMsg}</p>}
+    {activeItems.length === 0 && undoableConfirmed.length === 0 && directEdits.length === 0 && (
+      <p className="ag-empty">{t("copilot.pending.empty")}</p>
+    )}
+    {activeItems.length > 0 && <ul className="ag-list cp-pending-list">
+      {activeItems.map((item) => {
+        const isExpanded = expandedId === item.id;
+        const canConfirmCard = !item.requiresDetailReview || item.detailOpenedAt !== undefined;
+        const isBusy = busyId === item.id;
+        return <li key={item.id} className="cp-pending-card" data-pending-id={item.id} data-priority={item.priority}>
+          <div className="cp-pending-head">
+            <div className="cp-pending-badges">
+              <span className="cp-bp-badge">{item.priority}</span>
+              {item.provenance.suggestedByContent && <span className="cp-bp-badge cp-pending-warn">{t("copilot.pending.suggestedByContent")}</span>}
+              {!item.canUndo && <span className="cp-bp-badge cp-pending-warn">{t("copilot.pending.cannotUndo")}</span>}
+              {(item.siblingConflict || item.conflictMessage) && <span className="cp-bp-badge cp-pending-warn">{t("copilot.pending.conflictBadge")}</span>}
+              {item.status === "changes_requested" && <span className="cp-bp-badge">{t("copilot.pending.changesRequestedBadge")}</span>}
+            </div>
+            <strong><UserText>{item.summary}</UserText></strong>
+            {item.targetLabel && <span className="ag-detail"><UserText>{item.targetLabel}</UserText></span>}
+          </div>
+
+          {item.computedFacts.summaryLines.length > 0 && <ul className="cp-pending-facts">
+            {item.computedFacts.summaryLines.map((line) => <li key={line}>{line}</li>)}
+          </ul>}
+
+          {item.requiresDetailReview && !item.detailOpenedAt && (
+            <p className="cp-pending-gate">{t("copilot.pending.detailsRequired")}</p>
+          )}
+
+          {isExpanded && <div className="cp-pending-details">
+            {item.requireDetailReasons.length > 0 && <p className="ag-detail">
+              <strong>{t("copilot.pending.reasonsLabel")}:</strong> {item.requireDetailReasons.join(" · ")}
+            </p>}
+            <p className="ag-detail">
+              <strong>{t("copilot.pending.provenanceLabel")}:</strong> {item.provenance.triggerKind}
+              {item.provenance.sourceLabel ? ` (${item.provenance.sourceLabel})` : ""}
+              {item.provenance.outsideOrg ? ` · ${t("copilot.pending.outsideOrg")}` : ""}
+            </p>
+            {item.storageBytes > 0 && <p className="ag-detail">
+              <strong>{t("copilot.pending.storageLabel")}:</strong> {formatStorageBytes(item.storageBytes)}
+            </p>}
+            {item.conflictMessage && <p className="cp-error" role="alert">{item.conflictMessage}</p>}
+            {item.targetKind === DRIVE_FILE_TARGET_KIND && <a className="ag-link" href={`/d/${encodeURIComponent(item.targetId)}`}>
+              <ExternalLink size={16}/>{t("copilot.pending.openDocument")}
+            </a>}
+          </div>}
+
+          {noteForId === item.id && <div className="cp-pending-note">
+            <input type="text" value={revisionNote} onChange={(e) => setRevisionNote(e.target.value)}
+              placeholder={t("copilot.pending.notePlaceholder")} aria-label={t("copilot.pending.noteLabel")} disabled={isBusy}/>
+            <button type="button" className="primary" disabled={isBusy || !revisionNote.trim()} onClick={() => void requestChanges(item)}>
+              {t("copilot.pending.sendChanges")}
+            </button>
+            <button type="button" className="secondary" disabled={isBusy} onClick={() => { setNoteForId(undefined); setRevisionNote(""); }}>
+              {t("copilot.pending.cancel")}
+            </button>
+          </div>}
+
+          <div className="cp-pending-actions">
+            {canConfirmCard && <button type="button" className="primary" disabled={isBusy}
+              onClick={() => void confirmItem(item, !isExpanded && !item.detailOpenedAt)}>
+              <Check size={16}/>{t("copilot.pending.confirm")}
+            </button>}
+            <button type="button" className="secondary" disabled={isBusy} onClick={() => void openDetails(item)}>
+              {isExpanded ? t("copilot.pending.hideDetails") : t("copilot.pending.viewDetails")}
+            </button>
+            {item.worktreeId && <button type="button" className="secondary" disabled={isBusy}
+              onClick={() => setNoteForId((prev) => prev === item.id ? undefined : item.id)}>
+              {t("copilot.pending.askForChanges")}
+            </button>}
+            <button type="button" className="secondary" disabled={isBusy} onClick={() => void discardItem(item)}>
+              <X size={16}/>{t("copilot.pending.discard")}
+            </button>
+          </div>
+        </li>;
+      })}
+    </ul>}
+
+    {(undoableConfirmed.length > 0 || directEdits.length > 0) && <div className="cp-pending-recent">
+      <h3>{t("copilot.pending.recentUndoHeading")}</h3>
+      <ul className="ag-list">
+        {directEdits.map((edit) => <li key={edit.id} className="ag-row" data-direct-edit-id={edit.id}>
+          <div className="ag-text">
+            <strong><UserText>{edit.fileName ?? edit.fileId}</UserText></strong>
+            <span className="ag-detail">{t("copilot.pending.byYourSecretary", { capability: edit.capability })}</span>
+          </div>
+          <button type="button" className="secondary" disabled={busyId === edit.id} onClick={() => void undoDirect(edit)}>
+            {t("copilot.pending.undo")}
+          </button>
+        </li>)}
+        {undoableConfirmed.map((item) => <li key={item.id} className="ag-row" data-confirmed-undo-id={item.id}>
+          <div className="ag-text">
+            <strong><UserText>{item.summary}</UserText></strong>
+            <span className="ag-detail">{t("copilot.pending.confirmedCanUndo")}</span>
+          </div>
+          <button type="button" className="secondary" disabled={busyId === item.id} onClick={() => void undoPending(item)}>
+            {t("copilot.pending.undo")}
+          </button>
+        </li>)}
+      </ul>
+    </div>}
+  </section>;
+}

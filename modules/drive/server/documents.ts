@@ -208,7 +208,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         if (lock?.locked && !skipVersionTracking) {
           const collabTag = collabRevision !== undefined ? `collab:${collabRevision}` : undefined;
           const alreadyTracked = collabTag
-            ? (await store.fileVersions(workspace, id)).some((v) => v.note === collabTag)
+            ? (await store.fileVersions(workspace, id)).some((v) => v.note === collabTag || Boolean(v.note?.startsWith(`${collabTag} ·`)))
             : false;
           if (!alreadyTracked) return undefined;
         }

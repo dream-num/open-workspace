@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { officeReviewCapabilities as ids, type DocumentWorktree, type WorktreePreview } from "@open-workspace/core/office-review";
+import { pendingChangeCapabilities as pcIds, type PendingChangeView } from "@open-workspace/core/pending-changes";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import type { DraftDifference } from "@open-workspace/client-core/editor/session";
@@ -15,14 +16,9 @@ import type { EditorSession } from "./session";
 import "./settings.css";
 
 /*
- * A reviewer's look at an agent's worktree before merging it (AP5, AGP-052): the document as merging would leave it, in
- * a read-only editor, beside what merging changes and the reviewer's three answers. It follows Google Docs' review of
- * suggested edits, where the document shows the suggestions in place and a list beside it accepts or rejects them: here
- * the SDK merges the worktree as a whole, so the answers are Merge, Ask for changes and Discard, for all of it.
- *
- * The result is the Univer SDK's (merge-preview.ts). What merging changes is the difference between the document as
- * Drive has it now and that result, cell by cell for a sheet and paragraph by paragraph for a document (compare.ts);
- * the other kinds are shown whole, and the list says that they are not compared change by change.
+ * A reviewer's look at an agent's worktree before merging it (BP60 Part N / AP5, AGP-052): the document as merging
+ * would leave it, in a read-only editor, beside server-computed facts, provenance, cell/paragraph diffs, an optional
+ * revision note input for "Ask for changes", and Confirm/Merge.
  */
 
 const SHOWN = 50;
@@ -32,8 +28,8 @@ type Phase =
   | { at: "conflict"; message: string }
   | { at: "merged" };
 
-export function MergeReview({ file, worktree, who, onBack, onDone, onClose }: {
-  file: WorkspaceFile; worktree: DocumentWorktree; who: string;
+export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone, onClose }: {
+  file: WorkspaceFile; worktree: DocumentWorktree; pendingChange?: PendingChangeView; who: string;
   onBack(): void; onDone(): void; onClose(): void;
 }) {
   const t = useT();
@@ -44,11 +40,17 @@ export function MergeReview({ file, worktree, who, onBack, onDone, onClose }: {
   const editor = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState<Phase>({ at: "loading" });
   const [revision, setRevision] = useState<number>();
+  const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   // Asked again after the document moved under the reviewer, so that they look at what they would merge.
   const [round, setRound] = useState(0);
   const user = session?.principal?.user;
+
+  useEffect(() => {
+    if (!pendingChange) return;
+    void callCapability(pcIds.markOpened, { id: pendingChange.id, comparisonOpened: true }).catch(() => undefined);
+  }, [pendingChange?.id]);
 
   useEffect(() => {
     if (!user || !editor.current) return;
@@ -97,6 +99,29 @@ export function MergeReview({ file, worktree, who, onBack, onDone, onClose }: {
     }
   }
   const call = (capability: string, more: object = {}) => answer(() => callCapability(capability, { id: file.id, worktree: worktree.id, ...more }));
+  const requestChanges = () => answer(async () => {
+    const trimmed = note.trim();
+    if (pendingChange && trimmed) {
+      await callCapability(pcIds.requestChanges, { id: pendingChange.id, note: trimmed });
+      return;
+    }
+    await callCapability(ids.review, { id: file.id, worktree: worktree.id, decision: "changes_requested", ...(trimmed ? { note: trimmed } : {}) });
+  });
+  const confirmMerge = () => answer(async () => {
+    if (pendingChange) {
+      const res = await callCapability<{ status: "confirmed" | "conflict"; conflictMessage?: string }>(pcIds.confirm, {
+        id: pendingChange.id,
+        fromCard: false,
+        ...(revision !== undefined ? { expectedRevision: revision } : {}),
+      });
+      if (res.status === "conflict") {
+        setPhase({ at: "conflict", message: res.conflictMessage ?? "" });
+        throw new Error(res.conflictMessage || t("office.review.reviewConflict"));
+      }
+      return;
+    }
+    await callCapability(ids.merge, { id: file.id, worktree: worktree.id, expectedRevision: revision });
+  });
   const ready = phase.at === "shown" && revision !== undefined;
 
   return <Dialog className="office-merge" title={t("office.review.reviewTitle")} onClose={onClose}>
@@ -107,6 +132,12 @@ export function MergeReview({ file, worktree, who, onBack, onDone, onClose }: {
       </section>
       <section className="office-merge-side" aria-labelledby={`${id}-changes`}>
         <p className="office-settings-help">{t("office.review.reviewWritten", { who })}</p>
+        {pendingChange?.provenance.suggestedByContent && <p className="office-review-badge office-review-badge-warn">{t("office.review.suggestedByContent")}</p>}
+        {pendingChange && pendingChange.computedFacts.summaryLines.length > 0 && <div className="office-review-facts">
+          <h3>{t("office.review.computedFacts")}</h3>
+          <ul>{pendingChange.computedFacts.summaryLines.map((line) => <li key={line}>{line}</li>)}</ul>
+          {pendingChange.requireDetailReasons.length > 0 && <p className="office-settings-limit">{pendingChange.requireDetailReasons.join(" · ")}</p>}
+        </div>}
         {phase.at === "loading" && !error && <p role="status">{t("office.review.reviewLoading")}</p>}
         {phase.at === "shown" && <p role="status">{t(phase.behind ? "office.review.reviewBehind" : "office.review.reviewFits")}</p>}
         {phase.at === "conflict" && <p role="status">{t("office.review.reviewConflict")}{phase.message ? ` (${phase.message})` : ""}</p>}
@@ -121,14 +152,18 @@ export function MergeReview({ file, worktree, who, onBack, onDone, onClose }: {
           </tr>)}</tbody>
           {phase.differences!.length > SHOWN && <tfoot><tr><td colSpan={3}>{t("office.review.reviewMore")}</td></tr></tfoot>}
         </table>}
+        {worktree.canMerge && <label className="office-settings-field">
+          <span className="office-settings-help">{t("office.review.revisionNote")}</span>
+          <input type="text" value={note} onChange={(event) => setNote(event.target.value)} placeholder={t("office.review.revisionNotePlaceholder")} disabled={busy}/>
+        </label>}
         {error && <p role="alert">{error}</p>}
       </section>
     </div>
     <div className="dialog-actions">
       <button type="button" className="text-button" onClick={onBack}>{t("office.review.reviewBack")}</button>
       {worktree.canDiscard && <button type="button" className="text-button" disabled={busy} onClick={() => { void call(ids.discard); }}>{t("office.review.discard")}</button>}
-      {worktree.canMerge && <button type="button" className="text-button" disabled={busy} onClick={() => { void call(ids.review, { decision: "changes_requested" }); }}>{t("office.review.requestChanges")}</button>}
-      {worktree.canMerge && <button type="button" className="primary" disabled={busy || !ready} onClick={() => { void call(ids.merge, { expectedRevision: revision }); }}>{t("office.review.merge")}</button>}
+      {worktree.canMerge && <button type="button" className="text-button" disabled={busy} onClick={() => { void requestChanges(); }}>{t("office.review.requestChanges")}</button>}
+      {worktree.canMerge && <button type="button" className="primary" disabled={busy || !ready} onClick={() => { void confirmMerge(); }}>{t("office.review.merge")}</button>}
     </div>
   </Dialog>;
 }

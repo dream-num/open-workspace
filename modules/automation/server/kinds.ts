@@ -1,6 +1,7 @@
 import type { FlowDocument, FlowTask, FlowTasks } from "@open-workspace/automation-contracts";
 import { connectionStepIds } from "@open-workspace/automation-contracts/connections";
 import { TABLE_RECORD_ADDED, tableSteps } from "@open-workspace/automation-contracts/tables";
+import { startsOnIncomingWebhook } from "@open-workspace/automation-contracts/incoming-webhooks";
 import { expressionBody, isExpression, parse, references } from "@open-workspace/automation-contracts/expression";
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
 import { parseFunction } from "./verify.ts";
@@ -40,8 +41,8 @@ export function dataKinds(definition: FlowDocument, pointer: string, value: unkn
 
   const schedule = definition.schedule as { on?: { one?: { with?: { type?: unknown } } } } | undefined;
   const starterType = schedule?.on?.one?.with?.type;
-  // A table's records are a spreadsheet's data, whichever module reads them for the flow (F4).
-  const starter = starterType === TABLE_RECORD_ADDED ? "office" : typeof starterType === "string" ? starterType.split(".")[0] : definition.schedule ? "workspace" : "input";
+  // A table's records are a spreadsheet's data (F4); incoming webhook payloads originate outside the workspace (BP52 Step C).
+  const starter = startsOnIncomingWebhook(definition) ? "outside" : starterType === TABLE_RECORD_ADDED ? "office" : typeof starterType === "string" ? starterType.split(".")[0] : definition.schedule ? "workspace" : "input";
   const found = new Set<string>();
 
   const ofExpression = (source: string, loops: Loop[], depth: number) => {

@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { Approval, AutomationRepository, CallbackWait, Connection, Connector, ConnectorLink, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, StoredDataConnection, StoredDataNode, StoredDataNodeGrant, StoredDataNodeVersion, StoredDataSyncSchema, StoredFileSyncFreshness, StoredMentionTask, TableWatch, AgentWatch } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, Connector, ConnectorLink, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, StoredDataConnection, StoredDataNode, StoredDataNodeGrant, StoredDataNodeVersion, StoredDataSyncSchema, StoredFileSyncFreshness, StoredIncomingWebhook, StoredMentionTask, TableWatch, AgentWatch } from "./repository.ts";
 
 /* Flows and runs in memory: the repository's second implementation, for tests. */
 export function memoryAutomation(): AutomationRepository {
@@ -18,6 +18,8 @@ export function memoryAutomation(): AutomationRepository {
     dataNodeGrants: new Map<string, StoredDataNodeGrant>(),
     dataSyncSchemas: new Map<string, StoredDataSyncSchema>(),
     fileSyncFreshness: new Map<string, StoredFileSyncFreshness>(),
+    incomingWebhooks: new Map<string, StoredIncomingWebhook>(),
+    incomingWebhookReplays: new Map<string, { workspace: string; webhookId: string; replayId: string; receivedAt: number; expiresAt: number }>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   /** By code point, as both databases order these rows. */
@@ -386,6 +388,67 @@ export function memoryAutomation(): AutomationRepository {
     },
     async workspacesWithDocumentRuns() {
       return [...new Set([...state.documentRuns.values()].map((run) => run.workspace))];
+    },
+
+    async incomingWebhooks(workspace, filter = {}) {
+      return [...state.incomingWebhooks.values()]
+        .filter((entry) => entry.workspace === workspace && (!filter.flowId || entry.flowId === filter.flowId))
+        .sort((left, right) => left.createdAt - right.createdAt || binary(left.id, right.id))
+        .map(copy);
+    },
+    async incomingWebhook(workspace, id) {
+      const found = state.incomingWebhooks.get(`${workspace}:${id}`);
+      return found && copy(found);
+    },
+    async incomingWebhookByTokenHash(tokenHash) {
+      const found = [...state.incomingWebhooks.values()].find((entry) => entry.tokenHash === tokenHash);
+      return found && copy(found);
+    },
+    async putIncomingWebhook(webhook) {
+      state.incomingWebhooks.set(`${webhook.workspace}:${webhook.id}`, copy(webhook));
+    },
+    async recordIncomingWebhookTriggered(workspace, id, at) {
+      const found = state.incomingWebhooks.get(`${workspace}:${id}`);
+      if (found) found.lastTriggeredAt = at;
+    },
+    async removeIncomingWebhook(workspace, id) {
+      const removed = state.incomingWebhooks.delete(`${workspace}:${id}`);
+      if (removed) {
+        for (const [key, replay] of state.incomingWebhookReplays) {
+          if (replay.workspace === workspace && replay.webhookId === id) state.incomingWebhookReplays.delete(key);
+        }
+      }
+      return removed;
+    },
+    async removeIncomingWebhooksForFlow(workspace, flowId) {
+      const removed: StoredIncomingWebhook[] = [];
+      for (const [key, entry] of state.incomingWebhooks) {
+        if (entry.workspace === workspace && entry.flowId === flowId) {
+          removed.push(copy(entry));
+          state.incomingWebhooks.delete(key);
+          for (const [rKey, replay] of state.incomingWebhookReplays) {
+            if (replay.workspace === workspace && replay.webhookId === entry.id) state.incomingWebhookReplays.delete(rKey);
+          }
+        }
+      }
+      return removed;
+    },
+    async claimIncomingWebhookReplay(workspace, webhookId, replayId, receivedAt, expiresAt) {
+      const key = `${workspace}:${webhookId}:${replayId}`;
+      const existing = state.incomingWebhookReplays.get(key);
+      if (existing && existing.expiresAt > receivedAt) return false;
+      state.incomingWebhookReplays.set(key, { workspace, webhookId, replayId, receivedAt, expiresAt });
+      return true;
+    },
+    async pruneIncomingWebhookReplays(cutoffAt) {
+      let pruned = 0;
+      for (const [key, replay] of state.incomingWebhookReplays) {
+        if (replay.expiresAt <= cutoffAt) {
+          state.incomingWebhookReplays.delete(key);
+          pruned += 1;
+        }
+      }
+      return pruned;
     },
 
     async atomically(change) {

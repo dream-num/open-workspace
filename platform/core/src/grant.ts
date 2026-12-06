@@ -167,6 +167,7 @@ const resourceKindFlags = {
   "automation.connection": true, // A particular connection with its credentials, allowed users and operations.
   "automation.dataconnection": true, // A layered database or HTTP data sync connection (organization, department or personal).
   "automation.datanode": true, // A published data sync node, its immutable versions and hierarchical access grants.
+  "automation.webhook": true, // An incoming HTTP webhook endpoint bound to a flow starter, with its signing secret and schema.
   "automation.connector": true, // A connector definition describing an outside service and how it is accessed.
   "automation.approval": true, // An administrator's approval for a flow to use a connection.
   "automation.decision": true, // A decision or judgment requested or recorded during a flow.

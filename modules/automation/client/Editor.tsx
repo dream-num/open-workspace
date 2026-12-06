@@ -7,6 +7,7 @@ import type { DataSyncSchemaView, NodeUpgradeNotice } from "@open-workspace/auto
 import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
 import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
 import { decisionSteps, waitUntilStep } from "@open-workspace/automation-contracts/durable";
+import { INCOMING_WEBHOOK_STARTER_KEY } from "@open-workspace/automation-contracts/incoming-webhooks";
 import { startsOnAgent } from "@open-workspace/automation-contracts/judgment";
 import { useSession } from "@open-workspace/client-core/account";
 import { administers } from "@open-workspace/core/organization";
@@ -364,7 +365,7 @@ function Checks({ findings, nodes, onPick }: { findings?: FlowFinding[]; nodes: 
         return <li key={index} className={finding.severity}>
           <span className="fl-finding-kind">{t(`flows.checks.${finding.severity}`)}</span>
           <p>{finding.message}</p><p className="fl-field-hint">{finding.fix}</p>
-          {(card || finding.pointer?.startsWith("/schedule")) && <button type="button" className="fl-text-button" onClick={() => onPick(card?.pointer ?? STARTER)}>{t("flows.checks.goTo", { name: card?.name ?? t("flows.chart.starter") })}</button>}
+          {(card || finding.pointer?.startsWith("/schedule") || finding.pointer?.startsWith(`/document/metadata/${INCOMING_WEBHOOK_STARTER_KEY}`) || finding.pointer === "/input" || finding.pointer?.startsWith("/input/")) && <button type="button" className="fl-text-button" onClick={() => onPick(card?.pointer ?? STARTER)}>{t("flows.checks.goTo", { name: card?.name ?? t("flows.chart.starter") })}</button>}
         </li>;
       })}
     </ul>

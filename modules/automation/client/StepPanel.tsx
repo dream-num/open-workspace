@@ -19,6 +19,7 @@ import { isContainer, isFolderItemEvent } from "@open-workspace/core/files";
 import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
 import { withCalendarOffset, type CalendarOffset } from "@open-workspace/automation-contracts/calendar";
 import { AGENT_STARTER_KEY, AGENT_STEP, startsOnAgent, watchedFilters } from "@open-workspace/automation-contracts/judgment";
+import { INCOMING_WEBHOOK_STARTER_KEY, startsOnIncomingWebhook } from "@open-workspace/automation-contracts/incoming-webhooks";
 import { chatMessageCreated, chatStarter, isReactionEvent, ownMentionSource, validChatFilter } from "@open-workspace/automation-contracts/chat";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -27,6 +28,7 @@ import { errorText, Popover } from "@open-workspace/client-core/shell";
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
 import { ChatSendAction } from "./ChatSendAction";
+import { IncomingWebhookPanel } from "./IncomingWebhookPanel";
 import { SkillChoice } from "./SkillChoice";
 import { chipLabel, durationText, isTimed, scheduleLine, stepName, stepTitle, STARTER } from "./Chart";
 
@@ -783,6 +785,8 @@ const FIELD_TYPES = ["string", "number", "boolean"] as const;
 const TIMED = " schedule";
 /** The starter select's value for a flow on its owner's agent's judgment (WA4). */
 const JUDGED = " agent";
+/** The starter select's value for a flow triggered by a signed incoming HTTP webhook (BP52 Step C). */
+const INCOMING_WEBHOOK = " webhook";
 
 type Starter = { condition?: string; window?: { hours?: number; until?: string } };
 
@@ -1179,18 +1183,19 @@ function ScheduleStarterFields({ definition, activeSchedule, editable, onChange 
   </div>;
 }
 
-function StarterPanel({ definition, starters, editable, onChange, findings, activeSchedule }: PanelProps) {
+function StarterPanel({ file, definition, starters, editable, onChange, findings, activeSchedule }: PanelProps) {
   const t = useT();
   const schedule = definition.schedule as { cron?: string; on?: { one?: { with?: Record<string, unknown> } } } | undefined;
   const filter = schedule?.on?.one?.with;
   const timed = isTimed(definition);
   const judged = startsOnAgent(definition);
-  const type = judged ? JUDGED : timed ? TIMED : filter?.type as string | undefined;
+  const webhook = startsOnIncomingWebhook(definition);
+  const type = judged ? JUDGED : webhook ? INCOMING_WEBHOOK : timed ? TIMED : filter?.type as string | undefined;
   const starter = starters.find((entry) => entry.type === type);
   const input = definition.input?.schema?.document as Schema | undefined;
   const fields = Object.entries((input?.properties ?? {}) as Record<string, Schema>);
   const required = (input?.required ?? []) as string[];
-  const problem = findings.find((finding) => finding.pointer?.startsWith("/schedule") || finding.pointer?.startsWith("/document/metadata/schedule") || finding.pointer?.startsWith(`/document/metadata/${AGENT_STARTER_KEY}`) || finding.pointer?.startsWith("/document/metadata/chatMessage") || finding.pointer?.startsWith("/document/metadata/ownMention"));
+  const problem = findings.find((finding) => finding.pointer?.startsWith("/schedule") || finding.pointer?.startsWith("/document/metadata/schedule") || finding.pointer?.startsWith(`/document/metadata/${AGENT_STARTER_KEY}`) || finding.pointer?.startsWith(`/document/metadata/${INCOMING_WEBHOOK_STARTER_KEY}`) || finding.pointer === "/input" || finding.pointer?.startsWith("/input/") || finding.pointer?.startsWith("/document/metadata/chatMessage") || finding.pointer?.startsWith("/document/metadata/ownMention"));
   const setInput = (properties: [string, Schema][], needed: string[]) => onChange({
     ...definition, input: { schema: { format: "json", document: { type: "object", properties: Object.fromEntries(properties), required: needed.filter((name) => properties.some(([key]) => key === name)) } } },
   });
@@ -1204,12 +1209,16 @@ function StarterPanel({ definition, starters, editable, onChange, findings, acti
         <select id="fl-starter" value={type ?? ""} onChange={(event) => {
           const next = { ...definition };
           // Only the agent starter keeps a condition beside the events it watches.
-          const { [AGENT_STARTER_KEY]: _agent, chatMessage: _chat, ownMention: _mention, sheetRange: _range, calendarOffset: _offset, [FLOW_SCHEDULE_METADATA]: _scheduleMeta, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
+          const { [AGENT_STARTER_KEY]: _agent, [INCOMING_WEBHOOK_STARTER_KEY]: _webhook, chatMessage: _chat, ownMention: _mention, sheetRange: _range, calendarOffset: _offset, [FLOW_SCHEDULE_METADATA]: _scheduleMeta, ...metadata } = (definition.document.metadata ?? {}) as Record<string, unknown>;
           next.document = { ...definition.document, metadata };
           if (event.target.value === JUDGED) {
             next.schedule = { on: { any: [] } };
             next.document = { ...next.document, metadata: { ...metadata, [AGENT_STARTER_KEY]: { condition: "" } } };
             delete next.input;
+          } else if (event.target.value === INCOMING_WEBHOOK) {
+            delete next.schedule;
+            next.document = { ...next.document, metadata: { ...metadata, [INCOMING_WEBHOOK_STARTER_KEY]: { enabled: true } } };
+            if (!next.input) next.input = { schema: { format: "json", document: { type: "object", properties: {} } } };
           } else if (event.target.value === TIMED) {
             next.schedule = { cron: "0 9 * * 1-5" };
             next.document = { ...next.document, metadata: { ...metadata, [FLOW_SCHEDULE_METADATA]: { timeZone: browserTimeZone(), dst: { skipped: "skip", repeated: "earlier" }, expired: "cancel" } } };
@@ -1219,6 +1228,7 @@ function StarterPanel({ definition, starters, editable, onChange, findings, acti
         }}>
           <option value="">{t("flows.starter.manual")}</option>
           <option value={TIMED}>{t("flows.starter.schedule")}</option>
+          <option value={INCOMING_WEBHOOK}>{t("flows.starter.incomingWebhook")}</option>
           <option value={JUDGED}>{t("flows.starter.agent")}</option>
           {modules.map((module) => <optgroup key={module} label={module}>
             {starters.filter((entry) => entry.module === module).map((entry) => <option key={entry.type} value={entry.type}>{entry.type === chatMessageCreated ? t("flows.chat.receives") : entry.type === ownMentionReceived ? t("flows.chat.ownMention") : entry.type}</option>)}
@@ -1273,5 +1283,6 @@ function StarterPanel({ definition, starters, editable, onChange, findings, acti
       </div>}
       {!type && <AgentOffer definition={definition} onChange={onChange}/>}
     </fieldset>
+    {webhook && <IncomingWebhookPanel file={file} definition={definition} editable={editable} onChange={onChange}/>}
   </div>;
 }

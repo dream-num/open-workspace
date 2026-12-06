@@ -840,6 +840,10 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
 
   /** M.8: Notifies the person ONCE when all providers fail and workspace degrades to rules-only routines. */
   async function notifyProviderDegraded(context: ExecutionContext, useId: string, reason: string) {
+    // Hard sandbox isolation (M.4): never emit production degradation notices or traces during a sandbox replay.
+    if (sandboxReleaseOverride.getStore()) {
+      return { notified: false, degradedTo: "rules_only" as const };
+    }
     const dayBucket = Math.floor(now() / 86_400_000);
     await recordCallTrace({
       workspace: context.workspace,
@@ -1929,6 +1933,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       // Resolve baseline and candidate primary chat models (if configured & live).
       const baseChatRef = baselineConfig.roles.chat?.model;
       const candChatRef = candidate.config.roles.chat?.model;
+      const failedConnections = new Set<string>();
 
       const evalInSandbox = async (
         cfg: AiReleaseConfigSnapshot,
@@ -1946,7 +1951,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         const promptInstr = cfg.prompts[item.taskKey] ?? cfg.prompts[item.processSlug] ?? cfg.prompts[`${item.processSlug}.pre_review`];
         // If a real model connection is configured AND no prompt regression override is needed, attempt live sandboxed model call
         // (strictly restricted to the named model connection — zero external network or real workspace mutations!).
-        if (evaluateModel && ref && declaredUses.has(item.useId) && !promptInstr) {
+        if (evaluateModel && ref && !failedConnections.has(ref.connection) && declaredUses.has(item.useId) && !promptInstr) {
           const override: ReleaseModelOverride = {
             ...(relId ? { releaseId: relId } : {}),
             roles: toRoleOverrideMap(cfg),
@@ -1955,7 +1960,8 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
           const liveAns = await sandboxReleaseOverride.run(override, async () =>
             evaluateModel(ref, {
               use: item.useId,
-              priority: "batch",
+              priority: "interactive",
+              signal: AbortSignal.timeout(3_000),
               messages: [
                 { role: "system", content: `Sandbox replay for ${item.processSlug}. Output route and decision tokens.` },
                 { role: "user", content: item.prompt },
@@ -1973,6 +1979,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
               : synthesizeSandboxAnswer(cfg, item.processSlug, item.taskKey, item.prompt, item.expected, recorder, item.id);
             return { text, costUsd: ((tokIn + tokOut) / 1_000_000) * 2 };
           }
+          failedConnections.add(ref.connection);
         }
         return {
           text: synthesizeSandboxAnswer(cfg, item.processSlug, item.taskKey, item.prompt, item.expected, recorder, item.id),

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import { modelRoleOrder, type ModelFeatureDeclaration, type ModelUseDeclaration } from "@open-workspace/server-core/models";
 import type { DeclaredUse } from "./calls.ts";
@@ -55,9 +56,17 @@ const manifests = [
   { id: "mail", models: [useDecl("mail.writing", "chat")], aiFeatures: [featureDecl("mail.writing", "Mail writing", ["mail.writing"])] },
   { id: "minutes", models: [useDecl("minutes.summary", "chat")], aiFeatures: [featureDecl("minutes.meetings", "Meeting minutes", ["minutes.summary"])] },
   { id: "office", models: [useDecl("office.draft", "chat")], aiFeatures: [featureDecl("office.writing", "Office writing", ["office.draft"])] },
+  {
+    id: "translation",
+    models: [
+      { ...useDecl("translation.message", "translation"), priority: "interactive" as const },
+      { ...useDecl("translation.document", "translation"), priority: "batch" as const },
+    ],
+    aiFeatures: [featureDecl("translation.all", "Translation", ["translation.message", "translation.document"])],
+  },
 ];
 
-async function fixture(pendingRoleMoves: string[] = []) {
+async function fixture(pendingRoleMoves: string[] = [], allowedModels?: string[]) {
   const repository = memoryModels({ pendingRoleMoves });
   await repository.putConnection({
     id: "c1",
@@ -72,6 +81,19 @@ async function fixture(pendingRoleMoves: string[] = []) {
     changedAt: 1,
     changedBy: "ada",
   });
+  await repository.putConnection({
+    id: "c-off",
+    name: "Disabled Provider",
+    preset: "openai-compatible",
+    address: "http://127.0.0.1:9/v1",
+    private: false,
+    limits: { concurrency: 4, timeoutMs: 30_000 },
+    enabled: false,
+    version: 1,
+    createdAt: 1,
+    changedAt: 1,
+    changedBy: "ada",
+  });
   await repository.putModel({
     connection: "c1",
     model: "model-vision",
@@ -79,6 +101,15 @@ async function fixture(pendingRoleMoves: string[] = []) {
     capabilities: ["chat", "tools", "structured-output", "images-in"],
     corrected: false,
     price: { input: 2, output: 8 },
+    enabled: true,
+  });
+  await repository.putModel({
+    connection: "c1",
+    model: "model-vision-2",
+    name: "Model Vision 2",
+    capabilities: ["chat", "tools", "structured-output", "images-in"],
+    corrected: false,
+    price: { input: 3, output: 9 },
     enabled: true,
   });
   await repository.putModel({
@@ -101,6 +132,22 @@ async function fixture(pendingRoleMoves: string[] = []) {
   });
   await repository.putModel({
     connection: "c1",
+    model: "model-disabled",
+    name: "Model Disabled",
+    capabilities: ["chat", "tools"],
+    corrected: false,
+    enabled: false,
+  });
+  await repository.putModel({
+    connection: "c-off",
+    model: "model-on-disabled-conn",
+    name: "Off Connection Model",
+    capabilities: ["chat", "tools"],
+    corrected: false,
+    enabled: true,
+  });
+  await repository.putModel({
+    connection: "c1",
     model: "model-audio",
     name: "Whisper",
     capabilities: ["transcription"],
@@ -115,11 +162,15 @@ async function fixture(pendingRoleMoves: string[] = []) {
     },
   } as unknown as Events;
 
+  const configuration = allowedModels !== undefined
+    ? ({ value: async () => allowedModels } as unknown as ConfigurationService)
+    : undefined;
+
   const uses = new Map<string, DeclaredUse>(
     manifests.flatMap((m) => m.models.map((declaration) => [declaration.id, { declaration, module: m.id }] as const)),
   );
   const features = declaredFeatures(manifests);
-  const roles = createRoles({ repository, uses, features, events, now: () => NOW });
+  const roles = createRoles({ repository, uses, features, configuration, events, now: () => NOW });
   const run = async <T,>(id: string, input: Record<string, unknown> = {}, ctx: ExecutionContext = adminContext): Promise<T> => {
     const cap = roles.capabilities.find((entry) => entry.definition.id === id);
     assert.ok(cap, `capability ${id} not found`);
@@ -398,4 +449,129 @@ test("introduce() reconciles upgraded organizations with zero model changes: mat
   assert.equal(orgBOffice?.model?.model, "model-specialist");
   assert.equal(orgBOffice?.overrideBy, "bob");
   assert.equal((await roles.resolveBindingForCall("org-with-override", "office.draft")).primary?.model, "model-specialist");
+});
+
+test("Finding #3 & #7: models.role.update/preview reject disabled connections/models, allowedModels violations, non-administer delegations, and non-admin service accounts", async () => {
+  const { run } = await fixture([], ["c1/model-vision"]);
+
+  // Disabled connection rejected on preview and update.
+  await assert.rejects(
+    () => run("models.role.preview", { role: "chat", model: { connection: "c-off", model: "model-on-disabled-conn" } }),
+    /turned off/i,
+  );
+  await assert.rejects(
+    () => run("models.role.update", { role: "chat", model: { connection: "c-off", model: "model-on-disabled-conn" } }),
+    /turned off/i,
+  );
+
+  // Disabled model rejected on preview and update.
+  await assert.rejects(
+    () => run("models.role.preview", { role: "chat", model: { connection: "c1", model: "model-disabled" } }),
+    /turned off/i,
+  );
+  await assert.rejects(
+    () => run("models.role.update", { role: "chat", model: { connection: "c1", model: "model-disabled" } }),
+    /turned off/i,
+  );
+
+  // Policy-disallowed model rejected on preview and update, while allowed model succeeds.
+  await assert.rejects(
+    () => run("models.role.preview", { role: "chat", model: { connection: "c1", model: "model-text" } }),
+    /not among the models your organization allows/i,
+  );
+  await assert.rejects(
+    () => run("models.role.update", { role: "chat", model: { connection: "c1", model: "model-text" } }),
+    /not among the models your organization allows/i,
+  );
+  await run("models.role.update", { role: "chat", model: { connection: "c1", model: "model-vision" } });
+
+  // Non-administer app delegation is refused even if the delegating person is owner.
+  const nonAdminDelegation: ExecutionContext = {
+    ...adminContext,
+    delegation: { client: "ext-app", name: "Ext App", grant: "g1" },
+  };
+  await assert.rejects(() => run("models.role.list", {}, nonAdminDelegation), /does not allow administering/i);
+
+  // Service account without deployment admin scope is refused even if role is owner.
+  const serviceCaller: ExecutionContext = {
+    ...adminContext,
+    actor: { id: "svc-1", name: "Sync Service", kind: "service" },
+    scopes: ["read", "write"],
+  };
+  await assert.rejects(() => run("models.role.list", {}, serviceCaller), /Service accounts/i);
+});
+
+test("Finding #5: switching Main model updates folded Images in (vision->vision) and includes broken vision uses in models.use.changed (vision->text-only)", async () => {
+  const { repository, roles, published, run } = await fixture();
+  // Seed both chat and a redundant matching vision binding, plus an enabled vision feature following vision.
+  await repository.putRole({ workspace: "org-1", role: "chat", model: { connection: "c1", model: "model-vision" }, version: 1, updatedBy: "ada", updatedAt: NOW });
+  await repository.putRole({ workspace: "org-1", role: "vision", model: { connection: "c1", model: "model-vision" }, version: 1, updatedBy: "ada", updatedAt: NOW });
+  await repository.putFeature({ workspace: "org-1", feature: "copilot.vision", enabled: true, noticed: true, version: 1, changedAt: NOW, changedBy: "ada" });
+  await repository.putUse({ workspace: "org-1", use: "copilot.imageRead", enabled: true, followsRole: true, fallbacks: [], version: 1, changedAt: NOW, changedBy: "ada" });
+
+  // Transition 1: vision -> vision (model-vision -> model-vision-2). Redundant vision row must be cleared so vision switches cleanly!
+  published.length = 0;
+  const swapVision = await run<{ affectedUses?: string[] }>("models.role.update", {
+    role: "chat",
+    expectedVersion: 1,
+    model: { connection: "c1", model: "model-vision-2" },
+  });
+  assert.deepEqual(swapVision.affectedUses, ["copilot.imageRead"]);
+  assert.equal(await repository.role("org-1", "vision"), undefined, "redundant vision binding cleared");
+  assert.equal((await roles.resolveBindingForCall("org-1", "copilot.imageRead")).primary?.model, "model-vision-2");
+  assert.deepEqual(published[0].data.affectedUses, ["copilot.imageRead"]);
+
+  // Transition 2: vision -> text-only (model-vision-2 -> model-text). Vision un-hides AND broken vision use is reported in affectedUses!
+  published.length = 0;
+  const swapText = await run<{ affectedUses?: string[] }>("models.role.update", {
+    role: "chat",
+    expectedVersion: 2,
+    model: { connection: "c1", model: "model-text" },
+  });
+  assert.deepEqual(swapText.affectedUses, ["copilot.imageRead"]);
+  assert.deepEqual(published[0].data.affectedUses, ["copilot.imageRead"]);
+  assert.equal((await roles.effectiveRole("org-1", "vision")).hidden, false);
+  assert.equal((await roles.resolveBindingForCall("org-1", "copilot.imageRead")).primary, undefined);
+});
+
+test("Finding #9: multi-resolver does not short-circuit unhidden vision, and unset translation inherits chat/fast release overrides", async () => {
+  const { repository, roles, run } = await fixture();
+  // Text-only chat so vision is NOT hidden; translation role left unset; fast set to model-text.
+  await run("models.role.update", { role: "chat", model: { connection: "c1", model: "model-text" } });
+  await run("models.role.update", { role: "fast", model: { connection: "c1", model: "model-text" } });
+  await run("models.role.update", { role: "vision", model: { connection: "c1", model: "model-vision" } });
+  for (const useId of ["copilot.imageRead", "translation.message", "translation.document"]) {
+    await repository.putUse({ workspace: "org-1", use: useId, enabled: true, followsRole: true, fallbacks: [], version: 1, changedAt: NOW, changedBy: "ada" });
+  }
+
+  // Older resolver targets vision; newer resolver targets only chat & fast.
+  const u1 = roles.port.registerReleaseResolver(() => ({
+    releaseId: "rel-vision",
+    roles: { vision: { model: { connection: "c1", model: "model-vision-2" } } },
+  }));
+  const u2 = roles.port.registerReleaseResolver(() => ({
+    releaseId: "rel-chat-fast",
+    roles: {
+      chat: { model: { connection: "c1", model: "model-specialist" } },
+      fast: { model: { connection: "c1", model: "model-vision" } },
+    },
+  }));
+
+  // Because vision is NOT hidden, newer chat-only resolver must NOT short-circuit older vision resolver!
+  const visionBound = await roles.resolveBindingForCall("org-1", "copilot.imageRead", adminContext);
+  assert.equal(visionBound.source, "release_role");
+  assert.equal(visionBound.releaseId, "rel-vision");
+  assert.equal(visionBound.primary?.model, "model-vision-2");
+
+  // Unset translation role propagates fast release (interactive) and chat release (batch).
+  const interactiveTrans = await roles.resolveBindingForCall("org-1", "translation.message", adminContext);
+  assert.equal(interactiveTrans.source, "release_role");
+  assert.equal(interactiveTrans.primary?.model, "model-vision");
+
+  const batchTrans = await roles.resolveBindingForCall("org-1", "translation.document", adminContext);
+  assert.equal(batchTrans.source, "release_role");
+  assert.equal(batchTrans.primary?.model, "model-specialist");
+
+  u2();
+  u1();
 });

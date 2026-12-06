@@ -109,7 +109,15 @@ function scenario(name: string, run: (context: TestContext, kind: Kind, database
 async function serve(context: TestContext, database: Record<string, string>, data: string, modules: string) {
   let rolesPort: ModelRolesPort | undefined;
   const probe: ServerModule = {
-    manifest: { id: "rolesprobe", version: "0.1.0", platform: PLATFORM_API, testing: true, requires: [MODEL_ROLES_PORT] },
+    manifest: {
+      id: "rolesprobe",
+      version: "0.1.0",
+      platform: PLATFORM_API,
+      testing: true,
+      requires: [MODEL_ROLES_PORT],
+      models: [{ id: "rolesprobe.vision", kind: "vision", sends: ["documents"], label: "Probe image read", description: "Reads images in tests." }],
+      aiFeatures: [{ id: "rolesprobe.visionFeature", name: "Probe vision", description: "Reads images.", uses: ["rolesprobe.vision"], runs: "asked" }],
+    },
     start(_ctx, services) {
       rolesPort = services.get(MODEL_ROLES_PORT);
       return {};
@@ -536,4 +544,149 @@ scenario("R.2 #5: per-role fallback model is inherited automatically by followin
   assert.deepEqual(await app.ok("modelsfixture.text.summarize", { text: "Fallback works" }), {
     summary: "Answer from gpt-4.1-mini: Fallback works",
   });
+});
+
+scenario("Findings #2 & #6: explicit role unset blocks default fallback in features and survives unrelated connection/model removals", async (context, _kind, database, data) => {
+  const app = await serve(context, database, data, "admin,models,modelsfixture");
+  const c1 = await app.connect();
+  await app.ok("models.default.set", { kind: "chat", model: { connection: c1, model: "gpt-4.1" } });
+
+  // Explicitly unset chat for this organization while deployment default remains set.
+  const unset = await app.ok<RoleView>("models.role.update", { role: "chat", model: null });
+  assert.equal(unset.source, "unset");
+  assert.equal(unset.model, undefined);
+
+  // Finding #6: features.ts must NOT silently fall back to deployment models_defaults when org explicitly unset chat.
+  const summaries = (await app.ok<{ features: FeatureView[] }>("models.feature.list")).features.find((f) => f.id === "modelsfixture.summaries")!;
+  assert.equal(summaries.uses[0].proposal, undefined);
+  assert.equal(summaries.uses[0].proposalFollowsRole, false);
+  const enableRefused = await app.capability("models.feature.enable", { feature: "modelsfixture.summaries", expectedVersion: summaries.version });
+  assert.equal(enableRefused.status, 400);
+
+  // Finding #2: adding & removing an unrelated connection or model must NOT delete the intentionally unset role row!
+  const c2 = await app.connect();
+  await app.ok("models.connection.remove", { id: c2 });
+  const afterUnrelatedConn = await app.ok<RoleView>("models.role.get", { role: "chat" });
+  assert.equal(afterUnrelatedConn.source, "unset");
+  assert.equal(afterUnrelatedConn.model, undefined);
+  const afterRemoveSummary = (await app.ok<{ features: FeatureView[] }>("models.feature.list")).features.find((f) => f.id === "modelsfixture.summaries")!;
+  assert.equal(afterRemoveSummary.uses[0].proposal, undefined);
+});
+
+scenario("Findings #3 & #4: role preview/update enforce connection/model enabled & allowedModels policy, and release_role beats BP54 rollout", async (context, _kind, database, data) => {
+  const app = await serve(context, database, data, "admin,models,modelsfixture");
+  const c1 = await app.connect();
+
+  // Finding #3a: models.policy.allowedModels enforced on both preview and update.
+  const policySetting = (await app.ok<{ key: string; own?: { version: number } }[]>("admin.setting.list", { scope: "organization" }))
+    .find((entry) => entry.key === "models.policy.allowedModels");
+  await app.ok("admin.setting.change", {
+    key: "models.policy.allowedModels",
+    value: [`${c1}/gpt-4.1`],
+    expectedVersion: policySetting?.own?.version ?? 0,
+  });
+  assert.equal((await app.capability("models.role.preview", { role: "chat", model: { connection: c1, model: "gpt-4.1-mini" } })).status, 403);
+  assert.equal((await app.capability("models.role.update", { role: "chat", model: { connection: c1, model: "gpt-4.1-mini" } })).status, 403);
+  await app.ok("models.role.update", { role: "chat", model: { connection: c1, model: "gpt-4.1" } });
+
+  // Clear allowedModels restriction, then verify disabled model and disabled connection are rejected.
+  const policyAfter = (await app.ok<{ key: string; own?: { version: number } }[]>("admin.setting.list", { scope: "organization" }))
+    .find((entry) => entry.key === "models.policy.allowedModels");
+  await app.ok("admin.setting.change", { key: "models.policy.allowedModels", expectedVersion: policyAfter!.own!.version });
+
+  await app.ok("models.model.update", { connection: c1, model: "gpt-4.1-mini", enabled: false });
+  assert.equal((await app.capability("models.role.preview", { role: "chat", model: { connection: c1, model: "gpt-4.1-mini" } })).status, 400);
+  assert.equal((await app.capability("models.role.update", { role: "chat", model: { connection: c1, model: "gpt-4.1-mini" } })).status, 400);
+  await app.ok("models.model.update", { connection: c1, model: "gpt-4.1-mini", enabled: true });
+
+  const c2 = await app.connect();
+  const c2Info = (await app.ok<{ id: string; version: number }[]>("models.connection.list")).find((entry) => entry.id === c2)!;
+  await app.ok("models.connection.update", { id: c2, expectedVersion: c2Info.version, enabled: false });
+  assert.equal((await app.capability("models.role.preview", { role: "chat", model: { connection: c2, model: "gpt-4.1" } })).status, 400);
+  assert.equal((await app.capability("models.role.update", { role: "chat", model: { connection: c2, model: "gpt-4.1" } })).status, 400);
+
+  // Finding #4: Part R/M release_role must take precedence over BP54 learning gradual rollouts.
+  const summaries = (await app.ok<{ features: FeatureView[] }>("models.feature.list")).features.find((f) => f.id === "modelsfixture.summaries")!;
+  await app.ok("models.feature.enable", { feature: "modelsfixture.summaries", expectedVersion: summaries.version });
+  await app.ok("models.learning.rollout.create", {
+    useId: "modelsfixture.summary",
+    candidateModel: { connection: c1, model: "gpt-4.1-mini" },
+    baselineModel: { connection: c1, model: "gpt-4.1" },
+    percentage: 100,
+  });
+  // Without release resolver, BP54 rollout serves gpt-4.1-mini.
+  assert.deepEqual(await app.ok("modelsfixture.text.summarize", { text: "BP54 active" }), {
+    summary: "Answer from gpt-4.1-mini: BP54 active",
+  });
+  // With Part R/M release_role routing chat to gpt-4.1, release_role takes precedence over BP54 rollout!
+  const unregister = app.rolesPort.registerReleaseResolver(() => ({
+    releaseId: "rel-partm",
+    arm: "A",
+    roles: { chat: { model: { connection: c1, model: "gpt-4.1" } } },
+  }));
+  assert.deepEqual(await app.ok("modelsfixture.text.summarize", { text: "Release wins" }), {
+    summary: "Answer from gpt-4.1: Release wins",
+  });
+  unregister();
+  // After unregistering release resolver, BP54 rollout applies again.
+  assert.deepEqual(await app.ok("modelsfixture.text.summarize", { text: "BP54 back" }), {
+    summary: "Answer from gpt-4.1-mini: BP54 back",
+  });
+});
+
+scenario("Findings #5 & #11: setup.main avoids redundant vision & self-fallback, and Main model swaps update/report folded vision uses", async (context, _kind, database, data) => {
+  const app = await serve(context, database, data, "admin,models,modelsfixture");
+  const c1 = await app.connect();
+
+  // Seed chat with gpt-4.1 as fallback first, then call models.setup.main with main = gpt-4.1 & vision = gpt-4.1.
+  await app.ok("models.role.update", {
+    role: "chat",
+    model: { connection: c1, model: "gpt-4.1-mini" },
+    fallback: { connection: c1, model: "gpt-4.1" },
+  });
+  await app.ok("models.setup.main", {
+    main: { connection: c1, model: "gpt-4.1" },
+    vision: { connection: c1, model: "gpt-4.1" },
+  });
+  const chatAfterSetup = await app.ok<RoleView>("models.role.get", { role: "chat" });
+  assert.equal(chatAfterSetup.model?.model, "gpt-4.1");
+  assert.equal(chatAfterSetup.fallback, undefined, "setup.main cleared fallback matching new primary (Finding #11)");
+  const visionAfterSetup = await app.ok<RoleView>("models.role.get", { role: "vision" });
+  assert.equal(visionAfterSetup.hidden, true);
+  assert.equal(visionAfterSetup.source, "main_model", "no redundant vision org row persisted");
+
+  // Enable probe vision feature following vision (folded into Main model).
+  const probeFeat = (await app.ok<{ features: FeatureView[] }>("models.feature.list")).features.find((f) => f.id === "rolesprobe.visionFeature")!;
+  await app.ok("models.feature.enable", { feature: "rolesprobe.visionFeature", expectedVersion: probeFeat.version });
+  assert.equal((await app.rolesPort.resolveBindingForCall("default", "rolesprobe.vision")).primary?.model, "gpt-4.1");
+
+  // Transition 1 (vision -> vision): give gpt-4.1-mini vision capability and switch Main model to it.
+  await app.ok("models.model.update", {
+    connection: c1,
+    model: "gpt-4.1-mini",
+    capabilities: ["chat", "tools", "structured-output", "images-in"],
+  });
+  const swap1 = await app.ok<RoleView>("models.role.update", {
+    role: "chat",
+    expectedVersion: chatAfterSetup.version,
+    model: { connection: c1, model: "gpt-4.1-mini" },
+  });
+  assert.ok(swap1.affectedUses?.includes("rolesprobe.vision"), "vision->vision includes folded vision use");
+  assert.equal((await app.rolesPort.resolveBindingForCall("default", "rolesprobe.vision")).primary?.model, "gpt-4.1-mini");
+
+  // Transition 2 (vision -> text-only): strip images-in from gpt-4.1 and switch Main model to text-only gpt-4.1.
+  await app.ok("models.model.update", {
+    connection: c1,
+    model: "gpt-4.1",
+    capabilities: ["chat", "tools", "structured-output"],
+  });
+  const swap2 = await app.ok<RoleView>("models.role.update", {
+    role: "chat",
+    expectedVersion: swap1.version,
+    model: { connection: c1, model: "gpt-4.1" },
+  });
+  assert.ok(swap2.affectedUses?.includes("rolesprobe.vision"), "vision->text-only includes newly-broken vision use");
+  const events = await app.ok<{ data: { role?: string; affectedUses?: string[] } }[]>("admin.event.list", { type: "models.use.changed", limit: 10 });
+  assert.ok(events[0].data.affectedUses?.includes("rolesprobe.vision"), "models.use.changed includes vision use");
+  assert.equal((await app.ok<RoleView>("models.role.get", { role: "vision" })).hidden, false);
 });

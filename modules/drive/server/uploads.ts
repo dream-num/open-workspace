@@ -14,6 +14,7 @@ import {
   PART_TYPE, UPLOAD_EXPIRES, UPLOAD_LENGTH, UPLOAD_OFFSET, uploadRoutes, type UploadSession, type UploadStart,
 } from "@open-workspace/drive-contracts/uploads";
 import type { FilesAccess } from "./access.ts";
+import type { FileApprovalService } from "./approvals.ts";
 import { newBlobKey, UPLOAD_LIFETIME } from "./blobs.ts";
 import type { Announce } from "./documents.ts";
 import { assertSharedDrivePlacementLimits, type SharedDriveLimits } from "./limits.ts";
@@ -73,6 +74,8 @@ export interface UploadOptions {
   checkQuota?: (caller: Caller, target: { parentId?: string | null; fileId?: string }, deltaBytes: number, operation?: "upload") => Promise<void>;
   /** Reads the organization's shared-drive item and folder nesting depth limits (BP32). */
   readSharedDriveLimits?: (workspace: string) => Promise<Pick<SharedDriveLimits, "maxItems" | "maxDepth">>;
+  /** Enforces file approval locks and resets active approvals when bytes are replaced (BP55 Step 1). */
+  approvals?: Pick<FileApprovalService, "assertUnlocked" | "onFileEditedInTransaction" | "syncAfterEditReset">;
   now?: () => number;
 }
 
@@ -130,6 +133,7 @@ export function uploadsOf(options: UploadOptions) {
         throw invalid("An upload that replaces a file's bytes keeps the file's name, folder and kind: give the file alone.");
       }
       await access.check(caller, input.file, "edit");
+      await options.approvals?.assertUnlocked(workspace, input.file);
       const file = (await repository.catalog(workspace, [input.file])).find((candidate) => candidate.id === input.file);
       if (!file) throw new WorkspaceError("not_found", "There is no such file.");
       if (file.kind === "folder" || file.kind === "project") throw invalid("A folder holds no bytes of its own.");
@@ -214,7 +218,10 @@ export function uploadsOf(options: UploadOptions) {
     try {
       if (entry) await options.checkCreation?.(caller, entry.kind);
       if (entry?.parentId) await access.check(caller, entry.parentId, "create_child");
-      if (!entry) await access.check(caller, fileId, "edit");
+      if (!entry) {
+        await access.check(caller, fileId, "edit");
+        await options.approvals?.assertUnlocked(workspace, fileId);
+      }
       if (entry) {
         await options.checkQuota?.(caller, { parentId: entry.parentId }, facts.size, "upload");
       } else {
@@ -227,6 +234,7 @@ export function uploadsOf(options: UploadOptions) {
         await options.checkQuota?.(caller, { fileId }, Math.max(0, facts.size - existingBytes), "upload");
       }
       const finishLimits = entry?.parentId && options.readSharedDriveLimits ? await options.readSharedDriveLimits(workspace) : undefined;
+      let postReset: { file: { id: string; name: string }; resetRequestsToWithdraw: string[]; resetApprovalIds: string[] } | undefined;
       await repository.atomically(async (store) => {
         if (!await store.finishUpload(workspace, id, writer, now())) throw new WorkspaceError("conflict", "The upload was given up while it was finishing.");
         const catalog = await store.catalog(workspace);
@@ -247,6 +255,7 @@ export function uploadsOf(options: UploadOptions) {
           return;
         }
         await access.checkMove(store, caller, fileId, null, ["edit"]);
+        await options.approvals?.assertUnlocked(workspace, fileId, store);
         const current = catalog.find((file) => file.id === fileId);
         if (!current) throw new WorkspaceError("not_found", "The file is gone.");
         const savedAt = Math.max(now(), contentRevision(current) + 1);
@@ -254,7 +263,14 @@ export function uploadsOf(options: UploadOptions) {
         await store.put(workspace, user, changed);
         await store.putContent(workspace, fileId, { kind: "bytes", mediaType: current.mediaType, blob: key, ...facts });
         await announce(caller, "files.file.saved", { id: fileId, kind: changed.kind, revision: contentRevision(changed) }, fileId, changed.parentId);
+        const reset = await options.approvals?.onFileEditedInTransaction(store, caller, changed, { contentHash: facts.sha256, size: facts.size, now: savedAt });
+        if (reset && (reset.resetRequestsToWithdraw.length || reset.resetApprovalIds.length)) {
+          postReset = { file: changed, resetRequestsToWithdraw: reset.resetRequestsToWithdraw, resetApprovalIds: reset.resetApprovalIds };
+        }
       });
+      if (postReset) {
+        await options.approvals?.syncAfterEditReset(caller, postReset.file, postReset.resetRequestsToWithdraw, postReset.resetApprovalIds);
+      }
     } catch (error) {
       // The bytes are committed and no row names them: they go now, and the session with them.
       await release([key]);

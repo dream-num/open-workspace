@@ -1,0 +1,258 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { DriveApprovalPolicy, FileVersionsAndApprovals } from "@open-workspace/core/drive-approvals";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { displayDate, isContainer, type WorkspaceFile } from "@open-workspace/client-core/model";
+import { errorText } from "@open-workspace/client-core/shell";
+import { UserText } from "@open-workspace/client-core/text";
+import { Check, CircleCheck, History, Lock, ShieldCheck } from "@open-workspace/client-core/ui/icons";
+
+export interface FileApprovalsPanelProps {
+  file: WorkspaceFile;
+  canEdit: boolean;
+  policy?: DriveApprovalPolicy;
+  refreshToken?: number;
+  onRequestApproval: () => void;
+  onChanged: () => void;
+}
+
+export function FileApprovalsPanel({ file, canEdit, policy, refreshToken, onRequestApproval, onChanged }: FileApprovalsPanelProps) {
+  const t = useT();
+  const locale = useLocale();
+  const [data, setData] = useState<FileVersionsAndApprovals>();
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const [unlockReason, setUnlockReason] = useState("");
+  const [comments, setComments] = useState<Record<string, string>>({});
+  const seqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const refresh = useCallback(async () => {
+    const seq = ++seqRef.current;
+    if (isContainer(file.kind)) { setLoading(false); return; }
+    try {
+      const res = await callCapability<FileVersionsAndApprovals>("drive.file.versions", { id: file.id });
+      if (!mountedRef.current || seq !== seqRef.current) return;
+      setData(res);
+    } catch (err) {
+      if (!mountedRef.current || seq !== seqRef.current) return;
+      setError(t(errorText(err)));
+    } finally {
+      if (mountedRef.current && seq === seqRef.current) setLoading(false);
+    }
+  }, [file.id, file.kind, t]);
+
+  useEffect(() => { void refresh(); }, [refresh, refreshToken]);
+
+  if (isContainer(file.kind)) return null;
+
+  const when = (time?: number) => time ? displayDate(time, locale, { dateStyle: "medium", timeStyle: "short" }) : "—";
+  const canRequest = canEdit && !file.source && (policy?.requestAllowed !== false);
+
+  async function handleUnlock() {
+    setBusy(true);
+    setError("");
+    setStatus("");
+    try {
+      await callCapability("drive.file.unlock", {
+        id: file.id,
+        ...(unlockReason.trim() ? { reason: unlockReason.trim() } : {}),
+      });
+      setUnlockReason("");
+      setStatus(t("drive.approvals.unlockedNotice"));
+      await refresh();
+      onChanged();
+    } catch (err) {
+      setError(t(errorText(err)));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleLock() {
+    setBusy(true);
+    setError("");
+    setStatus("");
+    try {
+      await callCapability("drive.file.lock", { id: file.id });
+      setStatus(t("drive.approvals.lockedNotice"));
+      await refresh();
+      onChanged();
+    } catch (err) {
+      setError(t(errorText(err)));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDecide(approvalId: string, decision: "approved" | "declined", stepId?: string, expectedVersion?: number) {
+    setBusy(true);
+    setError("");
+    setStatus("");
+    try {
+      const comment = comments[approvalId]?.trim();
+      await callCapability("drive.approval.decide", {
+        id: approvalId,
+        decision,
+        ...(comment ? { comment } : {}),
+        ...(stepId ? { stepId } : {}),
+        ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+      });
+      setComments((prev) => ({ ...prev, [approvalId]: "" }));
+      setStatus(t(decision === "approved" ? "drive.approvals.approvedNotice" : "drive.approvals.declinedNotice"));
+      await refresh();
+      onChanged();
+    } catch (err) {
+      setError(t(errorText(err)));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCancel(approvalId: string) {
+    setBusy(true);
+    setError("");
+    setStatus("");
+    try {
+      await callCapability("drive.approval.cancel", { id: approvalId });
+      setStatus(t("drive.approvals.cancelledNotice"));
+      await refresh();
+      onChanged();
+    } catch (err) {
+      setError(t(errorText(err)));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const lock = data?.lock;
+  const lockLabel = lock?.lockReason === "approved"
+    ? t("drive.approvals.lockReason.approved")
+    : lock?.lockReason === "pending_approval"
+      ? t("drive.approvals.lockReason.pending")
+      : t("drive.approvals.lockReason.manual");
+
+  return <section className="dr-approvals-panel" aria-label={t("drive.approvals.heading")}>
+    <div className="dr-approvals-head">
+      <h3><ShieldCheck size={16}/>{t("drive.approvals.heading")}</h3>
+      <div className="dr-approvals-head-actions">
+        {canEdit && !lock?.locked && !file.source && (
+          <button type="button" className="text-button" disabled={busy} onClick={() => void handleLock()}>
+            {t("drive.approvals.lockFile")}
+          </button>
+        )}
+        {canEdit && !file.source && (
+          <button type="button" className="text-button" disabled={busy || !canRequest}
+            title={!canRequest ? (policy?.requestReason ?? t("drive.approvals.requestDisabled")) : undefined}
+            onClick={onRequestApproval}>
+            {t("drive.approvals.requestAction")}
+          </button>
+        )}
+      </div>
+    </div>
+
+    {error && <p className="dr-labels-error" role="alert">{error}</p>}
+    {status && <p className="dr-labels-status" role="status">{status}</p>}
+
+    {loading && <p className="dr-labels-empty">{t("drive.approvals.loading")}</p>}
+
+    {lock?.locked && <div className="dr-approval-lock-banner" role="status">
+      <div className="dr-approval-lock-info">
+        <Lock size={16}/>
+        <div>
+          <strong>{lockLabel}</strong>
+          {lock.lockedByName && <p>{t("drive.approvals.lockedByAt", { who: lock.lockedByName, when: when(lock.lockedAt) })}</p>}
+          {lock.note && <p><UserText>{lock.note}</UserText></p>}
+        </div>
+      </div>
+      {canEdit && <div className="dr-approval-unlock-bar">
+        <input type="text" aria-label={t("drive.approvals.unlockReason")} placeholder={t("drive.approvals.unlockReasonPlaceholder")}
+          value={unlockReason} onChange={(e) => setUnlockReason(e.target.value)}/>
+        <button type="button" className="primary" disabled={busy} onClick={() => void handleUnlock()}>
+          {t("drive.approvals.unlockFile")}
+        </button>
+      </div>}
+    </div>}
+
+    {data && data.approvals.length === 0 && <p className="dr-labels-empty">{t("drive.approvals.none")}</p>}
+
+    {data && data.approvals.length > 0 && <ul className="dr-approval-list">
+      {data.approvals.map((approval) => <li key={approval.id} className="dr-approval-card">
+        <div className="dr-approval-card-head">
+          <span className={`dr-approval-status dr-approval-status-${approval.status}`}>
+            {t(`drive.approvals.status.${approval.status}`)}
+          </span>
+          <span className="dr-approval-meta">
+            {t("drive.approvals.versionTag", { version: String(approval.versionNumber) })}
+            {" · "}
+            {t(`drive.approvals.modeShort.${approval.mode}`)}
+          </span>
+        </div>
+        {approval.resetCount > 0 && (
+          <p className="dr-approval-reset-note">{t("drive.approvals.resetNotice", { count: String(approval.resetCount), version: String(approval.versionNumber) })}</p>
+        )}
+        {approval.message && <p className="dr-approval-message"><UserText>{approval.message}</UserText></p>}
+        {approval.approvalSummary && (
+          <p className="dr-approval-stamp"><CircleCheck size={14}/><span><UserText>{approval.approvalSummary}</UserText></span></p>
+        )}
+        <ol className="dr-approval-steps">
+          {approval.steps.map((step) => <li key={step.id} className="dr-approval-step">
+            <span className="dr-approval-step-who">
+              {approval.mode === "sequential" ? `${step.stepOrder + 1}. ` : ""}
+              <UserText>{step.targetLabel || step.resolvedUsers?.map((u) => u.name).join(", ") || step.targetId || ""}</UserText>
+            </span>
+            <span className={`dr-approval-decision dr-approval-decision-${step.decision}`}>
+              {t(`drive.approvals.step.${step.decision}`)}
+            </span>
+            {step.comment && <span className="dr-approval-step-comment">“<UserText>{step.comment}</UserText>”</span>}
+          </li>)}
+        </ol>
+
+        {approval.canDecide && <div className="dr-approval-decide-bar">
+          <input type="text" aria-label={t("drive.approvals.comment")} placeholder={t("drive.approvals.commentPlaceholder")}
+            value={comments[approval.id] ?? ""} onChange={(e) => setComments((prev) => ({ ...prev, [approval.id]: e.target.value }))}/>
+          <div className="dr-approval-decide-buttons">
+            <button type="button" className="primary" disabled={busy}
+              onClick={() => void handleDecide(approval.id, "approved", approval.actionableStepIds?.[0], approval.versionNumber)}>
+              <Check size={14}/>{t("drive.approvals.approve")}
+            </button>
+            <button type="button" className="text-button" disabled={busy}
+              onClick={() => void handleDecide(approval.id, "declined", approval.actionableStepIds?.[0], approval.versionNumber)}>
+              {t("drive.approvals.decline")}
+            </button>
+          </div>
+        </div>}
+
+        {approval.canCancel && approval.status === "pending" && <div className="dr-approval-cancel-bar">
+          <button type="button" className="text-button" disabled={busy} onClick={() => void handleCancel(approval.id)}>
+            {t("drive.approvals.cancelRequest")}
+          </button>
+        </div>}
+      </li>)}
+    </ul>}
+
+    {data && data.versions.length > 0 && <div className="dr-versions-section">
+      <h4><History size={15}/>{t("drive.approvals.versionHistory")}</h4>
+      <ul className="dr-versions-list">
+        {data.versions.map((ver) => <li key={ver.id} className="dr-version-item">
+          <div className="dr-version-head">
+            <strong>{t("drive.approvals.versionTag", { version: String(ver.versionNumber) })}</strong>
+            <span>{ver.createdByName ? `${ver.createdByName} · ` : ""}{when(ver.createdAt)}</span>
+          </div>
+          {ver.approvals.map((stamp) => (
+            <div key={stamp.approvalId} className="dr-approval-stamp">
+              <CircleCheck size={14}/><span><UserText>{stamp.summary}</UserText></span>
+            </div>
+          ))}
+        </li>)}
+      </ul>
+    </div>}
+  </section>;
+}

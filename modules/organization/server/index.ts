@@ -259,6 +259,14 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       }
       return found;
     },
+    async memberRoleByEmail(workspace, email) {
+      const target = email.trim().toLowerCase();
+      if (!target) return undefined;
+      const list = await repository.members(workspace);
+      const matched = list.filter((entry) => entry.state === "active" && entry.email?.toLowerCase() === target);
+      if (!matched.length) return undefined;
+      return matched.find((entry) => entry.role !== "guest")?.role ?? matched[0].role;
+    },
     admit: async ({ user, emailVerified, administrator, workspace: scopedWorkspace }, now) => {
       // Pre-check guest invitations against each organization's trusted-domains policy outside the write transaction.
       // Fail closed on refusal or error: skip disallowed guest invitations without blocking sign-in to other orgs.
@@ -1226,6 +1234,21 @@ export const organization: ServerModule = {
     services.provide(MEMBERSHIPS, {
       ...memberships,
       memberIds: async (workspace) => (await repository.members(workspace)).map((entry) => entry.userId),
+      managerOf: async (workspace, userId) => {
+        const member = await repository.member(workspace, userId);
+        if (!member?.managerId) return undefined;
+        const manager = await repository.member(workspace, member.managerId);
+        return manager && manager.state === "active" ? manager.userId : undefined;
+      },
+      departmentHeadsOf: async (workspace, departmentId) => {
+        const heads = await repository.departmentHeads(workspace, departmentId);
+        if (!heads.length) return [];
+        const roles = await memberships.roles!(workspace, heads.map((h) => h.memberId));
+        return heads
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+          .map((h) => h.memberId)
+          .filter((id) => roles.has(id));
+      },
       applyScimEnterpriseUser: (caller, userId, input) => departments.applyScimEnterpriseUser(caller, userId, input),
       groupMemberUsers: groupsBusiness.groupMemberUsers,
       canSeeGroupMembers: groupsBusiness.canSeeGroupMembers,

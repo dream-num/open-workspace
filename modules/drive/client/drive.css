@@ -376,3 +376,71 @@ section:first-child > .dr-group { margin-top: 8px; }
 .dr-drive-quota { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); overflow-wrap: anywhere; }
 .dr-drive-quota-warning, .dr-drive-quota-critical { color: var(--ow-color-warning); font-weight: var(--ow-font-weight-medium); }
 .dr-drive-quota-exceeded { color: var(--ow-color-error); font-weight: var(--ow-font-weight-medium); }
+
+/* Drive file approvals, locks and version history (BP55). */
+.dr-lock-badge { display: inline-flex; align-items: center; gap: 3px; flex: none; margin-inline-start: 6px; padding-block: 1px; padding-inline: 7px; border-radius: var(--ow-radius-pill); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-size: var(--ow-font-size-11); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-18); }
+.dr-approval-modal { width: min(560px, 94vw); max-height: 90vh; overflow: auto; }
+.dr-approval-subtitle { margin-block: 0 12px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
+.dr-approval-form { display: grid; gap: 12px; }
+.dr-approval-fieldset { margin: 0; padding: 12px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-8); display: grid; gap: 10px; }
+.dr-approval-fieldset legend { padding-inline: 4px; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.dr-approval-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dr-approval-picker select, .dr-approval-picker input { flex: 1 1 150px; min-width: 0; padding-block: 6px; padding-inline: 8px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; font-size: var(--ow-font-size-13); }
+.dr-approval-add-btn { display: inline-flex; align-items: center; gap: 4px; padding-block: 6px; padding-inline: 12px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-pill); background: var(--ow-color-surface-container-low); color: var(--ow-color-primary); font: inherit; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); cursor: pointer; }
+.dr-approval-add-btn:hover { background: var(--ow-color-state-hover); }
+.dr-approval-check { display: inline-flex; align-items: center; gap: 8px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); cursor: pointer; }
+.dr-approval-hint { margin: 0; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.dr-approval-step-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.dr-approval-step-row { display: flex; align-items: center; gap: 8px; padding-block: 6px; padding-inline: 10px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-lowest); font-size: var(--ow-font-size-13); }
+.dr-approval-step-num { display: inline-grid; place-items: center; width: 20px; height: var(--ow-control-height-20); flex: none; border-radius: var(--ow-radius-circle); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: var(--ow-font-size-11); font-weight: var(--ow-font-weight-medium); }
+.dr-approval-step-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dr-approval-step-controls { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.dr-approval-step-controls button { display: inline-grid; place-items: center; width: 26px; height: var(--ow-control-height-26); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.dr-approval-step-controls button:hover:not(:disabled) { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
+.dr-approval-step-controls button:disabled { opacity: .4; cursor: default; }
+.dr-approval-row-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.dr-labels-field textarea { padding-block: 6px; padding-inline: 8px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; resize: vertical; }
+.dr-approvals-panel { margin-block-start: 16px; padding-block-start: 14px; border-block-start: 1px solid var(--ow-color-divider); display: grid; gap: 10px; }
+.dr-approvals-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.dr-approvals-head h3 { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.dr-approvals-head-actions { display: inline-flex; align-items: center; gap: 4px; }
+.dr-approval-lock-banner { padding: 10px 12px; border: 1px solid var(--ow-color-warning); border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); display: grid; gap: 8px; }
+.dr-approval-lock-info { display: flex; align-items: flex-start; gap: 8px; }
+.dr-approval-lock-info svg { flex: none; margin-block-start: 2px; color: var(--ow-color-on-warning-container); }
+.dr-approval-lock-info strong { display: block; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); }
+.dr-approval-lock-info p { margin-block: 2px 0; font-size: var(--ow-font-size-12); color: var(--ow-color-on-warning-container); }
+.dr-approval-unlock-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dr-approval-unlock-bar input { flex: 1 1 160px; min-width: 0; padding-block: 6px; padding-inline: 8px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-13); }
+.dr-approval-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.dr-approval-card { padding: 10px 12px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-lowest); display: grid; gap: 6px; }
+.dr-approval-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.dr-approval-status { display: inline-flex; align-items: center; padding-block: 1px; padding-inline: 8px; border-radius: var(--ow-radius-pill); font-size: var(--ow-font-size-11); font-weight: var(--ow-font-weight-medium); }
+.dr-approval-status-pending { background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
+.dr-approval-status-approved { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
+.dr-approval-status-declined { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.dr-approval-status-cancelled { background: var(--ow-color-surface-container-highest); color: var(--ow-color-on-surface-variant); }
+.dr-approval-meta { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.dr-approval-reset-note { margin: 0; font-size: var(--ow-font-size-12); color: var(--ow-color-warning); }
+.dr-approval-message { margin: 0; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
+.dr-approval-stamp { margin: 0; display: flex; align-items: flex-start; gap: 6px; font-size: var(--ow-font-size-12); color: var(--ow-color-success); font-weight: var(--ow-font-weight-medium); }
+.dr-approval-stamp svg { flex: none; margin-block-start: 2px; }
+.dr-approval-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.dr-approval-step { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding-block: 4px; padding-inline: 8px; border-radius: var(--ow-radius-4); background: var(--ow-color-surface-container-low); font-size: var(--ow-font-size-12); }
+.dr-approval-step-who { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.dr-approval-decision { padding-block: 1px; padding-inline: 6px; border-radius: var(--ow-radius-pill); font-size: var(--ow-font-size-11); }
+.dr-approval-decision-pending { background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
+.dr-approval-decision-approved { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
+.dr-approval-decision-declined { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.dr-approval-decision-reset, .dr-approval-decision-cancelled { background: var(--ow-color-surface-container-highest); color: var(--ow-color-on-surface-variant); }
+.dr-approval-step-comment { flex-basis: 100%; color: var(--ow-color-on-surface-variant); font-style: italic; }
+.dr-approval-decide-bar { display: grid; gap: 6px; padding-block-start: 6px; border-block-start: 1px solid var(--ow-color-divider); }
+.dr-approval-decide-bar input { padding-block: 6px; padding-inline: 8px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-13); }
+.dr-approval-decide-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.dr-approval-decide-buttons button { display: inline-flex; align-items: center; gap: 4px; }
+.dr-approval-cancel-bar { display: flex; justify-content: flex-end; }
+.dr-versions-section { display: grid; gap: 6px; padding-block-start: 8px; border-block-start: 1px solid var(--ow-color-divider); }
+.dr-versions-section h4 { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.dr-versions-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.dr-version-item { padding-block: 6px; padding-inline: 10px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-8); display: grid; gap: 4px; font-size: var(--ow-font-size-12); }
+.dr-version-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--ow-color-on-surface-variant); }
+.dr-version-head strong { color: var(--ow-color-on-surface); font-weight: var(--ow-font-weight-medium); }

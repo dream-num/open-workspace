@@ -121,6 +121,32 @@ async function seeded() {
   await files.put("default", "u-ada", { id: "folder", name: "Studio", kind: "folder", parentId: null, createdAt: now, modifiedAt: now, starred: true });
   await files.put("default", "u-ada", { id: "sheet", name: "Budget", kind: "sheet", parentId: "folder", createdAt: now + 1, modifiedAt: now + 2, savedAt: now + 2, preview: "Item\tCost" });
   await files.putContent("default", "sheet", { kind: "snapshot", body: '{"id":"sheet"}' });
+  // BP55 Step 1: Drive file version, approval lock, approval request, step and immutable history (migration 600).
+  await files.putFileVersion("default", {
+    id: "ver-move-1", fileId: "sheet", versionNumber: 1, contentRevision: now + 2,
+    contentHash: "a".repeat(64), size: 14, createdBy: "u-ada", createdAt: now + 2, note: "Initial",
+  });
+  await files.putFileLock("default", {
+    fileId: "sheet", locked: true, lockedBy: "u-grace", lockedAt: now + 5,
+    lockReason: "approved", lockedForApprovalId: "appr-move-1", note: "Approved",
+  });
+  await files.putFileApproval("default", {
+    id: "appr-move-1", fileId: "sheet", status: "approved", mode: "sequential",
+    versionNumber: 1, versionId: "ver-move-1", contentRevision: now + 2, contentHash: "a".repeat(64),
+    requestedBy: "u-ada", message: "Please approve Q4 budget", dueAt: now + 86_400_000,
+    lockOnRequest: false, resetCount: 0, approvalSummary: "Approved by Grace on 2026-12-06, version 1",
+    createdAt: now + 3, updatedAt: now + 5, completedAt: now + 5,
+  });
+  await files.putFileApprovalStep("default", {
+    id: "step-move-1", approvalId: "appr-move-1", stepOrder: 0, targetKind: "user",
+    targetId: "u-grace", targetLabel: "Grace", requireAll: false, resolvedUserIds: ["u-grace"],
+    decision: "approved", comment: "Looks great", decidedBy: "u-grace", decidedAt: now + 5, memberDecisions: [],
+  });
+  await files.addFileApprovalHistory("default", {
+    id: "hist-move-1", approvalId: "appr-move-1", fileId: "sheet", versionNumber: 1,
+    eventKind: "completed", actorId: "u-grace", detail: { summary: "Approved by Grace on 2026-12-06, version 1" },
+    createdAt: now + 5,
+  });
   await files.put("default", "u-grace", { id: "upload", name: "notes.txt", kind: "upload", parentId: null, createdAt: now, modifiedAt: now, mediaType: "text/plain", size: 12 });
   await files.putContent("default", "upload", { kind: "bytes", mediaType: "text/plain" });
   await files.atomically(async (store) => {
@@ -752,6 +778,11 @@ function expectedTables() {
     { table: "drive_label_definitions", rows: 1 },
     { table: "drive_file_labels", rows: 1 },
     { table: "office_org_templates", rows: 1 },
+    { table: "drive_file_versions", rows: 1 },
+    { table: "drive_file_locks", rows: 1 },
+    { table: "drive_file_approvals", rows: 1 },
+    { table: "drive_file_approval_steps", rows: 1 },
+    { table: "drive_file_approval_history", rows: 1 },
     { table: "automation_data_connections", rows: 1 },
     { table: "automation_data_nodes", rows: 1 },
     { table: "automation_data_node_versions", rows: 1 },
@@ -869,6 +900,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   for (const owner of ["u-ada", "u-grace"]) assert.deepEqual(await moved.list("default", owner), await before.list("default", owner));
   assert.deepEqual(await moved.content("default", "sheet"), await before.content("default", "sheet"));
   assert.deepEqual(await moved.content("default", "upload"), await before.content("default", "upload"));
+  assert.deepEqual(await moved.fileVersions("default", "sheet"), await before.fileVersions("default", "sheet"));
+  assert.deepEqual(await moved.fileLock("default", "sheet"), await before.fileLock("default", "sheet"));
+  assert.deepEqual(await moved.fileApprovals("default", { fileId: "sheet" }), await before.fileApprovals("default", { fileId: "sheet" }));
+  assert.deepEqual(await moved.fileApprovalSteps("default", "appr-move-1"), await before.fileApprovalSteps("default", "appr-move-1"));
+  assert.deepEqual(await moved.fileApprovalHistory("default", { fileId: "sheet" }), await before.fileApprovalHistory("default", { fileId: "sheet" }));
   for (const user of ["u-ada", "u-grace"]) assert.deepEqual(await moved.teamDrives("default", user), await before.teamDrives("default", user));
   assert.deepEqual(await moved.marks("default", "u-grace"), { folder: { starred: true } });
   const [chatBefore, chatMoved] = [sqliteChat(source), postgresChat(target)];

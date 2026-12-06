@@ -1,7 +1,10 @@
 import type { LabelDefinition } from "@open-workspace/core/document-management";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { defaultTeamDriveSettings, type TeamDrive, type TeamDriveMember } from "@open-workspace/core/team-drives";
-import type { FileMark, FilesRepository, StoredContent, StoredDraft, StoredFileLabel, StoredOrganizePlan, StoredUpload } from "./repository.ts";
+import type {
+  FileMark, FilesRepository, StoredContent, StoredDraft, StoredFileApproval, StoredFileApprovalHistory,
+  StoredFileApprovalStep, StoredFileLabel, StoredFileLock, StoredFileVersion, StoredOrganizePlan, StoredUpload,
+} from "./repository.ts";
 
 /*
  * The file catalog's store kept in memory: a second implementation of the repository, for tests and for trying
@@ -29,6 +32,12 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let labelDefs = new Map<string, LabelDefinition & { workspace: string }>();
   let fileLabelMap = new Map<string, StoredFileLabel & { workspace: string }>();
   let organizePlans = new Map<string, StoredOrganizePlan & { workspace: string }>();
+  let fileVersionsMap = new Map<string, StoredFileVersion & { workspace: string }>();
+  let fileLocksMap = new Map<string, StoredFileLock & { workspace: string }>();
+  let fileApprovalsMap = new Map<string, StoredFileApproval & { workspace: string }>();
+  let fileApprovalStepsMap = new Map<string, StoredFileApprovalStep & { workspace: string }>();
+  let fileApprovalHistoryList: (StoredFileApprovalHistory & { workspace: string })[] = [];
+  const wsKey = (workspace: string, id: string) => [workspace, id].join("\u0000");
   const organizePlanKey = (workspace: string, id: string) => [workspace, id].join("\u0000");
   const labelDefKey = (workspace: string, id: string) => [workspace, id].join("\u0000");
   const fileLabelKey = (workspace: string, fileId: string, labelId: string) => [workspace, fileId, labelId].join("\u0000");
@@ -168,6 +177,19 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         for (const key of marks.keys()) if (key.startsWith(`${workspace}\u0000`) && key.endsWith(`\u0000${id}`)) marks.delete(key);
         for (const [key, draft] of drafts) if (draft.workspace === workspace && draft.fileId === id) drafts.delete(key);
         for (const [key, assigned] of fileLabelMap) if (assigned.workspace === workspace && assigned.fileId === id) fileLabelMap.delete(key);
+        for (const [key, version] of fileVersionsMap) if (version.workspace === workspace && version.fileId === id) fileVersionsMap.delete(key);
+        fileLocksMap.delete(wsKey(workspace, id));
+        const removedApprovals = new Set<string>();
+        for (const [key, approval] of fileApprovalsMap) {
+          if (approval.workspace === workspace && approval.fileId === id) {
+            removedApprovals.add(approval.id);
+            fileApprovalsMap.delete(key);
+          }
+        }
+        for (const [key, step] of fileApprovalStepsMap) {
+          if (step.workspace === workspace && removedApprovals.has(step.approvalId)) fileApprovalStepsMap.delete(key);
+        }
+        fileApprovalHistoryList = fileApprovalHistoryList.filter((entry) => !(entry.workspace === workspace && entry.fileId === id));
       }
     },
     async marks(workspace, user) {
@@ -381,9 +403,113 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       organizePlans.set(key, { ...found, status: toStatus, ...(appliedAt !== undefined ? { appliedAt } : {}) });
       return true;
     },
+    async fileVersions(workspace, fileId) {
+      await pause();
+      return [...fileVersionsMap.values()]
+        .filter((v) => v.workspace === workspace && v.fileId === fileId)
+        .sort((a, b) => a.versionNumber - b.versionNumber)
+        .map(({ workspace: _w, ...v }) => structuredClone(v));
+    },
+    async latestFileVersion(workspace, fileId) {
+      const list = await store.fileVersions(workspace, fileId);
+      return list.at(-1);
+    },
+    async putFileVersion(workspace, version) {
+      writing();
+      await pause();
+      if (files.get(version.fileId)?.workspace !== workspace) throw new Error("There is no such file in the organization.");
+      fileVersionsMap.set(wsKey(workspace, version.id), { ...structuredClone(version), workspace });
+    },
+    async fileLock(workspace, fileId) {
+      await pause();
+      const found = fileLocksMap.get(wsKey(workspace, fileId));
+      if (!found) return undefined;
+      const { workspace: _w, ...lock } = structuredClone(found);
+      return lock;
+    },
+    async allLockedFiles(workspace) {
+      await pause();
+      return [...fileLocksMap.values()]
+        .filter((entry) => entry.workspace === workspace && entry.locked)
+        .sort((a, b) => (a.fileId < b.fileId ? -1 : a.fileId > b.fileId ? 1 : 0))
+        .map(({ workspace: _w, ...lock }) => structuredClone(lock));
+    },
+    async putFileLock(workspace, lock) {
+      writing();
+      await pause();
+      if (files.get(lock.fileId)?.workspace !== workspace) throw new Error("There is no such file in the organization.");
+      fileLocksMap.set(wsKey(workspace, lock.fileId), { ...structuredClone(lock), workspace });
+    },
+    async fileApprovals(workspace, filter = {}) {
+      await pause();
+      let list = [...fileApprovalsMap.values()]
+        .filter((a) => a.workspace === workspace
+          && (!filter.fileId || a.fileId === filter.fileId)
+          && (!filter.status || a.status === filter.status))
+        .sort((a, b) => b.createdAt - a.createdAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0));
+      if (filter.limit !== undefined) list = list.slice(0, filter.limit);
+      return list.map(({ workspace: _w, ...approval }) => structuredClone(approval));
+    },
+    async fileApproval(workspace, id) {
+      await pause();
+      const found = fileApprovalsMap.get(wsKey(workspace, id));
+      if (!found) return undefined;
+      const { workspace: _w, ...approval } = structuredClone(found);
+      return approval;
+    },
+    async putFileApproval(workspace, approval) {
+      writing();
+      await pause();
+      if (files.get(approval.fileId)?.workspace !== workspace) throw new Error("There is no such file in the organization.");
+      fileApprovalsMap.set(wsKey(workspace, approval.id), { ...structuredClone(approval), workspace });
+    },
+    async fileApprovalSteps(workspace, approvalId) {
+      await pause();
+      return [...fileApprovalStepsMap.values()]
+        .filter((s) => s.workspace === workspace && s.approvalId === approvalId)
+        .sort((a, b) => a.stepOrder - b.stepOrder)
+        .map(({ workspace: _w, ...step }) => structuredClone(step));
+    },
+    async allFileApprovalSteps(workspace, approvalIds) {
+      await pause();
+      if (!approvalIds.length) return [];
+      const set = new Set(approvalIds);
+      return [...fileApprovalStepsMap.values()]
+        .filter((s) => s.workspace === workspace && set.has(s.approvalId))
+        .sort((a, b) => (a.approvalId < b.approvalId ? -1 : a.approvalId > b.approvalId ? 1 : 0) || a.stepOrder - b.stepOrder)
+        .map(({ workspace: _w, ...step }) => structuredClone(step));
+    },
+    async putFileApprovalStep(workspace, step) {
+      writing();
+      await pause();
+      if (!fileApprovalsMap.has(wsKey(workspace, step.approvalId))) throw new Error("There is no such file approval in the organization.");
+      fileApprovalStepsMap.set(wsKey(workspace, step.id), { ...structuredClone(step), workspace });
+    },
+    async fileApprovalHistory(workspace, filter) {
+      await pause();
+      return fileApprovalHistoryList
+        .filter((h) => h.workspace === workspace
+          && (!filter.fileId || h.fileId === filter.fileId)
+          && (!filter.approvalId || h.approvalId === filter.approvalId))
+        .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        .map(({ workspace: _w, ...entry }) => structuredClone(entry));
+    },
+    async addFileApprovalHistory(workspace, entry) {
+      writing();
+      await pause();
+      if (files.get(entry.fileId)?.workspace !== workspace) throw new Error("There is no such file in the organization.");
+      fileApprovalHistoryList.push({ ...structuredClone(entry), workspace });
+    },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {
-      const before = { minutesDocuments: new Map(minutesDocuments), firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs), files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads), drafts: new Map(drafts), labelDefs: new Map(labelDefs), fileLabelMap: new Map(fileLabelMap), organizePlans: new Map(organizePlans) };
+      const before = {
+        minutesDocuments: new Map(minutesDocuments), firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs),
+        files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members),
+        uploads: new Map(uploads), drafts: new Map(drafts), labelDefs: new Map(labelDefs), fileLabelMap: new Map(fileLabelMap),
+        organizePlans: new Map(organizePlans), fileVersionsMap: new Map(fileVersionsMap), fileLocksMap: new Map(fileLocksMap),
+        fileApprovalsMap: new Map(fileApprovalsMap), fileApprovalStepsMap: new Map(fileApprovalStepsMap),
+        fileApprovalHistoryList: [...fileApprovalHistoryList],
+      };
       try {
         return await change(store);
       } catch (error) {
@@ -400,6 +526,11 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         labelDefs = before.labelDefs;
         fileLabelMap = before.fileLabelMap;
         organizePlans = before.organizePlans;
+        fileVersionsMap = before.fileVersionsMap;
+        fileLocksMap = before.fileLocksMap;
+        fileApprovalsMap = before.fileApprovalsMap;
+        fileApprovalStepsMap = before.fileApprovalStepsMap;
+        fileApprovalHistoryList = before.fileApprovalHistoryList;
         throw error;
       }
     },

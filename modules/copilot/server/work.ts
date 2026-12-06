@@ -9,14 +9,15 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  AGENT_PAGE, AUTONOMOUS_USE, DAILY_BUDGET_SETTING, FAILURES_BEFORE_PAUSE, PROACTIVE_RULE, TRIAGE_USE, WAKE_MINUTES_SETTING, WAKE_SCHEDULE_SETTING,
+  AGENT_PAGE, AUTONOMOUS_USE, DAILY_BUDGET_SETTING, FAILURES_BEFORE_PAUSE, PROACTIVE_RULE, TRIAGE_USE, WAKE_CONCURRENCY_SETTING, WAKE_MIN_MINUTES_SETTING, WAKE_MINUTES_SETTING, WAKE_SCHEDULE_SETTING,
   type ActivityOutcome, type ActivityView, type AgentStatus, type CurrentWork, type FailureAction, type FailureKind, type FailureView,
-  type WorkSource, type WorkState,
+  type WakePreview, type WorkSource, type WorkState,
 } from "@open-workspace/copilot-contracts";
+import type { ConfigScope } from "@open-workspace/core/configuration";
 import { agentLabel } from "@open-workspace/server-core/agents";
 import { askFirst, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { agentClient, type Requests } from "@open-workspace/server-core/requests";
-import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import { placesOf, type ConfigContext, type ConfigReader, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import type { Events } from "@open-workspace/server-core/events";
 import { subjectOf, type LocalizationResolver } from "@open-workspace/server-core/localization";
@@ -27,11 +28,12 @@ import { backoff, RetryLater, type TaskRun, type Tasks } from "@open-workspace/s
 import { actedResource, reversibleAct } from "@open-workspace/server-core/undo";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { MeetingMinutesSource } from "@open-workspace/server-core/call-permissions";
+import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
 import { firstDayNoteTexts, issuedFirstHourRequest, personalUpload, withinFirstHour } from "./first-hour.ts";
 import { invitationEntered, type InvitationDestination } from "@open-workspace/core/organization";
 import { fileSavedEvent } from "@open-workspace/core/files";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
-import { nextScheduledWake, normalizeWakeSchedule } from "./wake-schedule.ts";
+import { nextScheduledWake, normalizeWakeSchedule, repeatIntervalMinutes } from "./wake-schedule.ts";
 import { dayOf, effectiveWorkingHours, isWorking, workingToday } from "./hours.ts";
 import type { CopilotRepository, StoredActivity, StoredFailure, StoredInboxItem, StoredNotice, StoredWork } from "./repository.ts";
 import type { Agents } from "./workspace-agent.ts";
@@ -81,8 +83,10 @@ const EVENT_TEXT = 600;
 export const workDefaults = {
   /** Model calls a day: the requests a day Google's Gemini API gives Gemini 2.5 Flash on its free tier. */
   dailyBudget: 250,
-  /** The minute interval inherited until the organization chooses a calendar schedule. */
+  /** The minute interval inherited until an organization, department, group, or person chooses another (K.7: default stays 10). */
   wakeMinutes: 10,
+  /** Published per-organization queue concurrency default for `copilot.agents` (K.7). */
+  wakeConcurrency: 4,
 };
 
 /** The settings of the agent's work, each a published default administrators change. */
@@ -93,16 +97,67 @@ export const workSettings: ServerConfigDefinition[] = [
     description: "How many model calls each person's agent may make in a day on its own, counted on its person's day; spent, it stops acting on its own until the next day and still answers in Copilot. 250 by default, the requests a day Google's Gemini API gives Gemini 2.5 Flash on its free tier.",
   },
   {
-    key: WAKE_MINUTES_SETTING, version: 1, type: "integer", default: workDefaults.wakeMinutes, minimum: 5, maximum: 1440, scopes: ["organization"], effect: "live",
+    key: WAKE_MINUTES_SETTING, version: 1, type: "integer", default: workDefaults.wakeMinutes, minimum: 1, maximum: 1440, scopes: ["organization", "department", "group", "user"], effect: "live",
     label: "Agent check interval in minutes",
-    description: "The interval inherited by the recurring check schedule until an administrator chooses another frequency.",
+    description: "How often personal agents check within working hours (1 to 1,440 minutes; default 10). Lower scopes may choose less frequent checks, never more frequent unless allowed above.",
+  },
+  {
+    key: WAKE_MIN_MINUTES_SETTING, version: 1, type: "integer", default: workDefaults.wakeMinutes, minimum: 1, maximum: 1440, scopes: ["organization", "department", "group"], narrows: true, higherIsStricter: true, floor: true, organizationMayLoosenDefault: true, effect: "live",
+    label: "Minimum allowed wake interval (minutes)",
+    description: "Fastest proactive check interval lower scopes may select (1 to 1,440 minutes; default 10). Lower scopes may only tighten this floor (choose a larger minimum), never weaken it. Set this at organization scope (for example to 1) to allow departments, groups, or people to choose faster wakes down to this floor.",
+  },
+  {
+    key: WAKE_CONCURRENCY_SETTING, version: 1, type: "integer", default: workDefaults.wakeConcurrency, minimum: 1, maximum: 64, scopes: ["organization"], effect: "live",
+    label: "Concurrent proactive wakes per organization",
+    description: "Maximum proactive agent wake tasks this organization may run concurrently on the copilot.agents queue (default 4, up to 64). Increase when teams use 1-minute wake intervals.",
   },
   {
     key: WAKE_SCHEDULE_SETTING, version: 1, type: "string", repeatInterval: { fallbackMinutes: WAKE_MINUTES_SETTING }, normalize: normalizeWakeSchedule,
-    scopes: ["organization"], effect: "live", label: "Scheduled agent checks",
+    scopes: ["organization", "department", "group", "user"], effect: "live", label: "Scheduled agent checks",
     description: "How often personal agents check for work during each employee's working hours. Relevant workspace events can also wake an agent.",
   },
 ];
+
+/**
+ * Enforces Part K.7 wake interval narrowing rules on BOTH `copilot.agentWakeMinutes` and `copilot.agentWakeSchedule`:
+ * - Resolves `copilot.agentWakeMinMinutes` against the full `at` (preserving `at.user`, department chains, and groups)
+ *   so no lower scope can bypass a floor set above it.
+ * - For `department`, `group`, and `user` scopes, refuses choosing a more frequent interval than the effective parent
+ *   interval unless a higher scope explicitly allowed faster checks via `copilot.agentWakeMinMinutes`.
+ */
+export async function validateWakeChange(
+  scope: ConfigScope,
+  at: ConfigContext,
+  changes: readonly { key: string; state: { value?: unknown } }[],
+  reader: ConfigReader,
+): Promise<void> {
+  const candidates: { key: string; minutes: number }[] = [];
+  for (const entry of changes) {
+    if (entry.key === WAKE_MINUTES_SETTING && typeof entry.state.value === "number") {
+      candidates.push({ key: WAKE_MINUTES_SETTING, minutes: entry.state.value });
+    } else if (entry.key === WAKE_SCHEDULE_SETTING && typeof entry.state.value === "string") {
+      candidates.push({ key: WAKE_SCHEDULE_SETTING, minutes: repeatIntervalMinutes(entry.state.value) });
+    }
+  }
+  if (!candidates.length) return;
+
+  // Resolve full floor (including user's department chain & groups) and strict parent floor above `scope`.
+  const effectiveMin = await reader.resolve(WAKE_MIN_MINUTES_SETTING, at);
+  const parentMin = await reader.resolve(WAKE_MIN_MINUTES_SETTING, at, scope);
+  const parentSchedule = scope !== "organization" ? await reader.resolve(WAKE_SCHEDULE_SETTING, at, scope) : undefined;
+  const parentMinutes = typeof parentSchedule?.value === "string"
+    ? repeatIntervalMinutes(parentSchedule.value)
+    : workDefaults.wakeMinutes;
+
+  for (const { key, minutes: candidate } of candidates) {
+    if (effectiveMin.source !== "default" && typeof effectiveMin.value === "number" && candidate < effectiveMin.value) {
+      throw new WorkspaceError("forbidden", `${key} cannot be faster than ${effectiveMin.value} minutes (set by ${effectiveMin.source} via ${WAKE_MIN_MINUTES_SETTING}).`);
+    }
+    if (scope !== "organization" && parentMin.source === "default" && candidate < parentMinutes) {
+      throw new WorkspaceError("forbidden", `A lower scope (${scope}) may choose a less frequent wake interval (>= ${parentMinutes} minutes), not more frequent, unless a higher level allows faster checks via ${WAKE_MIN_MINUTES_SETTING}.`);
+    }
+  }
+}
 
 /** A failure a routine or a wake says in the person's terms (WSA-017). */
 export class WorkFailure extends Error {
@@ -152,11 +207,12 @@ export interface WorkOptions {
   tasks?: Tasks;
   events?: Events;
   notifications?: Notifications;
-  memberships?: Pick<Memberships, "of" | "partnerForWork">;
+  memberships?: Pick<Memberships, "of" | "partnerForWork" | "memberIds" | "memberProfiles" | "listDepartments" | "groupMemberUsers">;
   documents?: Pick<Documents, "metadata"> & Partial<Pick<Documents, "allowed">>;
   minutes?: () => MeetingMinutesSource | undefined;
   localize?: LocalizationResolver;
   time?: ITimeService;
+  emergencyStop?: EmergencyStopPort;
   ensureConversationAgent?(context: ExecutionContext): Promise<{ id: string }>;
   now?: () => number;
 }
@@ -524,6 +580,7 @@ export function createWork(options: WorkOptions) {
   // Planning the next wake: spread over the interval by the agent's own offset (WSA-057), inside working hours.
   async function plan(context: ExecutionContext, from = now(), afterWake = true) {
     if (!tasks) return undefined;
+    if (await options.emergencyStop?.isActive(context.workspace)) return undefined;
     context.localization ??= await options.localize?.(subjectOf(context));
     const person = context.actor.id;
     const hours = await effectiveWorkingHours(registry, context, from);
@@ -544,6 +601,7 @@ export function createWork(options: WorkOptions) {
   /** Wakes the agent for what just changed: bursts within a window are one wake, at its end (WSA-057). */
   async function soon(context: ExecutionContext, reason: "event" | "person") {
     if (!tasks) return;
+    if (reason === "event" && await options.emergencyStop?.isActive(context.workspace)) return;
     const window = Math.floor(now() / BURST_MS);
     await tasks.enqueue(WAKE, { person: context.actor.id, reason }, context, {
       runAfter: reason === "person" ? now() : (window + 1) * BURST_MS, priority: "batch", maxAttempts: 24,
@@ -553,6 +611,9 @@ export function createWork(options: WorkOptions) {
 
   /** Why the agent does nothing on its own now, or nothing. */
   async function idleBecause(context: ExecutionContext, work: StoredWork, requestedByPerson = false): Promise<{ state: WorkState; reason: string } | undefined> {
+    if (await options.emergencyStop?.isActive(context.workspace)) {
+      return { state: "stopped", reason: "Organization-wide emergency stop is active; all proactive agent wakes are paused until an administrator lifts it." };
+    }
     if (options.memberships && !(await options.memberships.of(context.actor.id)).some((entry) => entry.id === context.workspace)) {
       return { state: "suspended", reason: "Its person is not an active member of the organization." };
     }
@@ -1002,8 +1063,17 @@ export function createWork(options: WorkOptions) {
     conversation,
     define() {
       if (!tasks) return;
-      // Batch work: conversations never wait behind it (WSA-055). One organization takes at most two at once.
-      tasks.defineQueue({ name: QUEUE, concurrency: 4, timeoutMs: 10 * MINUTE, maxWaiting: 100_000, maxWaitingPerOrganization: 20_000, organizationShare: 2, breaker: { failures: 5, cooldownMs: MINUTE } });
+      // Batch work: conversations never wait behind it (WSA-055). Per-organization share scales with copilot.agentWakeConcurrency (K.7).
+      tasks.defineQueue({
+        name: QUEUE,
+        concurrency: 64,
+        timeoutMs: 10 * MINUTE,
+        maxWaiting: 100_000,
+        maxWaitingPerOrganization: 20_000,
+        organizationShare: workDefaults.wakeConcurrency,
+        organizationShareFor: async (workspace) => await configuration.value<number>(WAKE_CONCURRENCY_SETTING, placesOf(workspace)) ?? workDefaults.wakeConcurrency,
+        breaker: { failures: 5, cooldownMs: MINUTE },
+      });
       conversation.define();
       const reminder = defineDueReminders({ registry, time, tasks, queue: QUEUE, now, active: conversation.active,
         localized: async context => ({ ...context, localization: await options.localize?.(subjectOf(context)) ?? context.localization }),
@@ -1075,7 +1145,8 @@ export function createWork(options: WorkOptions) {
             const agent = await agentOf(event.workspace, person);
             if (!agent) continue;
             const context = personContext(event.workspace, person);
-            // Nothing waits for an agent that cannot work on its own: off, or no model for it.
+            // Nothing waits for an agent that cannot work on its own: off, emergency-stopped, or no model for it.
+            if (await options.emergencyStop?.isActive(event.workspace)) continue;
             if (!(await proactive(context)).on || (await models.available(AUTONOMOUS_USE, context)).state !== "ready") continue;
             if (event.module === "chat" && event.type === chatNotification) {
               const state = (await repository.work(event.workspace, person))?.chatHighlights;
@@ -1137,6 +1208,7 @@ export function createWork(options: WorkOptions) {
     async sweep(limit = 500) {
       let planned = 0;
       for (const { workspace, person } of await repository.unplanned(now() - 5 * MINUTE, limit)) {
+        if (await options.emergencyStop?.isActive(workspace)) continue;
         const context = personContext(workspace, person);
         if (!(await proactive(context)).on || (await models.available(AUTONOMOUS_USE, context)).state !== "ready") continue;
         if (await plan(context, now(), false).catch(() => undefined)) planned++;
@@ -1211,6 +1283,10 @@ export function createWork(options: WorkOptions) {
      * a new start.
      */
     async halted(workspace: string, person: string, startedAt: number, background: boolean): Promise<string | undefined> {
+      // Organization-wide emergency stop halts all autonomous/background agent runs immediately (Part O.6).
+      if (background && await options.emergencyStop?.isActive(workspace)) {
+        return "Organization-wide emergency stop is active; autonomous background runs are paused until an administrator lifts it.";
+      }
       // Paused in My agents, it does nothing at all, in a conversation either, until its person resumes it there (AGP-041).
       if (await options.agents.pausedAt(workspace, person) !== undefined) return "Its person paused the agent in My agents: it makes no calls until it is resumed there.";
       const work = await repository.work(workspace, person);
@@ -1237,6 +1313,97 @@ export function createWork(options: WorkOptions) {
       for (const entry of await repository.activities(workspace, person, { limit: 500 })) {
         if (entry.outcome === "done" && entry.resource?.id === resource && entry.undoneAt === undefined) await repository.markUndone(workspace, person, entry.id, at, person);
       }
+    },
+
+    /** Estimates monthly model spend and queue load before saving a wake interval or concurrency change (K.7). */
+    async previewWake(
+      context: ExecutionContext,
+      input: { scope?: "organization" | "department" | "group" | "person"; targetId?: string; wakeMinutes: number; concurrency?: number },
+    ): Promise<WakePreview> {
+      const scope = input.scope ?? "organization";
+      if (scope !== "person") {
+        if (context.delegation && !context.delegation.administer) {
+          throw new WorkspaceError("forbidden", "This app was not granted permission to preview organization, department, or group wake capacity.");
+        }
+        if (!administers(context.role) && !context.scopes.includes("admin")) {
+          throw new WorkspaceError("forbidden", "Only organization administrators can preview organization, department, or group wake capacity.");
+        }
+      }
+      if (!Number.isInteger(input.wakeMinutes) || input.wakeMinutes < 1 || input.wakeMinutes > 1440) {
+        throw new WorkspaceError("invalid_input", "wakeMinutes must be an integer between 1 and 1440.");
+      }
+      let affectedPeople = 1;
+      if (scope === "organization") {
+        const ids = await options.memberships?.memberIds?.(context.workspace).catch(() => undefined);
+        const agents = await repository.agents(context.workspace);
+        affectedPeople = Math.max(1, ids?.length ?? agents.length);
+      } else if (scope === "department") {
+        if (!input.targetId) throw new WorkspaceError("invalid_input", "Name the department targetId to preview.");
+        const depts = await options.memberships?.listDepartments?.(context.workspace).catch(() => []) ?? [];
+        const subtree = new Set<string>([input.targetId]);
+        let added = true;
+        while (added) {
+          added = false;
+          for (const d of depts) {
+            if (d.parentId && subtree.has(d.parentId) && !subtree.has(d.id)) {
+              subtree.add(d.id);
+              added = true;
+            }
+          }
+        }
+        const profiles = await options.memberships?.memberProfiles?.(context.workspace).catch(() => undefined);
+        if (profiles) {
+          let count = 0;
+          for (const profile of profiles.values()) {
+            if (profile.primaryDepartmentId && subtree.has(profile.primaryDepartmentId)) count += 1;
+          }
+          affectedPeople = Math.max(1, count);
+        }
+      } else if (scope === "group") {
+        if (!input.targetId) throw new WorkspaceError("invalid_input", "Name the group targetId to preview.");
+        const members = await options.memberships?.groupMemberUsers?.(context.workspace, input.targetId).catch(() => []) ?? [];
+        affectedPeople = Math.max(1, members.length);
+      }
+
+      const workingHoursPerDay = 8;
+      const workingDaysPerMonth = 22;
+      const wakesPerPersonPerDay = Math.max(1, Math.floor((workingHoursPerDay * 60) / input.wakeMinutes));
+      const totalWakesPerMonth = affectedPeople * wakesPerPersonPerDay * workingDaysPerMonth;
+      // Wakes with nothing new call zero models (WSA-050 / K.7). Only active wakes (~8%) invoke fast triage, and ~15% of those invoke the main model.
+      const estimatedActiveWakeShare = 0.08;
+      const estimatedMonthlyTriageCalls = Math.round(totalWakesPerMonth * estimatedActiveWakeShare);
+      const estimatedMonthlyMainCalls = Math.round(estimatedMonthlyTriageCalls * 0.15);
+      // Conservative published fast/main unit estimates ($0.0005 triage, $0.006 main).
+      const estimatedMonthlySpendUsd = Number((estimatedMonthlyTriageCalls * 0.0005 + estimatedMonthlyMainCalls * 0.006).toFixed(2));
+      const peakWakesPerMinute = Number((affectedPeople / input.wakeMinutes).toFixed(2));
+      const currentConcurrency = input.concurrency
+        ?? await configuration.value<number>(WAKE_CONCURRENCY_SETTING, placesOf(context.workspace))
+        ?? workDefaults.wakeConcurrency;
+      const avgWakeSeconds = 2;
+      const capacityPerMinute = Math.max(1, (currentConcurrency * 60) / avgWakeSeconds);
+      const recommendedConcurrency = Math.min(64, Math.max(2, Math.ceil((peakWakesPerMinute * avgWakeSeconds) / 60 * 1.5)));
+      const utilization = peakWakesPerMinute / capacityPerMinute;
+      const estimatedQueueWaitSeconds = utilization < 0.7 ? 0 : Number(((utilization / Math.max(0.1, 1 - Math.min(0.95, utilization))) * avgWakeSeconds).toFixed(1));
+
+      return {
+        scope,
+        ...(input.targetId ? { targetId: input.targetId } : {}),
+        wakeMinutes: input.wakeMinutes,
+        affectedPeople,
+        workingHoursPerDay,
+        workingDaysPerMonth,
+        wakesPerPersonPerDay,
+        totalWakesPerMonth,
+        idleWakeModelCalls: 0,
+        estimatedActiveWakeShare,
+        estimatedMonthlyTriageCalls,
+        estimatedMonthlyMainCalls,
+        estimatedMonthlySpendUsd,
+        peakWakesPerMinute,
+        currentConcurrency,
+        recommendedConcurrency,
+        estimatedQueueWaitSeconds,
+      };
     },
 
     /** The agent's notes on what it did for the person, the latest first: what this module tells My agents. */

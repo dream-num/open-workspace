@@ -218,5 +218,50 @@ export function workCapabilities(work: Work, agents: Agents): Capability[] {
       output: { type: "object", required: ["resumed", "at"], properties: { resumed: { type: "string" }, at: { type: "number" } } },
     }, (input, call) => work.resume(call, input), (input, call) => agents.delegatedResource(call, "edit", input)),
 
+    define<{ scope?: "organization" | "department" | "group" | "person"; targetId?: string; wakeMinutes: number; concurrency?: number }>({
+      ...query, id: "copilot.wake.preview",
+      acts: [{ act: "read", resource: "copilot.policy" }],
+      description: "Estimates monthly proactive wake volume, expected model spend, idle zero-model-call guarantee, peak wakes per minute, and recommended queue concurrency for an organization, department, group, or person before saving a wake interval.",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["wakeMinutes"],
+        properties: {
+          scope: { type: "string", enum: ["organization", "department", "group", "person"], description: "Scope being previewed (defaults to organization)." },
+          targetId: { type: "string", minLength: 1, maxLength: 200, description: "Department id or group id when scope is department or group." },
+          wakeMinutes: { type: "integer", minimum: 1, maximum: 1440, description: "Proposed proactive wake interval in minutes (1 to 1440)." },
+          concurrency: { type: "integer", minimum: 1, maximum: 64, description: "Optional candidate per-organization queue concurrency (1 to 64)." },
+        },
+      },
+      output: {
+        type: "object",
+        required: [
+          "scope", "wakeMinutes", "affectedPeople", "workingHoursPerDay", "workingDaysPerMonth",
+          "wakesPerPersonPerDay", "totalWakesPerMonth", "idleWakeModelCalls", "estimatedActiveWakeShare",
+          "estimatedMonthlyTriageCalls", "estimatedMonthlyMainCalls", "estimatedMonthlySpendUsd",
+          "peakWakesPerMinute", "currentConcurrency", "recommendedConcurrency", "estimatedQueueWaitSeconds",
+        ],
+        properties: {
+          scope: { type: "string", enum: ["organization", "department", "group", "person"] },
+          targetId: { type: "string" },
+          wakeMinutes: { type: "integer" },
+          affectedPeople: { type: "integer" },
+          workingHoursPerDay: { type: "integer" },
+          workingDaysPerMonth: { type: "integer" },
+          wakesPerPersonPerDay: { type: "integer" },
+          totalWakesPerMonth: { type: "integer" },
+          idleWakeModelCalls: { type: "integer" },
+          estimatedActiveWakeShare: { type: "number" },
+          estimatedMonthlyTriageCalls: { type: "integer" },
+          estimatedMonthlyMainCalls: { type: "integer" },
+          estimatedMonthlySpendUsd: { type: "number" },
+          peakWakesPerMinute: { type: "number" },
+          currentConcurrency: { type: "integer" },
+          recommendedConcurrency: { type: "integer" },
+          estimatedQueueWaitSeconds: { type: "number" },
+        },
+      },
+    }, (input, call) => work.previewWake(call, input)),
+
   ];
 }

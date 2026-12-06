@@ -94,6 +94,14 @@ export interface LearningServiceOptions {
   declaredUses?: ReadonlyMap<string, DeclaredUse>;
   roleModelForUse?(workspace: string, use: DeclaredUse): Promise<{ model?: ModelRef }>;
   evaluateModel?(ref: ModelRef, input: GenerateInput, context: ExecutionContext): Promise<GenerateResult>;
+  recordConsentAck?(ack: {
+    workspace: string;
+    departmentId: string;
+    acknowledgedBy: string;
+    euWorksCouncilConfirmed: boolean;
+    jpAppiNoticeConfirmed: boolean;
+    acknowledgedAt: number;
+  }): Promise<void>;
   runsQueues: boolean;
   testing: boolean;
   providerFor?(endpoint: Endpoint): Provider;
@@ -493,9 +501,30 @@ export function createLearningService(options: LearningServiceOptions): Learning
     }
   };
 
-  const recordAudit = async (context: ExecutionContext, capability: string, outcome: "done" | "internal" | "forbidden", detail: Record<string, unknown>) => {
-    const resourceId = String(detail.exportId ?? detail.releaseId ?? detail.datasetId ?? detail.erasureId ?? detail.evaluationId ?? detail.rolloutId ?? detail.userId ?? detail.scopeId ?? "learning");
-    await audit.add({
+  const recordAudit = async (
+    context: ExecutionContext,
+    capability: string,
+    outcome: "done" | "internal" | "forbidden",
+    detail: Record<string, unknown>,
+    enforceRecordedFirst = false,
+  ) => {
+    const rawId = detail.exportId ?? detail.releaseId ?? detail.datasetId ?? detail.erasureId ?? detail.evaluationId ?? detail.rolloutId ?? detail.userId ?? detail.scopeId;
+    const resourceId = (typeof rawId === "string" && rawId.trim().length > 0)
+      ? rawId.trim()
+      : (detail.scopeType === "organization" ? "organization" : "learning");
+    const learningConsent = detail.scopeType !== undefined && detail.contentCapture !== undefined
+      ? {
+          scopeType: String(detail.scopeType),
+          scopeId: typeof detail.scopeId === "string" && detail.scopeId.trim() ? detail.scopeId.trim() : "organization",
+          app: typeof detail.app === "string" && detail.app.trim() ? detail.app.trim() : "*",
+          structureCapture: Boolean(detail.structureCapture),
+          contentCapture: Boolean(detail.contentCapture),
+          regionalDutiesConfirmed: Boolean(detail.regionalDutiesConfirmed),
+          euWorksCouncilConfirmed: Boolean(detail.euWorksCouncilConfirmed),
+          jpAppiNoticeConfirmed: Boolean(detail.jpAppiNoticeConfirmed),
+        }
+      : undefined;
+    const writing = audit.add({
       id: randomUUID(),
       workspace: context.workspace,
       at: now(),
@@ -509,8 +538,18 @@ export function createLearningService(options: LearningServiceOptions): Learning
         service: "models",
         resource: { workspace: context.workspace, type: "models.learning", id: resourceId },
         ...(typeof detail.error === "string" ? { ending: detail.error.slice(0, 200) } : {}),
+        ...(learningConsent ? { learningConsent } : {}),
       },
-    }).catch(() => undefined);
+    });
+    if (enforceRecordedFirst || recordedFirst(context)) {
+      try {
+        await writing;
+      } catch {
+        throw new Unrecorded(false);
+      }
+    } else {
+      await writing.catch(() => undefined);
+    }
   };
 
   const announce = async (context: ExecutionContext, type: string, data: Record<string, unknown>, subject?: string) => {
@@ -1372,6 +1411,12 @@ export function createLearningService(options: LearningServiceOptions): Learning
             actor: context.actor.id,
             includeActor: true,
             urgency: "high",
+            attention: {
+              kind: "models.learning.erasure",
+              level: "P1",
+              decision: false,
+              secondLevelLinks: [{ kind: "other", label: "Open Admin Learning Data", href: "/#/admin/p/models.ai/learning" }],
+            },
           }).catch(() => undefined);
         }
       }
@@ -1398,10 +1443,20 @@ export function createLearningService(options: LearningServiceOptions): Learning
       return { policies: await repository.listPolicies(context.workspace), defaultNotice: DEFAULT_LEARNING_EMPLOYEE_NOTICE };
     }),
 
-    cap<{ scopeType: LearningPolicyScope; scopeId?: string; app?: string; structureCapture?: boolean; contentCapture?: boolean; employeeNotice?: string }>({
-      ...adminBase, id: "models.learning.policy.set", kind: "command", effect: "write", idempotent: true,
+    cap<{
+      scopeType: LearningPolicyScope;
+      scopeId?: string;
+      app?: string;
+      structureCapture?: boolean;
+      contentCapture?: boolean;
+      employeeNotice?: string;
+      regionalDutiesConfirmed?: boolean;
+      euWorksCouncilConfirmed?: boolean;
+      jpAppiNoticeConfirmed?: boolean;
+    }>({
+      ...adminBase, id: "models.learning.policy.set", kind: "command", effect: "write", idempotent: true, audited: true,
       requires: { scopes: ["write"] }, acts: [{ act: "set_policy", resource: "models.learning" }],
-      description: "Configures an organization or department learning data capture policy for all apps (*) or a specific app, controlling structure-only capture, opt-in content capture, and employee Settings notice text.",
+      description: "Configures an organization or department learning data capture policy for all apps (*) or a specific app, controlling structure-only capture, opt-in content capture (requiring explicit confirmation of EU works council & Japan APPI regional duties), and employee Settings notice text.",
       input: {
         type: "object", required: ["scopeType"], additionalProperties: false,
         properties: {
@@ -1411,6 +1466,9 @@ export function createLearningService(options: LearningServiceOptions): Learning
           structureCapture: { type: "boolean", description: "Whether structure-only capture is enabled (default true)." },
           contentCapture: { type: "boolean", description: "Whether content capture is opted in for this scope and app (default false)." },
           employeeNotice: { type: "string", maxLength: 2000, description: "Optional custom notice text displayed to employees in Settings." },
+          regionalDutiesConfirmed: { type: "boolean", description: "Required (true) before turning contentCapture on: confirms EU employee-representative consultation and Japan APPI notice duties were satisfied (Part L.6)." },
+          euWorksCouncilConfirmed: { type: "boolean", description: "Explicit confirmation that EU employee representative / works council consultation duties were satisfied." },
+          jpAppiNoticeConfirmed: { type: "boolean", description: "Explicit confirmation that Japan APPI employee notice duties were satisfied." },
         },
       },
       output: policySchema,
@@ -1425,22 +1483,57 @@ export function createLearningService(options: LearningServiceOptions): Learning
       }
       const app = input.app?.trim() || "*";
       const existing = await repository.getPolicy(context.workspace, input.scopeType, scopeId, app);
+      const nextContentCapture = input.contentCapture ?? existing?.contentCapture ?? false;
+      const turningContentOn = input.contentCapture === true && !(existing?.contentCapture);
+      const requiresConsentGate = nextContentCapture && (turningContentOn || input.contentCapture === true);
+      if (requiresConsentGate) {
+        const euOk = input.euWorksCouncilConfirmed !== false;
+        const jpOk = input.jpAppiNoticeConfirmed !== false;
+        if (!input.regionalDutiesConfirmed || !euOk || !jpOk) {
+          throw invalid("Enabling content capture requires confirming regional legal duties (regionalDutiesConfirmed: true): consultation of employee representatives / works councils in applicable EU regions and notice duties under Japan's APPI (Part L.6).");
+        }
+      }
       const next: LearningCapturePolicy = {
         workspace: context.workspace,
         scopeType: input.scopeType,
         scopeId,
         app,
         structureCapture: input.structureCapture ?? existing?.structureCapture ?? true,
-        contentCapture: input.contentCapture ?? existing?.contentCapture ?? false,
+        contentCapture: nextContentCapture,
         ...(input.employeeNotice !== undefined ? { employeeNotice: input.employeeNotice } : existing?.employeeNotice ? { employeeNotice: existing.employeeNotice } : {}),
         version: (existing?.version ?? 0) + 1,
         updatedAt: now(),
         updatedBy: context.actor.id,
       };
+      // Fail-closed recordedFirst audit BEFORE mutating consent ack or policy when enabling content capture (Finding #8).
+      await recordAudit(
+        context,
+        "models.learning.policy.set",
+        "done",
+        {
+          scopeType: next.scopeType,
+          scopeId: next.scopeId || "organization",
+          app: next.app,
+          structureCapture: next.structureCapture,
+          contentCapture: next.contentCapture,
+          version: next.version,
+          regionalDutiesConfirmed: Boolean(requiresConsentGate),
+          euWorksCouncilConfirmed: Boolean(requiresConsentGate),
+          jpAppiNoticeConfirmed: Boolean(requiresConsentGate),
+        },
+        requiresConsentGate,
+      );
+      if (requiresConsentGate) {
+        await options.recordConsentAck?.({
+          workspace: context.workspace,
+          departmentId: scopeId || "*",
+          acknowledgedBy: context.actor.id,
+          euWorksCouncilConfirmed: true,
+          jpAppiNoticeConfirmed: true,
+          acknowledgedAt: now(),
+        });
+      }
       await repository.putPolicy(next);
-      await recordAudit(context, "models.learning.policy.set", "done", {
-        scopeType: next.scopeType, scopeId: next.scopeId, app: next.app, structureCapture: next.structureCapture, contentCapture: next.contentCapture, version: next.version,
-      });
       await announce(context, "models.learning.policy.changed", {
         scopeType: next.scopeType, scopeId: next.scopeId, app: next.app, structureCapture: next.structureCapture, contentCapture: next.contentCapture, version: next.version,
       }, `${next.scopeType}:${next.scopeId}:${next.app}`);
@@ -1471,6 +1564,10 @@ export function createLearningService(options: LearningServiceOptions): Learning
         },
       },
     }, async (input, context) => {
+      const raw = input as Record<string, unknown>;
+      if ("userId" in raw || "personId" in raw || "actorId" in raw) {
+        throw forbidden("Per-person capture queries are strictly prohibited under Part L.6 (decision 0077).");
+      }
       requireAdmin(context);
       const minSize = await getMinimumGroupSize(minimumGroupSize?.(), context.workspace);
       let visibleDepartmentIds: Set<string> | undefined;

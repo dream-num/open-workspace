@@ -7,6 +7,7 @@ import { defaultTheme, directionOfTag, FRAME_WATCH, HOME_PAGE, isPage, originPat
 import { contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServerContext } from "@open-workspace/server-core/module";
+import { BoundedRateLimiter, clientIpAddress, expectedOrigin, parseTrustedProxies } from "@open-workspace/server-core/transport";
 import type { SiteAccessService } from "./access.ts";
 import type { SiteAssets } from "./assets.ts";
 import type { Bindings } from "./bindings.ts";
@@ -34,6 +35,8 @@ const statusOf: Record<ErrorCode, number> = {
   invalid_input: 400, unauthenticated: 401, forbidden: 403, not_found: 404, conflict: 409, precondition_failed: 412,
   unsupported: 501, not_enabled: 403, not_configured: 503, unavailable: 503, rate_limited: 429, internal: 500,
 };
+
+const PUBLIC_FRAME_IP_LIMIT_PER_MINUTE = 120;
 
 /** The origin of an address, or `undefined` when it is not an http or https address. */
 export function originOf(value: string | undefined): string | undefined {
@@ -110,6 +113,18 @@ const dataActions: Record<string, string> = {
 
 export function serveOrigin({ context: server, repository, drafts, access, assets: media, tickets, memberships, origin, bindings, registry, publicPublishingAllowed }: OriginOptions) {
   const { app, allow, config } = server;
+  const isTrustedProxy = parseTrustedProxies(config.trustedProxies ?? []);
+  const publicFrameRateLimiter = new BoundedRateLimiter({ windowMs: 60_000, maxBuckets: 10_000 });
+  const checkPublicRateLimit = (request: FastifyRequest, reply: FastifyReply, bucket: "public-frame" | "public-frame-info" | "public-redirect"): boolean => {
+    const ip = clientIpAddress(request.raw, isTrustedProxy);
+    const result = publicFrameRateLimiter.check(`${bucket}:ip:${ip}`, PUBLIC_FRAME_IP_LIMIT_PER_MINUTE, Date.now());
+    if (!result.allowed) {
+      reply.header("Cache-Control", "no-store").header("Retry-After", String(result.retryAfterSeconds))
+        .code(429).send({ code: "rate_limited", message: "Too many public Site requests from your network address. Please wait a minute and try again.", retryAfter: result.retryAfterSeconds });
+      return false;
+    }
+    return true;
+  };
   const todayDay = () => new Date().toISOString().slice(0, 10);
   const withNoIndex = (html: string) => {
     const meta = '<meta name="robots" content="noindex, nofollow">';
@@ -149,7 +164,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     return Boolean(at && request.headers.host && new URL(at).host === request.headers.host.toLowerCase());
   }
 
-  const workspaceOrigin = (request: FastifyRequest) => originOf(config.url) ?? originOf(`${request.protocol}://${request.headers.host}`);
+  const workspaceOrigin = (request: FastifyRequest) => expectedOrigin(config.url, request.raw, isTrustedProxy);
 
   /** The visitor a ticket names, as they are now in its organization, or `undefined` when they no longer belong. */
   async function visitor(ticket: Ticket): Promise<ExecutionContext | undefined> {
@@ -173,7 +188,12 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     if (!rest.length) return reply.redirect(`/t/${given}/`, 301);
     reply.header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff").header("Referrer-Policy", "no-referrer");
     const ticket = (await tickets()).read(given);
-    const refuse = (status: number, title: string, text: string) => reply.code(status).type("text/html; charset=utf-8").send(page(title, text));
+    const refuse = (status: number, title: string, text: string) => {
+      if (!reply.hasHeader("content-security-policy")) {
+        reply.header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+      }
+      return reply.code(status).type("text/html; charset=utf-8").send(page(title, text));
+    };
     if (!ticket || ticket.p) return refuse(403, "This view has ended", "Open the Site again from the workspace.");
     const assets = await origin();
     reply.header("Content-Security-Policy", [
@@ -230,7 +250,12 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     if (!rest.length) return reply.redirect(`/p/${given}/`, 301);
     reply.header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff").header("Referrer-Policy", "no-referrer");
     const ticket = (await tickets()).read(given);
-    const refuse = (status: number, title: string, text: string) => reply.code(status).type("text/html; charset=utf-8").send(page(title, text));
+    const refuse = (status: number, title: string, text: string) => {
+      if (!reply.hasHeader("content-security-policy")) {
+        reply.header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+      }
+      return reply.code(status).type("text/html; charset=utf-8").send(page(title, text));
+    };
     if (!ticket || !ticket.p || !ticket.r) return refuse(403, "This view has ended", "Open the public Site link again.");
     const assets = await origin();
     reply.header("Content-Security-Policy", [
@@ -288,6 +313,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
   app.get<{ Params: { "*": string } }>("/s/*", {
     schema: { summary: "The published address of a Site", tags: ["sites"] },
   }, async (request, reply) => {
+    if (!checkPublicRateLimit(request, reply, "public-redirect")) return;
     const [name, ...rest] = (request.params["*"] ?? "").split("/");
     if (!name || name.includes(RESERVED_FOLDER)) return reply.code(404).send({ message: "There is no such Site." });
     const hasCookie = Boolean(request.headers.cookie);
@@ -408,6 +434,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
   // Unauthenticated public Site frame launch (BP38; ORG-BP-004): serves ONLY explicitly public published Sites
   // whose organization enables `sites.publicPublishing`. Never exposes private bindings or Drive files.
   app.post<{ Body: { site?: string; domain?: string; page?: string; language?: string } }>(`${API}/sites/public-frame`, {
+    bodyLimit: 16 * 1024,
     schema: {
       summary: "Open an anonymous public Site frame without signing in", tags: ["sites"],
       body: {
@@ -421,6 +448,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       },
     },
   }, async (request, reply) => {
+    if (!checkPublicRateLimit(request, reply, "public-frame")) return;
     const at = await origin();
     if (!at) {
       return reply.code(503).send({ code: "not_configured", message: "Sites are not served yet: set WORKSPACE_SITES_ORIGIN." });
@@ -472,6 +500,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
   });
 
   app.post<{ Body: { site: string; ticket: string } }>(`${API}/sites/public-frame-info`, {
+    bodyLimit: 16 * 1024,
     schema: {
       tags: ["sites"], summary: "Read a public Site frame's display information",
       body: { type: "object", required: ["site", "ticket"], additionalProperties: false, properties: {
@@ -479,6 +508,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       } },
     },
   }, async (request, reply) => {
+    if (!checkPublicRateLimit(request, reply, "public-frame-info")) return;
     const ticket = (await tickets()).read(request.body.ticket);
     if (!ticket || !ticket.p || !ticket.r || ticket.a !== workspaceOrigin(request) || ticket.s !== request.body.site) {
       return reply.code(403).send({ code: "forbidden", message: "This frame is unavailable." });
@@ -533,7 +563,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
   }, async (request, reply) => {
     const who = contextFor(request.principal!, "page", request.id);
     const ticket = (await tickets()).read(request.body.ticket);
-    if (!ticket || ticket.a !== workspaceOrigin(request) || ticket.s !== request.body.site || ticket.w !== who.workspace || ticket.u !== who.actor.id) {
+    if (!ticket || ticket.p || ticket.a !== workspaceOrigin(request) || ticket.s !== request.body.site || ticket.w !== who.workspace || ticket.u !== who.actor.id) {
       return reply.code(403).send({ code: "forbidden", message: "This frame is unavailable." });
     }
     reply.header("Cache-Control", "no-store");

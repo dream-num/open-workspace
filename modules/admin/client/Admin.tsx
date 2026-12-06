@@ -7,14 +7,17 @@ import { administers, type Group } from "@open-workspace/core/organization";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { adminPages, adminSections, useDelegatedAdminScopes } from "@open-workspace/client-core/admin";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-roles";
+import { aiopsCapabilities, type SettingExplanation } from "@open-workspace/core/aiops";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
 import { PhoneDrawer } from "@open-workspace/client-core/home/dialogs";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { pickLocalized, useLocale, useT, type Locale } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { ArrowLeft, House, Lock, Menu } from "@open-workspace/client-core/ui/icons";
+import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
+import { ArrowLeft, House, Lock, Menu, Sparkles } from "@open-workspace/client-core/ui/icons";
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf } from "./console";
+import { IncidentsSummary } from "./incidents";
 import { SetupList } from "./setup-list";
 import OntologyMappings, { type OntologyFocusRequest } from "./ontology-mappings";
 import { knowledgeOcrSettings, ontologySuggestionSetting, searchBackendSettings } from "@open-workspace/core/knowledge";
@@ -246,7 +249,7 @@ function ExceptionOrderEditor({ settingKey, workspace, groups, groupsById, onSav
   </div>;
 }
 
-function SettingRow({ setting, onSaved, workspace, departmentId, groupId, departmentsById, groupsById, allGroups }: {
+function SettingRow({ setting, onSaved, workspace, departmentId, groupId, departmentsById, groupsById, allGroups, page, onSelect }: {
   setting: Setting;
   onSaved: () => void;
   workspace?: string;
@@ -255,6 +258,8 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
   departmentsById?: ReadonlyMap<string, string>;
   groupsById?: ReadonlyMap<string, string>;
   allGroups?: readonly Group[];
+  page?: string;
+  onSelect?: (setting: Setting) => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -265,6 +270,7 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<EffectiveSetting>();
   const [history, setHistory] = useState<StoredSettingState[]>();
+  const [explanation, setExplanation] = useState<SettingExplanation>();
   const [showOrder, setShowOrder] = useState(false);
   const { effective, own } = setting;
   const localization = setting.module === "localization";
@@ -336,7 +342,24 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
     return t(layers[effective.locked.by]);
   };
 
-  return <section className="ad-setting" aria-labelledby={`${setting.key}-label`}>
+  async function explainWhy() {
+    onSelect?.(setting);
+    if (explanation) { setExplanation(undefined); return; }
+    setBusy(true);
+    setError(undefined);
+    try {
+      setExplanation(await capability<SettingExplanation>(aiopsCapabilities.explainSetting.id, {
+        key: setting.key,
+        ...targetParams,
+      }));
+    } catch (failure) {
+      setError(failure instanceof Refusal ? { code: failure.code, message: failure.message } : { code: "internal", message: errorText(failure) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="ad-setting" aria-labelledby={`${setting.key}-label`} data-setting-key={setting.key} onClick={() => onSelect?.(setting)}>
     <div className="ad-setting-head">
       <h3 id={`${setting.key}-label`}>{label(setting, locale)}</h3>
       <p>{description(setting, locale)}</p>
@@ -354,11 +377,55 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
           {localization && !own && setting.scopes.length > 0 && <span>{t("admin.deploymentOnly", { variable: setting.variable })}</span>}
           {localization && own && <span>{t("admin.settingVersion", { version: own.version })}</span>}
         </div>
-        {(departmentId || groupId) && <div className="ad-actions">
-          <button type="button" className="ad-button" disabled={busy} aria-expanded={Boolean(history)}
-            onClick={() => history ? setHistory(undefined) : void inspect("history")}>{t("admin.groupHistory")}</button>
+        <div className="ad-actions">
+          {editable && <button type="button" className="ad-button" disabled={busy} onClick={() => { onSelect?.(setting); setText(asText(setting)); setLock(own?.lock ?? ""); setError(undefined); setPreview(undefined); setEditing(true); }}>{t("admin.change")}</button>}
+          {editable && kept && <button type="button" className="ad-button" disabled={busy} onClick={() => void save({})}>{t("admin.inherit")}</button>}
+          {(departmentId || groupId) && <button type="button" className="ad-button" disabled={busy} aria-expanded={Boolean(history)}
+            onClick={() => history ? setHistory(undefined) : void inspect("history")}>{t("admin.groupHistory")}</button>}
           {groupId && !setting.floor && allGroups && groupsById && <button type="button" className="ad-button" disabled={busy} aria-expanded={showOrder}
             onClick={() => setShowOrder((previous) => !previous)}>{t("admin.exceptionOrder")}</button>}
+          <button type="button" className="ad-button" disabled={busy} aria-expanded={Boolean(explanation)} data-explain-setting={setting.key} onClick={() => void explainWhy()}>
+            {t("admin.aiops.explainWhy")}
+          </button>
+          <button
+            type="button"
+            className="ad-button"
+            data-ask-setting={setting.key}
+            onClick={() => {
+              onSelect?.(setting);
+              askSecretary({
+                adminContext: {
+                  app: "admin",
+                  page: page || setting.module,
+                  selectedSettingKey: setting.key,
+                  settingSource: effective.source,
+                  settingLocked: Boolean(effective.locked),
+                  ...(departmentId ? { selectedDepartmentId: departmentId } : {}),
+                  ...(groupId ? { selectedGroupId: groupId } : {}),
+                },
+                surfaceId: typeof window !== "undefined" ? (window.location.hash || "#/admin") : "#/admin",
+                prompt: t("admin.aiops.askSecretarySettingPrompt", { key: setting.key }),
+              });
+            }}
+          >
+            <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
+          </button>
+        </div>
+        {explanation && <div className="aiops-explain-box" role="region" aria-label={t("admin.aiops.explainHeading")} data-testid={`explain-setting-${setting.key}`}>
+          <strong>{t("admin.aiops.explainSource", { source: explanation.effectiveSource })}</strong>
+          {explanation.locked && <span className="ad-locked"><Lock size={14}/>{t("admin.aiops.explainLocked", { layer: explanation.lockLayer ?? explanation.effectiveSource, reason: explanation.lockReason || t("admin.aiops.noReason") })}</span>}
+          <p style={{ margin: 0 }}>{explanation.reason}</p>
+          {explanation.layers.length > 0 && <ol className="aiops-explain-layers">
+            {explanation.layers.map((layer, index) => (
+              <li key={`${layer.layer}-${index}`}>
+                <strong>{layer.layer}</strong>{layer.scopeId ? ` (${layer.scopeId})` : ""}:{" "}
+                {setting.type === "secret"
+                  ? (layer.set ? t("admin.secretSet") : t("admin.secretNotSet"))
+                  : layer.value === undefined ? t("admin.notSet") : String(layer.value)}
+                {layer.lock ? ` · ${t("admin.access.locked")} (${layer.lock})` : ""}
+              </li>
+            ))}
+          </ol>}
         </div>}
         {showOrder && groupId && !setting.floor && allGroups && groupsById && <ExceptionOrderEditor
           settingKey={setting.key} workspace={workspace} groups={allGroups} groupsById={groupsById} onSaved={onSaved}/>}
@@ -366,10 +433,6 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
           {t("admin.settingVersion", { version: change.version })} · {change.value === undefined ? t("admin.inherit") : shown(setting, change.value, locale, t)}
           {change.lock && <span> · {change.lock}</span>}
         </li>)}</ol> : <p>{t("admin.noGroupHistory")}</p>)}
-        {editable && <div className="ad-actions">
-          <button type="button" className="ad-button" disabled={busy} onClick={() => { setText(asText(setting)); setLock(own?.lock ?? ""); setError(undefined); setPreview(undefined); setEditing(true); }}>{t("admin.change")}</button>
-          {kept && <button type="button" className="ad-button" disabled={busy} onClick={() => void save({})}>{t("admin.inherit")}</button>}
-        </div>}
       </>}
       {editing && <form className="ad-edit" onSubmit={submit}>
         <Field setting={setting} value={text} disabled={busy} onChange={(value) => { setText(value); setPreview(undefined); }}/>
@@ -440,10 +503,12 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const [ontologyExternalRevision, setOntologyExternalRevision] = useState(0);
   const [ontologyFocus, setOntologyFocus] = useState<OntologyFocusRequest>();
   const [settings, setSettings] = useState<Setting[]>();
+  const [focusedSetting, setFocusedSetting] = useState<Setting>();
   const [failure, setFailure] = useState<string>();
   const [query, setQuery] = useState("");
   const module = route.split("/")[2] ?? "";
   const deploymentLanguages = module === "localization" && route.split("/")[3] === "deployment";
+  useEffect(() => { setFocusedSetting(undefined); }, [route]);
 
   const load = useCallback(() => {
     capability<Setting[]>("admin.setting.list", { scope: "organization" })
@@ -491,6 +556,19 @@ function OrganizationConsole({ app, route }: AppPageProps) {
     : settingGroup(setting.module) === settingGroup(module) && !minuteFallbacks.has(setting.key));
   // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.
   const pageId = module === "p" ? route.split("/")[3] ?? "" : "";
+  const routeDeptId = pageId === departmentPageId ? departmentFromRoute(route) : undefined;
+  const routeGroupId = pageId === groupPageId ? groupFromRoute(route) : undefined;
+  useEffect(() => provideAdminSurface({
+    app: "admin",
+    page: pageId || module || "home",
+    ...(focusedSetting ? {
+      selectedSettingKey: focusedSetting.key,
+      settingSource: focusedSetting.effective.source,
+      settingLocked: Boolean(focusedSetting.effective.locked),
+    } : {}),
+    ...(routeDeptId ? { selectedDepartmentId: routeDeptId } : {}),
+    ...(routeGroupId ? { selectedGroupId: routeGroupId } : {}),
+  }, `#${route}`, "section"), [pageId, module, route, focusedSetting, routeDeptId, routeGroupId]);
   const page = pageId ? pages.find((entry) => entry.id === pageId) : undefined;
   const contributed = pageId ? contributedPages.find((entry) => entry.id === pageId) : undefined;
   const here = (entry: { id: string; href: string }) => !words && (entry.href === `#${route.replace(/\/$/, "")}` || (Boolean(pageId) && entry.id === pageId));
@@ -523,6 +601,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
     {!module && !words && settings && <>
       <h1>{t("admin.welcome")}</h1>
       <p className="ad-lead">{t("admin.lead")}</p>
+      <IncidentsSummary/>
       <SetupList/>
       <div className="ad-cards">
         {adminSections.map((section) => <section key={section} className="ad-card">
@@ -541,7 +620,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
     {/* A module's own settings page: what it contributes, then its settings as the console draws any module's. */}
     {contributed && settings && settingsModuleOf(contributed.id) && settings.filter((setting) => settingGroup(setting.module) === settingsModuleOf(contributed.id) && !contributed.managedSettings?.includes(setting.key) && !minuteFallbacks.has(setting.key))
       .map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
-        setting={setting} onSaved={load} workspace={principal?.workspace?.id}/>)}
+        setting={setting} onSaved={load} workspace={principal?.workspace?.id} page={contributed.id} onSelect={setFocusedSetting}/>)}
     {pageId === groupPageId && groupFromRoute(route) && <GroupPolicy key={route} groupId={groupFromRoute(route)!} workspace={principal?.workspace?.id}/>}
     {pageId === departmentPageId && departmentFromRoute(route) && <DepartmentPolicy key={route} departmentId={departmentFromRoute(route)!} workspace={principal?.workspace?.id}/>}
     {deploymentLanguages && !words && <DeploymentLanguage/>}
@@ -566,7 +645,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       </div>}
       {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}
       {listed.length ? listed.map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
-        setting={setting} onSaved={load} workspace={principal?.workspace?.id}/>)
+        setting={setting} onSaved={load} workspace={principal?.workspace?.id} page={module || "settings"} onSelect={setFocusedSetting}/>)
         : <p className="ad-message">{t("admin.noSettings")}</p>}
     </>}
   </ConsoleShell>;
@@ -580,6 +659,7 @@ const orgChartPath = "/admin/p/organization.orgchart";
 const orgChartPageId = orgChartPath.slice("/admin/p/".length);
 const rolesPageId = "console.roles";
 const auditPageId = "console.audit";
+const alertsPageId = "console.alerts";
 
 function segmentAfter(route: string, prefix: string) {
   if (!route.startsWith(prefix + "/")) return undefined;
@@ -699,6 +779,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const accessReviewPage = adminPages().find((page) => page.id === accessReviewPageId);
   const rolesPage = adminPages().find((page) => page.id === rolesPageId);
   const auditPage = adminPages().find((page) => page.id === auditPageId);
+  const alertsPage = adminPages().find((page) => page.id === alertsPageId);
   const dataSyncPageId = "automation.datasync";
   const dataSyncPage = adminPages().find((page) => page.id === dataSyncPageId);
   const normalized = route.replace(/\/$/, "");
@@ -709,12 +790,19 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const canOpenOrgRoles = privileges.has(adminPrivilegeIds.organizationRolesManage) && Boolean(orgRolesPage);
   const canOpenAccessReview = (orgWidePrivileges.has(adminPrivilegeIds.authorizationReviewRead) || orgWidePrivileges.has(adminPrivilegeIds.auditRead)) && Boolean(accessReviewPage);
   const canOpenAudit = (privileges.has("reports.read") || privileges.has(adminPrivilegeIds.auditRead) || privileges.has(adminPrivilegeIds.adminReportsRead)) && Boolean(auditPage);
+  const canOpenAlerts = (
+    orgWidePrivileges.has(adminPrivilegeIds.adminIncidentsManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.adminEmergencyStopManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.adminSecurityManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.mailPolicyManage)
+  ) && Boolean(alertsPage);
   const canOpenDataSync = (privileges.has("departments.connections") || privileges.has("departments.nodeGrants") || privileges.has("automation.connections.manage")) && Boolean(dataSyncPage);
   const canEditPolicies = privileges.has("settings.department") || privileges.has(adminPrivilegeIds.chatPolicyManage) || privileges.has(adminPrivilegeIds.adminSettingsManage);
   const hasAnyGrant = scopes.length > 0 || roleAssignments.length > 0;
 
   const defaultPageId = scopes.length > 0 || privileges.has("departments.manage") || privileges.has("people.manage") || canEditPolicies
     ? departmentPageId
+    : canOpenAlerts ? alertsPageId
     : canOpenAudit ? auditPageId
     : canOpenAccessReview ? accessReviewPageId
     : canOpenRoles ? rolesPageId
@@ -723,6 +811,12 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     : departmentPageId;
   const activePageId = pageId || defaultPageId;
   const selectedDeptId = activePageId === departmentPageId ? departmentFromRoute(normalized) : undefined;
+
+  useEffect(() => provideAdminSurface({
+    app: "admin",
+    page: activePageId || "home",
+    ...(selectedDeptId ? { selectedDepartmentId: selectedDeptId } : {}),
+  }, `#${route}`, "section"), [activePageId, selectedDeptId, route]);
 
   const navigation = hasAnyGrant && <>
     {deptPage && <div className="ad-nav-section">
@@ -739,9 +833,10 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
       <h2>{sectionName("account")}</h2>
       <a href={`#/admin/p/${rolesPageId}`} aria-current={activePageId === rolesPageId ? "page" : undefined}>{t("organization.roles.title")}</a>
     </div>}
-    {canOpenAccessReview && <div className="ad-nav-section">
+    {(canOpenAccessReview || canOpenAlerts) && <div className="ad-nav-section">
       <h2>{sectionName("security")}</h2>
-      <a href={`#/admin/p/${accessReviewPageId}`} aria-current={activePageId === accessReviewPageId ? "page" : undefined}>{t("organization.accessReview.title")}</a>
+      {canOpenAlerts && <a href={`#/admin/p/${alertsPageId}`} aria-current={activePageId === alertsPageId ? "page" : undefined}>{t("admin.alerts.title")}</a>}
+      {canOpenAccessReview && <a href={`#/admin/p/${accessReviewPageId}`} aria-current={activePageId === accessReviewPageId ? "page" : undefined}>{t("organization.accessReview.title")}</a>}
     </div>}
     {canOpenAudit && <div className="ad-nav-section">
       <h2>{sectionName("reporting")}</h2>
@@ -752,6 +847,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const allowedPage = activePageId === departmentPageId ? deptPage
     : activePageId === orgChartPageId ? orgChartPage
     : activePageId === orgRolesPageId && canOpenOrgRoles ? orgRolesPage
+    : activePageId === alertsPageId && canOpenAlerts ? alertsPage
     : activePageId === accessReviewPageId && canOpenAccessReview ? accessReviewPage
     : activePageId === dataSyncPageId && canOpenDataSync ? dataSyncPage
     : activePageId === rolesPageId && canOpenRoles ? rolesPage

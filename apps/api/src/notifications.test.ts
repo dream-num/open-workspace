@@ -109,7 +109,7 @@ test(database + ": a mention reaches a phone that is closed, in the recipient's 
   // Bob's list has it, over HTTP as on the page and over MCP as for a program, rendered for the one who reads.
   const listed = await ok<NotificationPage>("notifications.notification.list", {}, bob);
   assert.deepEqual([listed.unread, listed.notifications[0].title, listed.notifications[0].link, listed.notifications[0].app], [1, "ada在评论中提到了你", "/d/f1", "notificationsfixture"]);
-  assert.deepEqual(push.payload, { v: 1, kind: "notification", notification: listed.notifications[0].id, workspace: "default", app: "notificationsfixture", category: "mention", link: "/d/f1", unread: 1 });
+  assert.deepEqual(push.payload, { v: 1, kind: "notification", notification: listed.notifications[0].id, workspace: "default", app: "notificationsfixture", category: "mention", link: "/d/f1", unread: 1, level: "P2" });
   assert.deepEqual((await tool<{ unread: number }>("notifications_notification_count", {}, phone.headers)).value, { unread: 1 });
   // Nobody else's list: Ada has none, and cannot mark Bob's.
   assert.equal((await ok<NotificationPage>("notifications.notification.list", {}, ada)).notifications.length, 0);
@@ -148,8 +148,14 @@ test(database + ": a person's notifications over HTTP and MCP: read, unread, rem
     cursor = response.body.result.nextCursor;
   } while (cursor);
   // The notices are listed for everyone and refused to all but administrators (K3).
-  assert.deepEqual(listed.sort(), ["notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister", "notifications_notice_list", "notifications_notice_send", "notifications_notification_count", "notifications_notification_list",
-    "notifications_notification_read", "notifications_notification_remove", "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get"]);
+  assert.deepEqual(listed.sort(), [
+    "notifications_attention_act", "notifications_attention_collapse", "notifications_attention_create", "notifications_attention_digest",
+    "notifications_attention_dismiss", "notifications_attention_get", "notifications_attention_list", "notifications_attention_mutekind",
+    "notifications_attention_nextcard", "notifications_attention_open", "notifications_attention_preferences_get", "notifications_attention_preferences_update",
+    "notifications_attention_present", "notifications_attention_snooze",
+    "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister", "notifications_notice_list", "notifications_notice_send", "notifications_notification_count", "notifications_notification_list",
+    "notifications_notification_read", "notifications_notification_remove", "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get",
+  ]);
   // Nobody reads notifications without signing in.
   assert.equal((await capability("notifications.notification.list", {}, {})).status, 401);
 

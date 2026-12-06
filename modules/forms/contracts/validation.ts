@@ -1022,16 +1022,26 @@ export function formatAnswerForTable(question: FormQuestion, value: FormAnswerVa
   }
 }
 
+const FORMULA_PREFIX_RE = /^[ \t\r\n]*[=+\-@\t\r]/;
+
+/** Neutralizes spreadsheet formula injection (OWASP CSV/Sheet injection; S3-M1) with a leading single quote. */
+export function neutralizeSpreadsheetFormula(value: string): string {
+  return FORMULA_PREFIX_RE.test(value) ? `'${value}` : value;
+}
+
 /** Converts a validated form answer into a spreadsheet cell primitive (string | number | boolean | null). */
 export function formatAnswerForSheet(question: FormQuestion, value: FormAnswerValue): string | number | boolean | null {
   if (value === null || value === undefined) return null;
   const formatted = formatAnswerForTable(question, value);
   if (formatted === null || formatted === undefined) return null;
-  if (typeof formatted === "string" || typeof formatted === "number" || typeof formatted === "boolean") {
+  if (typeof formatted === "number" || typeof formatted === "boolean") {
     return formatted;
   }
-  if (Array.isArray(formatted)) return formatted.join(", ");
-  return JSON.stringify(formatted);
+  if (typeof formatted === "string") {
+    return neutralizeSpreadsheetFormula(formatted);
+  }
+  if (Array.isArray(formatted)) return neutralizeSpreadsheetFormula(formatted.join(", "));
+  return neutralizeSpreadsheetFormula(JSON.stringify(formatted));
 }
 
 /** Ensures submitted answers contain no unexpected keys and satisfy every reachable question's rules. */

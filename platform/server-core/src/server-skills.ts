@@ -43,14 +43,18 @@ export interface ServerSkill {
 }
 
 /** What says whether a caller may be told of a skill: a context has it, and so has a principal with its organization. */
-export type SkillReader = Pick<ExecutionContext, "role" | "scopes" | "delegation">;
+export type SkillReader = Pick<ExecutionContext, "role" | "scopes" | "delegation"> & {
+  /** True when the caller holds BP57 org-wide administrative standing (`adminPrivileges.myStanding`). */
+  adminAccess?: boolean;
+};
 
 /**
- * Whether the caller may administer: by their role in the organization, or the scope a deployment's administrator has.
- * An app acting for someone may only when its grant gives it `administer`: its person's role alone is not the app's.
+ * Whether the caller may administer: by their role in the organization, BP57 org-wide admin privileges,
+ * or the scope a deployment's administrator has. An app acting for someone may only when its grant gives it
+ * `administer`: its person's role alone is not the app's.
  */
 export const mayAdminister = (reader: SkillReader) => (!reader.delegation || reader.delegation.administer === true)
-  && (administers(reader.role) || reader.scopes.includes("admin"));
+  && (administers(reader.role) || reader.scopes.includes("admin") || reader.adminAccess === true);
 
 /** The frontmatter of a SKILL.md: plain `key: value` lines, and one level of nested keys, as the skills here write it. */
 export function frontmatterOf(text: string): Record<string, unknown> {
@@ -79,7 +83,7 @@ export const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const SKILL_DESCRIPTION_LIMIT = 1024;
 
 /** The capabilities a skill names, by id, in the order it names them, each once. */
-export const capabilitiesNamed = (text: string) => [...new Set([...text.matchAll(/`capability:([a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+)`/g)].map((match) => match[1]))];
+export const capabilitiesNamed = (text: string) => [...new Set([...text.matchAll(/`capability:([a-z][a-z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+)`/g)].map((match) => match[1]))];
 /** The settings a skill names, by key. */
 export const settingsNamed = (text: string) => [...new Set([...text.matchAll(/`setting:([a-z][a-zA-Z0-9]*(?:\.[a-zA-Z0-9_]+)+)`/g)].map((match) => match[1]))];
 
@@ -88,7 +92,7 @@ export const settingsNamed = (text: string) => [...new Set([...text.matchAll(/`s
  * and a command on the command line, and stays its id over HTTP. A setting stays its key.
  */
 export const skillText = (text: string, channel: HintChannel) => text
-  .replace(/`capability:([a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+)`/g, (_, id: string) => `\`${channel === "mcp" ? toolName(id) : channel === "cli" ? `open-workspace ${id.split(".").join(" ")}` : id}\``)
+  .replace(/`capability:([a-z][a-z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+)`/g, (_, id: string) => `\`${channel === "mcp" ? toolName(id) : channel === "cli" ? `open-workspace ${id.split(".").join(" ")}` : id}\``)
   .replace(/`setting:([a-z][a-zA-Z0-9]*(?:\.[a-zA-Z0-9_]+)+)`/g, "`$1`");
 
 /**

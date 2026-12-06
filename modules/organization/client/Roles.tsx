@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { useT } from "@open-workspace/client-core/i18n";
+import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { Lock, Pencil, Plus, Trash2 } from "@open-workspace/client-core/ui/icons";
 import {
   adminPrivilegeIds,
@@ -50,6 +51,12 @@ export default function Roles({ delegatedScopes, roleAssignments }: AdminPagePro
   const [assigningAdminRole, setAssigningAdminRole] = useState(false);
   const [revokingAssignment, setRevokingAssignment] = useState<AdminRoleAssignment>();
   const [actionError, setActionError] = useState("");
+
+  useEffect(() => provideAdminSurface({
+    app: "admin",
+    page: "console.roles",
+    ...(editingRole ? { selectedRoleId: editingRole.id } : deletingRole ? { selectedRoleId: deletingRole.id } : {}),
+  }, "#/admin/p/console.roles", "editor"), [editingRole, deletingRole]);
 
   const effectivePrivileges = useMemo(
     () => new Set([

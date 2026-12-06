@@ -1,6 +1,6 @@
 import type { AppPolicy, AppsRepository } from "@open-workspace/identity-server/apps-repository";
 import {
-  itemColumns, itemValues, itemOf, type ItemRow, attemptsOf, clientOf, codeColumns, signingKeyColumns, signingKeyOf, ssoAppColumns, ssoAppOf, ssoAppQuery, type SigningKeyRow, type SsoAppRow, clientsInQuery, grantsInQuery, grantsOfEntry, grantsOfQuery, organizationGrantOf, type OrganizationGrantRow, codeOf, grantOf, holderOf, joinedClient,
+  itemColumns, itemValues, itemOf, type ItemRow, attemptsOf, clientOf, codeColumns, countUnusedClientsQuery, pruneUnusedClientsQuery, signingKeyColumns, signingKeyOf, ssoAppColumns, ssoAppOf, ssoAppQuery, type SigningKeyRow, type SsoAppRow, clientsInQuery, grantsInQuery, grantsOfEntry, grantsOfQuery, organizationGrantOf, type OrganizationGrantRow, codeOf, grantOf, holderOf, joinedClient,
   serviceAccountOf, serviceAccountQuery, serviceCredentialColumns, serviceCredentialOf, taskReferenceQuery, tokenQuery, trustOf, trustQuery, standingTrustsQuery, standingTrustsInQuery, endTrustsInStatement, type TrustRow,
   type AttemptsRow, type ClientsInRow, type GrantsOfRow, type ServiceAccountRow, type ServiceCredentialRow, type TokenRow,
 } from "../sqlite/apps.ts";
@@ -222,12 +222,15 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
       "UPDATE signing_keys SET withdrawn_at = $1 WHERE kid <> $2 AND withdrawn_at IS NULL RETURNING kid", [at, except])).rows.map((row) => row.kid).sort(),
     dropSigningKeys: async (on, retiredBefore) => (await on.query<{ private_key: string }>(
       "DELETE FROM signing_keys WHERE withdrawn_at IS NOT NULL OR retired_at <= $1 RETURNING private_key", [retiredBefore])).rows.map((row) => row.private_key),
+    pruneUnusedClients: async (on, olderThan) => (await on.query(pruneUnusedClientsQuery("$1"), [olderThan])).rowCount ?? 0,
+    countUnusedClients: async (on) => Number((await on.query<{ count: string | number }>(countUnusedClientsQuery)).rows[0]?.count ?? 0),
     async sweep(on, now) {
       await on.query("DELETE FROM oauth_codes WHERE expires_at <= $1", [now]);
       await on.query("DELETE FROM oauth_tokens WHERE expires_at <= $1", [now - 24 * 60 * 60 * 1000]);
       await on.query("DELETE FROM oauth_trusts WHERE ended_at <= $1 OR chosen_until <= $1", [now - 24 * 60 * 60 * 1000]);
       await on.query("DELETE FROM credential_attempts WHERE blocked_until <= $1 AND last_at <= $2", [now, now - 24 * 60 * 60 * 1000]);
       await on.query("DELETE FROM service_account_assertions WHERE expires_at <= $1", [now]);
+      await on.query(pruneUnusedClientsQuery("$1"), [now - 24 * 60 * 60 * 1000]);
     },
   }, { lock: "identity", joinMethods: [...platformAppMethods, "endTrustsIn"], readJoins: ["serviceAccount", "grantItemsOf", "grantReceipts", "trust"] });
 }

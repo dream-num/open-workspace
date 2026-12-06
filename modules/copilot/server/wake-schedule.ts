@@ -11,10 +11,23 @@ const DAY = 24 * 60 * MINUTE;
 export function normalizeWakeSchedule(value: unknown): string {
   if (typeof value !== "string") throw new WorkspaceError("invalid_input", "Choose a recurring interval.");
   const rule = parseRepeatInterval(value);
-  if (rule.freq === "MINUTELY" && rule.interval < 5) throw new WorkspaceError("invalid_input", "Allow at least five minutes between scheduled checks.");
+  if (rule.freq === "MINUTELY" && rule.interval < 1) throw new WorkspaceError("invalid_input", "Allow at least one minute between scheduled checks.");
   if (rule.freq === "YEARLY" && rule.interval > 100 || rule.freq === "MONTHLY" && rule.interval > 1200)
     throw new WorkspaceError("invalid_input", "The interval must be within 100 calendar years.");
   return formatRecurrence(rule);
+}
+
+/** Converts a normalized RFC 5545 repeat interval rule into its equivalent minimum interval in minutes. */
+export function repeatIntervalMinutes(value: string): number {
+  const rule = parseRepeatInterval(value);
+  switch (rule.freq) {
+    case "MINUTELY": return rule.interval;
+    case "HOURLY": return rule.interval * 60;
+    case "DAILY": return rule.interval * 24 * 60;
+    case "WEEKLY": return rule.interval * 7 * 24 * 60;
+    case "MONTHLY": return rule.interval * 28 * 24 * 60;
+    case "YEARLY": return rule.interval * 365 * 24 * 60;
+  }
 }
 
 export function nextScheduledWake(rule: string, anchor: number, from: number, personKey: string, hours: WorkingHours, time: ITimeService, afterWake: boolean): number {

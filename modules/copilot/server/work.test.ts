@@ -34,7 +34,7 @@ import type { Profiles } from "./profile.ts";
 import { createRuns } from "./runs.ts";
 import { secretaryRoutines } from "./secretary.ts";
 import { meetingPreparation, meetingPrepSettings } from "./meeting-prep.ts";
-import { BURST_MS, concerned, createWork, PROPOSAL, QUEUE, WAKE, WorkFailure, workSettings } from "./work.ts";
+import { BURST_MS, concerned, createWork, PROPOSAL, QUEUE, validateWakeChange, WAKE, WorkFailure, workSettings } from "./work.ts";
 import { createAgents } from "./workspace-agent.ts";
 
 /*
@@ -423,10 +423,68 @@ test("the ten-minute default inherits saved minutes, replans live and leaves obs
   assert.ok((await w.tasks.list({ workspace: "acme", queue: QUEUE, states: ["done"], limit: 100 })).filter(task => task.kind === WAKE).length >= 2);
   assert.equal((await w.work.status(ada)).lastWake, undefined);
   assert.deepEqual(w.calls, []);
-  await assert.rejects(w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: saved.version, value: "FREQ=MINUTELY;INTERVAL=4" }), /five minutes/);
-  await assert.rejects(w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: saved.version, value: "FREQ=DAILY;COUNT=1" }), /only FREQ/);
-  await w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: saved.version });
+  await assert.rejects(w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: saved.version, value: "FREQ=MINUTELY;INTERVAL=0" }), /positive|one minute/i);
+  const oneMin = await w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: saved.version, value: "FREQ=MINUTELY;INTERVAL=1" });
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY");
+  await assert.rejects(w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: oneMin.version, value: "FREQ=DAILY;COUNT=1" }), /only FREQ/);
+  await w.configuration.change(rule, "organization", place, { actor: "admin", expectedVersion: oneMin.version });
   assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=90");
+});
+
+test("Part K.7: 1-minute wakes, narrowing enforcement, spend preview, and zero model calls when idle", async () => {
+  const w = await world();
+  const place = { organization: "acme" };
+  const admin: ExecutionContext = { ...ada, role: "admin" };
+  // Default remains 10 minutes.
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=10");
+  // Preview spend and queue load before saving 1-minute wake cadence.
+  const preview = await w.work.previewWake(admin, { scope: "organization", wakeMinutes: 1, concurrency: 8 });
+  assert.equal(preview.wakeMinutes, 1);
+  assert.equal(preview.idleWakeModelCalls, 0);
+  assert.ok(preview.totalWakesPerMonth > 0);
+  assert.ok(preview.estimatedMonthlySpendUsd >= 0);
+  assert.equal(preview.currentConcurrency, 8);
+  // 1-minute wake is accepted and an idle wake with nothing new makes 0 model calls.
+  w.configuration.onChange("copilot", async (scope, at, changes, reader) => {
+    await validateWakeChange(scope, at, changes, reader);
+  });
+  // Person cannot pick more frequent than org default (10 min) via minutes OR schedule unless allowed above.
+  await assert.rejects(
+    w.configuration.change("copilot.agentWakeMinutes", "user", { organization: "acme", user: "ada" }, { actor: "ada", expectedVersion: 0, value: 2 }),
+    /less frequent/,
+  );
+  await assert.rejects(
+    w.configuration.change("copilot.agentWakeSchedule", "user", { organization: "acme", user: "ada" }, { actor: "ada", expectedVersion: 0, value: "FREQ=MINUTELY;INTERVAL=2" }),
+    /less frequent/,
+  );
+  // Department and group also cannot pick more frequent via minutes OR schedule until org explicitly lowers copilot.agentWakeMinMinutes.
+  await assert.rejects(
+    w.configuration.change("copilot.agentWakeMinutes", "department", { organization: "acme", department: "ops" }, { actor: "admin", expectedVersion: 0, value: 1 }),
+    /less frequent/,
+  );
+  await assert.rejects(
+    w.configuration.change("copilot.agentWakeSchedule", "group", { organization: "acme", group: "grp-1" }, { actor: "admin", expectedVersion: 0, value: "FREQ=MINUTELY;INTERVAL=1" }),
+    /less frequent/,
+  );
+  // Delegated OAuth app without administer is refused non-person wake preview (Finding 4).
+  const delegatedAdminNoPriv: ExecutionContext = {
+    ...admin,
+    delegation: { grant: "g1", client: "c1", name: "App" },
+  };
+  await assert.rejects(
+    w.work.previewWake(delegatedAdminNoPriv, { scope: "organization", wakeMinutes: 1 }),
+    /not granted permission/,
+  );
+  // Person CAN pick less frequent (30 min).
+  await w.configuration.change("copilot.agentWakeMinutes", "user", { organization: "acme", user: "ada" }, { actor: "ada", expectedVersion: 0, value: 30 });
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=30");
+  // Reset personal override and verify org setting 1 minute works with 0 model calls on idle wake.
+  await w.configuration.change("copilot.agentWakeMinutes", "user", { organization: "acme", user: "ada" }, { actor: "ada", expectedVersion: 1 });
+  await w.configuration.change("copilot.agentWakeMinutes", "organization", place, { actor: "admin", expectedVersion: 0, value: 1 });
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=1");
+  const idleResult = await w.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada));
+  assert.deepEqual(idleResult, { calls: 0 });
+  assert.deepEqual(w.calls, []);
 });
 
 test("monthly checks keep the 31st across a short month and stay in local working hours across DST", async () => {

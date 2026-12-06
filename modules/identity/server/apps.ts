@@ -18,7 +18,7 @@ import type { Capability, CapabilityRegistry } from "@open-workspace/server-core
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import { taskCredentialLifetime } from "@open-workspace/server-core/config";
 import type { AuthenticateTaskBearer, ReadMentionTask } from "@open-workspace/server-core/task-credentials";
-import type { TransportRequest } from "@open-workspace/server-core/transport";
+import { BoundedRateLimiter, clientIpAddress, parseTrustedProxies, type TransportRequest } from "@open-workspace/server-core/transport";
 import { chosen, type Memberships } from "@open-workspace/server-core/memberships";
 import type { AppClient, AppCode, AppGrant, AppPolicy, AppsRepository, TerminalTrust, TokenHolder } from "./apps-repository.ts";
 import { sessionLifetimes, type AppFacts } from "./session-control.ts";
@@ -203,6 +203,10 @@ export interface AppsOptions {
   endSession(request: IncomingMessage): Promise<string>;
   /** Enforces the organization's encrypted connection policy (BP18, ADP-030). */
   requireEncrypted?(workspace: string, request: TransportRequest | undefined): Promise<void>;
+  /** Configured trusted proxy CIDRs for client IP extraction on unauthenticated OAuth endpoints (S3-H3). */
+  trustedProxies?: readonly string[];
+  /** Upper bound on ungranted dynamically registered clients retained simultaneously (default 500; S3-H3). */
+  maxUngrantedDynamicClients?: number;
 }
 
 /** The person's grant to the app in their organization, made or widened to `scopes`. */
@@ -813,6 +817,27 @@ export function appsServer(options: AppsOptions) {
     }
 
     // The OAuth endpoints take forms as RFC 6749 has them, and JSON as well.
+    const oauthTrustedProxy = parseTrustedProxies(options.trustedProxies ?? []);
+    const oauthRateLimiter = new BoundedRateLimiter({ windowMs: 60_000, maxBuckets: 10_000 });
+    const OAUTH_BODY_LIMIT = 16 * 1024;
+    const OAUTH_REGISTER_LIMIT_IP = 30;
+    const OAUTH_DEVICE_LIMIT_IP = 40;
+    const OAUTH_TOKEN_LIMIT_IP = 120;
+    const OAUTH_REVOKE_LIMIT_IP = 60;
+    const UNUSED_CLIENT_TTL_MS = 24 * 60 * 60 * 1000;
+    const maxUnusedClients = options.maxUngrantedDynamicClients ?? 500;
+    const checkOAuthRateLimit = (request: { raw: IncomingMessage }, reply: FastifyReply, bucket: string, limit: number): boolean => {
+      const ip = clientIpAddress(request.raw, oauthTrustedProxy);
+      const checked = oauthRateLimiter.check(`${bucket}:ip:${ip}`, limit);
+      if (!checked.allowed) {
+        reply.code(429).header("Cache-Control", "no-store").header("Retry-After", String(checked.retryAfterSeconds)).send({
+          error: "temporarily_unavailable",
+          error_description: "Too many OAuth requests. Try again later.",
+        });
+        return false;
+      }
+      return true;
+    };
     void app.register(async (scope) => {
       scope.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_request, body, done) => {
         done(null, Object.fromEntries(new URLSearchParams(body as string)));
@@ -825,7 +850,11 @@ export function appsServer(options: AppsOptions) {
       const bodyOf = (body: unknown): Record<string, string | undefined> =>
         Object.fromEntries(Object.entries(body && typeof body === "object" ? body : {}).map(([key, value]) => [key, typeof value === "string" ? value : value === undefined ? undefined : String(value)]));
 
-      scope.post(routes.oauthRegister, { schema: { summary: "Register an app", description: "Dynamic client registration (RFC 7591) for public clients.", tags: ["oauth"] } }, async (request, reply) => {
+      scope.post(routes.oauthRegister, {
+        bodyLimit: OAUTH_BODY_LIMIT,
+        schema: { summary: "Register an app", description: "Dynamic client registration (RFC 7591) for public clients.", tags: ["oauth"] },
+      }, async (request, reply) => {
+        if (!checkOAuthRateLimit(request, reply, "oauth-register", OAUTH_REGISTER_LIMIT_IP)) return;
         const body = (request.body && typeof request.body === "object" ? request.body : {}) as Record<string, unknown>;
         const name = typeof body.client_name === "string" ? body.client_name.trim().slice(0, 100) : "";
         const uris = Array.isArray(body.redirect_uris) ? body.redirect_uris.filter((uri): uri is string => typeof uri === "string") : [];
@@ -839,6 +868,15 @@ export function appsServer(options: AppsOptions) {
           return fail("Each redirect address must use HTTPS, a loopback address over HTTP, or a scheme of the app's own (RFC 8252).", "invalid_redirect_uri");
         }
         const now = Date.now();
+        await repository.sweep(now);
+        await repository.pruneUnusedClients?.(now - UNUSED_CLIENT_TTL_MS);
+        const unusedCount = await repository.countUnusedClients?.();
+        if (unusedCount !== undefined && unusedCount >= maxUnusedClients) {
+          return reply.code(429).header("Cache-Control", "no-store").header("Retry-After", "60").send({
+            error: "temporarily_unavailable",
+            error_description: "Dynamic client registration capacity is full. Try again later.",
+          });
+        }
         const client: AppClient = { id: randomUUID(), name, redirectUris: uris, createdAt: now, ...(typeof body.client_uri === "string" && acceptableRedirect(body.client_uri) ? { uri: body.client_uri } : {}) };
         await repository.putClient(client);
         return reply.code(201).header("Cache-Control", "no-store").send({
@@ -880,8 +918,10 @@ export function appsServer(options: AppsOptions) {
       });
 
       scope.post(routes.oauthToken, {
+        bodyLimit: OAUTH_BODY_LIMIT,
         schema: { summary: "Get tokens", description: "Exchange an authorization code, refresh token, device code, service credential or one-use mention task reference.", tags: ["oauth"] },
       }, async (request, reply) => {
+        if (!checkOAuthRateLimit(request, reply, "oauth-token", OAUTH_TOKEN_LIMIT_IP)) return;
         const body = bodyOf(request.body);
         const now = Date.now();
         if (body.grant_type === "client_credentials") {
@@ -926,7 +966,11 @@ export function appsServer(options: AppsOptions) {
         }
       });
 
-      scope.post(routes.oauthRevoke, { schema: { summary: "Revoke a token", description: "RFC 7009. Revoking a refresh token ends its grant.", tags: ["oauth"] } }, async (request, reply) => {
+      scope.post(routes.oauthRevoke, {
+        bodyLimit: OAUTH_BODY_LIMIT,
+        schema: { summary: "Revoke a token", description: "RFC 7009. Revoking a refresh token ends its grant.", tags: ["oauth"] },
+      }, async (request, reply) => {
+        if (!checkOAuthRateLimit(request, reply, "oauth-revoke", OAUTH_REVOKE_LIMIT_IP)) return;
         const body = bodyOf(request.body);
         const now = Date.now();
         const held = body.token ? await repository.token(hash(body.token)) : undefined;
@@ -938,7 +982,11 @@ export function appsServer(options: AppsOptions) {
         return reply.code(200).send({});
       });
 
-      scope.post(routes.oauthDevice, { schema: { summary: "Start a device sign-in", description: "RFC 8628: a code for the person to approve on the page.", tags: ["oauth"] } }, async (request, reply) => {
+      scope.post(routes.oauthDevice, {
+        bodyLimit: OAUTH_BODY_LIMIT,
+        schema: { summary: "Start a device sign-in", description: "RFC 8628: a code for the person to approve on the page.", tags: ["oauth"] },
+      }, async (request, reply) => {
+        if (!checkOAuthRateLimit(request, reply, "oauth-device", OAUTH_DEVICE_LIMIT_IP)) return;
         const body = bodyOf(request.body);
         try {
           const client = await appClient(body.client_id);

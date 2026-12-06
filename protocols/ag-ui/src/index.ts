@@ -54,12 +54,20 @@ export const agui: ServerModule = {
         }
       } catch (error) {
         if (!isWorkspaceError(error)) throw error;
-        return reply.code(statusOf[error.code] ?? 500).send({ code: error.code, message: error.message });
+        const message = error.code === "internal" ? "An internal error occurred." : error.message;
+        return reply.code(statusOf[error.code] ?? 500).send({ code: error.code, message });
       }
       const stop = new AbortController();
       reply.hijack();
       const raw = reply.raw;
-      raw.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+      raw.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-store",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      });
       raw.on("close", () => stop.abort());
       const send = (event: object) => raw.write(`data: ${JSON.stringify(event)}\n\n`);
       const state: MappingState = { threadId: input.threadId, runId: input.runId, copilotRun: run, open: new Set(), closed: new Set() };

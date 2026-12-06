@@ -241,7 +241,7 @@ test("an administrator pauses and resumes a webhook and sees a test delivery rea
       : route.continue();
     await page.route(lookup, temporary);
     await follow();
-    await expect(page.getByRole("alert")).toHaveText("Temporarily unavailable");
+    await expect(page.locator(".ad-main").getByRole("alert")).toHaveText("Temporarily unavailable");
     await expect(send).toBeDisabled();
     await page.clock.runFor(1500);
     await expect(page.locator(".ad-main").getByRole("status")).toContainText("Test delivery succeeded.");
@@ -262,7 +262,7 @@ test("an administrator pauses and resumes a webhook and sees a test delivery rea
       };
       await page.route(lookup, refuse);
       await follow();
-      await expect(page.getByRole("alert")).toHaveText(message);
+      await expect(page.locator(".ad-main").getByRole("alert")).toHaveText(message);
       await expect(send).toBeEnabled();
       await page.clock.runFor(4500);
       expect(lookups).toBe(1);

@@ -7,6 +7,7 @@ import { ProductIcon } from "./shell";
 import { composing } from "./text";
 import { X } from "./ui/icons";
 import { loadSkinPart } from "./interface";
+import { registerPanelOpener } from "./surface";
 
 void loadSkinPart("panels");
 
@@ -82,6 +83,8 @@ const set = (id: string | undefined) => {
 
 
 export const closePanel = () => set(undefined);
+export const ensurePanelOpen = (id: string) => { openPanel(undefined); set(id); };
+registerPanelOpener(ensurePanelOpen);
 export const togglePanel = (id: string) => { openPanel(undefined); set(open === id ? undefined : id); };
 /** The id of the app whose panel is open. */
 export function useOpenPanel() {

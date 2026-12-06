@@ -30,8 +30,14 @@ test("BP2: a verified recipient opens their confirmation in Calendar and cancels
       durationMinutes: 30, minimumLeadMinutes: 0, advanceDays: 14, bufferMinutes: 0, windows: [{ weekday, startMinute: 540, endMinute: 660 }] } });
     const published = await call<{ publicId: string; version: number }>("calendar.appointment.publish", { calendar, id: schedule.id, expectedVersion: schedule.version });
     const confirmation = async (hour: string, email: string) => {
+      const challengeResponse = await member.request.post(`${server.origin}/workspace-api/bookings/${published.publicId}/challenge`, { data: {} });
+      expect(challengeResponse.ok(), await challengeResponse.text()).toBe(true);
+      const challenge = await challengeResponse.json() as { nonce: string; prompt: string; token: string };
+      const match = /What is (\d+) \+ (\d+)\?/.exec(challenge.prompt);
+      expect(match, challenge.prompt).not.toBeNull();
       const response = await member.request.post(`${server.origin}/workspace-api/bookings/${published.publicId}`, { data: {
         requestId: randomUUID(), expectedVersion: published.version, start: `${date}T${hour}:00Z`, email, name: "Visitor",
+        challenge: { nonce: challenge.nonce, token: challenge.token, answer: String(Number(match![1]) + Number(match![2])) },
       } });
       expect(response.ok(), await response.text()).toBe(true);
       const mailbox = () => relay.received.find(m => m.to === email && mailText(m.data).includes("Manage with your verified workspace account:"));

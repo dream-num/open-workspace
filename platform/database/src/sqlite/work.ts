@@ -22,10 +22,21 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
   const byKey = sql("SELECT * FROM tasks WHERE workspace_id = ? AND kind = ? AND idempotency_key = ?");
   const get = sql("SELECT * FROM tasks WHERE id = ?");
   const waiting = sql(`SELECT COUNT(*) AS n FROM tasks WHERE queue = ? AND state IN (${WAITING})`);
-  const waitingOf = sql(`SELECT COUNT(*) AS n FROM tasks WHERE queue = ? AND state IN (${WAITING}) AND workspace_id = ?`);
+  // Aggregate workspace match over tasks_due (queue, state) so SQLite never picks tasks_workspace
+  // and scans historical done/failed/cancelled rows (100x faster at 60k+ completed tasks; BP64 Step S.2).
+  const waitingOf = sql(`SELECT COALESCE(SUM(CASE WHEN workspace_id = ? THEN 1 ELSE 0 END), 0) AS n FROM tasks WHERE queue = ? AND state IN (${WAITING})`);
   const ahead = sql(taskPositionCountsSql("?", "?"));
-  const due = sql(`SELECT * FROM tasks WHERE queue = ? AND ((state IN (${WAITING}) AND run_after <= ?) OR (state = 'running' AND lease_until < ?))
-    AND workspace_id NOT IN (SELECT value FROM json_each(?)) ORDER BY priority, created_at, id LIMIT ?`);
+  // Use per-state UNION ALL branches so SQLite seeks tasks_due (queue, state, priority, created_at)
+  // in priority/created_at order and skips historical done/failed/cancelled rows (BP64 Step S.2).
+  const due = sql(`SELECT * FROM (
+      SELECT * FROM tasks WHERE queue = ? AND state = 'queued' AND run_after <= ? AND workspace_id NOT IN (SELECT value FROM json_each(?))
+      UNION ALL
+      SELECT * FROM tasks WHERE queue = ? AND state = 'waiting' AND run_after <= ? AND workspace_id NOT IN (SELECT value FROM json_each(?))
+      UNION ALL
+      SELECT * FROM tasks WHERE queue = ? AND state = 'retrying' AND run_after <= ? AND workspace_id NOT IN (SELECT value FROM json_each(?))
+      UNION ALL
+      SELECT * FROM tasks WHERE queue = ? AND state = 'running' AND lease_until < ? AND workspace_id NOT IN (SELECT value FROM json_each(?))
+    ) ORDER BY priority, created_at, id LIMIT ?`);
   const running = sql("SELECT workspace_id, COUNT(*) AS n FROM tasks WHERE queue = ? AND state = 'running' AND lease_until >= ? GROUP BY workspace_id");
   const take = sql("UPDATE tasks SET state = 'running', attempts = attempts + 1, lease_owner = ?, lease_until = ?, started_at = COALESCE(started_at, ?), waiting_for = NULL WHERE id = ?");
   const checkpoint = sql("UPDATE tasks SET checkpoint = ? WHERE id = ? AND state = 'running' AND lease_owner = ? AND lease_until >= ? AND cancel_requested = 0");
@@ -59,9 +70,12 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
       if (before !== undefined) { where.push("created_at < ?"); values.push(before); }
       return (sql(`SELECT * FROM tasks ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...values, limit) as TaskRow[]).map(taskRow);
     },
-    waiting: (queue, workspace) => ((workspace === undefined ? waiting.get(queue) : waitingOf.get(queue, workspace)) as { n: number }).n,
+    waiting: (queue, workspace) => ((workspace === undefined ? waiting.get(queue) : waitingOf.get(workspace, queue)) as { n: number }).n,
     ahead: (task, at, share) => positionFromCounts(task.workspace, share, ahead.all(at, task.id) as unknown as TaskPositionCounts[]),
-    due: (queue, now, limit, saturated = []) => (due.all(queue, now, now, JSON.stringify(saturated), limit) as TaskRow[]).map(taskRow),
+    due: (queue, now, limit, saturated = []) => {
+      const sat = JSON.stringify(saturated);
+      return (due.all(queue, now, sat, queue, now, sat, queue, now, sat, queue, now, sat, limit) as TaskRow[]).map(taskRow);
+    },
     running: (queue, now) => Object.fromEntries((running.all(queue, now) as { workspace_id: string; n: number }[]).map((row) => [row.workspace_id, row.n])),
     take: (id, owner, now, leaseUntil) => void take.run(owner, leaseUntil, now, id),
     saveCheckpoint: (id, owner, now, value) => checkpoint.run(json(value), id, owner, now).changes > 0,

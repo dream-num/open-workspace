@@ -39,6 +39,7 @@ import type { OrganizationRepository } from "@open-workspace/organization-server
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
 import type { ModelsRepository } from "@open-workspace/models-server/repository";
 import type { LearningRepository } from "@open-workspace/models-server/learning-repository";
+import type { ProcessOpsRepository } from "@open-workspace/models-server/process-ops-repository";
 import type { SitesRepository } from "@open-workspace/sites-server/repository";
 import type { TranslationRepository } from "@open-workspace/translation-server/repository";
 import type { MeetingSummaryRepository } from "@open-workspace/minutes-server/repository";
@@ -54,6 +55,7 @@ import type { SetupRepository } from "@open-workspace/server-core/setup";
 import type { DataExportRepository } from "@open-workspace/server-core/data-export";
 import type { ExportImportRepository } from "@open-workspace/server-core/export-import/repository";
 import type { SecurityAlertRepository } from "@open-workspace/server-core/security-alerts";
+import type { AiopsRepository } from "@open-workspace/server-core/aiops";
 import type { RetentionRepository } from "@open-workspace/server-core/retention/repository";
 import type { PendingChangesRepository } from "@open-workspace/server-core/pending-changes";
 import type { StorageQuotaRepository } from "@open-workspace/server-core/storage-quota/repository";
@@ -91,6 +93,7 @@ import { postgresSetup } from "./postgres/setup.ts";
 import { postgresDataExports } from "./postgres/data-export.ts";
 import { postgresExportImports } from "./postgres/export-import.ts";
 import { postgresSecurityAlerts } from "./postgres/security-alerts.ts";
+import { postgresAiops } from "./postgres/aiops.ts";
 import { postgresRetention } from "./postgres/retention.ts";
 import { postgresPendingChanges } from "./postgres/pending-changes.ts";
 import { postgresStorageQuota } from "./postgres/storage-quota.ts";
@@ -100,6 +103,7 @@ import { postgresFiles } from "./postgres/files.ts";
 import { postgresForms } from "./postgres/forms.ts";
 import { postgresModels } from "./postgres/models.ts";
 import { postgresLearning } from "./postgres/learning.ts";
+import { postgresProcessOps } from "./postgres/process-ops.ts";
 import { postgresNotifications } from "./postgres/notifications.ts";
 import { postgresOrganization } from "./postgres/organization.ts";
 import { postgresSites } from "./postgres/sites.ts";
@@ -134,6 +138,7 @@ import { sqliteSetup } from "./sqlite/setup.ts";
 import { sqliteDataExports } from "./sqlite/data-export.ts";
 import { sqliteExportImports } from "./sqlite/export-import.ts";
 import { sqliteSecurityAlerts } from "./sqlite/security-alerts.ts";
+import { sqliteAiops } from "./sqlite/aiops.ts";
 import { sqliteRetention } from "./sqlite/retention.ts";
 import { sqlitePendingChanges } from "./sqlite/pending-changes.ts";
 import { sqliteStorageQuota } from "./sqlite/storage-quota.ts";
@@ -143,6 +148,7 @@ import { sqliteFiles } from "./sqlite/files.ts";
 import { sqliteForms } from "./sqlite/forms.ts";
 import { sqliteModels } from "./sqlite/models.ts";
 import { sqliteLearning } from "./sqlite/learning.ts";
+import { sqliteProcessOps } from "./sqlite/process-ops.ts";
 import { sqliteNotifications } from "./sqlite/notifications.ts";
 import { sqliteOrganization } from "./sqlite/organization.ts";
 import { sqliteSites } from "./sqlite/sites.ts";
@@ -179,6 +185,8 @@ export interface WorkspaceDatabase {
   exportImports: ExportImportRepository;
   /** Organization security alerts and triage decisions (BP16, Alert Center). */
   securityAlerts: SecurityAlertRepository;
+  /** AIOps correlated incidents, runbook stats, daily patrol runs, and emergency stop state (BP63, migrations 660-664). */
+  aiops: AiopsRepository;
   /** Organization retention rules and legal holds (BP21, migration 450). */
   retention: RetentionRepository;
   /** Unified pending changes, prompt-injection flags, and direct secretary edits (BP60, migrations 645-647). */
@@ -213,6 +221,8 @@ export interface WorkspaceDatabase {
   models: ModelsRepository;
   /** Learning capture policies, captures, datasets, releases, exports, erasures, evaluations and rollouts (BP54). */
   learning: LearningRepository;
+  /** AI configuration releases, sandbox replays, rollouts, call traces, tasks, processes, learning proposals, consent acks and trained assets (BP59). */
+  processOps: ProcessOpsRepository;
   /** Conversations, their members and the index of messages (M1); the messages are the homeserver's. */
   chat: ChatRepository;
   /** The Sites' drafts, versions, releases and proposals (S1). */
@@ -285,7 +295,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
     });
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
-      kind, platformGrants: postgresPlatformGrants(database), platformSchedules: postgresPlatformSchedules(database), chatPlatforms: postgresChatPlatforms(database), chatTargets: postgresChatTargets(database), embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), setup: postgresSetup(database), dataExports: postgresDataExports(database), exportImports: postgresExportImports(database), securityAlerts: postgresSecurityAlerts(database), retention: postgresRetention(database), pendingChanges: postgresPendingChanges(database), storageQuota: postgresStorageQuota(database), languagePacks: postgresLanguagePacks(database), calendar: postgresCalendar(database), contacts: postgresContacts(database), todos: postgresTodos(database), mail: postgresMail(database), region: postgresRegions(database), files: postgresFiles(database), accounts: Object.assign(postgresAccounts(database), { browsers: postgresBrowsers(database), sso: postgresSso(database), scim: postgresScim(database) }), apps: Object.assign(postgresApps(database), { delegations: postgresDelegations(database) }), organization: postgresOrganization(database), approvals: postgresApprovals(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), learning: postgresLearning(database), chat: postgresChat(database), sites: postgresSites(database), forms: postgresForms(database), translations: postgresTranslations(database), transcripts: postgresTranscripts(database), minutes: postgresMeetingSummaries(database), recordings: postgresRecordings(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database), cluster: postgresCluster(database),
+      kind, platformGrants: postgresPlatformGrants(database), platformSchedules: postgresPlatformSchedules(database), chatPlatforms: postgresChatPlatforms(database), chatTargets: postgresChatTargets(database), embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), setup: postgresSetup(database), dataExports: postgresDataExports(database), exportImports: postgresExportImports(database), securityAlerts: postgresSecurityAlerts(database), aiops: postgresAiops(database), retention: postgresRetention(database), pendingChanges: postgresPendingChanges(database), storageQuota: postgresStorageQuota(database), languagePacks: postgresLanguagePacks(database), calendar: postgresCalendar(database), contacts: postgresContacts(database), todos: postgresTodos(database), mail: postgresMail(database), region: postgresRegions(database), files: postgresFiles(database), accounts: Object.assign(postgresAccounts(database), { browsers: postgresBrowsers(database), sso: postgresSso(database), scim: postgresScim(database) }), apps: Object.assign(postgresApps(database), { delegations: postgresDelegations(database) }), organization: postgresOrganization(database), approvals: postgresApprovals(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), learning: postgresLearning(database), processOps: postgresProcessOps(database), chat: postgresChat(database), sites: postgresSites(database), forms: postgresForms(database), translations: postgresTranslations(database), transcripts: postgresTranscripts(database), minutes: postgresMeetingSummaries(database), recordings: postgresRecordings(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database), cluster: postgresCluster(database),
       work: {
         tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database),
         subscriptions: postgresSubscriptions(database), requests: postgresRequests(database),
@@ -305,7 +315,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
   const database = openDatabase(options.directory, workspaceMigrations);
   let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
   return {
-    kind, platformGrants: sqlitePlatformGrants(database), platformSchedules: sqlitePlatformSchedules(database), chatPlatforms: sqliteChatPlatforms(database), chatTargets: sqliteChatTargets(database), embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), setup: sqliteSetup(database), dataExports: sqliteDataExports(database), exportImports: sqliteExportImports(database), securityAlerts: sqliteSecurityAlerts(database), retention: sqliteRetention(database), pendingChanges: sqlitePendingChanges(database), storageQuota: sqliteStorageQuota(database), languagePacks: sqliteLanguagePacks(database), calendar: sqliteCalendar(database), contacts: sqliteContacts(database), todos: sqliteTodos(database), mail: sqliteMail(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: Object.assign(sqliteAccounts(database), { browsers: sqliteBrowsers(database), sso: sqliteSso(database), scim: sqliteScim(database) }), apps: Object.assign(sqliteApps(database), { delegations: sqliteDelegations(database) }), organization: sqliteOrganization(database), approvals: sqliteApprovals(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), learning: sqliteLearning(database), chat: sqliteChat(database), sites: sqliteSites(database), forms: sqliteForms(database), translations: sqliteTranslations(database), transcripts: sqliteTranscripts(database), minutes: sqliteMeetingSummaries(database), recordings: sqliteRecordings(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database), cluster: sqliteCluster(database),
+    kind, platformGrants: sqlitePlatformGrants(database), platformSchedules: sqlitePlatformSchedules(database), chatPlatforms: sqliteChatPlatforms(database), chatTargets: sqliteChatTargets(database), embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), setup: sqliteSetup(database), dataExports: sqliteDataExports(database), exportImports: sqliteExportImports(database), securityAlerts: sqliteSecurityAlerts(database), aiops: sqliteAiops(database), retention: sqliteRetention(database), pendingChanges: sqlitePendingChanges(database), storageQuota: sqliteStorageQuota(database), languagePacks: sqliteLanguagePacks(database), calendar: sqliteCalendar(database), contacts: sqliteContacts(database), todos: sqliteTodos(database), mail: sqliteMail(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: Object.assign(sqliteAccounts(database), { browsers: sqliteBrowsers(database), sso: sqliteSso(database), scim: sqliteScim(database) }), apps: Object.assign(sqliteApps(database), { delegations: sqliteDelegations(database) }), organization: sqliteOrganization(database), approvals: sqliteApprovals(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), learning: sqliteLearning(database), processOps: sqliteProcessOps(database), chat: sqliteChat(database), sites: sqliteSites(database), forms: sqliteForms(database), translations: sqliteTranslations(database), transcripts: sqliteTranscripts(database), minutes: sqliteMeetingSummaries(database), recordings: sqliteRecordings(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database), cluster: sqliteCluster(database),
     work: {
       tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database),
       subscriptions: sqliteSubscriptions(database), requests: sqliteRequests(database),

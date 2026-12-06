@@ -46,7 +46,8 @@ export const a2a: ServerModule = {
       const run = (task: string) => call<FlowRunView>(flowOperations.getRun.id, { id: task });
       const refused = (error: unknown, about: "task" | "message", rpc: RpcId = id) => {
         if (!isWorkspaceError(error)) throw error;
-        return send(errorOfRefusal(rpc, error.code, error.message, about));
+        const message = error.code === "internal" ? "An internal error occurred." : error.message;
+        return send(errorOfRefusal(rpc, error.code, message, about));
       };
 
       if (method === "GetExtendedAgentCard") {

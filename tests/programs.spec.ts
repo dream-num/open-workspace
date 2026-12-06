@@ -212,6 +212,12 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get",
     // Administrators' notices are refused to anyone else; how the organization's own mail leaves is administration (K3).
     "notifications_notice_send", "notifications_notice_list",
+    // BP62 Part K: Unified Attention inbox, pacing card, detail panel, snooze/dismiss/mute, and digest (admin sweep/metrics/capalerts follow workspace.mcpAdministration).
+    "notifications_attention_list", "notifications_attention_get", "notifications_attention_nextcard",
+    "notifications_attention_present", "notifications_attention_open", "notifications_attention_collapse",
+    "notifications_attention_act", "notifications_attention_snooze", "notifications_attention_dismiss",
+    "notifications_attention_mutekind", "notifications_attention_preferences_get", "notifications_attention_preferences_update",
+    "notifications_attention_create", "notifications_attention_digest",
     "notificationsfixture_call_ring", "notificationsfixture_mail_catch", "notificationsfixture_mail_list", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_push_point",
     "notificationsfixture_server_offer", "notificationsfixture_server_list",
     "rtc_call_get", "rtc_call_list", "rtc_call_ringing", "rtc_call_join", "rtc_call_answer", "rtc_call_leave", "rtc_call_end",
@@ -246,8 +252,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Starting one is listed once a recorder is configured, which this workspace has not.
     "recording_call_get", "recording_recording_stop", "recording_recording_get", "recording_recording_list", "recording_recording_export",
     "recording_recording_share", "recording_recording_delete", "transcription_transcript_get", "transcription_transcript_find", "transcription_transcript_export", "transcription_transcript_edit", "transcription_transcript_search", "transcription_transcript_file", "minutes_summary_get", "minutes_summary_find", "minutes_summary_edit", "minutes_summary_export", "minutes_summary_notify", "minutes_summary_propose", "models_voice_get", "models_voice_set", "models_speech_get",
-    // A person's own model (A2), current AI allowances (BP19, GEN-013), and employee learning data notice/opt-out/capture/erasure (BP54); the fixture's document summaries ask the model inside the call, with no availability of their own.
-    "models_allowances_get", "models_personal_get", "models_personal_set", "models_learning_notice_get", "models_learning_optout_set", "models_learning_capture_record", "models_learning_erasure_request", "modelsfixture_document_summarize",
+    // A person's own model (A2), current AI allowances (BP19, GEN-013), employee learning data notice/opt-out/capture/erasure (BP54), and personal learning view/proposals (BP59); the fixture's document summaries ask the model inside the call, with no availability of their own.
+    "models_allowances_get", "models_personal_get", "models_personal_set", "models_learning_notice_get", "models_learning_optout_set", "models_learning_capture_record", "models_learning_erasure_request", "models_learning_mine", "models_learning_proposals_scan", "models_learning_proposals_list", "models_learning_proposals_decide", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     // The texts an organization published for its language, as its pages show them (G3.2); publishing them is administration.
     "localization_catalog_texts",
@@ -273,6 +279,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_apps_status",
     // The agent at work on its own: its state, its wakes and stop (WA2). Its proposals are requests its person decides (AP3).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",
+    // BP62 Part K.7: spend and queue-load preview for proactive wake cadence changes.
+    "copilot_wake_preview",
     "copilot_agent_voice_get", "copilot_agent_voice_send",
     // My agents (AP4): the person's agents, what each did by task, and undoing an act by its capability's own undo.
     // Appointments (identity.delegation.*) are kept only with accounts, not in a local workspace.

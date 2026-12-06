@@ -99,9 +99,17 @@ async function recipientReservations({ call, ok, verify, set, hedy }: Pick<Await
   const { id } = await ok<{ id: string }>("calendar.appointment.create", { calendar, settings: { title, timeZone: "UTC", durationMinutes: 30,
     minimumLeadMinutes: 0, advanceDays: 14, bufferMinutes: 0, windows: [{ weekday, startMinute: 540, endMinute: 660 }] } }, hedy);
   const { publicId, version } = await ok<{ publicId: string; version: number }>("calendar.appointment.publish", { calendar, id, expectedVersion: 1 }, hedy);
+  const solveBookingChallenge = async (pageId: string) => {
+    const issued = await call("POST", `/workspace-api/bookings/${pageId}/challenge`, {});
+    assert.equal(issued.status, 200, JSON.stringify(issued.body));
+    const match = /What is (\d+) \+ (\d+)\?/.exec(String(issued.body.prompt ?? ""));
+    assert.ok(match, String(issued.body.prompt));
+    return { nonce: String(issued.body.nonce), token: String(issued.body.token), answer: String(Number(match![1]) + Number(match![2])) };
+  };
   const reserve = async (hour: string, email: string) => {
+    const challenge = await solveBookingChallenge(publicId);
     const result = await call("POST", `/workspace-api/bookings/${publicId}`, { requestId: randomUUID(), expectedVersion: version,
-      start: `${date}T${hour}:00Z`, name: "Recipient", email });
+      start: `${date}T${hour}:00Z`, name: "Recipient", email, challenge });
     assert.equal(result.status, 200);
     assert.deepEqual(Object.keys(result.body).sort(), ["end", "start", "timeZone", "title"]);
     const mail = await until(() => received.filter(m => m.to === email)
@@ -140,7 +148,14 @@ test(database + ": racing anonymous booking pages commit one real meeting, priva
   };
   const pages = [await makePage(540, "Office hours"), await makePage(555, "Conversation")];
   const requests = ["09:00", "09:15"].map((at, i) => ({ requestId: randomUUID(), expectedVersion: 2, start: `${date}T${at}:00Z`, name: `Guest ${i}`, email: `guest${i}@example.test` }));
-  const reserve = (page: string, input: object) => call("POST", `/workspace-api/bookings/${page}`, input);
+  const reserve = async (page: string, input: object) => {
+    const issued = await call("POST", `/workspace-api/bookings/${page}/challenge`, {});
+    assert.equal(issued.status, 200, JSON.stringify(issued.body));
+    const match = /What is (\d+) \+ (\d+)\?/.exec(String(issued.body.prompt ?? ""));
+    assert.ok(match, String(issued.body.prompt));
+    const challenge = { nonce: String(issued.body.nonce), token: String(issued.body.token), answer: String(Number(match![1]) + Number(match![2])) };
+    return call("POST", `/workspace-api/bookings/${page}`, { ...input, challenge });
+  };
   assert.equal((await reserve(pages[0], requests[0])).status, 503);
   await verify("acme.test", 1000);
   await set("outbound.route", "smtp");

@@ -141,14 +141,39 @@ export const BASE_REPORTING_PORT = token<BaseReportingPort>(
   "on-use",
 );
 
-/** Provided by `modules/calendar/server` so `modules/approvals` can detect live out-of-office status for away delegates. */
+/** Live availability snapshot from Calendar for Part K attention pacing (meetings, focus time, working hours, OOO). */
+export interface CalendarAvailabilitySnapshot {
+  free: boolean;
+  busyReason?: "meeting" | "focus_time" | "quiet_hours" | "out_of_office";
+  inMeeting: boolean;
+  inFocusTime: boolean;
+  outOfOffice: boolean;
+  oooUntil?: number;
+  oooSummary?: string;
+  withinWorkingHours: boolean;
+  timeZone: string;
+}
+
+/** Provided by `modules/calendar/server` so `modules/approvals` and `modules/notifications` can detect OOO and free/busy status. */
 export interface CalendarOooPort {
   isOutOfOffice(workspace: string, userId: string, at: number): Promise<{ outOfOffice: boolean; until?: number; summary?: string }>;
+  availability?(workspace: string, userId: string, at: number): Promise<CalendarAvailabilitySnapshot>;
 }
 
 export const CALENDAR_OOO_PORT = token<CalendarOooPort>(
   "calendar.ooo",
-  "checks whether a member currently has an active out-of-office event in Calendar",
+  "checks whether a member currently has an active out-of-office event, meeting, focus time, or working hours in Calendar",
+  "on-use",
+);
+
+/** Provided by `modules/approvals/server` so `modules/notifications` can resolve a person's active away delegate (K.6). */
+export interface AwayDelegatePort {
+  getActiveDelegate(workspace: string, userId: string, at: number): Promise<{ delegateUserId: string; reason?: string } | undefined>;
+}
+
+export const AWAY_DELEGATE_PORT = token<AwayDelegatePort>(
+  "approvals.away-delegate",
+  "resolves a member's configured active away delegate for escalation and out-of-office routing",
   "on-use",
 );
 

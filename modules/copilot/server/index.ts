@@ -1,4 +1,5 @@
 import { CAPABILITY_ID } from "@open-workspace/core/capability";
+import { isWorkspaceError } from "@open-workspace/core/errors";
 import { translateSettings } from "@open-workspace/core/configuration";
 import { SPACE_AGENT_RUNS } from "@open-workspace/server-core/space-agents";
 import { SPACE_MEETING_PLANNER } from "@open-workspace/server-core/space-meetings";
@@ -27,6 +28,8 @@ import { REGION_POLICY } from "@open-workspace/server-core/region";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
+import { EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
 import { IDENTITY } from "@open-workspace/server-core/identity";
 import { LEARNING_CAPTURE, LEARNING_GOVERNANCE } from "@open-workspace/server-core/learning";
 import { PENDING_CHANGES_PORT, PENDING_CHANGES_REPOSITORY, PENDING_CHANGE_WORKTREE_PORT } from "@open-workspace/server-core/pending-changes";
@@ -78,7 +81,7 @@ import { notificationTexts } from "./notification-texts.ts";
 import { AGENT_RESOURCE, workCapabilities, workEvents } from "./work-capabilities.ts";
 import { agentFeed } from "./feed.ts";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
-import { createWork, workSettings } from "./work.ts";
+import { createWork, validateWakeChange, workSettings } from "./work.ts";
 import { skillCapabilityList, skillEventDefinitions } from "./skill-capabilities.ts";
 import { createSkills, personalSkillsSetting } from "./skills.ts";
 import { approvalSetting, createFlowAgents } from "./flows.ts";
@@ -174,7 +177,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [SECRETS, LEARNING_CAPTURE, { ...LEARNING_GOVERNANCE, lookup: "on-use" }, PENDING_CHANGES_REPOSITORY, { ...PENDING_CHANGE_WORKTREE_PORT, lookup: "on-use" }, { ...TRUSTED_DOMAINS, lookup: "on-use" }, PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...CALL_ATTENDEE_NOTES, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY, REGION_POLICY, { ...DATA_NODES_PORT, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, ATTENDEE_NOTES_DELIVERY, PLACE_MEMORY, WORKSPACE_CONNECTOR_PORT, PENDING_CHANGES_PORT],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [SECRETS, ADMIN_PRIVILEGES, EMERGENCY_STOP_PORT, LEARNING_CAPTURE, { ...LEARNING_GOVERNANCE, lookup: "on-use" }, PENDING_CHANGES_REPOSITORY, { ...PENDING_CHANGE_WORKTREE_PORT, lookup: "on-use" }, { ...TRUSTED_DOMAINS, lookup: "on-use" }, PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...CALL_ATTENDEE_NOTES, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY, REGION_POLICY, { ...DATA_NODES_PORT, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, ATTENDEE_NOTES_DELIVERY, PLACE_MEMORY, WORKSPACE_CONNECTOR_PORT, PENDING_CHANGES_PORT],
     setup: [agentStep], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions, ...placeMemoryEvents, ...workspaceConnectorEvents, ...gemEvents, ...researchEvents, ...briefingEvents, ...copilotImageEvents, ...scheduledActionEvents, ...pendingChangeEvents],
     privileges: [
       {
@@ -221,6 +224,39 @@ export const copilot: ServerModule = {
           { role: "viewer", coreRole: "viewer", description: "Inspect prompt-injection flags raised during agent runs." },
           { role: "manager", coreRole: "manager", description: "Review and resolve prompt-injection flags across the organization." },
         ],
+      },
+    ],
+    attentionKinds: [
+      {
+        id: "copilot.pending_change",
+        defaultLevel: "P1",
+        decision: true,
+        defaultActions: ["copilot.pendingchange.confirm", "copilot.pendingchange.requestchanges", "copilot.pendingchange.discard"],
+        p0Criteria: "Never P0 from outside content; only P0 if explicitly escalated for urgent internal action.",
+        description: "A pending document worktree or external action proposed by the Workspace Agent awaiting confirmation.",
+      },
+      {
+        id: "copilot.proposal",
+        defaultLevel: "P2",
+        decision: true,
+        defaultActions: ["workspace.request.decide"],
+        p0Criteria: "Never P0 by default; only P0 when attached to an urgent same-day deadline.",
+        description: "A proactive proposal from the person's Workspace Agent such as turning repeated work into a flow.",
+      },
+      {
+        id: "copilot.worktree.stale",
+        defaultLevel: "P2",
+        decision: true,
+        defaultActions: ["copilot.pendingchange.confirm", "copilot.pendingchange.discard"],
+        p0Criteria: "Never P0; periodic staleness reminder before expiry.",
+        description: "Reminder that an unconfirmed agent worktree was re-synced and is nearing expiry.",
+      },
+      {
+        id: "copilot.agent.failure",
+        defaultLevel: "P1",
+        decision: false,
+        p0Criteria: "Only P0 when blocking a critical scheduled operational routine.",
+        description: "Notice that a background Workspace Agent routine failed or exhausted its budget.",
       },
     ],
     models: [{
@@ -274,7 +310,7 @@ export const copilot: ServerModule = {
     }, copilotImageFeatureDeclaration], { "zh-CN": featuresZhCN }),
   },
   async start({ app, allow, config, isOn }, services) {
-    registerFaceImages(app);
+    registerFaceImages(app, config.trustedProxies ?? []);
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("copilot", new URL("../skills/", import.meta.url));
     const region = services.find(REGION_POLICY);
@@ -324,9 +360,10 @@ export const copilot: ServerModule = {
       },
     });
 
-    configuration.onChange("copilot", async (scope, _at, changes, _reader, context) => {
+    configuration.onChange("copilot", async (scope, at, changes, reader, context) => {
+      await validateWakeChange(scope, at, changes, reader);
       const rules = changes.map(({ key }) => key).filter((key) => agentRuleKeys.includes(key) || key === WAKE_MINUTES_SETTING || key === WAKE_SCHEDULE_SETTING);
-      if (rules.length && context && events && (scope === "user" || scope === "organization" || scope === "group")) {
+      if (rules.length && context && events && (scope === "user" || scope === "organization" || scope === "department" || scope === "group")) {
         await events.publish(context, "copilot.policy.changed", { scope: scope === "user" ? "person" : scope, rules, ...(scope === "user" ? { user: context.actor.id } : {}) });
       }
       const items = changes.map(({ key }) => key).filter((key) => key === "copilot.profile" || key.startsWith("copilot.profile.") || key === POLICY).map((key) => key === "copilot.profile" ? "instructions" : key.replace(/^copilot\.(profile\.)?/, ""));
@@ -393,7 +430,7 @@ export const copilot: ServerModule = {
     const tasks = services.find(TASKS);
     // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
     const time = services.find(TIME) ?? createTimeService();
-    const work = createWork({ repository, registry, models, configuration, agents, ensureConversationAgent: agents.ensure, tasks, events, notifications, memberships, time, documents: services.find(DOCUMENTS), minutes: () => services.find(MEETING_MINUTES_SOURCE), localize: services.find(LOCALIZATION)?.resolve, ...(requests ? { requests } : {}) });
+    const work = createWork({ repository, registry, models, configuration, agents, ensureConversationAgent: agents.ensure, tasks, events, notifications, memberships, time, emergencyStop: services.find(EMERGENCY_STOP_PORT), documents: services.find(DOCUMENTS), minutes: () => services.find(MEETING_MINUTES_SOURCE), localize: services.find(LOCALIZATION)?.resolve, ...(requests ? { requests } : {}) });
     // The skills people write (WA6): files in Drive, chosen for each run, and applied by flows through SKILLS.
     const skills = createSkills({ repository, documents: services.find(DOCUMENTS), authorization, registry, configuration, models, events, draftUse: CHAT_USE });
     services.provide(SKILLS, skills.port);
@@ -409,7 +446,7 @@ export const copilot: ServerModule = {
       voiceFiles: recordings,
       repository, registry, provider: piProvider(models), learningCapture: services.find(LEARNING_CAPTURE), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents,
       tasks, audit: services.find(AUDIT_LOG), ...(requests ? { requests } : {}), pendingChanges: pendingChanges.port, taskModel: (context) => models.available(CHAT_USE, context),
-      work, backgroundProvider: piProvider(work.budgeted), skills, serverSkills: services.find(SERVER_SKILLS), time,
+      work, backgroundProvider: piProvider(work.budgeted), skills, serverSkills: services.find(SERVER_SKILLS), adminPrivileges: services.find(ADMIN_PRIVILEGES), time,
       // A run that answers where others hear or read it reads through the audience of its place (AX2) and that place's memory (AX3).
       audiences: () => services.find(AUDIENCES), audienceAnswers: () => services.find(AUDIENCE_ANSWERS), documents: services.find(DOCUMENTS), placeMemory: placeMemory.port, dataNodes: () => services.find(DATA_NODES_PORT),
       // A business calendar and a document's own settings are other modules': read as the caller, through the catalog (G8).
@@ -509,6 +546,7 @@ export const copilot: ServerModule = {
     absentMeetingRecaps({
       work, repository, configuration, agents, time, events, tasks, notifications, memberships,
       calls: services.find(CALLS), documents: services.find(DOCUMENTS),
+      emergencyStop: services.find(EMERGENCY_STOP_PORT),
       minutes: () => services.find(MEETING_MINUTES_SOURCE),
       meetingInfo: () => services.find(CALL_MEETING_INFO),
     });
@@ -594,14 +632,22 @@ export const copilot: ServerModule = {
       try {
         await runs.read(request.params.id, context);
       } catch (error) {
-        return reply.code(404).send({ code: "not_found", message: error instanceof Error ? error.message : String(error) });
+        if (!isWorkspaceError(error) || error.code === "internal") throw error;
+        return reply.code(error.code === "forbidden" ? 403 : 404).send(error.toBody());
       }
       const last = request.headers["last-event-id"];
       const after = Number(request.query.after ?? (typeof last === "string" && /^\d+$/.test(last) ? last : 0));
       const stop = new AbortController();
       reply.hijack();
       const raw = reply.raw;
-      raw.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+      raw.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      });
       raw.write(": following\n\n");
       // A comment now and then keeps proxies from closing a quiet stream while the run waits.
       const alive = setInterval(() => raw.write(": still here\n\n"), 15_000);

@@ -1,5 +1,4 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { TLSSocket } from "node:tls";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type { Principal } from "@open-workspace/core/api";
@@ -15,6 +14,7 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import { contextFor, type Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerContext } from "@open-workspace/server-core/module";
+import { isAllowedOrigin, parseTrustedProxies } from "@open-workspace/server-core/transport";
 import { acceptWebSocket, closeCodes, type WebSocketConnection } from "@open-workspace/server-core/websocket";
 import type { Calls, DeclaredUse, Refused, SpeechSession } from "./calls.ts";
 import { secondsOf } from "./engines/audio.ts";
@@ -109,6 +109,7 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
   const now = options.now ?? Date.now;
   const idleMs = options.idleMs ?? VOICE_LIMITS.idleSeconds * 1000;
   const page = config.url && URL.canParse(config.url) ? new URL(config.url).origin : undefined;
+  const trustedProxy = parseTrustedProxies(config.trustedProxies ?? []);
   const sessions = new Map<string, Session>();
   const tickets = new Map<string, Session>();
   const sockets = new Set<WebSocketConnection>();
@@ -239,8 +240,7 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
 
   async function open(request: IncomingMessage, socket: Duplex, head: Buffer) {
     socket.on("error", () => socket.destroy());
-    const direct = `${request.socket instanceof TLSSocket && request.socket.encrypted ? "https" : "http"}://${request.headers.host}`;
-    const own = !request.headers.origin || request.headers.origin === (page ?? direct);
+    const own = isAllowedOrigin(request, page, trustedProxy);
     const principal = own ? await identify(request).catch((error: unknown) => { app.log.error(error); return undefined; }) : undefined;
     const enabled = principal?.workspace && await isOn(principal.workspace.id);
     if (socket.destroyed) return;

@@ -18,6 +18,7 @@ import {
   APPROVAL_CHAT_CARDS,
   APPROVAL_FLOW_PORT,
   APPROVAL_TODOS_PORT,
+  AWAY_DELEGATE_PORT,
   BASE_REPORTING_PORT,
   CALENDAR_OOO_PORT,
 } from "@open-workspace/server-core/approvals";
@@ -113,7 +114,7 @@ export const approvals: ServerModule = {
     version: "0.1.0",
     platform: PLATFORM_API,
     requires: [APPROVALS_REPOSITORY, EVENTS],
-    provides: [APPROVAL_CARD_ACTIONS],
+    provides: [APPROVAL_CARD_ACTIONS, AWAY_DELEGATE_PORT],
     optional: [
       AUTHORIZATION,
       MEMBERSHIPS,
@@ -182,6 +183,23 @@ export const approvals: ServerModule = {
         ],
       },
     ],
+    attentionKinds: [
+      {
+        id: "approvals.request.pending",
+        defaultLevel: "P1",
+        decision: true,
+        defaultActions: ["approvals.request.decide"],
+        p0Criteria: "Payment or high-risk approval due today, exceeding org money threshold, or SLA breach imminent.",
+        description: "An approval request waiting for the caller to approve, decline, or return.",
+      },
+      {
+        id: "approvals.request.decided",
+        defaultLevel: "P3",
+        decision: false,
+        p0Criteria: "Never P0; informational status update on a submitted approval.",
+        description: "Outcome update when an approval request is approved, declined, returned, or expired.",
+      },
+    ],
   },
 
   start(server, services) {
@@ -212,6 +230,15 @@ export const approvals: ServerModule = {
     });
 
     services.provide(APPROVAL_CARD_ACTIONS, service.cardActionsPort);
+    services.provide(AWAY_DELEGATE_PORT, {
+      async getActiveDelegate(workspace, userId, at) {
+        const away = await repository.getAwayDelegate(workspace, userId);
+        if (!away || !away.active || !away.delegateUserId || away.delegateUserId === userId) return undefined;
+        const inWindow = (away.startsAt === undefined || at >= away.startsAt) && (away.endsAt === undefined || at <= away.endsAt);
+        if (!inWindow) return undefined;
+        return { delegateUserId: away.delegateUserId, ...(away.reason ? { reason: away.reason } : {}) };
+      },
+    });
 
     let timeoutSweeper: NodeJS.Timeout | undefined;
     if (server.config.worker !== "off") {

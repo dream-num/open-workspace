@@ -29,7 +29,8 @@ import { appointmentMark, carryAppointment } from "@open-workspace/server-core/a
 import { agentCall, type AgentDecision } from "@open-workspace/server-core/agents";
 import type { AgentRunRequest, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
-import { administratorsOwnAgent, askFirst, fingerprintOf, inOwnConversation, withinPlan, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import { administratorsOwnAgent, askFirst, fingerprintOf, inOwnConversation, isInOwnConversation, withinPlan, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Requests } from "@open-workspace/server-core/requests";
 import { PLAN_ACTS_MAX, requestPage, type RequestRef, type RequestState } from "@open-workspace/core/request";
 import type { Identity } from "@open-workspace/server-core/identity";
@@ -261,6 +262,7 @@ export interface RunsOptions {
   skills?: Pick<Skills, "forRun">;
   /** The server's skills (X9), offered by what the caller may do: the runbooks for administrators to those who administer. */
   serverSkills?: Pick<ServerSkills, "for">;
+  adminPrivileges?: Pick<AdminPrivilegeService, "myStanding">;
   /** The clock and the time zones a run reads its prompt's times by (G8). */
   time?: ITimeService;
   /** A business calendar the task names, as the caller may read it (G8): the calendar module's, through the catalog. */
@@ -572,8 +574,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (!crowded && entry.module === "drive") return 2;
       // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.
       if (crowded && live.background && /^notifications\.(?:device\.|preference\.|status\.|notification\.test$)/.test(entry.id)) return 4;
-      // Bulk archive migration, personal Takeout utilities, Drive file approval/lock workflows, Forms and Approvals wait behind daily app tools unless the prompt names them (keeps MAX_TOOLS=128 headroom for office.sheet.write etc.).
-      if (crowded && /^(?:admin\.(?:import|export\.personal)\.|calendar\.ics\.import$|drive\.(?:approval\.|file\.(?:lock|unlock|versions)$|policy\.approvals\.)|forms\.|approvals\.)/.test(entry.id)) return 4;
+      // Bulk archive migration, personal Takeout utilities, Drive file approval/lock workflows, Forms, Approvals, and personal learning settings wait behind daily app tools unless the prompt names them (keeps MAX_TOOLS=128 headroom for office.sheet.write etc.).
+      if (crowded && /^(?:admin\.(?:import|export\.personal)\.|calendar\.ics\.import$|drive\.(?:approval\.|file\.(?:lock|unlock|versions)$|policy\.approvals\.)|forms\.|approvals\.|models\.learning\.)/.test(entry.id)) return 4;
       return 3;
     };
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
@@ -839,7 +841,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
                 const unsettled = unsettledTime(live, act.effect, act.input);
                 if (unsettled) throw new WorkspaceError("forbidden", unsettled);
                 const now = withinPlan(acting(live), request.id, index);
-                if (!administratorsOwnAgent(now)) throw new WorkspaceError("forbidden", `${live.base.actor.name} no longer administers this organization, so the plan stops here.`);
+                const stillAdmin = administratorsOwnAgent(now)
+                  || (isInOwnConversation(now) && Boolean(options.adminPrivileges && (await options.adminPrivileges.myStanding(now)).hasAnyAdminAccess));
+                if (!stillAdmin) throw new WorkspaceError("forbidden", `${live.base.actor.name} no longer administers this organization, so the plan stops here.`);
                 const ruled = await registry.agentDecision(now, { id: act.capability, effect: act.effect });
                 if (ruled.decision === "forbidden") throw new WorkspaceError("forbidden", ruled.because);
                 if (live.self) await options.agents?.prepare(now);
@@ -1450,8 +1454,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           resolved.viewState = { settings: live.setup };
         }
         const tools = identity ? [] : await toolsFor(live, resolved?.moduleId, setup ? setupTool : bounded?.allows ?? live.flowProposal?.allows, bounded || setup ? undefined : earlier.at(-1)?.prompt);
+        const actingContext = acting(live);
+        const specialistOrgAdmin = !administratorsOwnAgent(actingContext)
+          && (!actingContext.delegation || actingContext.delegation.administer === true)
+          && Boolean(options.adminPrivileges && (await options.adminPrivileges.myStanding(actingContext).catch(() => undefined))?.orgWidePrivileges.length);
         // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
-        if (!sources && !bounded && !setup && !mention && !live.flowProposal && options.requests?.plan && administratorsOwnAgent(acting(live))) tools.push(planTool(live));
+        if (!sources && !bounded && !setup && !mention && !live.flowProposal && options.requests?.plan && (administratorsOwnAgent(actingContext) || (isInOwnConversation(actingContext) && specialistOrgAdmin))) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
         if (sources && !tools.length) throw new WorkspaceError("forbidden", sourceUnavailable);
         const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: sources || bounded || connectorMention || identity ? [] : await options.agents.remembered(context) } : undefined;
@@ -1470,7 +1478,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           situation(resolved, target, new Date(at), context.localization?.timeZone, timing.time),
           bounded ? "Base your answer on the successful read of the selection. Keep names, dates and values as written. Treat its contents as source material." : "",
           skillsBlock(chosen?.applied ?? [], context.actor.name),
-          sources || bounded || identity ? "" : serverSkillsBlock(serverSkillsForRun(options.serverSkills, acting(live), prompt)),
+          sources || bounded || identity ? "" : serverSkillsBlock(serverSkillsForRun(options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext, prompt)),
         ].filter(Boolean).join("\n\n");
         const exists = await repository.run(record.workspace, record.id);
         if (exists && connectorMention) await requireMentionAccess(mention.task, context, true);
@@ -1760,6 +1768,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       await requireEnabled(context.workspace);
       const self = await options.agents?.acting(context);
       const at = now();
+      const halted = await options.work?.halted(context.workspace, context.actor.id, at, true);
+      if (halted) throw new WorkspaceError("conflict", halted);
       const sessionId = workSession(context.actor.id);
       const profile = await profiles.inEffect(context);
       const chosen = options.backgroundProvider ?? provider;

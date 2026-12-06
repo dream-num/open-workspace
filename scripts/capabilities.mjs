@@ -21,6 +21,7 @@
 // Each file named exports modules to add to the server's, to see what the check says about them.
 import { Ajv } from "ajv";
 import { roles as coreRoles } from "../platform/core/src/access.ts";
+import { attentionLevels } from "../platform/core/src/attention.ts";
 import { PRIVILEGE_ID_PATTERN, prebuiltAdminRoles, privilegeCoversCapability } from "../platform/core/src/admin-roles.ts";
 import { actConditionProblems, actTargetProblems, capabilityActsSchema } from "../platform/core/src/capability.ts";
 import { grantVocabularyProblems, isFixtureGrantResourceKind, isGrantResourceKind } from "../platform/core/src/grant.ts";
@@ -215,6 +216,56 @@ export function resourceRoleProblems(resourceRoles, capabilities, fixtureCapabil
   return found;
 }
 
+/**
+ * Every rule broken by declared module attention kinds (BP62; Part K.3 & K.8):
+ * - Every kind must declare a valid `defaultLevel` (`P0`–`P3`), a non-empty `p0Criteria`, and a description.
+ * - Every kind with `decision: true` must declare non-empty `defaultActions`.
+ * - Kind ids must be unique across modules and prefixed with `<module>.`.
+ */
+export function attentionKindProblems(attentionKinds) {
+  const found = [];
+  const validLevels = new Set(attentionLevels);
+  const seen = new Map();
+  for (const kind of attentionKinds) {
+    if (!kind || typeof kind !== "object") {
+      found.push("attentionKinds entry must be an object");
+      continue;
+    }
+    const mod = kind.module ?? "unknown";
+    const id = typeof kind.id === "string" ? kind.id.trim() : "";
+    if (!id) {
+      found.push(`module ${mod}: attention kind is missing id`);
+      continue;
+    }
+    if (mod !== "unknown" && !id.startsWith(`${mod}.`)) {
+      found.push(`${id}: attention kind id must start with owning module prefix "${mod}."`);
+    }
+    if (seen.has(id)) {
+      found.push(`${id}: attention kind declared twice (${seen.get(id)} and ${mod})`);
+    } else {
+      seen.set(id, mod);
+    }
+    if (!validLevels.has(kind.defaultLevel)) {
+      found.push(`${id}: missing or invalid defaultLevel "${String(kind.defaultLevel)}" (expected one of ${attentionLevels.join(", ")})`);
+    }
+    if (typeof kind.decision !== "boolean") {
+      found.push(`${id}: must declare boolean decision flag`);
+    } else if (kind.decision) {
+      const actions = Array.isArray(kind.defaultActions) ? kind.defaultActions.filter((a) => typeof a === "string" && a.trim().length > 0) : [];
+      if (actions.length === 0) {
+        found.push(`${id}: decision attention kind must declare non-empty defaultActions`);
+      }
+    }
+    if (typeof kind.p0Criteria !== "string" || !kind.p0Criteria.trim()) {
+      found.push(`${id}: must declare written p0Criteria`);
+    }
+    if (typeof kind.description !== "string" || !kind.description.trim()) {
+      found.push(`${id}: must declare description`);
+    }
+  }
+  return found;
+}
+
 /** Whether an export is a server module: a manifest and a start. */
 const isModule = (value) => isObject(value) && isObject(value.manifest) && typeof value.start === "function";
 
@@ -236,6 +287,7 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
   let settings;
   let privileges = [];
   let resourceRoles = [];
+  let attentionKinds = [];
   // Started like any module, it is handed the registry and the events the server built.
   const reader = {
     manifest: { id: "capabilitycheck", version: "0.0.0", platform: PLATFORM_API, requires: [CAPABILITIES, EVENTS, SERVER_SKILLS, CONFIGURATION] },
@@ -254,6 +306,7 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
         ...platformResourceRoleMappings.map((mapping) => ({ ...mapping, module: "workspace" })),
         ...(context.modules ?? []).flatMap((manifest) => (manifest.resourceRoles ?? []).map((mapping) => ({ ...mapping, module: manifest.id }))),
       ];
+      attentionKinds = (context.modules ?? []).flatMap((manifest) => (manifest.attentionKinds ?? []).map((kind) => ({ ...kind, module: manifest.id })));
       return {};
     },
   };
@@ -281,7 +334,7 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
       await server.app.ready();
       const httpRoutes = extractHttpRoutes(server.app.swagger());
       return {
-        capabilities: registry.definitions(), fixtureCapabilities, events: events.definitions(), privileges, resourceRoles,
+        capabilities: registry.definitions(), fixtureCapabilities, events: events.definitions(), privileges, resourceRoles, attentionKinds,
         httpRoutes, skills: skills.all(), settings, variables: [...toolVariables, ...serviceVariables(root)], version,
       };
     } finally {
@@ -330,6 +383,12 @@ export async function checkCapabilities(extra = [], removeDirectory = removeTest
     return 1;
   }
   console.log(`Resource-role mappings verified: ${catalog.resourceRoles.length} resource kinds mapped onto core roles.`);
+  const brokenAttentionKinds = attentionKindProblems(catalog.attentionKinds ?? []);
+  if (brokenAttentionKinds.length) {
+    console.error(`${brokenAttentionKinds.length} attention-kind rule${brokenAttentionKinds.length === 1 ? " is" : "s are"} broken (BP62, Part K.8):\n  ${brokenAttentionKinds.join("\n  ")}`);
+    return 1;
+  }
+  console.log(`Attention kinds verified: ${(catalog.attentionKinds ?? []).length} declared attention kinds with default levels and decision actions.`);
   const { problems: broken } = checkSkills(catalog);
   if (broken.length) {
     console.error(`${broken.length} rule${broken.length === 1 ? " is" : "s are"} broken by the skills the server gives agents (scripts/skills.mjs, AGF-018):\n  ${broken.join("\n  ")}`);

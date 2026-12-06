@@ -354,6 +354,7 @@ for (const engine of engines) {
         app: "*",
         structureCapture: true,
         contentCapture: true,
+        regionalDutiesConfirmed: true,
       }, ada);
 
       const bobNoticeAfter = await ok<LearningEmployeeNotice>("models.learning.notice.get", {}, bob);
@@ -420,7 +421,7 @@ for (const engine of engines) {
       assert.equal(engEdit.captureMode, "structure_only");
 
       // Finding #12: content-only policy (structureCapture: false, contentCapture: true) with contentOptOut returns reason: "opted_out"
-      await ok("models.learning.policy.set", { scopeType: "department", scopeId: sales.id, app: "contentonlyapp", structureCapture: false, contentCapture: true }, ada);
+      await ok("models.learning.policy.set", { scopeType: "department", scopeId: sales.id, app: "contentonlyapp", structureCapture: false, contentCapture: true, regionalDutiesConfirmed: true }, ada);
       const optedOutNotice = await ok<LearningEmployeeNotice>("models.learning.optout.set", { contentOptOut: true, reason: "testing opt-out" }, bob);
       assert.equal(optedOutNotice.contentCaptureEnabled, false);
       const whileOptedOut = await ok<{ captured: boolean; captureMode?: string }>("models.learning.capture.record", {
@@ -579,8 +580,8 @@ for (const engine of engines) {
       }, bob);
 
       // Enable org-wide content capture for knowledge & office so admin ada can record org-wide cited_qa & org_style
-      await ok("models.learning.policy.set", { scopeType: "organization", app: "knowledge", structureCapture: true, contentCapture: true }, ada);
-      await ok("models.learning.policy.set", { scopeType: "organization", app: "office", structureCapture: true, contentCapture: true }, ada);
+      await ok("models.learning.policy.set", { scopeType: "organization", app: "knowledge", structureCapture: true, contentCapture: true, regionalDutiesConfirmed: true }, ada);
+      await ok("models.learning.policy.set", { scopeType: "organization", app: "office", structureCapture: true, contentCapture: true, regionalDutiesConfirmed: true }, ada);
 
       // Finding #5: cited_qa capture citing a held Drive file is excluded!
       await ok("models.learning.capture.record", {

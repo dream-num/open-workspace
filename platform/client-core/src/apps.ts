@@ -185,7 +185,7 @@ export interface AppManifest {
    */
   count?: () => Promise<number>;
   /** Opened from the account menu when available, in place of a tile in the launcher. */
-  account?: () => boolean;
+  account?: (workspace?: { role?: string }) => boolean;
   /**
    * A control the app keeps in every product's header, before the launcher, as the bell of notifications is. It is
    * shown with the first page, so the app wraps it in `lazy` and it draws nothing until it knows it has something.

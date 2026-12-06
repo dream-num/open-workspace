@@ -166,6 +166,17 @@ export interface AuditRecord {
     ruleExecution?: AuditRuleExecutionOperation;
     /** Takeout / Data Export lifecycle metadata (BP37; AUD-BP-006): export id, scope, stage and apps. */
     takeout?: AuditTakeoutOperation;
+    /** Regional legal duty confirmation metadata recorded when learning content capture changes (BP59; Part L.6). */
+    learningConsent?: {
+      scopeType: string;
+      scopeId: string;
+      app: string;
+      structureCapture: boolean;
+      contentCapture: boolean;
+      regionalDutiesConfirmed: boolean;
+      euWorksCouncilConfirmed: boolean;
+      jpAppiNoticeConfirmed: boolean;
+    };
   };
 }
 

@@ -1472,28 +1472,58 @@ export function createLearningService(options: LearningServiceOptions): Learning
     }, async (input, context) => {
       requireAdmin(context);
       const minSize = await getMinimumGroupSize(minimumGroupSize?.(), context.workspace);
+      let visibleDepartmentIds: Set<string> | undefined;
       if (memberships) {
         const departmentId = input.departmentId?.trim() || undefined;
-        let headcount: number;
+        const hasOrgMembers = Boolean(memberships.listMembersForReview || memberships.memberIds);
+        const allMembers = memberships.listMembersForReview
+          ? await memberships.listMembersForReview(context.workspace)
+          : [];
+        const activeMembers = allMembers.filter((m) => m.state === "active" && m.role !== "guest");
+        const orgPool = new Set(
+          activeMembers.length > 0
+            ? activeMembers.map((m) => m.userId)
+            : (await memberships.memberIds?.(context.workspace) ?? []),
+        );
+        const allDepts = memberships.listDepartments ? await memberships.listDepartments(context.workspace) : undefined;
+        let suppressedDeptIds: Set<string> | undefined;
+        if (allDepts !== undefined) {
+          type DeptMaskRow = { departmentId: string; headcount: number; suppressed: boolean; minimumGroupSize: number };
+          const rawEntries: { row: DeptMaskRow; userIds: Set<string>; suppress: () => DeptMaskRow }[] = [];
+          for (const dept of allDepts) {
+            const deptUsersRaw = await memberships.departmentMemberUserIds?.(context.workspace, dept.id, true) ?? [];
+            const deptUserSet = new Set(hasOrgMembers ? deptUsersRaw.filter((u) => orgPool.has(u)) : deptUsersRaw);
+            const suppressed = deptUserSet.size < minSize;
+            rawEntries.push({
+              row: { departmentId: dept.id, headcount: deptUserSet.size, suppressed, minimumGroupSize: minSize },
+              userIds: deptUserSet,
+              suppress: () => ({ departmentId: dept.id, headcount: deptUserSet.size, suppressed: true, minimumGroupSize: minSize }),
+            });
+          }
+          const evaluated = applyComplementarySuppression(orgPool, minSize, rawEntries);
+          suppressedDeptIds = new Set(evaluated.filter((r) => r.suppressed).map((r) => r.departmentId));
+          visibleDepartmentIds = new Set(evaluated.filter((r) => !r.suppressed).map((r) => r.departmentId));
+        }
+
         if (departmentId) {
           if (memberships.departmentExists && !(await memberships.departmentExists(context.workspace, departmentId))) {
             throw notFound(`Department "${departmentId}" does not exist or is archived.`);
           }
           const deptUsers = await memberships.departmentMemberUserIds?.(context.workspace, departmentId, true) ?? [];
-          headcount = new Set(deptUsers).size;
-        } else {
-          const allMembers = memberships.listMembersForReview
-            ? await memberships.listMembersForReview(context.workspace)
-            : [];
-          const activeMembers = allMembers.filter((m) => m.state === "active" && m.role !== "guest");
-          headcount = activeMembers.length > 0
-            ? activeMembers.length
-            : (await memberships.memberIds?.(context.workspace) ?? []).length;
-        }
-        if (headcount < minSize) {
+          const headcount = new Set(hasOrgMembers ? deptUsers.filter((u) => orgPool.has(u)) : deptUsers).size;
+          if (headcount < minSize || suppressedDeptIds?.has(departmentId)) {
+            return {
+              captures: [],
+              headcount,
+              suppressed: true,
+              minimumGroupSize: minSize,
+              message: smallGroupMessage(minSize),
+            };
+          }
+        } else if (orgPool.size < minSize) {
           return {
             captures: [],
-            headcount,
+            headcount: orgPool.size,
             suppressed: true,
             minimumGroupSize: minSize,
             message: smallGroupMessage(minSize),
@@ -1507,7 +1537,13 @@ export function createLearningService(options: LearningServiceOptions): Learning
       return {
         suppressed: false,
         minimumGroupSize: minSize,
-        captures: list.map(({ content, userId: _strippedUserId, ...metadata }) => ({ ...metadata, hasContent: Boolean(content) })),
+        captures: list.map(({ content, userId: _strippedUserId, ...metadata }) => {
+          const out = { ...metadata, hasContent: Boolean(content) };
+          if (visibleDepartmentIds && out.departmentId && !visibleDepartmentIds.has(out.departmentId)) {
+            delete out.departmentId;
+          }
+          return out;
+        }),
       };
     }),
 

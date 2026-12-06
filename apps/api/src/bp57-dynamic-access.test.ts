@@ -205,6 +205,74 @@ test("S.1 validateMinimumGroupSize, suppressSmallGroup & complementary suppressi
   assert.equal(compRows.find((r) => r.id === "small")!.suppressed, true);
   assert.equal(compRows.find((r) => r.id === "large")!.suppressed, true, "single visible complement must be complementarily suppressed when remainder < minSize");
   assert.equal(compRows.find((r) => r.id === "large")!.metric, undefined);
+
+  // Round 2 item #2: parent-child strict-subset differencing —
+  // /Sales(6) + /Engineering(10) -> {/Platform(7), /Security(3)} at min=5:
+  // /Engineering - /Platform = /Security(3) < 5 => /Platform must be complementarily suppressed,
+  // while /Engineering(10) and unrelated sibling /Sales(6) remain visible!
+  const salesUsers = new Set(["s1", "s2", "s3", "s4", "s5", "s6"]);
+  const platformUsers = new Set(["p1", "p2", "p3", "p4", "p5", "p6", "p7"]);
+  const securityUsers = new Set(["sec1", "sec2", "sec3"]);
+  const engUsers = new Set([...platformUsers, ...securityUsers]);
+  const treeOverall = new Set([...salesUsers, ...engUsers]);
+  const treeRows = applyComplementarySuppression<CompRow>(treeOverall, 5, [
+    {
+      row: { id: "sales", suppressed: false, headcount: 6, metric: 60 },
+      userIds: salesUsers,
+      suppress: () => ({ id: "sales", suppressed: true, headcount: 6, minimumGroupSize: 5, message: "Suppressed for privacy" }),
+    },
+    {
+      row: { id: "engineering", suppressed: false, headcount: 10, metric: 100 },
+      userIds: engUsers,
+      suppress: () => ({ id: "engineering", suppressed: true, headcount: 10, minimumGroupSize: 5, message: "Suppressed for privacy" }),
+    },
+    {
+      row: { id: "platform", suppressed: false, headcount: 7, metric: 70 },
+      userIds: platformUsers,
+      suppress: () => ({ id: "platform", suppressed: true, headcount: 7, minimumGroupSize: 5, message: "Suppressed for privacy" }),
+    },
+    {
+      row: { id: "security", suppressed: true, headcount: 3, minimumGroupSize: 5, message: "Fewer than 5 people" },
+      userIds: securityUsers,
+      suppress: () => ({ id: "security", suppressed: true, headcount: 3, minimumGroupSize: 5, message: "Fewer than 5 people" }),
+    },
+  ]);
+  assert.equal(treeRows.find((r) => r.id === "security")!.suppressed, true);
+  assert.equal(treeRows.find((r) => r.id === "platform")!.suppressed, true, "/Platform(7) must be complementarily suppressed so /Engineering(10) - /Platform(7) cannot expose /Security(3)");
+  assert.equal(treeRows.find((r) => r.id === "platform")!.metric, undefined);
+  assert.equal(treeRows.find((r) => r.id === "engineering")!.suppressed, false, "/Engineering(10) must remain visible once /Platform(7) is suppressed");
+  assert.equal(treeRows.find((r) => r.id === "sales")!.suppressed, false, "unrelated sibling /Sales(6) must remain visible");
+
+  // Multi-department overlap with parentResidual === 0: P(12) covered by C1(7) ∪ C2(7) overlapping on suppressed S(2) -> must suppress one child.
+  const overlapP = new Set(["o1", "o2", "o3", "o4", "o5", "o6", "o7", "o8", "o9", "o10", "o11", "o12"]);
+  const overlapC1 = new Set(["o1", "o2", "o3", "o4", "o5", "o6", "o7"]);
+  const overlapC2 = new Set(["o6", "o7", "o8", "o9", "o10", "o11", "o12"]);
+  const overlapS = new Set(["o6", "o7"]);
+  const overlapRows = applyComplementarySuppression<CompRow>(overlapP, 5, [
+    {
+      row: { id: "p", suppressed: false, headcount: 12, metric: 120 },
+      userIds: overlapP,
+      suppress: () => ({ id: "p", suppressed: true, headcount: 12, minimumGroupSize: 5 }),
+    },
+    {
+      row: { id: "c1", suppressed: false, headcount: 7, metric: 70 },
+      userIds: overlapC1,
+      suppress: () => ({ id: "c1", suppressed: true, headcount: 7, minimumGroupSize: 5 }),
+    },
+    {
+      row: { id: "c2", suppressed: false, headcount: 7, metric: 70 },
+      userIds: overlapC2,
+      suppress: () => ({ id: "c2", suppressed: true, headcount: 7, minimumGroupSize: 5 }),
+    },
+    {
+      row: { id: "s", suppressed: true, headcount: 2, minimumGroupSize: 5 },
+      userIds: overlapS,
+      suppress: () => ({ id: "s", suppressed: true, headcount: 2, minimumGroupSize: 5 }),
+    },
+  ]);
+  assert.equal(overlapRows.find((r) => r.id === "p")!.suppressed, false);
+  assert.equal(overlapRows.find((r) => r.id === "c1")!.suppressed, true, "overlapping child must be suppressed when C1 + C2 - P would expose S(2)");
+  assert.equal(overlapRows.find((r) => r.id === "c2")!.suppressed, false, "remaining complement |P \\ C2| = 5 >= 5 is safe");
 });
 
 // ============================================================================
@@ -1176,12 +1244,15 @@ for (const engine of engines) test(`${engine}: adversarial security regressions 
     "learning stats byDepartment must also apply complementary suppression",
   );
 
-  // Finding #2b: `models.learning.capture.list` strips `userId` and suppresses when cohort < minSize!
+  // Finding #2b & Round 2 #1: `models.learning.capture.list` strips `userId` AND strips `departmentId`
+  // of any suppressed or complementarily suppressed department, and suppresses direct cohort queries < minSize!
   const orgCaptures = await ok<{ suppressed: boolean; captures: Record<string, unknown>[] }>("models.learning.capture.list", {}, owner);
   assert.equal(orgCaptures.suppressed, false);
   assert.ok(orgCaptures.captures.length >= 3);
   for (const row of orgCaptures.captures) {
     assert.equal("userId" in row, false, "models.learning.capture.list must strip userId");
+    assert.notEqual(row.departmentId, eng.id, "models.learning.capture.list({}) must not leak departmentId of suppressed < minSize department");
+    assert.notEqual(row.departmentId, sales.id, "models.learning.capture.list({}) must not leak departmentId of complementarily suppressed department");
   }
   const smallCaptures = await ok<{ suppressed: boolean; headcount: number; captures: unknown[] }>(
     "models.learning.capture.list",
@@ -1191,6 +1262,14 @@ for (const engine of engines) test(`${engine}: adversarial security regressions 
   assert.equal(smallCaptures.suppressed, true, "models.learning.capture.list must suppress cohorts < minSize");
   assert.equal(smallCaptures.headcount, 4);
   assert.deepEqual(smallCaptures.captures, []);
+  const compSalesCaptures = await ok<{ suppressed: boolean; headcount: number; captures: unknown[] }>(
+    "models.learning.capture.list",
+    { departmentId: sales.id },
+    owner,
+  );
+  assert.equal(compSalesCaptures.suppressed, true, "models.learning.capture.list must also suppress complementarily suppressed department");
+  assert.equal(compSalesCaptures.headcount, 7);
+  assert.deepEqual(compSalesCaptures.captures, []);
 
   // Finding #2c: Small second org (only 2 active members < 10) is suppressed at top level on trends, apps, and capture.list!
   await organization("tiny-org", "Tiny Org");

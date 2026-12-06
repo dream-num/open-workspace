@@ -79,13 +79,37 @@ export function suppressSmallGroup<T extends Record<string, unknown>>(
   };
 }
 
+function isStrictSubset(child: ReadonlySet<string>, parent: ReadonlySet<string>): boolean {
+  if (child.size === 0 || child.size >= parent.size) return false;
+  for (const uid of child) {
+    if (!parent.has(uid)) return false;
+  }
+  return true;
+}
+
+function isSubset(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size > b.size) return false;
+  for (const uid of a) {
+    if (!b.has(uid)) return false;
+  }
+  return true;
+}
+
+function setsOverlap(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  for (const uid of a) {
+    if (b.has(uid)) return true;
+  }
+  return false;
+}
+
 /**
  * Complementary suppression for Part S.1 department breakdowns:
- * When an aggregate breakdown (`rows`) contains suppressed rows (or leaves unassigned people outside the
- * unsuppressed rows) such that `overallUsers \ unsuppressedUsers` has strictly between `1` and `minSize - 1`
- * people, subtracting the unsuppressed rows from the overall total would expose metrics for a small group.
- * Iteratively suppresses the smallest remaining unsuppressed row until either the hidden residual reaches
- * `>= minSize` (or `0`) or no unsuppressed rows remain.
+ * 1. Parent-child strict-subset pass (bottom-up): for every visible row `P` with visible strict-subset rows
+ *    `C_i ⊂ P`, ensures subtracting `⋃ C_i` (or any single `C_i`) from `P` never leaves between `1` and `minSize - 1`
+ *    people exposed, and ensures no non-empty suppressed strict subset `S ⊂ P` is exposed via overlapping visible children.
+ * 2. Top-level residual pass: ensures `overallUsers \ ⋃ visibleUsers` is never strictly between `1` and `minSize - 1`
+ *    people without falsely suppressing unrelated siblings when suppressed rows are absorbed inside a larger visible ancestor.
+ * Repeats both passes until a fixed point is reached.
  */
 export function applyComplementarySuppression<
   Row extends { suppressed: boolean; headcount: number; minimumGroupSize?: number; message?: string },
@@ -102,36 +126,100 @@ export function applyComplementarySuppression<
   }
   if (suppressedIdx.size === 0 && overallUserIds.size === 0) return out;
 
-  const hiddenCount = (): number => {
-    const visibleUsers = new Set<string>();
-    for (let i = 0; i < rows.length; i += 1) {
-      if (suppressedIdx.has(i)) continue;
-      for (const uid of rows[i]!.userIds) visibleUsers.add(uid);
-    }
-    let hidden = 0;
-    for (const uid of overallUserIds) {
-      if (!visibleUsers.has(uid)) hidden += 1;
-    }
-    return hidden;
+  const suppressIndex = (idx: number) => {
+    suppressedIdx.add(idx);
+    out[idx] = rows[idx]!.suppress();
   };
 
   while (true) {
-    // Find remaining unsuppressed rows.
-    const candidates: number[] = [];
+    let changed = false;
+
+    // 1. Parent-child strict-subset pass (smallest parent first = bottom-up through department trees).
+    const visibleParents: number[] = [];
     for (let i = 0; i < rows.length; i += 1) {
-      if (!suppressedIdx.has(i)) candidates.push(i);
+      if (!suppressedIdx.has(i)) visibleParents.push(i);
     }
-    if (candidates.length === 0) break;
-    const residual = hiddenCount();
-    // Safe if 0 people are hidden AND no suppressed row has > 0 members, OR residual >= effectiveFloor.
-    const hasNonEmptySuppressed = [...suppressedIdx].some((idx) => rows[idx]!.userIds.size > 0);
-    if (residual >= effectiveFloor) break;
-    if (residual === 0 && !hasNonEmptySuppressed) break;
-    // Suppress the smallest remaining unsuppressed row (ties broken deterministically by index).
-    candidates.sort((a, b) => rows[a]!.row.headcount - rows[b]!.row.headcount || a - b);
-    const victim = candidates[0]!;
-    suppressedIdx.add(victim);
-    out[victim] = rows[victim]!.suppress();
+    visibleParents.sort((a, b) => rows[a]!.userIds.size - rows[b]!.userIds.size || a - b);
+
+    for (const pIdx of visibleParents) {
+      if (suppressedIdx.has(pIdx)) continue;
+      const parentSet = rows[pIdx]!.userIds;
+      if (parentSet.size === 0) continue;
+
+      while (true) {
+        const visibleChildren: number[] = [];
+        for (let cIdx = 0; cIdx < rows.length; cIdx += 1) {
+          if (cIdx === pIdx || suppressedIdx.has(cIdx)) continue;
+          if (isStrictSubset(rows[cIdx]!.userIds, parentSet)) visibleChildren.push(cIdx);
+        }
+        if (visibleChildren.length === 0) break;
+
+        const covered = new Set<string>();
+        for (const cIdx of visibleChildren) {
+          for (const uid of rows[cIdx]!.userIds) covered.add(uid);
+        }
+        let parentResidual = 0;
+        for (const uid of parentSet) {
+          if (!covered.has(uid)) parentResidual += 1;
+        }
+
+        const maximalChildren = visibleChildren.filter(
+          (cIdx) => !visibleChildren.some((other) => other !== cIdx && isStrictSubset(rows[cIdx]!.userIds, rows[other]!.userIds)),
+        );
+        const violatesResidual = parentResidual > 0 && parentResidual < effectiveFloor;
+        const singleChildViolators = visibleChildren.filter((cIdx) => parentSet.size - rows[cIdx]!.userIds.size < effectiveFloor);
+
+        let violatesSuppressedZeroResidual = false;
+        if (!violatesResidual && singleChildViolators.length === 0 && parentResidual === 0) {
+          for (const sIdx of suppressedIdx) {
+            const sSet = rows[sIdx]!.userIds;
+            if (!isStrictSubset(sSet, parentSet)) continue;
+            const intersecting = maximalChildren.filter((cIdx) => setsOverlap(sSet, rows[cIdx]!.userIds));
+            const cleanlyAbsorbed = intersecting.length === 1 && isSubset(sSet, rows[intersecting[0]!]!.userIds);
+            if (!cleanlyAbsorbed) {
+              violatesSuppressedZeroResidual = true;
+              break;
+            }
+          }
+        }
+
+        if (!violatesResidual && singleChildViolators.length === 0 && !violatesSuppressedZeroResidual) break;
+
+        const pool = !violatesResidual && singleChildViolators.length > 0
+          ? singleChildViolators
+          : (maximalChildren.length > 0 ? maximalChildren : visibleChildren);
+        pool.sort((a, b) => rows[a]!.row.headcount - rows[b]!.row.headcount || a - b);
+        suppressIndex(pool[0]!);
+        changed = true;
+      }
+    }
+
+    // 2. Top-level pass against overallUserIds: only suppress when 0 < residual < effectiveFloor.
+    const remainingVisible: number[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      if (!suppressedIdx.has(i)) remainingVisible.push(i);
+    }
+    if (remainingVisible.length === 0) break;
+
+    const visibleUsers = new Set<string>();
+    for (const idx of remainingVisible) {
+      for (const uid of rows[idx]!.userIds) visibleUsers.add(uid);
+    }
+    let residual = 0;
+    for (const uid of overallUserIds) {
+      if (!visibleUsers.has(uid)) residual += 1;
+    }
+    if (residual > 0 && residual < effectiveFloor) {
+      const maximalVisible = remainingVisible.filter(
+        (idx) => !remainingVisible.some((other) => other !== idx && isStrictSubset(rows[idx]!.userIds, rows[other]!.userIds)),
+      );
+      const pool = maximalVisible.length > 0 ? maximalVisible : remainingVisible;
+      pool.sort((a, b) => rows[a]!.row.headcount - rows[b]!.row.headcount || a - b);
+      suppressIndex(pool[0]!);
+      changed = true;
+    }
+
+    if (!changed) break;
   }
   return out;
 }

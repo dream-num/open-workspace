@@ -320,13 +320,13 @@ for (const engine of engines) {
       }
 
       // Real Copilot run as carol (Engineering) automatically leaves a structure-only trajectory capture with modelId & provider (Finding #10)!
-      // Under Part S.1, `models.learning.capture.list` strips per-person `userId` and returns anonymized department-scoped metadata.
+      // Under Part S.1, `models.learning.capture.list` strips per-person `userId` AND strips `departmentId` of suppressed (< minSize) departments.
       await ok<{ id: string }>("copilot.run.start", { prompt: "Summarize my day without disclosing content." }, carol);
-      let carolAutoCapture: { kind: string; departmentId?: string; captureMode: string; modelId?: string; provider?: string; hasContent: boolean; content?: unknown; userId?: unknown } | undefined;
+      let carolAutoCapture: { id: string; kind: string; departmentId?: string; captureMode: string; modelId?: string; provider?: string; hasContent: boolean; content?: unknown; userId?: unknown } | undefined;
       for (let i = 0; i < 100; i++) {
-        const list = await ok<{ captures: { kind: string; departmentId?: string; captureMode: string; modelId?: string; provider?: string; hasContent: boolean; content?: unknown; userId?: unknown }[] }>(
+        const list = await ok<{ captures: { id: string; kind: string; departmentId?: string; captureMode: string; modelId?: string; provider?: string; hasContent: boolean; content?: unknown; userId?: unknown }[] }>(
           "models.learning.capture.list", {}, ada);
-        const match = list.captures.find((c) => c.departmentId === eng.id && c.kind === "trajectory");
+        const match = list.captures.find((c) => c.id !== cap2.id && c.kind === "trajectory");
         if (match) {
           carolAutoCapture = match;
           break;
@@ -335,6 +335,7 @@ for (const engine of engines) {
       }
       assert.ok(carolAutoCapture, "Finished Copilot run must automatically push a structure-only trajectory capture");
       assert.equal("userId" in carolAutoCapture, false, "models.learning.capture.list must never expose per-person userId (Part S.1)");
+      assert.equal("departmentId" in carolAutoCapture, false, "models.learning.capture.list must strip departmentId for suppressed < minSize departments (Part S.1)");
       assert.equal(carolAutoCapture.captureMode, "structure_only");
       assert.equal(carolAutoCapture.hasContent, false);
       assert.equal(carolAutoCapture.content, undefined);

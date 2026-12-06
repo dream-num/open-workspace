@@ -240,7 +240,7 @@ export function sessionControl(options: SessionControlOptions): Capability[] {
       }
     }
     if (!fullAdmin && adminPrivileges) {
-      const targetAssignments = await adminPrivileges.assignmentsForUser(context.workspace, user);
+      const targetAssignments = await adminPrivileges.assignmentsForUser(context.workspace, user, { includeInactive: true });
       for (const assignment of targetAssignments) {
         await adminPrivileges.assertCanManageAssignment(context, assignment);
       }

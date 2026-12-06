@@ -173,7 +173,7 @@ function rules(repository: OrganizationRepository, adminPrivileges?: AdminPrivil
         throw deny("Only an organization owner or Super administrator can assign, modify, suspend, or remove an organization administrator.");
       }
       if (!fullAdmin && txPrivs) {
-        const targetAssignments = await txPrivs.assignmentsForUser(context.workspace, target);
+        const targetAssignments = await txPrivs.assignmentsForUser(context.workspace, target, { includeInactive: true });
         for (const assignment of targetAssignments) {
           await txPrivs.assertCanManageAssignment(context, assignment);
         }

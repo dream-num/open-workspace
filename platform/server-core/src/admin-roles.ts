@@ -192,8 +192,8 @@ export interface AdminPrivilegeService {
   getRole(workspace: string, id: string): Promise<AdminRole | undefined>;
   /** Lists all scoped admin role assignments in `workspace`, enriched with role and principal display details. */
   listAssignments(workspace: string): Promise<AdminRoleAssignment[]>;
-  /** Lists active role assignments applying to `userId` (direct or via groups) in `workspace`. */
-  assignmentsForUser(workspace: string, userId: string): Promise<AdminRoleAssignment[]>;
+  /** Lists role assignments applying to `userId` (direct or via groups) in `workspace`. Set `includeInactive` when inspecting a suspended target for privilege protection. */
+  assignmentsForUser(workspace: string, userId: string, options?: { includeInactive?: boolean }): Promise<AdminRoleAssignment[]>;
   /** Evaluates whether `context` holds a declared privilege covering `definition` (and `input`). */
   evaluate(
     context: ExecutionContext,
@@ -463,9 +463,11 @@ export function createAdminPrivilegeService(options: {
       workspace: string,
       userId: string,
       snapshot: WorkspaceSnapshot,
+      lookupOptions?: { includeInactive?: boolean },
     ): Promise<{ assignment: AdminRoleAssignment; role: AdminRole | undefined; privileges: string[] }[]> {
       const member = await dir.member(workspace, userId);
-      if (!member || member.state !== "active" || member.role === "guest") return [];
+      if (!member || member.role === "guest") return [];
+      if (!lookupOptions?.includeInactive && member.state !== "active") return [];
       const groups = await dir.groupsOf(workspace, userId);
       const groupSet = new Set(groups);
       const matched: { assignment: AdminRoleAssignment; role: AdminRole | undefined; privileges: string[] }[] = [];
@@ -570,9 +572,9 @@ export function createAdminPrivilegeService(options: {
         });
       },
 
-      async assignmentsForUser(workspace, userId) {
+      async assignmentsForUser(workspace, userId, lookupOptions) {
         const snapshot = await getSnapshot(workspace);
-        const matched = await activeUserAssignments(workspace, userId, snapshot);
+        const matched = await activeUserAssignments(workspace, userId, snapshot, lookupOptions);
         return matched.map(({ assignment, role, privileges }) => ({
           ...assignment,
           ...(role ? { roleName: role.name, rolePrebuilt: role.prebuilt } : {}),

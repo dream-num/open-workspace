@@ -17,6 +17,7 @@ import type { AdminScopeTarget } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
   type AdminPrivilegeService,
+  type AdminRoleDirectory,
   type AdminRoleRepository,
 } from "@open-workspace/server-core/admin-roles";
 import { noteAudit } from "@open-workspace/server-core/audit";
@@ -28,6 +29,41 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
  * Administrator privilege catalog, prebuilt/custom admin roles, and scoped role assignments
  * (BP57 Step A; decision 0076; ROL-BP-001 to ROL-BP-004).
  */
+
+type TxDirectory = AdminRoleRepository & AdminRoleDirectory & {
+  group?(workspace: string, id: string): Promise<{ id: string } | undefined>;
+  groupSettings?(workspace: string, id: string): Promise<{ joinPolicy?: string } | undefined>;
+  groupMembers?(workspace: string, id: string): Promise<{ kind: string; id: string }[]>;
+  department?(workspace: string, id: string): Promise<{ id: string; state: string } | undefined>;
+};
+
+function isTxDirectory(tx: AdminRoleRepository): tx is TxDirectory {
+  const candidate = tx as Partial<AdminRoleDirectory>;
+  return typeof candidate.member === "function"
+    && typeof candidate.members === "function"
+    && typeof candidate.groups === "function"
+    && typeof candidate.groupsOf === "function"
+    && typeof candidate.departments === "function"
+    && typeof candidate.allMemberDepartments === "function";
+}
+
+async function txGroupTreeAllowsSelfJoin(tx: TxDirectory, workspace: string, groupId: string): Promise<boolean> {
+  if (!tx.groupSettings || !tx.groupMembers) return false;
+  const visited = new Set<string>();
+  const queue: string[] = [groupId];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    const settings = await tx.groupSettings(workspace, current);
+    if (settings && settings.joinPolicy && settings.joinPolicy !== "invited_only") return true;
+    const members = await tx.groupMembers(workspace, current);
+    for (const member of members) {
+      if (member.kind === "group" && !visited.has(member.id)) queue.push(member.id);
+    }
+  }
+  return false;
+}
 
 function normalizeTargets(raw: readonly { departmentId: string; includeDescendants?: boolean }[] | undefined): AdminScopeTarget[] {
   const byDept = new Map<string, AdminScopeTarget>();
@@ -114,29 +150,30 @@ export function adminRoleServiceCapabilities(options: {
           throw new WorkspaceError("invalid_input", `Role description must be at most ${ADMIN_ROLE_DESCRIPTION_MAX} characters.`);
         }
         const uniquePrivs = [...new Set(input.privileges.map((p) => p.trim()).filter(Boolean))];
-        await service.assertCanAuthorRole(context, uniquePrivs);
-
-        const existingRoles = await service.listRoles(context.workspace);
-        if (existingRoles.some((r) => r.name.toLowerCase() === name.toLowerCase())) {
-          throw new WorkspaceError("conflict", `An administrator role named "${name}" already exists.`);
-        }
-
         const timestamp = now();
-        const departmentScopable = uniquePrivs.every((id) => service.privilege(id)?.departmentScopable === true);
-        const created: AdminRole = {
-          id: randomUUID(),
-          workspaceId: context.workspace,
-          name,
-          description,
-          prebuilt: false,
-          privileges: uniquePrivs,
-          departmentScopable,
-          createdAt: timestamp,
-          createdBy: context.actor.id,
-          updatedAt: timestamp,
-          version: 1,
-        };
         const result = await runTx(store, async (tx) => {
+          const txService = isTxDirectory(tx) ? service.withStore(tx) : service;
+          await txService.assertCanAuthorRole(context, uniquePrivs);
+
+          const existingRoles = await txService.listRoles(context.workspace);
+          if (existingRoles.some((r) => r.name.toLowerCase() === name.toLowerCase())) {
+            throw new WorkspaceError("conflict", `An administrator role named "${name}" already exists.`);
+          }
+
+          const departmentScopable = uniquePrivs.every((id) => txService.privilege(id)?.departmentScopable === true);
+          const created: AdminRole = {
+            id: randomUUID(),
+            workspaceId: context.workspace,
+            name,
+            description,
+            prebuilt: false,
+            privileges: uniquePrivs,
+            departmentScopable,
+            createdAt: timestamp,
+            createdBy: context.actor.id,
+            updatedAt: timestamp,
+            version: 1,
+          };
           const saved = await tx.createAdminRole(created);
           const hydrated: AdminRole = { ...saved, prebuilt: false, departmentScopable };
           await events?.publish(context, adminRoleEvents.roleChanged.type, {
@@ -164,54 +201,56 @@ export function adminRoleServiceCapabilities(options: {
         if (isPrebuiltAdminRoleId(input.id)) {
           throw new WorkspaceError("forbidden", "Prebuilt administrator roles are read-only and cannot be modified.");
         }
-        const existing = await store.adminRole(context.workspace, input.id);
-        if (!existing) throw new WorkspaceError("not_found", "There is no such custom administrator role in this organization.");
-        if (input.expectedVersion !== undefined && existing.version !== input.expectedVersion) {
-          throw new WorkspaceError("conflict", "That admin role was changed by someone else. Read it again and retry.");
-        }
-
-        // Caller must hold both the role's existing privileges and any newly added privileges.
-        const nextPrivileges = input.privileges
-          ? [...new Set(input.privileges.map((p) => p.trim()).filter(Boolean))]
-          : existing.privileges;
-        await service.assertCanAuthorRole(context, existing.privileges);
-        await service.assertCanAuthorRole(context, nextPrivileges);
-
-        const nextName = input.name !== undefined ? input.name.trim() : existing.name;
-        if (!nextName || nextName.length > ADMIN_ROLE_NAME_MAX) {
-          throw new WorkspaceError("invalid_input", `Role name must be between 1 and ${ADMIN_ROLE_NAME_MAX} characters.`);
-        }
-        const nextDescription = input.description !== undefined ? input.description.trim() : existing.description;
-        if (nextDescription.length > ADMIN_ROLE_DESCRIPTION_MAX) {
-          throw new WorkspaceError("invalid_input", `Role description must be at most ${ADMIN_ROLE_DESCRIPTION_MAX} characters.`);
-        }
-
-        const allRoles = await service.listRoles(context.workspace);
-        if (allRoles.some((r) => r.id !== existing.id && r.name.toLowerCase() === nextName.toLowerCase())) {
-          throw new WorkspaceError("conflict", `An administrator role named "${nextName}" already exists.`);
-        }
-
-        const departmentScopable = nextPrivileges.every((id) => service.privilege(id)?.departmentScopable === true);
-        const roleAssignments = (await store.adminRoleAssignments(context.workspace)).filter((a) => a.roleId === existing.id);
-        if (!departmentScopable && roleAssignments.some((a) => a.scopeKind === "department")) {
-          throw new WorkspaceError("conflict", "This custom role has department-scoped assignments and cannot include organization-only privileges.");
-        }
-        // Caller must be allowed to manage every existing assignment AND grant the new privileges at each assignment's scope (ROL-BP-004).
-        for (const assignment of roleAssignments) {
-          await service.assertCanManageAssignment(context, assignment);
-          await service.assertCanGrant(context, nextPrivileges, assignment.scopeKind, assignment.scopes);
-        }
-
-        const updated: AdminRole = {
-          ...existing,
-          name: nextName,
-          description: nextDescription,
-          privileges: nextPrivileges,
-          departmentScopable,
-          updatedAt: now(),
-          version: existing.version + 1,
-        };
         const result = await runTx(store, async (tx) => {
+          const txService = isTxDirectory(tx) ? service.withStore(tx) : service;
+          const existing = await tx.adminRole(context.workspace, input.id);
+          if (!existing) throw new WorkspaceError("not_found", "There is no such custom administrator role in this organization.");
+          if (input.expectedVersion !== undefined && existing.version !== input.expectedVersion) {
+            throw new WorkspaceError("conflict", "That admin role was changed by someone else. Read it again and retry.");
+          }
+
+          // Caller must hold both the role's existing privileges and any newly added privileges.
+          const nextPrivileges = input.privileges
+            ? [...new Set(input.privileges.map((p) => p.trim()).filter(Boolean))]
+            : existing.privileges;
+          await txService.assertCanAuthorRole(context, existing.privileges);
+          await txService.assertCanAuthorRole(context, nextPrivileges);
+
+          const nextName = input.name !== undefined ? input.name.trim() : existing.name;
+          if (!nextName || nextName.length > ADMIN_ROLE_NAME_MAX) {
+            throw new WorkspaceError("invalid_input", `Role name must be between 1 and ${ADMIN_ROLE_NAME_MAX} characters.`);
+          }
+          const nextDescription = input.description !== undefined ? input.description.trim() : existing.description;
+          if (nextDescription.length > ADMIN_ROLE_DESCRIPTION_MAX) {
+            throw new WorkspaceError("invalid_input", `Role description must be at most ${ADMIN_ROLE_DESCRIPTION_MAX} characters.`);
+          }
+
+          const allRoles = await txService.listRoles(context.workspace);
+          if (allRoles.some((r) => r.id !== existing.id && r.name.toLowerCase() === nextName.toLowerCase())) {
+            throw new WorkspaceError("conflict", `An administrator role named "${nextName}" already exists.`);
+          }
+
+          const departmentScopable = nextPrivileges.every((id) => txService.privilege(id)?.departmentScopable === true);
+          const roleAssignments = (await tx.adminRoleAssignments(context.workspace)).filter((a) => a.roleId === existing.id);
+          if (!departmentScopable && roleAssignments.some((a) => a.scopeKind === "department")) {
+            throw new WorkspaceError("conflict", "This custom role has department-scoped assignments and cannot include organization-only privileges.");
+          }
+          // Caller must hold admin.roles.manage, existing privileges, and new privileges at every existing assignment's scope (ROL-BP-004).
+          for (const assignment of roleAssignments) {
+            await txService.assertCanGrant(context, ["admin.roles.manage"], assignment.scopeKind, assignment.scopes);
+            await txService.assertCanManageAssignment(context, assignment);
+            await txService.assertCanGrant(context, nextPrivileges, assignment.scopeKind, assignment.scopes);
+          }
+
+          const updated: AdminRole = {
+            ...existing,
+            name: nextName,
+            description: nextDescription,
+            privileges: nextPrivileges,
+            departmentScopable,
+            updatedAt: now(),
+            version: existing.version + 1,
+          };
           const saved = await tx.updateAdminRole(updated, input.expectedVersion);
           const hydrated: AdminRole = { ...saved, prebuilt: false, departmentScopable };
           await events?.publish(context, adminRoleEvents.roleChanged.type, {
@@ -239,16 +278,17 @@ export function adminRoleServiceCapabilities(options: {
         if (isPrebuiltAdminRoleId(id)) {
           throw new WorkspaceError("forbidden", "Prebuilt administrator roles are read-only and cannot be deleted.");
         }
-        const existing = await store.adminRole(context.workspace, id);
-        if (!existing) throw new WorkspaceError("not_found", "There is no such custom administrator role in this organization.");
-        await service.assertCanAuthorRole(context, existing.privileges);
-        // Deleting a role revokes all its assignments; caller must be authorized to manage every existing assignment.
-        const roleAssignments = (await store.adminRoleAssignments(context.workspace)).filter((a) => a.roleId === existing.id);
-        for (const assignment of roleAssignments) {
-          await service.assertCanManageAssignment(context, assignment);
-        }
-
         const { deleted, revokedAssignments } = await runTx(store, async (tx) => {
+          const txService = isTxDirectory(tx) ? service.withStore(tx) : service;
+          const existing = await tx.adminRole(context.workspace, id);
+          if (!existing) throw new WorkspaceError("not_found", "There is no such custom administrator role in this organization.");
+          await txService.assertCanAuthorRole(context, existing.privileges);
+          // Deleting a role revokes all its assignments; caller must hold admin.roles.manage and every assignment's privileges at its scope.
+          const roleAssignments = (await tx.adminRoleAssignments(context.workspace)).filter((a) => a.roleId === existing.id);
+          for (const assignment of roleAssignments) {
+            await txService.assertCanGrant(context, ["admin.roles.manage"], assignment.scopeKind, assignment.scopes);
+            await txService.assertCanManageAssignment(context, assignment);
+          }
           const outcome = await tx.deleteAdminRole(context.workspace, id);
           if (outcome.deleted) {
             await events?.publish(context, adminRoleEvents.roleChanged.type, {
@@ -300,70 +340,96 @@ export function adminRoleServiceCapabilities(options: {
       adminRoleCapabilities.assignmentAssign,
       async (input, context) => {
         const { service, store } = requireService();
-        const role = await service.getRole(context.workspace, input.roleId);
-        if (!role) throw new WorkspaceError("not_found", "There is no such administrator role in this organization.");
-
-        // Validate assignee exists and is eligible (active non-guest member or organization group).
-        if (input.principalKind === "user") {
-          const member = await memberships?.membership?.(context.workspace, input.principalId);
-          if (!member) throw new WorkspaceError("not_found", "That user is not a member of this organization.");
-          if (member.state !== "active") throw new WorkspaceError("conflict", "Cannot assign an admin role to a suspended member.");
-          if (member.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot hold administrator roles.");
-        } else {
-          if (memberships?.groupExists && !(await memberships.groupExists(context.workspace, input.principalId))) {
-            throw new WorkspaceError("not_found", "There is no such group in this organization.");
-          }
-          if (memberships?.groupAllowsSelfJoin && (await memberships.groupAllowsSelfJoin(context.workspace, input.principalId))) {
-            throw new WorkspaceError(
-              "conflict",
-              "Cannot assign an administrator role to a group (or nested group) that allows self-joining or join requests. Set its join policy to invited_only first.",
-            );
-          }
+        const scopes = input.scopeKind === "department" ? normalizeTargets(input.scopes) : [];
+        if (input.scopeKind === "department" && !scopes.length) {
+          throw new WorkspaceError("invalid_input", "Select at least one department for a department-scoped role assignment.");
         }
 
-        const scopes = input.scopeKind === "department" ? normalizeTargets(input.scopes) : [];
-        if (input.scopeKind === "department") {
-          if (!scopes.length) {
-            throw new WorkspaceError("invalid_input", "Select at least one department for a department-scoped role assignment.");
-          }
-          if (memberships?.departmentExists) {
-            for (const target of scopes) {
-              if (!(await memberships.departmentExists(context.workspace, target.departmentId))) {
-                throw new WorkspaceError("not_found", `Department "${target.departmentId}" does not exist or is archived.`);
+        const timestamp = now();
+        const enriched = await runTx(store, async (tx) => {
+          const txDir = isTxDirectory(tx) ? tx : undefined;
+          const txService = txDir ? service.withStore(txDir) : service;
+          const role = await txService.getRole(context.workspace, input.roleId);
+          if (!role) throw new WorkspaceError("not_found", "There is no such administrator role in this organization.");
+
+          // Validate assignee exists and is eligible (active non-guest member or invited-only organization group) inside the transaction.
+          if (input.principalKind === "user") {
+            const member = txDir
+              ? await txDir.member(context.workspace, input.principalId)
+              : await memberships?.membership?.(context.workspace, input.principalId);
+            if (!member) throw new WorkspaceError("not_found", "That user is not a member of this organization.");
+            if (member.state !== "active") throw new WorkspaceError("conflict", "Cannot assign an admin role to a suspended member.");
+            if (member.role === "guest") throw new WorkspaceError("forbidden", "Guests cannot hold administrator roles.");
+          } else {
+            if (txDir?.group) {
+              if (!(await txDir.group(context.workspace, input.principalId))) {
+                throw new WorkspaceError("not_found", "There is no such group in this organization.");
+              }
+              if (await txGroupTreeAllowsSelfJoin(txDir, context.workspace, input.principalId)) {
+                throw new WorkspaceError(
+                  "conflict",
+                  "Cannot assign an administrator role to a group (or nested group) that allows self-joining or join requests. Set its join policy to invited_only first.",
+                );
+              }
+            } else {
+              if (memberships?.groupExists && !(await memberships.groupExists(context.workspace, input.principalId))) {
+                throw new WorkspaceError("not_found", "There is no such group in this organization.");
+              }
+              if (memberships?.groupAllowsSelfJoin && (await memberships.groupAllowsSelfJoin(context.workspace, input.principalId))) {
+                throw new WorkspaceError(
+                  "conflict",
+                  "Cannot assign an administrator role to a group (or nested group) that allows self-joining or join requests. Set its join policy to invited_only first.",
+                );
               }
             }
           }
-        }
 
-        const existing = input.id ? await store.adminRoleAssignment(context.workspace, input.id) : undefined;
-        if (input.id && !existing) {
-          throw new WorkspaceError("not_found", "There is no such administrator role assignment in this organization.");
-        }
-        if (existing) {
-          if (input.expectedVersion !== undefined && existing.version !== input.expectedVersion) {
-            throw new WorkspaceError("conflict", "That admin role assignment was changed by someone else. Read it again and retry.");
+          if (input.scopeKind === "department") {
+            if (txDir?.department) {
+              for (const target of scopes) {
+                const dept = await txDir.department(context.workspace, target.departmentId);
+                if (!dept || dept.state !== "active") {
+                  throw new WorkspaceError("not_found", `Department "${target.departmentId}" does not exist or is archived.`);
+                }
+              }
+            } else if (memberships?.departmentExists) {
+              for (const target of scopes) {
+                if (!(await memberships.departmentExists(context.workspace, target.departmentId))) {
+                  throw new WorkspaceError("not_found", `Department "${target.departmentId}" does not exist or is archived.`);
+                }
+              }
+            }
           }
-          await service.assertCanManageAssignment(context, existing);
-        }
 
-        // Enforce privilege & scope ceiling: nobody grants a privilege or scope they do not hold (ROL-BP-004).
-        await service.assertCanGrant(context, role.privileges, input.scopeKind, scopes);
+          const existing = input.id ? await tx.adminRoleAssignment(context.workspace, input.id) : undefined;
+          if (input.id && !existing) {
+            throw new WorkspaceError("not_found", "There is no such administrator role assignment in this organization.");
+          }
+          if (existing) {
+            if (input.expectedVersion !== undefined && existing.version !== input.expectedVersion) {
+              throw new WorkspaceError("conflict", "That admin role assignment was changed by someone else. Read it again and retry.");
+            }
+            await txService.assertCanGrant(context, ["admin.roles.manage"], existing.scopeKind, existing.scopes);
+            await txService.assertCanManageAssignment(context, existing);
+          }
 
-        const timestamp = now();
-        const assignment: AdminRoleAssignment = {
-          id: existing?.id ?? randomUUID(),
-          workspaceId: context.workspace,
-          roleId: role.id,
-          principalKind: input.principalKind,
-          principalId: input.principalId,
-          scopeKind: input.scopeKind,
-          scopes,
-          createdAt: existing?.createdAt ?? timestamp,
-          createdBy: existing?.createdBy ?? context.actor.id,
-          updatedAt: timestamp,
-          version: existing ? existing.version + 1 : 1,
-        };
-        const enriched = await runTx(store, async (tx) => {
+          // Enforce privilege & scope ceiling for both admin.roles.manage itself and the target role's privileges (ROL-BP-004).
+          await txService.assertCanGrant(context, ["admin.roles.manage"], input.scopeKind, scopes);
+          await txService.assertCanGrant(context, role.privileges, input.scopeKind, scopes);
+
+          const assignment: AdminRoleAssignment = {
+            id: existing?.id ?? randomUUID(),
+            workspaceId: context.workspace,
+            roleId: role.id,
+            principalKind: input.principalKind,
+            principalId: input.principalId,
+            scopeKind: input.scopeKind,
+            scopes,
+            createdAt: existing?.createdAt ?? timestamp,
+            createdBy: existing?.createdBy ?? context.actor.id,
+            updatedAt: timestamp,
+            version: existing ? existing.version + 1 : 1,
+          };
           const saved = await tx.saveAdminRoleAssignment(assignment, existing ? input.expectedVersion : undefined);
           const view: AdminRoleAssignment = {
             ...saved,
@@ -395,12 +461,14 @@ export function adminRoleServiceCapabilities(options: {
       adminRoleCapabilities.assignmentRevoke,
       async ({ id }, context) => {
         const { service, store } = requireService();
-        const existing = await store.adminRoleAssignment(context.workspace, id);
-        if (!existing) {
-          throw new WorkspaceError("not_found", "There is no such administrator role assignment in this organization.");
-        }
-        await service.assertCanManageAssignment(context, existing);
         await runTx(store, async (tx) => {
+          const txService = isTxDirectory(tx) ? service.withStore(tx) : service;
+          const existing = await tx.adminRoleAssignment(context.workspace, id);
+          if (!existing) {
+            throw new WorkspaceError("not_found", "There is no such administrator role assignment in this organization.");
+          }
+          await txService.assertCanGrant(context, ["admin.roles.manage"], existing.scopeKind, existing.scopes);
+          await txService.assertCanManageAssignment(context, existing);
           await tx.deleteAdminRoleAssignment(context.workspace, id);
           await events?.publish(context, adminRoleEvents.assignmentChanged.type, {
             action: "revoked",

@@ -1091,4 +1091,124 @@ for (const engine of engines) test(`${engine}: BP57 privilege catalog, prebuilt/
   );
   assert.equal(disjointApplied.errors, 0);
   assert.equal(disjointApplied.created, 1);
+
+  // ============================================================================
+  // Round 2 Security Regression Tests (Cross-scope admin.roles.manage,
+  // suspended high-privilege assignees, and legacy adminscope self-join groups)
+  // ============================================================================
+
+  // R2-1: Cross-scope delegation bypass — caller with org-wide `prebuilt:audit_reader` + `/Sales`-scoped
+  //       `admin.roles.manage` CANNOT assign/revoke `prebuilt:audit_reader` org-wide or edit an org-wide audit group!
+  const salesRolesOnly = await ok<AdminRole>("admin.role.create", {
+    name: "Sales Roles Only",
+    privileges: ["admin.roles.manage"],
+  }, owner);
+  const carolOrgAudit = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: "prebuilt:audit_reader",
+    principalKind: "user",
+    principalId: "carol",
+    scopeKind: "organization",
+  }, owner);
+  const carolSalesRolesMgr = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: salesRolesOnly.id,
+    principalKind: "user",
+    principalId: "carol",
+    scopeKind: "department",
+    scopes: [{ departmentId: sales.id, includeDescendants: true }],
+  }, owner);
+  // Attempting to assign `prebuilt:audit_reader` organization-wide MUST fail (403) because carol holds `admin.roles.manage` only in `/Sales`!
+  assert.equal(
+    (await capability("admin.role.assignment.assign", {
+      roleId: "prebuilt:audit_reader",
+      principalKind: "user",
+      principalId: "bob",
+      scopeKind: "organization",
+    }, carol)).status,
+    403,
+  );
+  // Attempting to revoke an org-wide `prebuilt:audit_reader` assignment or mutate an org-wide `prebuilt:audit_reader` group MUST fail (403)!
+  assert.equal((await capability("admin.role.assignment.revoke", { id: carolOrgAudit.id }, carol)).status, 403);
+  const orgAuditGrp = await ok<Group>("organization.group.save", { name: "Org Wide Audit Group" }, owner);
+  const orgAuditGrpAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: "prebuilt:audit_reader",
+    principalKind: "group",
+    principalId: orgAuditGrp.id,
+    scopeKind: "organization",
+  }, owner);
+  assert.equal((await capability("organization.group.add", { id: orgAuditGrp.id, kind: "user", member: "bob" }, carol)).status, 403);
+  await ok("admin.role.assignment.revoke", { id: orgAuditGrpAssign.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: carolSalesRolesMgr.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: carolOrgAudit.id }, owner);
+  await ok("admin.role.delete", { id: salesRolesOnly.id }, owner);
+
+  // R2-2: Suspended high-privilege assignee cannot be reactivated, removed, or session-managed by `prebuilt:user_management` or dept `people.manage`!
+  const suspSuper = await person("suspsuper", "member");
+  assert.ok(suspSuper.cookie);
+  await ok("organization.member.departments.set", { userId: "suspsuper", primaryDepartmentId: smb.id }, owner);
+  const suspSuperAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: SUPER_ADMIN_ROLE_ID,
+    principalKind: "user",
+    principalId: "suspsuper",
+    scopeKind: "organization",
+  }, owner);
+  // Owner suspends `suspsuper`.
+  await ok("organization.member.update", { userId: "suspsuper", state: "suspended" }, owner);
+  // Org-wide `prebuilt:user_management` (`userMgr`) CANNOT reactivate, remove, or CSV-reactivate `suspsuper`!
+  const userMgrAssign2 = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: "prebuilt:user_management",
+    principalKind: "user",
+    principalId: "usermgr",
+    scopeKind: "organization",
+  }, owner);
+  assert.equal((await capability("organization.member.update", { userId: "suspsuper", state: "active" }, userMgr)).status, 403);
+  assert.equal((await capability("organization.member.remove", { userId: "suspsuper" }, userMgr)).status, 403);
+  const suspCsvRes = await ok<{ errors: number; rows: { action: string }[] }>(
+    "organization.member.import.csv",
+    { csv: "email,state\nsuspsuper@example.com,active\n", dryRun: false },
+    userMgr,
+  );
+  assert.equal(suspCsvRes.errors, 1);
+  assert.equal(suspCsvRes.rows[0].action, "error");
+  // Department-scoped `people.manage` (`dave` at Sales) ALSO cannot reactivate or remove `suspsuper`!
+  const daveDeptPeople = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: DEPARTMENT_ADMIN_ROLE_ID,
+    principalKind: "user",
+    principalId: "dave",
+    scopeKind: "department",
+    scopes: [{ departmentId: sales.id, includeDescendants: true }],
+  }, owner);
+  assert.equal((await capability("organization.member.update", { userId: "suspsuper", state: "active" }, dave)).status, 403);
+  assert.equal((await capability("organization.member.remove", { userId: "suspsuper" }, dave)).status, 403);
+  // Org-wide `prebuilt:help_desk` (`dave`) ALSO cannot inspect sessions of suspended `suspsuper`!
+  const helpDeskOrgAssign = await ok<AdminRoleAssignment>("admin.role.assignment.assign", {
+    roleId: "prebuilt:help_desk",
+    principalKind: "user",
+    principalId: "dave",
+    scopeKind: "organization",
+  }, owner);
+  assert.equal((await capability("identity.session.list", { user: "suspsuper" }, dave)).status, 403);
+  await ok("admin.role.assignment.revoke", { id: helpDeskOrgAssign.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: daveDeptPeople.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: userMgrAssign2.id }, owner);
+  await ok("admin.role.assignment.revoke", { id: suspSuperAssign.id }, owner);
+
+  // R2-3: Legacy `organization.adminscope.assign` refuses open groups AND parent groups nesting an open subgroup (409)!
+  assert.equal(
+    (await capability("organization.adminscope.assign", {
+      principalKind: "group",
+      principalId: openGroup.id,
+      scopes: [{ departmentId: sales.id, includeDescendants: true }],
+      privileges: ["people.manage"],
+    }, owner)).status,
+    409,
+  );
+  assert.equal(
+    (await capability("organization.adminscope.assign", {
+      principalKind: "group",
+      principalId: parentOfOpen.id,
+      scopes: [{ departmentId: sales.id, includeDescendants: true }],
+      privileges: ["people.manage"],
+    }, owner)).status,
+    409,
+  );
 });

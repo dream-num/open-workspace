@@ -160,6 +160,7 @@ export async function assertCanModifyRoleAssignedGroup(
     throw new WorkspaceError("forbidden", "This group holds administrator role assignments; changing its membership requires admin.roles.manage and every privilege granted to the group.");
   }
   for (const assignment of locked) {
+    await scopedPrivs.assertCanGrant(context, ["admin.roles.manage"], assignment.scopeKind, assignment.scopes);
     await scopedPrivs.assertCanManageAssignment(context, assignment);
   }
 }
@@ -587,6 +588,12 @@ export function createAdminScopes(options: {
           } else {
             const group = await store.group(context.workspace, input.principalId);
             if (!group) throw new WorkspaceError("not_found", "That group does not exist in this organization.");
+            if (await groupTreeAllowsSelfJoin(store, context.workspace, input.principalId)) {
+              throw new WorkspaceError(
+                "conflict",
+                "Cannot assign an administrator scope to a group (or nested group) that allows self-joining or join requests. Set its join policy to invited_only first.",
+              );
+            }
           }
 
           const existing = input.id ? await store.adminScope(context.workspace, input.id) : undefined;

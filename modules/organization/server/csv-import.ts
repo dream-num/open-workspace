@@ -241,7 +241,7 @@ export function memberCsvImportCapabilities(options: {
         }
         if (existing && !fullAdmin && adminPrivileges) {
           let assignmentError: string | undefined;
-          const targetAssignments = await adminPrivileges.assignmentsForUser(context.workspace, existing.userId);
+          const targetAssignments = await adminPrivileges.assignmentsForUser(context.workspace, existing.userId, { includeInactive: true });
           for (const assignment of targetAssignments) {
             try {
               await adminPrivileges.assertCanManageAssignment(context, assignment);
@@ -762,7 +762,7 @@ export function memberCsvImportCapabilities(options: {
               }
               if (live && !fullAdmin && adminPrivileges) {
                 const txPrivs = adminPrivileges.withStore(store);
-                const targetAssignments = await txPrivs.assignmentsForUser(context.workspace, userId);
+                const targetAssignments = await txPrivs.assignmentsForUser(context.workspace, userId, { includeInactive: true });
                 for (const assignment of targetAssignments) {
                   await txPrivs.assertCanManageAssignment(context, assignment);
                 }

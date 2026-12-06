@@ -191,12 +191,11 @@ export function createFeatures(options: FeatureOptions) {
     const model = (await store.models(ref.connection)).find((entry) => entry.model === ref.model);
     return connection?.enabled && model?.enabled && serves(model, use.declaration.kind, use.declaration.needs ?? []) ? ref : undefined;
   }
-  /** Resolves the usable role model for a use (organization role binding, else deployment default). */
+  /** Resolves the usable role model for a use (honoring explicit org unset without falling back to deployment defaults). */
   async function resolveRoleModel(workspace: string, use: DeclaredUse, defaults: KindDefault[], store = repository): Promise<ModelRef | undefined> {
     if (options.roleModelForUse) {
       const fromRole = await options.roleModelForUse(workspace, use, store);
-      const valid = await usable(fromRole.model, use, store);
-      if (valid) return valid;
+      return usable(fromRole.model, use, store);
     }
     const of = (kind: ModelKind) => defaults.find((entry) => entry.kind === kind)?.model;
     const kinds: ModelKind[] = use.declaration.kind === "translation" ? ["translation", use.declaration.priority === "batch" ? "chat" : "fast"] : [use.declaration.kind];
@@ -338,10 +337,13 @@ export function createFeatures(options: FeatureOptions) {
         if (!roleModel) {
           throw new WorkspaceError("invalid_input", `${declaration.name} needs a model for ${use.declaration.label}, and none is proposed: choose one, or configure its ${use.declaration.kind} role first.`);
         }
-        // Materialize the workspace's role binding from the deployment default if not yet persisted for this organization.
+        // Materialize the workspace's role binding from the deployment default if not yet persisted for this organization,
+        // without creating a redundant vision role binding when Main model already handles images-in.
         const existingRole = await store.role(context.workspace, use.declaration.kind);
         const kindDefault = defaults.find((entry) => entry.kind === use.declaration.kind)?.model;
-        if (!existingRole && kindDefault && same(kindDefault, roleModel)) {
+        const chatModel = (await store.role(context.workspace, "chat"))?.model ?? defaults.find((entry) => entry.kind === "chat")?.model;
+        const redundantVision = use.declaration.kind === "vision" && same(chatModel, roleModel);
+        if (!existingRole && !redundantVision && kindDefault && same(kindDefault, roleModel)) {
           await store.putRole({
             workspace: context.workspace,
             role: use.declaration.kind,

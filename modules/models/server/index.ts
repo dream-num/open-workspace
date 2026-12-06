@@ -150,6 +150,7 @@ export const models: ServerModule = {
       repository,
       uses,
       features: declaredFeatureMap,
+      configuration,
       events,
       adminPrivileges: services.find(ADMIN_PRIVILEGES),
       ...(now ? { now } : {}),

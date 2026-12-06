@@ -306,10 +306,10 @@ export function createCalls(options: CallsOptions): Calls {
       bindingSource = bound.source;
     }
     const wanted = [...use.declaration.needs ?? [], ...needs];
-    // A person's own choice goes first; then any active gradual rollout (unless a release narrows this use); then the resolved model and fallbacks.
+    // A person's own choice goes first; then any active BP54 rollout when no Part R/M release override applies; then the resolved model and fallbacks.
     const own = context.actor ? await personalOf(use, context as ExecutionContext, wanted) : {};
     const mine = own.candidate ? { connection: own.candidate.connection.id, model: own.candidate.model.model } : undefined;
-    const rolledOut = context.actor && options.rollout && bindingSource !== "release_use"
+    const rolledOut = context.actor && options.rollout && bindingSource !== "release_use" && bindingSource !== "release_role"
       ? await options.rollout(id, context as ExecutionContext).catch(() => undefined)
       : undefined;
     const refs = [mine, rolledOut, primary, ...fallbacks].filter((ref, index, all): ref is ModelRef => Boolean(ref) && all.findIndex((other) => same(other, ref)) === index);

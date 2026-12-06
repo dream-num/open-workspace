@@ -41,7 +41,6 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       await on.query("DELETE FROM models_connections WHERE id = $1", [id]);
       await on.query("UPDATE models_role_bindings SET connection_id = NULL, model_id = NULL WHERE connection_id = $1", [id]);
       await on.query("UPDATE models_role_bindings SET fallback_connection_id = NULL, fallback_model_id = NULL WHERE fallback_connection_id = $1", [id]);
-      await on.query("DELETE FROM models_role_bindings WHERE connection_id IS NULL AND fallback_connection_id IS NULL");
     },
     models: async (on, connectionId) => (connectionId
       ? await on.query<ModelRow>("SELECT * FROM models_models WHERE connection_id = $1 ORDER BY model", [connectionId])
@@ -62,7 +61,6 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       await on.query("DELETE FROM models_models WHERE connection_id = $1 AND model = $2", [connectionId, model]);
       await on.query("UPDATE models_role_bindings SET connection_id = NULL, model_id = NULL WHERE connection_id = $1 AND model_id = $2", [connectionId, model]);
       await on.query("UPDATE models_role_bindings SET fallback_connection_id = NULL, fallback_model_id = NULL WHERE fallback_connection_id = $1 AND fallback_model_id = $2", [connectionId, model]);
-      await on.query("DELETE FROM models_role_bindings WHERE connection_id IS NULL AND fallback_connection_id IS NULL");
     },
     defaults: async (on) => (await on.query<DefaultRow>("SELECT * FROM models_defaults ORDER BY kind")).rows.map(defaultRow),
     async putDefault(on, entry) {
@@ -71,7 +69,7 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       defaultValues(entry));
     },
     async removeDefault(on, kind) { await on.query("DELETE FROM models_defaults WHERE kind = $1", [kind]); },
-    roles: async (on, workspace) => (await on.query<RoleBindingRow>("SELECT * FROM models_role_bindings WHERE workspace_id = $1 ORDER BY role_kind", [workspace])).rows.map(roleBindingRow),
+    roles: async (on, workspace) => (await on.query<RoleBindingRow>('SELECT * FROM models_role_bindings WHERE workspace_id = $1 ORDER BY role_kind COLLATE "C"', [workspace])).rows.map(roleBindingRow),
     role: async (on, workspace, kind) => {
       const row = (await on.query<RoleBindingRow>("SELECT * FROM models_role_bindings WHERE workspace_id = $1 AND role_kind = $2", [workspace, kind])).rows[0];
       return row && roleBindingRow(row);
@@ -85,7 +83,7 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       roleBindingValues(entry));
     },
     async removeRole(on, workspace, kind) { await on.query("DELETE FROM models_role_bindings WHERE workspace_id = $1 AND role_kind = $2", [workspace, kind]); },
-    pendingRoleMoves: async (on) => (await on.query<{ workspace_id: string }>("SELECT workspace_id FROM models_role_moves ORDER BY workspace_id")).rows.map((row) => row.workspace_id),
+    pendingRoleMoves: async (on) => (await on.query<{ workspace_id: string }>('SELECT workspace_id FROM models_role_moves ORDER BY workspace_id COLLATE "C"')).rows.map((row) => row.workspace_id),
     async roleMoved(on, workspace) { await on.query("DELETE FROM models_role_moves WHERE workspace_id = $1", [workspace]); },
     uses: async (on, workspace) => (await on.query<UseRow>("SELECT * FROM models_uses WHERE workspace_id = $1 ORDER BY use_id", [workspace])).rows.map(useRow),
     use: async (on, workspace, id) => { const row = (await on.query<UseRow>("SELECT * FROM models_uses WHERE workspace_id = $1 AND use_id = $2", [workspace, id])).rows[0]; return row && useRow(row); },
@@ -160,6 +158,6 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       Number((await on.query<{ used: number | string }>(allowanceUsed, allowanceUsedArguments(workspace, actor, allowance, periodStart, periodEnd, now))).rows[0].used),
     audioSeconds: async (on, workspace, since) =>
       Number((await on.query<{ seconds: number | string }>("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = $1 AND at >= $2", [workspace, since])).rows[0].seconds),
-  }, { lock: "models", partOf: modelBudgetPart, late: ["usage"], readJoins: ["defaults"] });
+  }, { lock: "models", partOf: modelBudgetPart, late: ["usage"], readJoins: ["defaults", "role"] });
   return modelsWithBudgets(store);
 }

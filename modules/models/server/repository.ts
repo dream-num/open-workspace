@@ -337,9 +337,10 @@ export function modelBudgetPart(method: string, input: readonly unknown[]): stri
     return part(value.workspace, value.at);
   }
   if (method === "allowanceUsed") return part(input[0] as string, input[3] as number);
-  // Other modules read the deployment defaults inside their own transactions. A shared part lock keeps
-  // two such readers from both attempting to upgrade the models store's lock to exclusive.
+  // Other modules read the deployment defaults and workspace role bindings inside their own transactions.
+  // Shared part locks keep concurrent readers from attempting to upgrade the models store's lock to exclusive.
   if (method === "defaults") return "deployment-defaults";
+  if (method === "role") return `role:${input[0] as string}`;
   if (method === "charge") {
     const usage = input[1] as UsageRecord;
     return part(usage.workspace, usage.at);

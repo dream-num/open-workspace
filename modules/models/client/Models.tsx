@@ -81,8 +81,11 @@ const kindNeeds: Record<string, string[]> = { chat: ["chat"], fast: ["chat"], vi
 const same = (left?: Ref, right?: Ref) => Boolean(left && right && left.connection === right.connection && left.model === right.model);
 const keyOf = (ref: Ref) => `${ref.connection}/${ref.model}`;
 const refOf = (key: string): Ref | null => { const at = key.indexOf("/"); return at < 0 ? null : { connection: key.slice(0, at), model: key.slice(at + 1) }; };
-const usableModels = (models: Model[] | undefined, kind: string, needs: string[] = []) =>
-  (models ?? []).filter((model) => model.enabled && [...(kind === "translation" && model.capabilities.includes("chat") ? ["chat"] : kindNeeds[kind] ?? []), ...needs].every((need) => model.capabilities.includes(need)));
+const usableModels = (models: Model[] | undefined, kind: string, needs: string[] = [], enabledConnections?: ReadonlySet<string>) =>
+  (models ?? []).filter((model) =>
+    model.enabled
+    && (!enabledConnections || enabledConnections.has(model.connection))
+    && [...(kind === "translation" && model.capabilities.includes("chat") ? ["chat"] : kindNeeds[kind] ?? []), ...needs].every((need) => model.capabilities.includes(need)));
 const modelLabel = (models: Model[] | undefined, ref: Ref) => {
   const model = models?.find((each) => same(each, ref));
   return model ? `${model.name} · ${model.connectionName}` : ref.model;
@@ -201,8 +204,9 @@ function RolesTab({ setUp, onSetUp }: { setUp: boolean; onSetUp: (open: boolean)
   const label = (ref: Ref) => modelLabel(models.answer, ref);
   const editing = roles.answer?.roles.find((entry) => entry.role === editingRole);
   const visible = (roles.answer?.roles ?? []).filter((entry) => !entry.hidden);
-  const hasUsableModels = (models.answer ?? []).some((model) => model.enabled);
-  const reloadAll = () => { roles.reload(); models.reload(); };
+  const enabledConnections = connections.answer ? new Set(connections.answer.filter((connection) => connection.enabled).map((connection) => connection.id)) : undefined;
+  const hasUsableModels = (models.answer ?? []).some((model) => model.enabled && (!enabledConnections || enabledConnections.has(model.connection)));
+  const reloadAll = () => { roles.reload(); models.reload(); connections.reload(); };
   return <section aria-labelledby="md-roles">
     <div className="md-heading">
       <p id="md-roles" className="ad-message">{t("models.roles.lead")}</p>
@@ -278,15 +282,15 @@ function RolesTab({ setUp, onSetUp }: { setUp: boolean; onSetUp: (open: boolean)
         </Fragment>;
       })}</tbody>
     </table>}
-    {editing && <EditRoleDialog key={`${editing.role}:${editing.version}`} role={editing} models={models.answer ?? []} label={label}
+    {editing && <EditRoleDialog key={`${editing.role}:${editing.version}`} role={editing} models={models.answer ?? []} enabledConnections={enabledConnections} label={label}
       onClose={() => setEditingRole(undefined)} onDone={reloadAll}/>}
     {setUp && <QuickSetUp onClose={() => onSetUp(false)} onDone={reloadAll}/>}
   </section>;
 }
 
 /** Changing a role's primary and fallback models with live affected-feature and 30-day cost-delta preview. */
-function EditRoleDialog({ role, models, label, onClose, onDone }: {
-  role: RoleView; models: Model[]; label: (ref: Ref) => string; onClose: () => void; onDone: () => void;
+function EditRoleDialog({ role, models, enabledConnections, label, onClose, onDone }: {
+  role: RoleView; models: Model[]; enabledConnections?: ReadonlySet<string>; label: (ref: Ref) => string; onClose: () => void; onDone: () => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -298,7 +302,7 @@ function EditRoleDialog({ role, models, label, onClose, onDone }: {
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewFailure, setPreviewFailure] = useState("");
   const pass = useRef(0);
-  const options = usableModels(models, role.role);
+  const options = usableModels(models, role.role, [], enabledConnections);
   const fallbackOptions = options.filter((entry) => keyOf(entry) !== modelKey);
 
   useEffect(() => {
@@ -614,6 +618,7 @@ function FeaturesTab({ setUp, onSetUp }: { setUp: boolean; onSetUp: (open: boole
   const text = useFeatureText();
   const features = useAnswer<{ defaults: { kind: string; model?: Ref }[]; features: Feature[] }>("models.feature.list");
   const models = useAnswer<Model[]>("models.model.list");
+  const connections = useAnswer<Connection[]>("models.connection.list");
   const [failure, setFailure] = useState("");
   const [opening, setOpening] = useState<Feature>();
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -621,7 +626,8 @@ function FeaturesTab({ setUp, onSetUp }: { setUp: boolean; onSetUp: (open: boole
   // A switch shows its new position at once, until the server's answer is read again.
   const [turning, setTurning] = useState<Record<string, boolean>>({});
   useEffect(() => setTurning({}), [features.answer]);
-  const usable = (kind: string, needs: string[] = []) => usableModels(models.answer, kind, needs);
+  const enabledConnections = connections.answer ? new Set(connections.answer.filter((connection) => connection.enabled).map((connection) => connection.id)) : undefined;
+  const usable = (kind: string, needs: string[] = []) => usableModels(models.answer, kind, needs, enabledConnections);
   const label = (ref: Ref) => modelLabel(models.answer, ref);
   const act = (work: Promise<unknown>) => {
     setFailure("");
@@ -844,12 +850,18 @@ function QuickSetUp({ onClose, onDone }: { onClose: () => void; onDone: () => vo
   const refusal = useRefusal();
   const roles = useAnswer<{ roles: RoleView[] }>("models.role.list");
   const models = useAnswer<Model[]>("models.model.list");
+  const connections = useAnswer<Connection[]>("models.connection.list");
   const features = useAnswer<{ features: Feature[] }>("models.feature.list");
   const [step, setStep] = useState<"roles" | "features">("roles");
   const [roleDraft, setRoleDraft] = useState<Record<string, string>>();
+  const [currentRoles, setCurrentRoles] = useState<RoleView[]>();
+  const [step2Features, setStep2Features] = useState<Feature[]>();
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
+
+  const activeRoles = currentRoles ?? roles.answer?.roles;
+  const enabledConnections = connections.answer ? new Set(connections.answer.filter((connection) => connection.enabled).map((connection) => connection.id)) : undefined;
 
   useEffect(() => {
     if (roles.answer && roleDraft === undefined) {
@@ -866,15 +878,16 @@ function QuickSetUp({ onClose, onDone }: { onClose: () => void; onDone: () => vo
     chatDraftModel?.capabilities.includes("images-in")
     && (!roleDraft?.vision || roleDraft.vision === roleDraft.chat),
   );
-  const visibleRoles = (roles.answer?.roles ?? []).filter((entry) => !(entry.role === "vision" && hideVision));
+  const visibleRoles = (activeRoles ?? []).filter((entry) => !(entry.role === "vision" && hideVision));
 
   async function saveRolesAndContinue(event: FormEvent) {
     event.preventDefault();
-    if (busy || !roles.answer || !roleDraft) return;
+    if (busy || !activeRoles || !roleDraft) return;
     setBusy(true);
     setFailure("");
+    let savedAny = false;
     try {
-      for (const entry of roles.answer.roles) {
+      for (const entry of activeRoles) {
         if (entry.role === "vision" && hideVision) continue;
         const chosenKey = roleDraft[entry.role] ?? "";
         const currentKey = entry.model ? keyOf(entry.model) : "";
@@ -885,15 +898,24 @@ function QuickSetUp({ onClose, onDone }: { onClose: () => void; onDone: () => vo
           expectedVersion: entry.version,
           model: refOf(chosenKey),
         });
+        savedAny = true;
       }
-      const fresh = await capability<{ features: Feature[] }>("models.feature.list", {});
-      roles.reload();
-      features.reload();
-      setTicked(new Set(fresh.features.filter((feature) => !feature.enabled && feature.proposed && feature.runs === "asked" && ready(feature)).map((feature) => feature.id)));
+      const [freshRoles, freshFeatures] = await Promise.all([
+        capability<{ roles: RoleView[] }>("models.role.list", {}),
+        capability<{ features: Feature[] }>("models.feature.list", {}),
+      ]);
+      setCurrentRoles(freshRoles.roles);
+      setStep2Features(freshFeatures.features);
+      setTicked(new Set(freshFeatures.features.filter((feature) => !feature.enabled && feature.proposed && feature.runs === "asked" && ready(feature)).map((feature) => feature.id)));
       setStep("features");
     } catch (error) {
       setFailure(refusal(error));
     } finally {
+      if (savedAny) {
+        capability<{ roles: RoleView[] }>("models.role.list", {})
+          .then((fresh) => setCurrentRoles(fresh.roles))
+          .catch(() => roles.reload());
+      }
       setBusy(false);
     }
   }
@@ -913,19 +935,19 @@ function QuickSetUp({ onClose, onDone }: { onClose: () => void; onDone: () => vo
     }
   }
 
-  const choosable = (features.answer?.features ?? []).filter((feature) => !feature.enabled);
+  const choosable = (step2Features ?? features.answer?.features ?? []).filter((feature) => !feature.enabled);
 
   return <Modal className="file-dialog md-dialog" labelledBy="md-dialog-title" onClose={onClose}>
     {step === "roles" ? <form onSubmit={(event) => void saveRolesAndContinue(event)}>
       <h2 id="md-dialog-title">{t("models.setup.title")}</h2>
       <p className="md-step-indicator">{t("models.setup.stepRoles")}</p>
       <p>{t("models.setup.rolesLead")}</p>
-      {(!roles.answer || !models.answer || !roleDraft) && !roles.failure && !models.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
-      {(roles.failure || models.failure || failure) && <p className="error" role="alert">{roles.failure || models.failure || failure}</p>}
+      {(!activeRoles || !models.answer || !roleDraft) && !roles.failure && !models.failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
+      {(roles.failure || models.failure || connections.failure || failure) && <p className="error" role="alert">{roles.failure || models.failure || connections.failure || failure}</p>}
       {roleDraft && <div className="md-setup-roles">
         {visibleRoles.map((entry) => {
           const roleName = t(`models.roles.${entry.role}`);
-          const options = usableModels(models.answer, entry.role);
+          const options = usableModels(models.answer, entry.role, [], enabledConnections);
           return <label key={entry.role} className="md-field">
             {roleName}
             <select aria-label={roleName} value={roleDraft[entry.role] ?? ""}

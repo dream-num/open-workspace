@@ -53,6 +53,7 @@ const ADDRESS = /^https?:\/\/[^\s/$.?#].[^\s]*$/i;
 const FIRST_ANSWER_MS = 60_000;
 /** A model's id that names a smaller, quicker one. */
 const SMALL = /mini|nano|flash|haiku|small|lite|turbo|fast/i;
+const same = (left?: ModelRef, right?: ModelRef) => Boolean(left && right && left.connection === right.connection && left.model === right.model);
 
 /** The models to propose from what a connection offers: the most capable chat model, a quick one, one for speech. */
 export function proposalOf(entries: ModelEntry[]) {
@@ -88,17 +89,30 @@ export function setupCapabilitiesOf(options: {
   }
   async function confirm(context: ExecutionContext, chosen: [ModelKind, ModelRef | undefined][]) {
     const given = chosen.filter((entry): entry is [ModelKind, ModelRef] => entry[1] !== undefined);
-    for (const [kind, ref] of given) await modelOf(ref, kind);
+    const validated = new Map<ModelKind, ModelEntry>();
+    for (const [kind, ref] of given) validated.set(kind, await modelOf(ref, kind));
+    const chatRef = given.find(([kind]) => kind === "chat")?.[1];
+    const chatEntry = validated.get("chat");
+    const chatSupportsVision = Boolean(chatEntry && serves(chatEntry, "vision"));
     const at = now();
     await repository.atomically(async (store) => {
       for (const [kind, model] of given) {
         await store.putDefault({ kind, model, changedAt: at, changedBy: context.actor.id });
+        // Do not persist a redundant separate vision role binding when vision matches a vision-capable Main model.
+        if (kind === "vision" && chatSupportsVision && same(model, chatRef)) {
+          const existingVision = await store.role(context.workspace, "vision");
+          if (existingVision && !existingVision.fallback && same(existingVision.model, model)) {
+            await store.removeRole(context.workspace, "vision");
+          }
+          continue;
+        }
         const existingRole = await store.role(context.workspace, kind);
+        const fallback = existingRole?.fallback && !same(existingRole.fallback, model) ? existingRole.fallback : undefined;
         await store.putRole({
           workspace: context.workspace,
           role: kind,
           model,
-          ...(existingRole?.fallback ? { fallback: existingRole.fallback } : {}),
+          ...(fallback ? { fallback } : {}),
           version: (existingRole?.version ?? 0) + 1,
           updatedBy: context.actor.id,
           updatedAt: at,

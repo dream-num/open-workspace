@@ -83,7 +83,7 @@
 .md-sample-pre { margin: 0; padding: 10px 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); font: 400 var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-mono); overflow-x: auto; max-height: 220px; }
 /* Model Roles tab & badges (Part R, BP61). */
 .md-badge-role { display: inline-block; padding: 2px 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); }
-.md-badge-override { display: inline-block; padding: 2px 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-high); color: var(--ow-color-warning); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); }
+.md-badge-override { display: inline-block; padding: 2px 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); }
 .md-role-summary { display: flex; flex-direction: column; gap: 4px; }
 .md-overrides-row td { background: var(--ow-color-surface-container-low); padding: 10px 16px; }
 .md-overrides-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }

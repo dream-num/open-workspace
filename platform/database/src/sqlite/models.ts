@@ -21,7 +21,6 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
   const clearRoleFallbackByConn = sql("UPDATE models_role_bindings SET fallback_connection_id = NULL, fallback_model_id = NULL WHERE fallback_connection_id = ?");
   const clearRolePrimaryByModel = sql("UPDATE models_role_bindings SET connection_id = NULL, model_id = NULL WHERE connection_id = ? AND model_id = ?");
   const clearRoleFallbackByModel = sql("UPDATE models_role_bindings SET fallback_connection_id = NULL, fallback_model_id = NULL WHERE fallback_connection_id = ? AND fallback_model_id = ?");
-  const pruneEmptyRoles = sql("DELETE FROM models_role_bindings WHERE connection_id IS NULL AND fallback_connection_id IS NULL");
   const allModels = sql("SELECT * FROM models_models ORDER BY connection_id, model");
   const modelsOf = sql("SELECT * FROM models_models WHERE connection_id = ? ORDER BY model");
   const putModel = sql(`INSERT INTO models_models (connection_id, model, name, capabilities, corrected, context_length, price, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -95,7 +94,6 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
       removeConnection.run(id);
       clearRolePrimaryByConn.run(id);
       clearRoleFallbackByConn.run(id);
-      pruneEmptyRoles.run();
     },
     models: (connectionId) => ((connectionId ? modelsOf.all(connectionId) : allModels.all()) as ModelRow[]).map(modelRow),
     rest: (ref, until) => void rest.run(until, ref.connection, ref.model),
@@ -105,7 +103,6 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
       removeModel.run(connectionId, model);
       clearRolePrimaryByModel.run(connectionId, model);
       clearRoleFallbackByModel.run(connectionId, model);
-      pruneEmptyRoles.run();
     },
     defaults: () => (defaults.all() as DefaultRow[]).map(defaultRow),
     putDefault: (entry) => void putDefault.run(...defaultValues(entry)),
@@ -157,6 +154,6 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
       else if (before) { where.push("(at, id) < (?, ?)"); values.push(before.at, before.id); }
       return (database.prepare(`SELECT * FROM models_usage WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT ?`).all(...values, limit) as UsageRow[]).map(usageRow);
     },
-  }, { readJoins: ["defaults"] });
+  }, { readJoins: ["defaults", "role"] });
   return modelsWithBudgets(store);
 }

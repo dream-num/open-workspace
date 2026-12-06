@@ -57,11 +57,11 @@ export function memoryModels(options: { pending?: string[]; pendingRoleMoves?: s
       state.models = state.models.filter((model) => model.connection !== id);
       for (const [kind, entry] of state.defaults) if (entry.model.connection === id) state.defaults.delete(kind);
       for (const [key, binding] of state.roles) {
+        if (binding.model?.connection !== id && binding.fallback?.connection !== id) continue;
         const next = { ...binding };
         if (next.model?.connection === id) delete next.model;
         if (next.fallback?.connection === id) delete next.fallback;
-        if (!next.model && !next.fallback) state.roles.delete(key);
-        else state.roles.set(key, next);
+        state.roles.set(key, next);
       }
     },
     async models(connection) {
@@ -81,11 +81,13 @@ export function memoryModels(options: { pending?: string[]; pendingRoleMoves?: s
       state.models = state.models.filter((entry) => entry.connection !== connection || entry.model !== model);
       for (const [kind, entry] of state.defaults) if (entry.model.connection === connection && entry.model.model === model) state.defaults.delete(kind);
       for (const [key, binding] of state.roles) {
+        const matchesPrimary = binding.model?.connection === connection && binding.model.model === model;
+        const matchesFallback = binding.fallback?.connection === connection && binding.fallback.model === model;
+        if (!matchesPrimary && !matchesFallback) continue;
         const next = { ...binding };
-        if (next.model?.connection === connection && next.model.model === model) delete next.model;
-        if (next.fallback?.connection === connection && next.fallback.model === model) delete next.fallback;
-        if (!next.model && !next.fallback) state.roles.delete(key);
-        else state.roles.set(key, next);
+        if (matchesPrimary) delete next.model;
+        if (matchesFallback) delete next.fallback;
+        state.roles.set(key, next);
       }
     },
     async defaults() { return [...state.defaults.values()].sort((left, right) => left.kind.localeCompare(right.kind)).map(copy); },

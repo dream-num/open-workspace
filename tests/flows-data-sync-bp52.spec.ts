@@ -242,7 +242,7 @@ test.describe("BP52 Data Sync in Flows", () => {
       await setUiLocale(request, "en-US");
       for (const id of createdFlows) await request.post(`${SERVER}/workspace-api/capabilities/automation.flow.delete`, { data: { id } }).catch(() => undefined);
       for (const id of createdNodes) await request.post(`${SERVER}/workspace-api/capabilities/automation.datanode.delete`, { data: { id } }).catch(() => undefined);
-      for (const id of createdConnections) await request.post(`${SERVER}/workspace-api/capabilities/automation.dataconnection.delete`, { data: { id } }).catch(() => undefined);
+      for (const id of createdConnections) await request.post(`${SERVER}/workspace-api/capabilities/automation.dataconnection.admin.delete`, { data: { id } }).catch(() => undefined);
       for (const id of createdFiles) await request.post(`${SERVER}/workspace-api/capabilities/drive.file.trash`, { data: { id } }).catch(() => undefined);
       for (const id of createdLabels) {
         const list = await request.post(`${SERVER}/workspace-api/capabilities/drive.label.definition.list`, { data: { includeArchived: true } }).then((r) => r.json()).catch(() => []);

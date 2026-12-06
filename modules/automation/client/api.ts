@@ -122,6 +122,9 @@ export const api = {
   createDataConnection: (input: object) => callCapability<DataConnectionView>("automation.dataconnection.create", input),
   updateDataConnection: (input: object) => callCapability<DataConnectionView>("automation.dataconnection.update", input),
   deleteDataConnection: (id: string) => callCapability<{ deleted: string }>("automation.dataconnection.delete", { id }),
+  createAdminDataConnection: (input: object) => callCapability<DataConnectionView>("automation.dataconnection.admin.create", input),
+  updateAdminDataConnection: (input: object) => callCapability<DataConnectionView>("automation.dataconnection.admin.update", input),
+  deleteAdminDataConnection: (id: string) => callCapability<{ deleted: string }>("automation.dataconnection.admin.delete", { id }),
   testDataConnection: (id: string) => callCapability<{ ok: boolean; message: string }>("automation.dataconnection.test", { id }),
   adminDataNodes: (layer?: "organization" | "department") =>
     callCapability<{ nodes: DataNodeAdminView[] }>("automation.datanode.admin.list", layer ? { layer } : {}),

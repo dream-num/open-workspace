@@ -273,10 +273,10 @@ export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
               <td>
                 <div className="fl-conn-actions">
                   <button type="button" className="ad-button" disabled={testingId === conn.id} onClick={() => void testConn(conn)}><RotateCw size={16}/>{t("flows.datasync.test")}</button>
-                  {canManageConnections && <button type="button" className="ad-button" onClick={() => void act(() => api.updateDataConnection({ id: conn.id, enabled: !conn.enabled }))}>
+                  {canManageConnections && <button type="button" className="ad-button" onClick={() => void act(() => api.updateAdminDataConnection({ id: conn.id, enabled: !conn.enabled }))}>
                     {t(conn.enabled ? "flows.connectors.turnOff" : "flows.connectors.turnOn")}
                   </button>}
-                  {canManageConnections && <button type="button" className="ad-button" aria-label={t("flows.datasync.remove")} onClick={() => void act(() => api.deleteDataConnection(conn.id))}><Trash2 size={16}/></button>}
+                  {canManageConnections && <button type="button" className="ad-button" aria-label={t("flows.datasync.remove")} onClick={() => void act(() => api.deleteAdminDataConnection(conn.id))}><Trash2 size={16}/></button>}
                 </div>
               </td>
             </tr>)}
@@ -470,7 +470,7 @@ function CreateConnectionModal({
       const address = kind === "sqlite" ? sqlitePath.trim()
         : kind === "postgres" ? `${pgHost.trim()}:${Number(pgPort) || 5432}/${pgDatabase.trim()}`
           : baseUrl.trim();
-      await api.createDataConnection({
+      await api.createAdminDataConnection({
         layer,
         ...(layer === "department" ? { departmentId } : {}),
         kind,

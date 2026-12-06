@@ -1,5 +1,5 @@
 import { lookup as dnsLookup } from "node:dns/promises";
-import { realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { isIP } from "node:net";
 import { dirname, isAbsolute, join, relative, resolve as resolvePath } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -32,8 +32,11 @@ import type { StoredDataConnection } from "./repository.ts";
 const FORBIDDEN_READ_KEYWORDS = new Set([
   "INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE", "ATTACH", "DETACH", "PRAGMA", "COPY",
   "GRANT", "REVOKE", "TRUNCATE", "VACUUM", "REINDEX", "REPLACE", "MERGE", "CALL", "DO", "EXEC", "EXECUTE",
-  "INTO",
+  "INTO", "TABLE", "INDEXED", "TABLESAMPLE",
 ]);
+
+/** Keywords rejected unconditionally (both read and write) to prevent parser-bypass syntax tricks. */
+const FORBIDDEN_UNCONDITIONAL_KEYWORDS = new Set(["INDEXED", "TABLESAMPLE"]);
 
 const FORBIDDEN_IDENT_PREFIXES = ["pg_", "sqlite_", "lo_", "dblink", "pragma_"] as const;
 
@@ -71,7 +74,7 @@ const JOIN_MODIFIERS = new Set(["INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATU
 const ALIAS_STOP_KEYWORDS = new Set([
   ...FROM_CLAUSE_TERMINATORS,
   ...JOIN_MODIFIERS,
-  "JOIN", "ON", "USING", "AS",
+  "JOIN", "ON", "USING", "AS", "NOT", "INDEXED", "TABLESAMPLE", "REPEATABLE",
 ]);
 
 const WEEKDAY_INDEX: Record<string, number> = {
@@ -478,6 +481,40 @@ function collectTables(
         i = close + 1;
       }
 
+      // Skip optional SQLite `NOT INDEXED` / `INDEXED BY <idx>` and PostgreSQL `TABLESAMPLE <fn>(...) [REPEATABLE(...)]`
+      // modifiers so comma-joins immediately following them (`FROM orders NOT INDEXED, secret_users`) are ALWAYS parsed!
+      while (i < end) {
+        if (isWord(tokens[i], "NOT") && isWord(tokens[i + 1], "INDEXED")) {
+          i += 2;
+          continue;
+        }
+        if (isWord(tokens[i], "INDEXED")) {
+          i += 1;
+          if (i < end && isWord(tokens[i], "BY")) i += 1;
+          if (i < end && isIdentToken(tokens[i])) i += 1;
+          continue;
+        }
+        if (isWord(tokens[i], "TABLESAMPLE")) {
+          i += 1;
+          if (i < end && isIdentToken(tokens[i])) i += 1;
+          if (i < end && isPunct(tokens[i], "(")) {
+            const close = findMatchingParen(tokens, i);
+            found.push(...collectTables(tokens.slice(i + 1, close), ctes));
+            i = close + 1;
+          }
+          if (i < end && isWord(tokens[i], "REPEATABLE")) {
+            i += 1;
+            if (i < end && isPunct(tokens[i], "(")) {
+              const close = findMatchingParen(tokens, i);
+              found.push(...collectTables(tokens.slice(i + 1, close), ctes));
+              i = close + 1;
+            }
+          }
+          continue;
+        }
+        break;
+      }
+
       // Skip ON predicates and `JOIN ... USING (cols)`; treat PostgreSQL `DELETE ... USING table` as a table list!
       let parsedUsingTableList = false;
       while (i < end && (isWord(tokens[i], "ON") || isWord(tokens[i], "USING"))) {
@@ -527,7 +564,8 @@ function collectTables(
   // 1. Parse leading `WITH [RECURSIVE] cte1 [(cols)] AS [NOT MATERIALIZED|MATERIALIZED] (...) [, cte2 ...]`
   if (tokens[0]?.kind === "word" && tokens[0].upper === "WITH") {
     i = 1;
-    if (tokens[i]?.kind === "word" && (tokens[i] as { upper: string }).upper === "RECURSIVE") i += 1;
+    const isRecursive = isWord(tokens[i], "RECURSIVE");
+    if (isRecursive) i += 1;
     while (i < tokens.length) {
       const cteTok = tokens[i];
       if (!isIdentToken(cteTok)) break;
@@ -544,9 +582,32 @@ function collectTables(
       if (isWord(tokens[i], "MATERIALIZED")) i += 1;
       if (!isPunct(tokens[i], "(")) break;
       const close = findMatchingParen(tokens, i);
-      // Scan CTE body (may reference earlier CTEs; recursive CTE may reference itself)
-      ctes.add(cteName);
-      found.push(...collectTables(tokens.slice(i + 1, close), ctes));
+      const cteBody = tokens.slice(i + 1, close);
+      if (isRecursive) {
+        // In WITH RECURSIVE, scan the anchor branch (before top-level UNION) BEFORE exposing `cteName` so a
+        // CTE can NEVER shadow a real table in its anchor term; only the recursive branch after UNION may self-reference!
+        let depth = 0;
+        let unionIdx = -1;
+        for (let k = 0; k < cteBody.length; k += 1) {
+          if (isPunct(cteBody[k], "(")) depth += 1;
+          else if (isPunct(cteBody[k], ")")) depth -= 1;
+          else if (depth === 0 && isWord(cteBody[k], "UNION")) { unionIdx = k; break; }
+        }
+        if (unionIdx >= 0) {
+          found.push(...collectTables(cteBody.slice(0, unionIdx), ctes));
+          ctes.add(cteName);
+          found.push(...collectTables(cteBody.slice(unionIdx + 1), ctes));
+        } else {
+          found.push(...collectTables(cteBody, ctes));
+          ctes.add(cteName);
+        }
+      } else {
+        // Non-recursive WITH: a CTE CANNOT reference itself inside its own definition!
+        // Scanning `cteBody` BEFORE `ctes.add(cteName)` ensures `WITH secret_users AS (SELECT * FROM secret_users)`
+        // always detects the real table `secret_users`!
+        found.push(...collectTables(cteBody, ctes));
+        ctes.add(cteName);
+      }
       i = close + 1;
       if (isPunct(tokens[i], ",")) {
         i += 1;
@@ -581,6 +642,18 @@ function collectTables(
       if (tok.upper === "JOIN") {
         i = parseTableFactorList(i + 1, tokens.length);
         continue;
+      }
+
+      // PostgreSQL `TABLE <tableRef>` shorthand (e.g. `UNION ALL TABLE secret_users`)
+      if (tok.upper === "TABLE") {
+        let j = i + 1;
+        if (isWord(tokens[j], "ONLY")) j += 1;
+        const ref = readTableRef(tokens, j);
+        if (ref) {
+          recordRef(ref);
+          i = ref.nextIndex;
+          continue;
+        }
       }
 
       // DML target: INSERT [OR ...] INTO <table> / REPLACE INTO <table>
@@ -667,8 +740,13 @@ export function validateSqlQuery(
     throw new WorkspaceError("invalid_input", "Multiple SQL statements are not allowed.");
   }
 
-  // Unconditionally block system catalogs & dangerous DB functions (both read and write!)
+  // Unconditionally block system catalogs, dangerous DB functions, and parser-bypass SQL clauses!
   assertNoDangerousIdentifiers(effectiveTokens);
+  for (const tok of effectiveTokens) {
+    if (tok.kind === "word" && FORBIDDEN_UNCONDITIONAL_KEYWORDS.has(tok.upper)) {
+      throw new WorkspaceError("forbidden", `SQL keyword "${tok.upper}" is not permitted in data-sync queries.`);
+    }
+  }
 
   if (options.readOnly) {
     const first = effectiveTokens[0];
@@ -1048,6 +1126,14 @@ function canonicalizeTargetFile(targetPath: string, requireExists: boolean): str
     if (error instanceof WorkspaceError) throw error;
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") {
+      // Reject pre-existing dangling symlinks (e.g. symlink pointing to a non-existent file inside WORKSPACE_DATA!)
+      try {
+        if (lstatSync(targetPath).isSymbolicLink()) {
+          throw new WorkspaceError("forbidden", "SQLite database path cannot be a dangling symbolic link.");
+        }
+      } catch (lstatError) {
+        if (lstatError instanceof WorkspaceError) throw lstatError;
+      }
       if (requireExists) {
         throw new WorkspaceError("not_found", "SQLite database file does not exist.");
       }

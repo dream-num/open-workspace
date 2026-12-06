@@ -280,7 +280,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // =========================================================================
     // SCENARIO 1: Org & Dept Connections, Caller-Bound Node, Hierarchical Grants & Cascading Revocation
     // =========================================================================
-    const orgConn = await ok<DataConnectionView>("automation.dataconnection.create", {
+    // Member-only dataconnection.create rejects organization/department layers (must use administrative dataconnection.admin.create)!
+    await fail("automation.dataconnection.create", {
+      layer: "organization",
+      name: "Rejected Via Member Endpoint",
+      kind: "sqlite",
+      address: srcDb.path,
+      config: { sqlitePath: srcDb.path },
+    }, 403, ada);
+    const orgConn = await ok<DataConnectionView>("automation.dataconnection.admin.create", {
       layer: "organization",
       name: "Sales Warehouse Replica",
       description: "Read-only sales warehouse replica",
@@ -353,7 +361,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await fail("automation.datanode.read", { nodeId: ordersNode.id }, 403, engUser);
 
     // Delegated dept admin (`departments.connections`): creates Layer 2 department connection & node strictly inside /Sales
-    const deptConn = await ok<DataConnectionView>("automation.dataconnection.create", {
+    await fail("automation.dataconnection.create", {
+      layer: "department",
+      name: "Rejected Dept Via Member Endpoint",
+      kind: "sqlite",
+      address: srcDb.path,
+      config: { sqlitePath: srcDb.path },
+    }, 403, salesAdmin);
+    const deptConn = await ok<DataConnectionView>("automation.dataconnection.admin.create", {
       layer: "department",
       departmentId: sales.id,
       name: "Sales Regional SQLite",
@@ -364,7 +379,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(deptConn.layer, "department");
     assert.equal(deptConn.departmentId, sales.id);
     // Out-of-scope Engineering department connection is refused!
-    await fail("automation.dataconnection.create", {
+    await fail("automation.dataconnection.admin.create", {
       layer: "department",
       departmentId: eng.id,
       name: "Unauthorized Eng DB",
@@ -429,9 +444,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const mcpToolNames = new Set(mcpTools.map((entry) => entry.name));
     assert.equal(mcpToolNames.has("automation_datanode_admin_list"), false);
     assert.equal(mcpToolNames.has("automation_datanode_create"), false);
+    assert.equal(mcpToolNames.has("automation_dataconnection_admin_create"), false);
+    assert.equal(mcpToolNames.has("automation_dataconnection_admin_update"), false);
+    assert.equal(mcpToolNames.has("automation_dataconnection_admin_delete"), false);
     assert.equal(mcpToolNames.has("automation_dataconnection_personal_list"), false);
     assert.equal(mcpToolNames.has("automation_dataconnection_personal_disable"), false);
     assert.equal(mcpToolNames.has("automation_template_datasync_create"), false);
+
+    // Member-only dataconnection.update/delete strictly reject org/dept connections!
+    await fail("automation.dataconnection.update", { id: orgConn.id, name: "Blocked" }, 403, ada);
+    await fail("automation.dataconnection.delete", { id: orgConn.id }, 403, ada);
 
     // Fail-closed caller.department / caller.departmentPath (Finding 5): member with NO primary department gets 412!
     const noDeptUser = await world.server.person("nodeptuser", "member");
@@ -461,23 +483,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(sanitizedErr.message?.includes("nonexistent_internal_table_xyz"), false, "driver error must not leak table names to non-admins");
     await ok("automation.datanode.delete", { id: brokenNode.id }, ada);
 
-    // Finding 4: dataconnection.update MUST re-validate SSRF whenever config OR secret changes (even without address)!
-    const pgUpdateTest = await ok<DataConnectionView>("automation.dataconnection.create", {
+    // Finding 4: dataconnection.admin.update MUST re-validate SSRF whenever config OR secret changes (even without address)!
+    const pgUpdateTest = await ok<DataConnectionView>("automation.dataconnection.admin.create", {
       layer: "organization",
       name: "SSRF Update Guard Test",
       kind: "postgres",
       address: "127.0.0.1:5432/postgres",
       config: { host: "127.0.0.1", port: 5432, database: "postgres" },
     }, ada);
-    await fail("automation.dataconnection.update", {
+    await fail("automation.dataconnection.admin.update", {
       id: pgUpdateTest.id,
       config: { host: "169.254.169.254", port: 5432, database: "postgres" },
     }, 403, ada);
-    await fail("automation.dataconnection.update", {
+    await fail("automation.dataconnection.admin.update", {
       id: pgUpdateTest.id,
       secret: "postgres://user:pass@169.254.169.254:5432/postgres",
     }, 403, ada);
-    await ok("automation.dataconnection.delete", { id: pgUpdateTest.id }, ada);
+    await ok("automation.dataconnection.admin.delete", { id: pgUpdateTest.id }, ada);
 
     // =========================================================================
     // SCENARIO 2: Personal Connections, BP51 Policy, 0042 Outbound Approval Floor, Kill Switch & Offboarding
@@ -596,9 +618,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(observed.runCount >= 2);
     assert.equal(JSON.stringify(adminPersonal).includes("super-secret-personal-token"), false);
 
-    // Non-admin cannot access personal.list or personal.disable
+    // Non-admin cannot access personal.list or personal.disable; non-admin delete rejects cross-user delete even for org admin!
     await fail("automation.dataconnection.personal.list", {}, 403, eastUser);
     await fail("automation.dataconnection.personal.disable", { id: eastPersonalHttp.id }, 403, eastUser);
+    await fail("automation.dataconnection.delete", { id: eastPersonalHttp.id }, 403, ada);
 
     await ok("automation.dataconnection.personal.disable", {
       id: eastPersonalHttp.id,
@@ -808,7 +831,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       parameters: { region: "East" },
     }, 403, eastUser);
     // Enable allowAdhocSql on connection AND grant -> now works (read-only + parameterized + row-limited)!
-    await ok("automation.dataconnection.update", { id: orgConn.id, allowAdhocSql: true }, ada);
+    await ok("automation.dataconnection.admin.update", { id: orgConn.id, allowAdhocSql: true }, ada);
     await ok("automation.datanode.grant.create", {
       nodeId: ordersNode.id,
       subjectKind: "user",
@@ -828,7 +851,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, 403, eastUser);
 
     // Safeguard 3: Protect the source (`maxConcurrentQueries` + `allowedRunWindow`)
-    const slowHttpConn = await ok<DataConnectionView>("automation.dataconnection.create", {
+    const slowHttpConn = await ok<DataConnectionView>("automation.dataconnection.admin.create", {
       layer: "organization",
       name: "Throttled Warehouse API",
       kind: "http",
@@ -858,13 +881,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     mockApi.slowDelayMs = 0;
 
     // Allowed run window (clock is 10:00 UTC -> night window 22:00-06:00 rejects; 08:00-18:00 allows!)
-    await ok("automation.dataconnection.update", {
+    await ok("automation.dataconnection.admin.update", {
       id: slowHttpConn.id,
       allowedRunWindow: { startHour: 22, endHour: 6, timezone: "UTC" },
     }, ada);
     const outsideWin = await fail("automation.datanode.read", { nodeId: slowNode.id }, 412, ada);
     assert.equal(outsideWin.detail?.reason, "outside_run_window");
-    await ok("automation.dataconnection.update", {
+    await ok("automation.dataconnection.admin.update", {
       id: slowHttpConn.id,
       allowedRunWindow: { startHour: 8, endHour: 18, timezone: "UTC" },
     }, ada);
@@ -1066,7 +1089,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         await pgClient.end();
       }
       const parsed = new URL(world.pgUrl);
-      const pgConn = await ok<DataConnectionView>("automation.dataconnection.create", {
+      const pgConn = await ok<DataConnectionView>("automation.dataconnection.admin.create", {
         layer: "organization",
         name: "Live Postgres Analytics",
         kind: "postgres",

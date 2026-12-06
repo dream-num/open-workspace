@@ -2153,9 +2153,116 @@ export function startDataSync(options: DataSyncOptions) {
       return connectionViewOf(updated, depts, ownerName && updated.ownerUserId ? new Map([[updated.ownerUserId, ownerName]]) : undefined);
     }),
 
-    // 3. Create data connection (Layer 1 Org, Layer 2 Dept, or Layer 3 Personal)
+    // 3. Create personal data connection (Layer 3 only — org/dept use administrative `automation.dataconnection.admin.create`)
     capability<{
-      layer: DataConnectionLayer;
+      layer?: DataConnectionLayer;
+      name: string;
+      description?: string;
+      kind: DataConnectionKind;
+      address: string;
+      config?: DataConnectionConfig;
+      secret?: string;
+      accessMode?: DataConnectionAccessMode;
+      maxConcurrentQueries?: number;
+      allowedRunWindow?: AllowedRunWindow;
+    }>({
+      ...writeMgmt,
+      id: "automation.dataconnection.create",
+      acts: [{ act: "create", resource: "automation.dataconnection" }],
+      description: "Creates a personal PostgreSQL or HTTP data connection for the signed-in member where organization and department policy allows. Validates SSRF/private address rules, seals credentials with the secret store, and never returns secrets. Organization and department connections require the administrative automation.dataconnection.admin.create capability.",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["name", "kind", "address"],
+        properties: {
+          layer: { enum: [...dataConnectionLayers], description: "Must be 'personal' (default). Organization and department layers require automation.dataconnection.admin.create." },
+          name: { type: "string", minLength: 1, maxLength: 120, description: "Display name of the personal data connection." },
+          description: { type: "string", maxLength: 500, description: "Optional description of what data this connection serves." },
+          kind: { enum: [...dataConnectionKinds], description: "Connection type: postgres or http (sqlite is forbidden for personal connections)." },
+          address: { type: "string", minLength: 1, maxLength: 1000, description: "Endpoint URL or Postgres host/URL." },
+          config: dataConnectionConfigSchema,
+          secret: { type: "string", maxLength: 4000, description: "Optional credential (password, connection string, bearer token, or API key), sealed immediately." },
+          accessMode: { enum: [...dataConnectionAccessModes], description: "read_only (default) or read_write (outbound writes always enforce decision 0042 approval)." },
+          maxConcurrentQueries: { type: "integer", minimum: 1, maximum: 100, description: "Maximum concurrent queries allowed (default 2)." },
+          allowedRunWindow: allowedRunWindowSchema,
+        },
+      },
+      output: dataConnectionViewSchema,
+    }, async (input, context) => {
+      const layer = input.layer ?? "personal";
+      if (layer !== "personal") {
+        throw new WorkspaceError("forbidden", "Organization and department data connections must be created via the administrative capability automation.dataconnection.admin.create.");
+      }
+      const name = input.name.trim();
+      if (!name) throw new WorkspaceError("invalid_input", "Connection name is required.");
+      const policyCheck = await checkPersonalPolicy(context);
+      if (!policyCheck.allowed) {
+        throw new WorkspaceError("forbidden", policyCheck.reason ?? "You are not allowed to add personal data connections.");
+      }
+      const ownerUserId = context.actor.id;
+      const rules = await options.rules();
+      const accessMode: DataConnectionAccessMode = input.accessMode ?? "read_only";
+      const normalized = await normalizeAndValidateConnectionTarget({
+        layer: "personal",
+        kind: input.kind,
+        accessMode,
+        address: input.address,
+        config: input.config ?? {},
+        secret: input.secret,
+        rules,
+      });
+      const { displayAddress, config, secret: effectiveSecret } = normalized;
+      const runWindow = validateRunWindow(input.allowedRunWindow);
+      const maxConcurrentQueries = Math.max(1, input.maxConcurrentQueries ?? DEFAULT_MAX_CONCURRENT_QUERIES);
+      const secretRef = effectiveSecret ? await secrets.write(effectiveSecret) : undefined;
+      const at = now();
+
+      const stored: StoredDataConnection = {
+        workspace: context.workspace,
+        id: randomUUID(),
+        layer: "personal",
+        ownerUserId,
+        name,
+        description: (input.description ?? "").trim(),
+        kind: input.kind,
+        address: displayAddress,
+        config,
+        ...(secretRef ? { secretRef } : {}),
+        accessMode,
+        allowAdhocSql: false,
+        maxConcurrentQueries,
+        ...(runWindow ? { allowedRunWindow: runWindow } : {}),
+        enabled: true,
+        runCount: 0,
+        version: 1,
+        createdAt: at,
+        createdBy: context.actor.id,
+        updatedAt: at,
+        updatedBy: context.actor.id,
+      };
+
+      await repository.atomically(async (store) => {
+        await store.putDataConnection(stored);
+        await events.publish(context, dataSyncEvents.connectionChanged.type, {
+          connectionId: stored.id,
+          layer: stored.layer,
+          action: "created",
+        }, { subject: stored.id });
+      });
+      await auditDataEvent(context, "automation.dataconnection.create", "done", {
+        resourceType: "automation.dataconnection",
+        resourceId: stored.id,
+        connection: stored.id,
+        ending: `${stored.layer}:${stored.kind}`,
+      });
+      const depts = await departmentMap(context.workspace);
+      const ownerName = memberships ? (await memberships.people(context.workspace, [ownerUserId]))[0]?.name : undefined;
+      return connectionViewOf(stored, depts, ownerName ? new Map([[ownerUserId, ownerName]]) : undefined);
+    }),
+
+    // 3b. Admin create organization or department data connection (administrative: true!)
+    capability<{
+      layer: "organization" | "department";
       departmentId?: string;
       name: string;
       description?: string;
@@ -2168,21 +2275,21 @@ export function startDataSync(options: DataSyncOptions) {
       maxConcurrentQueries?: number;
       allowedRunWindow?: AllowedRunWindow;
     }>({
-      ...writeMgmt,
-      id: "automation.dataconnection.create",
+      ...adminWriteMgmt,
+      id: "automation.dataconnection.admin.create",
       acts: [{ act: "create", resource: "automation.dataconnection" }],
-      description: "Creates a data connection in one of the three layers (organization for org admins, department for delegated dept admins with departments.connections within scope, or personal where org/dept policy allows). Validates SSRF/private address rules, seals credentials with the secret store, and never returns secrets.",
+      description: "Administrative capability: creates an organization data connection (for org admins) or a department data connection (for org admins or delegated dept admins holding departments.connections strictly within their scope). Validates SSRF/private address and SQLite path rules, seals credentials, and never returns secrets.",
       input: {
         type: "object",
         additionalProperties: false,
         required: ["layer", "name", "kind", "address"],
         properties: {
-          layer: { enum: [...dataConnectionLayers], description: "Connection layer: organization, department, or personal." },
+          layer: { enum: ["organization", "department"], description: "Connection layer: organization or department." },
           departmentId: { type: "string", minLength: 1, description: "Department id when layer is department." },
           name: { type: "string", minLength: 1, maxLength: 120, description: "Display name of the data connection." },
           description: { type: "string", maxLength: 500, description: "Optional description of what data this connection serves." },
           kind: { enum: [...dataConnectionKinds], description: "Connection type: sqlite, postgres, or http." },
-          address: { type: "string", minLength: 1, maxLength: 1000, description: "Endpoint URL, Postgres host/URL, or SQLite file path." },
+          address: { type: "string", minLength: 1, maxLength: 1000, description: "Endpoint URL, Postgres host/URL, or absolute SQLite file path." },
           config: dataConnectionConfigSchema,
           secret: { type: "string", maxLength: 4000, description: "Optional credential (password, connection string, bearer token, or API key), sealed immediately." },
           accessMode: { enum: [...dataConnectionAccessModes], description: "read_only (default) or read_write." },
@@ -2196,13 +2303,12 @@ export function startDataSync(options: DataSyncOptions) {
       const name = input.name.trim();
       if (!name) throw new WorkspaceError("invalid_input", "Connection name is required.");
       let departmentId: string | undefined;
-      let ownerUserId: string | undefined;
 
       if (input.layer === "organization") {
         if (!isOrgAdmin(context)) {
           throw new WorkspaceError("forbidden", "Only organization administrators can create organization data connections.");
         }
-      } else if (input.layer === "department") {
+      } else {
         departmentId = input.departmentId?.trim();
         if (!departmentId) throw new WorkspaceError("invalid_input", "departmentId is required for a department data connection.");
         if (!isOrgAdmin(context)) {
@@ -2214,16 +2320,9 @@ export function startDataSync(options: DataSyncOptions) {
         } else if (memberships?.departmentExists && !await memberships.departmentExists(context.workspace, departmentId)) {
           throw new WorkspaceError("not_found", `Department "${departmentId}" does not exist in this organization.`);
         }
-      } else {
-        const policyCheck = await checkPersonalPolicy(context);
-        if (!policyCheck.allowed) {
-          throw new WorkspaceError("forbidden", policyCheck.reason ?? "You are not allowed to add personal data connections.");
-        }
-        ownerUserId = context.actor.id;
       }
 
       const rules = await options.rules();
-      // Personal database connections default to read_only per BP52 section 4.1.
       const accessMode: DataConnectionAccessMode = input.accessMode ?? "read_only";
       const normalized = await normalizeAndValidateConnectionTarget({
         layer: input.layer,
@@ -2235,7 +2334,6 @@ export function startDataSync(options: DataSyncOptions) {
         rules,
       });
       const { displayAddress, config, secret: effectiveSecret } = normalized;
-
       const runWindow = validateRunWindow(input.allowedRunWindow);
       const maxConcurrentQueries = Math.max(1, input.maxConcurrentQueries ?? DEFAULT_MAX_CONCURRENT_QUERIES);
       const secretRef = effectiveSecret ? await secrets.write(effectiveSecret) : undefined;
@@ -2246,7 +2344,6 @@ export function startDataSync(options: DataSyncOptions) {
         id: randomUUID(),
         layer: input.layer,
         ...(departmentId ? { departmentId } : {}),
-        ...(ownerUserId ? { ownerUserId } : {}),
         name,
         description: (input.description ?? "").trim(),
         kind: input.kind,
@@ -2254,7 +2351,7 @@ export function startDataSync(options: DataSyncOptions) {
         config,
         ...(secretRef ? { secretRef } : {}),
         accessMode,
-        allowAdhocSql: input.layer === "personal" ? false : Boolean(input.allowAdhocSql),
+        allowAdhocSql: Boolean(input.allowAdhocSql),
         maxConcurrentQueries,
         ...(runWindow ? { allowedRunWindow: runWindow } : {}),
         enabled: true,
@@ -2275,18 +2372,17 @@ export function startDataSync(options: DataSyncOptions) {
           ...(stored.departmentId ? { departmentId: stored.departmentId } : {}),
         }, { subject: stored.id });
       });
-      await auditDataEvent(context, "automation.dataconnection.create", "done", {
+      await auditDataEvent(context, "automation.dataconnection.admin.create", "done", {
         resourceType: "automation.dataconnection",
         resourceId: stored.id,
         connection: stored.id,
         ending: `${stored.layer}:${stored.kind}`,
       });
       const depts = await departmentMap(context.workspace);
-      const ownerName = ownerUserId && memberships ? (await memberships.people(context.workspace, [ownerUserId]))[0]?.name : undefined;
-      return connectionViewOf(stored, depts, ownerName && ownerUserId ? new Map([[ownerUserId, ownerName]]) : undefined);
+      return connectionViewOf(stored, depts);
     }),
 
-    // 4. Update data connection (includes admin kill-switch on personal connections!)
+    // 4. Update caller's own personal data connection (Layer 3 owner-only — org/dept use administrative `automation.dataconnection.admin.update`)
     capability<{
       id: string;
       expectedVersion?: number;
@@ -2296,7 +2392,6 @@ export function startDataSync(options: DataSyncOptions) {
       config?: DataConnectionConfig;
       secret?: string | null;
       accessMode?: DataConnectionAccessMode;
-      allowAdhocSql?: boolean;
       maxConcurrentQueries?: number;
       allowedRunWindow?: AllowedRunWindow | null;
       enabled?: boolean;
@@ -2306,13 +2401,13 @@ export function startDataSync(options: DataSyncOptions) {
       id: "automation.dataconnection.update",
       idempotent: true,
       acts: [{ act: "edit", resource: "automation.dataconnection", target: "id" }],
-      description: "Updates a data connection's settings, concurrency cap, allowed run window, sealed secret, or enabled status. Organization administrators can disable any personal connection (kill switch) with an audited reason without ever viewing its secret.",
+      description: "Updates the signed-in member's own personal data connection settings, concurrency cap, allowed run window, sealed secret, or enabled status. Organization and department connections require automation.dataconnection.admin.update; admin personal kill-switch uses automation.dataconnection.personal.disable.",
       input: {
         type: "object",
         additionalProperties: false,
         required: ["id"],
         properties: {
-          id: { type: "string", minLength: 1, description: "Data connection id." },
+          id: { type: "string", minLength: 1, description: "Personal data connection id." },
           expectedVersion: { type: "integer", minimum: 1, description: "Optional optimistic concurrency version." },
           name: { type: "string", minLength: 1, maxLength: 120 },
           description: { type: "string", maxLength: 500 },
@@ -2320,39 +2415,26 @@ export function startDataSync(options: DataSyncOptions) {
           config: dataConnectionConfigSchema,
           secret: { type: ["string", "null"], maxLength: 4000, description: "Replacement credential to seal, or null to clear." },
           accessMode: { enum: [...dataConnectionAccessModes] },
-          allowAdhocSql: { type: "boolean" },
           maxConcurrentQueries: { type: "integer", minimum: 1, maximum: 100 },
           allowedRunWindow: { anyOf: [{ type: "null" }, allowedRunWindowSchema], description: "Updated allowed run window, or null to clear." },
-          enabled: { type: "boolean", description: "Turn the connection on or off (org admin kill switch on personal connections)." },
-          disabledReason: { type: ["string", "null"], maxLength: 400, description: "Reason shown when disabling the connection." },
+          enabled: { type: "boolean" },
+          disabledReason: { type: ["string", "null"], maxLength: 400 },
         },
       },
       output: dataConnectionViewSchema,
     }, async (input, context) => {
       const current = await repository.dataConnection(context.workspace, input.id);
       if (!current) throw new WorkspaceError("not_found", `Data connection "${input.id}" does not exist.`);
+      if (current.layer !== "personal") {
+        throw new WorkspaceError("forbidden", "Organization and department data connections must be updated via the administrative capability automation.dataconnection.admin.update.");
+      }
+      if (current.ownerUserId !== context.actor.id) {
+        throw new WorkspaceError("forbidden", isOrgAdmin(context)
+          ? "Use automation.dataconnection.personal.disable to disable or re-enable another member's personal connection."
+          : "You cannot modify another person's personal data connection.");
+      }
       if (input.expectedVersion !== undefined && current.version !== input.expectedVersion) {
         throw new WorkspaceError("conflict", "This data connection was changed by someone else. Reload and retry.");
-      }
-
-      const orgAdmin = isOrgAdmin(context);
-      if (current.layer === "organization") {
-        if (!orgAdmin) throw new WorkspaceError("forbidden", "Only organization administrators can modify organization data connections.");
-      } else if (current.layer === "department") {
-        if (!orgAdmin) {
-          const matched = current.departmentId
-            ? await matchDeptScopePrivilege(context.workspace, context.actor.id, current.departmentId, "departments.connections")
-            : undefined;
-          if (!matched) throw new WorkspaceError("forbidden", "You need departments.connections over this department to modify its data connection.");
-          noteAudit(context, { adminScope: matched });
-        }
-      } else {
-        // Personal connections are edited strictly by their owner; org admins disable via `automation.dataconnection.personal.disable`.
-        if (current.ownerUserId !== context.actor.id) {
-          throw new WorkspaceError("forbidden", orgAdmin
-            ? "Use automation.dataconnection.personal.disable to disable or re-enable another member's personal connection."
-            : "You cannot modify another person's personal data connection.");
-        }
       }
 
       const rules = await options.rules();
@@ -2368,7 +2450,173 @@ export function startDataSync(options: DataSyncOptions) {
         nextSecretText = await secrets.read(current.secretRef) ?? undefined;
       }
 
-      // ALWAYS re-validate host/URL/path whenever ANY of address, config, secret, or accessMode changes!
+      if (input.address !== undefined || input.config !== undefined || input.secret !== undefined || input.accessMode !== undefined) {
+        const normalized = await normalizeAndValidateConnectionTarget({
+          layer: "personal",
+          kind: current.kind,
+          accessMode: nextAccessMode,
+          address: input.address ?? current.address,
+          config,
+          secret: nextSecretText,
+          rules,
+        });
+        address = normalized.displayAddress;
+        config = normalized.config;
+        if (normalized.secret !== nextSecretText) {
+          nextSecretText = normalized.secret;
+          secretChanged = true;
+        }
+      }
+
+      let secretRef = current.secretRef;
+      if (secretChanged) {
+        if (!nextSecretText) {
+          if (secretRef) await secrets.write("", secretRef).catch(() => undefined);
+          secretRef = undefined;
+        } else {
+          secretRef = await secrets.write(nextSecretText, secretRef);
+        }
+      }
+
+      const allowedRunWindow = input.allowedRunWindow === undefined
+        ? current.allowedRunWindow
+        : input.allowedRunWindow === null
+          ? undefined
+          : validateRunWindow(input.allowedRunWindow);
+      const enabled = input.enabled ?? current.enabled;
+      const turnedOff = current.enabled && !enabled;
+      const at = now();
+
+      const updated: StoredDataConnection = {
+        ...current,
+        name: input.name !== undefined ? input.name.trim() || current.name : current.name,
+        description: input.description !== undefined ? input.description.trim() : current.description,
+        address,
+        config,
+        ...(secretRef ? { secretRef } : { secretRef: undefined }),
+        accessMode: nextAccessMode,
+        allowAdhocSql: false,
+        maxConcurrentQueries: input.maxConcurrentQueries !== undefined ? Math.max(1, input.maxConcurrentQueries) : current.maxConcurrentQueries,
+        ...(allowedRunWindow ? { allowedRunWindow } : { allowedRunWindow: undefined }),
+        enabled,
+        ...(turnedOff
+          ? { disabledReason: (input.disabledReason ?? "Disabled by owner.").trim(), disabledBy: context.actor.id, disabledAt: at }
+          : enabled
+            ? { disabledReason: undefined, disabledBy: undefined, disabledAt: undefined }
+            : input.disabledReason !== undefined
+              ? { disabledReason: input.disabledReason ?? undefined }
+              : {}),
+        version: current.version + 1,
+        updatedAt: at,
+        updatedBy: context.actor.id,
+      };
+
+      const saved = await repository.atomically(async (store) => {
+        const ok = await store.putDataConnection(updated, input.expectedVersion);
+        if (!ok) return false;
+        await events.publish(context, dataSyncEvents.connectionChanged.type, {
+          connectionId: updated.id,
+          layer: updated.layer,
+          action: "updated",
+        }, { subject: updated.id });
+        if (turnedOff) {
+          await events.publish(context, dataSyncEvents.connectionDisabled.type, {
+            connectionId: updated.id,
+            layer: updated.layer,
+            ...(updated.ownerUserId ? { ownerUserId: updated.ownerUserId } : {}),
+            reason: updated.disabledReason ?? "Disabled by owner.",
+          }, { subject: updated.id });
+        }
+        return true;
+      });
+      if (!saved) throw new WorkspaceError("conflict", "This data connection changed while saving. Reload and retry.");
+      await auditDataEvent(context, "automation.dataconnection.update", "done", {
+        resourceType: "automation.dataconnection",
+        resourceId: updated.id,
+        connection: updated.id,
+        ending: turnedOff ? "disabled" : "updated",
+      });
+      const depts = await departmentMap(context.workspace);
+      const ownerName = updated.ownerUserId && memberships ? (await memberships.people(context.workspace, [updated.ownerUserId]))[0]?.name : undefined;
+      return connectionViewOf(updated, depts, ownerName && updated.ownerUserId ? new Map([[updated.ownerUserId, ownerName]]) : undefined);
+    }),
+
+    // 4b. Admin update organization or department data connection (administrative: true!)
+    capability<{
+      id: string;
+      expectedVersion?: number;
+      name?: string;
+      description?: string;
+      address?: string;
+      config?: DataConnectionConfig;
+      secret?: string | null;
+      accessMode?: DataConnectionAccessMode;
+      allowAdhocSql?: boolean;
+      maxConcurrentQueries?: number;
+      allowedRunWindow?: AllowedRunWindow | null;
+      enabled?: boolean;
+      disabledReason?: string | null;
+    }>({
+      ...adminWriteMgmt,
+      id: "automation.dataconnection.admin.update",
+      idempotent: true,
+      acts: [{ act: "edit", resource: "automation.dataconnection", target: "id" }],
+      description: "Administrative capability: updates an organization or department data connection's settings, concurrency cap, allowed run window, ad-hoc SQL toggle, sealed secret, or enabled status.",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id"],
+        properties: {
+          id: { type: "string", minLength: 1, description: "Organization or department data connection id." },
+          expectedVersion: { type: "integer", minimum: 1, description: "Optional optimistic concurrency version." },
+          name: { type: "string", minLength: 1, maxLength: 120 },
+          description: { type: "string", maxLength: 500 },
+          address: { type: "string", minLength: 1, maxLength: 1000 },
+          config: dataConnectionConfigSchema,
+          secret: { type: ["string", "null"], maxLength: 4000, description: "Replacement credential to seal, or null to clear." },
+          accessMode: { enum: [...dataConnectionAccessModes] },
+          allowAdhocSql: { type: "boolean" },
+          maxConcurrentQueries: { type: "integer", minimum: 1, maximum: 100 },
+          allowedRunWindow: { anyOf: [{ type: "null" }, allowedRunWindowSchema], description: "Updated allowed run window, or null to clear." },
+          enabled: { type: "boolean", description: "Turn the connection on or off." },
+          disabledReason: { type: ["string", "null"], maxLength: 400, description: "Reason shown when disabling the connection." },
+        },
+      },
+      output: dataConnectionViewSchema,
+    }, async (input, context) => {
+      const current = await repository.dataConnection(context.workspace, input.id);
+      if (!current) throw new WorkspaceError("not_found", `Data connection "${input.id}" does not exist.`);
+      if (current.layer === "personal") {
+        throw new WorkspaceError("forbidden", "Personal connections cannot be altered via automation.dataconnection.admin.update; use automation.dataconnection.personal.disable for the kill switch.");
+      }
+      if (input.expectedVersion !== undefined && current.version !== input.expectedVersion) {
+        throw new WorkspaceError("conflict", "This data connection was changed by someone else. Reload and retry.");
+      }
+
+      const orgAdmin = isOrgAdmin(context);
+      if (current.layer === "organization") {
+        if (!orgAdmin) throw new WorkspaceError("forbidden", "Only organization administrators can modify organization data connections.");
+      } else if (!orgAdmin) {
+        const matched = current.departmentId
+          ? await matchDeptScopePrivilege(context.workspace, context.actor.id, current.departmentId, "departments.connections")
+          : undefined;
+        if (!matched) throw new WorkspaceError("forbidden", "You need departments.connections over this department to modify its data connection.");
+        noteAudit(context, { adminScope: matched });
+      }
+
+      const rules = await options.rules();
+      const nextAccessMode = input.accessMode ?? current.accessMode;
+      let config = input.config ? { ...current.config, ...input.config } : { ...current.config };
+      let address = current.address;
+      let nextSecretText: string | undefined;
+      let secretChanged = false;
+      if (input.secret !== undefined) {
+        secretChanged = true;
+        nextSecretText = input.secret === null || input.secret === "" ? undefined : input.secret.trim();
+      } else if (current.secretRef && (input.address !== undefined || input.config !== undefined)) {
+        nextSecretText = await secrets.read(current.secretRef) ?? undefined;
+      }
+
       if (input.address !== undefined || input.config !== undefined || input.secret !== undefined || input.accessMode !== undefined) {
         const normalized = await normalizeAndValidateConnectionTarget({
           layer: current.layer,
@@ -2413,8 +2661,8 @@ export function startDataSync(options: DataSyncOptions) {
         address,
         config,
         ...(secretRef ? { secretRef } : { secretRef: undefined }),
-        accessMode: input.accessMode ?? current.accessMode,
-        allowAdhocSql: current.layer === "personal" ? false : (input.allowAdhocSql ?? current.allowAdhocSql),
+        accessMode: nextAccessMode,
+        allowAdhocSql: input.allowAdhocSql ?? current.allowAdhocSql,
         maxConcurrentQueries: input.maxConcurrentQueries !== undefined ? Math.max(1, input.maxConcurrentQueries) : current.maxConcurrentQueries,
         ...(allowedRunWindow ? { allowedRunWindow } : { allowedRunWindow: undefined }),
         enabled,
@@ -2443,32 +2691,66 @@ export function startDataSync(options: DataSyncOptions) {
           await events.publish(context, dataSyncEvents.connectionDisabled.type, {
             connectionId: updated.id,
             layer: updated.layer,
-            ...(updated.ownerUserId ? { ownerUserId: updated.ownerUserId } : {}),
             reason: updated.disabledReason ?? "Disabled by administrator.",
           }, { subject: updated.id });
         }
         return true;
       });
       if (!saved) throw new WorkspaceError("conflict", "This data connection changed while saving. Reload and retry.");
-      await auditDataEvent(context, "automation.dataconnection.update", "done", {
+      await auditDataEvent(context, "automation.dataconnection.admin.update", "done", {
         resourceType: "automation.dataconnection",
         resourceId: updated.id,
         connection: updated.id,
         ending: turnedOff ? "disabled" : "updated",
       });
       const depts = await departmentMap(context.workspace);
-      const ownerName = updated.ownerUserId && memberships ? (await memberships.people(context.workspace, [updated.ownerUserId]))[0]?.name : undefined;
-      return connectionViewOf(updated, depts, ownerName && updated.ownerUserId ? new Map([[updated.ownerUserId, ownerName]]) : undefined);
+      return connectionViewOf(updated, depts);
     }),
 
-    // 5. Delete data connection
+    // 5. Delete caller's own personal data connection (Layer 3 owner-only — org/dept/cross-user use administrative `automation.dataconnection.admin.delete`)
     capability<{ id: string }>({
       ...writeMgmt,
       effect: "destructive",
       idempotent: true,
       id: "automation.dataconnection.delete",
       acts: [{ act: "delete", resource: "automation.dataconnection", target: "id" }],
-      description: "Deletes a data connection, erases its sealed secret, and cascades removal to any nodes published from it. Organization admins manage org connections, dept admins with departments.connections manage scoped dept connections, and members manage their own personal connections.",
+      description: "Deletes the signed-in member's own personal data connection and erases its sealed secret. Organization, department, and administrative deletions require automation.dataconnection.admin.delete.",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id"],
+        properties: { id: { type: "string", minLength: 1, description: "Personal data connection id to delete." } },
+      },
+      output: { type: "object", required: ["deleted"], properties: { deleted: { type: "string" } } },
+    }, async ({ id }, context) => {
+      const current = await repository.dataConnection(context.workspace, id);
+      if (!current) throw new WorkspaceError("not_found", `Data connection "${id}" does not exist.`);
+      if (current.layer !== "personal") {
+        throw new WorkspaceError("forbidden", "Organization and department data connections must be deleted via the administrative capability automation.dataconnection.admin.delete.");
+      }
+      if (current.ownerUserId !== context.actor.id) {
+        throw new WorkspaceError("forbidden", "You cannot delete another person's personal data connection via automation.dataconnection.delete.");
+      }
+      if (current.secretRef) await secrets.write("", current.secretRef).catch(() => undefined);
+      await repository.atomically(async (store) => {
+        await store.removeDataConnection(context.workspace, id);
+        await events.publish(context, dataSyncEvents.connectionChanged.type, {
+          connectionId: id,
+          layer: current.layer,
+          action: "deleted",
+        }, { subject: id });
+      });
+      return { deleted: id };
+    }),
+
+    // 5b. Admin delete organization, department, or (org-admin) personal data connection (administrative: true!)
+    capability<{ id: string }>({
+      ...adminWriteMgmt,
+      effect: "destructive",
+      idempotent: true,
+      id: "automation.dataconnection.admin.delete",
+      acts: [{ act: "delete", resource: "automation.dataconnection", target: "id" }],
+      description: "Administrative capability: deletes an organization data connection (org admins), a department data connection (org admins or delegated dept admins with departments.connections in scope), or a member's personal connection (org admins), erasing its sealed secret and cascading removal to published nodes.",
       input: {
         type: "object",
         additionalProperties: false,
@@ -2489,8 +2771,8 @@ export function startDataSync(options: DataSyncOptions) {
         if (!matched) throw new WorkspaceError("forbidden", "You need departments.connections over this department to delete its data connection.");
         noteAudit(context, { adminScope: matched });
       }
-      if (current.layer === "personal" && current.ownerUserId !== context.actor.id && !isOrgAdmin(context)) {
-        throw new WorkspaceError("forbidden", "You cannot delete another person's personal data connection.");
+      if (current.layer === "personal" && !isOrgAdmin(context)) {
+        throw new WorkspaceError("forbidden", "Only organization administrators can administratively delete a member's personal data connection.");
       }
       if (current.secretRef) await secrets.write("", current.secretRef).catch(() => undefined);
       await repository.atomically(async (store) => {
@@ -2501,6 +2783,12 @@ export function startDataSync(options: DataSyncOptions) {
           action: "deleted",
           ...(current.departmentId ? { departmentId: current.departmentId } : {}),
         }, { subject: id });
+      });
+      await auditDataEvent(context, "automation.dataconnection.admin.delete", "done", {
+        resourceType: "automation.dataconnection",
+        resourceId: id,
+        connection: id,
+        ending: `${current.layer}:deleted`,
       });
       return { deleted: id };
     }),

@@ -195,6 +195,53 @@ test("BP52 SQL lexer & parser block all 7 exploit bypass vectors", async () => {
       `Expected dangerous query to be rejected: ${bad}`,
     );
   }
+
+  // Vector 8 (Re-review): NOT INDEXED / INDEXED BY / TABLESAMPLE before comma-joins, CTE self-shadowing & TABLE shorthand
+  assert.throws(
+    () => validateSqlQuery("SELECT secret_users.email FROM orders NOT INDEXED, secret_users", { readOnly: true, allowedTables: ["orders"] }),
+    /INDEXED|secret_users/i,
+  );
+  assert.throws(
+    () => validateSqlQuery("SELECT secret_users.email FROM orders INDEXED BY idx_orders, secret_users", { readOnly: true, allowedTables: ["orders"] }),
+    /INDEXED|secret_users/i,
+  );
+  assert.throws(
+    () => validateSqlQuery("SELECT secret_users.email FROM orders TABLESAMPLE SYSTEM(100), secret_users", { readOnly: true, allowedTables: ["orders"] }),
+    /TABLESAMPLE|secret_users/i,
+  );
+  // Defense in depth: even extractReferencedTables directly sees secret_users past NOT INDEXED / TABLESAMPLE!
+  assert.deepEqual(
+    extractReferencedTables("SELECT secret_users.email FROM orders NOT INDEXED, secret_users"),
+    ["orders", "secret_users"],
+  );
+  assert.deepEqual(
+    extractReferencedTables("SELECT secret_users.email FROM orders TABLESAMPLE SYSTEM(100) REPEATABLE(1), secret_users"),
+    ["orders", "secret_users"],
+  );
+  // Non-recursive CTE self-shadowing rejected!
+  assert.throws(
+    () => validateSqlQuery("WITH secret_users AS (SELECT email FROM secret_users) SELECT * FROM secret_users", { readOnly: true, allowedTables: ["orders"] }),
+    /secret_users/,
+  );
+  // Recursive CTE self-shadowing in anchor branch rejected, while legitimate recursive CTE on allowed table succeeds!
+  assert.throws(
+    () => validateSqlQuery("WITH RECURSIVE secret_users AS (SELECT email FROM secret_users UNION ALL SELECT email FROM orders) SELECT * FROM secret_users", { readOnly: true, allowedTables: ["orders"] }),
+    /secret_users/,
+  );
+  validateSqlQuery(
+    "WITH RECURSIVE tree AS (SELECT id, parent_id FROM orders WHERE parent_id IS NULL UNION ALL SELECT o.id, o.parent_id FROM orders o JOIN tree t ON o.parent_id = t.id) SELECT * FROM tree",
+    { readOnly: true, allowedTables: ["orders"] },
+  );
+  // PostgreSQL `TABLE <name>` shorthand rejected (both UNION ALL TABLE and inside CTE)!
+  assert.throws(
+    () => validateSqlQuery("SELECT id FROM orders UNION ALL TABLE secret_users", { readOnly: true, allowedTables: ["orders"] }),
+    /TABLE|secret_users/i,
+  );
+  assert.throws(
+    () => validateSqlQuery("WITH x AS (TABLE secret_users) SELECT * FROM x", { readOnly: true, allowedTables: ["orders"] }),
+    /TABLE|secret_users/i,
+  );
+  assert.deepEqual(extractReferencedTables("SELECT id FROM orders UNION ALL TABLE secret_users"), ["orders", "secret_users"]);
 });
 
 test("BP52 SQLite path validator blocks relative paths, URIs, symlinks into WORKSPACE_DATA, missing read-only files, and honors allowlist", () => {
@@ -231,6 +278,13 @@ test("BP52 SQLite path validator blocks relative paths, URIs, symlinks into WORK
     assert.throws(
       () => validateSqlitePath(symlinkToInternal, rules, { workspaceDataDir: dataDir, allowedSqliteDirs: [allowedDir], requireExists: true }),
       /internal database/i,
+    );
+    // Dangling symlink pointing to a non-existent file inside workspace data dir rejected even when requireExists is false!
+    const danglingToInternal = join(allowedDir, "dangling-link.sqlite");
+    symlinkSync(join(dataDir, "future-workspace.db"), danglingToInternal);
+    assert.throws(
+      () => validateSqlitePath(danglingToInternal, rules, { workspaceDataDir: dataDir, allowedSqliteDirs: [allowedDir], requireExists: false }),
+      /dangling symbolic link/i,
     );
     // Non-existent file rejected when requireExists is true (never silently creates host files!)
     assert.throws(

@@ -1,3 +1,4 @@
+import type { Readable } from "node:stream";
 import { FORWARD_RULE_FLOWS } from "@open-workspace/server-core/forward-rule-flows";
 import { forwardingFlows } from "./forward-rule-flows.ts";
 import { chatMessageStarter } from "./chat-starter.ts";
@@ -10,6 +11,10 @@ import {
 } from "@open-workspace/automation-contracts/data-sync";
 import { DATA_NODES_PORT, FILE_FRESHNESS_PORT, FILE_LABELS } from "@open-workspace/server-core/data-sync";
 import { startDataSync, type DataSyncService } from "./data-sync.ts";
+import {
+  INCOMING_WEBHOOK_ROUTE, INCOMING_WEBHOOKS_ENABLED_SETTING, incomingWebhookEvents,
+} from "@open-workspace/automation-contracts/incoming-webhooks";
+import { startIncomingWebhooks, type IncomingWebhooks } from "./incoming-webhooks.ts";
 import { connectionEvents } from "@open-workspace/automation-contracts/connections";
 import { connectorEvents, PEOPLE_ADD_SERVERS, SIGNED_IN_ROUTE } from "@open-workspace/automation-contracts/connectors";
 import { connectorLanding } from "./connector-return.ts";
@@ -143,6 +148,9 @@ export const automationSettings: ServerConfigDefinition[] = [
     label: "Writing out through personal connections", description: "Safety floor under decision 0042: writing out of the workspace through a personal connection always requires explicit approval (ask_first) or is forbidden, and can never be loosened by a lower layer." },
   { key: RUN_DETAILS_RETENTION_DAYS, version: 1, type: "integer", default: DEFAULT_RUN_DETAILS_RETENTION_DAYS, minimum: 1, maximum: 365, scopes: ["organization"], effect: "live",
     label: "Run details retention (days)", description: "Number of days to retain flow step input and sample output details before pruning. Defaults to 30 days based on published industry defaults (Microsoft Power Automate 28-day and Zapier 30-day run history retention)." },
+  // BP52 Step C Incoming-Webhook Flow Starter: org-wide and per-department enable/disable toggle.
+  { key: INCOMING_WEBHOOKS_ENABLED_SETTING, version: 1, type: "boolean", default: true, scopes: ["organization", "department"], effect: "live",
+    label: "Incoming webhooks for flows", description: "Whether flows may receive unauthenticated signed HTTP webhook requests. Turning this off at the organization or department level immediately blocks creating new incoming webhooks and stops existing ones from triggering flows." },
 ];
 
 export function automationCapabilities(repository: AutomationRepository, tasks: Tasks, checked: (flow: Flow) => Flow,
@@ -183,7 +191,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
       });
       return flow;
     }),
-    capability<{ format?: "document"; starter?: "manual" | "event" | "schedule"; uses?: FlowCallFilter }>({
+    capability<{ format?: "document"; starter?: "manual" | "event" | "schedule" | "incoming_webhook"; uses?: FlowCallFilter }>({
       ...query, id: ops.list.id, acts: [{ act: "read", resource: "automation.flow" }], input: ops.list.input, output: ops.list.output,
       description: "The organization's flows of one step: each with its starter, its step, who it runs as and whether it is on. With format document, the flows kept as files the caller may see, theirs and those shared with them, each with its definition, whether it is on, why it was paused and its last run; starter manual keeps the ones a person runs, each of which says in its definition's input which values it asks for when it is run.",
     }, (input, context) => input.format === "document" ? documents().documentFlows(context, input.starter, input.uses) : repository.flows(context.workspace)),
@@ -269,7 +277,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
     id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
-    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
+    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(incomingWebhookEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
     aiFeatures: translateFeatures(automationFeatures, { "zh-CN": featuresZhCN }),
@@ -405,7 +413,24 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay,
     });
     const schedules = startSchedules({ repository, tasks, events, registry, runner, time, runsPerDay: async (workspace) => (await settings.limits(workspace)).runsPerDay });
-    const flows = documentCapabilities({ senderAddresses: async (workspace, service) => await services.find(ORGANIZATION_SENDERS)?.addresses(workspace, service) ?? [], owners, goals, repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, chatStarter: chatStarter.verify, calendarStarter: offsets.verify, stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}), ...(connectors ? Object.fromEntries(Object.keys(connectors.steps).map((id) => [id, connectors.verifyStep])) : {}), ...(dataSync ? Object.fromEntries(Object.keys(dataSync.steps).map((id) => [id, dataSync.verifyStep])) : {}) } });
+    let incomingWebhooks: IncomingWebhooks | undefined;
+    const flows = documentCapabilities({ senderAddresses: async (workspace, service) => await services.find(ORGANIZATION_SENDERS)?.addresses(workspace, service) ?? [], owners, goals, repository, documents, registry, events, tasks, runner, settings, schedules, time, serviceAccounts: services.find(SERVICE_ACCOUNTS), waitDays, tables, judgments, chatStarter: chatStarter.verify, calendarStarter: offsets.verify, incomingWebhookStarter: (asking, checked, flowId) => incomingWebhooks?.verifyStarter(asking, checked, flowId) ?? Promise.resolve([]), stepVerifiers: { ...ai.stepVerifiers, ...(connections ? Object.fromEntries(Object.keys(connections.steps).map((id) => [id, connections.verifyStep])) : {}), ...(connectors ? Object.fromEntries(Object.keys(connectors.steps).map((id) => [id, connectors.verifyStep])) : {}), ...(dataSync ? Object.fromEntries(Object.keys(dataSync.steps).map((id) => [id, dataSync.verifyStep])) : {}) } });
+    // BP52 Step C: Incoming-Webhook Flow Starter (signed unauthenticated HTTP triggers with replay, schema, size & rate limits).
+    incomingWebhooks = secrets && documents ? startIncomingWebhooks({
+      repository,
+      secrets,
+      events,
+      configuration,
+      audit: services.find(AUDIT_LOG),
+      memberships: services.find(MEMBERSHIPS),
+      serviceAccounts: services.find(SERVICE_ACCOUNTS),
+      flows,
+      runner,
+      limits: async (workspace) => ({ runsPerDay: (await settings.limits(workspace)).runsPerDay }),
+      origin,
+      on: (workspace) => context.isOn(workspace),
+      now,
+    }) : undefined;
     if (documents) services.provide(FORWARD_RULE_FLOWS, forwardingFlows(flows, documents, registry, settings, events, repository, runner));
     // A leaver's flows go to their successor in the step Drive's owner transfer runs (ENT-014).
     services.find(HANDOVERS)?.register(flowHandover({ repository, events, turnOff: (id, asked, paused) => flows.turnOff(id, asked, paused) }));
@@ -426,6 +451,32 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
         },
       }, async (request, reply) => {
         const answer = await connections.receive((request.params as { token: string }).token, request.headers, typeof request.body === "string" ? request.body : "");
+        return reply.code(answer.status).send(answer.body);
+      });
+    });
+
+    // BP52 Step C: Unauthenticated incoming-webhook starter endpoint (`POST /workspace-api/automation/incoming/:token`).
+    // Uses a streaming content-type parser so per-webhook `maxBodyBytes` (<= 1 MiB) is enforced incrementally before buffering,
+    // and exact raw bytes are verified by constant-time HMAC (Standard Webhooks or configured provider HMAC).
+    if (incomingWebhooks) await context.app.register(async (scope) => {
+      scope.removeAllContentTypeParsers();
+      scope.addContentTypeParser("*", (_request, payload, done) => done(null, payload));
+      scope.post(`${INCOMING_WEBHOOK_ROUTE}/:token`, {
+        schema: {
+          summary: "Trigger a flow via its incoming webhook", tags: ["automation"],
+          description: "Unauthenticated endpoint for third-party systems to trigger an incoming-webhook flow. Verifies HMAC signatures (Standard Webhooks by default or configured provider HMAC), replay IDs, streaming body size limit (413), per-webhook and per-IP rate limits (429), declared JSON Schema (400), and organization/department policy (403). Runs strictly as the flow owner or configured service account, never the caller.",
+          params: { type: "object", required: ["token"], properties: { token: { type: "string", minLength: 16, maxLength: 160 } } },
+        },
+      }, async (request, reply) => {
+        const answer = await incomingWebhooks!.receive(
+          (request.params as { token: string }).token,
+          request.headers,
+          request.body as Readable | Buffer | string | undefined,
+          request.ip,
+        );
+        if (answer.headers) {
+          for (const [key, headerVal] of Object.entries(answer.headers)) reply.header(key, headerVal);
+        }
         return reply.code(answer.status).send(answer.body);
       });
     });
@@ -520,7 +571,10 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
           if (!flow) continue;
           const trashed = event.type === "files.file.changed" ? Boolean((await documents?.entry(event.workspace, id))?.trashedAt) : true;
           if (trashed && flow.enabled) await repository.putDocumentFlow({ ...flow, enabled: false });
-          if (event.type === "files.file.deleted") await repository.removeDocumentFlow(event.workspace, id);
+          if (event.type === "files.file.deleted") {
+            await repository.removeDocumentFlow(event.workspace, id);
+            await incomingWebhooks?.removeForFlow(event.workspace, id);
+          }
         }
       },
     });
@@ -535,6 +589,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
         await store.removeAgentWatch(context.workspace, id);
         await events.publish(context, flowEvents.deleted.type, { id }, { subject: id });
       });
+      await incomingWebhooks?.removeForFlow(context.workspace, id);
       return { deleted: id };
     };
     const withRemove = { ...flows, remove };
@@ -547,6 +602,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
         ...(connections?.capabilities ?? []),
         ...(connectors?.capabilities ?? []),
         ...(dataSync?.capabilities ?? []),
+        ...(incomingWebhooks?.capabilities ?? []),
         ...dispatch.capabilities, ...mentionTasks.capabilities,
         ...(documents ? [...ai.capabilities, ...drafts.capabilities, ...durable.capabilities, ...agentCapabilities(flows, repository)] : []),
         ...tables.capabilities,

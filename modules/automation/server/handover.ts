@@ -50,6 +50,12 @@ export function flowHandover(options: {
         await repository.atomically(async (store) => {
           if (single && single.owner.id === from) await store.putFlow({ ...single, owner: { ...to }, enabled: single.enabled && !stops });
           if (document && document.owner.id === from) await store.putDocumentFlow({ ...document, owner: { ...to } });
+          // Owner-bound incoming webhooks must never keep firing as the departing owner or silently run as the successor.
+          for (const webhook of await store.incomingWebhooks(context.workspace, { flowId: id })) {
+            if (webhook.runAsKind === "owner" && webhook.runAsId === from && webhook.enabled) {
+              await store.putIncomingWebhook({ ...webhook, enabled: false, updatedAt: at });
+            }
+          }
           await events.publish(context, flowEvents.transferred.type, { id, from, to: to.id }, { subject: id });
         });
         if (stops && document) await options.turnOff(id, context, { reason, at, by: context.actor.id });

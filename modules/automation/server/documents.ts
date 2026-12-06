@@ -19,6 +19,7 @@ import {
   type FlowCallFilter, type FlowImportResult, type FlowRevisionEntry, type FlowRunStep, type FlowRunSummary, type FlowRunView, type FlowView,
 } from "@open-workspace/automation-contracts";
 import { TABLE_RECORD_ADDED } from "@open-workspace/automation-contracts/tables";
+import { startsOnIncomingWebhook } from "@open-workspace/automation-contracts/incoming-webhooks";
 import { readFlow, requiresOrganizationReview, stepCount, walk } from "@open-workspace/automation-contracts/tree";
 import { isExpression } from "@open-workspace/automation-contracts/expression";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
@@ -124,6 +125,8 @@ export interface DocumentOptions {
   tables?: Pick<Tables, "verify" | "baseline">;
   /** Flows that start on their owner's agent's judgment (WA4): their checks, and their watch armed and disarmed. */
   judgments?: Pick<Judgments, "verify" | "arm" | "disarm">;
+  /** Flows that start on an incoming HTTP webhook (BP52 Step C): policy & schema checks. */
+  incomingWebhookStarter?(context: ExecutionContext, definition: FlowDocument, flow?: string): Promise<FlowFinding[]>;
 }
 
 /** Whom a run runs as, as a reader is shown it: a name and an id. */
@@ -139,7 +142,7 @@ export function summaryOf(definition: FlowDocument) {
   const timed = scheduleOf(definition);
   const rule = timed?.cron ?? (timed?.every !== undefined ? `every ${JSON.stringify(timed.every)}` : timed?.after !== undefined ? `after ${JSON.stringify(timed.after)}` : undefined);
   const judged = agentStarterOf(definition);
-  const starter = judged ? `When the agent decides: ${judged.condition}` : rule ? `On a schedule (${rule})` : definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : "Started by a person";
+  const starter = startsOnIncomingWebhook(definition) ? "When an HTTP webhook is received" : judged ? `When the agent decides: ${judged.condition}` : rule ? `On a schedule (${rule})` : definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with?.type : "Started by a person";
   return [starter, ...[...walk(readFlow(definition))].map((node) => node.name)].filter(Boolean).join(" → ").slice(0, 500);
 }
 
@@ -233,7 +236,7 @@ export function documentCapabilities(options: DocumentOptions) {
   async function verify(context: ExecutionContext, definition: FlowDocument, flow?: string) {
     const [limits, blocked] = await Promise.all([settings.limits(context.workspace), settings.blocked(context.workspace)]);
     const waitDays = await options.waitDays?.(context.workspace);
-    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), starter: async (asking, checked) => [...await options.tables?.verify(asking, checked) ?? [], ...await options.judgments?.verify(asking, checked) ?? [], ...await options.chatStarter?.(asking, checked) ?? [], ...await sheets.verify(asking, checked), ...await folders.verify(asking, checked), ...await options.calendarStarter?.(asking, checked) ?? []] });
+    return verifyFlow(definition, context, { registry, events: () => events.definitions(), limits, blocked, ...(flow ? { flow } : {}), ...(waitDays ? { waitDays } : {}), ...(options.stepVerifiers ? { steps: options.stepVerifiers } : {}), ...(options.schedules && options.time ? { time: options.time } : {}), starter: async (asking, checked) => [...await options.tables?.verify(asking, checked) ?? [], ...await options.judgments?.verify(asking, checked) ?? [], ...await options.chatStarter?.(asking, checked) ?? [], ...await sheets.verify(asking, checked), ...await folders.verify(asking, checked), ...await options.calendarStarter?.(asking, checked) ?? [], ...await options.incomingWebhookStarter?.(asking, checked, flow) ?? []] });
   }
 
   /** Pins missing nodeVersion fields on published-node steps to each node's current immutable version at save time (BP52). */
@@ -473,7 +476,7 @@ export function documentCapabilities(options: DocumentOptions) {
       }));
   }
 
-  async function documentFlows(context: ExecutionContext, starter?: "manual" | "event" | "schedule", uses?: FlowCallFilter): Promise<FlowView[]> {
+  async function documentFlows(context: ExecutionContext, starter?: "manual" | "event" | "schedule" | "incoming_webhook", uses?: FlowCallFilter): Promise<FlowView[]> {
     const found: FlowView[] = [];
     const containsCall = (document: FlowDocument, filter: FlowCallFilter) => {
       for (const node of walk(readFlow(document))) {
@@ -487,7 +490,7 @@ export function documentCapabilities(options: DocumentOptions) {
       const file = await documents().find(callerOf(context), flow.id);
       if (!file) continue;
       const shown = await view(context, { ...flow, name: file.name }, file);
-      const kind = !shown.definition.schedule ? "manual" : scheduleOf(shown.definition) ? "schedule" : "event";
+      const kind = startsOnIncomingWebhook(shown.definition) ? "incoming_webhook" : !shown.definition.schedule ? "manual" : scheduleOf(shown.definition) ? "schedule" : "event";
       if (starter && starter !== kind) continue;
       if (uses && !containsCall(shown.definition, uses)) {
         if (!flow.enabled || !flow.activeRevision || flow.activeRevision === shown.draftRevision) continue;
@@ -617,7 +620,7 @@ export function documentCapabilities(options: DocumentOptions) {
       const revision = flow.activeRevision !== undefined ? await repository.revision(context.workspace, flow.id, flow.activeRevision) : (await repository.revisions(context.workspace, flow.id))[0];
       const definition = revision?.definition;
       const calls = definition ? [...walk(readFlow(definition))].flatMap((node) => node.kind === "call" ? [node.function.split(":")[0]] : []) : [];
-      const starter = definition?.schedule ? ("on" in definition.schedule ? definition.schedule.on?.one?.with?.type : "schedule") : definition ? "manual" : undefined;
+      const starter = definition ? (startsOnIncomingWebhook(definition) ? "incoming_webhook" : definition.schedule ? ("on" in definition.schedule ? definition.schedule.on?.one?.with?.type : "schedule") : "manual") : undefined;
       const lastRuns = (await repository.documentRuns(context.workspace, { flow: flow.id, limit: 5 })).map((run) => ({ id: run.id, state: run.state, at: run.at }));
       // What a flow is built from and how it went, never what its runs read (FLW-041).
       return {

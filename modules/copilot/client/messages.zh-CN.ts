@@ -1284,4 +1284,13 @@ export default {
   "copilot.adminControls.pending.clearAction": "清除标记",
   "copilot.adminControls.pending.clearReasonRequired": "清除提示词注入标记前请填写原因。",
   "copilot.adminControls.pending.clearedNotice": "提示词注入标记已清除并记入审计日志。",
+  "copilot.sight.adminPage": "正在查看管理页面：{page}",
+  "copilot.sight.adminSetting": "管理设置：{key}（来源：{source}）",
+  "copilot.sight.adminSettingLocked": "管理设置：{key}（来源：{source}，已锁定）",
+  "copilot.sight.adminIncident": "运维事件：{id}",
+  "copilot.sight.adminAlert": "安全警报：{id}",
+  "copilot.sight.adminUser": "目录用户：{id}",
+  "copilot.sight.adminDepartment": "部门：{id}",
+  "copilot.sight.adminGroup": "群组：{id}",
+  "copilot.sight.adminRole": "角色：{id}",
 } satisfies Record<string, string>;

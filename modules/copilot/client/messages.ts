@@ -1277,4 +1277,13 @@ export default {
   "copilot.adminControls.pending.clearAction": "Clear flag",
   "copilot.adminControls.pending.clearReasonRequired": "Provide a reason before clearing a prompt-injection flag.",
   "copilot.adminControls.pending.clearedNotice": "Prompt-injection flag cleared and audited.",
+  "copilot.sight.adminPage": "Viewing Admin page: {page}",
+  "copilot.sight.adminSetting": "Admin setting: {key} (source: {source})",
+  "copilot.sight.adminSettingLocked": "Admin setting: {key} (source: {source}, locked)",
+  "copilot.sight.adminIncident": "Admin incident: {id}",
+  "copilot.sight.adminAlert": "Security alert: {id}",
+  "copilot.sight.adminUser": "Admin directory user: {id}",
+  "copilot.sight.adminDepartment": "Admin department: {id}",
+  "copilot.sight.adminGroup": "Admin group: {id}",
+  "copilot.sight.adminRole": "Admin role: {id}",
 } satisfies Record<string, string>;

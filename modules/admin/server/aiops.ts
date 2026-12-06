@@ -48,7 +48,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { MonitoringHealthProvider } from "@open-workspace/server-core/monitoring";
 import type { Notifications } from "@open-workspace/server-core/notifications";
-import type { Allow } from "@open-workspace/server-core/module";
+import type { ServerContext } from "@open-workspace/server-core/module";
 import { classifySignal, higherSeverity, runbookRegistry } from "./aiops-runbooks.ts";
 
 /*
@@ -103,7 +103,7 @@ export interface AiopsServiceOptions {
 export function aiopsService(options: AiopsServiceOptions): {
   capabilities: Capability[];
   emergencyStopPort: EmergencyStopPort;
-  serve(app: FastifyInstance, allow: Allow): void;
+  serve(app: FastifyInstance, allow: ServerContext["allow"]): void;
 } {
   const { repository, adminPrivileges, configuration, events, notifications, memberships, monitoring, audit } = options;
   const now = options.now ?? Date.now;
@@ -1205,7 +1205,7 @@ export function aiopsService(options: AiopsServiceOptions): {
           service: "admin",
           resource: { workspace: context.workspace, type: ADMIN_EMERGENCY_STOP_RESOURCE, id: context.workspace },
           ruleExecution: {
-            engine: "aiops_emergency_stop",
+            engine: "security_alert",
             ruleId: "emergency_stop",
             ruleName: "Organization-wide Emergency Stop",
             trigger: "admin.emergencystop.activate",
@@ -1243,7 +1243,7 @@ export function aiopsService(options: AiopsServiceOptions): {
           service: "admin",
           resource: { workspace: context.workspace, type: ADMIN_EMERGENCY_STOP_RESOURCE, id: context.workspace },
           ruleExecution: {
-            engine: "aiops_emergency_stop",
+            engine: "security_alert",
             ruleId: "emergency_stop",
             ruleName: "Organization-wide Emergency Stop",
             trigger: "admin.emergencystop.lift",
@@ -1432,7 +1432,7 @@ export function aiopsService(options: AiopsServiceOptions): {
   return {
     capabilities,
     emergencyStopPort,
-    serve(app: FastifyInstance, allow: Allow) {
+    serve(app: FastifyInstance, allow: ServerContext["allow"]) {
       app.get(EMERGENCY_STOP_ROUTE, {
         preHandler: allow("read"),
         schema: {

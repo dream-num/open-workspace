@@ -835,4 +835,7 @@ export default {
   "workspace.sync.syncNow": "立即同步",
   "workspace.sync.syncing": "正在同步…",
   "workspace.sync.started": "已触发数据同步。",
+  "workspace.emergencyStop.active": "全组织紧急停止已生效",
+  "workspace.emergencyStop.detail": "在管理员解除前，所有主动智能体唤醒和自动 AIOps 运维操作均已暂停。",
+  "workspace.emergencyStop.manage": "前往管理控制台处理",
 } satisfies Record<string, string>;

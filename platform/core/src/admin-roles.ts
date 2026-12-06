@@ -22,11 +22,13 @@ export const adminPrivilegeIds = {
   adminIncidentsManage: "admin.incidents.manage",
   adminRolesManage: "admin.roles.manage",
   adminReportsRead: "admin.reports.read",
+  adminSecurityManage: "admin.security.manage",
   adminSettingsManage: "admin.settings.manage",
   approvalsTemplatesManage: "approvals.templates.manage",
   auditRead: "audit.read",
   authorizationReviewRead: "authorization.review.read",
   chatPolicyManage: "chat.policy.manage",
+  mailPolicyManage: "mail.policy.manage",
   organizationPrivacyManage: "organization.privacy.manage",
   organizationRolesManage: "organization.roles.manage",
 } as const;

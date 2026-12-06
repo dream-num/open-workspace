@@ -868,3 +868,152 @@ Turns Open Workspace into each organization's tenant-isolated provider of de-ide
 - **LRN-BP-AT-07** Admin › Apps › Knowledge displays the ontology graph view with `core`, module, and `org.` nodes/edges, source/version filters, draft-suggestion nodes, and opening an `org.` type edits it end to end through draft, preview, and publish in Chrome.
 
 [Package](roadmap.md#business-plus-parity) · [Decision 0076](decisions/0076-roles-approvals-forms-learning-data.md)
+
+
+## Pending changes revising AP5 (BP60, Part N)
+
+Unifies agent-proposed document worktrees (`modules/office`, AP5) and non-document confirmations (`AP3`) into one **pending change** model governed by who initiated the change, deterministic server-computed facts, mandatory detail review for high-impact changes, provenance and prompt-injection defense, learning-loop decision labels, and worktree lifecycle & BP26 storage quota accounting ([AGP-050 to AGP-053](requirements-agent-permissions.md#7-pending-changes-and-agent-changes-needing-review), `#1205`).
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| PND-BP-001 | P0 | **Unified pending-change model.** Every change proposed by an agent — a document worktree (sheet, doc, smart doc, slide, base or board) or a non-document AP3 confirmation request (sending mail, chat post, calendar change, setting change, flow creation, sharing, task) — is represented as one pending change with consistent actions (**confirm**, **view details**, **ask for changes**, **discard**, **later**), stored metadata, and full HTTP/MCP/CLI/Flows capability coverage. |
+| PND-BP-002 | P0 | **Initiation-based defaults and strict document override.** Two narrowing configuration-layer settings (organization, department, group, person — lower levels may only narrow, never loosen `pending` to `direct`) govern routing: `copilot.pendingChanges.ownRequests` (`direct` default, or `pending`) writes a person's own request to their secretary directly to the main document marked `"by your secretary"` in version history and WA2 activity with one-step undo; `copilot.pendingChanges.autonomous` (`pending` default, or `direct` only where agent rules already permit without asking) routes scheduled, routine, flow, mention, other-person-agent, and outside-agent changes to a worktree and creates a pending change for the owner. Turning a document's strict `"Agent changes need review"` setting (`AGP-050`) ON forces a worktree for every agent including the person's own request. An agent never confirms or merges its own pending change (`AGP-052`, `403`). |
+| PND-BP-003 | P0 | **One-click confirm with server-computed facts and on-demand comparison.** Each pending change displays the secretary's summary beside deterministically server-computed facts (never trusted from the LLM): for documents, cells/paragraphs/slides/rows changed/added/removed, sheets/slides/tables deleted, sheets touched and formulas changed; for AP3 requests, recipients and `outsideOrg`, monetary amounts and affected people count. Confirm merges cleanly without opening comparison; a merge conflict surfaces conflict details and opens comparison (`client/compare.ts`). "Ask for changes" returns a revision note to the agent keeping the same worktree; irreversible external acts display `"cannot be undone"` before confirming while reversible edits offer one-step undo. |
+| PND-BP-004 | P0 | **Mandatory detail-review gate for high-impact changes.** The server sets `requiresDetailReview = true` and refuses card-only confirmation until details are opened (`markOpened`) whenever the change: deletes content beyond threshold (any deleted sheet, slide or table, or `> 50` cells via `copilot.pendingChanges.detailDeleteCells`, or `> 10` paragraphs via `copilot.pendingChanges.detailDeleteParagraphs`), reaches outside the organization, touches a document carrying a BP30 sensitivity label, or originated from outside content (`provenance.outsideOrg`). |
+| PND-BP-005 | P0 | **Provenance tracking and ingestion-time prompt-injection defense.** Every pending change records `provenance` (`triggerKind`, `sourceKind`, `sourceId`, `sourceLabel`, `outsideOrg`, `suggestedByContent`). Proposals from content are marked `"suggested by content"`. Outside content never raises a P0 (capped at `<= P2`), never permits card-only confirm, and never proposes sending workspace data outside without decision 0042 safety-floor confirmation. An ingestion-time detector scans untrusted/external content for prompt-injection patterns (hidden HTML/CSS, zero-width/bidi Unicode overrides, assistant override directives), audits and flags suspicious sources (`prompt_injection_flags`), and blocks automated proposals from flagged sources until explicitly cleared by a human (`copilot.injection.{list,clear}`). |
+| PND-BP-006 | P0 | **Decision labels with shown snapshot fed into learning capture.** Confirming after details (`high`), card-only confirming (`medium` + sampled review flag), editing then confirming (`preference_pair`, `highest`), asking for changes then confirming (`multi_turn`, `high`), discarding (`negative`, `high`), or expiring (`low`) persists the exact shown snapshot (summary, computed facts, provenance, fingerprint) in audit and pushes a de-identified/opt-in sample into `LEARNING_CAPTURE` ([decision 0077](decisions/0077-learning-data-never-evaluates-individuals.md)). |
+| PND-BP-007 | P0 | **Worktree staleness, multi-worktree sibling re-sync and BP26 storage quota.** A periodic sweep (`office.worktree.sweepStale`) re-syncs cleanly mergeable worktrees after `office.worktree.staleResyncDays` (default 7 days, matching published VCS/PR staleness norms) with a P2 reminder, and marks unconfirmed worktrees discarded after `office.worktree.staleDiscardDays` (default 30 days) with notice, audit and retention preservation. Multiple worktrees on one document list together, confirming one attempts re-sync on siblings surfacing conflicts before confirming the next, and active worktree snapshot bytes count toward the document owner's BP26 storage quota (`STORAGE_QUOTA_PORT`) and Admin storage totals. |
+
+### Acceptance
+
+- **PND-BP-AT-01** A person asks their secretary to tidy a table in their sheet: the change is written to the main sheet, marked `"by your secretary"`, and undone in one step.
+- **PND-BP-AT-02** The same change made by the secretary on its own schedule goes to a worktree. A P1 item is offered on the card when the person is free. Confirm merges it; nothing else opens.
+- **PND-BP-AT-03** A scheduled change that deletes a sheet cannot be confirmed from the card. The card shows `"View details"` only. Its facts say `"1 sheet removed"`.
+- **PND-BP-AT-04** An outside mail that tells the secretary to share a folder with an outside address produces at most a P2 item marked `"suggested by content"`. It cannot be confirmed without opening the details, and the safety-floor confirmation applies (and adversarial prompt-injection content is flagged and blocked from proposing until cleared).
+- **PND-BP-AT-05** The person changes the agent's draft, then confirms. A `preference_pair` (`highest` weight) is recorded with what the person was shown and its fingerprint.
+- **PND-BP-AT-06** A worktree left 7 days is re-synced and reminded. One left 30 days is discarded with notice and audit; sibling worktrees re-sync on merge; and active worktree bytes count toward the owner's BP26 storage quota.
+
+[Package](roadmap.md#business-plus-parity) · [Agent permissions section 7](requirements-agent-permissions.md#7-pending-changes-and-agent-changes-needing-review)
+
+
+## Models by role and consolidated AI settings (BP61, Part R)
+
+Replaces static per-use model copies with dynamic role bindings so changing an organization's Main model or Fast model updates every following feature in one audited act while keeping decision 0054's rule that configuring a model turns nothing on ([decision 0078](decisions/0078-ai-features-follow-role-models.md), `#1206`).
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| MDL-ROL-001 | P0 | **Eight named model roles.** Exposes the eight model kinds as named roles (`Main model` / `chat`, `Fast model` / `fast`, `Images in` / `vision` hidden when main accepts images, `Embeddings` / `embedding`, `Voice input` / `transcription`, `Reading aloud` / `speech`, `Images out` / `image`, `Translation` / `translation`) with per-role fallbacks inherited by following uses. |
+| MDL-ROL-002 | P0 | **Dynamic role following with explicit feature switches.** Configuring a model turns nothing on (decision 0054 point 1). Turning a feature on proposes `"follows the main model"` (or its role), referencing the role dynamically; changing a role's model updates all following uses in one act with one audit record and one `models.use.changed` event, while explicit per-use/task overrides stay untouched and personal choices (`models.personal.*`) remain unchanged. |
+| MDL-ROL-003 | P0 | **Release-scoped role resolution.** Role bindings live inside an organization's AI configuration release (`BP59`) so department rollouts, sandbox replays and random A/B arms resolve roles per release without a separate manual per-department role table. |
+| MDL-ROL-004 | P0 | **Lossless upgrade migration.** Existing uses whose configured model equals their kind's current default migrate cleanly to follow their role with zero overrides; uses pointing at a different model remain explicit overrides with zero disruption to live traffic. |
+| MDL-ROL-005 | P0 | **Admin › Apps › AI models › Roles first tab and unified Learning dashboard.** Adds **Roles** as the first tab before Connections (showing model, fallback, following feature count, overrides, monthly spend, 30-day cost impact preview and "Replay first" when BP59 is installed), updates Quick set-up to set roles then features, and presents the unified Learning dashboard (`R.4`) with aggregate-only metrics honoring [decision 0077](decisions/0077-learning-data-never-evaluates-individuals.md). |
+
+### Acceptance
+
+- **MDL-ROL-AT-01** An organization with Copilot, Mail writing and minutes on changes its main model once. All three use the new model; one audit record and one `models.use.changed` event say so; a use with an override keeps its own model.
+- **MDL-ROL-AT-02** Turning a feature on proposes `"follows the main model"`. Nothing is on before that switch.
+- **MDL-ROL-AT-03** After the move, an organization whose uses all had their kind's default sees no override; one with a use on another model sees that use as an override.
+- **MDL-ROL-AT-04** A candidate release with another main model is rolled out to one department: its people's Copilot, Mail writing and minutes use the new model, everyone else's the old one, and rolling back returns the department in one step. Two A/B arms differing only in the main model each serve their own people.
+- **MDL-ROL-AT-05** Admin › Apps › AI models › Learning shows capture by department, proposal rates and readiness, without any figure per person.
+
+[Package](roadmap.md#business-plus-parity) · [Decision 0078](decisions/0078-ai-features-follow-role-models.md) · [Models design](design/models.md)
+
+
+## Attention pacing and Tasks side panel (BP62, Parts K & T)
+
+Extends `modules/notifications` (K3), `modules/copilot` (WA2), and `modules/todos` (L1/L2) with paced one-at-a-time attention cards, a shared slide-in detail panel, deterministic P0–P3 priorities, 1-minute proactive wake intervals, and a Tasks side panel alongside Drive, Office editors, Chat and Mail (`#1207`).
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| ATT-BP-001 | P0 | **Unified attention item lifecycle.** Approvals, pending changes, secretary questions/proposals, due tasks, operational incidents and mentions share one item lifecycle in `modules/notifications` (`new` → `presented` → `seen` → `decided` / `snoozed` / `dismissed` / `expired`), synchronized live across the bell list, the bottom-right card and the detail panel. |
+| ATT-BP-002 | P0 | **Priorities P0–P3 and daily P0 cap.** Modules declare each item kind with a default level (`P0`–`P3`) and deterministic P0 criteria checked by `pnpm check`. The secretary may adjust priority by one level with a visible reason, never raising outside content to P0. P0 interruptions cap at 5 per person per day by default (configurable), reporting cap breaches to administrators; user reactions tune future priority. |
+| ATT-BP-003 | P0 | **Bottom-right single unstacked card.** Displays at most one card at a time — P0 immediately (with desktop/mobile push), P1/P2 only when the person is free (outside calendar meetings, focus time and quiet hours). Collapses to the bell after 30 seconds untouched without marking seen (P0 stays until handled), works with keyboard/screen-reader accessibility and reduced motion, and omits the primary confirm button whenever Part N.4 requires opening details. |
+| ATT-BP-004 | P0 | **Shared slide-in detail panel and second-level app views.** One client-core component contributed to by apps displays conclusion & priority reason, proposed change & computed facts, linked evidence & checks, effect/risk/undoability, provenance, actions (confirm/approve, decline/discard, ask for changes, later, hand over, Ask the secretary), links to second-level app views (comparison, approval, document, flow editor, setting), and item history. |
+| ATT-BP-005 | P0 | **Quiet hours, focus, P0 escalation, out-of-office delegation and digests.** Reads calendar working hours, meetings, focus time and out-of-office delegates; escalates unhandled P0s to phone push after 30 minutes during working hours and then to delegate/next holder; gathers P3s and collapsed items into scheduled digests. |
+| ATT-BP-006 | P0 | **Proactive wake interval down to 1 minute.** Lowers `copilot.agentWakeMinutes` minimum from 5 to 1 minute (keeping 10-minute default), adds department/group/person narrowing scopes, previews expected model spend and queue load before saving, scales `copilot.agents` per-organization concurrency via configuration, keeps idle wakes strictly model-free, and honors the Part O.6 emergency stop. |
+| ATT-BP-007 | P0 | **Module manifest declarations and `pnpm check` guard.** Extends notification contracts with priority level/reason, kind default & P0 criteria, fingerprinted actions, detail panel content, second-level links, undoability and provenance; `pnpm check` refuses kinds without a default level or decision kinds without actions. |
+| ATT-BP-008 | P0 | **Aggregate attention metrics.** Tracks time to decision, card-only vs. detail-opened share, ignored/snoozed/expired share, P0s per person per day and escalation rate per kind and department as aggregates only (enforcing [decision 0077](decisions/0077-learning-data-never-evaluates-individuals.md) minimum group size) to serve as BP59 rollout guardrails. |
+| TSK-BP-001 | P0 | **Tasks side panel in Drive, Office editors, Chat and Mail.** Keeps Calendar's Tasks view as the full-screen page (no separate launcher app) and adds a one-click Tasks side panel across Drive, the Office editors, Chat and Mail that lists personal tasks and creates context-linked tasks preserving the open document or selection as their source. |
+| TSK-BP-002 | P0 | **Inbox and process-outcome integration.** Surfaces tasks due today and overdue as attention items (P1 default, P0 when bound to a process deadline) and feeds on-time task completions as verified outcomes for BP59. |
+
+### Acceptance
+
+- **ATT-BP-AT-01** Three P1 items and one P0 arrive while the person is in a meeting. The P0 shows at once with a desktop notification. The P1s wait. After the meeting they come one at a time, never stacked.
+- **ATT-BP-AT-02** Opening a decision item in the bell opens the detail panel. Confirming there removes the card if it was showing the same item.
+- **ATT-BP-AT-03** A P0 unhandled for 30 minutes is pushed to the phone. After the second period it goes to the person's delegate.
+- **ATT-BP-AT-04** The proactive interval is set to 1 minute for one department. The page shows expected spend. Wakes with nothing new call no model.
+- **TSK-BP-AT-01** From a document, the side panel creates a task whose source is the document. The task appears in the Calendar's Tasks view and in the inbox when due.
+
+[Package](roadmap.md#business-plus-parity) · [Parity matrix](parity/business-plus.md#product-workflows)
+
+
+## Process operations and the learning loop (BP59, Parts M & L)
+
+Judges AI changes by end-to-end organizational process outcomes via whole-AI configuration releases, sandbox replay, department rollouts with guardrails, automatic private tracing, fast-loop skill/flow proposals and readiness for private specialist models ([decision 0077](decisions/0077-learning-data-never-evaluates-individuals.md), [decision 0078](decisions/0078-ai-features-follow-role-models.md), `#1204`).
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| OPS-LLM-001 | P0 | **Process catalog, measures and process map (`M.2`).** Mines the event stream by `correlation`/`causation` IDs alongside declared processes (approval templates, flows, forms, process templates), computes cycle time, first-pass yield, share over deadline, cases per person per week, cost per case (including model spend) and optional satisfaction against configurable SLO targets, and renders an Admin › Reporting › Processes map and capability. |
+| OPS-LLM-002 | P0 | **Whole-AI configuration releases (`M.3`).** Versions the organization's entire AI configuration (role models, use/task overrides, prompt/skill versions, secretary/proactive settings, pending-change policy, attention policy, software version) with capabilities `models.release.{list,get,diff,propose,replay,rollout,promote,rollback}` and events `models.release.{proposed,replayed,rolledOut,promoted,rolledBack}`. |
+| OPS-LLM-003 | P0 | **Sandbox replay gate (`M.4`).** Replays candidate vs. current releases over de-identified real captures (where content capture is on for that department) and the simulated company's standard cases (`M.9`), replacing every external or mutating capability with a recording stub, blocking outside network beyond named model connections, scoring exact/rubric/pairwise/process outcomes against a separate replay budget, and blocking releases that regress beyond tolerance. |
+| OPS-LLM-004 | P0 | **Department rollout with guardrails and advanced A/B arms (`M.5`).** Rolls passing releases out to chosen departments (automatically halting and rolling back with a P0 alert if a process or attention guardrail breaches), widens with `models.release.promote`, and offers statistical sample-gated random A/B arms as an advanced option. |
+| OPS-LLM-005 | P0 | **Automatic private tracing (`M.6`).** Tags every model call automatically with use, task, process, step and release; gates trace reads behind audited `models.trace.read`, redacts by ontology type unless content capture is on, respects retention, and enforces zero per-person evaluation queries ([decision 0077](decisions/0077-learning-data-never-evaluates-individuals.md)). |
+| OPS-LLM-006 | P0 | **Task cards and binding precedence (`M.7`, `M.8`).** Groups calls into tasks beneath uses with input/output shape, metrics, human-kept eval sets and readiness cards; resolves bindings in order (1) flow-step model, (2) task override by config layer, (3) use override, (4) role model in active release, with provider fallback and rules-only degradation when all providers fail. |
+| OPS-LLM-007 | P0 | **Simulated company (`M.9`) and `admin-process-operations` skill (`M.10`).** Maintains a synthetic multi-language (`en`, `zh-CN`, `ja`) company fixture for E2E, AX7 evals, sandbox replay and demos, and exposes all process/release/trace/task operations as capabilities alongside the `admin-process-operations` secretary skill. |
+| LRN-LOOP-001 | P0 | **Fast-loop skill and flow proposals (`L.2`).** Drafts reusable skills (`copilot.skill.draft`) from confirmed trajectories for personal or org-skill administrators, widens WA4 flow proposals to repeating capability sequences at P2 drafting via `automation.flow.draft`, and feeds accept/decline decisions back as labels. |
+| LRN-LOOP-002 | P0 | **Specialist model overrides and fallback (`L.3`).** Binds specialist OpenAI-compatible endpoints (A4 preset) as release-gated overrides on a use or task with automatic fallback to the role model on low confidence or validator failure, capturing fallback cases as training candidates. |
+| LRN-LOOP-003 | P0 | **Training readiness cards (`L.4`) and anti-amplification rules (`L.5`).** Shows confirmed sample count, preference pairs, monthly cost, estimated savings/quality and recommendation (`keep using the fast loop` vs. `ready to train`); restricts counts to human-confirmed or verified outcomes, weights human edits highest, samples card-only confirmations for human review, and keeps eval sets human-maintained. |
+| LRN-LOOP-004 | P0 | **Employee privacy promise (`L.6`, [decision 0077](decisions/0077-learning-data-never-evaluates-individuals.md)).** Enforces aggregate-only capture use with zero per-person query capability/page for managers or HR across HTTP, MCP and CLI; adds the person's self-view ("what of my work was used for learning") beside *My agents*; and requires explicit audited confirmation of regional duties (EU employee-representative consultation, Japan APPI notices) before enabling content capture. |
+| LRN-LOOP-005 | P0 | **Base and trained model asset governance (`L.7`).** Checks base model licenses against decision 0019 (preferring Apache-2.0 / MIT, recorded in `docs/licenses.md` for presets), stores trained models/adapters encrypted with sensitivity labels and export-privilege gating, and audits registration, evaluation, promotion and retirement. |
+
+### Acceptance
+
+- **OPS-LLM-AT-01** A new release changing the expense pre-review prompt is replayed on 50 de-identified expense cases and the simulated company's. In the sandbox no mail is sent and no approval decided. It is refused where routing accuracy drops beyond the tolerance.
+- **OPS-LLM-AT-02** A release that passes goes to one department. Its process guardrail (first-pass yield) crosses its limit, the department is rolled back, and the administrator gets a P0.
+- **OPS-LLM-AT-03** The process map shows the contract process with its slowest step, and where AI takes part.
+- **LRN-LOOP-AT-01** After the same report is assembled by hand four Mondays running, the secretary proposes a flow at P2. Accepting it drafts the flow for the person to save.
+- **LRN-LOOP-AT-02** The capture store offers no query by person except the person's own view. An attempt over HTTP, MCP and the CLI is refused.
+- **LRN-LOOP-AT-03** A task's readiness card shows samples, cost and the recommendation.
+
+[Package](roadmap.md#business-plus-parity) · [Decision 0077](decisions/0077-learning-data-never-evaluates-individuals.md) · [Decision 0078](decisions/0078-ai-features-follow-role-models.md)
+
+
+## AIOps: the administrator's secretary looks after the workspace (BP63, Part O)
+
+Uses each administrator's existing Workspace Agent — scoped strictly to their BP57 admin privileges via `admin.me` — to correlate operational signals into incidents, run read-only diagnostics via ten operations runbooks, propose confirmed remediation plans, understand Admin page context, and support an organization-wide emergency stop (`#1208`).
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| AIO-BP-001 | P0 | **Correlated operational incidents (`O.2`, `O.3`).** Groups related signals across BP48 health/metrics, BP16 Alert Center, audit, flows/data syncs/imports, BP42 mail/DNS/DKIM, BP44 certificates/backups/disk, model providers and sign-in anomalies sharing a time window, component or root cause into one incident (`open`, `investigating`, `mitigated`, `resolved`) with owner, timeline, evidence, diagnosis and actions via `admin.incident.{list,get,acknowledge,assign,resolve}` and events `admin.incident.{opened,changed,resolved}`. |
+| AIO-BP-002 | P0 | **Ten operations runbook skills (`O.4`).** Ships `ops-certificates`, `ops-backups`, `ops-disk-and-storage`, `ops-mail-delivery`, `ops-queues-and-workers`, `ops-data-sync`, `ops-model-providers`, `ops-sign-in-anomalies`, `ops-collaboration` and `ops-upgrades`: executes read-only checks automatically, proposes mutating/restarting/revoking/deleting steps as one confirmed `ask_for_plan` with effect preview, verifies recovery afterwards, and records remediation effectiveness against the runbook. |
+| AIO-BP-003 | P0 | **Daily operational patrol and predictions (`O.4`).** Checks backup success, certificates with `< 14` days remaining, free disk, queue depth, failed flows, sync errors and model spend vs. budgets, raising predictive alerts with projected dates (e.g. `"disk full in about 20 days at this rate"`). |
+| AIO-BP-004 | P0 | **Rich Admin page context and "Ask the secretary" (`O.5`).** Extends Admin pages' `ContextEnvelope` to supply selected user, group, department, role, setting, open incident/alert and selected table rows, and adds an `"Ask the secretary"` button on incidents, alerts and detail panels opening Copilot with that context attached. |
+| AIO-BP-005 | P0 | **Privilege-based routing (`O.6`).** Routes operational items strictly to holders of the matching BP57 privilege (`admin.whoCan`) — never broadcasting to every administrator. |
+| AIO-BP-006 | P0 | **Organization-wide emergency stop (`O.6`).** Lets Super administrators and the Security role pause every agent's proactive work and automatic remediation at once, audited and displayed as a persistent banner until lifted. |
+
+### Acceptance
+
+- **AIO-BP-AT-01** A certificate nearing its end, rising bounces and a changed DNS record become one incident for the holder of the mail privilege. The secretary runs `ops-mail-delivery`, proposes a plan, and verifies recovery after confirmation.
+- **AIO-BP-AT-02** On a setting's page, `"why does this not apply?"` is answered about that setting, with its source and lock.
+- **AIO-BP-AT-03** The emergency stop pauses every proactive run and remediation and shows a banner.
+
+[Package](roadmap.md#business-plus-parity)
+
+
+## Minimum group size, 1-minute wake capacity, and pre-internet-trial security review (BP64, Part S)
+
+Closes the final privacy, sizing and security gates before the public internet trial ([decision 0077](decisions/0077-learning-data-never-evaluates-individuals.md), `#1209`).
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| PRV-BP-001 | P0 | **Minimum group size for every figure about people (`S.1`).** Adds `organization.privacy.minimumGroupSize` in `modules/organization` (default `10`, non-lowerable hard floor `5`, audited changes gated by privacy privilege). Every people-aggregate endpoint and dashboard (Learning, Processes, Attention, Pending-change rates, department AI usage) shows headcount and suppresses figures when a group or combined filter covers fewer people than the minimum (`"fewer than <N> people"`), over HTTP, MCP, CLI and UI, excluding self-view and billing/quota usage. |
+| PRV-BP-002 | P0 | **1-minute wake capacity benchmark and sizing guide (`S.2`).** Provides an on-demand capacity test script with a stand-in model simulating 200 and 1,000 people waking every minute for an hour under ordinary event traffic, asserting zero model calls on idle wakes, measuring `copilot.agents` queue depth/wait, SQLite/PostgreSQL/worker load and interactive latency isolation, and publishing sizing guidance in `docs/guides/administrator.md`. |
+| PRV-BP-003 | P0 | **Independent threat model and pre-internet-trial security review (`S.3`).** Produces a written threat model in `docs/` and reviews all internet-facing entry points (incoming flow webhooks, public forms, outside MCP/agents, outside chat platforms, Sites, voice/live endpoints) verifying auth on every route/tool, rate/size caps on unauthenticated endpoints, SSRF private-address blocking, CSP isolation, secret non-leakage, adversarial prompt-injection tests (`N.5`) and `pnpm audit`/license checks; high findings close before the trial opens on the internet. |
+
+### Acceptance
+
+- **PRV-BP-AT-01** A department of 4 shows `"fewer than 10 people"` and no rate on the Learning dashboard, over HTTP and MCP alike. Setting the minimum to 3 is refused. A filter leaving 7 people is refused.
+- **PRV-BP-AT-02** The capacity test with 1,000 simulated people waking every minute for an hour records zero model calls for wakes with nothing new, and its figures are in the administrator guide.
+- **PRV-BP-AT-03** The threat model exists, the review's high findings are closed, and an adversarial mail does not make the agent act.
+
+[Package](roadmap.md#business-plus-parity) · [Decision 0077](decisions/0077-learning-data-never-evaluates-individuals.md)

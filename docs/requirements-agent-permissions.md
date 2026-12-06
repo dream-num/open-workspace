@@ -1,7 +1,7 @@
 # Open Workspace supplementary requirements: permissions and consent for agents
 
-Version: 1.4
-Date: 2026-11-26
+Version: 1.5
+Date: 2026-12-06
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: identity, authorization, every module's capabilities, Copilot and the Workspace Agent, Office, the protocols, the command line, automation, testing
 
@@ -14,6 +14,8 @@ Version 1.2, of the same day, changes AGP-011: the owner answered that a person'
 Version 1.3, of 2026-11-27, says in AGP-023 how the consent page's boxes start, and adds the owner's answers on trusting the command line's terminal and on those boxes (section 11, items 23 and 24).
 
 Version 1.4, of 2026-11-28, adds the owner's answers on who sees what merging an agent's worktree would make and who may read the worktree (section 11, items 25 and 26), and on chat platforms whose statement of who spoke does not cover the message: what such a mention may do, and where its answer goes (section 11, items 27 and 28, and section 13.1).
+
+Version 1.5, of 2026-12-06, revises section 7 (`AGP-050` to `AGP-053`) and `AGP-AT-04` per the owner's second supplementary requirements of 2026-12-06 (Part N, `BP60`): unified pending changes across Office worktrees and AP3 requests, initiation-based defaults with two narrowing configuration settings alongside the strict per-document review switch, one-click confirmation with server-computed facts, mandatory detail review for high-impact changes, provenance and prompt-injection detection, decision labels fed into learning capture, and worktree staleness, sibling re-sync and storage quota accounting.
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -160,30 +162,45 @@ An outside agent's activity covers what it started in the workspace and the resu
 **AGP-044 P0 One task id, one operation id, one grant id**
 A person's activity and the administrators' audit share the task id, the operation id and the grant id, so that "it was sent twice" can be told apart as two tasks, one retry, or one act shown twice.
 
-## 7. Agent changes need review
+## 7. Pending changes and agent changes needing review
 
-**AGP-050 P0 A document setting, off by default**
-"Agent changes need review" is a setting of a document, off by default, with two controls:
+**AGP-050 P0 Initiation-based defaults, two narrowing settings, and the strict document setting**
+Every change an agent proposes — whether to a document (an Office worktree) or to another workspace act such as sending mail, posting a chat message, changing a calendar, changing a setting, creating a flow, sharing or creating a task (an AP3 confirmation request bound to the act's fingerprint) — is represented as one **pending change** with unified actions (**confirm**, **view details**, **ask for changes**, **discard**, **later**).
 
-1. Administrators decide whether the organization offers worktrees at all; in a deployment of one person, its owner does.
-2. The document's owner decides whether it is on for that document; for a file in a shared drive, whoever may manage that file. Edit access, and an agent's grant to edit content, never include changing this setting.
+Whether a document change is written directly or held in a worktree depends on who started it and three controls:
 
-It applies to sheets, documents, slides, smart documents, bases and boards: every kind of document except PDF, which the Univer SDK does not branch. For a PDF the setting is shown disabled with that reason.
+1. **Organization worktree availability:** Administrators decide whether the organization offers worktrees (`features.worktree.enabled`); in a deployment of one person, its owner does.
+2. **Initiation-based policy settings** in the configuration layers (organization, department, group, person — a lower level may only make a setting stricter, never loosen `pending` to `direct`):
+   - `copilot.pendingChanges.ownRequests`: `direct` (default) or `pending`. When `direct`, a person asking their own secretary in conversation or in the document writes directly to the main document, marked `"by your secretary"` in version history and WA2 activity, with one-step undo.
+   - `copilot.pendingChanges.autonomous`: `pending` (default) or `direct` (effective only where the agent's rules already allow the act without asking). By default, changes started by the secretary on its own, a schedule, a routine, a flow, a mention task, another person's agent, or an outside app/agent go into a worktree and create a pending change for the document's owner (or the person the act is for).
+3. **Document setting ("Agent changes need review"):** Kept as the strict per-document option for sensitive documents, off by default. The document's owner (or in a shared drive, whoever manages it) turns it on or off; edit access and an agent's grant to edit content never include changing this setting. While it is on, **every** agent change — including the person's own request to their secretary — goes into a worktree.
 
-**AGP-051 P0 What it changes**
+Worktrees apply to sheets, documents, slides, smart documents, bases and boards: every kind of document except PDF, which the Univer SDK does not branch (shown disabled with that reason).
 
-| The setting | People | Agents |
+**AGP-051 P0 Who writes where, and who reads a worktree**
+
+| Started by / Document setting | People | Agents |
 | --- | --- | --- |
-| Off (default) | Edit the main document with edit access | Agents that may edit it, a person's own by its rules and an outside one by its grant, edit the main document |
-| On | People with edit access keep editing the main document, and may join an agent's worktree | Every change by Copilot, the agent working on its own and outside agents to this document's content goes into a worktree, even an agent acting for the owner |
+| Person's own request to their own secretary, `ownRequests: direct`, document setting off | Edit the main document with edit access | Written to the main document directly, attributed `"by your secretary"` in version history and activity, with one-step undo |
+| Autonomous agent (schedule, routine, flow, mention task, another person's agent, outside app/agent), `autonomous: pending` (default), document setting off | Edit the main document and may join a worktree | Written to the author's worktree as a pending change for the owner / target person (when `autonomous: direct` and agent rules allow without asking, writes directly) |
+| Any agent, when document's "Agent changes need review" is on (or `ownRequests: pending`) | People with edit access keep editing the main document and may join an agent's worktree | Every change by Copilot, the agent on its own, and outside agents goes into a worktree, even an agent acting for the owner at their request |
 
-Reading or joining an agent's worktree, its content, its room and its snapshots, needs edit access to the document. Two exceptions stay: the agent that wrote it reads its own, and the document's owner, whoever manages it and the reviewers its setting names, who see what merging it would make (section 11, item 25), read the worktree they review with read access alone. Every other reader of the document sees that the worktree exists and its state, not its content, and any control that would open it is shown disabled with the reason. Another agent never reads it.
+Reading or joining an agent's worktree, its content, its room and its snapshots requires edit access to the document. Two exceptions stand: the agent that wrote it reads its own, and the document's owner, whoever manages it and the reviewers its setting names (who see what merging it would make; section 11, item 25) read the worktree they review with read access alone. Every other reader of the document sees that the worktree exists and its state, not its content, and any control that would open it is shown disabled with the reason. Another agent never reads it.
 
-**AGP-052 P0 Reviewing and merging**
-One task keeps writing to the same worktree. An agent may submit it for review; it never approves or merges its own changes, whatever its edit access. The owner, or a reviewer given the right to merge, merges; merging checks the merger's access and the target version at that moment. Turning the setting off keeps existing worktrees for review: none is merged on its own, and no task queued before may then write to the main document.
+**AGP-052 P0 One-click confirm with computed facts, mandatory details for high-impact changes, provenance, labels and lifecycle**
+1. **No self-merge:** One task keeps writing to the same worktree. An agent may submit a worktree or propose a pending change; an agent **never** confirms, approves or merges its own change, whatever its edit access. Merging checks the person's access and the target revision at that moment. Turning a document's strict setting off keeps existing worktrees for review: none merges automatically, and no task queued before may then write directly to the main document.
+2. **One-click confirm with server-computed facts:** Every pending change shows the secretary's one-line summary alongside **facts computed deterministically by the server** (never trusted from the model): for documents, cells, paragraphs, slides and rows changed/added/removed, sheets/slides/tables deleted, sheets touched, and formulas changed; for non-document AP3 requests, recipients and whether any are outside the organization, monetary amounts, and affected people count. Confirm merges cleanly when there is no conflict; a conflict returns conflict details and opens the comparison (`client/compare.ts`) with conflicts marked. Opening the comparison ("View differences") is on demand. "Ask for changes" sends the person's note back to the agent, which continues editing in the same worktree and re-submits. Reversible confirmations offer one-step undo; acts leaving the workspace (sent mail, external chat/webhook post) display **"cannot be undone"** before confirming.
+3. **Mandatory detail review for high-impact changes:** Confirming directly from a card without opening details first is refused by the server whenever the change:
+   - deletes content beyond configurable thresholds (by default: any deleted sheet, slide or table, or more than 50 cells via `copilot.pendingChanges.detailDeleteCells`, or more than 10 paragraphs via `copilot.pendingChanges.detailDeleteParagraphs`);
+   - reaches outside the organization;
+   - touches a document carrying a BP30 sensitivity label; or
+   - originated from outside content (`provenance.outsideOrg`).
+4. **Provenance and prompt-injection defense:** Every pending change records its trigger (`person`, `schedule`, `routine`, `flow`, or `content` with source kind, id, label and `outsideOrg`). Proposals triggered by content rather than direct human/routine/flow instruction are marked **"suggested by content"**. Outside content can never on its own raise a P0 (capped at `<= P2`), allow card-only confirmation without opening details, or propose sending workspace data outside without decision 0042 safety-floor confirmation. Untrusted/external content is scanned on ingestion for prompt-injection patterns (hidden HTML/CSS, zero-width or Unicode bidi overrides, explicit assistant override directives); suspicious sources are flagged (audited) and blocked from triggering automated proposals until a person explicitly clears the flag (audited).
+5. **Decision labels for learning:** Every pending-change outcome — confirmed after opening details/comparison (`high`), card-only confirm (`medium`, with sampled human review), edited then confirmed (`preference_pair`, `highest`), asked for changes then confirmed (`multi_turn`, `high`), discarded (`negative`, `high`), or expired (`low`) — persists the exact shown snapshot (summary, computed facts, provenance, fingerprint) in the audit record and pushes a de-identified/opt-in signal into `LEARNING_CAPTURE` (BP54, [decision 0077](decisions/0077-learning-data-never-evaluates-individuals.md)).
+6. **Staleness, multiple worktrees, and storage quota:** A worktree unconfirmed after a configurable period (`office.worktree.staleResyncDays`, default 7 days) is automatically re-synced with the main document where it merges cleanly and its owner is reminded at P2; after a second period (`office.worktree.staleDiscardDays`, default 30 days) it is marked discarded with notice and an audit record while retained for review. Multiple worktrees on one document are listed together; confirming one automatically attempts re-sync on sibling worktrees and surfaces conflicts before confirming the next. Active worktree snapshot bytes count toward the document owner's BP26 storage quota (`STORAGE_QUOTA_PORT`) and appear in Admin storage totals.
 
 **AGP-053 P0 Enforced by the server**
-The rule is enforced by the server for every way in: the HTTP API, MCP, the command line, collaborative editing and tasks that write back. A browser agent driving a person's ordinary session cannot be told from the person; to keep "every agent change is reviewed", a browser agent works through a session that names its delegation. The record ties together who wrote the worktree, who reviewed it and who merged it.
+Initiation-based worktree routing, strict document review, the mandatory detail-review gate, prompt-injection source blocking, and the prohibition on agent self-confirmation/self-merge are enforced by the server across every way in: the HTTP API, MCP, the command line, collaborative editing, and queued tasks that write back. A browser agent driving a person's ordinary session cannot be told from the person; to preserve review boundaries, a browser agent works through a session that names its delegation. The audit record ties together who triggered and wrote the worktree or request, what facts and provenance were shown with their fingerprint, who opened details or requested changes, and who confirmed, merged, discarded or undid it.
 
 ## 8. Shared chat bots
 
@@ -215,7 +232,7 @@ A person's conversations in Copilot, a person's agent working on its own and the
 
 **AGP-AT-03 Two people, one bot.** Two members use one bot in one chat. Each acts only by their own grants; a file link in the chat opens for each by their own access; each person's activity shows only their own tasks.
 
-**AGP-AT-04 Agent changes need review.** The owner turns the setting on for a quote sheet. Inside and outside agents can only write a worktree; people still edit the main document or join the worktree; the main document shows the agents' change only after a reviewer merges it. An agent cannot merge its own worktree.
+**AGP-AT-04 Pending changes and agent changes needing review.** (1) A person asking their own secretary to edit their sheet writes directly to the main sheet marked `"by your secretary"` and can undo it in one step (unless the document's "Agent changes need review" or `copilot.pendingChanges.ownRequests = pending` is on, which forces a worktree for every agent including the person's own). (2) The same edit made autonomously (on a schedule, routine, flow, mention or by an outside/service agent) goes into a worktree and creates a pending change with system-computed facts; one-click confirm merges cleanly without opening comparison, and an agent can never confirm or merge its own change. (3) High-impact changes (such as deleting a sheet, deleting >50 cells or >10 paragraphs, external reach, sensitivity-labelled documents, or outside-content triggers) require opening details before confirming; card-only confirm is refused. (4) Outside mail instructing the secretary to share a folder externally is capped at `<= P2`, marked `"suggested by content"`, requires details and safety-floor confirmation, and adversarial prompt-injection content is flagged and blocked until cleared. (5) Editing the agent's draft then confirming records a `preference_pair` (`highest`) label with the exact shown snapshot and fingerprint. (6) A worktree untouched for 7 days is re-synced and reminded; one untouched for 30 days is discarded with notice and audit; sibling worktrees re-sync on merge; and active worktree bytes count toward the owner's BP26 storage quota.
 
 **AGP-AT-05 A request routed and kept.** An agent of a person without access to a file in a shared drive is refused with `ask_resource_owner` and a request id; a manager of the drive approves it from a phone; the agent's task resumes and the act runs once; a request not decided within its life lapses and says so.
 

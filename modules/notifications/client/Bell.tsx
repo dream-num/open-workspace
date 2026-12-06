@@ -5,7 +5,7 @@ import { serverStatus } from "@open-workspace/client-core/server";
 import { Popover } from "@open-workspace/client-core/shell";
 import { ATTENTION_FILTER_KINDS } from "@open-workspace/core/attention";
 import { Bell as BellIcon, Settings } from "@open-workspace/client-core/ui/icons";
-import { liveTypes, mark, readPage, refresh, showOnDesktop, useUnread } from "./data";
+import { getAttentionPreferences, liveTypes, mark, readPage, refresh, showOnDesktop, useUnread } from "./data";
 import { NotificationList, type AttentionFilterStatus } from "./List";
 import "./notifications.css";
 
@@ -27,9 +27,16 @@ export default function Bell() {
     void refresh();
     if (!event.type.endsWith(".created")) return;
     const id = (event.data as { notification?: string }).notification;
-    void readPage({ limit: 5, unread: true }).then((page) => {
+    if (!id) return;
+    void Promise.all([
+      readPage({ limit: 5, unread: true }),
+      getAttentionPreferences().catch(() => undefined),
+    ]).then(([page, prefs]) => {
       const told = page.notifications.find((entry) => entry.id === id);
-      if (told) showOnDesktop(told);
+      if (!told) return;
+      const isUrgentP0 = told.level === "P0" && !told.popupSuppressed;
+      const isChosenKind = Boolean(told.kind && prefs?.desktopKinds?.includes(told.kind));
+      if (isUrgentP0 || isChosenKind) void showOnDesktop(told);
     }, () => undefined);
   }, () => void refresh());
   if (unread === undefined) return null;

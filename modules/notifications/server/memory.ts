@@ -153,14 +153,21 @@ export function memoryNotifications(): NotificationsRepository {
       return (filter.limit ? rows.slice(0, filter.limit) : rows).map(copy);
     },
     async listEscalationCandidates(workspace, nowMs, limit = 500) {
+      const notifByKey = new Map(state.notifications.map((n) => [`${n.workspace}\0${n.id}`, n]));
       return state.attentionItems
         .filter((entry) => {
           if (workspace && entry.workspaceId !== workspace) return false;
-          const isOpenP0 = entry.level === "P0" && (entry.state === "new" || entry.state === "presented" || entry.state === "seen");
+          const isOpenP0 = entry.level === "P0"
+            && (entry.state === "new" || entry.state === "presented" || entry.state === "seen")
+            && entry.escalatedCount < 2
+            && entry.onBehalfOfUserId === undefined;
           const isSnoozeDue = entry.state === "snoozed" && entry.snoozeUntil !== undefined && entry.snoozeUntil <= nowMs;
-          return isOpenP0 || isSnoozeDue;
+          const notif = notifByKey.get(`${entry.workspaceId}\0${entry.id}`);
+          const isExpired = (entry.state === "new" || entry.state === "presented" || entry.state === "seen" || entry.state === "snoozed")
+            && notif?.expiresAt !== undefined && notif.expiresAt <= nowMs;
+          return isOpenP0 || isSnoozeDue || isExpired;
         })
-        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+        .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .slice(0, limit)
         .map(copy);
     },
@@ -173,7 +180,7 @@ export function memoryNotifications(): NotificationsRepository {
           const isCollapsedUnseen = entry.collapsedAt !== undefined && entry.openedAt === undefined && entry.state === "new";
           return isP3 || isCollapsedUnseen;
         })
-        .sort((a, b) => a.createdAt - b.createdAt)
+        .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .map(copy);
     },
     async countP0ForDay(workspace, userId, dayStartMs, dayEndMs) {
@@ -211,6 +218,7 @@ export function memoryNotifications(): NotificationsRepository {
           && entry.at >= filter.from && entry.at <= filter.to
           && (!filter.departmentId || entry.departmentId === filter.departmentId)
           && (!filter.kind || entry.kind === filter.kind))
+        .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .map(copy);
     },
     async upsertP0CapAlert(alert) {

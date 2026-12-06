@@ -32,7 +32,7 @@ import { firstDayNoteTexts, issuedFirstHourRequest, personalUpload, withinFirstH
 import { invitationEntered, type InvitationDestination } from "@open-workspace/core/organization";
 import { fileSavedEvent } from "@open-workspace/core/files";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
-import { nextScheduledWake, normalizeWakeSchedule } from "./wake-schedule.ts";
+import { nextScheduledWake, normalizeWakeSchedule, repeatIntervalMinutes } from "./wake-schedule.ts";
 import { dayOf, effectiveWorkingHours, isWorking, workingToday } from "./hours.ts";
 import type { CopilotRepository, StoredActivity, StoredFailure, StoredInboxItem, StoredNotice, StoredWork } from "./repository.ts";
 import type { Agents } from "./workspace-agent.ts";
@@ -101,9 +101,9 @@ export const workSettings: ServerConfigDefinition[] = [
     description: "How often personal agents check within working hours (1 to 1,440 minutes; default 10). Lower scopes may choose less frequent checks, never more frequent unless allowed above.",
   },
   {
-    key: WAKE_MIN_MINUTES_SETTING, version: 1, type: "integer", default: 1, minimum: 1, maximum: 1440, scopes: ["organization", "department", "group"], narrows: true, higherIsStricter: true, floor: true, effect: "live",
+    key: WAKE_MIN_MINUTES_SETTING, version: 1, type: "integer", default: workDefaults.wakeMinutes, minimum: 1, maximum: 1440, scopes: ["organization", "department", "group"], narrows: true, higherIsStricter: true, floor: true, organizationMayLoosenDefault: true, effect: "live",
     label: "Minimum allowed wake interval (minutes)",
-    description: "Fastest proactive check interval lower scopes may select (1 to 1,440 minutes). Setting this above 1 prevents departments, groups, or people from waking more frequently; setting it explicitly enables faster personal checks down to this floor.",
+    description: "Fastest proactive check interval lower scopes may select (1 to 1,440 minutes; default 10). Lower scopes may only tighten this floor (choose a larger minimum), never weaken it. Set this at organization scope (for example to 1) to allow departments, groups, or people to choose faster wakes down to this floor.",
   },
   {
     key: WAKE_CONCURRENCY_SETTING, version: 1, type: "integer", default: workDefaults.wakeConcurrency, minimum: 1, maximum: 64, scopes: ["organization"], effect: "live",
@@ -118,10 +118,11 @@ export const workSettings: ServerConfigDefinition[] = [
 ];
 
 /**
- * Enforces Part K.7 wake interval narrowing rules on `copilot.agentWakeMinutes`:
- * - Never allows setting a faster interval than an explicitly configured `copilot.agentWakeMinMinutes` ceiling above.
- * - For `user` scope, refuses choosing more frequent than the parent effective interval unless a higher scope explicitly
- *   opened faster checks via `copilot.agentWakeMinMinutes`.
+ * Enforces Part K.7 wake interval narrowing rules on BOTH `copilot.agentWakeMinutes` and `copilot.agentWakeSchedule`:
+ * - Resolves `copilot.agentWakeMinMinutes` against the full `at` (preserving `at.user`, department chains, and groups)
+ *   so no lower scope can bypass a floor set above it.
+ * - For `department`, `group`, and `user` scopes, refuses choosing a more frequent interval than the effective parent
+ *   interval unless a higher scope explicitly allowed faster checks via `copilot.agentWakeMinMinutes`.
  */
 export async function validateWakeChange(
   scope: ConfigScope,
@@ -129,21 +130,30 @@ export async function validateWakeChange(
   changes: readonly { key: string; state: { value?: unknown } }[],
   reader: ConfigReader,
 ): Promise<void> {
-  const wakeChange = changes.find((entry) => entry.key === WAKE_MINUTES_SETTING);
-  if (!wakeChange || typeof wakeChange.state.value !== "number") return;
-  const candidate = wakeChange.state.value;
-  const parentPlace: ConfigContext = scope === "user"
-    ? { organization: at.organization, ...(at.department ? { department: at.department } : {}), ...(at.group ? { group: at.group } : {}) }
-    : { organization: at.organization };
-  const minSetting = await reader.resolve(WAKE_MIN_MINUTES_SETTING, parentPlace);
-  if (minSetting.source !== "default" && typeof minSetting.value === "number" && candidate < minSetting.value) {
-    throw new WorkspaceError("forbidden", `copilot.agentWakeMinutes cannot be faster than ${minSetting.value} minutes (set by ${minSetting.source} via ${WAKE_MIN_MINUTES_SETTING}).`);
+  const candidates: { key: string; minutes: number }[] = [];
+  for (const entry of changes) {
+    if (entry.key === WAKE_MINUTES_SETTING && typeof entry.state.value === "number") {
+      candidates.push({ key: WAKE_MINUTES_SETTING, minutes: entry.state.value });
+    } else if (entry.key === WAKE_SCHEDULE_SETTING && typeof entry.state.value === "string") {
+      candidates.push({ key: WAKE_SCHEDULE_SETTING, minutes: repeatIntervalMinutes(entry.state.value) });
+    }
   }
-  if (scope === "user" && minSetting.source === "default") {
-    const parentWake = await reader.resolve(WAKE_MINUTES_SETTING, parentPlace);
-    const parentMinutes = typeof parentWake.value === "number" ? parentWake.value : workDefaults.wakeMinutes;
-    if (candidate < parentMinutes) {
-      throw new WorkspaceError("forbidden", `A person may choose a less frequent wake interval (>= ${parentMinutes} minutes), not more frequent, unless the level above allows faster checks via ${WAKE_MIN_MINUTES_SETTING}.`);
+  if (!candidates.length) return;
+
+  // Resolve full floor (including user's department chain & groups) and strict parent floor above `scope`.
+  const effectiveMin = await reader.resolve(WAKE_MIN_MINUTES_SETTING, at);
+  const parentMin = await reader.resolve(WAKE_MIN_MINUTES_SETTING, at, scope);
+  const parentSchedule = scope !== "organization" ? await reader.resolve(WAKE_SCHEDULE_SETTING, at, scope) : undefined;
+  const parentMinutes = typeof parentSchedule?.value === "string"
+    ? repeatIntervalMinutes(parentSchedule.value)
+    : workDefaults.wakeMinutes;
+
+  for (const { key, minutes: candidate } of candidates) {
+    if (effectiveMin.source !== "default" && typeof effectiveMin.value === "number" && candidate < effectiveMin.value) {
+      throw new WorkspaceError("forbidden", `${key} cannot be faster than ${effectiveMin.value} minutes (set by ${effectiveMin.source} via ${WAKE_MIN_MINUTES_SETTING}).`);
+    }
+    if (scope !== "organization" && parentMin.source === "default" && candidate < parentMinutes) {
+      throw new WorkspaceError("forbidden", `A lower scope (${scope}) may choose a less frequent wake interval (>= ${parentMinutes} minutes), not more frequent, unless a higher level allows faster checks via ${WAKE_MIN_MINUTES_SETTING}.`);
     }
   }
 }
@@ -1298,8 +1308,13 @@ export function createWork(options: WorkOptions) {
       input: { scope?: "organization" | "department" | "group" | "person"; targetId?: string; wakeMinutes: number; concurrency?: number },
     ): Promise<WakePreview> {
       const scope = input.scope ?? "organization";
-      if (scope !== "person" && !administers(context.role) && !context.scopes.includes("admin")) {
-        throw new WorkspaceError("forbidden", "Only organization administrators can preview organization, department, or group wake capacity.");
+      if (scope !== "person") {
+        if (context.delegation && !context.delegation.administer) {
+          throw new WorkspaceError("forbidden", "This app was not granted permission to preview organization, department, or group wake capacity.");
+        }
+        if (!administers(context.role) && !context.scopes.includes("admin")) {
+          throw new WorkspaceError("forbidden", "Only organization administrators can preview organization, department, or group wake capacity.");
+        }
       }
       if (!Number.isInteger(input.wakeMinutes) || input.wakeMinutes < 1 || input.wakeMinutes > 1440) {
         throw new WorkspaceError("invalid_input", "wakeMinutes must be an integer between 1 and 1440.");

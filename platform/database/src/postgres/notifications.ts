@@ -168,22 +168,22 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
       let limitClause = "";
       if (filter.limit) { values.push(filter.limit); limitClause = ` LIMIT $${values.length}`; }
       return (await on.query<AttentionItemRow>(
-        `SELECT * FROM notifications_attention_items WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC${limitClause}`,
+        `SELECT * FROM notifications_attention_items WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id COLLATE "C" DESC${limitClause}`,
         values,
       )).rows.map(attentionItemFromRow);
     },
     listEscalationCandidates: async (on, workspace, nowMs, limit = 500) => {
       const values: unknown[] = [nowMs];
       const where = [
-        "((level = 'P0' AND state IN ('new', 'presented', 'seen')) OR (state = 'snoozed' AND snooze_until IS NOT NULL AND snooze_until <= $1))",
+        "((a.level = 'P0' AND a.state IN ('new', 'presented', 'seen') AND a.escalated_count < 2 AND a.on_behalf_of_user_id IS NULL) OR (a.state = 'snoozed' AND a.snooze_until IS NOT NULL AND a.snooze_until <= $1) OR (a.state IN ('new', 'presented', 'seen', 'snoozed') AND n.expires_at IS NOT NULL AND n.expires_at <= $1))",
       ];
       if (workspace) {
         values.push(workspace);
-        where.unshift(`workspace_id = $${values.length}`);
+        where.unshift(`a.workspace_id = $${values.length}`);
       }
       values.push(limit);
       return (await on.query<AttentionItemRow>(
-        `SELECT * FROM notifications_attention_items WHERE ${where.join(" AND ")} ORDER BY created_at ASC, id ASC LIMIT $${values.length}`,
+        `SELECT a.* FROM notifications_attention_items a LEFT JOIN notifications n ON n.workspace_id = a.workspace_id AND n.id = a.id WHERE ${where.join(" AND ")} ORDER BY a.created_at ASC, a.id COLLATE "C" ASC LIMIT $${values.length}`,
         values,
       )).rows.map(attentionItemFromRow);
     },
@@ -192,7 +192,7 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
         `SELECT * FROM notifications_attention_items
          WHERE workspace_id = $1 AND user_id = $2 AND digested_at IS NULL AND kind <> 'notifications.digest' AND state = 'new'
            AND (level = 'P3' OR (collapsed_at IS NOT NULL AND opened_at IS NULL))
-         ORDER BY created_at ASC, id ASC`,
+         ORDER BY created_at ASC, id COLLATE "C" ASC`,
         [workspace, userId],
       )).rows.map(attentionItemFromRow);
     },
@@ -211,7 +211,7 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
     },
     listAttentionHistory: async (on, workspace, itemId) => {
       return (await on.query<AttentionHistoryRow>(
-        "SELECT * FROM notifications_attention_history WHERE workspace_id = $1 AND item_id = $2 ORDER BY at ASC, id ASC",
+        'SELECT * FROM notifications_attention_history WHERE workspace_id = $1 AND item_id = $2 ORDER BY at ASC, id COLLATE "C" ASC',
         [workspace, itemId],
       )).rows.map(attentionHistoryFromRow);
     },
@@ -241,7 +241,7 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
       if (filter.departmentId) { values.push(filter.departmentId); where.push(`department_id = $${values.length}`); }
       if (filter.kind) { values.push(filter.kind); where.push(`kind = $${values.length}`); }
       return (await on.query<AttentionMetricEventRow>(
-        `SELECT * FROM notifications_attention_metrics_events WHERE ${where.join(" AND ")} ORDER BY at ASC`,
+        `SELECT * FROM notifications_attention_metrics_events WHERE ${where.join(" AND ")} ORDER BY at ASC, id COLLATE "C" ASC`,
         values,
       )).rows.map(attentionMetricEventFromRow);
     },
@@ -259,7 +259,7 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
       let limitClause = "";
       if (filter.limit) { values.push(filter.limit); limitClause = ` LIMIT $${values.length}`; }
       return (await on.query<P0CapAlertRow>(
-        `SELECT * FROM notifications_p0_cap_alerts WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC${limitClause}`,
+        `SELECT * FROM notifications_p0_cap_alerts WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id COLLATE "C" DESC${limitClause}`,
         values,
       )).rows.map(p0CapAlertFromRow);
     },

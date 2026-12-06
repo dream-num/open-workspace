@@ -504,12 +504,7 @@ function WakeCadencePanel() {
     setNotice("");
     try {
       const targetArgs = scope === "department" ? { departmentId: targetId } : scope === "group" ? { groupId: targetId } : {};
-      await callCapability("admin.setting.change", {
-        key: WAKE_MINUTES_SETTING,
-        ...targetArgs,
-        value: parsedMinutes,
-        expectedVersion: versions[WAKE_MINUTES_SETTING] ?? 0,
-      });
+      // Save the minimum floor BEFORE the wake interval so lowering the floor and interval together succeeds cleanly.
       const parsedMin = Number(minMinutes);
       if (Number.isInteger(parsedMin) && parsedMin >= 1 && parsedMin <= 1440) {
         await callCapability("admin.setting.change", {
@@ -517,8 +512,14 @@ function WakeCadencePanel() {
           ...targetArgs,
           value: parsedMin,
           expectedVersion: versions[WAKE_MIN_MINUTES_SETTING] ?? 0,
-        }).catch(() => undefined);
+        });
       }
+      await callCapability("admin.setting.change", {
+        key: WAKE_MINUTES_SETTING,
+        ...targetArgs,
+        value: parsedMinutes,
+        expectedVersion: versions[WAKE_MINUTES_SETTING] ?? 0,
+      });
       if (scope === "organization" && Number.isInteger(parsedConcurrency) && parsedConcurrency >= 1 && parsedConcurrency <= 64) {
         await callCapability("admin.setting.change", {
           key: WAKE_CONCURRENCY_SETTING,

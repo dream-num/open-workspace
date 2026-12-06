@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { attentionEvents } from "@open-workspace/core/attention";
 import { translateSettings } from "@open-workspace/core/configuration";
 import { NOTIFICATION_INBOX, noticeEvents, notificationEvents } from "@open-workspace/core/notification";
@@ -5,6 +6,7 @@ import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AWAY_DELEGATE_PORT, CALENDAR_OOO_PORT } from "@open-workspace/server-core/approvals";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
+import { secretKey } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { IDENTITY } from "@open-workspace/server-core/identity";
@@ -148,6 +150,7 @@ export const notifications: ServerModule = {
     service.catalog("notifications", { "en-US": english, "zh-CN": chinese });
     // Administrators' notices are listed under an app of their own, which each person can choose about (K3).
     service.source(NOTICE_APP);
+    let cachedActionSigningKey: Buffer | undefined;
     const attention = createAttentionEngine({
       repository: services.get(NOTIFICATIONS_REPOSITORY),
       configuration,
@@ -159,6 +162,7 @@ export const notifications: ServerModule = {
       calendarOoo: () => services.find(CALENDAR_OOO_PORT),
       awayDelegate: () => services.find(AWAY_DELEGATE_PORT),
       capabilities: () => services.find(CAPABILITIES),
+      actionSigningKey: () => cachedActionSigningKey ??= secretKey(config.secretKey, join(config.data, "secret.key")),
       renderNotifications: (workspace, stored, user) => service.renderNotifications!(workspace, stored, user),
       notifySystem: async (ctx, request, opts) => {
         const ids: string[] = [];

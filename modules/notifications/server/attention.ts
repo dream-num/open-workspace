@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -26,6 +26,7 @@ import {
   P0_ESCALATION_MINUTES_SETTING,
   REACTION_LOWER_THRESHOLD,
   resolveAttentionLevel,
+  safeAttentionHref,
   type AttentionAction,
   type AttentionBusyReason,
   type AttentionDecidedVia,
@@ -86,6 +87,20 @@ function parseJson<T>(raw: string | undefined, fallback: T): T {
   try { return JSON.parse(raw) as T; } catch { return fallback; }
 }
 
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).filter((k) => obj[k] !== undefined).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
+}
+
+function isTerminalState(state: AttentionState): boolean {
+  return state === "decided" || state === "dismissed" || state === "expired";
+}
+
+const NON_CONFIRMING_ACTIONS = new Set(["hand_over", "ask_changes", "decline", "discard"]);
+
 function dayStringUtc(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
@@ -125,6 +140,8 @@ export interface AttentionEngineOptions {
   calendarOoo?: () => CalendarOooPort | undefined;
   awayDelegate?: () => AwayDelegatePort | undefined;
   capabilities?: () => CapabilityRegistry | undefined;
+  /** Returns the 32-byte server key used to HMAC-sign server-originated executable attention actions. */
+  actionSigningKey?: () => Buffer;
   renderNotifications: (workspace: string, stored: StoredNotification[], user: string) => Promise<Map<string, NotificationView>>;
   notifySystem: (context: ExecutionContext, request: NotificationRequest, options?: { push?: boolean }) => Promise<{ told: string[]; ids: string[] }>;
   now?: () => number;
@@ -206,7 +223,23 @@ const personOf = (context: ExecutionContext): string => {
   return context.actor.id;
 };
 
+/** Rejects agents, service accounts, and system actors on human-decision/review endpoints. */
+const humanPersonOf = (context: ExecutionContext, verb: string): string => {
+  if (context.actor.kind !== "person" || context.actor.agent) {
+    throw new WorkspaceError("forbidden", `Only the signed-in person may ${verb}, not an agent or service account.`);
+  }
+  return context.actor.id;
+};
+
+const isUnrestrictedOrgAdmin = (context: ExecutionContext): boolean => {
+  if (context.delegation && !context.delegation.administer) return false;
+  return administers(context.role) || context.scopes.includes("admin");
+};
+
 const requireAdmin = (context: ExecutionContext) => {
+  if (context.delegation && !context.delegation.administer) {
+    throw new WorkspaceError("forbidden", "This app was not granted permission to administer the organization.");
+  }
   if (!administers(context.role) && !context.scopes.includes("admin")) {
     throw new WorkspaceError("forbidden", "Only organization administrators can inspect aggregate attention metrics and P0 cap alerts.");
   }
@@ -217,6 +250,64 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
   const now = options.now ?? Date.now;
   const log = options.log ?? (() => {});
   const kindMap = new Map<string, AttentionKindDeclaration>();
+  let fallbackSigningKey: Buffer | undefined;
+  const signingKey = () => options.actionSigningKey?.() ?? (fallbackSigningKey ??= randomBytes(32));
+
+  function signAttentionAction(workspaceId: string, itemId: string, capability: string, input: Record<string, unknown> | undefined): string {
+    return `v1:${createHmac("sha256", signingKey()).update(canonicalJson({ workspaceId, itemId, capability, input: input ?? {} })).digest("hex")}`;
+  }
+
+  function verifyAttentionAction(workspaceId: string, itemId: string, action: AttentionAction): boolean {
+    if (typeof action.fingerprint !== "string" || !action.fingerprint.startsWith("v1:")) return false;
+    const expected = signAttentionAction(workspaceId, itemId, action.capability, action.input);
+    const actualBuf = Buffer.from(action.fingerprint, "utf8");
+    const expectedBuf = Buffer.from(expected, "utf8");
+    return actualBuf.length === expectedBuf.length && timingSafeEqual(actualBuf, expectedBuf);
+  }
+
+  function isDeclaredExecutableAction(kind: string, capability: string): boolean {
+    const decl = kindMap.get(kind);
+    return Boolean(decl?.defaultActions?.includes(capability));
+  }
+
+  function verifiedActionsForPropagation(item: StoredAttentionItem): AttentionAction[] {
+    return parseJson<AttentionAction[]>(item.actionsJson, []).filter((action) => {
+      if (action.capability === "notifications.attention.act") return true;
+      return isDeclaredExecutableAction(item.kind, action.capability) && verifyAttentionAction(item.workspaceId, item.id, action);
+    });
+  }
+
+  async function isActiveNonGuestMember(workspace: string, userId: string): Promise<boolean> {
+    if (!userId) return false;
+    if (!options.memberships) return true;
+    if (options.memberships.roles) {
+      try {
+        const roleMap = await options.memberships.roles(workspace, [userId]);
+        const role = roleMap.get(userId);
+        return role !== undefined && role !== "guest";
+      } catch (err) {
+        log(err);
+        return false;
+      }
+    }
+    if (options.memberships.membership) {
+      try {
+        const m = await options.memberships.membership(workspace, userId);
+        return Boolean(m && m.state === "active" && m.role !== "guest");
+      } catch (err) {
+        log(err);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function isEligibleDelegate(workspace: string, candidateId: string | undefined, ownerId: string, excludeActorId?: string): Promise<boolean> {
+    if (!candidateId) return false;
+    if (candidateId === ownerId) return false;
+    if (excludeActorId && candidateId === excludeActorId) return false;
+    return isActiveNonGuestMember(workspace, candidateId);
+  }
 
   const systemContext = (workspace: string, from?: ExecutionContext): ExecutionContext => ({
     workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID(),
@@ -298,12 +389,19 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     }
   }
 
-  async function resolveDelegateFor(store: NotificationsRepository, workspace: string, userId: string, at: number, itemDelegate?: string): Promise<string | undefined> {
-    if (itemDelegate && itemDelegate !== userId) return itemDelegate;
+  async function resolveDelegateFor(
+    store: NotificationsRepository,
+    workspace: string,
+    userId: string,
+    at: number,
+    itemDelegate?: string,
+    excludeActorId?: string,
+  ): Promise<string | undefined> {
+    if (await isEligibleDelegate(workspace, itemDelegate, userId, excludeActorId)) return itemDelegate;
     const away = await options.awayDelegate?.()?.getActiveDelegate(workspace, userId, at).catch(() => undefined);
-    if (away?.delegateUserId && away.delegateUserId !== userId) return away.delegateUserId;
+    if (await isEligibleDelegate(workspace, away?.delegateUserId, userId, excludeActorId)) return away!.delegateUserId;
     const prefs = await store.getAttentionPreferences(workspace, userId);
-    if (prefs?.delegateUserId && prefs.delegateUserId !== userId) return prefs.delegateUserId;
+    if (await isEligibleDelegate(workspace, prefs?.delegateUserId, userId, excludeActorId)) return prefs!.delegateUserId;
     return undefined;
   }
 
@@ -385,10 +483,20 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       const n = rendered.get(item.id);
       const actions = parseJson<AttentionAction[]>(item.actionsJson, []);
       const facts = parseJson<PendingChangeComputedFacts | undefined>(item.factsJson, undefined);
-      const evidence = parseJson<AttentionEvidence[]>(item.evidenceJson, []);
+      const evidence = parseJson<AttentionEvidence[]>(item.evidenceJson, []).map((ev) => {
+        const safeLink = safeAttentionHref(ev.link);
+        const { link: _dropped, ...rest } = ev;
+        return safeLink ? { ...rest, link: safeLink } : rest;
+      });
       const effect = parseJson<AttentionEffect | undefined>(item.effectJson, undefined);
-      const secondLevelLinks = parseJson<AttentionSecondLevelLink[]>(item.secondLevelLinksJson, []);
+      const secondLevelLinks = parseJson<AttentionSecondLevelLink[]>(item.secondLevelLinksJson, [])
+        .map((lnk) => {
+          const safeHref = safeAttentionHref(lnk.href);
+          return safeHref ? { ...lnk, href: safeHref } : undefined;
+        })
+        .filter((lnk): lnk is AttentionSecondLevelLink => Boolean(lnk));
       const provenance = parseJson<PendingChangeProvenance | undefined>(item.provenanceJson, undefined);
+      const safeLink = safeAttentionHref(n?.link);
       return {
         id: item.id,
         workspaceId: item.workspaceId,
@@ -398,7 +506,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         kind: item.kind,
         title: n?.title ?? item.accountText ?? item.kind,
         ...(n?.body ? { body: n.body } : {}),
-        ...(n?.link ? { link: n.link } : {}),
+        ...(safeLink ? { link: safeLink } : {}),
         ...(n?.resource ? { resource: n.resource } : {}),
         ...(n?.actor ? { actor: n.actor } : {}),
         ...(n?.personalAgent ? { personalAgent: n.personalAgent } : {}),
@@ -540,11 +648,13 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
 
       // Check Calendar OOO + Away Delegate (K.6) for non-delegated actionable items.
       let delegatedTo: { userId: string; onBehalfOf: string } | undefined;
-      let delegateUserId = meta?.delegateUserId;
+      let delegateUserId = await isEligibleDelegate(notification.workspace, meta?.delegateUserId, notification.user, notification.actor?.id)
+        ? meta?.delegateUserId
+        : undefined;
       if (!meta?.onBehalfOfUserId && kind !== "notifications.digest") {
         const ooo = await options.calendarOoo?.()?.isOutOfOffice(notification.workspace, notification.user, at).catch(() => ({ outOfOffice: false }));
         if (ooo?.outOfOffice) {
-          const resolvedDelegate = await resolveDelegateFor(store, notification.workspace, notification.user, at, meta?.delegateUserId);
+          const resolvedDelegate = await resolveDelegateFor(store, notification.workspace, notification.user, at, delegateUserId, notification.actor?.id);
           if (resolvedDelegate) {
             delegateUserId = resolvedDelegate;
             delegatedTo = { userId: resolvedDelegate, onBehalfOf: notification.user };
@@ -552,12 +662,40 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         }
       }
 
-      const actions = meta?.actions ?? [];
+      // Server-derive HMAC-SHA256 integrity fingerprints for every stored action; drop undeclared executable capabilities.
+      const actions: AttentionAction[] = [];
+      for (const action of meta?.actions ?? []) {
+        if (action.capability !== "notifications.attention.act" && !isDeclaredExecutableAction(kind, action.capability)) {
+          continue;
+        }
+        actions.push({
+          ...action,
+          fingerprint: signAttentionAction(notification.workspace, notification.id, action.capability, action.input),
+        });
+      }
       const decision = meta?.decision ?? (defaults.decision || actions.length > 0);
-      const requiresDetailReview = Boolean(meta?.requiresDetailReview || meta?.provenance?.outsideOrg);
+      const requiresDetailReview = Boolean(
+        meta?.requiresDetailReview
+        || meta?.provenance?.outsideOrg
+        || meta?.effect?.outsideOrg
+        || meta?.facts?.reachesExternal
+        || meta?.facts?.outsideOrg
+        || (meta?.facts?.outsideRecipients && meta.facts.outsideRecipients.length > 0),
+      );
+      const sanitizedEvidence: AttentionEvidence[] = (meta?.evidence ?? []).map((ev) => {
+        const safeLink = safeAttentionHref(ev.link);
+        const { link: _dropped, ...rest } = ev;
+        return safeLink ? { ...rest, link: safeLink } : rest;
+      });
+      const safeNotificationLink = safeAttentionHref(notification.link);
       const secondLevelLinks: AttentionSecondLevelLink[] = meta?.secondLevelLinks?.length
         ? meta.secondLevelLinks
-        : (notification.link ? [{ kind: "other", label: "Open in app", href: notification.link }] : []);
+            .map((lnk) => {
+              const safeHref = safeAttentionHref(lnk.href);
+              return safeHref ? { ...lnk, href: safeHref } : undefined;
+            })
+            .filter((lnk): lnk is AttentionSecondLevelLink => Boolean(lnk))
+        : (safeNotificationLink ? [{ kind: "other", label: "Open in app", href: safeNotificationLink }] : []);
 
       const item: StoredAttentionItem = {
         workspaceId: notification.workspace,
@@ -575,7 +713,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         requiresDetailReview,
         ...(meta?.account ? { accountText: meta.account } : {}),
         ...(meta?.facts ? { factsJson: JSON.stringify(meta.facts) } : {}),
-        ...(meta?.evidence?.length ? { evidenceJson: JSON.stringify(meta.evidence) } : {}),
+        ...(sanitizedEvidence.length ? { evidenceJson: JSON.stringify(sanitizedEvidence) } : {}),
         ...(meta?.effect ? { effectJson: JSON.stringify(meta.effect) } : {}),
         ...(secondLevelLinks.length ? { secondLevelLinksJson: JSON.stringify(secondLevelLinks) } : {}),
         canUndo: meta?.canUndo ?? meta?.effect?.canUndo ?? false,
@@ -616,6 +754,8 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     async afterNotify(context, notification, request, created) {
       if (!created.delegatedTo) return;
       const { userId: delegateId, onBehalfOf } = created.delegatedTo;
+      if (!await isEligibleDelegate(notification.workspace, delegateId, onBehalfOf, notification.actor?.id)) return;
+      const trustedActions = verifiedActionsForPropagation(created.item);
       try {
         await options.notifySystem(context, {
           ...request,
@@ -627,6 +767,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
             kind: created.item.kind,
             level: created.item.level,
             levelReason: `Delegated while colleague is out of office${request.attention?.levelReason ? ` — ${request.attention.levelReason}` : ""}`,
+            actions: trustedActions,
             onBehalfOfUserId: onBehalfOf,
           },
         });
@@ -706,7 +847,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       const waiting = openItems.filter((item) => {
         if (item.popupSuppressed) return false;
         if (item.level === "P3") return false;
-        if (muted.has(item.kind)) return false;
+        if (muted.has(item.kind) && item.level !== "P0") return false;
         if (item.state === "snoozed" && (item.snoozeUntil ?? Infinity) > at) return false;
         if (item.state === "new" && item.collapsedAt !== undefined && item.level !== "P0") return false;
         return item.state === "new" || (item.state === "snoozed" && (item.snoozeUntil ?? 0) <= at);
@@ -852,7 +993,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     },
 
     async open(context, id) {
-      const userId = personOf(context);
+      const userId = humanPersonOf(context, "open attention details");
       const at = now();
       const updated = await repository.atomically(async (store) => {
         const item = await store.getAttentionItem(context.workspace, id);
@@ -886,119 +1027,183 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     },
 
     async act(context, input) {
-      const userId = personOf(context);
+      const userId = humanPersonOf(context, "decide an attention item");
       const at = now();
       const item = await repository.getAttentionItem(context.workspace, input.id);
       if (!item || item.userId !== userId) throw new WorkspaceError("not_found", "No such attention item of yours.");
-      if (item.state === "decided") {
-        return { item: (await hydrateItems(context.workspace, userId, [item]))[0] };
+      if (isTerminalState(item.state)) {
+        throw new WorkspaceError("conflict", `Attention item is already ${item.state}.`);
       }
 
       const actions = parseJson<AttentionAction[]>(item.actionsJson, []);
       const chosen = actions.find((a) => a.id === input.actionId);
+      if (actions.length > 0 && input.actionId !== "hand_over" && input.actionId !== "ask_changes" && !chosen) {
+        throw new WorkspaceError("invalid_input", `Unknown attention action '${input.actionId}'.`);
+      }
 
-      // Enforce N.4 / K.4 mandatory detail review gate: cannot execute primary confirm/approve from Card before opening details!
-      const isPrimaryConfirm = Boolean(chosen?.primary) || input.actionId === "confirm" || input.actionId === "approve";
-      if (input.via === "card" && item.requiresDetailReview && !item.openedAt && isPrimaryConfirm) {
+      // Enforce N.4 / K.4 mandatory detail review gate across ALL surfaces (card, panel, bell, push, app).
+      const isActionRequiringReview = !NON_CONFIRMING_ACTIONS.has(input.actionId);
+      if (item.requiresDetailReview && !item.openedAt && isActionRequiringReview) {
         throw new WorkspaceError("precondition_failed", "Open the details panel before confirming this high-impact or external-content item.");
       }
 
-      // Special built-in panel actions: hand_over & ask_changes.
+      // Special built-in panel action: hand_over.
       if (input.actionId === "hand_over") {
-        if (!input.delegateUserId || input.delegateUserId === userId) {
-          throw new WorkspaceError("invalid_input", "Choose another person to hand this item over to.");
+        if (context.role === "guest") {
+          throw new WorkspaceError("forbidden", "Guests may not hand over attention items.");
         }
         const origNotif = await repository.get(context.workspace, item.id);
-        await options.notifySystem(context, {
-          recipients: [input.delegateUserId],
-          includeActor: true,
-          app: item.app,
-          category: origNotif?.category ?? "request",
-          key: `handover:${item.id}:${input.delegateUserId}:${at}`,
-          title: origNotif?.title ?? { id: "notifications.attention.handover.title", params: { title: item.accountText ?? item.kind } },
-          ...(origNotif?.body ? { body: origNotif.body } : {}),
-          ...(origNotif?.link ? { link: origNotif.link } : {}),
-          ...(origNotif?.resource ? { resource: origNotif.resource } : {}),
-          actor: userId,
-          urgency: item.level === "P0" ? "high" : "normal",
-          attention: {
-            kind: item.kind,
-            level: item.level,
-            levelReason: `Handed over by ${context.actor.name}${input.note ? `: ${input.note}` : ""}`,
-            decision: item.decision,
-            actions,
-            requiresDetailReview: item.requiresDetailReview,
-            ...(item.accountText ? { account: item.accountText } : {}),
-            ...(item.factsJson ? { facts: parseJson<PendingChangeComputedFacts | undefined>(item.factsJson, undefined) } : {}),
-            evidence: parseJson<AttentionEvidence[]>(item.evidenceJson, []),
-            ...(item.effectJson ? { effect: parseJson<AttentionEffect | undefined>(item.effectJson, undefined) } : {}),
-            secondLevelLinks: parseJson<AttentionSecondLevelLink[]>(item.secondLevelLinksJson, []),
-            canUndo: item.canUndo,
-            ...(item.provenanceJson ? { provenance: parseJson<PendingChangeProvenance | undefined>(item.provenanceJson, undefined) } : {}),
-            ...(item.deadlineAt !== undefined ? { deadlineAt: item.deadlineAt } : {}),
-            onBehalfOfUserId: userId,
-          },
-        });
-        const updated = await repository.atomically(async (store) => {
+        if (!await isEligibleDelegate(context.workspace, input.delegateUserId, userId, origNotif?.actor?.id)) {
+          throw new WorkspaceError("forbidden", "Choose an active non-guest colleague who did not originate this item to hand it over to.");
+        }
+        const delegateUserId = input.delegateUserId!;
+        const trustedActions = verifiedActionsForPropagation(item);
+
+        // Atomically claim the transition before creating the delegated notification so concurrent calls cannot double-hand-over.
+        const claimed = await repository.atomically(async (store) => {
+          const cur = await store.getAttentionItem(context.workspace, item.id);
+          if (!cur || cur.userId !== userId) throw new WorkspaceError("not_found", "No such attention item of yours.");
+          if (isTerminalState(cur.state)) throw new WorkspaceError("conflict", `Attention item is already ${cur.state}.`);
           const next: StoredAttentionItem = {
-            ...item,
+            ...cur,
             state: "decided",
-            delegateUserId: input.delegateUserId,
+            delegateUserId,
             decidedVia: input.via,
             decidedAction: "hand_over",
             decidedAt: at,
             updatedAt: at,
           };
           await store.putAttentionItem(next);
+          return { previous: cur, next };
+        });
+
+        try {
+          await options.notifySystem(context, {
+            recipients: [delegateUserId],
+            includeActor: true,
+            app: item.app,
+            category: origNotif?.category ?? "request",
+            key: `handover:${item.id}:${delegateUserId}:${at}`,
+            title: origNotif?.title ?? { id: "notifications.attention.handover.title", params: { title: item.accountText ?? item.kind } },
+            ...(origNotif?.body ? { body: origNotif.body } : {}),
+            ...(origNotif?.link ? { link: origNotif.link } : {}),
+            ...(origNotif?.resource ? { resource: origNotif.resource } : {}),
+            actor: userId,
+            urgency: item.level === "P0" ? "high" : "normal",
+            attention: {
+              kind: item.kind,
+              level: item.level,
+              levelReason: `Handed over by ${context.actor.name}${input.note ? `: ${input.note}` : ""}`,
+              decision: item.decision,
+              actions: trustedActions,
+              requiresDetailReview: item.requiresDetailReview,
+              ...(item.accountText ? { account: item.accountText } : {}),
+              ...(item.factsJson ? { facts: parseJson<PendingChangeComputedFacts | undefined>(item.factsJson, undefined) } : {}),
+              evidence: parseJson<AttentionEvidence[]>(item.evidenceJson, []),
+              ...(item.effectJson ? { effect: parseJson<AttentionEffect | undefined>(item.effectJson, undefined) } : {}),
+              secondLevelLinks: parseJson<AttentionSecondLevelLink[]>(item.secondLevelLinksJson, []),
+              canUndo: item.canUndo,
+              ...(item.provenanceJson ? { provenance: parseJson<PendingChangeProvenance | undefined>(item.provenanceJson, undefined) } : {}),
+              ...(item.deadlineAt !== undefined ? { deadlineAt: item.deadlineAt } : {}),
+              onBehalfOfUserId: userId,
+            },
+          });
+        } catch (err) {
+          await repository.atomically(async (store) => {
+            const cur = await store.getAttentionItem(context.workspace, item.id);
+            if (cur && cur.decidedAt === at && cur.decidedAction === "hand_over") {
+              await store.putAttentionItem(claimed.previous);
+            }
+          }).catch(() => undefined);
+          throw err;
+        }
+
+        const updated = await repository.atomically(async (store) => {
+          const next = claimed.next;
           await store.mark(context.workspace, userId, [item.id], at);
           await store.addAttentionHistory({
             workspaceId: next.workspaceId, id: randomUUID(), itemId: next.id, at, event: "handed_over",
             actorId: context.actor.id, actorName: context.actor.name, via: input.via,
-            detailJson: JSON.stringify({ delegateUserId: input.delegateUserId, ...(input.note ? { note: input.note } : {}) }),
+            detailJson: JSON.stringify({ delegateUserId, ...(input.note ? { note: input.note } : {}) }),
           });
           await recordMetric(store, next, "decided", at, {
-            decidedVia: input.via, openedBeforeDecide: Boolean(item.openedAt), timeToDecisionMs: at - item.createdAt,
+            decidedVia: input.via, openedBeforeDecide: Boolean(claimed.previous.openedAt), timeToDecisionMs: at - claimed.previous.createdAt,
           });
           await publishInbox(context, "notifications.attention.updated", userId, { itemId: next.id, state: next.state, level: next.level, via: input.via, action: "hand_over" });
           await publishInbox(context, "notifications.notification.read", userId, { notifications: [item.id], state: "read" });
           return next;
         });
-        return { item: (await hydrateItems(context.workspace, userId, [updated]))[0], result: { handedOverTo: input.delegateUserId } };
+        return { item: (await hydrateItems(context.workspace, userId, [updated]))[0], result: { handedOverTo: delegateUserId } };
       }
 
-      // Execute underlying capability if declared on the chosen action and registered.
-      let executionResult: unknown;
+      // Verify server-derived HMAC fingerprint and kind declaration BEFORE executing any underlying capability.
       const registry = options.capabilities?.();
-      if (chosen?.capability && chosen.capability !== "notifications.attention.act" && registry?.definitions().some((d) => d.id === chosen.capability)) {
-        const capInput: Record<string, unknown> = { ...(chosen.input ?? {}) };
-        if (input.note) {
-          if (chosen.capability === "copilot.pendingchange.requestchanges") capInput.note = input.note;
-          else if (!("note" in capInput) && !("reason" in capInput) && chosen.requiresNote) capInput.note = input.note;
+      const willExecuteChosen = Boolean(chosen?.capability && chosen.capability !== "notifications.attention.act");
+      if (willExecuteChosen && chosen) {
+        if (!isDeclaredExecutableAction(item.kind, chosen.capability)) {
+          throw new WorkspaceError("forbidden", "Action capability is not declared for this attention kind.");
         }
-        executionResult = await registry.execute(chosen.capability, capInput, context);
-      } else if (input.actionId === "ask_changes") {
-        const origNotif = await repository.get(context.workspace, item.id);
-        if (origNotif?.resource?.type === "copilot.pending_change" && registry?.definitions().some((d) => d.id === "copilot.pendingchange.requestchanges")) {
-          executionResult = await registry.execute("copilot.pendingchange.requestchanges", {
-            id: origNotif.resource.id,
-            note: input.note?.trim() || "Please revise this draft.",
-          }, context);
+        if (!verifyAttentionAction(context.workspace, item.id, chosen)) {
+          throw new WorkspaceError("forbidden", "Action integrity verification failed.");
         }
       }
 
-      const updated = await repository.atomically(async (store) => {
-        const latest = await store.getAttentionItem(context.workspace, item.id) ?? item;
-        const openedBeforeDecide = Boolean(latest.openedAt) || input.via === "panel";
+      // Atomically claim transition to "decided" BEFORE executing underlying capability so concurrent calls cannot double-execute!
+      const claimed = await repository.atomically(async (store) => {
+        const cur = await store.getAttentionItem(context.workspace, item.id);
+        if (!cur || cur.userId !== userId) throw new WorkspaceError("not_found", "No such attention item of yours.");
+        if (isTerminalState(cur.state)) {
+          throw new WorkspaceError("conflict", `Attention item is already ${cur.state}.`);
+        }
+        if (cur.requiresDetailReview && !cur.openedAt && isActionRequiringReview) {
+          throw new WorkspaceError("precondition_failed", "Open the details panel before confirming this high-impact or external-content item.");
+        }
         const next: StoredAttentionItem = {
-          ...latest,
+          ...cur,
           state: "decided",
-          openedAt: latest.openedAt ?? (input.via === "panel" ? at : undefined),
+          // openedAt is strictly recorded by notifications.attention.open, never synthesized from input.via.
+          openedAt: cur.openedAt,
           decidedVia: input.via,
           decidedAction: input.actionId,
           decidedAt: at,
           updatedAt: at,
         };
         await store.putAttentionItem(next);
+        return { previous: cur, next };
+      });
+
+      let executionResult: unknown;
+      try {
+        if (willExecuteChosen && chosen && registry?.definitions().some((d) => d.id === chosen.capability)) {
+          const capInput: Record<string, unknown> = { ...(chosen.input ?? {}) };
+          if (input.note) {
+            if (chosen.capability === "copilot.pendingchange.requestchanges") capInput.note = input.note;
+            else if (!("note" in capInput) && !("reason" in capInput) && chosen.requiresNote) capInput.note = input.note;
+          }
+          executionResult = await registry.execute(chosen.capability, capInput, context);
+        } else if (input.actionId === "ask_changes") {
+          const origNotif = await repository.get(context.workspace, item.id);
+          if (origNotif?.resource?.type === "copilot.pending_change" && registry?.definitions().some((d) => d.id === "copilot.pendingchange.requestchanges")) {
+            executionResult = await registry.execute("copilot.pendingchange.requestchanges", {
+              id: origNotif.resource.id,
+              note: input.note?.trim() || "Please revise this draft.",
+            }, context);
+          }
+        }
+      } catch (err) {
+        // Downstream capability failed — restore previous open state so the caller can retry or inspect.
+        await repository.atomically(async (store) => {
+          const cur = await store.getAttentionItem(context.workspace, item.id);
+          if (cur && cur.decidedAt === at && cur.decidedAction === input.actionId) {
+            await store.putAttentionItem(claimed.previous);
+          }
+        }).catch(() => undefined);
+        throw err;
+      }
+
+      const updated = await repository.atomically(async (store) => {
+        const next = claimed.next;
+        const openedBeforeDecide = Boolean(claimed.previous.openedAt);
         await store.mark(context.workspace, userId, [item.id], at);
         await store.addAttentionHistory({
           workspaceId: next.workspaceId, id: randomUUID(), itemId: next.id, at,
@@ -1011,7 +1216,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
           }),
         });
         await recordMetric(store, next, "decided", at, {
-          decidedVia: input.via, openedBeforeDecide, timeToDecisionMs: at - latest.createdAt,
+          decidedVia: input.via, openedBeforeDecide, timeToDecisionMs: at - claimed.previous.createdAt,
         });
         await adjustKindReaction(store, context.workspace, userId, next.kind, "quick_act", at);
         await publishInbox(context, "notifications.attention.updated", userId, {
@@ -1024,12 +1229,15 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     },
 
     async snooze(context, input) {
-      const userId = personOf(context);
+      const userId = humanPersonOf(context, "snooze an attention item");
       const at = now();
       if (input.until <= at) throw new WorkspaceError("invalid_input", "Choose a snooze time in the future.");
       const updated = await repository.atomically(async (store) => {
         const item = await store.getAttentionItem(context.workspace, input.id);
         if (!item || item.userId !== userId) throw new WorkspaceError("not_found", "No such attention item of yours.");
+        if (isTerminalState(item.state)) {
+          throw new WorkspaceError("conflict", `Cannot snooze an attention item that is already ${item.state}.`);
+        }
         const next: StoredAttentionItem = {
           ...item,
           state: "snoozed",
@@ -1051,11 +1259,14 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     },
 
     async dismiss(context, input) {
-      const userId = personOf(context);
+      const userId = humanPersonOf(context, "dismiss an attention item");
       const at = now();
       const updated = await repository.atomically(async (store) => {
         const item = await store.getAttentionItem(context.workspace, input.id);
         if (!item || item.userId !== userId) throw new WorkspaceError("not_found", "No such attention item of yours.");
+        if (isTerminalState(item.state)) {
+          throw new WorkspaceError("conflict", `Cannot dismiss an attention item that is already ${item.state}.`);
+        }
         const next: StoredAttentionItem = {
           ...item,
           state: "dismissed",
@@ -1077,7 +1288,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     },
 
     async muteKind(context, input) {
-      const userId = personOf(context);
+      const userId = humanPersonOf(context, "mute an attention kind");
       const at = now();
       const saved = await repository.atomically(async (store) => {
         const nextPrefs = await adjustKindReaction(store, context.workspace, userId, input.kind, "mute", at);
@@ -1109,6 +1320,11 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     async updatePreferences(context, patch) {
       const userId = personOf(context);
       const at = now();
+      if (typeof patch.delegateUserId === "string") {
+        if (!await isEligibleDelegate(context.workspace, patch.delegateUserId, userId)) {
+          throw new WorkspaceError("invalid_input", "Delegate must be another active non-guest member of this workspace.");
+        }
+      }
       const saved = await repository.atomically(async (store) => {
         const cur = await loadPrefs(store, context.workspace, userId);
         const muted = patch.mutedKinds ? [...new Set(patch.mutedKinds)].sort() : parseJson<string[]>(cur.mutedKindsJson, []);
@@ -1140,11 +1356,69 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     },
 
     async createItem(context, input) {
-      const caller = personOf(context);
+      const caller = humanPersonOf(context, "create an attention item");
+      if (context.role === "guest") {
+        throw new WorkspaceError("forbidden", "Guests may not create attention items.");
+      }
+      const admin = isUnrestrictedOrgAdmin(context);
       const recipients = input.recipients?.length ? input.recipients : [caller];
-      // Non-admin callers may only create attention items for themselves unless acting as org admin/service.
-      if (recipients.some((r) => r !== caller) && !administers(context.role) && !context.scopes.includes("admin")) {
-        throw new WorkspaceError("forbidden", "Only administrators may create attention items for other members.");
+      // Non-admin callers (and delegated apps without administer) may only create attention items for themselves.
+      if (recipients.some((r) => r !== caller) && !admin) {
+        throw new WorkspaceError("forbidden", "Only organization administrators may create attention items for other members.");
+      }
+      if (input.kind.startsWith("admin.") && !admin) {
+        throw new WorkspaceError("forbidden", "Only organization administrators may create administrative attention items.");
+      }
+      if (input.onBehalfOfUserId) {
+        if (!admin) {
+          throw new WorkspaceError("forbidden", "Only organization administrators may set onBehalfOfUserId.");
+        }
+        if (!await isActiveNonGuestMember(context.workspace, input.onBehalfOfUserId)) {
+          throw new WorkspaceError("invalid_input", "onBehalfOfUserId must be an active non-guest member of this workspace.");
+        }
+      }
+      if (input.delegateUserId) {
+        for (const recipient of recipients) {
+          if (!await isEligibleDelegate(context.workspace, input.delegateUserId, recipient, caller)) {
+            throw new WorkspaceError("invalid_input", "delegateUserId must be another active non-guest member of this workspace.");
+          }
+        }
+      }
+      if (input.actions?.length) {
+        for (const action of input.actions) {
+          if (action.capability !== "notifications.attention.act") {
+            if (!admin) {
+              throw new WorkspaceError("forbidden", "Only organization administrators or workspace services may attach executable capability actions.");
+            }
+            if (!isDeclaredExecutableAction(input.kind, action.capability)) {
+              throw new WorkspaceError("forbidden", "Action capability is not declared for this attention kind.");
+            }
+          }
+        }
+      }
+      // Reject unsafe URL schemes (javascript:, data:, vbscript:, protocol-relative //) server-side.
+      const safeLink = input.link !== undefined ? safeAttentionHref(input.link) : undefined;
+      if (input.link !== undefined && !safeLink) {
+        throw new WorkspaceError("invalid_input", "Link must be a relative path, hash route, or http(s) URL.");
+      }
+      let safeEvidence: AttentionEvidence[] | undefined;
+      if (input.evidence) {
+        safeEvidence = input.evidence.map((ev) => {
+          if (ev.link !== undefined) {
+            const cleaned = safeAttentionHref(ev.link);
+            if (!cleaned) throw new WorkspaceError("invalid_input", "Evidence link must be a relative path, hash route, or http(s) URL.");
+            return { ...ev, link: cleaned };
+          }
+          return ev;
+        });
+      }
+      let safeSecondLevelLinks: AttentionSecondLevelLink[] | undefined;
+      if (input.secondLevelLinks) {
+        safeSecondLevelLinks = input.secondLevelLinks.map((lnk) => {
+          const cleaned = safeAttentionHref(lnk.href);
+          if (!cleaned) throw new WorkspaceError("invalid_input", "Second-level link href must be a relative path, hash route, or http(s) URL.");
+          return { ...lnk, href: cleaned };
+        });
       }
       const key = input.key ?? `attention:${input.kind}:${randomUUID()}`;
       const app = input.app ?? input.kind.split(".")[0] ?? "notifications";
@@ -1156,7 +1430,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         key,
         title: { id: "notifications.attention.custom", params: { text: input.title } },
         ...(input.body ? { body: { id: "notifications.attention.custom", params: { text: input.body } } } : {}),
-        ...(input.link ? { link: input.link } : {}),
+        ...(safeLink ? { link: safeLink } : {}),
         urgency: input.level === "P0" || input.level === "P1" ? "high" : "normal",
         ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
         attention: {
@@ -1168,9 +1442,9 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
           ...(input.requiresDetailReview !== undefined ? { requiresDetailReview: input.requiresDetailReview } : {}),
           ...(input.account ? { account: input.account } : {}),
           ...(input.facts ? { facts: input.facts } : {}),
-          ...(input.evidence ? { evidence: input.evidence } : {}),
+          ...(safeEvidence ? { evidence: safeEvidence } : {}),
           ...(input.effect ? { effect: input.effect } : {}),
-          ...(input.secondLevelLinks ? { secondLevelLinks: input.secondLevelLinks } : {}),
+          ...(safeSecondLevelLinks ? { secondLevelLinks: safeSecondLevelLinks } : {}),
           ...(input.canUndo !== undefined ? { canUndo: input.canUndo } : {}),
           ...(input.provenance ? { provenance: input.provenance } : {}),
           ...(input.deadlineAt !== undefined ? { deadlineAt: input.deadlineAt } : {}),
@@ -1200,28 +1474,12 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       for (const item of candidates) {
         const ctx = systemContext(item.workspaceId);
 
-        // 1. Wake snoozed items whose snoozeUntil elapsed.
-        if (item.state === "snoozed" && item.snoozeUntil !== undefined && item.snoozeUntil <= at) {
-          await repository.atomically(async (store) => {
-            const current = await store.getAttentionItem(item.workspaceId, item.id);
-            if (!current || current.state !== "snoozed") return;
-            const woken: StoredAttentionItem = { ...current, state: "new", snoozeUntil: undefined, updatedAt: at };
-            await store.putAttentionItem(woken);
-            await store.addAttentionHistory({
-              workspaceId: item.workspaceId, id: randomUUID(), itemId: item.id, at, event: "snooze_ended",
-            });
-            await publishInbox(ctx, "notifications.attention.updated", item.userId, { itemId: item.id, state: "new", level: item.level });
-          });
-          wokenFromSnooze += 1;
-          continue;
-        }
-
-        // 2. Check expiry on underlying notification.
+        // 1. Check expiry on underlying notification first so expired snoozed items don't briefly wake up.
         const notif = await repository.get(item.workspaceId, item.id);
         if (notif?.expiresAt !== undefined && notif.expiresAt <= at) {
-          await repository.atomically(async (store) => {
+          const claimed = await repository.atomically(async (store) => {
             const current = await store.getAttentionItem(item.workspaceId, item.id);
-            if (!current || !isAttentionTodo(current.state)) return;
+            if (!current || !isAttentionTodo(current.state)) return false;
             const exp: StoredAttentionItem = { ...current, state: "expired", updatedAt: at };
             await store.putAttentionItem(exp);
             await store.addAttentionHistory({
@@ -1229,13 +1487,32 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
             });
             await recordMetric(store, exp, "expired", at);
             await publishInbox(ctx, "notifications.attention.updated", item.userId, { itemId: item.id, state: "expired", level: item.level });
+            return true;
           });
-          expired += 1;
+          if (claimed) expired += 1;
+          continue;
+        }
+
+        // 2. Wake snoozed items whose snoozeUntil elapsed.
+        if (item.state === "snoozed" && item.snoozeUntil !== undefined && item.snoozeUntil <= at) {
+          const claimed = await repository.atomically(async (store) => {
+            const current = await store.getAttentionItem(item.workspaceId, item.id);
+            if (!current || current.state !== "snoozed" || current.snoozeUntil === undefined || current.snoozeUntil > at) return false;
+            const woken: StoredAttentionItem = { ...current, state: "new", snoozeUntil: undefined, updatedAt: at };
+            await store.putAttentionItem(woken);
+            await store.addAttentionHistory({
+              workspaceId: item.workspaceId, id: randomUUID(), itemId: item.id, at, event: "snooze_ended",
+            });
+            await publishInbox(ctx, "notifications.attention.updated", item.userId, { itemId: item.id, state: "new", level: item.level });
+            return true;
+          });
+          if (claimed) wokenFromSnooze += 1;
           continue;
         }
 
         // 3. Escalate unhandled P0s (K.6): 1st period -> phone re-push; 2nd period -> delegate / next holder.
-        if (item.level !== "P0" || !isAttentionTodo(item.state)) continue;
+        // Never re-escalate already-delegated ("on behalf of") items to prevent infinite ping-pong loops!
+        if (item.level !== "P0" || !isAttentionTodo(item.state) || item.onBehalfOfUserId) continue;
         const periodMinutes = await configuration.value<number>(P0_ESCALATION_MINUTES_SETTING, placesOf(item.workspaceId)) ?? DEFAULT_P0_ESCALATION_MINUTES;
         const periodMs = Math.max(1, periodMinutes) * 60_000;
         const prefs = await loadPrefs(repository, item.workspaceId, item.userId);
@@ -1243,9 +1520,9 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         if (!avail.withinWorkingHours && !prefs.allowP0OutsideHours) continue;
 
         if (item.escalatedCount === 0 && at - item.createdAt >= periodMs) {
-          await repository.atomically(async (store) => {
+          const claimed = await repository.atomically(async (store) => {
             const current = await store.getAttentionItem(item.workspaceId, item.id);
-            if (!current || current.escalatedCount !== 0 || !isAttentionTodo(current.state)) return;
+            if (!current || current.escalatedCount !== 0 || !isAttentionTodo(current.state) || current.onBehalfOfUserId) return false;
             const next: StoredAttentionItem = { ...current, escalatedCount: 1, lastEscalatedAt: at, updatedAt: at };
             await store.putAttentionItem(next);
             await store.addAttentionHistory({
@@ -1263,21 +1540,28 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
             await publishInbox(ctx, "notifications.attention.updated", item.userId, {
               itemId: item.id, state: next.state, level: next.level,
             });
+            return true;
           });
-          repushed += 1;
+          if (claimed) repushed += 1;
         } else if (item.escalatedCount === 1 && item.lastEscalatedAt !== undefined && at - item.lastEscalatedAt >= periodMs) {
-          let delegateId = await resolveDelegateFor(repository, item.workspaceId, item.userId, at, item.delegateUserId);
-          // Fallback to next holder (organization administrator) when kind is an incident/approval and no personal delegate is configured.
-          if (!delegateId && (item.kind.startsWith("admin.") || item.kind.startsWith("approvals."))) {
+          let delegateId = await resolveDelegateFor(repository, item.workspaceId, item.userId, at, item.delegateUserId, notif?.actor?.id);
+          // Fallback to next holder (organization administrator) ONLY for system-originated incident/approval notifications (never user-created custom items!).
+          const isSystemOriginated = Boolean(notif && !notif.actor && notif.title.id !== "notifications.attention.custom");
+          if (!delegateId && isSystemOriginated && (item.kind.startsWith("admin.") || item.kind.startsWith("approvals."))) {
             const admins = await options.memberships?.administrators?.(item.workspaceId).catch(() => []) ?? [];
-            delegateId = admins.find((id) => id !== item.userId);
+            for (const candidate of admins) {
+              if (await isEligibleDelegate(item.workspaceId, candidate, item.userId, notif?.actor?.id)) {
+                delegateId = candidate;
+                break;
+              }
+            }
           }
           if (!delegateId) continue;
 
-          const origNotif = await repository.get(item.workspaceId, item.id);
-          await repository.atomically(async (store) => {
+          const trustedActions = verifiedActionsForPropagation(item);
+          const claimed = await repository.atomically(async (store) => {
             const current = await store.getAttentionItem(item.workspaceId, item.id);
-            if (!current || current.escalatedCount !== 1 || !isAttentionTodo(current.state)) return;
+            if (!current || current.escalatedCount !== 1 || !isAttentionTodo(current.state) || current.onBehalfOfUserId) return false;
             const next: StoredAttentionItem = { ...current, escalatedCount: 2, lastEscalatedAt: at, delegateUserId: delegateId, updatedAt: at };
             await store.putAttentionItem(next);
             await store.addAttentionHistory({
@@ -1291,26 +1575,28 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
             await publishInbox(ctx, "notifications.attention.updated", item.userId, {
               itemId: item.id, state: next.state, level: next.level,
             });
+            return true;
           });
+          if (!claimed) continue;
 
-          // Deliver escalated item to delegate marked "on behalf of" original person!
+          // Deliver escalated item to delegate marked "on behalf of" original person (only once claimed!).
           await options.notifySystem(ctx, {
             recipients: [delegateId],
             includeActor: true,
             app: item.app,
-            category: origNotif?.category ?? "request",
+            category: notif?.category ?? "request",
             key: `escalate:${item.id}:delegate:${delegateId}`,
-            title: origNotif?.title ?? { id: "notifications.attention.custom", params: { text: item.accountText ?? item.kind } },
-            ...(origNotif?.body ? { body: origNotif.body } : {}),
-            ...(origNotif?.link ? { link: origNotif.link } : {}),
-            ...(origNotif?.resource ? { resource: origNotif.resource } : {}),
+            title: notif?.title ?? { id: "notifications.attention.custom", params: { text: item.accountText ?? item.kind } },
+            ...(notif?.body ? { body: notif.body } : {}),
+            ...(notif?.link ? { link: notif.link } : {}),
+            ...(notif?.resource ? { resource: notif.resource } : {}),
             urgency: "high",
             attention: {
               kind: item.kind,
               level: "P0",
               levelReason: `Escalated after ${periodMinutes * 2} minutes unhandled`,
               decision: item.decision,
-              actions: parseJson<AttentionAction[]>(item.actionsJson, []),
+              actions: trustedActions,
               requiresDetailReview: item.requiresDetailReview,
               ...(item.accountText ? { account: item.accountText } : {}),
               ...(item.factsJson ? { facts: parseJson<PendingChangeComputedFacts | undefined>(item.factsJson, undefined) } : {}),

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ATTENTION_LIVE_EVENTS, type AttentionAction, type AttentionHistoryEntry, type AttentionItemView } from "@open-workspace/core/attention";
+import { ATTENTION_LIVE_EVENTS, safeAttentionHref, type AttentionAction, type AttentionHistoryEntry, type AttentionItemView } from "@open-workspace/core/attention";
 import { closeAttentionDetail, findAttentionDetailRenderer, notifyAttentionChanged, showAttentionSnackbar } from "./attention";
 import { callCapability } from "./capabilities";
 import { useLocale, useT } from "./i18n";
@@ -239,7 +239,7 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
             )}
             {item.facts.reachesExternal && <div><dt>{t("workspace.attention.factExternal")}</dt><dd>{t("workspace.attention.yes")}</dd></div>}
             {item.facts.outsideRecipients && item.facts.outsideRecipients.length > 0 && (
-              <div><dt>{t("workspace.attention.factSensitivity")}</dt><dd>{item.facts.outsideRecipients.join(", ")}</dd></div>
+              <div><dt>{t("workspace.attention.factOutsideRecipients")}</dt><dd>{item.facts.outsideRecipients.join(", ")}</dd></div>
             )}
           </dl>}
           {contributed}
@@ -249,10 +249,13 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
         {item.evidence.length > 0 && <section className="at-section" aria-label={t("workspace.attention.sectionEvidence")}>
           <h3>{t("workspace.attention.sectionEvidence")}</h3>
           <ul className="at-links">
-            {item.evidence.map((ev, index) => <li key={`${ev.label}-${index}`}>
-              {ev.link ? <a href={ev.link}>{ev.label}</a> : <span>{ev.label}</span>}
-              {ev.status && <span className="at-badge">{ev.status}</span>}
-            </li>)}
+            {item.evidence.map((ev, index) => {
+              const safeEvLink = safeAttentionHref(ev.link);
+              return <li key={`${ev.label}-${index}`}>
+                {safeEvLink ? <a href={safeEvLink} rel="noopener noreferrer">{ev.label}</a> : <span>{ev.label}</span>}
+                {ev.status && <span className="at-badge">{ev.status}</span>}
+              </li>;
+            })}
           </ul>
         </section>}
 
@@ -348,17 +351,22 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
         </section>
 
         {/* 7. 2nd-level links */}
-        {item.secondLevelLinks.length > 0 && <section className="at-section" aria-label={t("workspace.attention.sectionLinks")}>
+        {item.secondLevelLinks.some((lnk) => Boolean(safeAttentionHref(lnk.href))) && <section className="at-section" aria-label={t("workspace.attention.sectionLinks")}>
           <h3>{t("workspace.attention.sectionLinks")}</h3>
           <div className="at-actions">
-            {item.secondLevelLinks.map((lnk, idx) => <a
-              key={`${lnk.href}-${idx}`}
-              className="at-btn"
-              href={lnk.href}
-              onClick={closeAttentionDetail}
-            >
-              <ExternalLink size={14}/> {lnk.label}
-            </a>)}
+            {item.secondLevelLinks.map((lnk, idx) => {
+              const safeHref = safeAttentionHref(lnk.href);
+              if (!safeHref) return null;
+              return <a
+                key={`${safeHref}-${idx}`}
+                className="at-btn"
+                href={safeHref}
+                rel="noopener noreferrer"
+                onClick={closeAttentionDetail}
+              >
+                <ExternalLink size={14}/> {lnk.label}
+              </a>;
+            })}
           </div>
         </section>}
 

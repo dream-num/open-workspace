@@ -178,11 +178,11 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
     },
     listEscalationCandidates: (workspace, nowMs, limit = 500) => {
       const where = [
-        "((level = 'P0' AND state IN ('new', 'presented', 'seen')) OR (state = 'snoozed' AND snooze_until IS NOT NULL AND snooze_until <= ?))",
+        "((a.level = 'P0' AND a.state IN ('new', 'presented', 'seen') AND a.escalated_count < 2 AND a.on_behalf_of_user_id IS NULL) OR (a.state = 'snoozed' AND a.snooze_until IS NOT NULL AND a.snooze_until <= ?) OR (a.state IN ('new', 'presented', 'seen', 'snoozed') AND n.expires_at IS NOT NULL AND n.expires_at <= ?))",
       ];
-      const values: unknown[] = [nowMs];
-      if (workspace) { where.unshift("workspace_id = ?"); values.unshift(workspace); }
-      return (sql(`SELECT * FROM notifications_attention_items WHERE ${where.join(" AND ")} ORDER BY created_at ASC, id ASC LIMIT ?`).all(...values, limit) as AttentionItemRow[]).map(attentionItemFromRow);
+      const values: unknown[] = [nowMs, nowMs];
+      if (workspace) { where.unshift("a.workspace_id = ?"); values.unshift(workspace); }
+      return (sql(`SELECT a.* FROM notifications_attention_items a LEFT JOIN notifications n ON n.workspace_id = a.workspace_id AND n.id = a.id WHERE ${where.join(" AND ")} ORDER BY a.created_at ASC, a.id ASC LIMIT ?`).all(...values, limit) as AttentionItemRow[]).map(attentionItemFromRow);
     },
     listDigestCandidates: (workspace, userId) => {
       return (sql(`SELECT * FROM notifications_attention_items
@@ -208,7 +208,7 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
       const values: unknown[] = [workspace, filter.from, filter.to];
       if (filter.departmentId) { where.push("department_id = ?"); values.push(filter.departmentId); }
       if (filter.kind) { where.push("kind = ?"); values.push(filter.kind); }
-      return (sql(`SELECT * FROM notifications_attention_metrics_events WHERE ${where.join(" AND ")} ORDER BY at ASC`).all(...values) as AttentionMetricEventRow[]).map(attentionMetricEventFromRow);
+      return (sql(`SELECT * FROM notifications_attention_metrics_events WHERE ${where.join(" AND ")} ORDER BY at ASC, id ASC`).all(...values) as AttentionMetricEventRow[]).map(attentionMetricEventFromRow);
     },
     upsertP0CapAlert: (alert) => void upsertP0CapAlert.run(...p0CapAlertValues(alert)),
     listP0CapAlerts: (workspace, filter = {}) => {

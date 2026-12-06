@@ -119,6 +119,7 @@ export interface NotificationView {
   state?: AttentionState;
   decision?: boolean;
   requiresDetailReview?: boolean;
+  popupSuppressed?: boolean;
 }
 
 export interface NotificationPage {

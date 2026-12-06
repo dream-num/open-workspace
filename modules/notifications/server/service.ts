@@ -18,7 +18,7 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import type { Requests } from "@open-workspace/server-core/requests";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
-import type { AttentionAction } from "@open-workspace/core/attention";
+import { safeAttentionHref, type AttentionAction } from "@open-workspace/core/attention";
 import type { PushMessage, PushProvider, PushSettings } from "./push/provider.ts";
 import { checkManufacturerGateway, sendManufacturerCall } from "./push/makers.ts";
 import { personalSenders } from "./personal-agent.ts";
@@ -222,13 +222,17 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       const personalAgent = senders.get(entry.id);
       const title = personalAgent ? { ...entry.title, params: { ...entry.title.params, [entry.app === "requests" ? "who" : "agent"]: personalAgent.name } } : entry.title;
       const attn = attentionItems?.get(entry.id);
+      const safeLink = safeAttentionHref(entry.link);
       return {
         id: entry.id, app: entry.app, category: entry.category, title: renderer.text(title, reader, kept), ...(personalAgent ? { personalAgent } : {}),
-        ...(entry.body ? { body: renderer.text(entry.body, reader, kept) } : {}), ...(entry.link ? { link: entry.link } : {}),
+        ...(entry.body ? { body: renderer.text(entry.body, reader, kept) } : {}), ...(safeLink ? { link: safeLink } : {}),
         ...(entry.resource ? { resource: entry.resource } : {}),
         ...(entry.actor ? { actor: { id: entry.actor.id, name: kept.get(entry.actor.id) ?? entry.actor.name, ...(pictures.has(entry.actor.id) ? { picture: pictures.get(entry.actor.id)! } : {}) } } : {}),
         at: entry.at, ...(entry.readAt !== undefined ? { readAt: entry.readAt } : {}), urgency: entry.urgency,
-        ...(attn ? { level: attn.level, kind: attn.kind, state: attn.state, decision: attn.decision, requiresDetailReview: attn.requiresDetailReview } : {}),
+        ...(attn ? {
+          level: attn.level, kind: attn.kind, state: attn.state, decision: attn.decision, requiresDetailReview: attn.requiresDetailReview,
+          ...(attn.popupSuppressed ? { popupSuppressed: true } : {}),
+        } : {}),
       };
     });
   }

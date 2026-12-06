@@ -337,6 +337,31 @@ export function isAttentionTodo(state: AttentionState): boolean {
   return state === "new" || state === "presented" || state === "seen" || state === "snoozed";
 }
 
+/**
+ * Sanitizes a link target carried on an attention item, evidence entry, second-level link, or notification.
+ * Allows ONLY same-origin relative paths (`/...`, excluding protocol-relative `//...` and `/\...`), hash routes
+ * (`#...`), or absolute `http:` / `https:` URLs. Rejects `javascript:`, `data:`, `vbscript:`, control characters,
+ * and protocol-relative URLs.
+ */
+export function safeAttentionHref(raw: string | undefined): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return undefined;
+  if (trimmed.startsWith("#")) return trimmed;
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.startsWith("/\\")) return undefined;
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") return trimmed;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 export const attentionActionSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,

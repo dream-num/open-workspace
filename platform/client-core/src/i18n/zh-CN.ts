@@ -859,7 +859,7 @@ export default {
   "workspace.attention.factCellsDeleted": "删除单元格数",
   "workspace.attention.factParagraphsDeleted": "删除段落数",
   "workspace.attention.factExternal": "涉及组织外部",
-  "workspace.attention.factSensitivity": "敏感度标签",
+  "workspace.attention.factOutsideRecipients": "外部收件人",
   "workspace.attention.yes": "是",
   "workspace.attention.deadline": "截止时间：{when}",
   "workspace.attention.cannotUndo": "确认后此操作不可撤销。",

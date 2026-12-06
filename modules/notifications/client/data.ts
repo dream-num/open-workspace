@@ -3,6 +3,7 @@ import { subscribeAttentionChanged } from "@open-workspace/client-core/attention
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import {
   ATTENTION_LIVE_EVENTS,
+  safeAttentionHref,
   type AttentionDecidedVia,
   type AttentionItemView,
   type AttentionLevel,
@@ -94,12 +95,17 @@ export async function setDesktop(on: boolean): Promise<DesktopState> {
   return desktopState();
 }
 
-/** Where a notification leads in this page. */
-export const addressOf = (notification: Pick<NotificationView, "link">) => notification.link ?? "/#/notifications";
+/** Where a notification leads in this page, sanitized to disallow unsafe schemes. */
+export const addressOf = (notification: Pick<NotificationView, "link">) => safeAttentionHref(notification.link) ?? "/#/notifications";
 
-/** Shows a notification on the desktop, as Gmail does for new mail, when the person allowed it in this browser. */
+const desktopNotified = new Set<string>();
+
+/** Shows a notification on the desktop when allowed in this browser, deduplicated across Bell and AttentionCard. */
 export async function showOnDesktop(notification: Pick<NotificationView, "id" | "title" | "body" | "link" | "personalAgent">) {
   if (desktopState() !== "on") return;
+  if (desktopNotified.has(notification.id)) return;
+  if (desktopNotified.size > 500) desktopNotified.clear();
+  desktopNotified.add(notification.id);
   let icon: string | undefined;
   if (notification.personalAgent) {
     const face = await callCapability<{ svg: string }>("copilot.agent.face", { face: notification.personalAgent.face, state: notification.personalAgent.state, size: 96 }).catch(() => undefined);

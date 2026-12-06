@@ -93,7 +93,7 @@ function Rows({ unreadOnly = false, status, kind, limit, more = false, identity 
         const isTodo = entry.state === "new" || entry.state === "presented" || entry.state === "seen" || entry.state === "snoozed";
         return <li key={entry.id} className={`nt-item ${entry.readAt === undefined ? "unread" : ""}`} data-level={entry.level} data-state={entry.state} data-decision={entry.decision ? "true" : "false"}>
           <a
-            href={entry.decision ? `#attention-${entry.id}` : addressOf(entry)}
+            href={entry.decision ? `#attention-${encodeURIComponent(entry.id)}` : addressOf(entry)}
             onClick={(event) => {
               if (entry.decision) {
                 event.preventDefault();

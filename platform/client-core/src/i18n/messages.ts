@@ -857,7 +857,7 @@ export default {
   "workspace.attention.factCellsDeleted": "Cells deleted",
   "workspace.attention.factParagraphsDeleted": "Paragraphs deleted",
   "workspace.attention.factExternal": "Reaches outside organization",
-  "workspace.attention.factSensitivity": "Sensitivity labels",
+  "workspace.attention.factOutsideRecipients": "Outside recipients",
   "workspace.attention.yes": "Yes",
   "workspace.attention.deadline": "Deadline: {when}",
   "workspace.attention.cannotUndo": "This action cannot be undone once confirmed.",

@@ -48,7 +48,7 @@ export default function AttentionCard() {
           presentedRef.current.add(next.item.id);
           void presentAttention(next.item.id).catch(() => undefined);
         }
-        if (next.item.level === "P0" && !desktopNotifiedRef.current.has(next.item.id)) {
+        if (next.item.level === "P0" && !next.item.popupSuppressed && !desktopNotifiedRef.current.has(next.item.id)) {
           desktopNotifiedRef.current.add(next.item.id);
           void showOnDesktop(next.item);
         }

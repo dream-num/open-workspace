@@ -239,6 +239,9 @@ const migration674 = (big: string) => `
     encrypted_ref TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('registered', 'evaluated', 'promoted', 'retired')),
     registered_by TEXT NOT NULL,
+    evaluated_by TEXT,
+    evaluated_at ${big},
+    evaluation_ref TEXT,
     promoted_by TEXT,
     retired_by TEXT,
     created_at ${big} NOT NULL,
@@ -613,13 +616,17 @@ export interface TrainedAssetRow {
   encrypted_ref: string;
   status: string;
   registered_by: string;
+  evaluated_by: string | null;
+  evaluated_at: number | string | null;
+  evaluation_ref: string | null;
   promoted_by: string | null;
   retired_by: string | null;
   created_at: number | string;
 }
 export const trainedAssetValues = (a: TrainedAssetRecord) => [
   a.workspace, a.id, a.name, a.baseModel, a.baseLicense, a.sensitivityLabelId, a.encryptedRef,
-  a.status, a.registeredBy, a.promotedBy ?? null, a.retiredBy ?? null, a.createdAt,
+  a.status, a.registeredBy, a.evaluatedBy ?? null, a.evaluatedAt ?? null, a.evaluationRef ?? null,
+  a.promotedBy ?? null, a.retiredBy ?? null, a.createdAt,
 ];
 export const trainedAssetFromRow = (row: TrainedAssetRow): TrainedAssetRecord => ({
   workspace: row.workspace_id,
@@ -631,6 +638,9 @@ export const trainedAssetFromRow = (row: TrainedAssetRow): TrainedAssetRecord =>
   encryptedRef: row.encrypted_ref,
   status: row.status as TrainedAssetStatus,
   registeredBy: row.registered_by,
+  ...(row.evaluated_by != null ? { evaluatedBy: row.evaluated_by } : {}),
+  ...(row.evaluated_at != null ? { evaluatedAt: Number(row.evaluated_at) } : {}),
+  ...(row.evaluation_ref != null ? { evaluationRef: row.evaluation_ref } : {}),
   ...(row.promoted_by != null ? { promotedBy: row.promoted_by } : {}),
   ...(row.retired_by != null ? { retiredBy: row.retired_by } : {}),
   createdAt: Number(row.created_at),

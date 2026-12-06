@@ -375,17 +375,26 @@ export interface TrainedAssetRecord {
   encryptedRef: string;
   status: TrainedAssetStatus;
   registeredBy: string;
+  evaluatedBy?: string;
+  evaluatedAt?: number;
+  evaluationRef?: string;
   promotedBy?: string;
   retiredBy?: string;
   createdAt: number;
 }
 
+/** Public-facing trained asset summary with encryptedRef redacted (disclosed only via audited models.asset.export). */
+export type TrainedAssetSummary = Omit<TrainedAssetRecord, "encryptedRef"> & { hasEncryptedRef: boolean };
+
 export interface TaskReadinessCard {
   taskId: string;
   taskName: string;
   useId: string;
-  confirmedSamples: number;
-  preferencePairs: number;
+  confirmedSamples?: number;
+  preferencePairs?: number;
+  suppressed?: boolean;
+  minimumGroupSize?: number;
+  message?: string;
   monthlyModelCostUsd: number;
   estimatedSpecialistMonthlyCostUsd: number;
   estimatedMonthlySavingUsd: number;
@@ -487,7 +496,13 @@ export function evaluateAbExperiment(config: ReleaseAbConfig): {
     30,
     config.minSampleSizePerArm || computeAbMinSampleSizePerArm(config.baselineRate, config.minimumDetectableEffect, config.alpha, config.power),
   );
-  const obs = config.observations ?? { baselineTrials: 0, baselineSuccesses: 0, candidateTrials: 0, candidateSuccesses: 0 };
+  const rawObs = config.observations ?? { baselineTrials: 0, baselineSuccesses: 0, candidateTrials: 0, candidateSuccesses: 0 };
+  const obs = {
+    baselineTrials: Math.max(0, Math.floor(rawObs.baselineTrials)),
+    baselineSuccesses: Math.min(Math.max(0, Math.floor(rawObs.baselineTrials)), Math.max(0, Math.floor(rawObs.baselineSuccesses))),
+    candidateTrials: Math.max(0, Math.floor(rawObs.candidateTrials)),
+    candidateSuccesses: Math.min(Math.max(0, Math.floor(rawObs.candidateTrials)), Math.max(0, Math.floor(rawObs.candidateSuccesses))),
+  };
   const baselineRate = obs.baselineTrials > 0 ? obs.baselineSuccesses / obs.baselineTrials : 0;
   const candidateRate = obs.candidateTrials > 0 ? obs.candidateSuccesses / obs.candidateTrials : 0;
 
@@ -504,8 +519,9 @@ export function evaluateAbExperiment(config: ReleaseAbConfig): {
     };
   }
 
-  const pooled = (obs.baselineSuccesses + obs.candidateSuccesses) / (obs.baselineTrials + obs.candidateTrials);
-  const se = Math.sqrt(pooled * (1 - pooled) * (1 / obs.baselineTrials + 1 / obs.candidateTrials));
+  const pooled = Math.min(1, Math.max(0, (obs.baselineSuccesses + obs.candidateSuccesses) / (obs.baselineTrials + obs.candidateTrials)));
+  const variance = Math.max(0, pooled * (1 - pooled) * (1 / obs.baselineTrials + 1 / obs.candidateTrials));
+  const se = Math.sqrt(variance);
   const z = se > 0 ? (candidateRate - baselineRate) / se : 0;
   const zCrit = config.alpha <= 0.01 ? 2.5758 : config.alpha <= 0.05 ? 1.96 : 1.6449;
   if (Math.abs(z) < zCrit) {
@@ -730,14 +746,15 @@ export const processOpsEvents: EventDefinition[] = [
     type: "models.asset.changed",
     version: 1,
     resource: "models.asset",
-    description: "An organization-owned trained specialist model asset was registered, promoted, exported, or retired.",
+    description: "An organization-owned trained specialist model asset was registered, evaluated, promoted, exported, or retired.",
     data: {
       type: "object",
       required: ["assetId", "action", "status"],
       properties: {
         assetId: { type: "string" },
-        action: { enum: ["registered", "promoted", "exported", "retired"] },
+        action: { enum: ["registered", "evaluated", "promoted", "exported", "retired"] },
         status: { enum: [...TRAINED_ASSET_STATUSES] },
+        passed: { type: "boolean" },
       },
     },
   },

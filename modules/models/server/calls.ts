@@ -126,10 +126,12 @@ export interface CallsOptions {
   rollout?(use: string, context: ExecutionContext): Promise<ModelRef | undefined>;
   /** Role-based and release-aware model resolution hook (Part R, R.2). */
   resolveBinding?(workspace: string, useId: string, context?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>): Promise<ResolvedModelBinding>;
-  /** Automatic private call tracing hook (BP59 Part M.6). */
+  /** Automatic private call tracing hook (BP59 Part M.6). Caller context is used only to resolve department & content-capture opt-out; never persisted. */
   onCallTrace?(trace: {
     workspace: string;
     useId: string;
+    app?: string;
+    caller?: ExecutionContext;
     taskId?: string;
     processId?: string;
     stepName?: string;
@@ -145,6 +147,16 @@ export interface CallsOptions {
     fallbackUsed: boolean;
     promptText?: string;
     outputText?: string;
+  }): Promise<void>;
+  /** Triggered when a primary model candidate fails and a fallback candidate succeeds (BP59 Part L.3 specialist fallback capture). */
+  onFallbackSucceeded?(fallback: {
+    context: ExecutionContext;
+    useId: string;
+    primaryModel: ModelRef;
+    fallbackModel: ModelRef;
+    reason: string;
+    promptText?: string;
+    fallbackOutput?: string;
   }): Promise<void>;
   /** Rules-only degradation notifier when primary and all fallbacks fail (BP59 Part M.8). */
   onProviderUnavailable?(context: ExecutionContext, useId: string, reason: string): Promise<void>;
@@ -451,6 +463,8 @@ export function createCalls(options: CallsOptions): Calls {
       await options.onCallTrace({
         workspace: call.context.workspace,
         useId: call.use.declaration.id,
+        app: call.use.module,
+        caller: call.context,
         ...(call.context.taskId ? { taskId: call.context.taskId } : {}),
         ...(call.context.correlationId ? { correlationId: call.context.correlationId } : {}),
         ...(call.releaseId ? { releaseId: call.releaseId } : {}),
@@ -751,6 +765,22 @@ export function createCalls(options: CallsOptions): Calls {
         const outcome = await attempt(current, candidate, index);
         if (outcome.ok) {
           const { result } = outcome;
+          if (index > 0 && options.onFallbackSucceeded && list[0]) {
+            const promptMsg = generate?.messages.findLast((m) => m.role === "user");
+            const promptText = promptMsg
+              ? (typeof promptMsg.content === "string" ? promptMsg.content : promptMsg.content.map((p) => (p.type === "text" ? p.text : "")).join(" "))
+              : undefined;
+            const fallbackOutput = !Array.isArray(result) && "text" in result && typeof result.text === "string" ? result.text : undefined;
+            await options.onFallbackSucceeded({
+              context,
+              useId,
+              primaryModel: { connection: list[0].connection.id, model: list[0].model.model },
+              fallbackModel: { connection: candidate.connection.id, model: candidate.model.model },
+              reason: last || "primary model failed",
+              ...(promptText ? { promptText } : {}),
+              ...(fallbackOutput ? { fallbackOutput } : {}),
+            }).catch(() => undefined);
+          }
           return notices.length && !Array.isArray(result) && ("usage" in result || operation === "draw") ? { ...result, notices } : result;
         }
         if (allowanceDenied(outcome.denied)) {

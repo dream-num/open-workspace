@@ -171,14 +171,17 @@ export default function ProcessesPage(_props: AdminPageProps) {
           <>
             {/* 6 M.2 Outcome Measures */}
             {mapData.metrics && (
-              <div className="md-kpi-grid" role="region" aria-label={t("models.processes.metricsTitle")}>
-                <div className="md-kpi"><span className="md-kpi-label">{t("models.processes.cycleTime")}</span><span className="md-kpi-value">{formatDuration(mapData.metrics.cycleTimeMs)}</span></div>
-                <div className="md-kpi"><span className="md-kpi-label">{t("models.processes.firstPassYield")}</span><span className="md-kpi-value">{Math.round(mapData.metrics.firstPassYield * 100)}%</span></div>
-                <div className="md-kpi"><span className="md-kpi-label">{t("models.processes.overdueShare")}</span><span className="md-kpi-value">{Math.round(mapData.metrics.overdueShare * 100)}%</span></div>
-                <div className="md-kpi"><span className="md-kpi-label">{t("models.processes.casesPerPersonWeek")}</span><span className="md-kpi-value">{mapData.metrics.casesPerPersonPerWeek}</span></div>
-                <div className="md-kpi"><span className="md-kpi-label">{t("models.processes.costPerCase")}</span><span className="md-kpi-value">{formatUsd(mapData.metrics.costPerCaseUsd)}</span></div>
-                <div className="md-kpi"><span className="md-kpi-label">{t("models.processes.satisfaction")}</span><span className="md-kpi-value">{mapData.metrics.satisfactionScore ?? "—"}</span></div>
-              </div>
+              <>
+                <p className="md-hint">{t("models.learning.cohortPeople", { name: mapData.process.name, count: mapData.headcount })}</p>
+                <div className="md-kpi-grid" role="region" aria-label={t("models.processes.metricsTitle")}>
+                  <div className="md-kpi"><span className="md-kpi-label">{t("models.processes.cycleTime")}</span><span className="md-kpi-value">{formatDuration(mapData.metrics.cycleTimeMs)}</span></div>
+                  <div className="md-kpi"><span className="md-kpi-label">{t("models.processes.firstPassYield")}</span><span className="md-kpi-value">{Math.round(mapData.metrics.firstPassYield * 100)}%</span></div>
+                  <div className="md-kpi"><span className="md-kpi-label">{t("models.processes.overdueShare")}</span><span className="md-kpi-value">{Math.round(mapData.metrics.overdueShare * 100)}%</span></div>
+                  <div className="md-kpi"><span className="md-kpi-label">{t("models.processes.casesPerPersonWeek")}</span><span className="md-kpi-value">{mapData.metrics.casesPerPersonPerWeek}</span></div>
+                  <div className="md-kpi"><span className="md-kpi-label">{t("models.processes.costPerCase")}</span><span className="md-kpi-value">{formatUsd(mapData.metrics.costPerCaseUsd)}</span></div>
+                  <div className="md-kpi"><span className="md-kpi-label">{t("models.processes.satisfaction")}</span><span className="md-kpi-value">{mapData.metrics.satisfactionScore ?? "—"}</span></div>
+                </div>
+              </>
             )}
 
             {/* Visual SVG Process Map */}

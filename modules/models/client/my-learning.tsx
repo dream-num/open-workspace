@@ -16,6 +16,6 @@ export const myLearning: AppManifest = {
   messages: "models",
   color: "#1a73e8",
   icon: ShieldCheck,
-  account: () => true,
+  account: (workspace) => workspace?.role !== "guest",
   Page: lazy(() => import("./MyLearningPage")),
 };

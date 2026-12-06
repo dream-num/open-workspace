@@ -3,7 +3,7 @@ import { callCapability as capability } from "@open-workspace/client-core/capabi
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import type {
-  AiReleaseRecord, ConfigDiffEntry, ReleaseReplayRecord, ReleaseRolloutMode, ReleaseRolloutRecord, TrainedAssetRecord,
+  AiReleaseRecord, ConfigDiffEntry, ReleaseReplayRecord, ReleaseRolloutMode, ReleaseRolloutRecord, TrainedAssetSummary,
 } from "@open-workspace/core/process-ops";
 
 interface DeptSummary { id: string; name: string; displayPath?: string }
@@ -15,7 +15,7 @@ export default function ReleasesTab() {
   const [releases, setReleases] = useState<AiReleaseRecord[]>([]);
   const [replays, setReplays] = useState<ReleaseReplayRecord[]>([]);
   const [rollouts, setRollouts] = useState<ReleaseRolloutRecord[]>([]);
-  const [assets, setAssets] = useState<TrainedAssetRecord[]>([]);
+  const [assets, setAssets] = useState<TrainedAssetSummary[]>([]);
   const [departments, setDepartments] = useState<DeptSummary[]>([]);
   const [models, setModels] = useState<ModelEntry[]>([]);
 
@@ -54,7 +54,7 @@ export default function ReleasesTab() {
     try {
       const [relRes, assetRes, deptRes, modRes] = await Promise.all([
         capability<{ releases: AiReleaseRecord[]; replays: ReleaseReplayRecord[]; rollouts: ReleaseRolloutRecord[] }>("models.release.list", {}),
-        capability<{ assets: TrainedAssetRecord[] }>("models.asset.list", {}).catch(() => ({ assets: [] as TrainedAssetRecord[] })),
+        capability<{ assets: TrainedAssetSummary[] }>("models.asset.list", {}).catch(() => ({ assets: [] as TrainedAssetSummary[] })),
         capability<{ departments: DeptSummary[] }>("organization.department.list", {}).catch(() => ({ departments: [] as DeptSummary[] })),
         capability<ModelEntry[]>("models.model.list", {}).catch(() => [] as ModelEntry[]),
       ]);
@@ -226,10 +226,10 @@ export default function ReleasesTab() {
     finally { setBusy(false); }
   }
 
-  async function assetAction(id: string, act: "promote" | "retire") {
+  async function assetAction(id: string, act: "evaluate" | "promote" | "retire") {
     setBusy(true); setFailure("");
     try {
-      await capability(`models.asset.${act}`, { id });
+      await capability(`models.asset.${act}`, act === "evaluate" ? { id, passed: true } : { id });
       await loadAll();
     } catch (err) { setFailure(errorText(err)); }
     finally { setBusy(false); }
@@ -298,7 +298,12 @@ export default function ReleasesTab() {
               <td>v{rel.versionNumber}</td>
               <td><strong>{rel.name}</strong>{rel.description && <span className="md-sub">{rel.description}</span>}</td>
               <td><span className="ad-status">{rel.status}</span></td>
-              <td>{rp ? `${Math.round(rp.scores.overallCandidateAccuracy * 100)}% (${rp.passed ? "passed" : "failed"}, ${rp.caseCount} cases)` : "—"}</td>
+              <td>{rp
+                ? t(rp.passed ? "models.releases.replayPassedSummary" : "models.releases.replayFailedSummary", {
+                    acc: Math.round(rp.scores.overallCandidateAccuracy * 100),
+                    count: rp.caseCount,
+                  })
+                : "—"}</td>
               <td className="md-row-actions">
                 <button type="button" className="ad-button" disabled={busy} onClick={() => void previewReplay(rel.id)}>{t("models.releases.previewReplay")}</button>
                 <button type="button" className="ad-button" disabled={busy} onClick={() => void runReplay(rel.id)}>{t("models.releases.runReplay")}</button>
@@ -363,6 +368,7 @@ export default function ReleasesTab() {
         <h2>{t("models.releases.rolloutTitle")}</h2>
         <button type="button" className="ad-button" disabled={busy} onClick={() => void checkGuardrails()}>{t("models.releases.checkGuardrails")}</button>
       </div>
+      <p className="md-hint">{t("models.releases.smallOrgProcessNote")}</p>
       <form className="md-learning-form" onSubmit={(e) => void startRollout(e)}>
         <div className="md-fields">
           <label className="md-field">
@@ -414,7 +420,7 @@ export default function ReleasesTab() {
         <tbody>{rollouts.map((r) => <tr key={r.id}>
           <td><code>{r.mode}</code></td>
           <td><span className="ad-status">{r.status}</span>{r.breachReason && <span className="md-sub">{r.breachReason}</span>}</td>
-          <td>{r.departmentIds.join(", ") || (r.abConfig ? `min ${r.abConfig.minSampleSizePerArm}/arm` : "—")}</td>
+          <td>{r.departmentIds.join(", ") || (r.abConfig ? t("models.releases.abMinSamplePerArm", { count: r.abConfig.minSampleSizePerArm }) : "—")}</td>
           <td className="md-row-actions">
             {r.mode === "ab" && <button type="button" className="ad-button" disabled={busy} onClick={() => void evaluateAb(r.id)}>{t("models.releases.evaluateAb")}</button>}
             {r.status === "active" && <button type="button" className="ad-button" disabled={busy} onClick={() => void rollbackRelease(r.releaseId)}>{t("models.releases.rollback")}</button>}
@@ -450,7 +456,8 @@ export default function ReleasesTab() {
           <td><code>{a.baseLicense}</code></td>
           <td><span className="ad-status">{a.status}</span></td>
           <td className="md-row-actions">
-            {a.status === "registered" && <button type="button" className="ad-button primary" disabled={busy} onClick={() => void assetAction(a.id, "promote")}>{t("models.releases.assetPromote")}</button>}
+            {a.status === "registered" && <button type="button" className="ad-button" disabled={busy} onClick={() => void assetAction(a.id, "evaluate")}>{t("models.releases.assetEvaluate")}</button>}
+            {a.status === "evaluated" && <button type="button" className="ad-button primary" disabled={busy} onClick={() => void assetAction(a.id, "promote")}>{t("models.releases.assetPromote")}</button>}
             {a.status !== "retired" && <button type="button" className="ad-button" disabled={busy} onClick={() => void assetAction(a.id, "retire")}>{t("models.releases.assetRetire")}</button>}
           </td>
         </tr>)}</tbody>

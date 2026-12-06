@@ -49,6 +49,7 @@ Open Workspace {{version}}. Use this skill when an administrator asks which busi
    - Promote organization-wide with `capability:models.release.promote` once confirmed.
 5. **Register and govern trained specialist model assets**:
    - Register an encrypted, sensitivity-labeled trained model with `capability:models.asset.register` (enforcing ADR 0019 commercial fine-tuning licenses such as Apache-2.0 or MIT).
+   - Record its evaluation benchmark result with `capability:models.asset.evaluate` before promoting.
    - Promote with `capability:models.asset.promote` or authorize an audited export manifest with `capability:models.asset.export`.
 
 ## Outside the workspace

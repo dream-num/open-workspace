@@ -566,7 +566,7 @@ async function seeded() {
   await processOps.putTrainedAsset({
     id: "asset-move-1", workspace: "default", name: "Expense Pre-Review LoRA v1", baseModel: "Qwen2.5-7B-Instruct",
     baseLicense: "Apache-2.0", sensitivityLabelId: "label-restricted", encryptedRef: "enc://models/asset-move-1",
-    status: "registered", registeredBy: "u-ada", createdAt: now,
+    status: "evaluated", registeredBy: "u-ada", evaluatedBy: "u-ada", evaluatedAt: now + 5, evaluationRef: "rep-move-1", createdAt: now,
   });
   // BP55 Step 2 approvals tables (migrations 635-639): templates, versions, requests, steps, comments, chat cards, away delegates, agent delegations.
   const approvals = sqliteApprovals(database);

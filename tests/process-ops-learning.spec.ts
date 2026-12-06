@@ -92,7 +92,7 @@ test("Admin manages Learning Loop dashboard, AI Releases sandbox replay, trained
   await expect(releasesRoot.getByRole("status")).toContainText(/Sandbox replay passed.*0 executed/i);
   await expect(releaseRow).toContainText("replay_passed");
 
-  // L.7 Register an Apache-2.0 trained specialist model asset
+  // L.7 Register, evaluate, and promote an Apache-2.0 trained specialist model asset (Finding #11)
   const assetsCard = releasesRoot.getByRole("region", { name: "Trained specialist model assets" });
   const assetTitle = `Northstar Expense LoRA ${Date.now()}`;
   await assetsCard.getByLabel("Asset name").fill(assetTitle);
@@ -102,7 +102,14 @@ test("Admin manages Learning Loop dashboard, AI Releases sandbox replay, trained
   await assetsCard.getByLabel("Encrypted storage reference").fill("kms://vault/northstar/expense-lora.enc");
   await assetsCard.getByRole("button", { name: "Register trained asset" }).click();
   await expect(releasesRoot.getByRole("status")).toContainText("Trained specialist model asset registered.");
-  await expect(assetsCard).toContainText(assetTitle);
+  const assetRow = assetsCard.locator("tbody tr", { hasText: assetTitle }).first();
+  await expect(assetRow).toBeVisible();
+  await assetRow.getByRole("button", { name: "Mark evaluated" }).click();
+  await expect(assetRow).toContainText("evaluated");
+  await expect(assetRow.getByRole("button", { name: "Promote" })).toBeVisible();
+
+  // M.5 small-org process measures note is displayed on Rollouts card (Finding #12)
+  await expect(releasesRoot.getByRole("region", { name: "Department rollout & A/B experiment" })).toContainText(/small organizations/i);
 
   // 3. Personal view: Account Menu -> "What of my work was used for learning" (`#/my-learning`, L.6)
   await page.goto("/#/my-learning");
@@ -204,6 +211,7 @@ test("Admin inspects Process Map bottlenecks, AI task participation, 6 measures,
 
     const mapRegion = procPage.getByRole("region", { name: "Process map" });
     await expect(mapRegion).toBeVisible();
+    await expect(mapRegion.getByText(/12 people/i)).toBeVisible();
     await expect(mapRegion.getByRole("region", { name: "Outcome measures" })).toBeVisible();
     await expect(mapRegion.locator("svg.md-process-svg")).toBeVisible();
 

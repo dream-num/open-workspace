@@ -2,8 +2,6 @@ import { randomUUID } from "node:crypto";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { DEFAULT_LEARNING_EMPLOYEE_NOTICE } from "@open-workspace/core/learning";
-import { administers } from "@open-workspace/core/organization";
 import {
   LEARNING_PROPOSAL_KINDS,
   LEARNING_PROPOSAL_SCOPES,
@@ -17,14 +15,17 @@ import {
   type TaskReadinessCard,
   type TrainedAssetRecord,
   type TrainedAssetStatus,
+  type TrainedAssetSummary,
 } from "@open-workspace/core/process-ops";
-import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { LearningCapturePort } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
+import { getMinimumGroupSize, smallGroupMessage, type MinimumGroupSizeService } from "@open-workspace/server-core/privacy";
+import { resolveEffectiveMemberCaptureSwitches } from "./learning-policy.ts";
 import type { LearningRepository } from "./learning-repository.ts";
 import type { ProcessOpsRepository } from "./process-ops-repository.ts";
 import type { ModelsRepository } from "./repository.ts";
@@ -71,6 +72,24 @@ const forbidden = (msg: string) => new WorkspaceError("forbidden", msg);
 const invalid = (msg: string) => new WorkspaceError("invalid_input", msg);
 const notFound = (msg: string) => new WorkspaceError("not_found", msg);
 const precondition = (msg: string) => new WorkspaceError("precondition_failed", msg);
+const conflict = (msg: string) => new WorkspaceError("conflict", msg);
+
+const memberAvailability = (context: ExecutionContext) => (
+  context.actor.kind !== "person" || context.role === "guest"
+    ? { state: "not_enabled" as const, reason: "Personal learning privacy views and proposal controls are available only to active non-guest organization members." }
+    : { state: "ready" as const }
+);
+
+const proposalAvailability = (context: ExecutionContext) => (
+  (context.actor.kind === "person" && context.role !== "guest") || isUnrestrictedOrgAdmin(context)
+    ? { state: "ready" as const }
+    : { state: "not_enabled" as const, reason: "Learning proposals are available only to active non-guest organization members or administrators." }
+);
+
+function redactAsset(asset: TrainedAssetRecord): TrainedAssetSummary {
+  const { encryptedRef, ...rest } = asset;
+  return { ...rest, hasEncryptedRef: Boolean(encryptedRef) };
+}
 
 export interface LearningLoopOptions {
   processOpsRepository: ProcessOpsRepository;
@@ -80,6 +99,7 @@ export interface LearningLoopOptions {
   events?: Events;
   notifications?: Notifications;
   adminPrivileges?: AdminPrivilegeService;
+  minimumGroupSize?: () => MinimumGroupSizeService | undefined;
   memberships?: Memberships;
   capabilitiesRegistry?: () => CapabilityRegistry | undefined;
   capturePort?: LearningCapturePort;
@@ -99,6 +119,7 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
     events,
     notifications,
     adminPrivileges,
+    minimumGroupSize,
     memberships,
     capabilitiesRegistry,
     capturePort,
@@ -108,12 +129,13 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
   const cap = <Input,>(
     definition: CapabilityDefinition,
     run: (input: Input, context: ExecutionContext) => unknown,
-  ): Capability => ({ definition, run: run as Capability["run"] });
+    availability?: Capability["availability"],
+  ): Capability => ({ definition, run: run as Capability["run"], ...(availability ? { availability } : {}) });
 
   const hasPrivilege = async (context: ExecutionContext, privilegeIds: string[]): Promise<boolean> => {
     if (context.delegation && !context.delegation.administer) return false;
     if (context.actor.kind === "service" && !context.scopes.includes("admin")) return false;
-    if (administers(context.role) || context.scopes.includes("admin")) return true;
+    if (isUnrestrictedOrgAdmin(context)) return true;
     if (adminPrivileges) {
       if (await adminPrivileges.isUnrestrictedAdmin(context)) return true;
       const scope = await adminPrivileges.scopeForPrivileges(context, privilegeIds);
@@ -129,8 +151,8 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
   };
 
   const requirePerson = (context: ExecutionContext) => {
-    if (context.actor.kind !== "person") {
-      throw forbidden("Personal learning data views and proposal decisions require a signed-in person.");
+    if (context.actor.kind !== "person" || context.role === "guest") {
+      throw forbidden("Personal learning data views and proposal decisions are available only to active non-guest organization members.");
     }
   };
 
@@ -226,7 +248,8 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       ]);
 
       const chainSet = new Set(deptChain);
-      const primaryDeptId = deptChain[0];
+      // departmentChain is root..leaf, so the employee's primary (leaf) department is deptChain.at(-1) (Finding #4).
+      const primaryDeptId = deptChain.length > 0 ? deptChain[deptChain.length - 1] : undefined;
       const matchedDept = primaryDeptId ? allDepts.find((d) => d.id === primaryDeptId) : undefined;
       const primaryDeptName = primaryDeptId ? (matchedDept?.displayPath ?? matchedDept?.name ?? primaryDeptId) : undefined;
 
@@ -234,28 +257,8 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
         (p) => p.scopeType === "organization" || (p.scopeType === "department" && chainSet.has(p.scopeId)),
       );
 
-      // Resolve effective capture state across org -> root dept -> leaf dept
-      const orderedScopes: { scopeType: "organization" | "department"; scopeId: string }[] = [
-        { scopeType: "organization", scopeId: "" },
-        ...[...deptChain].reverse().map((id) => ({ scopeType: "department" as const, scopeId: id })),
-      ];
-      let structureCapture = true;
-      let contentCapture = false;
-      let employeeNotice = DEFAULT_LEARNING_EMPLOYEE_NOTICE;
-      const contentApps = new Set<string>();
-
-      for (const layer of orderedScopes) {
-        for (const p of applicablePolicies) {
-          if (p.scopeType !== layer.scopeType || p.scopeId !== layer.scopeId) continue;
-          if (p.app === "*") {
-            structureCapture = p.structureCapture;
-            contentCapture = p.contentCapture;
-            if (p.employeeNotice) employeeNotice = p.employeeNotice;
-          }
-          if (p.contentCapture) contentApps.add(p.app);
-          else if (p.app !== "*") contentApps.delete(p.app);
-        }
-      }
+      // Exact root-to-leaf layered resolution matching learning.ts (properly removes '*' when overridden to false).
+      const resolved = resolveEffectiveMemberCaptureSwitches(policies, deptChain);
 
       const byApp: Record<string, number> = {};
       const byOutcome: Record<string, number> = {};
@@ -269,12 +272,12 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       }
 
       return {
-        notice: employeeNotice,
+        notice: resolved.employeeNotice,
         ...(primaryDeptId ? { departmentId: primaryDeptId } : {}),
         ...(primaryDeptName ? { departmentName: primaryDeptName } : {}),
-        structureCaptureEnabled: structureCapture && !erased && !(optOut?.structureOptOut),
-        contentCaptureEnabled: (contentCapture || contentApps.size > 0) && !erased && !(optOut?.contentOptOut),
-        contentEnabledApps: [...contentApps].sort(),
+        structureCaptureEnabled: resolved.structureCapture && !erased && !(optOut?.structureOptOut),
+        contentCaptureEnabled: resolved.contentCapture && !erased && !(optOut?.contentOptOut),
+        contentEnabledApps: (!erased && !(optOut?.contentOptOut)) ? resolved.contentEnabledApps : [],
         applicablePolicies,
         optOut: {
           structureOptOut: optOut?.structureOptOut ?? false,
@@ -292,7 +295,7 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
         },
         pendingProposals: myProposals,
       };
-    }),
+    }, memberAvailability),
 
     // ==================== L.2: Fast Loop Skill & Flow Proposals ====================
     cap<{ targetScope?: LearningProposalScope }>({
@@ -328,7 +331,7 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       }
 
       const targetUserId = scope === "personal" ? context.actor.id : undefined;
-      const [captures, existingProposals] = await Promise.all([
+      const [captures, existingProposals, erasedIds, optOuts] = await Promise.all([
         learningRepository.listCaptures(context.workspace, {
           ...(targetUserId ? { userId: targetUserId } : {}),
           limit: 2000,
@@ -338,7 +341,11 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
           ...(targetUserId ? { targetUserId } : {}),
           limit: 500,
         }),
+        learningRepository.erasedUserIds(context.workspace),
+        learningRepository.listOptOuts(context.workspace),
       ]);
+      const erasedSet = new Set(erasedIds);
+      const optOutMap = new Map(optOuts.map((o) => [o.userId, o]));
 
       // Track decline backoff per kind (L.2 / N.6: kinds a person keeps declining are offered less)
       const declinesByKind: Record<LearningProposalKind, number> = { skill: 0, flow: 0 };
@@ -349,7 +356,13 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       }
 
       const confirmedOutcomes = new Set(["accepted", "approved", "edited"]);
-      const confirmed = captures.filter((c) => confirmedOutcomes.has(c.outcome) && !c.deletedSinceCapture);
+      // Exclude erased & structure-opted-out contributors in org scope (and personal scope — Finding #10).
+      const confirmed = captures.filter((c) => {
+        if (!confirmedOutcomes.has(c.outcome) || c.deletedSinceCapture) return false;
+        if (erasedSet.has(c.userId)) return false;
+        if (optOutMap.get(c.userId)?.structureOptOut) return false;
+        return true;
+      });
 
       const created: LearningProposalRecord[] = [];
       const ts = now();
@@ -370,7 +383,8 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       for (const [patternKey, group] of trajectoryGroups) {
         if (activePatternKeys.has(patternKey)) continue;
         if (group.count < skillThreshold) continue;
-        if (scope === "organization" && group.users.size < 2 && group.count < skillThreshold + 1) continue;
+        // Organization-wide skill proposals strictly require >= 2 distinct contributing people (Finding #10).
+        if (scope === "organization" && group.users.size < 2) continue;
         const label = group.objectTypes[0] ?? group.app;
         const proposal: LearningProposalRecord = {
           id: randomUUID(),
@@ -481,7 +495,7 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
         ...(targetUserId ? { targetUserId } : {}),
       });
       return { created, proposals };
-    }),
+    }, proposalAvailability),
 
     cap<{ kind?: LearningProposalKind; targetScope?: LearningProposalScope; status?: LearningProposalStatus }>({
       ...memberBase,
@@ -525,7 +539,7 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
         ...(input.status ? { status: input.status } : {}),
       });
       return { proposals };
-    }),
+    }, proposalAvailability),
 
     cap<{ id: string; decision: "accept" | "decline"; reason?: string }>({
       ...memberBase,
@@ -569,6 +583,11 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
         }
       } else {
         await requirePrivilege(context, ["models.learning.manage"], "Deciding organization-wide learning proposals requires models.learning.manage.");
+      }
+
+      // Enforce one-time decision state machine (Finding #10).
+      if (existing.status !== "proposed") {
+        throw conflict(`Learning proposal "${existing.id}" was already ${existing.status}.`);
       }
 
       const nextStatus: LearningProposalStatus = input.decision === "accept" ? "accepted" : "declined";
@@ -655,7 +674,7 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
         ...(draftedSkill ? { draftedSkill } : {}),
         ...(draftedFlow ? { draftedFlow } : {}),
       };
-    }),
+    }, proposalAvailability),
 
     // ==================== L.4: Per-Task Specialist Readiness Cards ====================
     cap({
@@ -671,18 +690,37 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       output: {
         type: "object",
         required: ["cards"],
-        properties: { cards: { type: "array", items: { type: "object" } } },
+        properties: {
+          cards: { type: "array", items: { type: "object" } },
+          suppressed: { type: "boolean" },
+          minimumGroupSize: { type: "integer" },
+          message: { type: "string" },
+        },
       },
     }, async (_input, context) => {
       await requirePrivilege(context, ["models.learning.manage", "models.process.manage"], "Reading specialist training readiness cards requires models.learning.manage.");
       const since30d = now() - 30 * 86_400_000;
-      const [tasks, captures, traces, replays, usage30d] = await Promise.all([
+      const [tasks, captures, traces, replays, usage30d, minSize] = await Promise.all([
         processOpsRepository.listTasks(context.workspace),
         learningRepository.listCaptures(context.workspace, { limit: 5000 }),
         processOpsRepository.listCallTraces(context.workspace, { from: since30d, limit: 5000 }),
         processOpsRepository.listReplays(context.workspace),
         modelsRepository.usageSummaryByUse(context.workspace, since30d),
+        getMinimumGroupSize(minimumGroupSize?.(), context.workspace),
       ]);
+
+      // Part S.1 minimum group size gate (Finding #10): fail closed if memberships absent or org headcount < minSize.
+      let orgHeadcount = 0;
+      if (memberships) {
+        const allMembers = memberships.listMembersForReview
+          ? await memberships.listMembersForReview(context.workspace)
+          : [];
+        const activeMembers = allMembers.filter((m) => m.state === "active" && m.role !== "guest");
+        orgHeadcount = activeMembers.length > 0
+          ? activeMembers.length
+          : (await memberships.memberIds?.(context.workspace) ?? []).length;
+      }
+      const suppressedBySmallGroup = orgHeadcount < minSize;
 
       const confirmedOutcomes = new Set(["accepted", "approved", "edited"]);
       const effectiveTasks = tasks.length > 0
@@ -720,8 +758,26 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
         const estimatedMonthlySavingUsd = Math.round((monthlyModelCostUsd - estimatedSpecialistMonthlyCostUsd) * 100) / 100;
 
         const currentQuality = latestReplay?.scores.overallBaselineAccuracy ?? 0.91;
-        const estimatedSpecialistQuality = Math.min(0.99, Math.round((currentQuality + (confirmedSamples >= 200 ? 0.03 : -0.02)) * 1000) / 1000);
-        const readyToTrain = confirmedSamples >= 200 && preferencePairs >= 50 && monthlyModelCostUsd >= 50;
+        const estimatedSpecialistQuality = Math.min(0.99, Math.round((currentQuality + (!suppressedBySmallGroup && confirmedSamples >= 200 ? 0.03 : -0.02)) * 1000) / 1000);
+        const readyToTrain = !suppressedBySmallGroup && confirmedSamples >= 200 && preferencePairs >= 50 && monthlyModelCostUsd >= 50;
+
+        if (suppressedBySmallGroup) {
+          return {
+            taskId: task.id,
+            taskName: task.name,
+            useId: task.useId,
+            suppressed: true,
+            minimumGroupSize: minSize,
+            message: smallGroupMessage(minSize),
+            monthlyModelCostUsd,
+            estimatedSpecialistMonthlyCostUsd,
+            estimatedMonthlySavingUsd,
+            estimatedSpecialistQuality,
+            currentQuality,
+            recommendation: "keep_fast_loop",
+            rationale: `Keep using the fast loop (skills, prompts, and flows): sample counts are suppressed (${smallGroupMessage(minSize)}), and small organizations get better returns from fast-loop iterations before training specialists.`,
+          };
+        }
 
         return {
           taskId: task.id,
@@ -741,7 +797,12 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
         };
       });
 
-      return { cards };
+      return {
+        cards,
+        suppressed: suppressedBySmallGroup,
+        minimumGroupSize: minSize,
+        ...(suppressedBySmallGroup ? { message: smallGroupMessage(minSize) } : {}),
+      };
     }),
 
     // ==================== L.6: Regional Duty Acknowledgments List ====================
@@ -787,7 +848,9 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       },
     }, async (input, context) => {
       await requirePrivilege(context, ["models.assets.manage", "models.learning.manage"], "Listing trained specialist model assets requires models.assets.manage.");
-      return { assets: await processOpsRepository.listTrainedAssets(context.workspace, input.status) };
+      const assets = await processOpsRepository.listTrainedAssets(context.workspace, input.status);
+      // Redact encryptedRef on list — disclosed only via audited models.asset.export (Finding #11).
+      return { assets: assets.map(redactAsset) };
     }),
 
     cap<{
@@ -802,6 +865,7 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       kind: "command",
       effect: "write",
       idempotent: false,
+      audited: true,
       requires: { scopes: ["write"] },
       acts: [{ act: "create", resource: "models.asset" }],
       description: "Registers an organization-owned trained specialist model or adapter asset (Part L.7). Enforces ADR 0019 base-model license rules (Apache-2.0/MIT/permissive commercial fine-tuning only), attaches a sensitivity label and encrypted reference, and writes an audit record.",
@@ -827,26 +891,89 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       },
     }, async (input, context) => {
       await requirePrivilege(context, ["models.assets.manage"], "Registering trained model assets requires the models.assets.manage privilege.");
-      const licenseCheck = validateBaseModelLicense(input.baseLicense);
+      const name = input.name.trim();
+      const baseModel = input.baseModel.trim();
+      const baseLicense = input.baseLicense.trim();
+      const sensitivityLabelId = input.sensitivityLabelId.trim();
+      const encryptedRef = input.encryptedRef.trim();
+      if (!name || !baseModel || !baseLicense || !sensitivityLabelId || !encryptedRef) {
+        throw invalid("Asset name, baseModel, baseLicense, sensitivityLabelId, and encryptedRef must be non-empty.");
+      }
+      const licenseCheck = validateBaseModelLicense(baseLicense);
       if (!licenseCheck.allowed) {
-        throw invalid(licenseCheck.reason ?? `Base model license "${input.baseLicense}" is not allowed under ADR 0019 / Part L.7.`);
+        throw invalid(licenseCheck.reason ?? `Base model license "${baseLicense}" is not allowed under ADR 0019 / Part L.7.`);
       }
       const asset: TrainedAssetRecord = {
         id: randomUUID(),
         workspace: context.workspace,
-        name: input.name.trim(),
-        baseModel: input.baseModel.trim(),
-        baseLicense: input.baseLicense.trim(),
-        sensitivityLabelId: input.sensitivityLabelId.trim(),
-        encryptedRef: input.encryptedRef.trim(),
+        name,
+        baseModel,
+        baseLicense,
+        sensitivityLabelId,
+        encryptedRef,
         status: "registered",
         registeredBy: context.actor.id,
         createdAt: now(),
       };
-      await processOpsRepository.putTrainedAsset(asset);
       await writeAudit(context, "models.asset.register", { resource: { workspace: context.workspace, type: "models.asset", id: asset.id } }, true);
+      await processOpsRepository.putTrainedAsset(asset);
       await events?.publish(context, "models.asset.changed", { assetId: asset.id, action: "registered", status: asset.status }, { subject: asset.id });
-      return { asset, licenseCheck };
+      return { asset: redactAsset(asset), licenseCheck };
+    }),
+
+    cap<{ id: string; passed: boolean; evaluationRef?: string; replayId?: string }>({
+      ...adminBase,
+      id: "models.asset.evaluate",
+      kind: "command",
+      effect: "write",
+      idempotent: true,
+      audited: true,
+      requires: { scopes: ["write"] },
+      acts: [{ act: "edit", resource: "models.asset", target: "id" }],
+      description: "Records an audited evaluation gate result for a registered trained specialist model asset (Part L.7), transitioning passing assets to 'evaluated' before they may be promoted.",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "passed"],
+        properties: {
+          id: { type: "string", minLength: 1 },
+          passed: { type: "boolean", description: "Whether the specialist asset passed evaluation benchmarks." },
+          evaluationRef: { type: "string", minLength: 1, maxLength: 200, description: "Optional external or sandbox evaluation identifier." },
+          replayId: { type: "string", minLength: 1, maxLength: 128, description: "Optional sandbox replay ID confirming the evaluation." },
+        },
+      },
+      output: { type: "object", required: ["asset"], properties: { asset: { type: "object" } } },
+    }, async (input, context) => {
+      await requirePrivilege(context, ["models.assets.manage"], "Evaluating trained model assets requires models.assets.manage.");
+      const existing = await processOpsRepository.getTrainedAsset(context.workspace, input.id);
+      if (!existing) throw notFound(`Trained model asset "${input.id}" was not found.`);
+      if (existing.status === "retired") throw precondition("Cannot evaluate a retired trained model asset.");
+      let evalRef = input.evaluationRef?.trim();
+      if (input.replayId) {
+        const replay = await processOpsRepository.getReplay(context.workspace, input.replayId);
+        if (!replay) throw notFound(`Sandbox replay "${input.replayId}" was not found.`);
+        if (input.passed && !replay.passed) {
+          throw precondition(`Sandbox replay "${input.replayId}" failed; cannot mark asset evaluated as passed.`);
+        }
+        evalRef = evalRef || replay.id;
+      }
+      const ts = now();
+      const updated: TrainedAssetRecord = {
+        ...existing,
+        status: input.passed ? (existing.status === "promoted" ? "promoted" : "evaluated") : "registered",
+        evaluatedBy: context.actor.id,
+        evaluatedAt: ts,
+        ...(evalRef ? { evaluationRef: evalRef } : {}),
+      };
+      await writeAudit(context, "models.asset.evaluate", { resource: { workspace: context.workspace, type: "models.asset", id: input.id } }, true);
+      await processOpsRepository.putTrainedAsset(updated);
+      await events?.publish(context, "models.asset.changed", {
+        assetId: input.id,
+        action: "evaluated",
+        status: updated.status,
+        passed: input.passed,
+      }, { subject: input.id });
+      return { asset: redactAsset(updated) };
     }),
 
     cap<{ id: string }>({
@@ -855,9 +982,10 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       kind: "command",
       effect: "write",
       idempotent: true,
+      audited: true,
       requires: { scopes: ["write"] },
       acts: [{ act: "approve", resource: "models.asset", target: "id" }],
-      description: "Promotes a registered trained specialist model asset for production release binding, recording who promoted it in the audit log (Part L.7).",
+      description: "Promotes an evaluated trained specialist model asset for production release binding, recording who promoted it in the audit log (Part L.7).",
       input: {
         type: "object",
         additionalProperties: false,
@@ -870,11 +998,14 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       const existing = await processOpsRepository.getTrainedAsset(context.workspace, id);
       if (!existing) throw notFound(`Trained model asset "${id}" was not found.`);
       if (existing.status === "retired") throw precondition("Cannot promote a retired trained model asset.");
+      if (existing.status === "registered") {
+        throw precondition("Trained model asset must pass models.asset.evaluate before promotion (Part L.7).");
+      }
       const updated: TrainedAssetRecord = { ...existing, status: "promoted", promotedBy: context.actor.id };
-      await processOpsRepository.putTrainedAsset(updated);
       await writeAudit(context, "models.asset.promote", { resource: { workspace: context.workspace, type: "models.asset", id } }, true);
+      await processOpsRepository.putTrainedAsset(updated);
       await events?.publish(context, "models.asset.changed", { assetId: id, action: "promoted", status: updated.status }, { subject: id });
-      return { asset: updated };
+      return { asset: redactAsset(updated) };
     }),
 
     cap<{ id: string }>({
@@ -931,6 +1062,7 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       kind: "command",
       effect: "destructive",
       idempotent: true,
+      audited: true,
       requires: { scopes: ["write"] },
       acts: [{ act: "delete", resource: "models.asset", target: "id" }],
       description: "Retires a trained specialist model asset so it can no longer be exported or bound to new releases, recording the retirement in the audit log (Part L.7).",
@@ -946,10 +1078,10 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       const existing = await processOpsRepository.getTrainedAsset(context.workspace, id);
       if (!existing) throw notFound(`Trained model asset "${id}" was not found.`);
       const updated: TrainedAssetRecord = { ...existing, status: "retired", retiredBy: context.actor.id };
-      await processOpsRepository.putTrainedAsset(updated);
       await writeAudit(context, "models.asset.retire", { resource: { workspace: context.workspace, type: "models.asset", id } }, true);
+      await processOpsRepository.putTrainedAsset(updated);
       await events?.publish(context, "models.asset.changed", { assetId: id, action: "retired", status: updated.status }, { subject: id });
-      return { asset: updated };
+      return { asset: redactAsset(updated) };
     }),
   ];
 

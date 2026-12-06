@@ -491,7 +491,9 @@ export default function LearningDataTab() {
             </span>
           </div>
           <span className="md-sub"><code>{card.useId}</code></span>
-          <p>{t("models.learning.readinessSamples", { confirmed: card.confirmedSamples, pairs: card.preferencePairs })}</p>
+          <p>{card.suppressed
+            ? t("models.learning.fewerThanPeople", { count: card.minimumGroupSize ?? 10 })
+            : t("models.learning.readinessSamples", { confirmed: card.confirmedSamples ?? 0, pairs: card.preferencePairs ?? 0 })}</p>
           <p>{t("models.learning.readinessCost", { cost: formatUsd(card.monthlyModelCostUsd), saving: formatUsd(card.estimatedMonthlySavingUsd) })}</p>
           <p>{t("models.learning.readinessQuality", { current: Math.round(card.currentQuality * 100), est: Math.round(card.estimatedSpecialistQuality * 100) })}</p>
           <span className="md-sub">{card.rationale}</span>
@@ -516,7 +518,11 @@ export default function LearningDataTab() {
               <td>v{rel.versionNumber}</td>
               <td><strong>{rel.name}</strong></td>
               <td><span className="ad-status">{rel.status}</span></td>
-              <td>{latestReplay ? `${Math.round(latestReplay.scores.overallCandidateAccuracy * 100)}% (${latestReplay.passed ? "pass" : "fail"})` : "—"}</td>
+              <td>{latestReplay
+                ? t(latestReplay.passed ? "models.releases.replayShortPass" : "models.releases.replayShortFail", {
+                    acc: Math.round(latestReplay.scores.overallCandidateAccuracy * 100),
+                  })
+                : "—"}</td>
             </tr>;
           })}</tbody>
         </table>

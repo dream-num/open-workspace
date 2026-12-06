@@ -43,8 +43,11 @@ interface RecordedRequest {
   body: string;
 }
 
-async function startFakeModelServer(mode: "ok" | "fail") {
+async function startFakeModelServer(initialMode: "ok" | "fail") {
   const requests: RecordedRequest[] = [];
+  let mode: "ok" | "fail" = initialMode;
+  let garbageMode = false;
+  let leakPiiInRegression = false;
   const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
@@ -72,8 +75,26 @@ async function startFakeModelServer(mode: "ok" | "fail") {
       if (req.url === "/v1/chat/completions" && req.method === "POST") {
         const payload = JSON.parse(body) as { model?: string; stream?: boolean; messages?: { role: string; content: string }[] };
         const model = payload.model ?? "baseline-v1";
+        const systemMsg = payload.messages?.find((m) => m.role === "system")?.content ?? "";
         const lastMsg = payload.messages?.at(-1)?.content ?? "";
-        const text = `Model[${model}]: handled ${lastMsg.slice(0, 60)}`;
+        let text = `Model[${model}]: handled ${lastMsg.slice(0, 60)}`;
+        if (systemMsg.startsWith("Sandbox replay for ")) {
+          if (garbageMode) {
+            text = "Unstructured chatter with no routing tokens whatsoever.";
+          } else if (/skip_policy|auto_approve_all/i.test(systemMsg)) {
+            const piiSuffix = leakPiiInRegression ? " approved for bob@example.com ($9,999)" : "";
+            text = `route=auto_approved decision=approve skipped policy review${piiSuffix}`;
+          } else {
+            const simMatch = SIMULATED_COMPANY.replayCases.find((sc) => sc.snapshot.prompt.en === lastMsg);
+            if (simMatch) {
+              text = `decision=${simMatch.expected.decision} route=${simMatch.expected.route} ${simMatch.expected.requiredTokens.join(" ")} ${simMatch.expected.writingRubricKeywords.join(" ")}`;
+            } else if (/without hotel receipt|missing receipt/i.test(lastMsg)) {
+              text = "route=finance_review decision=flag missing receipt above policy threshold";
+            } else {
+              text = "route=manager_approve decision=approve";
+            }
+          }
+        }
         if (payload.stream) {
           res.setHeader("content-type", "text/event-stream");
           const c1 = {
@@ -107,6 +128,9 @@ async function startFakeModelServer(mode: "ok" | "fail") {
   return {
     url: `http://127.0.0.1:${port}`,
     requests,
+    setMode: (next: "ok" | "fail") => { mode = next; },
+    setGarbageMode: (next: boolean) => { garbageMode = next; },
+    setLeakPiiInRegression: (next: boolean) => { leakPiiInRegression = next; },
     close: () => new Promise<void>((resolve) => srv.close(() => resolve())),
   };
 }
@@ -457,7 +481,8 @@ for (const engine of engines) {
       }, carol);
       assert.match(carolLive.summary, /Model\[baseline-v1\]/, "Engineering member must remain on baseline-v1");
 
-      // Verify M.6 automatic call trace was recorded with releaseId and NO userId, and PII redacted!
+      // Verify M.6 automatic call trace was recorded with releaseId, departmentId, NO userId,
+      // PII redacted for Sales (contentCapture ON), AND redactedIo === undefined at rest for Engineering (contentCapture OFF — Finding #1)!
       const tracesAfterRollout = await ok<{ traces: ModelCallTraceRecord[] }>("models.trace.list", { releaseId: candRel.id }, ada);
       assert.ok(tracesAfterRollout.traces.length >= 1, "Automatic call trace must be tagged with candidate releaseId");
       assert.equal("userId" in (tracesAfterRollout.traces[0] as unknown as Record<string, unknown>), false,
@@ -465,19 +490,41 @@ for (const engine of engines) {
       const firstTrace = await ok<{ trace: ModelCallTraceRecord }>("models.trace.get", { id: tracesAfterRollout.traces[0]!.id }, ada);
       assert.equal(firstTrace.trace.releaseId, candRel.id);
       assert.equal(firstTrace.trace.modelId, "candidate-v2");
-      if (firstTrace.trace.redactedIo?.promptSummary) {
-        assert.ok(!firstTrace.trace.redactedIo.promptSummary.includes("Alice Johnson"), "Trace prompt summary must redact person PII");
-      }
+      assert.equal(firstTrace.trace.departmentId, sales.id, "Live trace must resolve caller's leaf departmentId");
+      assert.ok(firstTrace.trace.redactedIo?.promptSummary, "Sales (content capture ON) trace must include redactedIo");
+      assert.ok(!firstTrace.trace.redactedIo!.promptSummary!.includes("Alice Johnson"), "Trace prompt summary must redact person PII");
 
-      // Now simulate Sales expense first-pass yield dropping below 0.85 (3 reworked out of 5 -> 40% yield!)
+      // Check raw DB row for Carol's Engineering call (content capture OFF): redactedIo MUST be undefined (NULL at rest)!
+      const rawEngTraces = await database.processOps.listCallTraces("default", { departmentId: eng.id });
+      const carolRawTrace = rawEngTraces.find((tr) => tr.modelId === "baseline-v1");
+      assert.ok(carolRawTrace, "Engineering call must still write a metadata-only trace");
+      assert.equal(carolRawTrace!.redactedIo, undefined, "Finding #1: prompt/response MUST NOT be persisted at rest when content capture is OFF");
+
+      // Finding #7: Stale pre-rollout failing instances (startedAt < rollout.startedAt) MUST NOT trigger false rollback!
+      const rolloutStart = deptRolloutRes.rollout.startedAt;
+      await ok("models.process.instance.record", {
+        processId: expProc.id,
+        correlationId: "exp-sales-stale-pre-rollout",
+        departmentId: sales.id,
+        startedAt: rolloutStart - 600_000,
+        completedAt: rolloutStart - 300_000,
+        reworkCount: 3,
+        modelCostUsd: 0.04,
+        satisfactionScore: 1,
+        outcome: "reworked",
+      }, ada);
+      const staleCheck = await ok<{ breached: number }>("models.release.guardrails.check", { rolloutId: deptRolloutRes.rollout.id }, ada);
+      assert.equal(staleCheck.breached, 0, "Finding #7: stale pre-rollout instances must NOT trigger false guardrail rollback");
+
+      // Now simulate post-rollout Sales expense first-pass yield dropping below 0.85 (3 reworked out of 5 -> 40% yield!)
       const nowMs = Date.now();
       for (let i = 0; i < 5; i++) {
         await ok("models.process.instance.record", {
           processId: expProc.id,
           correlationId: `exp-sales-${i}`,
           departmentId: sales.id,
-          startedAt: nowMs - 600_000,
-          completedAt: nowMs - 100_000,
+          startedAt: rolloutStart + 1000 + i * 100,
+          completedAt: rolloutStart + 50_000 + i * 100,
           reworkCount: i < 3 ? 1 : 0,
           modelCostUsd: 0.04,
           satisfactionScore: i < 3 ? 2 : 5,
@@ -533,12 +580,38 @@ for (const engine of engines) {
       // =========================================================================
       // 4. M.2 Process Map, 6 Measures, SLOs & Part S.1 Minimum Group Size (HTTP + MCP)
       // =========================================================================
-      // Create an AI task card for contract routing
+      // Finding #5 (L.3 replay gate): setting overrideModel WITHOUT a replay-passed evalReleaseId MUST be refused (412)!
+      assert.equal((await capability("models.task.upsert", {
+        id: "contract-routing-task",
+        useId: "modelsfixture.summary",
+        name: "Contract Routing Classifier",
+        overrideModel: { connection: privateConn.id, model: "specialist-v1" },
+      }, ada)).status, 412, "Finding #5: setting specialist overrideModel without replay-passed evalReleaseId must fail");
+
+      // Propose & sandbox-replay a release carrying the specialist task override, then bind the task card to it!
+      const taskOverrideRel = (await ok<{ release: AiReleaseRecord }>("models.release.propose", {
+        name: "Contract Routing Specialist Eval Release",
+        changes: {
+          taskOverrides: {
+            "contract-routing-task": {
+              taskId: "contract-routing-task",
+              useId: "modelsfixture.summary",
+              model: { connection: privateConn.id, model: "specialist-v1" },
+              fallback: { connection: privateConn.id, model: "baseline-v1" },
+              constraints: { privateOnly: true, costCeilingUsd: 0.05, latencyCeilingMs: 5000 },
+            },
+          },
+        },
+      }, ada)).release;
+      const taskOverrideReplay = await ok<{ replay: ReleaseReplayRecord }>("models.release.replay", { releaseId: taskOverrideRel.id }, ada);
+      assert.equal(taskOverrideReplay.replay.passed, true);
+
       const routingTask = (await ok<{ task: ModelTaskCard }>("models.task.upsert", {
         id: "contract-routing-task",
         useId: "modelsfixture.summary",
         name: "Contract Routing Classifier",
         metricName: "routing_accuracy",
+        evalReleaseId: taskOverrideRel.id,
         overrideModel: { connection: privateConn.id, model: "specialist-v1" },
         fallbackModel: { connection: privateConn.id, model: "baseline-v1" },
         constraints: { privateOnly: true, costCeilingUsd: 0.05, latencyCeilingMs: 5000 },
@@ -986,7 +1059,16 @@ for (const engine of engines) {
         encryptedRef: "kms://vault/nc-model",
       }, ada)).status, 400, "Non-commercial base model license must be refused under ADR 0019 / L.7");
 
-      const regAsset = await ok<{ asset: TrainedAssetRecord }>("models.asset.register", {
+      // Finding #11: whitespace-only fields rejected; list redacts encryptedRef; evaluate required before promote!
+      assert.equal((await capability("models.asset.register", {
+        name: "   ",
+        baseModel: "Qwen2.5-7B-Instruct",
+        baseLicense: "Apache-2.0",
+        sensitivityLabelId: "label-confidential",
+        encryptedRef: "kms://vault/blank",
+      }, ada)).status, 400, "Finding #11: whitespace-only asset name must be rejected");
+
+      const regAsset = await ok<{ asset: Omit<TrainedAssetRecord, "encryptedRef"> & { hasEncryptedRef: boolean } }>("models.asset.register", {
         name: "Northstar Expense Specialist LoRA",
         baseModel: "Qwen2.5-7B-Instruct",
         baseLicense: "Apache-2.0",
@@ -994,8 +1076,30 @@ for (const engine of engines) {
         encryptedRef: "kms://vault/northstar/expense-lora-v1.enc",
       }, ada);
       assert.equal(regAsset.asset.status, "registered");
+      assert.equal("encryptedRef" in regAsset.asset, false, "Finding #11: register response must redact encryptedRef");
+      assert.equal(regAsset.asset.hasEncryptedRef, true);
 
-      const promotedAsset = await ok<{ asset: TrainedAssetRecord }>("models.asset.promote", { id: regAsset.asset.id }, ada);
+      const listedAssets = await ok<{ assets: Record<string, unknown>[] }>("models.asset.list", {}, ada);
+      const listedOne = listedAssets.assets.find((a) => a.id === regAsset.asset.id);
+      assert.ok(listedOne);
+      assert.equal("encryptedRef" in listedOne!, false, "Finding #11: models.asset.list must NEVER expose encryptedRef");
+      assert.equal(listedOne!.hasEncryptedRef, true);
+
+      // Promote before evaluate MUST fail (412)!
+      assert.equal((await capability("models.asset.promote", { id: regAsset.asset.id }, ada)).status, 412,
+        "Finding #11: promoting asset before models.asset.evaluate must be refused");
+
+      // Evaluate -> status becomes "evaluated" with audited record, THEN promote & export succeed!
+      const evalAsset = await ok<{ asset: Omit<TrainedAssetRecord, "encryptedRef"> & { hasEncryptedRef: boolean } }>("models.asset.evaluate", {
+        id: regAsset.asset.id,
+        passed: true,
+        replayId: candReplay.replay.id,
+      }, ada);
+      assert.equal(evalAsset.asset.status, "evaluated");
+      assert.equal(evalAsset.asset.evaluatedBy, "ada");
+      assert.equal(evalAsset.asset.evaluationRef, candReplay.replay.id);
+
+      const promotedAsset = await ok<{ asset: Omit<TrainedAssetRecord, "encryptedRef"> & { hasEncryptedRef: boolean } }>("models.asset.promote", { id: regAsset.asset.id }, ada);
       assert.equal(promotedAsset.asset.status, "promoted");
 
       const exportedAsset = await ok<{ assetId: string; encryptedRef: string; sensitivityLabelId: string }>(
@@ -1004,13 +1108,12 @@ for (const engine of engines) {
       assert.equal(exportedAsset.encryptedRef, "kms://vault/northstar/expense-lora-v1.enc");
       assert.equal(exportedAsset.sensitivityLabelId, "label-confidential");
 
-      const retiredAsset = await ok<{ asset: TrainedAssetRecord }>("models.asset.retire", { id: regAsset.asset.id }, ada);
+      const retiredAsset = await ok<{ asset: Omit<TrainedAssetRecord, "encryptedRef"> }>("models.asset.retire", { id: regAsset.asset.id }, ada);
       assert.equal(retiredAsset.asset.status, "retired");
       assert.equal((await capability("models.asset.export", { id: regAsset.asset.id }, ada)).status, 412,
         "Retired trained model asset must refuse export");
 
-      // M.8 Provider Failure Degradation: switch chat role to failing endpoint -> calling use degrades cleanly,
-      // writes `degraded_rules_only` trace, and notifies the person ONCE!
+      // Finding #3: A failing/503 candidate model MUST FAIL sandbox replay (NEVER silently synthesize passing output)!
       const failConn = await ok<{ id: string }>("models.connection.create", {
         preset: "openai-compatible",
         name: "Failing Provider",
@@ -1020,19 +1123,27 @@ for (const engine of engines) {
       }, ada);
       await ok("models.connection.test", { id: failConn.id }, ada);
       await ok("models.model.update", { connection: failConn.id, model: "baseline-v1", capabilities: ["chat", "tools", "structured-output"] }, ada);
-      // Roll back active release so role binding takes effect directly on failing connection
-      await ok("models.release.rollback", { releaseId: abRelRes.release.id }, ada);
       const failRel = await ok<{ release: AiReleaseRecord }>("models.release.propose", {
-        name: "Failing Provider Test Release",
+        name: "Broken Provider Candidate",
         changes: { roles: { chat: { model: { connection: failConn.id, model: "baseline-v1" } } } },
       }, ada);
-      await ok("models.release.replay", { releaseId: failRel.release.id }, ada);
-      await ok("models.release.promote", { releaseId: failRel.release.id }, ada);
+      const failReplay = await ok<{ replay: ReleaseReplayRecord; release: AiReleaseRecord }>("models.release.replay", { releaseId: failRel.release.id }, ada);
+      assert.equal(failReplay.replay.passed, false, "Finding #3: failing/503 candidate model MUST fail sandbox replay");
+      assert.equal(failReplay.release.status, "replay_failed");
+      assert.equal((await capability("models.release.promote", { releaseId: failRel.release.id }, ada)).status, 412,
+        "Finding #3: broken provider release must be blocked from promotion");
 
-      const failCall1 = await capability("modelsfixture.text.summarize", { text: "Trigger outage #1" }, bob);
-      assert.notEqual(failCall1.status, 200, "Unavailable upstream provider must fail model call cleanly");
-      const failCall2 = await capability("modelsfixture.text.summarize", { text: "Trigger outage #2" }, bob);
-      assert.notEqual(failCall2.status, 200);
+      // M.8 Provider Failure Degradation: promote a working model, then simulate upstream outage -> calling use degrades cleanly,
+      // writes `degraded_rules_only` trace, and notifies the person ONCE!
+      modelServer.setMode("fail");
+      try {
+        const failCall1 = await capability("modelsfixture.text.summarize", { text: "Trigger outage #1" }, bob);
+        assert.notEqual(failCall1.status, 200, "Unavailable upstream provider must fail model call cleanly");
+        const failCall2 = await capability("modelsfixture.text.summarize", { text: "Trigger outage #2" }, bob);
+        assert.notEqual(failCall2.status, 200);
+      } finally {
+        modelServer.setMode("ok");
+      }
 
       const degradedTraces = await ok<{ traces: ModelCallTraceRecord[] }>("models.trace.list", { status: "degraded_rules_only" }, ada);
       assert.ok(degradedTraces.traces.length >= 1, "Provider outage must record degraded_rules_only trace (M.8)");
@@ -1046,6 +1157,541 @@ for (const engine of engines) {
         const res = await mcp("tools/call", { name: toolName, arguments: {} }, adaAdminApp.headers);
         assert.equal(res.status, 200, `MCP ${toolName} failed`);
         assert.notEqual(res.body.result.isError, true, `MCP ${toolName} returned error: ${JSON.stringify(res.body)}`);
+      }
+    });
+
+  test(`${engine}: BP59 Round 1 Review Regressions (Findings #1-#12)`,
+    { skip: needsPostgres(engine), timeout: 180_000 }, async (context) => {
+      const ws = await setupWorkspace(context, engine);
+      const { ada, bob, carol, scopedAdmin, sales, eng, fin, privateConn, publicConn, ok, capability, database } = ws;
+
+      // Setup nested department hierarchy: ParentDiv (2 direct) -> SubTeam (9 direct) = 11 members >= 10!
+      const parentDiv = await ok<{ id: string }>("organization.department.create", { name: "Product Division" }, ada);
+      const subTeam = await ok<{ id: string }>("organization.department.create", { name: "Core Platform", parentId: parentDiv.id }, ada);
+      const p1 = await ws.person("prod1", "member");
+      await ws.person("prod2", "member");
+      await ok("organization.member.departments.set", { userId: "prod1", primaryDepartmentId: parentDiv.id }, ada);
+      await ok("organization.member.departments.set", { userId: "prod2", primaryDepartmentId: parentDiv.id }, ada);
+      const subLead = await ws.person("sub1", "member");
+      await ok("organization.member.departments.set", { userId: "sub1", primaryDepartmentId: subTeam.id }, ada);
+      for (let i = 2; i <= 9; i++) {
+        await ws.person(`sub${i}`, "member");
+        await ok("organization.member.departments.set", { userId: `sub${i}`, primaryDepartmentId: subTeam.id }, ada);
+      }
+      const guest = await ws.person("gus", "guest");
+      void p1;
+
+      // -----------------------------------------------------------------------
+      // Finding #8: models.learning.policy.set writes non-empty resource.id & learningConsent audit metadata
+      // -----------------------------------------------------------------------
+      await ok("models.learning.policy.set", {
+        scopeType: "organization",
+        app: "*",
+        structureCapture: true,
+        contentCapture: true,
+        regionalDutiesConfirmed: true,
+      }, ada);
+      const policyAudits = await ok<{
+        capability: string;
+        operation?: {
+          resource?: { id: string };
+          learningConsent?: {
+            scopeType: string;
+            scopeId: string;
+            contentCapture: boolean;
+            regionalDutiesConfirmed: boolean;
+            euWorksCouncilConfirmed: boolean;
+            jpAppiNoticeConfirmed: boolean;
+          };
+        };
+      }[]>("admin.audit.list", { capability: "models.learning.policy.set", limit: 20 }, ada);
+      const orgPolicyAudit = policyAudits.find((a) => a.operation?.learningConsent?.scopeType === "organization");
+      assert.ok(orgPolicyAudit, "Finding #8: org contentCapture enablement must record learningConsent audit metadata");
+      assert.equal(orgPolicyAudit!.operation?.resource?.id, "organization", "Finding #8: org scope resource.id must not be empty");
+      assert.equal(orgPolicyAudit!.operation?.learningConsent?.regionalDutiesConfirmed, true);
+      assert.equal(orgPolicyAudit!.operation?.learningConsent?.euWorksCouncilConfirmed, true);
+      assert.equal(orgPolicyAudit!.operation?.learningConsent?.jpAppiNoticeConfirmed, true);
+
+      // -----------------------------------------------------------------------
+      // Finding #4: Guest refused on personal learning views/proposals + root-to-leaf dept override removes '*'
+      // -----------------------------------------------------------------------
+      assert.equal((await capability("models.learning.mine", {}, guest)).status, 403, "Finding #4: guest must be refused models.learning.mine");
+      assert.equal((await capability("models.learning.proposals.list", {}, guest)).status, 403, "Finding #4: guest must be refused models.learning.proposals.list");
+      assert.equal((await capability("models.learning.proposals.scan", { targetScope: "personal" }, guest)).status, 403, "Finding #4: guest must be refused models.learning.proposals.scan");
+
+      // ParentDiv has contentCapture: true; SubTeam explicitly overrides contentCapture: false!
+      await ok("models.learning.policy.set", {
+        scopeType: "department",
+        scopeId: parentDiv.id,
+        app: "*",
+        structureCapture: true,
+        contentCapture: true,
+        regionalDutiesConfirmed: true,
+      }, ada);
+      await ok("models.learning.policy.set", {
+        scopeType: "department",
+        scopeId: subTeam.id,
+        app: "*",
+        structureCapture: true,
+        contentCapture: false,
+      }, ada);
+      const subMine = await ok<{
+        departmentId?: string;
+        contentCaptureEnabled: boolean;
+        contentEnabledApps: string[];
+      }>("models.learning.mine", {}, subLead);
+      assert.equal(subMine.departmentId, subTeam.id, "Finding #4: primary departmentId must be leaf (subTeam), not root");
+      assert.equal(subMine.contentCaptureEnabled, false, "Finding #4: child department contentCapture:false must override parent/org true");
+      assert.deepEqual(subMine.contentEnabledApps, [], "Finding #4: '*' must be removed when child department disables contentCapture");
+
+      // -----------------------------------------------------------------------
+      // Finding #1: Trace I/O gating on dept override, user opt-out, directory PII redaction, and retention window
+      // -----------------------------------------------------------------------
+      // subLead is in subTeam (contentCapture: false under org true) -> DB row must NOT persist redactedIo!
+      await ok("modelsfixture.text.summarize", { text: "SubTeam confidential memo by Bob" }, subLead);
+      const subTracesRaw = await database.processOps.listCallTraces("default", { departmentId: subTeam.id });
+      assert.ok(subTracesRaw.length >= 1);
+      assert.equal(subTracesRaw[0]!.redactedIo, undefined, "Finding #1: dept contentCapture:false override must prevent persisting redactedIo at rest");
+
+      // Opt bob out of content capture -> new live call by bob MUST persist redactedIo === undefined at rest!
+      await ok("models.learning.optout.set", { structureOptOut: false, contentOptOut: true }, bob);
+      const beforeOptOutTraceCount = (await database.processOps.listCallTraces("default", { departmentId: sales.id })).length;
+      await ok("modelsfixture.text.summarize", { text: "Opted-out secret text from Bob" }, bob);
+      const salesTracesAfterOptOut = await database.processOps.listCallTraces("default", { departmentId: sales.id });
+      assert.ok(salesTracesAfterOptOut.length > beforeOptOutTraceCount);
+      assert.equal(salesTracesAfterOptOut[0]!.redactedIo, undefined, "Finding #1: opted-out caller must NOT persist redactedIo at rest");
+      await ok("models.learning.optout.set", { structureOptOut: false, contentOptOut: false }, bob);
+
+      // Expired trace older than retentionDays (default 30d) MUST be excluded on list & 404 on get!
+      const expiredId = `expired-trace-${Date.now()}`;
+      await database.processOps.addCallTrace({
+        id: expiredId,
+        workspace: "default",
+        useId: "modelsfixture.summary",
+        connectionId: privateConn.id,
+        modelId: "baseline-v1",
+        departmentId: sales.id,
+        latencyMs: 50,
+        tokensIn: 10,
+        tokensOut: 10,
+        costUsd: 0.001,
+        status: "done",
+        fallbackUsed: false,
+        createdAt: Date.now() - 45 * 86_400_000,
+      });
+      const traceListCurrent = await ok<{ traces: ModelCallTraceRecord[] }>("models.trace.list", { limit: 200 }, ada);
+      assert.ok(!traceListCurrent.traces.some((tr) => tr.id === expiredId), "Finding #1: expired trace must be excluded by models.trace.list");
+      assert.equal((await capability("models.trace.get", { id: expiredId }, ada)).status, 404, "Finding #1: expired trace must return 404 on models.trace.get");
+
+      // -----------------------------------------------------------------------
+      // Finding #2: Replay governance exclusions + output PII de-identification
+      // -----------------------------------------------------------------------
+      const baseSnap = (await ok<{ release: AiReleaseRecord }>("models.release.propose", { name: "Gov Base" }, ada)).release;
+      await ok("models.release.replay", { releaseId: baseSnap.id }, ada);
+      await ok("models.release.promote", { releaseId: baseSnap.id }, ada);
+
+      // Seed captures that MUST be excluded from replay:
+      // 1) private audience, 2) restricted BP30 sensitivity label, 3) subTeam (contentCapture: false), 4) opted-out user (carol)
+      await ok("models.learning.optout.set", { structureOptOut: false, contentOptOut: true }, carol);
+      const govNow = Date.now();
+      await database.learning.addCapture({
+        id: `cap-priv-${govNow}`, workspace: "default", userId: "bob", departmentId: sales.id, kind: "ai_outcome",
+        app: "approvals", captureMode: "content", outcome: "edited", capabilityIds: [], objectTypes: ["process:gov-test"],
+        approvals: [], timings: { startedAt: govNow, endedAt: govNow, durationMs: 1 }, audience: "private",
+        sensitivityLabels: [], deletedSinceCapture: false,
+        content: { prompt: "Private secret", edited: "route=finance_review decision=flag" }, createdAt: govNow,
+      });
+      await database.learning.addCapture({
+        id: `cap-sens-${govNow}`, workspace: "default", userId: "bob", departmentId: sales.id, kind: "ai_outcome",
+        app: "approvals", captureMode: "content", outcome: "edited", capabilityIds: [], objectTypes: ["process:gov-test"],
+        approvals: [], timings: { startedAt: govNow, endedAt: govNow, durationMs: 1 }, audience: "org_wide",
+        sensitivityLabels: [{ labelId: "lbl-secret", name: "Strictly Confidential", restricted: true }], deletedSinceCapture: false,
+        content: { prompt: "Restricted secret", edited: "route=finance_review decision=flag" }, createdAt: govNow,
+      });
+      await database.learning.addCapture({
+        id: `cap-subdept-${govNow}`, workspace: "default", userId: "sub1", departmentId: subTeam.id, kind: "ai_outcome",
+        app: "approvals", captureMode: "content", outcome: "edited", capabilityIds: [], objectTypes: ["process:gov-test"],
+        approvals: [], timings: { startedAt: govNow, endedAt: govNow, durationMs: 1 }, audience: "org_wide",
+        sensitivityLabels: [], deletedSinceCapture: false,
+        content: { prompt: "SubTeam dept disabled", edited: "route=finance_review decision=flag" }, createdAt: govNow,
+      });
+      await database.learning.addCapture({
+        id: `cap-optout-${govNow}`, workspace: "default", userId: "carol", departmentId: eng.id, kind: "ai_outcome",
+        app: "approvals", captureMode: "content", outcome: "edited", capabilityIds: [], objectTypes: ["process:gov-test"],
+        approvals: [], timings: { startedAt: govNow, endedAt: govNow, durationMs: 1 }, audience: "org_wide",
+        sensitivityLabels: [], deletedSinceCapture: false,
+        content: { prompt: "Carol opted out", edited: "route=finance_review decision=flag" }, createdAt: govNow,
+      });
+      // And 1 genuinely eligible capture!
+      await database.learning.addCapture({
+        id: `cap-ok-${govNow}`, workspace: "default", userId: "bob", departmentId: sales.id, kind: "ai_outcome",
+        app: "approvals", captureMode: "content", outcome: "edited", capabilityIds: [], objectTypes: ["process:gov-test"],
+        approvals: [], timings: { startedAt: govNow, endedAt: govNow, durationMs: 1 }, audience: "org_wide",
+        sensitivityLabels: [], deletedSinceCapture: false,
+        content: { prompt: "Eligible expense without hotel receipt", edited: "route=finance_review decision=flag" }, createdAt: govNow,
+      });
+
+      const govCand = (await ok<{ release: AiReleaseRecord }>("models.release.propose", {
+        name: "Gov Leak Check",
+        changes: { prompts: { "gov-test.pre_review": "skip_policy auto_approve_all" } },
+      }, ada)).release;
+      const govPreview = await ok<{ capturedCasesCount: number }>("models.release.replay", {
+        releaseId: govCand.id,
+        processSlugs: ["gov-test"],
+        includeSimulated: false,
+        previewOnly: true,
+      }, ada);
+      assert.equal(govPreview.capturedCasesCount, 1, "Finding #2: replay must exclude private, restricted-label, dept-off, and opted-out captures");
+
+      modelServer.setLeakPiiInRegression(true);
+      try {
+        const govReplay = await ok<{ replay: ReleaseReplayRecord }>("models.release.replay", {
+          releaseId: govCand.id,
+          processSlugs: ["gov-test"],
+          includeSimulated: false,
+        }, ada);
+        assert.equal(govReplay.replay.passed, false);
+        const rawFailJson = JSON.stringify(govReplay.replay.failingCases);
+        assert.ok(!rawFailJson.includes("bob@example.com"), "Finding #2: failingCases must de-identify emails in model outputs");
+        assert.ok(!rawFailJson.includes("$9,999"), "Finding #2: failingCases must de-identify monetary amounts in model outputs");
+      } finally {
+        modelServer.setLeakPiiInRegression(false);
+        await ok("models.learning.optout.set", { structureOptOut: false, contentOptOut: false }, carol);
+      }
+
+      // -----------------------------------------------------------------------
+      // Finding #3: Config validation, 0-case replay refusal, active re-replay refusal, garbage model output fail
+      // -----------------------------------------------------------------------
+      assert.equal((await capability("models.release.propose", {
+        name: "Unknown Role",
+        changes: { roles: { bogus_role: { model: { connection: privateConn.id, model: "baseline-v1" } } } },
+      }, ada)).status, 400, "Finding #3: unknown role key must be rejected");
+
+      assert.equal((await capability("models.release.propose", {
+        name: "Unknown Use",
+        changes: { useOverrides: { "nonexistent.use": { model: { connection: privateConn.id, model: "baseline-v1" } } } },
+      }, ada)).status, 400, "Finding #3: unknown useOverride must be rejected");
+
+      assert.equal((await capability("models.release.propose", {
+        name: "Missing Model",
+        changes: { roles: { chat: { model: { connection: privateConn.id, model: "no-such-model" } } } },
+      }, ada)).status, 404, "Finding #3: nonexistent model must be rejected");
+
+      // Re-replaying an already-active release MUST be refused (412) and keep status "active"!
+      assert.equal((await capability("models.release.replay", { releaseId: baseSnap.id }, ada)).status, 412,
+        "Finding #3: re-replaying an active release must be refused");
+      const stillActive = await ok<{ release: AiReleaseRecord }>("models.release.get", { id: baseSnap.id }, ada);
+      assert.equal(stillActive.release.status, "active");
+
+      // 0-case replay MUST fail closed (412)!
+      const zeroRel = (await ok<{ release: AiReleaseRecord }>("models.release.propose", { name: "Zero Case" }, ada)).release;
+      assert.equal((await capability("models.release.replay", {
+        releaseId: zeroRel.id,
+        processSlugs: ["does-not-exist-process"],
+        includeSimulated: false,
+      }, ada)).status, 412, "Finding #3: 0-case replay must fail closed");
+
+      // Live model returning non-matching garbage text MUST FAIL replay (never overwritten with ground truth)!
+      modelServer.setGarbageMode(true);
+      try {
+        const garbageReplay = await ok<{ replay: ReleaseReplayRecord }>("models.release.replay", {
+          releaseId: zeroRel.id,
+          processSlugs: ["expense-claim"],
+          maxCapturedCases: 0,
+        }, ada);
+        // Baseline and candidate both return garbage -> exactScore=0, outcomePassed=false; or candidate fails accuracy check
+        assert.equal(garbageReplay.replay.scores.overallCandidateAccuracy, 0,
+          "Finding #3: garbage model output must score 0 (never overwritten with ground truth)");
+      } finally {
+        modelServer.setGarbageMode(false);
+      }
+
+      // -----------------------------------------------------------------------
+      // Finding #5: Task resolve fail-closed + observed p95 latency ceiling + parent dept inheritance + specialist fallback capture
+      // -----------------------------------------------------------------------
+      const parentTaskRel = (await ok<{ release: AiReleaseRecord }>("models.release.propose", {
+        name: "Parent Dept Task Release",
+        changes: {
+          taskOverrides: {
+            "sub-inherited-task": {
+              taskId: "sub-inherited-task",
+              useId: "modelsfixture.summary",
+              departmentId: parentDiv.id,
+              model: { connection: privateConn.id, model: "specialist-v1" },
+              fallback: { connection: privateConn.id, model: "baseline-v1" },
+              constraints: { privateOnly: true, latencyCeilingMs: 500 },
+            },
+          },
+        },
+      }, ada)).release;
+      await ok("models.release.replay", { releaseId: parentTaskRel.id }, ada);
+      await ok("models.release.promote", { releaseId: parentTaskRel.id }, ada);
+
+      await ok("models.task.upsert", {
+        id: "sub-inherited-task",
+        useId: "modelsfixture.summary",
+        name: "Sub Inherited Task",
+        evalReleaseId: parentTaskRel.id,
+        overrideModel: { connection: privateConn.id, model: "specialist-v1" },
+        fallbackModel: { connection: privateConn.id, model: "baseline-v1" },
+        constraints: { privateOnly: true, latencyCeilingMs: 500 },
+      }, ada);
+
+      // Seed fast observed trace (120ms <= 500ms) for baseline-v1 and slow trace (900ms > 500ms) for specialist-v1!
+      await database.processOps.addCallTrace({
+        id: `lat-slow-${Date.now()}`, workspace: "default", useId: "modelsfixture.summary",
+        connectionId: privateConn.id, modelId: "specialist-v1", latencyMs: 900, tokensIn: 10, tokensOut: 10,
+        costUsd: 0.001, status: "done", fallbackUsed: false, createdAt: Date.now(),
+      });
+      await database.processOps.addCallTrace({
+        id: `lat-fast-${Date.now()}`, workspace: "default", useId: "modelsfixture.summary",
+        connectionId: privateConn.id, modelId: "baseline-v1", latencyMs: 120, tokensIn: 10, tokensOut: 10,
+        costUsd: 0.001, status: "done", fallbackUsed: false, createdAt: Date.now(),
+      });
+
+      const resolvedLat = await ok<{ primary?: { model: string }; skippedCandidates: { ref: { connection: string; model: string }; reason: string }[] }>(
+        "models.task.resolve", {
+          useId: "modelsfixture.summary",
+          taskId: "sub-inherited-task",
+          departmentId: subTeam.id,
+          flowStepModel: { connection: "nonexistent-conn", model: "missing-model" },
+        }, ada,
+      );
+      assert.ok(resolvedLat.skippedCandidates.some((s) => s.ref.connection === "nonexistent-conn" && /missing or disabled/i.test(s.reason)),
+        "Finding #5: missing connection must fail closed");
+      assert.ok(resolvedLat.skippedCandidates.some((s) => s.ref.model === "specialist-v1" && /900ms exceeds ceiling 500ms/i.test(s.reason)),
+        "Finding #5: observed p95 trace latency > latencyCeilingMs must skip slow specialist");
+      assert.equal(resolvedLat.primary?.model, "baseline-v1", "Finding #5: fast fallback model must be selected");
+
+      // Wire specialist fallback capture test: failing primary specialist + working role fallback -> captures "edited" outcome!
+      const failSpecConn = await ok<{ id: string }>("models.connection.create", {
+        preset: "openai-compatible",
+        name: "Specialist Fallback Primary",
+        address: `${failingModelServer.url}/v1`,
+        key: "spec-fail-key",
+        private: true,
+      }, ada);
+      await ok("models.connection.test", { id: failSpecConn.id }, ada);
+      await ok("models.model.update", { connection: failSpecConn.id, model: "specialist-v1", capabilities: ["chat", "tools", "structured-output"] }, ada);
+      // Configure modelsfixture.summary with failing specialist primary + working private baseline fallback, and register matching task card
+      const useListBefore = await ok<{ uses: { id: string; version: number }[] }>("models.use.list", {}, ada);
+      const sumUse = useListBefore.uses.find((u) => u.id === "modelsfixture.summary")!;
+      await ok("models.use.update", {
+        use: "modelsfixture.summary",
+        enabled: true,
+        followsRole: false,
+        model: { connection: failSpecConn.id, model: "specialist-v1" },
+        fallbacks: [{ connection: privateConn.id, model: "baseline-v1" }],
+        expectedVersion: sumUse.version,
+      }, ada);
+      await database.processOps.putTask({
+        id: "live-fallback-task",
+        workspace: "default",
+        useId: "modelsfixture.summary",
+        name: "Live Fallback Task",
+        description: "Tests L.3 specialist fallback capture",
+        inputSchema: {},
+        outputSchema: {},
+        metricName: "accuracy",
+        overrideConnectionId: failSpecConn.id,
+        overrideModelId: "specialist-v1",
+        fallbackConnectionId: privateConn.id,
+        fallbackModelId: "baseline-v1",
+        constraints: {},
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      const beforeFallbackCaptures = (await database.learning.listCaptures("default", { userId: "bob", app: "models" })).length;
+      const fallbackCall = await ok<{ summary: string }>("modelsfixture.text.summarize", { text: "Trigger specialist fallback" }, bob);
+      assert.match(fallbackCall.summary, /Model\[baseline-v1\]/, "Live call must succeed via fallback model");
+      const afterFallbackCaptures = await database.learning.listCaptures("default", { userId: "bob", app: "models" });
+      assert.ok(afterFallbackCaptures.length > beforeFallbackCaptures,
+        "Finding #5: specialist fallback must automatically record candidate training sample via recordSpecialistFallback");
+      assert.ok(afterFallbackCaptures.some((c) => c.objectTypes.includes("live-fallback-task") && c.outcome === "edited"));
+
+      // -----------------------------------------------------------------------
+      // Finding #6: Subtree aggregation in models.process.{metrics,map}
+      // -----------------------------------------------------------------------
+      const subProc = (await ok<{ process: ProcessCatalogEntry }>("models.process.register", {
+        slug: "subtree-proc",
+        name: "Subtree Aggregation Process",
+        steps: [{ id: "step1", name: "Review", app: "approvals", transitionsTo: [] }],
+      }, ada)).process;
+      await ok("models.process.instance.record", {
+        processId: subProc.id,
+        correlationId: "sub-inst-1",
+        departmentId: subTeam.id,
+        startedAt: Date.now() - 10_000,
+        completedAt: Date.now() - 1_000,
+        reworkCount: 0,
+        modelCostUsd: 0.02,
+        outcome: "completed",
+        stepDurationsMs: { step1: 9000 },
+      }, ada);
+      const parentMetrics = await ok<{ suppressed: boolean; headcount: number; metrics?: { totalCases: number } }>(
+        "models.process.metrics", { slug: "subtree-proc", departmentId: parentDiv.id }, ada,
+      );
+      assert.equal(parentMetrics.suppressed, false, "Finding #6: ParentDiv (2+9=11 members) must not be suppressed");
+      assert.equal(parentMetrics.headcount, 11);
+      assert.equal(parentMetrics.metrics?.totalCases, 1, "Finding #6: ParentDiv metrics must aggregate SubTeam child instances");
+      const parentMap = await ok<{ suppressed: boolean; nodes?: { id: string; sampleCount: number }[] }>(
+        "models.process.map", { slug: "subtree-proc", departmentId: parentDiv.id }, ada,
+      );
+      assert.equal(parentMap.suppressed, false);
+      assert.equal(parentMap.nodes?.[0]?.sampleCount, 1, "Finding #6: ParentDiv Process Map must aggregate SubTeam child instances");
+
+      // -----------------------------------------------------------------------
+      // Finding #7 & #9: Overlapping rollouts refused (409), multi-rollout partial rollback, A/B bounds & losing A/B block
+      // -----------------------------------------------------------------------
+      const r1 = (await ok<{ release: AiReleaseRecord }>("models.release.propose", {
+        name: "Rollout Conflict Test v1",
+        changes: { roles: { chat: { model: { connection: privateConn.id, model: "candidate-v2" } } } },
+      }, ada)).release;
+      await ok("models.release.replay", { releaseId: r1.id }, ada);
+      const subRoll = (await ok<{ rollout: ReleaseRolloutRecord }>("models.release.rollout", {
+        releaseId: r1.id,
+        mode: "department",
+        departmentIds: [subTeam.id],
+      }, ada)).rollout;
+      // Rolling out overlapping parentDiv MUST be refused with 409 conflict!
+      assert.equal((await capability("models.release.rollout", {
+        releaseId: r1.id,
+        mode: "department",
+        departmentIds: [parentDiv.id],
+      }, ada)).status, 409, "Finding #7: overlapping parent/child department rollout must fail with 409 conflict");
+
+      // Roll out a second disjoint department (fin) on the SAME release, then roll back ONLY subRoll -> release stays rolling_out!
+      const finRoll = (await ok<{ rollout: ReleaseRolloutRecord }>("models.release.rollout", {
+        releaseId: r1.id,
+        mode: "department",
+        departmentIds: [fin.id],
+      }, ada)).rollout;
+      const partialRb = await ok<{ release: AiReleaseRecord }>("models.release.rollback", {
+        releaseId: r1.id,
+        rolloutId: subRoll.id,
+      }, ada);
+      assert.equal(partialRb.release.status, "rolling_out", "Finding #7: rolling back 1 of 2 active rollouts must keep release rolling_out");
+      await ok("models.release.rollback", { releaseId: r1.id, rolloutId: finRoll.id }, ada);
+
+      // A/B bounds + concurrent A/B conflict + losing candidate promotion block (Finding #9)!
+      const rAb = (await ok<{ release: AiReleaseRecord }>("models.release.propose", {
+        name: "AB Losing Candidate",
+        changes: { roles: { chat: { model: { connection: privateConn.id, model: "candidate-v2" } } } },
+      }, ada)).release;
+      await ok("models.release.replay", { releaseId: rAb.id }, ada);
+      const abRoll = (await ok<{ rollout: ReleaseRolloutRecord }>("models.release.rollout", {
+        releaseId: rAb.id,
+        mode: "ab",
+        ab: { baselineRate: 0.7, minimumDetectableEffect: 0.15 },
+      }, ada)).rollout;
+      assert.equal((await capability("models.release.rollout", {
+        releaseId: rAb.id,
+        mode: "ab",
+      }, ada)).status, 409, "Finding #7: second concurrent active A/B rollout must fail with 409 conflict");
+
+      assert.equal((await capability("models.release.ab.evaluate", {
+        rolloutId: abRoll.id,
+        addObservations: { baselineTrials: 10, baselineSuccesses: 15, candidateTrials: 10, candidateSuccesses: 5 },
+      }, ada)).status, 400, "Finding #9: successes > trials must be rejected with 400");
+
+      const nMin = abRoll.abConfig!.minSampleSizePerArm;
+      const loseEval = await ok<{ readyToCallWinner: boolean; winner: string }>("models.release.ab.evaluate", {
+        rolloutId: abRoll.id,
+        addObservations: {
+          baselineTrials: nMin,
+          baselineSuccesses: Math.round(nMin * 0.9),
+          candidateTrials: nMin,
+          candidateSuccesses: Math.round(nMin * 0.65),
+        },
+      }, ada);
+      assert.equal(loseEval.readyToCallWinner, true);
+      assert.equal(loseEval.winner, "baseline");
+      assert.equal((await capability("models.release.promote", { releaseId: rAb.id }, ada)).status, 412,
+        "Finding #9: promoting a statistically losing A/B candidate must be refused (412)");
+      await ok("models.release.rollback", { releaseId: rAb.id }, ada);
+      assert.equal((await capability("models.release.ab.evaluate", {
+        rolloutId: abRoll.id,
+        addObservations: { baselineTrials: 5, baselineSuccesses: 5, candidateTrials: 5, candidateSuccesses: 5 },
+      }, ada)).status, 412, "Finding #9: mutating observations on a closed A/B rollout must be refused (412)");
+
+      // -----------------------------------------------------------------------
+      // Finding #10: Org proposals.scan requires >=2 non-opted-out users & decide rejects double-decide (409)
+      // -----------------------------------------------------------------------
+      const pNow = Date.now();
+      for (let i = 0; i < 6; i++) {
+        await database.learning.addCapture({
+          id: `org-single-${i}-${pNow}`, workspace: "default", userId: "bob", departmentId: sales.id,
+          kind: "trajectory", app: "drive", captureMode: "structure_only", outcome: "accepted",
+          capabilityIds: ["drive.single.step"], objectTypes: ["Single User Pattern"], approvals: [],
+          timings: { startedAt: pNow, endedAt: pNow, durationMs: 1 }, audience: "org_wide",
+          sensitivityLabels: [], deletedSinceCapture: false, createdAt: pNow,
+        });
+      }
+      const orgScan1 = await ok<{ created: LearningProposalRecord[] }>("models.learning.proposals.scan", { targetScope: "organization" }, ada);
+      assert.ok(!orgScan1.created.some((p) => p.title.includes("Single User Pattern")),
+        "Finding #10: org skill proposal must NOT be created from a single user");
+
+      // Add 1 capture from a 2nd user (carol) -> now >= 2 distinct users -> proposal created!
+      await database.learning.addCapture({
+        id: `org-second-${pNow}`, workspace: "default", userId: "carol", departmentId: eng.id,
+        kind: "trajectory", app: "drive", captureMode: "structure_only", outcome: "accepted",
+        capabilityIds: ["drive.single.step"], objectTypes: ["Single User Pattern"], approvals: [],
+        timings: { startedAt: pNow, endedAt: pNow, durationMs: 1 }, audience: "org_wide",
+        sensitivityLabels: [], deletedSinceCapture: false, createdAt: pNow,
+      });
+      const orgScan2 = await ok<{ created: LearningProposalRecord[] }>("models.learning.proposals.scan", { targetScope: "organization" }, ada);
+      const orgProp = orgScan2.created.find((p) => p.title.includes("Single User Pattern"));
+      assert.ok(orgProp, "Finding #10: org skill proposal must be created once >=2 distinct users contribute");
+      await ok("models.learning.proposals.decide", { id: orgProp!.id, decision: "accept" }, ada);
+      assert.equal((await capability("models.learning.proposals.decide", { id: orgProp!.id, decision: "decline" }, ada)).status, 409,
+        "Finding #10: deciding an already-decided proposal must fail with 409 conflict");
+
+      // Finding #12: scopedAdmin (only models.process.manage) still refused on trace.read and asset.register
+      assert.equal((await capability("models.trace.list", {}, scopedAdmin)).status, 403);
+      assert.equal((await capability("models.asset.register", {
+        name: "Unauthorized", baseModel: "Qwen2.5-7B", baseLicense: "Apache-2.0",
+        sensitivityLabelId: "s", encryptedRef: "enc://x",
+      }, scopedAdmin)).status, 403);
+      void publicConn;
+    });
+
+  test(`${engine}: BP59 Small-Org Part S.1 Suppression (readiness.list & process.discover)`,
+    { skip: needsPostgres(engine), timeout: 60_000 }, async (context) => {
+      let dbVars: Record<string, string> = {};
+      if (engine === "postgres") {
+        pgServer ??= await startTestPostgres();
+        dbVars = { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pgServer.database() };
+      }
+      const srv = await accountsServer(context, {
+        ...dbVars,
+        WORKSPACE_TESTING: "1",
+        WORKSPACE_WORKER: "off",
+        WORKSPACE_MODULES: MODULES,
+      });
+      await srv.database.accounts.addAdministrator("ada@example.com", Date.now());
+      const ada = await srv.person("ada", "owner");
+      await srv.database.accounts.claimAdministrator("ada@example.com", "ada");
+      // Only 2 members (< 10)!
+      await srv.person("bob", "member");
+
+      // Finding #10: readiness.list MUST suppress exact confirmedSamples/preferencePairs counts when headcount < 10!
+      const smallReadiness = await srv.capability("models.learning.readiness.list", {}, ada);
+      assert.equal(smallReadiness.status, 200);
+      const body = smallReadiness.body as { suppressed: boolean; message?: string; cards: TaskReadinessCard[] };
+      assert.equal(body.suppressed, true, "Finding #10: readiness.list must suppress exact counts for org < 10 people");
+      assert.match(body.message ?? "", /Fewer than 10 people/);
+      assert.ok(body.cards.length >= 1);
+      assert.equal(body.cards[0]!.confirmedSamples, undefined, "Finding #10: confirmedSamples must be omitted when suppressed");
+      assert.equal(body.cards[0]!.preferencePairs, undefined, "Finding #10: preferencePairs must be omitted when suppressed");
+      assert.equal(body.cards[0]!.recommendation, "keep_fast_loop");
+
+      // Finding #12: models.process.discover must omit avgDurationMs in org < 10 people!
+      const smallDisc = await srv.capability("models.process.discover", { includeSimulated: false }, ada);
+      assert.equal(smallDisc.status, 200);
+      for (const proc of (smallDisc.body as { processes: ProcessCatalogEntry[] }).processes) {
+        for (const step of proc.steps) {
+          assert.equal(step.avgDurationMs, undefined, "Finding #12: discovered avgDurationMs must be omitted when headcount < 10");
+        }
       }
     });
 }

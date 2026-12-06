@@ -127,11 +127,12 @@ export function sqliteProcessOps(database: SqliteDatabase): ProcessOpsRepository
   const getAsset = sql("SELECT * FROM models_trained_assets WHERE workspace_id = ? AND id = ?");
   const putAsset = sql(`INSERT INTO models_trained_assets (
       workspace_id, id, name, base_model, base_license, sensitivity_label_id, encrypted_ref,
-      status, registered_by, promoted_by, retired_by, created_at
-    ) VALUES (${marks(12)})
+      status, registered_by, evaluated_by, evaluated_at, evaluation_ref, promoted_by, retired_by, created_at
+    ) VALUES (${marks(15)})
     ON CONFLICT (workspace_id, id) DO UPDATE SET
       name = excluded.name, sensitivity_label_id = excluded.sensitivity_label_id,
-      status = excluded.status, promoted_by = excluded.promoted_by, retired_by = excluded.retired_by`);
+      status = excluded.status, evaluated_by = excluded.evaluated_by, evaluated_at = excluded.evaluated_at,
+      evaluation_ref = excluded.evaluation_ref, promoted_by = excluded.promoted_by, retired_by = excluded.retired_by`);
 
   return repositoryOf<ProcessOpsRepository>(database, {
     listAiReleases: (workspace, status) =>

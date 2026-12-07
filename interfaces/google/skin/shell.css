@@ -52,7 +52,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover > .popover-trigger { display: flex; justify-content: center; align-items: center; padding: 4px; border: 0; border-radius: var(--ow-radius-6); background: transparent; font: inherit; color: var(--ow-color-on-surface-variant); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .popover > .popover-trigger:hover { background: var(--ow-color-state-hover); }
 .popover.open { z-index: 2; }
-.popover-positioner { z-index: 10; }
+.popover-positioner { z-index: 90; }
 .popover-items { min-width: 169px; padding: 6px 0; border-radius: var(--ow-radius-sm); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); text-align: start; }
 :root[data-theme="dark"] .popover-items { background: var(--ow-color-surface-tonal); border: 1px solid var(--ow-color-divider-soft); }
 .popover-items button, .popover-items a { display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--ow-control-height-36); padding: 6px 16px; border: 0; background: transparent; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); text-align: start; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }

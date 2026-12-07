@@ -95,7 +95,7 @@
 .nt-muted-list { padding: 0 0 12px; }
 .nt-muted-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 24px; }
 
-.nt-at-card { position: fixed; z-index: 55; bottom: 20px; inset-inline-end: 20px; width: min(380px, calc(100vw - 32px)); box-sizing: border-box; padding: 14px 16px; border-radius: var(--ow-radius-16);
+.nt-at-card { position: fixed; z-index: 35; bottom: 20px; inset-inline-end: 20px; width: min(380px, calc(100vw - 32px)); box-sizing: border-box; padding: 14px 16px; border-radius: var(--ow-radius-16);
   border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); color: var(--ow-color-on-surface); box-shadow: var(--ow-elevation-popup);
   display: flex; flex-direction: column; gap: 8px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 body.panel-open .nt-at-card { inset-inline-end: calc(var(--side-panel-width, 360px) + 20px); }

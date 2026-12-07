@@ -11,7 +11,7 @@
 .emb-picker button, .emb-editor button { font: inherit; cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .emb-picker button:focus-visible, .emb-editor button:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 .emb-picker button:disabled { cursor: default; color: var(--ow-color-on-surface-disabled); }
-.emb-search { display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: var(--ow-control-height-48); border: 1px solid transparent; border-radius: var(--ow-radius-pill); background: color-mix(in srgb, var(--ow-color-on-surface) 6%, var(--ow-color-surface-container)); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.emb-search { display: flex; align-items: center; gap: 12px; box-sizing: border-box; padding: 0 16px; min-height: var(--ow-control-height-48); border: 1px solid transparent; border-radius: var(--ow-radius-pill); background: color-mix(in srgb, var(--ow-color-on-surface) 6%, var(--ow-color-surface-container)); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .emb-search:focus-within { background: var(--ow-color-surface); box-shadow: var(--ow-elevation-search); }
 .emb-search input { min-width: 0; flex: 1; border: 0; outline: 0; box-shadow: none; background: transparent; color: inherit; font: inherit; }
 .emb-search input:focus { border: 0; box-shadow: none; }

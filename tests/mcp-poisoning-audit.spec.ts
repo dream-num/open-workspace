@@ -25,6 +25,7 @@ test.describe("BP66 MCP tool poisoning defense, verified presets, and audit acto
     for (const connector of await capability<{ id: string }[]>(request, "automation.admin.connector.list")) {
       await capability(request, "automation.admin.connector.remove", { id: connector.id });
     }
+    await startEmpty({ request });
   });
 
   test("Admin Connectors displays verified search presets, tool diff & poisoning alert gate, and Admin Audit filters by Acted by", async ({ page, request }) => {

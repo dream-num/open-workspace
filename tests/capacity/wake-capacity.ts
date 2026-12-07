@@ -55,6 +55,7 @@ interface CliOptions {
   modelMs: number;
   connection: number;
   interactive: number;
+  interactiveBoundMs: number;
   concurrency?: number;
   orgShare?: number;
   pool: number;
@@ -153,6 +154,7 @@ function parseArgs(argv: string[]): CliOptions {
   let modelMs = 15;
   let connection = 8;
   let interactive = 20;
+  let interactiveBoundMs = 250;
   let concurrency: number | undefined;
   let orgShare: number | undefined;
   let pool = 20;
@@ -174,6 +176,7 @@ function parseArgs(argv: string[]): CliOptions {
     else if (arg === "--model-ms") modelMs = Number(next());
     else if (arg === "--connection") connection = Number(next());
     else if (arg === "--interactive") interactive = Number(next());
+    else if (arg === "--interactive-bound-ms") interactiveBoundMs = Number(next());
     else if (arg === "--concurrency") concurrency = Number(next());
     else if (arg === "--org-share") orgShare = Number(next());
     else if (arg === "--pool") pool = Number(next());
@@ -188,7 +191,7 @@ function parseArgs(argv: string[]): CliOptions {
   const peopleList = peopleArg.split(",").map((part) => Number(part.trim())).filter((n) => Number.isInteger(n) && n > 0);
   if (!peopleList.length) throw new Error("At least one positive integer is required for --people.");
   if (!Number.isInteger(ticks) || ticks < 1) throw new Error("--ticks must be a positive integer.");
-  return { engines, peopleList, ticks, activeRate, triageActRate, modelMs, connection, interactive, concurrency, orgShare, pool, jsonOut, quiet };
+  return { engines, peopleList, ticks, activeRate, triageActRate, modelMs, connection, interactive, interactiveBoundMs, concurrency, orgShare, pool, jsonOut, quiet };
 }
 
 function round(value: number, decimals = 2): number {
@@ -729,7 +732,7 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
     assert.equal(result.wakes.idleWakesWithZeroCalls, result.wakes.idleWakes, `${engine}/${people}: every idle wake must return calls === 0`);
     assert.ok(result.tickWallMs.p95Ms < MINUTE_MS, `${engine}/${people}: p95 per-minute tick (${result.tickWallMs.p95Ms} ms) exceeded the 60,000 ms minute budget`);
     assert.ok(
-      result.interactive.underLoad.p95Ms <= result.interactive.baseline.p95Ms + options.modelMs * 2 + 250,
+      result.interactive.underLoad.p95Ms <= result.interactive.baseline.p95Ms + options.modelMs * 2 + options.interactiveBoundMs,
       `${engine}/${people}: interactive p95 (${result.interactive.underLoad.p95Ms} ms) degraded past baseline (${result.interactive.baseline.p95Ms} ms) + bound`,
     );
 

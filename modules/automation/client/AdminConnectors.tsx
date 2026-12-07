@@ -18,6 +18,27 @@ import { useLoaded } from "./api";
 import "./flows.css";
 import "./connectors.css";
 
+const PRESET_MESSAGES: Record<string, { name: string; description: string; regionNote: string }> = {
+  tavily: { name: "flows.connectors.preset.tavily.name", description: "flows.connectors.preset.tavily.description", regionNote: "flows.connectors.preset.tavily.regionNote" },
+  exa: { name: "flows.connectors.preset.exa.name", description: "flows.connectors.preset.exa.description", regionNote: "flows.connectors.preset.exa.regionNote" },
+  brave: { name: "flows.connectors.preset.brave.name", description: "flows.connectors.preset.brave.description", regionNote: "flows.connectors.preset.brave.regionNote" },
+  parallel: { name: "flows.connectors.preset.parallel.name", description: "flows.connectors.preset.parallel.description", regionNote: "flows.connectors.preset.parallel.regionNote" },
+  bocha: { name: "flows.connectors.preset.bocha.name", description: "flows.connectors.preset.bocha.description", regionNote: "flows.connectors.preset.bocha.regionNote" },
+  "alibaba-iqs": { name: "flows.connectors.preset.alibabaIqs.name", description: "flows.connectors.preset.alibabaIqs.description", regionNote: "flows.connectors.preset.alibabaIqs.regionNote" },
+};
+
+const REGION_MESSAGES: Record<string, string> = {
+  us: "flows.connectors.region.us",
+  eu: "flows.connectors.region.eu",
+  cn: "flows.connectors.region.cn",
+  "local-primary": "flows.connectors.region.localPrimary",
+};
+
+function formatRegionLabel(region: string, t: ReturnType<typeof useT>): string {
+  const key = REGION_MESSAGES[region.toLowerCase()];
+  return key ? t(key) : region;
+}
+
 /** Renders old-vs-new description & schema diffs, read-only escalation warnings, and prompt-injection findings (BP66). */
 export function ToolReviewDetails({
   operation,
@@ -252,28 +273,48 @@ function ConnectorList() {
     <p className="ad-lead">{t("flows.connectors.presetsLead")}</p>
     {presets.value && presets.value.length > 0 && (
       <div className="cn-presets-grid" aria-labelledby="cn-presets">
-        {presets.value.map((preset) => (
-          <div key={preset.id} className="cn-preset-card">
-            <div className="cn-preset-head">
-              <strong>{preset.name}</strong>
-              <span className="cn-status" data-state={preset.residency.allowed ? "allowed" : "off"}>
-                {preset.dataRegions.join(" / ")}
-              </span>
+        {presets.value.map((preset) => {
+          const presetMsg = PRESET_MESSAGES[preset.id];
+          const presetName = presetMsg ? t(presetMsg.name) : preset.name;
+          const presetDescription = presetMsg ? t(presetMsg.description) : preset.description;
+          const presetNote = presetMsg ? t(presetMsg.regionNote) : preset.regionNote;
+          const regionList = preset.dataRegions.map((entry) => formatRegionLabel(entry, t)).join(" / ");
+          const residencyWarning = preset.residency.warning
+            ? preset.residency.blockedByPolicy
+              ? t("flows.connectors.preset.warningBlocked", {
+                orgRegion: preset.residency.organizationRegion ? formatRegionLabel(preset.residency.organizationRegion, t) : t("flows.connectors.preset.restricted"),
+              })
+              : preset.residency.organizationRegion
+                ? t("flows.connectors.preset.warningCrossRegion", {
+                  regions: regionList,
+                  orgRegion: formatRegionLabel(preset.residency.organizationRegion, t),
+                  note: presetNote,
+                })
+                : preset.residency.warning
+            : undefined;
+          return (
+            <div key={preset.id} className="cn-preset-card">
+              <div className="cn-preset-head">
+                <strong>{presetName}</strong>
+                <span className="cn-status" data-state={preset.residency.allowed ? "allowed" : "off"}>
+                  {regionList}
+                </span>
+              </div>
+              <p className="fl-conn-sub">{presetDescription}</p>
+              {residencyWarning && (
+                <p className="cn-readonly-warn" role="status">{residencyWarning}</p>
+              )}
+              <button
+                type="button"
+                className="ad-button"
+                disabled={preset.residency.blockedByPolicy}
+                onClick={() => setEditing({ preset })}
+              >
+                {t("flows.connectors.usePreset", { name: presetName })}
+              </button>
             </div>
-            <p className="fl-conn-sub">{preset.description}</p>
-            {preset.residency.warning && (
-              <p className="cn-readonly-warn" role="status">{preset.residency.warning}</p>
-            )}
-            <button
-              type="button"
-              className="ad-button"
-              disabled={preset.residency.blockedByPolicy}
-              onClick={() => setEditing({ preset })}
-            >
-              {t("flows.connectors.usePreset", { name: preset.name })}
-            </button>
-          </div>
-        ))}
+          );
+        })}
       </div>
     )}
 

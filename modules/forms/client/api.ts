@@ -59,7 +59,20 @@ export interface PublicApiError {
   detail?: { reason?: string; reasons?: string[]; challenge?: PublicChallengePayload; issues?: { questionId?: string; message: string }[] };
 }
 
+export interface FormDepartmentOption {
+  id: string;
+  name: string;
+}
+
 export const formsApi = {
+  listDepartments: async (): Promise<FormDepartmentOption[]> => {
+    try {
+      const res = await callCapability<{ departments?: FormDepartmentOption[] } | FormDepartmentOption[]>("organization.department.list", {});
+      return Array.isArray(res) ? res : (res.departments ?? []);
+    } catch {
+      return [];
+    }
+  },
   list: (status?: string) => callCapability<{ forms: FormListItem[] }>("forms.form.list", status ? { status } : {}),
   get: (id: string) => callCapability<FormGetResult>("forms.form.get", { id }),
   create: (input: {

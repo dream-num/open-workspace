@@ -34,6 +34,9 @@ export function postgresForms(database: PostgresDatabase): FormsRepository {
     async listForms(on, workspaceId) {
       return (await on.query<FormDefinitionRow>('SELECT * FROM forms_definitions WHERE workspace_id = $1 ORDER BY updated_at DESC, id COLLATE "C" ASC', [workspaceId])).rows.map(formRowToStored);
     },
+    async listWorkspacesWithForms(on) {
+      return (await on.query<{ workspace_id: string }>('SELECT DISTINCT workspace_id FROM forms_definitions ORDER BY workspace_id COLLATE "C" ASC')).rows.map((r) => r.workspace_id);
+    },
     async listFormsByBaseFile(on, workspaceId, baseFileId) {
       return (await on.query<FormDefinitionRow>('SELECT * FROM forms_definitions WHERE workspace_id = $1 AND base_file_id = $2 ORDER BY created_at ASC, id COLLATE "C" ASC', [workspaceId, baseFileId])).rows.map(formRowToStored);
     },

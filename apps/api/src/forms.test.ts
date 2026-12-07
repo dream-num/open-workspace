@@ -1662,4 +1662,58 @@ copilotScenario("BP56 Security C: challenge HMAC & rate-limited /challenge (#5),
     answers: { "q-file": [bigUp.body] },
   }, bob);
   assert.equal(reuse.status, 400, "reusing an already-linked uploadId must be rejected");
+
+  // -------------------------------------------------------------------------
+  // Secondary department audience matching (departmentMemberUserIds covers primary + secondary!)
+  const primaryDept = await ok<{ id: string }>("organization.department.create", { name: "Primary Eng" }, ada);
+  const secondaryDept = await ok<{ id: string }>("organization.department.create", { name: "Secondary Security" }, ada);
+  await ok("organization.member.departments.set", {
+    userId: "bob",
+    primaryDepartmentId: primaryDept.id,
+    secondaryDepartmentIds: [secondaryDept.id],
+  }, ada);
+  await ok("organization.member.departments.set", {
+    userId: "carol",
+    primaryDepartmentId: primaryDept.id,
+    secondaryDepartmentIds: [],
+  }, ada);
+
+  const secDeptForm = await ok<FormDefinition>("forms.form.create", {
+    title: "Security Taskforce Survey",
+    sections: [{ id: "s1", title: "Main", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{ id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Status", required: true }],
+  }, ada);
+  await ok("forms.form.publish", {
+    id: secDeptForm.id,
+    audience: { kind: "departments", departments: [{ departmentId: secondaryDept.id, includeDescendants: false }] },
+  }, ada);
+
+  // Carol (not in secondaryDept) is refused with 403!
+  const carolSecDenied = await capability("forms.response.submit", {
+    formId: secDeptForm.id,
+    answers: { q1: "Should fail" },
+  }, carol);
+  assert.equal(carolSecDenied.status, 403, "member outside target secondary department must be refused");
+
+  // Bob (member via SECONDARY department) CAN read & submit cleanly!
+  const bobSecSub = await ok<{ response: FormResponseView }>("forms.response.submit", {
+    formId: secDeptForm.id,
+    answers: { q1: "Secondary dept member submitted" },
+  }, bob);
+  assert.equal(bobSecSub.response.answers.q1, "Secondary dept member submitted");
+
+  // -------------------------------------------------------------------------
+  // BP21 Legal Hold protection on form responses!
+  const hold = await ok<{ id: string }>("admin.retention.hold.create", {
+    name: "Forms Audit Hold",
+    app: "forms",
+    targetResources: [secDeptForm.id],
+    reason: "Preserve security survey responses during audit",
+  }, ada);
+  const heldDelete = await capability("forms.response.delete", { id: bobSecSub.response.id }, ada);
+  assert.equal(heldDelete.status, 403, "deleting a form response covered by an active BP21 legal hold must be refused");
+
+  await ok("admin.retention.hold.release", { id: hold.id, reason: "Audit completed" }, ada);
+  const unheldDelete = await ok<{ deleted: boolean }>("forms.response.delete", { id: bobSecSub.response.id }, ada);
+  assert.equal(unheldDelete.deleted, true, "deleting form response succeeds after BP21 legal hold is released");
 });

@@ -24,6 +24,7 @@ import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { BASE_RECORD_LOCKS, OFFICE_FORMS_PORT } from "@open-workspace/server-core/office-tables";
 import { ORGANIZATION_ROLES } from "@open-workspace/server-core/org-roles";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
+import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { formsAiFeatures, formsModelUses } from "./ai.ts";
 import { formCapabilities } from "./capabilities.ts";
@@ -161,6 +162,7 @@ export const forms: ServerModule = {
       MALWARE_SCANNER,
       SERVER_SKILLS,
       REGION_POLICY,
+      { ...RETENTION_PORT, lookup: "on-use" },
     ],
     configuration: translateSettings(formsSettings, { "zh-CN": settingsZhCN }),
     events: [...allFormEvents],
@@ -359,9 +361,27 @@ export const forms: ServerModule = {
       notifications,
       models,
       malwareScanner: services.find(MALWARE_SCANNER),
+      retention: () => services.find(RETENTION_PORT),
       sealer: formsSealer,
       signingKey: formsSigningKey,
+      now: context.now,
     });
+
+    const RETENTION_SWEEP_MS = 60 * 60 * 1000;
+    let retentionSweeper: NodeJS.Timeout | undefined;
+    if (context.config.worker !== "off" && repository.listWorkspacesWithForms) {
+      retentionSweeper = setInterval(() => {
+        void repository
+          .listWorkspacesWithForms!()
+          .then(async (workspaces) => {
+            for (const workspaceId of workspaces) {
+              await service.sweepRetention(workspaceId).catch(() => undefined);
+            }
+          })
+          .catch(() => undefined);
+      }, RETENTION_SWEEP_MS);
+      retentionSweeper.unref();
+    }
 
     registerFormsRoutes({
       app: context.app,
@@ -373,6 +393,12 @@ export const forms: ServerModule = {
     return {
       status: () => ({ ready: true }),
       capabilities: formCapabilities(service, models),
+      async close() {
+        if (retentionSweeper) {
+          clearInterval(retentionSweeper);
+          retentionSweeper = undefined;
+        }
+      },
     };
   },
 };

@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
@@ -12,6 +12,7 @@ import {
   evaluateFormPath,
   evaluateSignInRequirement,
   FORM_KIND,
+  FORM_RESPONSE_RESOURCE_TYPE,
   formEvents,
   formatAnswerForSheet,
   neutralizeSpreadsheetFormula,
@@ -51,6 +52,7 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { OfficeFormsPort } from "@open-workspace/server-core/office-tables";
 import type { OrganizationRolesPort } from "@open-workspace/server-core/org-roles";
+import type { RetentionPort } from "@open-workspace/server-core/retention";
 import { draftFormWithModel, suggestQuestionsWithModel, summarizeResponsesWithModel } from "./ai.ts";
 import { FormsPublicRateLimiter, generateLocalChallenge, hashClientIp, verifyChallengeToken } from "./challenge.ts";
 import type { FormsRepository, StoredForm, StoredFormResponse } from "./repository.ts";
@@ -75,6 +77,7 @@ export interface FormsServiceOptions {
   notifications?: Notifications;
   models?: ModelService;
   malwareScanner?: MalwareScanner;
+  retention?: () => RetentionPort | undefined;
   sealer: Sealer;
   signingKey: () => Buffer;
   now?: () => number;
@@ -391,7 +394,19 @@ export function createFormsService(options: FormsServiceOptions) {
         return audience.orgRoleIds.some((rid) => held.has(rid));
       }
       case "departments": {
-        if (context.actor.kind === "service" || !audience.departments?.length || !memberships?.departmentChain) return false;
+        if (context.actor.kind === "service" || !audience.departments?.length || !memberships) return false;
+        if (memberships.departmentMemberUserIds) {
+          for (const target of audience.departments) {
+            const members = await memberships.departmentMemberUserIds(
+              form.workspaceId,
+              target.departmentId,
+              target.includeDescendants,
+            );
+            if (members.includes(userId)) return true;
+          }
+          return false;
+        }
+        if (!memberships.departmentChain) return false;
         const chain = await memberships.departmentChain(form.workspaceId, { user: userId });
         if (!chain.length) return false;
         const leaf = chain[chain.length - 1];
@@ -1689,6 +1704,23 @@ export function createFormsService(options: FormsServiceOptions) {
       if (stored.recordLocked) {
         throw new WorkspaceError("forbidden", "This response is locked read-only (graded quiz or closed form) and cannot be deleted.");
       }
+      const retentionPort = options.retention?.();
+      if (retentionPort) {
+        const holdDecision = await retentionPort.canDeleteByPolicy(context, {
+          app: "forms",
+          resourceId: stored.id,
+          containerId: form.id,
+          ...(stored.respondentUserId ? { userIds: [stored.respondentUserId] } : {}),
+          createdAt: stored.createdAt,
+          asOf: now(),
+        });
+        if (!holdDecision.allowed && holdDecision.blockedBy === "hold") {
+          throw new WorkspaceError(
+            "forbidden",
+            holdDecision.reason ?? "This form response is preserved by an active legal hold and cannot be deleted.",
+          );
+        }
+      }
 
       const ownerId = await resolveBaseOwnerId(form.workspaceId, form.baseFileId, form.createdBy);
       await officeForms.deleteRecordScoped({
@@ -1711,6 +1743,90 @@ export function createFormsService(options: FormsServiceOptions) {
 
       await syncLinkedSheetIfConfigured(form, context);
       return { deleted: true, id: responseId };
+    },
+
+    async sweepRetention(
+      workspaceId: string,
+      atMs = now(),
+    ): Promise<{ inspected: number; preserved: number; purged: number }> {
+      const retentionPort = options.retention?.();
+      if (!retentionPort) {
+        // Fail closed: never purge responses when BP21 retention / legal holds service is unavailable.
+        return { inspected: 0, preserved: 0, purged: 0 };
+      }
+      const sysContext: ExecutionContext = {
+        workspace: workspaceId,
+        role: "admin",
+        actor: SYSTEM_ACTOR,
+        scopes: ["read", "write"],
+        channel: "automation",
+        requestId: randomUUID(),
+      };
+      const allForms = await repository.listForms(workspaceId);
+      let inspected = 0;
+      let preserved = 0;
+      let purged = 0;
+
+      for (const form of allForms) {
+        const pol = await effectivePolicy(workspaceId, form.createdBy);
+        const days = Math.max(1, pol.retentionDefaultDays.value);
+        const cutoff = atMs - days * 86_400_000;
+        const responses = await repository.listResponses(workspaceId, form.id, { limit: 500 });
+        const expired = responses.filter((r) => r.createdAt <= cutoff);
+        if (!expired.length) continue;
+
+        const ownerId = await resolveBaseOwnerId(form.workspaceId, form.baseFileId, form.createdBy);
+        let formPurged = false;
+        for (const r of expired) {
+          inspected += 1;
+          const decision = await retentionPort.canDeleteByPolicy(sysContext, {
+            app: "forms",
+            resourceId: r.id,
+            containerId: form.id,
+            ...(r.respondentUserId ? { userIds: [r.respondentUserId] } : {}),
+            createdAt: r.createdAt,
+            asOf: atMs,
+          });
+          if (!decision.allowed) {
+            preserved += 1;
+            continue;
+          }
+          if (r.recordLocked) {
+            const ownerCaller = callerOf(ownerContextOf(form.workspaceId, ownerId, sysContext));
+            await officeForms.setRecordsReadOnly(ownerCaller, form.baseFileId, form.tableId, [r.baseRecordId], false).catch(() => undefined);
+          }
+          await officeForms.deleteRecordScoped({
+            workspace: form.workspaceId,
+            baseFileId: form.baseFileId,
+            tableId: form.tableId,
+            ownerId,
+            recordId: r.baseRecordId,
+            context: sysContext,
+          }).catch(() => undefined);
+
+          await repository.atomically(async (store) => {
+            await store.deleteResponse(workspaceId, r.id);
+            await events?.publish(sysContext, formEvents.responseDeleted.type, {
+              formId: form.id,
+              responseId: r.id,
+              baseRecordId: r.baseRecordId,
+            }, { subject: r.id });
+          });
+
+          await retentionPort.recordPolicyDeletion(sysContext, {
+            app: "forms",
+            resourceType: FORM_RESPONSE_RESOURCE_TYPE,
+            resourceId: r.id,
+            count: 1,
+          }).catch(() => undefined);
+          purged += 1;
+          formPurged = true;
+        }
+        if (formPurged) {
+          await syncLinkedSheetIfConfigured(form, sysContext).catch(() => undefined);
+        }
+      }
+      return { inspected, preserved, purged };
     },
 
     async getSummary(context: ExecutionContext, formId: string): Promise<FormResponseSummary> {

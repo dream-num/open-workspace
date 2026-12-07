@@ -89,8 +89,8 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
     if (input.from !== undefined && input.to !== undefined && input.from >= input.to)
       throw new WorkspaceError("invalid_input", "The end of a search period must follow its start.");
     if (input.place && input.place.workspace !== context.workspace) throw new WorkspaceError("invalid_input", "The search place must belong to this organization.");
-    // The shared service's allowlist and graph entities contain indexed resources only. No personal provider receives their query.
-    if (shared || input.entity || !queries.size) return index.search(input, context, shared);
+    // The shared service's allowlist, graph entities, and bitemporal historical queries (`asOf`/`knownAt`) run against indexed resources only.
+    if (shared || input.entity || input.asOf !== undefined || input.knownAt !== undefined || !queries.size) return index.search(input, context, shared);
     if (!input.query.trim()) return { passages: [] };
     const { workspace } = context;
     const off = await disabled(workspace);
@@ -174,7 +174,20 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
       }));
       for (const hit of batch) if (hit) reopened.push(hit);
     }
-    return { passages: reopened, ...(unavailable.size ? { unavailableModules: [...unavailable].sort() } : {}), ...(pending.length ? { nextCursor: "sources." + signed(label, pending) } : {}) };
+    // Pass through any open conflicts discovered on indexed hits.
+    let conflicts: KnowledgeSearchPage["conflicts"];
+    let facts: KnowledgeSearchPage["facts"];
+    const indexedPage = await index.search({ ...input, limit: 1 }, context).catch(() => undefined);
+    if (indexedPage?.conflicts?.length) {
+      conflicts = indexedPage.conflicts;
+      facts = indexedPage.facts;
+    }
+    return {
+      passages: reopened,
+      ...(unavailable.size ? { unavailableModules: [...unavailable].sort() } : {}),
+      ...(pending.length ? { nextCursor: "sources." + signed(label, pending) } : {}),
+      ...(conflicts ? { conflicts, ...(facts ? { facts } : {}) } : {}),
+    };
   }
   return { search, get, evidence };
 }

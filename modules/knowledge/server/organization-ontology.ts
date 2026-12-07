@@ -100,7 +100,8 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
     return { types, relations };
   }
   async function getMapped(term: OntologyMapping, example: EntityReference, context: ExecutionContext) {
-    const entity = await graph.get(example.id ? { id: example.id } : { ...example, type: term.source }, context);
+    const temporal = { ...(example.asOf !== undefined ? { asOf: example.asOf } : {}), ...(example.knownAt !== undefined ? { knownAt: example.knownAt } : {}) };
+    const entity = await graph.get(example.id ? { id: example.id, ...temporal } : { ...example, type: term.source }, context);
     if (entity.type !== term.source || term.topic && entity.name !== term.topic) throw missing();
     return entity;
   }

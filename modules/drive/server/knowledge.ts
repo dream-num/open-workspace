@@ -113,7 +113,30 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
         }));
       }
       passages.unshift({ key: "name", anchor: { kind: "file" }, language: "und", text: file.name });
-      return { resource, places, revision, updatedAt: file.modifiedAt, passages, checkpoint };
+      return { resource, places, revision, documentVersion: revision, updatedAt: file.modifiedAt, passages, checkpoint };
+    },
+    async retainedVersions(context, resources) {
+      const result = new Map<string, ReadonlySet<string> | "all">();
+      for (const ref of resources) {
+        if (!current(ref, context.workspace)) continue;
+        const versions = await store.fileVersions(context.workspace, ref.id);
+        if (!versions.length) {
+          result.set(ref.id, "all");
+        } else {
+          const retained = new Set<string>();
+          for (const v of versions) {
+            retained.add(v.id);
+            retained.add(String(v.versionNumber));
+            retained.add(String(v.contentRevision));
+            retained.add(String(v.createdAt));
+          }
+          // Current revision is always retained alongside explicit file versions.
+          const saved = await metadata(ref);
+          if (saved) retained.add(saved.revision);
+          result.set(ref.id, retained);
+        }
+      }
+      return result;
     },
     async readableRevisions(context, resources, mode) {
       // Reach uses the listing's live grants and shared-drive rules. Every candidate's real ancestors

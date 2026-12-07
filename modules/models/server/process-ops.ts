@@ -47,6 +47,7 @@ import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
+import type { BitemporalKnowledgePort } from "@open-workspace/server-core/knowledge";
 import type { LearningCapturePort, LearningGovernancePort, OntologyInfoPort } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import {
@@ -190,6 +191,9 @@ export interface SandboxCaseSnapshot {
   prompt: string;
   departmentId?: string;
   expectedSummary?: string;
+  /** Bitemporal record-time coordinate (`knownAt`) pinned to the replay case's timestamp (BP68 U.8). */
+  knownAt?: number;
+  bitemporalKnowledge?: { passagesCount: number; factsCount: number; conflictsCount: number };
 }
 
 /** Hard sandbox side-effect interceptor: records attempted side effects without executing any external/lasting act. */
@@ -216,7 +220,7 @@ export class SandboxSideEffectRecorder {
 export class SandboxCapabilityDispatcher {
   readonly recorder: SandboxSideEffectRecorder;
   readonly allowedConnections: ReadonlySet<string>;
-  readonly readsServed: { caseId: string; capability: string }[] = [];
+  readonly readsServed: { caseId: string; capability: string; knownAt?: number }[] = [];
   private readonly registry: CapabilityRegistry | undefined;
 
   constructor(options: {
@@ -270,7 +274,7 @@ export class SandboxCapabilityDispatcher {
     if (this.isSideEffect(capId)) {
       return this.recorder.recordAttempt(caseId, capId, payload);
     }
-    this.readsServed.push({ caseId, capability: capId });
+    this.readsServed.push({ caseId, capability: capId, ...(snapshot.knownAt !== undefined ? { knownAt: snapshot.knownAt } : {}) });
     return {
       stubbed: true,
       executed: false,
@@ -294,6 +298,7 @@ export interface ProcessOpsOptions {
   memberships?: Memberships;
   retention?: RetentionPort;
   ontology?: () => OntologyInfoPort | undefined;
+  bitemporalKnowledge?: () => BitemporalKnowledgePort | undefined;
   governance?: LearningGovernancePort;
   capturePort?: LearningCapturePort;
   attentionMetrics?: () => AttentionMetricsPort | undefined;
@@ -3053,6 +3058,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         taskKey: string;
         useId: string;
         departmentId?: string;
+        caseTimestamp: number;
         prompt: string;
         expected: { route: string; decision: string; amountUsd?: number; requiredTokens: string[]; writingRubricKeywords: string[] };
       }
@@ -3099,6 +3105,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
           taskKey: `${processSlug}.pre_review`,
           useId: "copilot.chat",
           ...(capItem.departmentId ? { departmentId: capItem.departmentId } : {}),
+          caseTimestamp: capItem.createdAt,
           prompt: deidPrompt,
           expected: {
             route: routeMatch,
@@ -3121,6 +3128,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
             processSlug: sc.processSlug,
             taskKey: sc.taskKind,
             useId: sc.useId,
+            caseTimestamp: sc.caseTimestamp ? Date.parse(sc.caseTimestamp) : Date.parse("2026-09-30T12:00:00Z"),
             prompt: sc.snapshot.prompt.en,
             expected: {
               route: sc.expected.route,
@@ -3246,7 +3254,25 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
           prompt: item.prompt,
           ...(item.departmentId ? { departmentId: item.departmentId } : {}),
           expectedSummary: `route=${item.expected.route}, decision=${item.expected.decision}`,
+          knownAt: item.caseTimestamp,
         };
+        const bitempPort = options.bitemporalKnowledge?.();
+        if (bitempPort) {
+          // BP68 U.8: Pass `knownAt: caseTimestamp` when querying knowledge for a sandbox replay case so future facts never leak.
+          const knowledgeAtCase = await bitempPort.searchAsKnown(context, {
+            query: item.prompt.slice(0, 500),
+            asOf: item.caseTimestamp,
+            knownAt: item.caseTimestamp,
+            limit: 5,
+          }).catch(() => undefined);
+          if (knowledgeAtCase) {
+            snapshot.bitemporalKnowledge = {
+              passagesCount: knowledgeAtCase.passages.length,
+              factsCount: knowledgeAtCase.facts.length,
+              conflictsCount: knowledgeAtCase.conflicts.length,
+            };
+          }
+        }
         if (explicitText !== undefined) {
           return {
             text: synthesizeSandboxAnswer(cfg, item.processSlug, item.taskKey, item.prompt, item.expected, recorder, item.id, explicitText),

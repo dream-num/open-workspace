@@ -731,6 +731,7 @@ const factSubjectSchema = object({
 
 export const knowledgeBitemporalCapabilities = {
   recordFact: {
+    id: "knowledge.fact.record",
     version: 1, module: "knowledge", kind: "command", effect: "write", execution: "inline", idempotent: false, openWorld: false, audited: true,
     requires: { scopes: ["read", "write"] }, channels: ["http", "mcp", "cli", "automation"],
     acts: [{ act: "edit", resource: "knowledge.entity" }],
@@ -796,6 +797,7 @@ export const knowledgeBitemporalCapabilities = {
     output: object({ conflicts: { type: "array", items: knowledgeConflictSchema } }),
   },
   resolveConflict: {
+    id: "knowledge.conflict.resolve",
     version: 1, module: "knowledge", kind: "command", effect: "write", execution: "inline", idempotent: false, openWorld: false, audited: true,
     requires: { scopes: ["read", "write"] }, channels: ["http", "mcp", "cli"],
     leftOut: { automation: "Resolving conflicting knowledge facts requires a human entity type owner or knowledge administrator decision." },
@@ -812,6 +814,7 @@ export const knowledgeBitemporalCapabilities = {
     output: object({ conflict: knowledgeConflictSchema, winningFact: bitemporalFactSchema }, ["conflict"]),
   },
   erasePerson: {
+    id: "knowledge.person.erase",
     version: 1, module: "knowledge", kind: "command", effect: "destructive", execution: "inline", idempotent: true, openWorld: false, audited: true,
     administrative: true, requires: { scopes: ["write"] }, channels: ["http", "cli"], leftOut: administrationLeftOut,
     acts: [{ act: "delete", resource: "knowledge.entity" }],

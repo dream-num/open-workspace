@@ -1319,4 +1319,6 @@ export default {
   "copilot.sight.adminDepartment": "Admin department: {id}",
   "copilot.sight.adminGroup": "Admin group: {id}",
   "copilot.sight.adminRole": "Admin role: {id}",
+  "copilot.answer.copy": "Copy answer",
+  "copilot.answer.copied": "Copied",
 } satisfies Record<string, string>;

@@ -8,7 +8,10 @@ import { UserText } from "@open-workspace/client-core/text";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { ADMIN_CONTEXT_PROVIDER, clearSecretaryFocus, consumeSecretaryPrompt, describeSurface, insertSurfaceDraft, providerId, surfaceDraftTarget, surfaceGeneration, watchSecretaryRequests, watchSurface } from "@open-workspace/client-core/surface";
-import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
+import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
+import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
+import { Build, CircleAlert, CircleCheck, Clock3, Copy, Mic, ProgressActivity, Send, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { capability, useAvailability, useOffered } from "./availability";
 import { DocCondense } from "./DocCondense";
@@ -171,7 +174,7 @@ function ReadAloud({ run, owner }: { run: RunView; owner: symbol }) {
   </p>;
 }
 
-function TurnView({ turn, target, store, sourceLabels }: { turn: Turn; target: boolean; store: typeof conversationStore; sourceLabels?: ReadonlyMap<string, SourceOption> }) {
+function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { turn: Turn; target: boolean; store: typeof conversationStore; sourceLabels?: ReadonlyMap<string, SourceOption>; showFeedbackRequest?: boolean }) {
   const { say, answer } = store;
   const t = useT();
   const { run } = turn;
@@ -191,6 +194,11 @@ function TurnView({ turn, target, store, sourceLabels }: { turn: Turn; target: b
   }, [scoped, run.id, store]);
   const [draftResult, setDraftResult] = useState<"used" | "full">();
   const [applied, setApplied] = useState<"saving" | "done" | "changed" | "failed">();
+  const [copiedAnswer, setCopiedAnswer] = useState(false);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => {
+    if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
+  }, []);
   // Reworded text goes in place of the selection, or below it as a second version (BP19, GEN-004).
   const [placed, setPlaced] = useState<"replace" | "below">("replace");
   const { passage, title, box, summary } = turn;
@@ -224,6 +232,7 @@ function TurnView({ turn, target, store, sourceLabels }: { turn: Turn; target: b
         await callCapability(capability("office.slide.change"), { id: title.id, slide: title.slideId, change: "set_title", text: run.answer, expectedRevision: title.revision }, { idempotencyKey: "copilot-title:" + run.id });
       } else if (passage) await callCapability(capability("office.doc.write"), { id: passage.id, range: passage.range, mode: "selection", text: run.answer }, { idempotencyKey: "copilot-passage:" + run.id });
       setApplied("done");
+      void recordImplicitFeedbackSignal(run.id, "inserted", "copilot_answer");
     } catch { setApplied("failed"); }
   }
   const working = run.state === "running" || run.state === "waiting";
@@ -256,11 +265,45 @@ function TurnView({ turn, target, store, sourceLabels }: { turn: Turn; target: b
       ? applied === "done" ? "copilot.slide.applied" : applied === "changed" ? "copilot.slide.selectionChanged" : "copilot.slide.applyFailed"
       : applied === "done" ? "copilot.doc.applied" : applied === "changed" ? "copilot.doc.selectionChanged" : "copilot.doc.applyFailed")}</p>}
     {run.state === "done" && run.answer.trim() && turn.draftTarget && turn.draftTarget === surfaceDraftTarget() && draftResult !== "used" &&
-      <button type="button" className="cp-chip" onClick={() => setDraftResult(insertSurfaceDraft(turn.draftTarget!, run.answer) ? "used" : "full")}>{t("copilot.chat.insertReply")}</button>}
+      <button type="button" className="cp-chip" onClick={() => {
+        const ok = insertSurfaceDraft(turn.draftTarget!, run.answer);
+        setDraftResult(ok ? "used" : "full");
+        if (ok) void recordImplicitFeedbackSignal(run.id, "inserted", "copilot_answer");
+      }}>{t("copilot.chat.insertReply")}</button>}
     {draftResult && <p role="status">{t(draftResult === "used" ? "copilot.chat.insertedReply" : "copilot.chat.replyTooLong")}</p>}
     <UsedSkills run={run}/>
     <SourceCitations citations={run.sourceCitations} sources={sourceLabels}/>
-    {!working && !dismissed && run.answer.trim() && <ReadAloud run={run} owner={store.voiceOwner}/>}
+    {!working && !dismissed && run.answer.trim() && <>
+      <div className="cp-turn-actions">
+        <ReadAloud run={run} owner={store.voiceOwner}/>
+        <button
+          type="button"
+          className="cp-icon cp-copy-answer"
+          aria-label={t("copilot.answer.copy")}
+          title={t(copiedAnswer ? "copilot.answer.copied" : "copilot.answer.copy")}
+          data-testid="copilot-copy-answer"
+          onClick={() => {
+            void navigator.clipboard?.writeText(run.answer).catch(() => undefined);
+            setCopiedAnswer(true);
+            if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
+            copyTimerRef.current = window.setTimeout(() => {
+              setCopiedAnswer(false);
+              copyTimerRef.current = undefined;
+            }, 2000);
+            void recordImplicitFeedbackSignal(run.id, "copied", "copilot_answer");
+          }}
+        >
+          <Copy size={18} aria-hidden="true"/>
+        </button>
+      </div>
+      <AiFeedbackControls outputId={run.id} outputKind="copilot_answer"/>
+      {showFeedbackRequest && <AiFeedbackRequestBar
+        outputId={run.id}
+        outputKind="copilot_answer"
+        featureId="copilot"
+        skillId={run.skills?.[0]?.id}
+      />}
+    </>}
     {turn.ask && <div className="cp-ask" role="alertdialog" aria-label={t("copilot.ask.title")}>
       <p className="cp-ask-title">{t("copilot.ask.title")}</p>
       <p className="cp-ask-what"><code>{turn.ask.capability}</code></p>
@@ -570,7 +613,33 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
   const voiceSelection = going ? [] : turnSources.selected;
   const privateRecorder = privateThread && !submitting && (going || turnSources.ready)
     ? privateThread.recorder(voiceSelection, () => setSelected(previous => previous.filter(item => !voiceSelection.includes(item)))) : null;
-  const turnEntry = (turn: Turn) => <TurnView key={turn.run.id} turn={turn} store={store} sourceLabels={privateThread ? turnSources.available : undefined} target={Boolean(turn.run.target && !open.has(turn.run.target.resource.id))}/>;
+  // Mount the Level 3 inline feedback request bar ONLY on the single latest completed turn or
+  // proactive notice in the thread to avoid N+1 prompt lookups and wasted daily quota.
+  let latestFeedbackTarget: { kind: "turn" | "notice"; id: string; at: number } | undefined;
+  for (const turn of conversation.turns) {
+    const working = turn.run.state === "running" || turn.run.state === "waiting";
+    const dismissed = turn.proofreading === "dismissed" || turn.summaryDiscarded;
+    if (!working && !dismissed && turn.run.answer.trim()) {
+      if (!latestFeedbackTarget || turn.run.startedAt >= latestFeedbackTarget.at) {
+        latestFeedbackTarget = { kind: "turn", id: turn.run.id, at: turn.run.startedAt };
+      }
+    }
+  }
+  if (privateThread) {
+    for (const notice of privateThread.notices) {
+      if (!latestFeedbackTarget || notice.at >= latestFeedbackTarget.at) {
+        latestFeedbackTarget = { kind: "notice", id: notice.id, at: notice.at };
+      }
+    }
+  }
+  const turnEntry = (turn: Turn) => <TurnView
+    key={turn.run.id}
+    turn={turn}
+    store={store}
+    sourceLabels={privateThread ? turnSources.available : undefined}
+    target={Boolean(turn.run.target && !open.has(turn.run.target.resource.id))}
+    showFeedbackRequest={latestFeedbackTarget?.kind === "turn" && latestFeedbackTarget.id === turn.run.id}
+  />;
   const entries = conversation.turns.map(turn => ({ at: turn.run.startedAt, node: turnEntry(turn) }));
   if (privateThread) {
     for (const notice of privateThread.notices) entries.push({ at: notice.at, node: <article key={`notice-${notice.id}`} className="cp-agent-notice" aria-label={t("copilot.private.notice")}>
@@ -605,6 +674,15 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
         <a href={notice.meetingRecap.link}>{t("copilot.private.recapOpenMinutes")}</a>
       </div>}
       {notice.request && <a href={requestPage(notice.request)}>{t("copilot.work.openRequest")}</a>}
+      <AiFeedbackControls
+        outputId={notice.id}
+        outputKind={notice.minutes || notice.meetingRecap ? "meeting_minutes" : "proactive_message"}
+      />
+      {latestFeedbackTarget?.kind === "notice" && latestFeedbackTarget.id === notice.id && <AiFeedbackRequestBar
+        outputId={notice.id}
+        outputKind={notice.minutes || notice.meetingRecap ? "meeting_minutes" : "proactive_message"}
+        featureId={notice.minutes || notice.meetingRecap ? "minutes" : "copilot"}
+      />}
     </article> });
     entries.sort((left, right) => left.at - right.at);
   }
@@ -734,7 +812,10 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
       </div>}
       {entries.map(entry => entry.node)}
       {conversation.turns.length > 0 && !blocked && !going && !setupStore && inlineDocument(active.resolved) && active.resolved?.resources[0]?.may.edit && <div className="cp-suggestions">
-        <button type="button" className="cp-chip" onClick={() => send(t("copilot.suggest.inlineDocumentSummary"), "text", "inlineDocumentSummary")}>{t("copilot.doc.refreshSummary")}</button>
+        <button type="button" className="cp-chip" onClick={() => {
+          if (last?.run.id) void recordImplicitFeedbackSignal(last.run.id, "regenerated", "copilot_answer");
+          send(t("copilot.suggest.inlineDocumentSummary"), "text", "inlineDocumentSummary");
+        }}>{t("copilot.doc.refreshSummary")}</button>
       </div>}
       {conversation.turns.length > 0 && !blocked && !going && !setupStore && chatShortcuts.length > 0 && <div className="cp-suggestions">
         {chatShortcuts.map(key => <button key={key} type="button" className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text", surfaceAction(key)?.action)}>{t(`copilot.suggest.${key}`)}</button>)}

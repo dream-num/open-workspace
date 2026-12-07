@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
+import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
+import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { isTrashed, type WorkspaceFile } from "@open-workspace/client-core/model";
@@ -89,6 +92,7 @@ export function DocDraft({ doc, onClose }: { doc: OpenDoc; onClose(): void }) {
   async function ask() {
     const now = docRevisionNow(doc);
     if ("reason" in now) { setError(t(now.reason)); return; }
+    const regenerating = Boolean(draft);
     setBusy("drafting");
     setError(undefined);
     try {
@@ -98,6 +102,7 @@ export function DocDraft({ doc, onClose }: { doc: OpenDoc; onClose(): void }) {
         ...(sample ? { sample: sample.id } : {}),
         ...(sources.length ? { sources } : {}),
       });
+      if (regenerating) void recordImplicitFeedbackSignal(doc.id, "regenerated", "generated_doc");
       setDraft({
         blocks: answer.draft.blocks, sample: answer.sample, notices: answer.notices,
         revision: now.revision, ...(now.beforeParagraph ? { beforeParagraph: now.beforeParagraph } : {}),
@@ -115,6 +120,7 @@ export function DocDraft({ doc, onClose }: { doc: OpenDoc; onClose(): void }) {
         id: doc.id, blocks: draft.blocks, mode, expectedRevision: draft.revision,
         ...(mode === "insert" && draft.beforeParagraph ? { beforeParagraph: draft.beforeParagraph } : {}),
       });
+      void recordImplicitFeedbackSignal(doc.id, "inserted", "generated_doc");
       setPlaced(mode);
     } catch (failure) { setError(message(failure)); }
     setBusy(undefined);
@@ -123,6 +129,8 @@ export function DocDraft({ doc, onClose }: { doc: OpenDoc; onClose(): void }) {
   if (placed) return <section className="cp-plan" aria-label={t("copilot.docDraft.title")}>
     <h2 className="cp-plan-title">{t("copilot.docDraft.title")}</h2>
     <p role="status">{t(placed === "replace" ? "copilot.docDraft.replaced" : "copilot.docDraft.inserted")}</p>
+    <AiFeedbackControls outputId={doc.id} outputKind="generated_doc"/>
+    <AiFeedbackRequestBar outputId={doc.id} outputKind="generated_doc" featureId="office"/>
     <button type="button" className="cp-chip" onClick={onClose}>{t("copilot.deck.close")}</button>
   </section>;
 
@@ -140,6 +148,8 @@ export function DocDraft({ doc, onClose }: { doc: OpenDoc; onClose(): void }) {
       {draft.blocks.map((block, index) => <PreviewBlock key={index} block={block}/>)}
       {draft.sample && <p className="cp-plan-note">{t("copilot.docDraft.matchedStyle", { name: draft.sample.name })}</p>}
       {draft.notices?.map((notice) => <p key={notice} className="cp-plan-note">{notice}</p>)}
+      <AiFeedbackControls outputId={doc.id} outputKind="generated_doc"/>
+      <AiFeedbackRequestBar outputId={doc.id} outputKind="generated_doc" featureId="office"/>
     </article>}
     {error && <p role="alert" className="cp-plan-error">{error}</p>}
     {busy && <p role="status">{t(busy === "drafting" ? "copilot.docDraft.drafting" : "copilot.docDraft.placing")}</p>}

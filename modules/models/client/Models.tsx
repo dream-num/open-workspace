@@ -215,9 +215,10 @@ export default function AiModels({ route }: AdminPageProps) {
   useEffect(() => { void refreshSession(); }, []);
   const [first, second] = route.split("/");
   const visibleTabs = modelsConfigured ? tabs : tabs.filter((each) => !modelRequiredTabs.has(each));
-  // The Uses tab became Features (decision 0054); Roles is the default tab when a model is configured, Connections otherwise (BP70 / Part P.3).
+  // The Uses tab became Features (decision 0054), Roles is default when a model is configured (Connections otherwise; BP70 / Part P.3),
+  // and feedback spike links route into Learning (BP69).
   const defaultTab: Tab = modelsConfigured ? "roles" : "connections";
-  const tab: Tab = first === "uses" ? "features" : (tabs as readonly string[]).includes(first) ? first as Tab : defaultTab;
+  const tab: Tab = first === "uses" ? "features" : first === "feedback" ? "learning" : (tabs as readonly string[]).includes(first) ? first as Tab : defaultTab;
   const blockedByNoModel = !modelsConfigured && modelRequiredTabs.has(tab);
   const setUp = modelsConfigured && (tab === "roles" || tab === "features") && second === "setup";
   const openSetUp = (open: boolean) => { location.hash = `#/admin/p/models.ai/${tab}${open ? "/setup" : ""}`; };
@@ -240,8 +241,8 @@ export default function AiModels({ route }: AdminPageProps) {
     {reader.administers && tab === "features" && <FeaturesTab setUp={setUp} onSetUp={openSetUp} modelsConfigured={modelsConfigured}/>}
     {reader.administers && tab === "policies" && <PoliciesTab canEdit={reader.canManageBudget}/>}
     {reader.administers && tab === "usage" && <UsageTab/>}
-    {reader.administers && !blockedByNoModel && tab === "learning" && <LearningDataTab/>}
-    {reader.administers && !blockedByNoModel && tab === "releases" && <Suspense fallback={<p className="ad-message" role="status">{t("models.loading")}</p>}><ReleasesTab/></Suspense>}
+    {reader.administers && !blockedByNoModel && tab === "learning" && <LearningDataTab canManageLearning={reader.canManageLearning}/>}
+    {reader.administers && !blockedByNoModel && tab === "releases" && <Suspense fallback={<p className="ad-message" role="status">{t("models.loading")}</p>}><ReleasesTab canManageLearning={reader.canManageLearning}/></Suspense>}
   </>;
 }
 

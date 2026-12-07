@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
+import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
+import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
+import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { DailyBriefingView } from "@open-workspace/core/outside-connections";
@@ -34,10 +37,12 @@ export function BriefingPanel() {
   }
 
   async function compile(refresh: boolean) {
+    const previousId = refresh ? briefing?.id : undefined;
     setBusy(true);
     setError(undefined);
     try {
       const res = await callCapability<{ briefing: DailyBriefingView }>(capability("copilot.briefing.daily"), { refresh });
+      if (previousId) void recordImplicitFeedbackSignal(previousId, "regenerated", "proactive_message");
       setBriefing(res.briefing);
     } catch (failure) {
       setError(errorText(failure));
@@ -88,6 +93,8 @@ export function BriefingPanel() {
             </li>)}
           </ul>
         </div>}
+        <AiFeedbackControls outputId={briefing.id} outputKind="proactive_message"/>
+        <AiFeedbackRequestBar outputId={briefing.id} outputKind="proactive_message" featureId="copilot"/>
       </article>}
   </section>;
 }

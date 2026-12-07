@@ -1326,4 +1326,6 @@ export default {
   "copilot.sight.adminDepartment": "部门：{id}",
   "copilot.sight.adminGroup": "群组：{id}",
   "copilot.sight.adminRole": "角色：{id}",
+  "copilot.answer.copy": "复制回答",
+  "copilot.answer.copied": "已复制",
 } satisfies Record<string, string>;

@@ -175,6 +175,11 @@
 .mc-caption .m-avatar { flex: none; }
 .mc-caption-body { flex: 1; min-width: 0; }
 .mc-caption-name { display: flex; align-items: center; gap: 8px; font: 500 16px/24px var(--ow-font-family-display); }
+.mc-captions .ow-fb-more-btn { color: var(--ow-color-on-preview-stage); opacity: 0.85; }
+.mc-captions .ow-fb-more-btn:hover,
+.mc-captions .ow-fb-more-btn:focus-visible,
+.mc-captions .ow-fb-more-btn[aria-expanded="true"] { opacity: 1; background: var(--ow-color-preview-control-hover); color: var(--ow-color-on-preview-stage); }
+.mc-captions .ow-fb-ack { color: var(--ow-color-on-preview-stage); }
 .mc-caption-ai { padding: 0 6px; border-radius: var(--ow-radius-4); background: var(--ow-palette-primary-200); color: var(--ow-palette-primary-800); font-size: 12px; line-height: 18px; }
 .mc-caption-text { margin: 0; font: 400 24px/32px var(--ow-font-family-body); overflow-wrap: anywhere; }
 .mc-caption-original-row { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 4px; }

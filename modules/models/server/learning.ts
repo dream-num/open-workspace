@@ -25,6 +25,7 @@ import { contextFor, type Capability } from "@open-workspace/server-core/capabil
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import { createZipArchive } from "@open-workspace/server-core/data-export";
 import type { Events } from "@open-workspace/server-core/events";
+import type { KnowledgeErasurePort } from "@open-workspace/server-core/knowledge";
 import type {
   LearningCapturePort, LearningGovernancePort, LearningS3Uploader, OntologyInfoPort,
   RecordAiOutcomeInput, RecordCaptureResult, RecordTrajectoryInput,
@@ -88,6 +89,7 @@ export interface LearningServiceOptions {
   retention?: RetentionPort;
   ontology?: () => OntologyInfoPort | undefined;
   governance?: LearningGovernancePort;
+  knowledgeErasure?: () => KnowledgeErasurePort | undefined;
   blobs?: BlobStores;
   s3Uploader?: LearningS3Uploader;
   declaredUses?: ReadonlyMap<string, DeclaredUse>;
@@ -1424,6 +1426,11 @@ export function createLearningService(options: LearningServiceOptions): Learning
         };
         await store.addErasure(erasure);
         return erasure;
+      });
+
+      // BP68 U.6: Erasure wins over history — physically remove EVERY bitemporal version of facts about/attributed to this person.
+      await options.knowledgeErasure?.()?.erasePerson(context, targetUser, {
+        ...(input.reason ? { reason: input.reason } : { reason: "Learning data erasure" }),
       });
 
       if (record.exportedReleases.length > 0 && notifications && memberships?.administrators) {

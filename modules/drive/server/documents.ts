@@ -31,6 +31,8 @@ export interface UploadBytes {
   readSharedDriveLimits?(workspace: string): Promise<Pick<SharedDriveLimits, "maxItems" | "maxDepth">>;
   /** Enforces file approval locks and resets active approvals on edits (BP55 Step 1). */
   approvals?: Pick<FileApprovalService, "assertUnlocked" | "lockSummary" | "onFileEditedInTransaction" | "syncAfterEditReset" | "onExternalEdit">;
+  /** BP65 (W.4): inspects newly stored upload/export bytes for C2PA / GB 45438 AI provenance metadata. */
+  onFileBytesStored?: (workspace: string, fileId: string, bytes: Uint8Array, mediaType: string | undefined, filename: string) => Promise<void>;
 }
 
 /**
@@ -152,6 +154,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
           return entry;
         });
         if (result.id !== id) await uploads.release([key]);
+        else await uploads.onFileBytesStored?.(caller.workspace, result.id, bytes, file.mediaType, result.name).catch(() => undefined);
         return result;
       } catch (error) {
         if (committed) await uploads.release([key]);
@@ -177,7 +180,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         await pending.write([bytes], { final: true });
         const facts = await pending.commit({ size: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex") });
         committed = true;
-        return await repository.atomically(async (store) => {
+        const created = await repository.atomically(async (store) => {
           const { workspace } = caller;
           const catalog = await store.catalog(workspace);
           if (driveLimits) {
@@ -190,6 +193,8 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
           await options?.onCreated?.(entry);
           return entry;
         });
+        await uploads.onFileBytesStored?.(caller.workspace, created.id, bytes, file.mediaType, created.name).catch(() => undefined);
+        return created;
       } catch (error) {
         if (committed) await uploads.release([key]);
         else await pending.abort().catch(() => undefined);

@@ -30,11 +30,20 @@ interface AuditRecord {
   task?: string; operationId?: string;
   /** The app the person acted through, with the grant it acted under. */
   delegation?: { client: string; name: string; grant?: string };
+  /** Explicit person vs. agent attribution (BP66). */
+  actedBy?: "person" | "agent";
+  agentKind?: string;
+  onBehalfOfUserId?: string;
+  externalService?: string;
   /** The file or other resource the record is about, and structured family attribution when available. */
   operation?: {
     resource?: { type: string; id: string };
     appointment?: string;
     undoes?: string;
+    actedBy?: "person" | "agent";
+    agentKind?: string;
+    onBehalfOfUserId?: string;
+    externalService?: string;
     mail?: AuditMailOperation;
     groupChange?: AuditGroupChangeOperation;
     search?: AuditSearchOperation;
@@ -167,6 +176,31 @@ const SEARCH_SCOPE_OPTIONS: readonly [string, string][] = [
   ["entity", "admin.audit.searchScope.entity"],
 ];
 
+const AGENT_KINDS = ["secretary", "workspace_agent", "delegated_app", "automation", "service_account"] as const;
+
+function parseActedBy(value: string | null): "" | "person" | "agent" {
+  return value === "person" || value === "agent" ? value : "";
+}
+
+function auditAttributionOf(record: AuditRecord): {
+  actedBy: "person" | "agent" | "system";
+  agentKind?: string;
+  onBehalfOfUserId?: string;
+  externalService?: string;
+} {
+  const explicit = record.actedBy ?? record.operation?.actedBy;
+  const agentKind = record.agentKind ?? record.operation?.agentKind;
+  const onBehalfOfUserId = record.onBehalfOfUserId ?? record.operation?.onBehalfOfUserId;
+  const externalService = record.externalService ?? record.operation?.externalService;
+  const inferredAgent = Boolean(record.delegation || record.actor.agent || record.actor.kind === "agent" || record.actor.kind === "service");
+  const actedBy: "person" | "agent" | "system" = explicit === "agent" || inferredAgent
+    ? "agent"
+    : record.actor.kind === "system"
+      ? "system"
+      : "person";
+  return { actedBy, agentKind, onBehalfOfUserId, externalService };
+}
+
 function parseFamily(value: string | null): AuditFamily | "" {
   return value && (auditFamilies as readonly string[]).includes(value) ? (value as AuditFamily) : "";
 }
@@ -229,6 +263,7 @@ export function Audit({ route }: { route?: string } = {}) {
   const [search, setSearch] = useState(() => initial.get("capability") ?? "");
   const [queryText, setQueryText] = useState(() => initial.get("query") ?? "");
   const [kind, setKind] = useState(() => initial.get("kind") ?? "");
+  const [actedBy, setActedBy] = useState<"" | "person" | "agent">(() => parseActedBy(initial.get("actedBy")));
   const [person, setPerson] = useState(() => initial.get("actor") ?? "");
   const [file, setFile] = useState(() => initial.get("resource") ?? "");
   // The ids a person's activity shows for a task, an act and a grant: asked by one, the audit tells two tasks, one
@@ -257,6 +292,7 @@ export function Audit({ route }: { route?: string } = {}) {
     setSearch(params.get("capability") ?? "");
     setQueryText(params.get("query") ?? "");
     setKind(params.get("kind") ?? "");
+    setActedBy(parseActedBy(params.get("actedBy")));
     setPerson(params.get("actor") ?? "");
     setFile(params.get("resource") ?? "");
     setTask(params.get("task") ?? "");
@@ -292,6 +328,7 @@ export function Audit({ route }: { route?: string } = {}) {
     return {
       ...(outcome ? { outcome } : {}), ...(search.trim() ? { capability: search.trim() } : {}),
       ...(queryText.trim() ? { query: queryText.trim() } : {}), ...(kind ? { kind } : {}),
+      ...(actedBy ? { actedBy } : {}),
       ...(person.trim() ? { actor: person.trim() } : {}), ...(file.trim() ? { resource: file.trim() } : {}),
       ...(task.trim() ? { task: task.trim() } : {}), ...(operation.trim() ? { operation: operation.trim() } : {}), ...(grant.trim() ? { grant: grant.trim() } : {}),
       ...(family ? { family } : {}),
@@ -306,7 +343,7 @@ export function Audit({ route }: { route?: string } = {}) {
       ...(changeKind ? { changeKind } : {}),
       ...(start !== undefined ? { from: start } : {}), ...(end !== undefined ? { to: end + 24 * 60 * 60 * 1000 } : {}),
     };
-  }, [outcome, search, queryText, kind, person, file, task, operation, grant, family, sender, recipient, messageId, deliveryStatus, ruleId, exportStage, exportScope, searchScope, changeKind, from, to]);
+  }, [outcome, search, queryText, kind, actedBy, person, file, task, operation, grant, family, sender, recipient, messageId, deliveryStatus, ruleId, exportStage, exportScope, searchScope, changeKind, from, to]);
   const load = useCallback((before?: string) => {
     capability<AuditRecord[]>("admin.audit.list", { ...filter, ...(before ? { before } : {}), limit: page })
       .then((found) => { setRecords((shown) => before ? [...(shown ?? []), ...found] : found); setMore(found.length === page); setFailure(""); })
@@ -340,6 +377,11 @@ export function Audit({ route }: { route?: string } = {}) {
     <form className="ad-filters ad-audit-filters" onSubmit={(event) => { event.preventDefault(); load(); }}>
       <label className="ad-field">{t("admin.audit.from")}<input className="ad-input" aria-label={t("admin.audit.from")} type="date" value={from} max={to || undefined} onChange={(event) => setFrom(event.target.value)}/></label>
       <label className="ad-field">{t("admin.audit.to")}<input className="ad-input" aria-label={t("admin.audit.to")} type="date" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)}/></label>
+      <label className="ad-field">{t("admin.audit.actedBy")}<select className="ad-input" aria-label={t("admin.audit.actedBy")} value={actedBy} onChange={(event) => setActedBy(parseActedBy(event.target.value))}>
+        <option value="">{t("admin.audit.actedBy.all")}</option>
+        <option value="person">{t("admin.audit.actedBy.person")}</option>
+        <option value="agent">{t("admin.audit.actedBy.agent")}</option>
+      </select></label>
       <label className="ad-field">{t("admin.audit.person")}<input className="ad-input" aria-label={t("admin.audit.person")} placeholder={t("admin.audit.personHint")} value={person} onChange={(event) => setPerson(event.target.value)}/></label>
       <label className="ad-field">{t("admin.audit.file")}<input className="ad-input" aria-label={t("admin.audit.file")} placeholder={t("admin.audit.fileHint")} value={file} onChange={(event) => setFile(event.target.value)}/></label>
       <label className="ad-field">{t("admin.audit.task")}<input className="ad-input" aria-label={t("admin.audit.task")} placeholder={t("admin.audit.taskHint")} value={task} onChange={(event) => setTask(event.target.value)}/></label>
@@ -405,10 +447,32 @@ export function Audit({ route }: { route?: string } = {}) {
     {!records && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
     {records && (records.length === 0 ? <p className="ad-message">{t("admin.audit.none")}</p> : <div className="ad-scroll"><table className="ad-table" aria-label={t("admin.audit.title")}>
       <thead><tr><th>{t("admin.audit.when")}</th><th>{t("admin.audit.who")}</th><th>{t("admin.audit.capability")}</th><th>{t("admin.audit.about")}</th><th>{t("admin.audit.ids")}</th><th>{t("admin.audit.through")}</th><th>{t("admin.audit.outcome")}</th><th><span className="ad-hidden">{t("admin.audit.details")}</span></th></tr></thead>
-      <tbody>{records.map((record) => <tr key={record.id}>
+      <tbody>{records.map((record) => {
+        const attr = auditAttributionOf(record);
+        const knownKind = attr.agentKind && (AGENT_KINDS as readonly string[]).includes(attr.agentKind) ? attr.agentKind : undefined;
+        return <tr key={record.id}>
         <td>{when(record.at)}</td>
-        <td>{record.actor.kind === "system" ? t("admin.audit.system") : record.delegation ? t("admin.audit.byApp", { person: record.actor.name, app: record.delegation.name })
-          : record.actor.agent ? t("admin.audit.byApp", { person: record.actor.name, app: record.actor.agent.name }) : record.actor.name}</td>
+        <td>
+          <div className="ad-actor-cell">
+            <span>{record.actor.kind === "system" ? t("admin.audit.system") : record.delegation ? t("admin.audit.byApp", { person: record.actor.name, app: record.delegation.name })
+              : record.actor.agent ? t("admin.audit.byApp", { person: record.actor.name, app: record.actor.agent.name }) : record.actor.name}</span>
+            <div className="ad-actor-badges">
+              {attr.actedBy === "agent" ? (
+                <span className="ad-actor-badge agent">
+                  {record.actor.kind === "person" || attr.onBehalfOfUserId
+                    ? t("admin.audit.badge.agentOnBehalfOf", { name: record.actor.name })
+                    : t("admin.audit.badge.agent")}
+                </span>
+              ) : attr.actedBy === "person" ? (
+                <span className="ad-actor-badge person">{t("admin.audit.badge.person")}</span>
+              ) : (
+                <span className="ad-actor-badge system">{t("admin.audit.system")}</span>
+              )}
+              {knownKind && <span className="ad-actor-badge kind">{t(`admin.audit.agentKind.${knownKind}`)}</span>}
+              {attr.externalService && <span className="ad-service-badge">{attr.externalService}</span>}
+            </div>
+          </div>
+        </td>
         <td><code className="ad-code" title={record.correlationId ? t("admin.audit.chain", { id: record.correlationId }) : undefined}>{record.capability}</code></td>
         <td>
           {record.operation?.resource && <button type="button" className="ad-link" onClick={() => setFile(record.operation!.resource!.id)}><code className="ad-code">{record.operation.resource.id}</code></button>}
@@ -425,7 +489,8 @@ export function Audit({ route }: { route?: string } = {}) {
         <td>{t(`admin.channel.${record.channel}`)}</td>
         <td><span className={`ad-status${record.outcome === "done" ? "" : " refused"}`}>{t(`admin.outcome.${record.outcome}`)}</span></td>
         <td className="ad-row-actions"><button type="button" className="ad-button" onClick={() => setInspecting(record)}>{t("admin.audit.inspect")}</button></td>
-      </tr>)}</tbody>
+      </tr>;
+      })}</tbody>
     </table></div>)}
     {more && records && <button type="button" className="ad-button ad-more" onClick={() => load(records[records.length - 1].id)}>{t("admin.more")}</button>}
     {inspecting && (
@@ -433,6 +498,16 @@ export function Audit({ route }: { route?: string } = {}) {
         <dl className="ad-detail-list">
           <dt>{t("admin.audit.when")}</dt><dd>{when(inspecting.at)}</dd>
           <dt>{t("admin.audit.who")}</dt><dd>{inspecting.actor.name} (<code className="ad-code">{inspecting.actor.id}</code> · {inspecting.actor.kind})</dd>
+          {(() => {
+            const attr = auditAttributionOf(inspecting);
+            const knownKind = attr.agentKind && (AGENT_KINDS as readonly string[]).includes(attr.agentKind) ? attr.agentKind : undefined;
+            return <>
+              <dt>{t("admin.audit.actedBy")}</dt>
+              <dd>{attr.actedBy === "agent" ? t("admin.audit.actedBy.agent") : attr.actedBy === "person" ? t("admin.audit.actedBy.person") : t("admin.audit.system")}{knownKind ? ` · ${t(`admin.audit.agentKind.${knownKind}`)}` : ""}</dd>
+              {attr.onBehalfOfUserId && <><dt>{t("admin.audit.detail.onBehalfOf")}</dt><dd><code className="ad-code">{attr.onBehalfOfUserId}</code></dd></>}
+              {attr.externalService && <><dt>{t("admin.audit.detail.externalService")}</dt><dd><code className="ad-code">{attr.externalService}</code></dd></>}
+            </>;
+          })()}
           <dt>{t("admin.audit.through")}</dt><dd>{t(`admin.channel.${inspecting.channel}`)}</dd>
           <dt>{t("admin.audit.outcome")}</dt><dd>{t(`admin.outcome.${inspecting.outcome}`)}</dd>
           <dt>{t("admin.audit.requestId")}</dt><dd><code className="ad-code">{inspecting.requestId}</code></dd>

@@ -17,7 +17,7 @@ import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
  * 2. `mail.ai.ask` (Mail AI side panel thread & mailbox Q&A with grounded citations)
  * 3. `mail.ai.summarize` (on-demand thread summaries with bullets & action items)
  * 4. `mail.ai.times.suggest` (thread scheduling intent + live `calendar.freebusy.query` via CAPABILITIES + `calendar.event.create`)
- * 5. `mail.ai.crm.context` (consuming BP29's `WORKSPACE_CONNECTOR_PORT` against a local fake CRM server)
+ * 5. `mail.ai.crm.context` (consuming unified X6/X8 `OUTSIDE_CONNECTIONS_PORT` against a local fake CRM server)
  * Plus: disabled-feature refusals (`not_enabled`), zh-CN AI feature translations, mailbox read/sendAs ACLs,
  * live shared-mailbox revocation, and strict cross-organization isolation.
  */
@@ -111,10 +111,10 @@ async function scriptModel(responses: object[]) {
 interface ToolAnswer { isError?: boolean; content: { text: string }[] }
 
 for (const engine of ["sqlite", "postgres"] as const) {
-  test(`${engine}: BP24 Mail AI — all 5 D3 features over HTTP & MCP, Calendar free/busy, CRM via WORKSPACE_CONNECTOR_PORT, ACLs & org isolation`, async (t) => {
+  test(`${engine}: BP24 Mail AI — all 5 D3 features over HTTP & MCP, Calendar free/busy, CRM via OUTSIDE_CONNECTIONS_PORT, ACLs & org isolation`, async (t) => {
     const jmapUrl = await launchJmap(t);
     const { capability, mcp, person, organization, database } = await accountsServer(t, {
-      WORKSPACE_MODULES: "organization,authorization,admin,models,localization,calendar,mail,copilot",
+      WORKSPACE_MODULES: "organization,authorization,admin,files,drive,models,localization,calendar,mail,automation,copilot",
       WORKSPACE_WORKER: "embedded",
       WORKSPACE_WORKER_INTERVAL: "50",
       WORKSPACE_TESTING: "1",
@@ -230,19 +230,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(statusAfter.writing?.state, "ready");
     assert.equal(statusAfter.assistant?.state, "ready");
 
-    // Configure a generic CRM connector in Org A via BP29 (`copilot.connector.save`).
-    await ok("copilot.connector.save", {
-      kind: "crm",
-      scope: "organization",
+    // Configure a generic CRM connector in Org A via unified X6/X8 (`automation.admin.connector.create`).
+    await ok("automation.admin.connector.create", {
+      kind: "http",
+      category: "crm",
       name: "Acme Generic CRM",
-      vendorLabel: "AcmeCRM",
-      protocol: "rest",
-      baseUrl: fakeCrm.url,
-      lookupPath: "/context/lookup",
-      secret: CRM_TOKEN,
+      address: fakeCrm.url,
+      crm: {
+        protocol: "rest",
+        baseUrl: fakeCrm.url,
+        vendorLabel: "AcmeCRM",
+        lookupPath: "/context/lookup",
+      },
+      audience: { everyone: true },
+      apiKey: CRM_TOKEN,
     }, ada);
 
-    // 3. MAI-005: CRM context via WORKSPACE_CONNECTOR_PORT over HTTP & MCP + org isolation.
+    // 3. MAI-005: CRM context via OUTSIDE_CONNECTIONS_PORT over HTTP & MCP + org isolation.
     const crmHttp = await ok<{
       configured: boolean; connectorCount: number;
       results: { connectorName: string; vendorLabel?: string; contacts: { name: string }[]; opportunities: { name: string; amount?: number }[] }[];

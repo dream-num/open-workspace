@@ -367,13 +367,16 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
         </div>
       </header>
       {message.protection && <p className="ml-protection"><ShieldCheck size={14} aria-hidden="true"/>{t(`mail.read.protection.${message.protection}`)}</p>}
+      {message.aiGenerated && <p className="ml-ai-banner" data-testid="mail-ai-banner" role="note">{t("mail.aiDisclosure.sentByAi")}</p>}
       {message.calendarInvite && <CalendarInviteCard mailbox={mailbox.address} invite={message.calendarInvite}/>}
       <MessageBody mailbox={mailbox.address} message={message}/>
       {message.cards?.length ? <div className="ml-cards" role="group" aria-label={t("mail.card.files")}>{message.cards.map((card) => <FileCard key={card.file} card={card}/>)}</div> : null}
       {message.folders.includes("sent") && <Delivery mailbox={mailbox.address} message={message.id}/>}
       {message.attachments.some((file) => !shownInline(message, file)) && <ul className="ml-attachments" aria-label={t("mail.web.attachments")}>
         {message.attachments.filter((file) => !shownInline(message, file)).map((file) => <li key={file.blobId}>
-          <FileText size={20} aria-hidden="true"/><span className="ml-file-name">{file.name}</span><span className="ml-muted">{sizeText(file.size, locale)}</span>
+          <FileText size={20} aria-hidden="true"/><span className="ml-file-name">{file.name}</span>
+          {file.aiDisclosure?.containsAiGenerated && <span className="ml-ai-badge" data-testid="mail-attachment-ai-badge">{t("mail.aiDisclosure.containsAi")}</span>}
+          <span className="ml-muted">{sizeText(file.size, locale)}</span>
           {opensInPlace(file) && <button type="button" className="ml-round small" onClick={() => setOpened({ message: message.id, attachment: file.blobId, name: file.name })} aria-label={t("mail.read.openMessage", { name: file.name })} title={t("mail.read.openMessage", { name: file.name })}><Eye size={18}/></button>}
           <button type="button" className="ml-round small" onClick={() => onDownload(message, file)} aria-label={t("mail.web.download", { name: file.name })} title={t("mail.web.download", { name: file.name })}><Download size={18}/></button>
         </li>)}

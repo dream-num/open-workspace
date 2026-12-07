@@ -898,4 +898,10 @@ export default {
   "workspace.emergencyStop.active": "全组织紧急停止已生效",
   "workspace.emergencyStop.detail": "在管理员解除前，所有主动智能体唤醒和自动 AIOps 运维操作均已暂停。",
   "workspace.emergencyStop.manage": "前往管理控制台处理",
+  "workspace.aiDisclosure.activeText": "AI 生成文本",
+  "workspace.aiDisclosure.activeTextMeans": "包含 AI 撰写的文本。人工编辑后界面标记将清除，但溯源记录会保留在历史与导出文件中。",
+  "workspace.aiDisclosure.editedHistory": "AI 辅助（已人工编辑）",
+  "workspace.aiDisclosure.editedHistoryMeans": "此文档曾包含 AI 生成文本，已由人工编辑。溯源元数据保留在历史记录和导出文件中。",
+  "workspace.aiDisclosure.containsAi": "包含 AI 生成内容",
+  "workspace.aiDisclosure.containsAiMeans": "此文档包含带有 C2PA / GB 45438 标识元数据的 AI 生成媒体。",
 } satisfies Record<string, string>;

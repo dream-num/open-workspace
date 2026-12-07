@@ -1,3 +1,4 @@
+import { formatChatPlatformDisclosure } from "@open-workspace/core/ai-disclosure";
 import type { PlatformAnswer, PlatformBearer, PlatformCredentialRequest, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformMention, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformSpeaker, PlatformState } from "@open-workspace/core/chat-platform";
 import { directConversation } from "./receive.ts";
 import { entered, id, parsed } from "./values.ts";
@@ -62,9 +63,10 @@ export function dingtalkRequests(robotCode?: string) {
     },
 
     /** The robot's own message to the speaker alone, in their conversation with the robot. */
-    private(_target: PlatformReplyTarget, speaker: PlatformSpeaker, content: string): PlatformRequest {
+    private(target: PlatformReplyTarget, speaker: PlatformSpeaker, content: string): PlatformRequest {
       if (speaker.platform !== "dingtalk" || !speaker.user.trim()) return { kind: "unsupported", feature: "privateReplies" };
-      return toUser(speaker.user, content);
+      const body = target.aiDisclosure ? formatChatPlatformDisclosure(content, { ...target.aiDisclosure, agentName: target.personalAgent?.name ?? target.aiDisclosure.agentName }) : content;
+      return toUser(speaker.user, body);
     },
 
     answer(reply: PlatformAnswer, messageId?: string): PlatformRequest {
@@ -72,11 +74,14 @@ export function dingtalkRequests(robotCode?: string) {
       if (reply.thread !== undefined) return { kind: "unsupported", feature: "threads" };
       if (reply.files?.length) return { kind: "unsupported", feature: "files" };
       if (reply.links?.length) return { kind: "unsupported", feature: "links" };
-      return message(reply, reply.personalAgent ? reply.personalAgent.name + "\n" + reply.text : reply.text);
+      const base = reply.personalAgent ? reply.personalAgent.name + "\n" + reply.text : reply.text;
+      const body = reply.aiDisclosure ? formatChatPlatformDisclosure(reply.text, { ...reply.aiDisclosure, agentName: reply.personalAgent?.name ?? reply.aiDisclosure.agentName }) : base;
+      return message(reply, body);
     },
 
     /** Each state is a message of its own, since a robot's message cannot be changed. */
-    state: (target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest => message(target, shown.text, messageId),
+    state: (target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest =>
+      message(target, target.aiDisclosure ? formatChatPlatformDisclosure(shown.text, { ...target.aiDisclosure, agentName: target.personalAgent?.name ?? target.aiDisclosure.agentName }) : shown.text, messageId),
   };
 }
 

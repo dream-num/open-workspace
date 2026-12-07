@@ -73,6 +73,8 @@ export interface PlatformReplyTarget {
   directMessage?: boolean;
   /** In a recipient-only message, this identifies the person's agent within the installing app's message. */
   personalAgent?: { name: string; image?: string };
+  /** Explicit AI interaction disclosure attached to secretary/bot replies (BP65 Requirement W.1). */
+  aiDisclosure?: { label?: string; agentName?: string; locale?: string };
 }
 
 export interface PlatformAnswer extends PlatformReplyTarget {

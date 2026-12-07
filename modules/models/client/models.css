@@ -12,9 +12,12 @@
 .md-heading .ad-message { margin: 0; max-width: 720px; }
 .md-icon-button { display: inline-flex; align-items: center; gap: 8px; }
 .md-icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; padding: 0; }
-.md-table td { vertical-align: top; }
+.md-table td { vertical-align: middle; }
 .md-table td strong { font-weight: var(--ow-font-weight-medium); }
-.md-row-actions { display: flex; justify-content: flex-end; gap: 8px; white-space: nowrap; }
+.md-table tr[data-role] td:nth-child(2) .md-sub { white-space: nowrap; }
+td.md-row-actions { display: table-cell; text-align: end; vertical-align: middle; white-space: nowrap; }
+td.md-row-actions > * + * { margin-inline-start: 8px; }
+div.md-row-actions { display: flex; justify-content: flex-end; gap: 8px; white-space: nowrap; }
 .md-sub { display: block; margin-top: 2px; color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); word-break: break-word; }
 .md-warn { color: var(--ow-color-warning); }
 .md-off td { color: var(--ow-color-on-surface-muted); }
@@ -112,5 +115,61 @@
 .md-step-card { padding: 12px 14px; border-radius: var(--ow-radius-8); border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); display: flex; flex-direction: column; gap: 6px; }
 .md-step-card[data-slowest="true"] { border-color: var(--ow-color-warning); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
 .md-suppressed-box { padding: 14px 16px; border-radius: var(--ow-radius-8); border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
-.md-mine-page { max-width: 920px; margin: 0 auto; padding: 24px 20px 48px; display: flex; flex-direction: column; gap: 20px; }
+.md-mine-page { max-width: 920px; margin: 0 auto; padding: 24px 20px 48px; display: flex; flex-direction: column; gap: 20px; color: var(--ow-color-on-surface); }
 .md-mine-page h1 { margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-24)/var(--ow-font-line-32) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.md-mine-page .ad-lead { margin: 0; max-width: 720px; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.md-mine-page .ad-error { margin: 0; padding: 10px 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); font-size: var(--ow-font-size-13); }
+.md-mine-page .ad-card { display: flex; flex-direction: column; gap: 14px; padding: 20px 24px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.md-mine-page .ad-card h2 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.md-mine-page .ad-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.md-mine-page .ad-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--ow-control-height-36); padding: 0 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-pill); background: transparent; color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); cursor: pointer; text-decoration: none; white-space: nowrap; }
+.md-mine-page .ad-button:hover:not(:disabled) { background: var(--ow-color-primary-hover); }
+.md-mine-page .ad-button.primary { border-color: var(--ow-color-primary); background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.md-mine-page .ad-button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); box-shadow: var(--ow-elevation-control); }
+.md-mine-page .ad-button:disabled { opacity: .45; cursor: default; }
+.md-mine-page .ad-table { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); overflow: hidden; background: var(--ow-color-surface); font-size: var(--ow-font-size-13); }
+.md-mine-page .ad-table th, .md-mine-page .ad-table td { padding: 10px 14px; border-block-end: 1px solid var(--ow-color-outline-variant); text-align: start; }
+.md-mine-page .ad-table tbody tr:last-child td { border-block-end: 0; }
+.md-mine-page .ad-table th { background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant); font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-12); }
+.md-disclosure-page { display: flex; flex-direction: column; gap: 20px; max-width: 1040px; }
+.md-disclosure-head h1 { margin: 0 0 6px; }
+.md-disclosure-regime h2, .md-disclosure-form h2, .md-disclosure-inspector h2, .md-disclosure-audit h2 {
+  display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: var(--ow-font-size-16);
+}
+.md-disclosure-citation { margin: 8px 0; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
+.md-disclosure-citations { margin: 6px 0 8px; padding-inline-start: 20px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.md-disclosure-immutable { margin: 8px 0 0; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.md-disclosure-toggles { display: flex; flex-direction: column; gap: 12px; margin-block: 12px 16px; }
+.md-disclosure-toggle { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.md-disclosure-toggle input[type="checkbox"] { margin-top: 3px; }
+.md-disclosure-toggle span { display: flex; flex-direction: column; gap: 2px; }
+.md-disclosure-toggle small { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.md-lock-pill {
+  display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; padding: 1px 8px;
+  border-radius: var(--ow-radius-pill); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium);
+  background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container);
+}
+.md-disclosure-field { display: flex; flex-direction: column; gap: 4px; margin-block: 12px 16px; max-width: 480px; }
+.md-disclosure-field input {
+  padding: 8px 10px; border-radius: var(--ow-radius-8); border: 1px solid var(--ow-color-outline);
+  background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit;
+}
+.md-disclosure-field small { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.md-required-note { color: var(--ow-color-error); font-style: normal; font-weight: 500; }
+.md-disclosure-table-wrap { overflow-x: auto; margin-block: 8px 16px; }
+.md-disclosure-table-wrap select, .md-disclosure-table-wrap input {
+  padding: 6px 8px; border-radius: var(--ow-radius-4); border: 1px solid var(--ow-color-outline);
+  background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit;
+}
+.md-disclosure-inspect-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 10px 14px; }
+.md-disclosure-inspect-row input[type="text"], .md-disclosure-inspect-row select {
+  padding: 7px 10px; border-radius: var(--ow-radius-8); border: 1px solid var(--ow-color-outline);
+  background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; min-width: 220px;
+}
+.md-disclosure-inspect-result {
+  padding: 12px 14px; border-radius: var(--ow-radius-8);
+  border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-low);
+}
+.md-disclosure-dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 8px 0 0; font-size: var(--ow-font-size-13); }
+.md-disclosure-dl dt { color: var(--ow-color-on-surface-variant); font-weight: 500; }
+.md-disclosure-dl dd { margin: 0; color: var(--ow-color-on-surface); }

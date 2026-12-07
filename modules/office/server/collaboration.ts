@@ -20,6 +20,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
+import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import { reviewHeld, type DocumentReview } from "@open-workspace/server-core/document-review";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import { isPresentableKind } from "@open-workspace/core/call-presentation";
@@ -140,6 +141,8 @@ export interface CollaborationOptions {
   approvalRecordLocks?: () => BaseRecordLocks | undefined;
   /** Optional organization-branded initial snapshot builder for newly opened blank documents (BP30, DOCM-003). */
   brandedBlank?: (workspace: string, kind: string, id: string, name: string) => Promise<unknown | undefined>;
+  /** BP65 (W.1/W.2): clears inline AI text marks on human edits and logs AI-authored document comments. */
+  aiDisclosure?: () => AiDisclosurePort | undefined;
   log(error: unknown): void;
 }
 
@@ -611,6 +614,10 @@ export function setUpCollaboration(options: CollaborationOptions) {
       }
     }
     await next();
+    // BP65 (W.2): when a human person edits a document directly, clear active visual AI text marks while preserving provenance history.
+    if (action === "edit" && context && !agentCall(context) && context.actor.kind === "person" && !ctx.customData.trusted) {
+      void options.aiDisclosure?.()?.markTextEdited(context.workspace, changeset.unitID).catch(() => undefined);
+    }
   });
   service.use("commitChangeset", reviewedRevision);
   service.use("createUnit", async (ctx, next) => {
@@ -734,6 +741,20 @@ export function setUpCollaboration(options: CollaborationOptions) {
   const commenting = async (ctx: { customData: CustomData; request: { unitID: string } }, next: () => Promise<void>) => {
     await require(ctx.customData, ctx.request.unitID, "comment", "You cannot comment on this document.");
     await next();
+    const context = contextIn(ctx.customData);
+    if (context && (agentCall(context) || context.actor.kind === "service")) {
+      void options.aiDisclosure?.()?.recordDisclosure({
+        workspace: context.workspace,
+        resourceType: "drive.file",
+        resourceId: ctx.request.unitID,
+        contentKind: "interaction",
+        modelUse: "office.comment",
+        standards: [],
+        humanEdited: false,
+        sourceOrigin: "generated",
+        explicitLabel: "AI",
+      }).catch(() => undefined);
+    }
   };
   comments.use("addComment", commenting);
   comments.use("replyComment", commenting);

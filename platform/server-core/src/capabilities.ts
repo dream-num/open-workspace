@@ -11,7 +11,7 @@ import type { ResourceRef, ResourceUse } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
 import { stripAdminPrivilege, withAdminPrivilege, type AdminPrivilegeService } from "./admin-roles.ts";
 import { admittedReach, approval, boundTargets, forcedAsk, inPerson, ownConversation, planOf, queuedOwnConversation, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, receiptRoot, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
-import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
+import { agentCall, auditActorAttribution, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import { appointmentMark, type AgentDelegations, type DelegationAnswer } from "./agent-delegations.ts";
 import type { ResolvedResources } from "./agent-grants.ts";
 import type { ReadMentionTask } from "./task-credentials.ts";
@@ -26,6 +26,7 @@ import { principalBrowser, type WithBrowser } from "./browsers.ts";
 import { principalTransport, type WithTransport } from "./transport.ts";
 import { principalSetup, type WithSetup } from "./setup-session.ts";
 import { setupSessionCapabilities } from "@open-workspace/core/setup";
+import type { FileLabelsPort } from "./data-sync.ts";
 import { subjectOf, type LocalizationResolver } from "./localization.ts";
 
 /*
@@ -174,6 +175,8 @@ export interface CapabilityRegistry {
   registerAgentPolicy(policy: AgentPolicy): void;
   /** Registers the central administrative privilege evaluator enforced on every `administrative: true` capability (BP57). */
   registerAdminPrivileges(service: Pick<AdminPrivilegeService, "evaluate"> & Partial<Pick<AdminPrivilegeService, "myStanding">>): void;
+  /** Registers BP30 sensitivity labels lookup for V.8 outside-agent `blockedSensitivityLabels` enforcement. */
+  registerFileLabels(port: Pick<FileLabelsPort, "fileLabels">): void;
   /** What a run shows before it starts an act. Execution always checks the current rule again. */
   agentDecision: AgentPolicy["decide"];
 
@@ -550,7 +553,99 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   let resources: AgentResources | undefined;
   let appointments: AppointmentRules | undefined;
   let adminPrivileges: (Pick<AdminPrivilegeService, "evaluate"> & Partial<Pick<AdminPrivilegeService, "myStanding">>) | undefined;
+  let fileLabels: Pick<FileLabelsPort, "fileLabels"> | undefined;
   const auditedRule = (ruling: AgentDecision) => ({ ...ruling.rule, decision: ruling.decision as "ask" | "forbidden" });
+
+  // V.8 outside-agent toolset aliases and label matching helpers.
+  const TOOLSET_ALIASES: Readonly<Record<string, string>> = { files: "drive", documents: "office", flows: "automation", people: "organization" };
+  function matchesAllowedToolsets(definition: CapabilityDefinition, allowed: readonly string[]): boolean {
+    if (!allowed.length) return true;
+    const normalized = new Set(allowed.map((entry) => {
+      const lower = entry.trim().toLowerCase();
+      return TOOLSET_ALIASES[lower] ?? lower;
+    }).filter(Boolean));
+    if (normalized.has("all")) return true;
+    if (normalized.has(definition.module.toLowerCase())) return true;
+    if (definition.administrative && normalized.has("admin")) return true;
+    if (definition.toolsets?.some((set) => normalized.has(set.toLowerCase()))) return true;
+    return false;
+  }
+  const LABEL_CHECK_MODULES = new Set(["drive", "office", "copilot", "knowledge", "sites"]);
+  function candidateFileIds(definition: CapabilityDefinition, values: Record<string, unknown>, targets: readonly ResourceRef[], uses: readonly ResourceUse[]): string[] {
+    const ids = new Set<string>();
+    for (const target of targets) if (target.type === "drive.file" || target.type === "drive.folder") ids.add(target.id);
+    for (const use of uses) if (use.resource.type === "drive.file" || use.resource.type === "drive.folder") ids.add(use.resource.id);
+    if (LABEL_CHECK_MODULES.has(definition.module)) {
+      for (const field of ["id", "file", "fileId", "document", "sourceId", "sourceFileId"]) {
+        const val = values[field];
+        if (typeof val === "string" && val.trim()) ids.add(val.trim());
+      }
+      for (const listField of ["files", "sourceFiles", "fileIds"]) {
+        const arr = values[listField];
+        if (Array.isArray(arr)) {
+          for (const item of arr) if (typeof item === "string" && item.trim()) ids.add(item.trim());
+        }
+      }
+    }
+    return [...ids];
+  }
+  async function blockedLabelsOnFile(workspace: string, fileId: string, blocked: readonly string[]): Promise<string[]> {
+    if (!fileLabels?.fileLabels || !blocked.length) return [];
+    const want = new Set(blocked.map((entry) => entry.trim().toLowerCase()).filter(Boolean));
+    if (!want.size) return [];
+    let attached: Awaited<ReturnType<NonNullable<FileLabelsPort["fileLabels"]>>>;
+    try {
+      attached = await fileLabels.fileLabels(workspace, fileId);
+    } catch (error) {
+      if (error instanceof WorkspaceError) throw error;
+      throw new WorkspaceError("unavailable", "Unable to verify file sensitivity labels for outside app access.", {
+        detail: { reason: "sensitivity_label_check_failed", fileId },
+      });
+    }
+    const matched: string[] = [];
+    for (const entry of attached) {
+      if (want.has(entry.labelId.toLowerCase()) || want.has(entry.labelName.toLowerCase())) {
+        matched.push(entry.labelName || entry.labelId);
+      }
+    }
+    return matched;
+  }
+  async function filterBlockedLabelOutput(workspace: string, definition: CapabilityDefinition, output: unknown, blocked: readonly string[]): Promise<unknown> {
+    if (!fileLabels?.fileLabels || !blocked.length || definition.kind !== "query" || !LABEL_CHECK_MODULES.has(definition.module)) return output;
+    if (!output || typeof output !== "object" || output instanceof Picture) return output;
+    const filterList = async (items: unknown[]): Promise<unknown[]> => {
+      const kept: unknown[] = [];
+      for (const item of items) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) { kept.push(item); continue; }
+        const rec = item as Record<string, unknown>;
+        const resource = rec.resource && typeof rec.resource === "object" && !Array.isArray(rec.resource)
+          ? rec.resource as { type?: unknown; id?: unknown }
+          : undefined;
+        const fileId = typeof rec.fileId === "string" ? rec.fileId
+          : typeof rec.documentId === "string" ? rec.documentId
+          : typeof rec.sourceId === "string" && rec.sourceType === "drive" ? rec.sourceId
+          : (resource && (resource.type === "drive.file" || resource.type === "drive.folder") && typeof resource.id === "string") ? resource.id
+          : (definition.module === "drive" && typeof rec.id === "string") ? rec.id
+          : undefined;
+        if (fileId) {
+          const matched = await blockedLabelsOnFile(workspace, fileId, blocked);
+          if (matched.length) continue;
+        }
+        kept.push(item);
+      }
+      return kept;
+    };
+    if (Array.isArray(output)) return filterList(output);
+    const rec = output as Record<string, unknown>;
+    let next: Record<string, unknown> | undefined;
+    for (const key of ["files", "items", "results", "passages"]) {
+      if (Array.isArray(rec[key])) {
+        next ??= { ...rec };
+        next[key] = await filterList(rec[key] as unknown[]);
+      }
+    }
+    return next ?? output;
+  }
 
   /** The refusal of an act an appointment forbids, or that no appointment in force covers (AGH-103, HAT-02, HAT-28). */
   function refusedByAppointment(answer: DelegationAnswer): WorkspaceError {
@@ -609,6 +704,17 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const { asks, context: checkedContext } = checked;
       if (asks) throw new WorkspaceError("forbidden", asks.because, { detail: asks.decision === "forbidden" ? { resolution: "forbidden_by_policy", rule: asks.rule.key, level: asks.rule.level } : { resolution: checkedContext.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
       await checkAccess(checkedContext, entry.definition, reach.uses);
+      if (checkedContext.delegation?.rules?.blockedSensitivityLabels?.length && fileLabels?.fileLabels) {
+        const blocked = checkedContext.delegation.rules.blockedSensitivityLabels;
+        for (const fileId of candidateFileIds(entry.definition, {}, reach.targets, reach.uses)) {
+          const matched = await blockedLabelsOnFile(checkedContext.workspace, fileId, blocked);
+          if (matched.length) {
+            throw new WorkspaceError("forbidden", `This file carries a sensitivity label (${matched.join(", ")}) blocked for this outside app or agent.`, {
+              detail: { resolution: "ask_admin", reason: "blocked_sensitivity_label", labels: matched },
+            });
+          }
+        }
+      }
       if (checkedContext.delegation && checkedContext.actor.kind !== "service") {
         // Old tasks and newly introduced conditions have no recorded choice. Require the act in that case.
         // A capability that chooses its acts by the resource's state (`acts`) is held to the ones it chose when admitted.
@@ -639,6 +745,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       if (adminPrivileges) throw new Error("Two services provide central admin privilege evaluation.");
       adminPrivileges = service;
     },
+    registerFileLabels(port) {
+      fileLabels = port;
+    },
     async agentDecision(context, definition) {
       const ruling = await policy.decide(context, definition);
       if (ruling.decision === "forbidden") await audit(definition.id, context, "forbidden", { operation: { rule: auditedRule(ruling) }, operationId: operationIdOf(context) });
@@ -668,8 +777,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     definitions: () => [...entries.values()].map(({ definition }) => definition),
 
     async catalog(context) {
+      if (context.delegation?.audienceRefused) return [];
+      const clientRules = context.delegation?.rules;
       const allowed = [...entries.values()].filter(({ definition }) => definition.requires.scopes.every((scope) => context.scopes.includes(scope))
-        && (!context.setup || setupSessionCapabilities.includes(definition.id)));
+        && (!context.setup || setupSessionCapabilities.includes(definition.id))
+        && (!clientRules?.readOnly || (definition.kind === "query" && definition.effect === "none"))
+        && (!clientRules?.allowedToolsets?.length || matchesAllowedToolsets(definition, clientRules.allowedToolsets)));
       const [off, administration] = await Promise.all([offFor(context), opened(context)]);
       return Promise.all(allowed.map(async ({ capability, definition }) => {
         const channels = channelsFor(definition, administration);
@@ -833,6 +946,11 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (!options.audit || (!always && outcome === "done" && !context.delegation?.task && definition?.kind !== "command" && !definition?.audited)) return;
     const taskId = context.delegation?.task ?? context.taskId;
     const { operation, operationId, grantItems } = recording;
+    const attribution = auditActorAttribution(context);
+    const actedBy = operation.actedBy ?? (context.actor.kind === "system" && attribution.actedBy !== "agent" ? undefined : attribution.actedBy);
+    const agentKind = operation.agentKind ?? attribution.agentKind;
+    const onBehalfOfUserId = operation.onBehalfOfUserId ?? attribution.onBehalfOfUserId;
+    const externalService = operation.externalService;
     const written = options.audit.add({
       id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: id, outcome,
       requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(taskId && { taskId }),
@@ -840,6 +958,10 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       // a retry of it, which arrives as another request, is the same task and not a second one.
       task: context.idempotencyKey && !context.delegation?.task && !context.correlationId ? operationId : activityTaskOf(context), operationId,
       ...(context.delegation ? { delegation: context.delegation } : {}), ...(grantItems?.length && { grantItems }),
+      ...(actedBy ? { actedBy } : {}),
+      ...(agentKind ? { agentKind } : {}),
+      ...(onBehalfOfUserId ? { onBehalfOfUserId } : {}),
+      ...(externalService ? { externalService } : {}),
       ...(Object.keys(operation).length && { operation }),
     });
     // A person's own call is answered whether or not its record could be kept, as before.
@@ -919,6 +1041,17 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         if (!options.requests) throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
         asks = ruling;
       }
+    }
+    // V.8 outside-agent client rules enforced uniformly across HTTP, MCP, CLI, and tasks.
+    if (context.delegation?.audienceRefused) {
+      throw new WorkspaceError("forbidden", "Your organization restricts this outside app or agent to specific people, groups, or departments.", { detail: { resolution: "ask_admin", reason: "client_audience_restricted" } });
+    }
+    const clientRules = context.delegation?.rules;
+    if (clientRules?.readOnly && (definition.kind !== "query" || definition.effect !== "none")) {
+      throw new WorkspaceError("forbidden", "Your organization restricts this outside app or agent to read-only access.", { detail: { resolution: "ask_admin", reason: "client_read_only" } });
+    }
+    if (clientRules?.allowedToolsets?.length && !matchesAllowedToolsets(definition, clientRules.allowedToolsets)) {
+      throw new WorkspaceError("forbidden", `Your organization restricts this outside app or agent to these toolsets: ${clientRules.allowedToolsets.join(", ")}.`, { detail: { resolution: "ask_admin", reason: "client_toolset_restricted", allowedToolsets: clientRules.allowedToolsets } });
     }
     const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
     if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`, { detail: { scopes: missing, resolution: context.actor.kind === "service" || definition.administrative || missing.includes("admin") ? "ask_admin" : "approve_yourself" }, hint: "Reconnect with the permissions required by this action." });
@@ -1088,6 +1221,17 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const pinned = (context as GrantContext)[forcedAsk]?.request;
     if (pinned && !asks) throw new WorkspaceError("forbidden", "This call requires the original confirmation.");
     await checkAccess(context, definition, uses, !checking && !context.preview && !pinned);
+    if (context.delegation?.rules?.blockedSensitivityLabels?.length && fileLabels?.fileLabels) {
+      const blocked = context.delegation.rules.blockedSensitivityLabels;
+      for (const fileId of candidateFileIds(definition, values, targets, uses)) {
+        const matched = await blockedLabelsOnFile(context.workspace, fileId, blocked);
+        if (matched.length) {
+          throw new WorkspaceError("forbidden", `This file carries a sensitivity label (${matched.join(", ")}) blocked for this outside app or agent.`, {
+            detail: { resolution: "ask_admin", reason: "blocked_sensitivity_label", labels: matched },
+          });
+        }
+      }
+    }
     if (context.delegation?.task) {
       const task = await options.mentionTask?.(context.workspace, context.delegation.task);
       if (!task || task.id !== context.delegation.task || task.workspace !== context.workspace || task.author !== context.actor.id
@@ -1369,6 +1513,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         : baseActing;
       const invoke = () => capability.run(given as Record<string, unknown>, acting, signal);
       output = resumed ? resumed.output : await (context.delegation?.task ? taskPrincipal.run(acting, invoke) : invoke());
+      if (context.delegation?.rules?.blockedSensitivityLabels?.length) {
+        output = await filterBlockedLabelOutput(context.workspace, definition, output, context.delegation.rules.blockedSensitivityLabels);
+      }
     } catch (caught) {
       const error = caught instanceof ConfirmedActChanged ? await changed(caught.act) : caught;
       await keyed?.release(context.workspace, context.actor.id, receiptKey);

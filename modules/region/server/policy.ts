@@ -197,6 +197,11 @@ export function createResidency(options: {
         : { detail, retryable: false, hint: "`region.assignment.get` says which regions and destinations the organization's policy allows; its administrators change the policy in Admin.", hintCapabilities: ["region.assignment.get"] });
     },
     async regionOf(workspace) { return (await repository.assignment(workspace))?.region ?? home; },
+    async regionInfo(workspace) {
+      const id = (await repository.assignment(workspace))?.region ?? home;
+      const reg = await repository.region(id);
+      return { id, ...(reg?.name ? { name: reg.name } : {}), ...(reg?.place ? { place: reg.place } : {}) };
+    },
     declareProviders(module, source) {
       if (sources.has(module)) throw new Error(`${module} declared its providers' regions twice.`);
       sources.set(module, source);

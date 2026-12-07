@@ -4,14 +4,18 @@ import { policyCapabilitiesOf, policyEvents, tellPolicyChanges } from "./policie
 import { translateSettings } from "@open-workspace/core/configuration";
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import { learningEvents } from "@open-workspace/core/learning";
+import { aiDisclosureEvents } from "@open-workspace/core/ai-disclosure";
 import { processOpsEvents } from "@open-workspace/core/process-ops";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
+import { AI_DISCLOSURE_PORT } from "@open-workspace/server-core/ai-disclosure";
 import { AIOPS_MODELS_HEALTH_PORT, EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { BITEMPORAL_KNOWLEDGE_PORT, KNOWLEDGE_ERASURE_PORT } from "@open-workspace/server-core/knowledge";
 import { LEARNING_CAPTURE, LEARNING_GOVERNANCE, LEARNING_S3_UPLOADER, ONTOLOGY_INFO } from "@open-workspace/server-core/learning";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -35,6 +39,8 @@ import { createLearningLoopService } from "./learning-loop.ts";
 import { LEARNING_REPOSITORY, memoryLearning } from "./learning-repository.ts";
 import { createProcessOpsService, processOpsSettings } from "./process-ops.ts";
 import { PROCESS_OPS_REPOSITORY, memoryProcessOps } from "./process-ops-repository.ts";
+import { createAiDisclosureService, DISCLOSURE_PRIVILEGE_ID } from "./disclosure.ts";
+import { AI_DISCLOSURE_REPOSITORY, memoryAiDisclosure } from "./disclosure-repository.ts";
 import { MODELS_REPOSITORY } from "./repository.ts";
 import { createRoles } from "./roles.ts";
 import { reading } from "./speech.ts";
@@ -58,9 +64,9 @@ export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG],
-    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, LOCALIZATION, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
-    provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT, AIOPS_MODELS_HEALTH_PORT],
-    events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents, ...processOpsEvents],
+    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, LOCALIZATION, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...BITEMPORAL_KNOWLEDGE_PORT, lookup: "on-use" }, { ...KNOWLEDGE_ERASURE_PORT, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, AI_DISCLOSURE_REPOSITORY, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER, { ...DOCUMENTS, lookup: "on-use" }],
+    provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT, AIOPS_MODELS_HEALTH_PORT, AI_DISCLOSURE_PORT],
+    events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents, ...processOpsEvents, ...aiDisclosureEvents],
     configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings, ...processOpsSettings], { "zh-CN": settingsZhCN }),
     // The module's own use: the fast text model that tidies what was said, where an organization turned that on (V5).
     models: [tidyUse],
@@ -131,6 +137,14 @@ export const models: ServerModule = {
         resourceKinds: ["models.asset"],
         departmentScopable: false,
       },
+      {
+        id: DISCLOSURE_PRIVILEGE_ID,
+        name: "AI content disclosure & provenance",
+        description: "Configures organization AI-generated content labeling policies and styles under regional legal rules, inspects provenance metadata, and reviews disclosure audit logs.",
+        acts: ["read", "set_policy"],
+        resourceKinds: ["models.disclosure"],
+        departmentScopable: false,
+      },
     ],
     resourceRoles: [
       { resourceKind: "models.model", label: "AI model", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
@@ -147,6 +161,7 @@ export const models: ServerModule = {
       { resourceKind: "models.task", label: "AI model task card", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "models.process", label: "Workspace business process", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "models.asset", label: "Trained specialist model asset", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "models.disclosure", label: "AI content disclosure policy & provenance", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
     ],
     attentionKinds: [
       {
@@ -241,6 +256,18 @@ export const models: ServerModule = {
     services.provide(MODEL_ROLES_PORT, roles.port);
     const learningRepo = services.find(LEARNING_REPOSITORY) ?? memoryLearning();
     const processOpsRepo = services.find(PROCESS_OPS_REPOSITORY) ?? memoryProcessOps();
+    const disclosureRepo = services.find(AI_DISCLOSURE_REPOSITORY) ?? memoryAiDisclosure();
+    const disclosure = createAiDisclosureService({
+      repository: disclosureRepo,
+      audit,
+      events,
+      region,
+      adminPrivileges: services.find(ADMIN_PRIVILEGES),
+      documents: () => services.find(DOCUMENTS),
+      blobs: () => services.find(BLOB_STORAGE),
+      ...(now ? { now } : {}),
+    });
+    services.provide(AI_DISCLOSURE_PORT, disclosure.port);
     const learning = createLearningService({
       repository: learningRepo,
       modelsRepository: repository,
@@ -255,6 +282,7 @@ export const models: ServerModule = {
       retention: services.find(RETENTION_PORT),
       ontology: () => services.find(ONTOLOGY_INFO),
       governance: services.find(LEARNING_GOVERNANCE),
+      knowledgeErasure: () => services.find(KNOWLEDGE_ERASURE_PORT),
       blobs: services.find(BLOB_STORAGE),
       s3Uploader: services.find(LEARNING_S3_UPLOADER),
       declaredUses: uses,
@@ -282,6 +310,7 @@ export const models: ServerModule = {
       retention: services.find(RETENTION_PORT),
       ontology: () => services.find(ONTOLOGY_INFO),
       governance: services.find(LEARNING_GOVERNANCE),
+      bitemporalKnowledge: () => services.find(BITEMPORAL_KNOWLEDGE_PORT),
       capturePort: learning.capturePort,
       attentionMetrics: () => services.find(ATTENTION_METRICS_PORT),
       emergencyStop: () => services.find(EMERGENCY_STOP_PORT),
@@ -318,6 +347,8 @@ export const models: ServerModule = {
       onCallTrace: async (trace) => { await processOps.recordCallTrace(trace); },
       onFallbackSucceeded: async (fallback) => { await processOps.handleModelFallback(fallback); },
       onProviderUnavailable: async (caller, useId, reason) => { await processOps.notifyProviderDegraded(caller, useId, reason); },
+      onMediaGenerated: (generated) => disclosure.onModelMediaGenerated(generated),
+      onTextGenerated: (generated) => disclosure.onModelTextGenerated(generated),
       budgetLimits: (caller, meter, priority, place) => limitsForCall(configuration, caller, meter, priority, place),
       allowanceLimit: (caller, allowance, at) => allowanceLimitFor(configuration, caller.workspace, allowance, at),
       reading: (caller) => readingChoices(configuration, caller), feature: (use, workspace) => featureRefusal(use, workspace),
@@ -412,6 +443,7 @@ export const models: ServerModule = {
         ...learning.capabilities,
         ...processOps.capabilities,
         ...learningLoop.capabilities,
+        ...disclosure.capabilities,
       ],
       close: () => {
         if (guardrailTimer) clearInterval(guardrailTimer);

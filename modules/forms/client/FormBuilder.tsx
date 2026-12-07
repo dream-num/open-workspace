@@ -302,7 +302,7 @@ export function FormBuilder({ form, canEdit, onSaved }: FormBuilderProps) {
         />
 
         {showTheme && canEdit && (
-          <div className="fm-col" style={{ borderTop: "1px solid #f1f3f4", paddingTop: 12 }}>
+          <div className="fm-col" style={{ borderBlockStart: "1px solid var(--ow-color-divider-soft)", paddingBlockStart: 12 }}>
             <div className="fm-row">
               <span style={{ fontSize: 13, fontWeight: 500 }}>{t("forms.builder.themeColor")}</span>
               {ACCENT_SWATCHES.map(([accent, bg]) => (
@@ -356,7 +356,7 @@ export function FormBuilder({ form, canEdit, onSaved }: FormBuilderProps) {
               />
               {orderedSections.length > 1 && (
                 <div className="fm-row">
-                  <label style={{ fontSize: 12, color: "#5f6368" }} htmlFor={`fm-sec-next-${sec.id}`}>
+                  <label style={{ fontSize: 12, color: "var(--ow-color-on-surface-variant)" }} htmlFor={`fm-sec-next-${sec.id}`}>
                     <GitBranch size={13} /> {t("forms.builder.afterSection")}
                   </label>
                   <select
@@ -638,7 +638,7 @@ export function FormBuilder({ form, canEdit, onSaved }: FormBuilderProps) {
 
                   {canEdit && (
                     <details>
-                      <summary style={{ cursor: "pointer", fontSize: 12, color: "#5f6368" }}>
+                      <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--ow-color-on-surface-variant)" }}>
                         {t("forms.builder.validationHeading")}
                       </summary>
                       <div className="fm-row" style={{ flexWrap: "wrap", gap: 10, marginTop: 8 }}>
@@ -833,7 +833,7 @@ export function FormBuilder({ form, canEdit, onSaved }: FormBuilderProps) {
                   )}
 
                   {form.quizConfig.enabled && (
-                    <div className="fm-col" style={{ background: "#f8f9fa", padding: 10, borderRadius: 8, gap: 8 }}>
+                    <div className="fm-col" style={{ background: "var(--ow-color-surface-tonal)", padding: 10, borderRadius: 8, gap: 8 }}>
                       <div className="fm-row" style={{ flexWrap: "wrap", gap: 10 }}>
                         <div className="fm-field" style={{ maxWidth: 110 }}>
                           <label>{t("forms.quiz.pointsLabel")}</label>
@@ -912,7 +912,7 @@ export function FormBuilder({ form, canEdit, onSaved }: FormBuilderProps) {
                   )}
 
                   {canEdit && (
-                    <div className="fm-row" style={{ justifyContent: "space-between", borderTop: "1px solid #f1f3f4", paddingTop: 10 }}>
+                    <div className="fm-row" style={{ justifyContent: "space-between", borderBlockStart: "1px solid var(--ow-color-divider-soft)", paddingBlockStart: 10 }}>
                       <label className="fm-toggle">
                         <input
                           type="checkbox"

@@ -33,6 +33,7 @@ import {
   type DepartmentRouteOverride,
 } from "@open-workspace/core/approvals";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
+import { defaultExplicitLabel, hasExplicitAiDisclosureText } from "@open-workspace/core/ai-disclosure";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { requestPage } from "@open-workspace/core/request";
 import {
@@ -2498,8 +2499,10 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     context: ExecutionContext,
     input: { requestId: string; body: string },
   ): Promise<ApprovalCommentView> {
-    const body = input.body?.trim();
-    if (!body) throw new WorkspaceError("invalid_input", "Comment body is required.");
+    const rawBody = input.body?.trim();
+    if (!rawBody) throw new WorkspaceError("invalid_input", "Comment body is required.");
+    const isAiComment = agentCall(context) || context.actor.kind === "service";
+    const body = isAiComment && !hasExplicitAiDisclosureText(rawBody) ? `[${defaultExplicitLabel("en")}] ${rawBody}` : rawBody;
     const { request } = await assertCanReadRequest(context, input.requestId);
     const at = now();
     const stored: StoredApprovalComment = {

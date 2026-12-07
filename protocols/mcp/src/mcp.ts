@@ -135,6 +135,13 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
       }
       request.principal = principal;
       if (!principal.workspace) return reply.code(403).send(failure(NO_ORGANIZATION));
+      if (principal.via?.audienceRefused) {
+        return reply.code(403).send(failure(
+          "Your organization restricts this outside app or agent to specific people, groups, or departments.",
+          message.id ?? null,
+          -32000,
+        ));
+      }
       let chosen: ReturnType<typeof chosenToolsets>;
       try {
         chosen = chosenToolsets([request.params.toolset, request.query.toolsets].filter(Boolean).join(",") || undefined, modules());

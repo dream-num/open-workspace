@@ -23,7 +23,7 @@ interface Message {
   survey?: ChatSurveyView;
 }
 
-const START_MONDAY = Date.parse("2026-12-07T08:00:00.000Z");
+const START_MONDAY = Date.parse("2030-01-07T08:00:00.000Z");
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: CA7 polls (no model + agent auto-close), truly anonymous surveys, and working-day stand-ups with leave & holidays (HAT-96 to HAT-98)`, {
@@ -317,7 +317,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       // Remove Mei from this space so expected participants are cleanly Ada, Bob, Carol.
       await ok("chat.member.remove", { conversation, user: id("mei") }, ada);
 
-      // Save organization business calendar (G4) with Tuesday 2026-12-08 as a public holiday (HTTP admin capability).
+      // Save organization business calendar (G4) with Tuesday 2030-01-08 as a public holiday (HTTP admin capability).
       const calId = `company-${channel}`;
       const savedCal = await server.capability("calendar.businesscalendar.save", {
         id: calId,
@@ -327,18 +327,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
           timeZone: "UTC",
           workingDays: [1, 2, 3, 4, 5],
           hours: [{ start: "09:00", end: "17:00" }],
-          holidays: [{ date: "2026-12-08", name: "Founders Day" }],
+          holidays: [{ date: "2030-01-08", name: "Founders Day" }],
           exceptions: [],
         },
       }, owner);
       assert.equal(savedCal.status, 200, JSON.stringify(savedCal.body));
 
-      // Carol is on leave on Monday 2026-12-07 (all-day busy event on her primary calendar).
+      // Carol is on leave on Monday 2030-01-07 (all-day busy event on her primary calendar).
       await ok("calendar.event.create", {
         title: "ANNUAL_LEAVE_PRIVATE_TITLE",
         busy: true,
         visibility: "private",
-        time: { kind: "allDay", start: "2026-12-07", end: "2026-12-08" },
+        time: { kind: "allDay", start: "2030-01-07", end: "2030-01-08" },
       }, carol);
 
       // Non-manager Bob cannot configure stand-up.
@@ -358,11 +358,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(configured.standup.enabled, true);
       assert.equal(configured.standup.time, "09:30");
 
-      // Advance clock to Monday 2026-12-07 09:30:05 UTC -> stand-up starts automatically!
-      moveTo(Date.parse("2026-12-07T09:30:05.000Z"));
+      // Advance clock to Monday 2030-01-07 09:30:05 UTC -> stand-up starts automatically!
+      moveTo(Date.parse("2030-01-07T09:30:05.000Z"));
       const mondayRound = await until(async () => {
         const read = await ok<{ activeRound?: SpaceStandupRoundView }>("chat.standup.get", { conversation }, ada);
-        return read.activeRound?.date === "2026-12-07" ? read.activeRound : undefined;
+        return read.activeRound?.date === "2030-01-07" ? read.activeRound : undefined;
       }, "Monday stand-up started at 09:30");
 
       // Carol (on leave) is completely left out of expected participants!
@@ -384,7 +384,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }, ada);
 
       // Advance clock to 10:00:05 UTC (30 minutes later) -> Bob is reminded ONCE; Ada and Carol are NOT reminded!
-      moveTo(Date.parse("2026-12-07T10:00:05.000Z"));
+      moveTo(Date.parse("2030-01-07T10:00:05.000Z"));
       const bobReminded = await until(async () => {
         const read = await ok<{ activeRound?: SpaceStandupRoundView }>("chat.standup.get", { conversation }, bob);
         return read.activeRound?.myPrompt?.remindedAt;
@@ -400,13 +400,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(carolNotifs.notifications.filter((n) => n.title.toLowerCase().includes("stand-up")).length, 0);
 
       // Advance clock to cut-off (10:30:05 UTC) -> compiled digest posted by the space agent!
-      moveTo(Date.parse("2026-12-07T10:30:05.000Z"));
+      moveTo(Date.parse("2030-01-07T10:30:05.000Z"));
       const compiledMonday = await until(async () => {
         const read = await ok<{ recentRounds: SpaceStandupRoundView[] }>("chat.standup.get", { conversation }, ada);
         const found = read.recentRounds.find((r) => r.id === mondayRound.id && r.state === "compiled");
         return found?.messageId ? found : undefined;
       }, "Monday stand-up compiled at cut-off");
-      assert.ok(compiledMonday.digest?.includes("Daily stand-up · 2026-12-07"));
+      assert.ok(compiledMonday.digest?.includes("Daily stand-up · 2030-01-07"));
       assert.ok(compiledMonday.digest?.includes("Waiting on staging DB"));
       assert.ok(compiledMonday.digest?.includes("Not checked in"));
       assert.equal(compiledMonday.digest?.includes("ANNUAL_LEAVE_PRIVATE_TITLE"), false, "private calendar title must never leak");
@@ -419,31 +419,31 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(meiStandup.recentRounds.some((r) => r.id === mondayRound.id), false, "member with history=none must not see pre-join stand-up rounds");
       await ok("chat.member.remove", { conversation, user: id("mei") }, ada);
 
-      // Tuesday 2026-12-08 is a public holiday ("Founders Day") -> NOTHING happens on the holiday!
+      // Tuesday 2030-01-08 is a public holiday ("Founders Day") -> NOTHING happens on the holiday!
       const holidayRun = await ok<{ started: boolean; skipped?: boolean; reason?: string }>("chat.standup.run", {
-        conversation, date: "2026-12-08",
+        conversation, date: "2030-01-08",
       }, ada);
       assert.equal(holidayRun.started, false);
       assert.equal(holidayRun.skipped, true);
       assert.equal(holidayRun.reason, "non_working_day");
 
-      moveTo(Date.parse("2026-12-08T10:00:00.000Z"));
+      moveTo(Date.parse("2030-01-08T10:00:00.000Z"));
       await wait(250);
       const afterHoliday = await ok<{ recentRounds: SpaceStandupRoundView[] }>("chat.standup.get", { conversation }, ada);
-      assert.equal(afterHoliday.recentRounds.some((r) => r.date === "2026-12-08"), false, "no stand-up round on public holiday");
+      assert.equal(afterHoliday.recentRounds.some((r) => r.date === "2030-01-08"), false, "no stand-up round on public holiday");
 
-      // Wednesday 2026-12-09 09:30:05 UTC IS a working day -> stand-up runs automatically and includes Carol again!
-      moveTo(Date.parse("2026-12-09T09:30:05.000Z"));
+      // Wednesday 2030-01-09 09:30:05 UTC IS a working day -> stand-up runs automatically and includes Carol again!
+      moveTo(Date.parse("2030-01-09T09:30:05.000Z"));
       const wednesdayRound = await until(async () => {
         const read = await ok<{ activeRound?: SpaceStandupRoundView }>("chat.standup.get", { conversation }, carol);
-        return read.activeRound?.date === "2026-12-09" ? read.activeRound : undefined;
+        return read.activeRound?.date === "2030-01-09" ? read.activeRound : undefined;
       }, "Wednesday stand-up started automatically after holiday");
       assert.deepEqual([...wednesdayRound.expected].sort(), [id("ada"), id("bob"), id("carol")].sort());
       assert.ok(wednesdayRound.myPrompt?.promptedAt, "Carol is prompted once back from leave");
 
       // B4 regression (AGH-004): stopping the space agent prevents pending stand-up reminders from firing.
       await ok("chat.agent.stop", { conversation }, ada);
-      moveTo(Date.parse("2026-12-09T10:00:05.000Z"));
+      moveTo(Date.parse("2030-01-09T10:00:05.000Z"));
       await wait(250);
       const carolAfterStop = await ok<{ activeRound?: SpaceStandupRoundView }>("chat.standup.get", { conversation }, carol);
       assert.equal(carolAfterStop.activeRound?.myPrompt?.remindedAt, undefined, "stopped agent must not send stand-up reminders");

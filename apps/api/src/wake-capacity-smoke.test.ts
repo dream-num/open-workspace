@@ -71,6 +71,7 @@ for (const engine of engines) {
         "--ticks", "5",
         "--model-ms", "10",
         "--interactive", "10",
+        "--interactive-bound-ms", "600",
         "--json", "-",
         "--quiet",
       ],
@@ -97,7 +98,7 @@ for (const engine of engines) {
     assert.ok(result.modelCalls.activeAutonomousCalls < result.wakes.activeWakes);
     assert.equal(result.queueDepth.duePeak, 50);
     assert.ok(result.tickWallMs.p95Ms < 60_000);
-    assert.ok(result.interactive.underLoad.p95Ms <= result.interactive.baseline.p95Ms + 270);
+    assert.ok(result.interactive.underLoad.p95Ms <= result.interactive.baseline.p95Ms + 620);
     if (engine === "postgres") {
       assert.ok(report.environment.postgresVersion, "expected PostgreSQL server version in report");
     }

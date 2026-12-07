@@ -79,7 +79,15 @@ select.ad-input { padding-inline-end: 36px; }
 .ad-family-tab:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
 .ad-family-tab.active { border-color: var(--ow-color-primary); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .ad-audit-meta { margin-top: 2px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
-.ad-filters { display: flex; flex-wrap: wrap; gap: 10px; max-width: 1040px; }
+.ad-actor-cell { display: flex; flex-direction: column; gap: 4px; }
+.ad-actor-badges { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.ad-actor-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: var(--ow-radius-pill); font-size: var(--ow-font-size-11); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); white-space: nowrap; }
+.ad-actor-badge.person { background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
+.ad-actor-badge.agent { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ad-actor-badge.system { background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-muted); }
+.ad-actor-badge.kind { background: var(--ow-color-tertiary-container); color: var(--ow-color-on-tertiary-container); }
+.ad-service-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: var(--ow-radius-pill); border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-regular) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-mono); white-space: nowrap; }
+.ad-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; max-width: 1040px; }
 .ad-filters .ad-input { flex: 1; max-width: 320px; }
 /* The audit's filters (ENT-015): labelled fields that wrap, after Reporting › Audit and investigation's search row. */
 .ad-audit-filters { flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 16px; padding: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
@@ -207,3 +215,34 @@ select.ad-input { padding-inline-end: 36px; }
 .ad-onto-edge-label { font: 500 10px/14px var(--ow-font-family-mono); fill: var(--ow-color-on-surface-variant); paint-order: stroke; stroke: var(--ow-color-page); stroke-width: 4px; stroke-linejoin: round; }
 .ad-onto-selection { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); border: 1px solid var(--ow-color-outline-variant); }
 .ad-onto-focused { border-color: var(--ow-color-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ow-color-primary) 22%, transparent); }
+
+/* Content indexing & Call relays GM3 card spacing. */
+.ad-indexing-source { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-block: 10px 12px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.ad-indexing-card { max-width: 1040px; margin-block-end: 12px; }
+.ad-indexing-search { margin-block-end: 16px; }
+.ad-indexing-label { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.ad-relay-form { max-width: 640px; padding: 20px 24px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); display: grid; gap: 14px; }
+.ad-relay-lead { margin: 0; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
+.ad-relay-group { display: grid; gap: 4px; }
+.ad-relay-form .ad-field { max-width: 480px; }
+
+/* Knowledge Conflicts review queue (BP68 U.5). */
+.ad-conflicts { max-width: 1040px; margin-top: 24px; }
+.ad-conflicts-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ad-conflicts-notice { margin: 8px 0 12px; padding: 10px 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: var(--ow-font-size-13); }
+.ad-conflicts-list { display: flex; flex-direction: column; gap: 12px; }
+.ad-conflict-card { display: flex; flex-direction: column; gap: 12px; }
+.ad-conflict-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.ad-conflict-head h3 { margin: 0 0 2px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ad-conflict-meta { margin: 0; }
+.ad-conflict-badge { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: var(--ow-radius-pill); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
+.ad-conflict-badge.is-open { background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
+.ad-conflict-badge.is-resolved { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ad-conflicts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.ad-conflict-candidate { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); }
+.ad-conflict-candidate.is-winner { border-color: var(--ow-color-primary); background: color-mix(in srgb, var(--ow-color-primary-container) 35%, var(--ow-color-surface)); }
+.ad-conflict-value { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
+.ad-conflict-details { display: flex; flex-direction: column; gap: 3px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.ad-conflict-candidate-actions { margin-top: auto; padding-top: 4px; }
+.ad-conflict-note-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.ad-conflict-note-row .ad-field { max-width: 480px; }

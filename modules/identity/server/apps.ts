@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { routes, TASK_REFERENCE_TOKEN_TYPE, TASK_TOKEN_EXCHANGE, type Principal, type Scope, type User } from "@open-workspace/core/api";
+import { routes, TASK_REFERENCE_TOKEN_TYPE, TASK_TOKEN_EXCHANGE, type OAuthClientPolicyRules, type Principal, type Scope, type User } from "@open-workspace/core/api";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -276,6 +276,42 @@ export function appsServer(options: AppsOptions) {
     return { ok: true };
   }
 
+  /** Whether `userId` is within an outside client's configured audience rules (V.8). */
+  async function inClientAudience(workspace: string, userId: string, rules: OAuthClientPolicyRules | undefined): Promise<boolean> {
+    const audience = rules?.audience;
+    if (!audience || audience.everyone) return true;
+    const users = audience.users ?? [];
+    const groups = audience.groups ?? [];
+    const departments = audience.departments ?? [];
+    if (users.includes(userId)) return true;
+    if (groups.length) {
+      const mine = new Set(await memberships.groupsOf(workspace, userId).catch(() => []));
+      if (groups.some((group) => mine.has(group))) return true;
+    }
+    if (departments.length) {
+      if (memberships.departmentMemberUserIds) {
+        for (const deptId of departments) {
+          const members: string[] = await memberships.departmentMemberUserIds(workspace, deptId, true).catch(() => [] as string[]);
+          if (members.includes(userId)) return true;
+        }
+      } else if (memberships.departmentChain) {
+        const chain = new Set(await memberships.departmentChain(workspace, { user: userId }).catch(() => []));
+        if (departments.some((dept) => chain.has(dept))) return true;
+      }
+    }
+    return false;
+  }
+
+  async function admittedForUser(workspace: string, clientId: string, userId: string): Promise<{ ok: true; rules?: OAuthClientPolicyRules } | { ok: false; reason: string }> {
+    const baseAdmission = await admitted(workspace, clientId);
+    if (!baseAdmission.ok) return baseAdmission;
+    const rules = await repository.policyRules(workspace, clientId);
+    if (!await inClientAudience(workspace, userId, rules)) {
+      return { ok: false, reason: "Your organization restricts this outside app or agent to specific people, groups, or departments." };
+    }
+    return { ok: true, ...(rules ? { rules } : {}) };
+  }
+
   /** An administrator's role in an organization counts for an app only when the grant says `administer`. */
   const roleFor = (role: WorkspaceRole, grant: string[]): WorkspaceRole => administers(role) && !grant.includes("administer") ? "member" : role;
 
@@ -308,15 +344,26 @@ export function appsServer(options: AppsOptions) {
     if (grant.revokedAt) return null;
     const workspace = (await memberships.of(user.id)).find((entry) => entry.id === grant.workspace);
     if (!workspace || !(await admitted(grant.workspace, client.id)).ok) return null;
-    const scopes: Scope[] = (["read", "write"] as const).filter((scope) => grant.scopes.includes(scope));
-    if (grant.scopes.includes("administer") && await accounts.isAdministrator(user.id)) scopes.push("admin");
+    const rules = await repository.policyRules(grant.workspace, client.id);
+    const audienceOk = await inClientAudience(grant.workspace, user.id, rules);
+    const effectiveGrantScopes = rules?.readOnly
+      ? grant.scopes.filter((scope) => scope === "read")
+      : grant.scopes;
+    const scopes: Scope[] = (["read", "write"] as const).filter((scope) => effectiveGrantScopes.includes(scope));
+    if (effectiveGrantScopes.includes("administer") && await accounts.isAdministrator(user.id)) scopes.push("admin");
     // A terminal its person trusts is read afresh too, cut to the organization's longest as it is now: "Stop trusting"
     // and a shorter longest hold from the next call (trust.ts).
     const trusted = trust && trust.grant === grant.id && mayBeTrusted(client) ? trust : undefined;
     const trustedUntil = trusted ? heldUntil(trusted, await trustLongest(configuration, grant.workspace), Date.now()) : undefined;
     return {
-      user, kind: "person", scopes, workspace: { ...workspace, role: roleFor(workspace.role, grant.scopes) },
-      via: { client: client.id, name: client.name, grant: grant.id, ...(grant.scopes.includes("administer") ? { administer: true as const } : {}), ...(trusted && trustedUntil ? { trust: trusted.id, trustedUntil } : {}) },
+      user, kind: "person", scopes, workspace: { ...workspace, role: roleFor(workspace.role, effectiveGrantScopes) },
+      via: {
+        client: client.id, name: client.name, grant: grant.id,
+        ...(effectiveGrantScopes.includes("administer") ? { administer: true as const } : {}),
+        ...(trusted && trustedUntil ? { trust: trusted.id, trustedUntil } : {}),
+        ...(rules ? { rules } : {}),
+        ...(!audienceOk ? { audienceRefused: true as const } : {}),
+      },
     };
   }
 
@@ -369,6 +416,8 @@ export function appsServer(options: AppsOptions) {
     const client = await repository.client(grant.clientId);
     const refusal = client && await lifetimes.appRefusal({ signedInAt, grant }, factsOf(grant, client), now);
     if (!client || refusal) throw new OAuthError("invalid_grant", refusal ?? "There is no app with this id.");
+    const admission = await admittedForUser(grant.workspace, grant.clientId, grant.userId);
+    if (!admission.ok) throw new OAuthError("invalid_grant", admission.reason);
   }
 
   /**
@@ -386,9 +435,13 @@ export function appsServer(options: AppsOptions) {
     await repository.putToken(hash(access), grant.id, "access", now, now + ACCESS_LIFE, undefined, carried, signedInAt);
     await repository.putToken(hash(refresh), grant.id, "refresh", now, now + REFRESH_LIFE, undefined, carried, signedInAt);
     // The connection says which organization it is for, so that a client connected twice can show which is which (AGF-030).
-    const organization = (await memberships.of(grant.userId)).find((entry) => entry.id === grant.workspace);
+    const [organization, rules] = await Promise.all([
+      memberships.of(grant.userId).then((list) => list.find((entry) => entry.id === grant.workspace)),
+      repository.policyRules(grant.workspace, grant.clientId),
+    ]);
+    const effectiveScopes = rules?.readOnly ? grant.scopes.filter((scope) => scope === "read") : grant.scopes;
     return {
-      access_token: access, token_type: "Bearer", expires_in: ACCESS_LIFE / 1000, refresh_token: refresh, scope: grant.scopes.join(" "),
+      access_token: access, token_type: "Bearer", expires_in: ACCESS_LIFE / 1000, refresh_token: refresh, scope: effectiveScopes.join(" "),
       organization_id: grant.workspace, ...(organization ? { organization_name: organization.name } : {}),
     };
   }
@@ -409,9 +462,12 @@ export function appsServer(options: AppsOptions) {
     if (await signedOutOf(workspace.id, holder.user.id, holder.signedInAt)) throw SIGN_IN_AGAIN();
     // A session that has not given what that organization requires approves nothing for it, wherever it works.
     if (await options.owes?.(holder, workspace.id)) throw STRONGER_SIGN_IN(workspace.name);
-    const admission = await admitted(workspace.id, client.id);
-    // Administration can be given only by someone who administers the organization.
-    const scopes = asked.scopes.filter((scope) => scope !== "administer" || administers(workspace.role) || false);
+    const admission = await admittedForUser(workspace.id, client.id, holder.user.id);
+    // Administration can be given only by someone who administers the organization; read-only clients omit write & administer.
+    const scopes = asked.scopes.filter((scope) => {
+      if (admission.ok && admission.rules?.readOnly && (scope === "write" || scope === "administer")) return false;
+      return scope !== "administer" || administers(workspace.role) || false;
+    });
     const reader = await configuration?.snapshot({ organization: workspace.id });
     const items = asked.details.length ? await grantOffers(reader, workspace.id, client.id, asked.details) : undefined;
     // A request for scopes alone would be given one item for everything they allow: the page shows it to be unticked.
@@ -710,9 +766,10 @@ export function appsServer(options: AppsOptions) {
       if (isWorkspaceError(error)) await auditRefreshFailure("encrypted_required");
       throw error;
     }
-    if (!(await admitted(held.grant.workspace, held.client.id)).ok) {
+    const userAdmission = await admittedForUser(held.grant.workspace, held.client.id, held.grant.userId);
+    if (!userAdmission.ok) {
       await auditRefreshFailure("app_blocked");
-      throw new OAuthError("invalid_grant", "The organization no longer allows this app.");
+      throw new OAuthError("invalid_grant", userAdmission.reason);
     }
     // The organization asks for a new sign-in after so many hours: a refresh does not stand in for one (ADP-002).
     const refusal = await lifetimes.appRefusal(held, factsOf(held.grant, held.client), now);
@@ -1229,6 +1286,35 @@ const base = {
   },
 } as const;
 const none: JsonSchema & { type: "object" } = { type: "object", additionalProperties: false, properties: {} };
+const rulesSchema: JsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    audience: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        everyone: { type: "boolean" },
+        users: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 500 },
+        groups: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 200 },
+        departments: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 200 },
+      },
+    },
+    allowedToolsets: { type: "array", items: { type: "string", minLength: 1, maxLength: 64 }, maxItems: 64 },
+    readOnly: { type: "boolean" },
+    blockedSensitivityLabels: { type: "array", items: { type: "string", minLength: 1, maxLength: 120 }, maxItems: 64 },
+  },
+};
+const recentActSchema: JsonSchema = {
+  type: "object",
+  required: ["at", "capability", "outcome"],
+  properties: {
+    at: { type: "number" },
+    capability: { type: "string" },
+    outcome: { type: "string" },
+    resource: { type: "string" },
+  },
+};
 const appSchema: JsonSchema = {
   type: "object", required: ["grant", "app", "name", "workspace", "scopes", "grantedAt"],
   properties: {
@@ -1236,14 +1322,45 @@ const appSchema: JsonSchema = {
     workspaceName: { type: "string", description: "The name of the organization the grant is for." },
     // A sign-in app's grant (K8) names openid and the details the person shared instead.
     scopes: { type: "array", items: { enum: grantOrder } }, grantedAt: { type: "number" }, usedAt: { type: "number" },
+    rules: rulesSchema,
+    recentActs: { type: "array", items: recentActSchema, description: "Recent audited acts attributed to this connected outside app or agent." },
   },
 };
 const clientSchema: JsonSchema = {
   type: "object", required: ["id", "name", "people", "registeredAt"],
-  properties: { id: { type: "string" }, name: { type: "string" }, uri: { type: "string" }, policy: { enum: ["trusted", "blocked"] }, people: { type: "number" }, registeredAt: { type: "number" } },
+  properties: {
+    id: { type: "string" }, name: { type: "string" }, uri: { type: "string" }, policy: { enum: ["trusted", "blocked"] },
+    rules: rulesSchema, people: { type: "number" }, registeredAt: { type: "number" },
+  },
 };
 
-export function appCapabilities(repository: AppsRepository, events?: Events, catalog?: CapabilityRegistry): Capability[] {
+function normalizeClientRules(raw: OAuthClientPolicyRules | null | undefined): OAuthClientPolicyRules | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const cleanList = (values?: readonly string[]) => [...new Set((values ?? []).map((v) => v.trim()).filter(Boolean))];
+  const out: OAuthClientPolicyRules = {};
+  if (raw.audience && typeof raw.audience === "object") {
+    const users = cleanList(raw.audience.users);
+    const groups = cleanList(raw.audience.groups);
+    const departments = cleanList(raw.audience.departments);
+    const audience: NonNullable<OAuthClientPolicyRules["audience"]> = {
+      ...(raw.audience.everyone !== undefined ? { everyone: Boolean(raw.audience.everyone) } : {}),
+      ...(users.length ? { users } : {}),
+      ...(groups.length ? { groups } : {}),
+      ...(departments.length ? { departments } : {}),
+    };
+    if (Object.keys(audience).length > 0 && !(audience.everyone && !users.length && !groups.length && !departments.length)) {
+      out.audience = audience;
+    }
+  }
+  const toolsets = cleanList(raw.allowedToolsets);
+  if (toolsets.length) out.allowedToolsets = toolsets;
+  if (raw.readOnly === true) out.readOnly = true;
+  const labels = cleanList(raw.blockedSensitivityLabels);
+  if (labels.length) out.blockedSensitivityLabels = labels;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function appCapabilities(repository: AppsRepository, events?: Events, catalog?: CapabilityRegistry, audit?: AuditRepository): Capability[] {
   // Use the administrator's connector catalog, which includes agents outside the administrator's personal audience.
   async function allowedAgents(context: ExecutionContext) {
     const list = "automation.admin.connector.list";
@@ -1268,9 +1385,28 @@ export function appCapabilities(repository: AppsRepository, events?: Events, cat
       output: { type: "array", items: appSchema },
     }, async (_input, context) => {
       person(context);
-      return (await repository.grantsOf(context.actor.id)).map(({ grant, client, workspaceName }) => ({
-        grant: grant.id, app: client.id, name: client.name, ...(client.uri ? { uri: client.uri } : {}), workspace: grant.workspace, ...(workspaceName ? { workspaceName } : {}),
-        scopes: grant.scopes, grantedAt: grant.createdAt, ...(grant.usedAt ? { usedAt: grant.usedAt } : {}),
+      const grants = await repository.grantsOf(context.actor.id);
+      return Promise.all(grants.map(async ({ grant, client, workspaceName }) => {
+        const [rules, grantRows] = await Promise.all([
+          repository.policyRules(grant.workspace, client.id),
+          audit
+            ? audit.list({ workspace: grant.workspace, actor: context.actor.id, grant: grant.id, actedBy: "agent", limit: 10 }).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+        const acts = grantRows
+          .slice(0, 10)
+          .map((entry) => ({
+            at: entry.at,
+            capability: entry.capability,
+            outcome: entry.outcome,
+            ...(entry.operation?.resource?.id ? { resource: `${entry.operation.resource.type}:${entry.operation.resource.id}` } : {}),
+          }));
+        return {
+          grant: grant.id, app: client.id, name: client.name, ...(client.uri ? { uri: client.uri } : {}), workspace: grant.workspace, ...(workspaceName ? { workspaceName } : {}),
+          scopes: grant.scopes, grantedAt: grant.createdAt, ...(grant.usedAt ? { usedAt: grant.usedAt } : {}),
+          ...(rules ? { rules } : {}),
+          ...(acts.length ? { recentActs: acts } : {}),
+        };
       }));
     }),
     capability<{ grant: string }>({
@@ -1315,24 +1451,31 @@ export function appCapabilities(repository: AppsRepository, events?: Events, cat
       output: { type: "array", items: clientSchema },
     }, async (_input, context) => {
       administering(context);
-      const clients = (await repository.clientsIn(context.workspace)).map(({ client, policy, people }) => ({
-        id: client.id, name: client.name, ...(client.uri ? { uri: client.uri } : {}), ...(policy ? { policy } : {}), people, registeredAt: client.createdAt,
+      const clients = (await repository.clientsIn(context.workspace)).map(({ client, policy, rules, people }) => ({
+        id: client.id, name: client.name, ...(client.uri ? { uri: client.uri } : {}), ...(policy ? { policy } : {}), ...(rules ? { rules } : {}), people, registeredAt: client.createdAt,
       }));
       for (const agent of await allowedAgents(context)) {
         if (!clients.some(client => client.id === agent.id)) clients.push({ id: agent.id, name: agent.id, people: 0, registeredAt: agent.createdAt });
       }
       return clients;
     }),
-    capability<{ id: string; policy: AppPolicy | null }>({
+    capability<{ id: string; policy?: AppPolicy | null; rules?: OAuthClientPolicyRules | null }>({
       ...base, administrative: true, leftOut: administrationLeftOut, id: "identity.client.policy", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
       acts: [{ act: "set_policy", resource: "identity.app" }],
       input: {
-        type: "object", required: ["id", "policy"], additionalProperties: false,
-        properties: { id: { type: "string", description: "The app's id." }, policy: { enum: ["trusted", "blocked", null], description: "trusted, blocked, or null to take the organization's word back." } },
+        type: "object", required: ["id"], additionalProperties: false,
+        properties: {
+          id: { type: "string", description: "The app's id." },
+          policy: { enum: ["trusted", "blocked", null], description: "trusted, blocked, or null to take the organization's word back." },
+          rules: {
+            anyOf: [rulesSchema, { type: "null" }],
+            description: "Organization rules limiting this outside app or agent (audience by users/groups/departments, allowedToolsets, readOnly, blockedSensitivityLabels). Pass null to clear.",
+          },
+        },
       },
-      description: "Trusts or blocks an app in the organization. A blocked app's calls stop at once, for everyone who gave it access.",
+      description: "Trusts, blocks, or narrows an outside app or agent in the organization (audience, allowed toolsets, read-only mode, and blocked sensitivity labels). Changes take effect immediately.",
       output: clientSchema,
-    }, async ({ id, policy }, context) => {
+    }, async ({ id, policy, rules }, context) => {
       administering(context);
       // A service account and a sign-in app are not among the apps people choose: each has its own page.
       let client = await repository.client(id);
@@ -1341,9 +1484,18 @@ export function appCapabilities(repository: AppsRepository, events?: Events, cat
         client = await repository.client(id);
       }
       if (!client || await repository.serviceAccount(id) || await repository.ssoApp(id)) throw new WorkspaceError("not_found", "There is no such app.");
-      await repository.setPolicy(context.workspace, id, policy ?? undefined, context.actor.id, Date.now());
+      const existingPolicy = await repository.policy(context.workspace, id);
+      const existingRules = await repository.policyRules(context.workspace, id);
+      const nextPolicy = policy === undefined ? existingPolicy : (policy ?? undefined);
+      const nextRules = rules === undefined ? existingRules : normalizeClientRules(rules);
+      await repository.setPolicy(context.workspace, id, nextPolicy, context.actor.id, Date.now(), nextRules);
       const entry = (await repository.clientsIn(context.workspace)).find((each) => each.client.id === id);
-      return { id, name: client.name, ...(client.uri ? { uri: client.uri } : {}), ...(entry?.policy ? { policy: entry.policy } : {}), people: entry?.people ?? 0, registeredAt: client.createdAt };
+      return {
+        id, name: client.name, ...(client.uri ? { uri: client.uri } : {}),
+        ...(entry?.policy ? { policy: entry.policy } : {}),
+        ...(entry?.rules ? { rules: entry.rules } : {}),
+        people: entry?.people ?? 0, registeredAt: client.createdAt,
+      };
     }),
   ];
 }

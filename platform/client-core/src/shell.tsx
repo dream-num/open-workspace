@@ -57,7 +57,7 @@ export function ProductIcon({ kind, size = 24 }: { kind: string; size?: number }
   // In a list or a menu the mark is too small for a tile: there the glyph stands alone, in the app color.
   const bare = size < 22;
   return <span className={`product-icon ${bare ? "bare" : ""}`} style={{ width: size, height: size, "--product": app?.color } as CSSProperties} aria-hidden>
-    <span style={{ borderRadius: Math.max(3, Math.round(size * .28)) }}>
+    <span style={{ borderRadius: `min(${Math.max(3, Math.round(size * .28))}px, var(--ow-radius-md, 12px))` }}>
       <Icon size={bare ? size : Math.round(size * .58)} strokeWidth={2}/>
     </span>
   </span>;

@@ -145,7 +145,7 @@ export function sqliteAudit(database: SqliteDatabase): AuditRepository {
   const likeEscape = (text: string) => `%${text.trim().toLowerCase().replaceAll(/[\\%_]/g, "\\$&")}%`;
   return repositoryOf<AuditRepository>(database, {
     add: (record, options) => void (options?.ifAbsent ? addOnce : add).run(...auditValues(record)),
-    list: ({ workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, query, family, sender, recipient, messageId, deliveryStatus, ruleId, exportStage, exportScope, searchScope, changeKind, before, limit }) => {
+    list: ({ workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, actedBy, query, family, sender, recipient, messageId, deliveryStatus, ruleId, exportStage, exportScope, searchScope, changeKind, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (actor) { where.push("actor_id = ?"); values.push(actor); }
@@ -161,6 +161,11 @@ export function sqliteAudit(database: SqliteDatabase): AuditRepository {
       if (grant) { where.push("grant_id = ?"); values.push(grant); }
       if (agent === true) where.push("agent_id IS NOT NULL");
       else if (agent) { where.push("agent_id = ?"); values.push(agent); }
+      if (actedBy === "agent") {
+        where.push("((operation IS NOT NULL AND (json_extract(operation, '$._attribution.actedBy') = 'agent' OR json_extract(operation, '$.actedBy') = 'agent')) OR ((operation IS NULL OR COALESCE(json_extract(operation, '$._attribution.actedBy'), json_extract(operation, '$.actedBy')) IS NULL) AND agent_id IS NOT NULL))");
+      } else if (actedBy === "person") {
+        where.push("(json_extract(actor, '$.kind') = 'person' AND ((operation IS NOT NULL AND (json_extract(operation, '$._attribution.actedBy') = 'person' OR json_extract(operation, '$.actedBy') = 'person')) OR ((operation IS NULL OR COALESCE(json_extract(operation, '$._attribution.actedBy'), json_extract(operation, '$.actedBy')) IS NULL) AND agent_id IS NULL)))");
+      }
       if (family) {
         const prefixes = auditFamilyPrefixes[family];
         const parts = prefixes.map(() => "substr(capability, 1, length(?)) = ?");

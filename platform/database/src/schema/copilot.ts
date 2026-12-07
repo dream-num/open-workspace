@@ -4,7 +4,7 @@ import type { RunState, RunStep, RunTarget, RunTime, RunView } from "@open-works
 import type { AgentFace, AgentPersona } from "@open-workspace/copilot-contracts";
 import type { UsedSkill } from "@open-workspace/core/skills";
 import type {
-  StoredActivity, StoredAgent, StoredConnector, StoredDailyBriefing, StoredFailure, StoredGem,
+  StoredActivity, StoredAgent, StoredDailyBriefing, StoredFailure, StoredGem,
   StoredInboxItem, StoredNote, StoredPlaceMemory, StoredResearchReport, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork,
 } from "@open-workspace/copilot-server/repository";
 import { agentAccountsTable } from "./accounts.ts";
@@ -204,8 +204,8 @@ const placeMemories = (big: string) => `
   CREATE INDEX copilot_place_memories_expires ON copilot_place_memories (workspace_id, expires_at);
 `;
 
-/** The BP29 tables (connectors, Gems, research reports, daily briefings), in the order a move copies them (schema/index.ts). */
-export const copilotBp29Tables = ["copilot_connectors", "copilot_gems", "copilot_research_reports", "copilot_daily_briefings"] as const;
+/** The BP29 tables (Gems, research reports, daily briefings), in the order a move copies them (schema/index.ts). Legacy `copilot_connectors` moved to `automation_connectors` in migration 680. */
+export const copilotBp29Tables = ["copilot_gems", "copilot_research_reports", "copilot_daily_briefings"] as const;
 
 const bp29Tables = (big: string) => `
   CREATE TABLE copilot_connectors (
@@ -296,7 +296,6 @@ export const skillValues = (entry: StoredSkill) => [entry.workspace, entry.id, e
 export interface SkillStateRow { workspace_id: string; person_id: string; skill_id: string; state: string; at: number | string }
 export const skillStateRow = (row: SkillStateRow): StoredSkillState => ({ workspace: row.workspace_id, person: row.person_id, skill: row.skill_id, state: row.state as StoredSkillState["state"], at: Number(row.at) });
 export const failureValues = (entry: StoredFailure) => [entry.workspace, entry.person, entry.key, entry.lastAt, entry.resolvedAt ?? null, JSON.stringify(entry)];
-export const connectorValues = (entry: StoredConnector) => [entry.workspace, entry.id, entry.kind, entry.scope, entry.ownerId, entry.createdAt, entry.updatedAt, JSON.stringify(entry)];
 export const gemValues = (entry: StoredGem) => [entry.workspace, entry.id, entry.scope, entry.ownerId, entry.createdAt, entry.updatedAt, JSON.stringify(entry)];
 export const researchReportValues = (entry: StoredResearchReport) => [entry.workspace, entry.id, entry.userId, entry.createdAt, entry.updatedAt, JSON.stringify(entry)];
 export const dailyBriefingValues = (entry: StoredDailyBriefing) => [entry.workspace, entry.id, entry.userId, entry.day, entry.createdAt, JSON.stringify(entry)];

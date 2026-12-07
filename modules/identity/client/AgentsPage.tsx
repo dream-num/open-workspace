@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { OAuthClientPolicyRules } from "@open-workspace/core/api";
 import { agentProfileChanged, type AgentItemView, type AgentList, type AgentRuleView, type AgentView } from "@open-workspace/core/agent-activity";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { appById, type AppPageProps } from "@open-workspace/client-core/apps";
@@ -127,7 +128,14 @@ function Item({ item, agent, here, organization, onChange, attempt }: { item: Ag
   </li>;
 }
 
-function AgentCard({ agent, here, onChange, attempt }: { agent: AgentView; here: boolean; onChange(): void; attempt(work: () => Promise<unknown>): void }) {
+interface ConnectedAppDetail {
+  grant: string;
+  app: string;
+  rules?: OAuthClientPolicyRules;
+  recentActs?: { at: number; capability: string; outcome: string; resource?: string }[];
+}
+
+function AgentCard({ agent, detail, here, onChange, attempt }: { agent: AgentView; detail?: ConnectedAppDetail; here: boolean; onChange(): void; attempt(work: () => Promise<unknown>): void }) {
   const t = useT();
   const locale = useLocale();
   const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(value);
@@ -169,6 +177,23 @@ function AgentCard({ agent, here, onChange, attempt }: { agent: AgentView; here:
       <div className="ca-row">
         <p className="ma-note">{[agent.grantedAt !== undefined && t("identity.agents.granted", { date: date(agent.grantedAt) }), agent.usedAt ? t("identity.agents.lastUsed", { date: date(agent.usedAt) }) : t("identity.agents.neverUsed")].filter(Boolean).join(" · ")}</p>
         {agent.scopes?.length ? <p className="ma-note">{t("identity.agents.scopes", { scopes: agent.scopes.map(scope).join(" · ") })}</p> : null}
+        {detail?.rules && <p className="ma-note">
+          {[
+            detail.rules.readOnly ? t("identity.apps.ruleReadOnly") : "",
+            detail.rules.allowedToolsets?.length ? t("identity.apps.ruleToolsets", { list: detail.rules.allowedToolsets.join(", ") }) : "",
+            detail.rules.blockedSensitivityLabels?.length ? t("identity.apps.ruleBlockedLabels", { list: detail.rules.blockedSensitivityLabels.join(", ") }) : "",
+          ].filter(Boolean).join(" · ")}
+        </p>}
+        {detail?.recentActs && detail.recentActs.length > 0 && <div className="ma-recent-acts">
+          <p className="ma-note"><strong>{t("identity.agents.recentActs")}</strong></p>
+          <ul className="ma-items">
+            {detail.recentActs.slice(0, 5).map((act, index) => <li key={`${act.at}:${act.capability}:${index}`} className="ma-item">
+              <div>
+                <span><code>{act.capability}</code> · {act.outcome} · {date(act.at)}</span>
+              </div>
+            </li>)}
+          </ul>
+        </div>}
         {agent.signIn && <p>{t("identity.agents.signInOnly")}</p>}
         {!agent.signIn && !live.length && <p>{t("identity.agents.noItems")}</p>}
       </div>
@@ -225,8 +250,9 @@ export default function AgentsPage({ app, route }: AppPageProps) {
   const [, , place = "", chosen = ""] = route.split("/");
   const tab = place === "activity" ? "activity" : "permissions";
   const agent = chosen ? decodeURIComponent(chosen) : "";
-  const [answer, setAnswer] = useState<{ scope: string; list: AgentList }>();
+  const [answer, setAnswer] = useState<{ scope: string; list: AgentList; appDetails: Map<string, ConnectedAppDetail> }>();
   const list = answer?.scope === scope ? answer?.list : undefined;
+  const appDetails = answer?.scope === scope ? answer?.appDetails : undefined;
   const [revision, setRevision] = useState(0);
   const [failure, setFailure] = useState("");
   const load = useCallback(() => setRevision(value => value + 1), []);
@@ -234,8 +260,14 @@ export default function AgentsPage({ app, route }: AppPageProps) {
   useEffect(() => {
     if (!scope) return;
     let active = true;
-    callCapability<AgentList>("identity.agent.list").then(found => {
-      if (active) { setAnswer({ scope, list: found }); setFailure(""); }
+    Promise.all([
+      callCapability<AgentList>("identity.agent.list"),
+      callCapability<ConnectedAppDetail[]>("identity.app.list").catch(() => []),
+    ]).then(([found, details]) => {
+      if (active) {
+        setAnswer({ scope, list: found, appDetails: new Map(details.map((item) => [item.grant, item])) });
+        setFailure("");
+      }
     }, (error: unknown) => { if (active) { setAnswer(undefined); setFailure(errorText(error)); } });
     window.addEventListener("focus", load);
     return () => { active = false; window.removeEventListener("focus", load); };
@@ -264,7 +296,7 @@ export default function AgentsPage({ app, route }: AppPageProps) {
         {tab === "permissions" && <>
           {!list && !failure && <p className="ca-row" role="status">{t("identity.agents.loading")}</p>}
           {list && !agents.length && <p className="ca-row">{t("identity.agents.none")} {withAccounts && <a className="ma-link" href="#/connect">{t("identity.agents.connectOne")}</a>}</p>}
-          {agents.map((entry) => <AgentCard key={`${entry.kind}:${entry.grant ?? entry.id}:${entry.workspace}`} agent={entry} here={entry.workspace === current?.id} onChange={load} attempt={attempt}/>)}
+          {agents.map((entry) => <AgentCard key={`${entry.kind}:${entry.grant ?? entry.id}:${entry.workspace}`} agent={entry} detail={entry.grant ? appDetails?.get(entry.grant) : undefined} here={entry.workspace === current?.id} onChange={load} attempt={attempt}/>)}
           {list && <Appointments revision={revision} attempt={attempt}/>}
           {list && <Rules rules={list.rules} organization={current?.name ?? ""}/>}
         </>}

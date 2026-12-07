@@ -190,7 +190,7 @@ export function postgresAudit(database: PostgresDatabase): AuditRepository {
       const conflict = options?.ifAbsent ? " ON CONFLICT (id) DO NOTHING" : "";
       await on.query(`INSERT INTO audit_log (${auditColumns}) VALUES (${placeholders(auditColumnCount)})${conflict}`, auditValues(record));
     },
-    async list(on, { workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, query, family, sender, recipient, messageId, deliveryStatus, ruleId, exportStage, exportScope, searchScope, changeKind, before, limit }) {
+    async list(on, { workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, actedBy, query, family, sender, recipient, messageId, deliveryStatus, ruleId, exportStage, exportScope, searchScope, changeKind, before, limit }) {
       const where = ["workspace_id = $1"];
       const values: unknown[] = [workspace];
       const add = (column: string, value: unknown, operator = "=") => { values.push(value); where.push(`${column} ${operator} $${values.length}`); };
@@ -207,6 +207,11 @@ export function postgresAudit(database: PostgresDatabase): AuditRepository {
       if (grant) add("grant_id", grant);
       if (agent === true) where.push("agent_id IS NOT NULL");
       else if (agent) add("agent_id", agent);
+      if (actedBy === "agent") {
+        where.push("((operation IS NOT NULL AND ((operation::jsonb -> '_attribution' ->> 'actedBy') = 'agent' OR (operation::jsonb ->> 'actedBy') = 'agent')) OR ((operation IS NULL OR COALESCE(operation::jsonb -> '_attribution' ->> 'actedBy', operation::jsonb ->> 'actedBy') IS NULL) AND agent_id IS NOT NULL))");
+      } else if (actedBy === "person") {
+        where.push("((actor::jsonb ->> 'kind') = 'person' AND ((operation IS NOT NULL AND ((operation::jsonb -> '_attribution' ->> 'actedBy') = 'person' OR (operation::jsonb ->> 'actedBy') = 'person')) OR ((operation IS NULL OR COALESCE(operation::jsonb -> '_attribution' ->> 'actedBy', operation::jsonb ->> 'actedBy') IS NULL) AND agent_id IS NULL)))");
+      }
       if (family) {
         const prefixes = auditFamilyPrefixes[family];
         const parts: string[] = [];

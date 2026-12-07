@@ -62,7 +62,7 @@ export default function AdminCollaboration() {
       <div className="ad-setting-head"><h3 id="office-license">{t("office.admin.license.title")}</h3><p>{t("office.admin.license.hint")}</p></div>
       <div className="ad-setting-body">
         {licenseError && <p className="ad-error" role="alert">{licenseError}</p>}
-        {saved && <p role="status">{t("office.admin.license.saved")}</p>}
+        {saved && <p className="ad-message" role="status">{t("office.admin.license.saved")}</p>}
         {license && <>
           <form className="ad-setting-body" onSubmit={submit}>
             <label>{t("office.admin.license.file")} <input type="file" name="license" accept="application/json,.json" required disabled={busy}/></label>
@@ -70,11 +70,11 @@ export default function AdminCollaboration() {
           </form>
           <h4>{t("office.admin.license.machines")}</h4>
           <p className="ad-hint">{t("office.admin.license.reports")}</p>
-          <div className="cl-scroll"><table className="ad-table" aria-label={t("office.admin.license.machines")}><thead><tr><th>{t("office.admin.license.machine")}</th><th>{t("office.admin.license.standing")}</th></tr></thead><tbody>{license.machines.map(machine => {
+          <div className="ad-scroll"><table className="ad-table" aria-label={t("office.admin.license.machines")}><thead><tr><th>{t("office.admin.license.machine")}</th><th>{t("office.admin.license.standing")}</th></tr></thead><tbody>{license.machines.map(machine => {
             const current = machine.running;
             return <tr key={machine.id}><td>{machine.name}</td><td>
               {current ? <>
-                <div>{modeLabel(current)} · {t(`office.admin.license.${current.source}`)}</div>
+                <div className="ad-value"><span className={`ad-status${current.mode === "refused" ? " refused" : current.mode === "one" ? " not_loaded" : ""}`}>{modeLabel(current)}</span> <span>{t(`office.admin.license.${current.source}`)}</span></div>
                 <div>{current.nodesLimit === null ? t("office.admin.collaboration.noLimit") : t("office.admin.collaboration.limit", { count: current.nodesLimit })}</div>
                 {machine.partialRoles && <p className="ad-hint">{t(machine.partialRoles.length ? "office.admin.license.splitRoles" : "office.admin.license.splitUnknown", { roles: machine.partialRoles.join(", ") })}</p>}
                 {current.licenseStatus !== "valid" && <p className="ad-error">{t(`office.admin.license.${current.licenseStatus}`)}</p>}

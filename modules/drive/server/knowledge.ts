@@ -84,13 +84,19 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       const saved = await metadata(resource);
       if (!saved) return;
       const { file, places, shielded, provider, native, version, mediaType, stamp, revision } = saved;
+      const fileVersions = await store.fileVersions(resource.workspace, file.id);
+      const latestVersion = fileVersions.reduce<typeof fileVersions[number] | undefined>(
+        (best, cur) => (!best || cur.versionNumber > best.versionNumber ? cur : best),
+        undefined,
+      );
+      const documentVersion = latestVersion?.id ?? String(contentRevision(file));
       const scope = createHash("sha256").update(JSON.stringify([projectionVersion, file.kind, file.name, file.owner, places.map(place => place.id)])).digest("hex");
       const checkpoint = provider && native !== undefined ? JSON.stringify([scope, native]) : undefined;
       if (provider && native !== undefined && previousCheckpoint && checkpoint) {
         const from = previousRevision(previousCheckpoint, scope);
         if (from !== undefined) {
           const delta = from === native ? { keys: [], passages: [] } : await provider.changes?.(resource, from, native);
-          if (delta) return { resource, places, revision, updatedAt: file.modifiedAt, passages: delta.passages, checkpoint, changedKeys: delta.keys };
+          if (delta) return { resource, places, revision, documentVersion, updatedAt: file.modifiedAt, passages: delta.passages, checkpoint, changedKeys: delta.keys };
         }
       }
       // Only the snapshot fallback needs the potentially large Drive blob. Read it with its catalog revision.
@@ -113,7 +119,44 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
         }));
       }
       passages.unshift({ key: "name", anchor: { kind: "file" }, language: "und", text: file.name });
-      return { resource, places, revision, updatedAt: file.modifiedAt, passages, checkpoint };
+      return { resource, places, revision, documentVersion, updatedAt: file.modifiedAt, passages, checkpoint };
+    },
+    async retainedVersions(context, resources) {
+      const result = new Map<string, ReadonlySet<string> | "all">();
+      for (const ref of resources) {
+        if (!current(ref, context.workspace)) continue;
+        const versions = await store.fileVersions(context.workspace, ref.id);
+        const retained = new Set<string>();
+        for (const v of versions) {
+          retained.add(v.id);
+          retained.add(String(v.versionNumber));
+          retained.add(String(v.contentRevision));
+        }
+        // Fail closed when file_versions is empty: only the current revision is considered retained.
+        const saved = await metadata(ref);
+        if (saved) {
+          retained.add(saved.revision);
+          retained.add(String(contentRevision(saved.file)));
+        }
+        result.set(ref.id, retained);
+      }
+      return result;
+    },
+    async editableResources(context, resources) {
+      const ids = resources.filter(ref => current(ref, context.workspace)).map(ref => ref.id);
+      if (!ids.length) return new Set<string>();
+      const catalog = await store.catalog(context.workspace, ids);
+      const visible = await access.reach(callerOf(context), catalog);
+      const entries = new Map(catalog.map(file => [file.id, file]));
+      const shielded = await access.protectedIds(context.workspace, catalog);
+      const editable = new Set<string>();
+      for (const id of new Set(ids)) {
+        const file = entries.get(id);
+        const reach = visible.get(id);
+        if (!file || !reach || isTrashed(catalog, file) || shielded.has(id)) continue;
+        if (reach.capabilities.canEdit) editable.add(id);
+      }
+      return editable;
     },
     async readableRevisions(context, resources, mode) {
       // Reach uses the listing's live grants and shared-drive rules. Every candidate's real ancestors

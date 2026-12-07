@@ -27,11 +27,26 @@ function fileParameter(name: string) {
   return /^[\x20-\x7e]*$/.test(clean) ? `filename="${clean}"` : `filename*=UTF-8''${encodeURIComponent(clean)}`;
 }
 
+const RESERVED_MIME_HEADERS = new Set([
+  "from", "sender", "to", "cc", "bcc", "subject", "date", "message-id", "in-reply-to", "references", "mime-version",
+  "content-type", "content-transfer-encoding", "content-disposition",
+]);
+
 /**
  * Writes a message as the bytes a provider takes. `bcc` is written only where asked, for a provider that reads it to
  * deliver and takes it off (Gmail); a message given to SMTP never carries it.
  */
 export function writeMessage(message: OutgoingDraft, files: { name: string; type: string; bytes: Uint8Array }[], options: { bcc?: boolean; date?: Date; sender?: string } = {}): Buffer {
+  const extraHeaders: string[] = [];
+  if (message.headers) {
+    for (const [name, value] of Object.entries(message.headers)) {
+      if (!/^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(name)) continue;
+      if (RESERVED_MIME_HEADERS.has(name.toLowerCase())) continue;
+      const cleanValue = String(value).replace(/[\r\n\u0000]/g, " ").trim();
+      if (!cleanValue) continue;
+      extraHeaders.push(`${name}: ${encodeWord(cleanValue)}`);
+    }
+  }
   const headers = [
     `From: ${message.from}`,
     // Who really sent it, where it is not the From's owner: a delegate in Gmail (RFC 5322, 3.6.2).
@@ -44,6 +59,8 @@ export function writeMessage(message: OutgoingDraft, files: { name: string; type
     `Message-ID: <${message.messageId.replace(/^<|>$/g, "")}>`,
     ...(message.inReplyTo ? [`In-Reply-To: <${message.inReplyTo.replace(/^<|>$/g, "")}>`] : []),
     ...(message.references?.length ? [`References: ${message.references.map((entry) => `<${entry.replace(/^<|>$/g, "")}>`).join(" ")}`] : []),
+    ...(message.aiGenerated ? ["X-Open-Workspace-AI-Generated: true"] : []),
+    ...extraHeaders,
     "MIME-Version: 1.0",
   ];
   const text = [`Content-Type: text/plain; charset=UTF-8`, "Content-Transfer-Encoding: base64", "", base64Lines(Buffer.from(message.text, "utf8"))].join(CRLF);

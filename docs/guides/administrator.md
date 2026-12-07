@@ -447,3 +447,19 @@ WORKSPACE_TEST_DATABASE_URL="postgres://user:pass@127.0.0.1:5432/postgres" \
 WORKSPACE_TEST_DATABASE_URL="postgres://user:pass@127.0.0.1:5432/postgres" \
   pnpm test:capacity --engine postgres --people 1000 --ticks 60 --concurrency 16 --org-share 8 --pool 30
 ```
+
+## AI-generated content marking and disclosure
+
+Open Workspace marks AI-generated media, documents, published pages, and AI assistant interactions with both explicit visible/audible labels and implicit machine-readable metadata (C2PA Content Credentials and China GB 45438-2025 `AIGC`). See [docs/compliance/ai-disclosure.md](../compliance/ai-disclosure.md) and [decision 0079](../decisions/0079-ai-content-disclosure.md) for the full regulatory and technical specification.
+
+### Configuring disclosure policies
+
+1. Open **Admin › Apps › AI disclosure** (`/#/admin/p/models.disclosure`). Requires organization administrator access or the `models.disclosure.manage` privilege.
+2. Verify the organization's resolved data region (`modules/region`) and active regulatory regime:
+   - **Mainland China (`CN`):** Explicit labels, implicit C2PA/GB 45438 metadata, and AI interaction disclosures are legally locked on and cannot be disabled. Enter your organization's **Service provider code** (`ContentProducer` / `ContentPropagator`) for GB 45438-2025 compliance.
+   - **European Union / EEA (`EU`):** AI interaction disclosure, machine-readable implicit metadata, and explicit labels on published synthetic media/text are legally locked on per EU AI Act Article 50.
+   - **Japan (`JP`), US, Canada, and other regions:** Disclosures default on and administrators may customize styles, placements, custom labels, or toggles per content kind (`media`, `audio`, `text`, `published`, `interaction`).
+3. Use the **File provenance inspector** on the same page (or `models.disclosure.inspect` via HTTP/MCP/CLI) to check any Drive file or local file for embedded C2PA, GB 45438-2025, or IPTC/XMP provenance.
+4. Review the **Generation & disclosure audit** (`models.disclosure.audit.list`) filtered by `modelUse` or `contentKind`. Audit entries and file metadata never contain individual `userId` values or personal names.
+5. Open Workspace intentionally provides no capability to remove C2PA or GB 45438 provenance marks. Individual members may adjust their own-screen badge visibility (`models.disclosure.preferences.set`, `hideBadgesOwnView`) without affecting labels shown to any other recipient.
+

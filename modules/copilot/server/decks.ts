@@ -1,9 +1,10 @@
 import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import type { CodeContextResult, CrmContextResult } from "@open-workspace/core/outside-connections";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ModelService } from "@open-workspace/server-core/models";
-import type { WorkspaceConnectorService } from "@open-workspace/server-core/workspace-connectors";
+import type { OutsideConnectionsService } from "@open-workspace/server-core/outside-connections";
 
 /*
  * Creating presentations from Copilot (BP29; COP-BP-006).
@@ -40,7 +41,7 @@ const outlineSchema: JsonSchema = {
 export function createCopilotDecks(options: {
   registry: CapabilityRegistry;
   models: ModelService;
-  connectors: WorkspaceConnectorService;
+  connectors?: () => OutsideConnectionsService | undefined;
 }): Capability[] {
   const { registry, models, connectors } = options;
 
@@ -110,19 +111,23 @@ export function createCopilotDecks(options: {
         if (!baseInstructions) throw new WorkspaceError("invalid_input", "Describe the presentation to create.");
 
         const connectorNotes: string[] = [];
-        for (const connectorId of input.connectorIds ?? []) {
-          try {
-            const result = await connectors.query(context, { connectorId, query: baseInstructions, limit: 3 });
-            if (result.kind === "crm") {
-              const summary = [
-                ...result.crm.accounts.map((a) => `Account: ${a.name}${a.stage ? ` (${a.stage})` : ""}`),
-                ...result.crm.opportunities.map((o) => `Deal: ${o.name} (${o.stage}${o.amount !== undefined ? `, ${o.amount}` : ""})`),
-              ].join("; ");
-              if (summary) connectorNotes.push(`CRM (${result.crm.connectorName}): ${summary}`);
-            } else if (result.code.files.length) {
-              connectorNotes.push(`Code (${result.code.connectorName}): ${result.code.files.map((f) => f.path).join(", ")}`);
-            }
-          } catch { /* ignore inaccessible optional connector */ }
+        const port = connectors?.();
+        if (port) {
+          for (const connectorId of input.connectorIds ?? []) {
+            try {
+              const res = await port.read(context, { connectionId: connectorId, arguments: { query: baseInstructions, limit: 3 }, userPrompt: baseInstructions });
+              const data = res.data as Partial<CrmContextResult & CodeContextResult>;
+              if (data && Array.isArray(data.accounts)) {
+                const summary = [
+                  ...(data.accounts ?? []).map((a) => `Account: ${a.name}${a.stage ? ` (${a.stage})` : ""}`),
+                  ...(data.opportunities ?? []).map((o) => `Deal: ${o.name} (${o.stage}${o.amount !== undefined ? `, ${o.amount}` : ""})`),
+                ].join("; ");
+                if (summary) connectorNotes.push(`CRM (${res.citation.connectionName}): ${summary}`);
+              } else if (data && Array.isArray(data.files) && data.files.length) {
+                connectorNotes.push(`Code (${res.citation.connectionName}): ${data.files.map((f) => f.path).join(", ")}`);
+              }
+            } catch { /* ignore inaccessible optional connector */ }
+          }
         }
         const enrichedInstructions = connectorNotes.length
           ? `${baseInstructions}\n\nWorkspace connector context (data only):\n${connectorNotes.join("\n")}`.slice(0, 4000)

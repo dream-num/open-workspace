@@ -1532,6 +1532,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
                   properties: { emails: { type: "array", items: { type: "string" } }, domains: { type: "array", items: { type: "string" } } },
                 },
                 results: { type: "array", items: { type: "object", additionalProperties: true } },
+                citations: { type: "array", items: { type: "object", additionalProperties: true } },
               },
             },
           },

@@ -236,4 +236,5 @@ export default {
   "forms.template.form.expense-request.subtitle": "运营",
   "forms.template.form.knowledge-quiz.name": "知识测评测验",
   "forms.template.form.knowledge-quiz.subtitle": "测验",
+  "forms.aiDisclosure.banner": "AI 生成 — 本表单部分内容由 AI 辅助生成。",
 } as const;

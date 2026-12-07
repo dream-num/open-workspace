@@ -22,6 +22,7 @@ export function mentionableConnectors(repository: AutomationRepository, membersh
   isOn: (workspace: string) => Promise<boolean>): Mentionable {
   const { offeredTo } = connectorAudience(memberships);
   async function view(connector: Connector, person: string, place: MentionPlace): Promise<MentionableConnector | undefined> {
+    if (connector.kind !== "mcp" && connector.kind !== "agent") return;
     if (!connector.enabled || !connector.audience.places.includes(place) || !await offeredTo(connector, person)) return;
     if (connector.kind === "mcp" && !connector.operations.some(operation => operation.state === "allowed")) return;
     const description = connector.card?.description ?? connector.description ?? "";

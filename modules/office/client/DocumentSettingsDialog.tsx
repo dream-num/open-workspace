@@ -87,8 +87,8 @@ export function DocumentSettingsDialog({ file, onClose }: EditorDialogProps) {
         </div>
       </>}
       {settings.dateSystem && <div className="office-settings-field">
-        <span id={`${id}-dates`}>{t("office.settings.dateSystem")}</span>
-        <output aria-labelledby={`${id}-dates`} aria-describedby={`${id}-dates-help`}>{settings.dateSystem}</output>
+        <span className="office-settings-label" id={`${id}-dates`}>{t("office.settings.dateSystem")}</span>
+        <output className="office-settings-output" aria-labelledby={`${id}-dates`} aria-describedby={`${id}-dates-help`}>{settings.dateSystem}</output>
         <span className="office-settings-help" id={`${id}-dates-help`}>{t("office.settings.dateSystemHelp")}</span>
       </div>}
       {direction && <div className="office-settings-field office-settings-check">
@@ -100,17 +100,17 @@ export function DocumentSettingsDialog({ file, onClose }: EditorDialogProps) {
         encoding: settings.imported.choices.encoding, delimiter: settings.imported.choices.delimiter === "\t" ? "Tab" : settings.imported.choices.delimiter,
         decimal: settings.imported.choices.decimalSeparator, dates: settings.imported.choices.dateOrder,
       })}</p>}
-      {!editable && <p role="status">{t("workspace.askForAccess")}</p>}
-      {error && <p role="alert">{error}</p>}
+      {!editable && <p className="office-review-status" role="status">{t("workspace.askForAccess")}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
       <div className="dialog-actions">
-        <button type="button" onClick={onClose}>{t("workspace.cancel")}</button>
+        <button type="button" className="text-button" onClick={onClose}>{t("workspace.cancel")}</button>
         <button className="primary" type="submit" disabled={!editable || saving}>{t("office.settings.save")}</button>
       </div>
       <datalist id={`${id}-languages`}>{Object.entries(localeNames).map(([tag, label]) => <option key={tag} value={tag}>{label}</option>)}</datalist>
     </form>}
     {!settings && error && <>
-      <p role="alert">{error}</p>
-      <div className="dialog-actions"><button type="button" onClick={onClose}>{t("workspace.close")}</button></div>
+      <p className="error" role="alert">{error}</p>
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("workspace.close")}</button></div>
     </>}
   </Dialog>;
 }

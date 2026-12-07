@@ -19,6 +19,7 @@ import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/s
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
+import { AI_DISCLOSURE_PORT } from "@open-workspace/server-core/ai-disclosure";
 import { siteAssets } from "./assets.ts";
 import { siteAccess, siteRef } from "./access.ts";
 import { bindingCapabilities, bindingEvents } from "./binding.capabilities.ts";
@@ -73,7 +74,7 @@ const settings: ServerConfigDefinition[] = [{
 export const sites: ServerModule = {
   manifest: {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
-    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [PASSAGE_SOURCES, EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS, REGION_POLICY],
+    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [PASSAGE_SOURCES, EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS, REGION_POLICY, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...siteEvents, ...bindingEvents, ...homeEvents],
     privileges: [
       {
@@ -142,7 +143,8 @@ export const sites: ServerModule = {
         throw new WorkspaceError("forbidden", "Your organization lets programs submit drafts and ask for previews, not publish. Publish from the Sites page, or ask an administrator to let programs publish (Admin › Apps › Sites).");
       }
     }
-    const drafts = makeDrafts({ repository, events, assets, async beforeWrite(caller, site, action, sources) {
+    const getAiDisclosure = () => services.find(AI_DISCLOSURE_PORT);
+    const drafts = makeDrafts({ repository, events, assets, aiDisclosure: getAiDisclosure, async beforeWrite(caller, site, action, sources) {
       const check = async () => {
         if (action === "publish") await publishing(caller, site);
         else await access.edit(caller, site);
@@ -165,7 +167,7 @@ export const sites: ServerModule = {
     const publicPublishingAllowed = async (workspace: string) =>
       await configuration.value<boolean>("sites.publicPublishing", placesOf(workspace)) ?? false;
     const bindings = makeBindings({ repository, drafts, access, documents, registry, memberships: services.find(MEMBERSHIPS), events, limits });
-    const served = serveOrigin({ context, repository, drafts, access, assets, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin, bindings, registry, publicPublishingAllowed });
+    const served = serveOrigin({ context, repository, drafts, access, assets, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin, bindings, registry, publicPublishingAllowed, aiDisclosure: getAiDisclosure });
     const capabilities = siteCapabilities({
       repository, drafts, bindings, access, assets, documents, authorization, events, origin, workspaceUrl: context.config.url,
       signPublication: material => createHmac("sha256", siteKey("open-workspace.sites.publication.v1")).update(material).digest("hex"),

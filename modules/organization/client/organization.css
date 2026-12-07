@@ -7,7 +7,15 @@
 .og-heading .ad-button { display: inline-flex; align-items: center; gap: 8px; }
 .og-table td { vertical-align: middle; }
 .og-table th:last-child, .og-row-actions { text-align: end; white-space: nowrap; }
-.og-row-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+td.og-row-actions { display: table-cell; vertical-align: middle; text-align: end; white-space: nowrap; }
+td.og-row-actions > * + * { margin-inline-start: 6px; }
+div.og-row-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.og-users-table th, .og-users-table td { padding: 10px 10px; }
+.og-users-table .og-joined { white-space: nowrap; }
+.og-users-table td.og-row-actions { white-space: normal; }
+.og-users-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+.og-users-table .og-users-actions .ad-button { height: var(--ow-control-height-32); padding-inline: 12px; font-size: var(--ow-font-size-13); }
+.og-users-table .og-users-actions .ad-button.og-icon { width: 32px; padding: 0; }
 .og-person { display: inline-flex; align-items: center; gap: 12px; white-space: nowrap; }
 .og-person em { margin-inline-start: 8px; font-style: normal; color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); }
 .og-suspended td { color: var(--ow-color-on-surface-muted); }
@@ -92,14 +100,16 @@
 .og-dept-heads { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
 .og-dept-head-chip { display: inline-flex; align-items: center; gap: 8px; padding-block: 4px; padding-inline: 4px 10px; border-radius: 999px; background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-13); }
 .og-dept-head-chip small { color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); }
-.og-dept-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
-.og-dept-badge.primary { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.og-dept-badge { display: inline-flex; align-items: center; gap: 4px; min-height: 0; padding: 2px 8px; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); white-space: nowrap; cursor: default; }
+.og-dept-badge.primary { min-height: 0; padding: 2px 8px; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); cursor: default; }
+.og-dept-badge.primary:hover:not(:disabled) { background: var(--ow-color-primary-container); box-shadow: none; }
 .og-dept-badge.archived { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
 .og-dept-checklist { max-height: 220px; overflow-y: auto; display: grid; gap: 6px; padding: 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
 .og-dept-checklist .og-check { margin-bottom: 0; }
 .og-dept-fieldset { border: 0; margin: 0 0 16px; padding: 0; }
 .og-dept-fieldset legend { margin-bottom: 8px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
-.og-dept-empty { margin-top: 20px; }
+.og-dept-empty { margin-top: 20px; display: grid; gap: 12px; }
+.og-dept-empty .ad-message { margin: 0; }
 .og-it-lock { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
 .og-lock-banner { display: flex; align-items: center; gap: 10px; max-width: 1040px; margin-block: 12px; padding-block: 10px; padding-inline: 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
 .og-info-banner { display: flex; align-items: center; gap: 10px; max-width: 1040px; margin-block: 12px; padding-block: 10px; padding-inline: 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); }
@@ -159,10 +169,10 @@
 }
 .og-seat-banner, .og-seat-summary { display: grid; gap: 10px; min-width: 0; max-width: 100%; padding: 14px 16px; margin-block-end: 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); box-sizing: border-box; }
 .og-seat-bar-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-.og-seat-meter { height: 8px; border-radius: 999px; background: var(--ow-color-surface-variant); overflow: hidden; }
-.og-seat-fill { height: 100%; border-radius: 999px; background: var(--ow-color-primary); transition: width 0.2s ease; }
-.og-seat-fill.og-seat-warning { background: #e37400; }
-.og-seat-fill.og-seat-at_limit, .og-seat-fill.og-seat-over_limit { background: #c5221f; }
+.og-seat-meter { height: 8px; border-radius: var(--ow-radius-pill); background: var(--ow-color-track); overflow: hidden; }
+.og-seat-fill { height: 100%; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary); transition: width 0.2s ease; }
+.og-seat-fill.og-seat-warning { background: var(--ow-color-warning); }
+.og-seat-fill.og-seat-at_limit, .og-seat-fill.og-seat-over_limit { background: var(--ow-color-error); }
 .og-seat-stats { display: flex; flex-wrap: wrap; gap: 12px 20px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-muted); }
 .og-checkbox-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 16px; }
 .og-attr-form { display: grid; gap: 12px; padding: 16px; margin-block-start: 14px; }

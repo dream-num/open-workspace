@@ -39,6 +39,7 @@ import type { ModelBudgetReservation } from "@open-workspace/models-server/repos
 import { postgresModels } from "../postgres/models.ts";
 import { postgresLearning } from "../postgres/learning.ts";
 import { postgresProcessOps } from "../postgres/process-ops.ts";
+import { postgresAiDisclosure } from "../postgres/ai-disclosure.ts";
 import { postgresPendingChanges } from "../postgres/pending-changes.ts";
 import { sqlitePendingChanges } from "../sqlite/pending-changes.ts";
 import { postgresApprovals } from "../postgres/approvals.ts";
@@ -69,6 +70,8 @@ import { sqliteKnowledge } from "../sqlite/knowledge.ts";
 import { sqliteModels } from "../sqlite/models.ts";
 import { sqliteLearning } from "../sqlite/learning.ts";
 import { sqliteProcessOps } from "../sqlite/process-ops.ts";
+import { sqliteAiDisclosure } from "../sqlite/ai-disclosure.ts";
+import { cloneDefaultStyles } from "@open-workspace/core/ai-disclosure";
 import { sqliteApprovals } from "../sqlite/approvals.ts";
 import { sqliteSites } from "../sqlite/sites.ts";
 import { sqliteNotifications } from "../sqlite/notifications.ts";
@@ -279,7 +282,12 @@ async function seeded() {
   // Ada let an app act for her, which the organization trusts.
   const apps = sqliteApps(database);
   await apps.putClient({ id: "app", name: "Notes app", redirectUris: ["http://127.0.0.1/callback"], createdAt: now });
-  await apps.setPolicy("default", "app", "trusted", "u-ada", now);
+  await apps.setPolicy("default", "app", "trusted", "u-ada", now, {
+    audience: { everyone: false, users: ["u-ada"], groups: ["g-eng"], departments: ["dept-eng"] },
+    allowedToolsets: ["drive", "office"],
+    readOnly: true,
+    blockedSensitivityLabels: ["Confidential"],
+  });
   await apps.putGrant({ id: "grant", workspace: "default", userId: "u-ada", clientId: "app", scopes: ["read"], createdAt: now });
   await apps.putGrantItem({ id: "item", grant: "grant", acts: ["read"], resource: { kind: "drive.file", id: "sheet" },
     confirm: false, source: "consent", grantedBy: "u-ada", createdAt: now }, true);
@@ -350,7 +358,7 @@ async function seeded() {
     provenanceJson: JSON.stringify({ triggerKind: "schedule", outsideOrg: false, suggestedByContent: false }),
     requiresDetailReview: false, requireDetailReasonsJson: "[]", canUndo: true, status: "pending",
     shownSnapshotJson: JSON.stringify({ summary: "Updated Q4 totals", computedFacts: { kind: "document", summaryLines: ["3 cells changed"] }, provenance: { triggerKind: "schedule", outsideOrg: false, suggestedByContent: false }, requiresDetailReview: false, requireDetailReasons: [], canUndo: true, capturedAt: now }),
-    fingerprint: "fp-move-1", storageBytes: 4096, changesRequestedCount: 0, editedBeforeConfirm: false, createdAt: now, updatedAt: now,
+    fingerprint: "fp-move-1", storageBytes: 4096, changesRequestedCount: 0, editedBeforeConfirm: false, knownAt: now - 500, createdAt: now, updatedAt: now,
   });
   await pending.saveInjectionFlag({
     id: "inj-move-1", workspaceId: "default", sourceKind: "mail.message", sourceId: "msg-ext-1",
@@ -570,6 +578,25 @@ async function seeded() {
     baseLicense: "Apache-2.0", sensitivityLabelId: "label-restricted", encryptedRef: "enc://models/asset-move-1",
     status: "evaluated", registeredBy: "u-ada", evaluatedBy: "u-ada", evaluatedAt: now + 5, evaluationRef: "rep-move-1", createdAt: now,
   });
+  // BP65 AI disclosure tables (migrations 675-676): policies, own-view prefs, provenance records, editor text marks.
+  const aiDisclosure = sqliteAiDisclosure(database);
+  await aiDisclosure.putPolicy({
+    workspace: "default", explicitEnabled: true, implicitEnabled: true, interactionEnabled: true,
+    styles: cloneDefaultStyles(), serviceProviderCode: "OW-MOVE-2026", updatedAt: now, updatedBy: "u-ada",
+  });
+  await aiDisclosure.putUserPreferences({
+    workspace: "default", userId: "u-ada", hideBadgesOwnView: false, updatedAt: now,
+  });
+  await aiDisclosure.putRecord({
+    id: "disc-move-1", workspace: "default", resourceType: "drive.file", resourceId: "sheet",
+    contentKind: "media", modelUse: "office.illustration", standards: ["c2pa", "gb45438"],
+    humanEdited: false, sourceOrigin: "generated", explicitLabel: "AI-generated",
+    serviceProviderCode: "OW-MOVE-2026", createdAt: now, updatedAt: now,
+  });
+  await aiDisclosure.putTextMark("default", {
+    id: "mark-move-1", fileId: "sheet", blockKey: "p-1", excerpt: "Generated summary",
+    modelUse: "office.draft", generatedAt: new Date(now).toISOString(), humanEdited: false, revision: 1,
+  }, { createdAt: now, updatedAt: now });
   // BP55 Step 2 approvals tables (migrations 635-639): templates, versions, requests, steps, comments, chat cards, away delegates, agent delegations.
   const approvals = sqliteApprovals(database);
   await approvals.putTemplate({
@@ -704,12 +731,20 @@ async function seeded() {
     text: "Ship release 2.0 on Friday.", provenance: { sourceKind: "manual", writtenBy: "u-ada", writtenByKind: "person" },
     version: 1, createdAt: now, updatedAt: now + 1,
   });
-  await copilot.putConnector({
-    id: "conn-move", workspace: "default", kind: "code", scope: "personal", ownerId: "u-ada", name: "Local repo",
+  const automation = sqliteAutomation(database);
+  await automation.putConnector({
+    id: "conn-move", workspace: "default", kind: "code", category: "code", name: "Local repo", address: "local://code",
+    signIn: { kind: "none" },
+    audience: { everyone: false, people: ["u-ada"], groups: [], places: [] },
+    addedBy: { id: "u-ada", name: "Ada" },
+    operations: [{ name: "query", title: "Code search", reads: true, state: "allowed", input: { type: "object" }, seenAt: now }],
+    data: { kinds: ["general"], private: true, region: "organization" },
+    outboundWorkspaceContent: "titles",
     enabled: true, code: { sourceType: "upload", fileCount: 1, totalBytes: 18 },
     codeFiles: [{ path: "src/app.ts", content: "export const v = 1;", size: 19 }],
-    createdAt: now, updatedAt: now + 1, version: 1,
+    version: 1, createdAt: now, changedAt: now + 1, changedBy: "u-ada",
   });
+  await automation.recordConnectionUsage("default", "conn-move", "dept-eng", "2026-12", now + 2);
   await copilot.putGem({
     id: "gem-move", workspace: "default", scope: "organization", ownerId: "u-ada", ownerName: "Ada",
     name: "Launch Specialist", description: "Checks launch readiness", instructions: "Cite every claim.",
@@ -732,11 +767,31 @@ async function seeded() {
   const resource = { workspace: "default", type: "drive.file", id: "sheet" };
   await knowledge.replace(resource, await knowledge.begin(resource), {
     resource, module: "drive", places: [{ ...resource, id: "folder" }],
+    passages: [{ passage: { id: "sheet-cell-v1", resource, anchor: { kind: "cell", sheetId: "budget", row: 1, column: 1 },
+      revision: "11", language: "en", updatedAt: now - 10_000, text: "Budget draft" }, words: ["budget", "draft"] }],
+    documentVersion: "11",
+    recordedAt: now - 10_000,
+  });
+  await knowledge.replace(resource, await knowledge.begin(resource), {
+    resource, module: "drive", places: [{ ...resource, id: "folder" }],
     passages: [{ passage: { id: "sheet-cell", resource, anchor: { kind: "cell", sheetId: "budget", row: 1, column: 1 },
       revision: "12", language: "en", updatedAt: now, text: "Budget", people: ["u-ada"] }, words: ["budget"], vector: { model: "small", connection: "c1", values: [1, 0] } }],
     checkpoint: "main:12",
+    documentVersion: "12",
+    recordedAt: now,
     // A fact of the graph taken from the sheet: who made it.
     facts: [{ id: "wrote", type: "authorOf", module: "files", origin: "module", from: { id: "ada", type: "Person", principal: "u-ada" }, to: { id: "budget", type: "Document", resource } }],
+  });
+  await knowledge.insertFact?.({
+    id: "fact-move-1", workspace: "default", factKey: "Document:budget:price", subjectId: "budget", subjectType: "Document",
+    predicate: "price", valueText: "$55/seat", sourceResource: resource, sourceModule: "drive", origin: "module",
+    sourceTime: now, validFrom: now - 5_000, validTo: null, recordedAt: now, supersededAt: null,
+    extracted: false, conflictGroupId: "conf-move-1", inConflict: true, createdBy: "u-ada",
+  });
+  await knowledge.saveConflict?.({
+    id: "conf-move-1", workspace: "default", factKey: "Document:budget:price", entityId: "budget", entityType: "Document",
+    predicate: "price", status: "open", factIds: ["fact-move-1"], overlapStart: now - 5_000, overlapEnd: null,
+    assignedToOwnerId: "u-ada", createdAt: now, updatedAt: now,
   });
   await knowledge.setContribution("default", "u-ada", "ada", "wrote", true, async () => {});
   await knowledge.claimOcr("default", "invoice", "upload-v1", "recognition-worker", Date.now());
@@ -1006,7 +1061,7 @@ function expectedTables() {
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
     { table: "automation_documents", rows: 0 }, { table: "automation_revisions", rows: 0 }, { table: "automation_document_runs", rows: 0 }, { table: "automation_steps", rows: 0 },
-    { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 }, { table: "automation_connectors", rows: 0 }, { table: "automation_connector_links", rows: 0 },
+    { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 }, { table: "automation_connectors", rows: 1 }, { table: "automation_connector_links", rows: 0 }, { table: "automation_connection_usage", rows: 1 },
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
     // A mention's task, and the decision on its consent, move with their organization (AP6).
     { table: "automation_mention_tasks", rows: 1 }, { table: "oauth_clients", rows: 3 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 3 }, { table: "oauth_grant_items", rows: 2 }, { table: "oauth_codes", rows: 1 },
@@ -1022,6 +1077,8 @@ function expectedTables() {
     { table: "models_call_traces", rows: 1 }, { table: "models_tasks", rows: 1 }, { table: "models_process_catalog", rows: 1 },
     { table: "models_process_instances", rows: 1 }, { table: "models_learning_proposals", rows: 1 },
     { table: "models_learning_consent_acks", rows: 1 }, { table: "models_trained_assets", rows: 1 },
+    { table: "models_ai_disclosure_policies", rows: 1 }, { table: "models_ai_disclosure_user_prefs", rows: 1 },
+    { table: "models_ai_disclosure_records", rows: 1 }, { table: "models_ai_text_marks", rows: 1 },
     { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 }, { table: "drive_minutes_documents", rows: 1 }, { table: "drive_ai_organize_plans", rows: 0 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
@@ -1029,7 +1086,7 @@ function expectedTables() {
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 }, { table: "agent_accounts", rows: 0 }, { table: "copilot_agents", rows: 0 }, { table: "copilot_agent_notes", rows: 0 }, { table: "copilot_place_memories", rows: 1 },
     { table: "copilot_agent_work", rows: 0 }, { table: "copilot_agent_inbox", rows: 0 }, { table: "copilot_activity", rows: 0 }, { table: "copilot_failures", rows: 0 }, { table: "copilot_thread_notices", rows: 0 },
     { table: "copilot_skills", rows: 0 }, { table: "copilot_skill_states", rows: 0 },
-    { table: "copilot_connectors", rows: 1 }, { table: "copilot_gems", rows: 1 }, { table: "copilot_research_reports", rows: 1 }, { table: "copilot_daily_briefings", rows: 1 },
+    { table: "copilot_gems", rows: 1 }, { table: "copilot_research_reports", rows: 1 }, { table: "copilot_daily_briefings", rows: 1 },
     { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
     { table: "notification_notices", rows: 0 }, { table: "notification_mail_state", rows: 0 },
     { table: "notifications_attention_items", rows: 1 }, { table: "notifications_attention_history", rows: 1 },
@@ -1040,6 +1097,7 @@ function expectedTables() {
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 }, { table: "knowledge_passage_people", rows: 1 },
     { table: "knowledge_entities", rows: 2 }, { table: "knowledge_relations", rows: 1 }, { table: "knowledge_provenance", rows: 1 },
     { table: "knowledge_expertise_exclusions", rows: 1 }, { table: "knowledge_search_checkpoints", rows: 1 },
+    { table: "knowledge_facts", rows: 2 }, { table: "knowledge_passage_versions", rows: 1 }, { table: "knowledge_conflicts", rows: 1 },
     { table: "knowledge_ontology_versions", rows: 2 }, { table: "knowledge_ocr_operations", rows: 1 },
     { table: "knowledge_notebooks", rows: 1 }, { table: "knowledge_notebook_sources", rows: 1 }, { table: "knowledge_notebook_notes", rows: 1 },
     { table: "rtc_calls", rows: 1 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 1 }, { table: "rtc_endpoints", rows: 1 },
@@ -1218,6 +1276,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await knowledge.getNotebook("default", "u-ada", "nb-move"), await sqliteKnowledge(source).getNotebook("default", "u-ada", "nb-move"));
   assert.deepEqual(await knowledge.relationsOf("default", ["budget"], { limit: 5 }), await sqliteKnowledge(source).relationsOf("default", ["budget"], { limit: 5 }));
   assert.deepEqual((await knowledge.relationsOf("default", ["ada"], { limit: 5 })).map(relation => [relation.type, relation.to, relation.sources[0].resource.id]), [["authorOf", "budget", "sheet"]]);
+  assert.deepEqual(await knowledge.getFact?.("default", "fact-move-1"), await sqliteKnowledge(source).getFact?.("default", "fact-move-1"));
+  assert.deepEqual(await knowledge.getConflict?.("default", "conf-move-1"), await sqliteKnowledge(source).getConflict?.("default", "conf-move-1"));
+  assert.deepEqual(await knowledge.searchPassageVersions?.({ workspace: "default", words: ["draft"], validAt: now - 5_000, knownAt: now, limit: 5 }),
+    await sqliteKnowledge(source).searchPassageVersions?.({ workspace: "default", words: ["draft"], validAt: now - 5_000, knownAt: now, limit: 5 }));
   assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));
   assert.deepEqual(await postgresLanguagePacks(target).get("default", "en-US", 1), await sqliteLanguagePacks(source).get("default", "en-US", 1));
   assert.deepEqual(await postgresDataExports(target).get("default", "export-1"), await sqliteDataExports(source).get("default", "export-1"));
@@ -1276,7 +1338,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresCopilot(target).runs("default", "s1", "u-ada"), await sqliteCopilot(source).runs("default", "s1", "u-ada"));
   assert.deepEqual(await postgresCopilot(target).sessions("default", "u-ada", 10), await sqliteCopilot(source).sessions("default", "u-ada", 10));
   assert.deepEqual(await postgresCopilot(target).placeMemories("default", "meeting_series", "moved-meeting"), await sqliteCopilot(source).placeMemories("default", "meeting_series", "moved-meeting"));
-  assert.deepEqual(await postgresCopilot(target).connector("default", "conn-move"), await sqliteCopilot(source).connector("default", "conn-move"));
+  assert.deepEqual(await postgresAutomation(target).connector("default", "conn-move"), await sqliteAutomation(source).connector("default", "conn-move"));
+  assert.deepEqual(await postgresAutomation(target).connectionUsage("default", { month: "2026-12" }), await sqliteAutomation(source).connectionUsage("default", { month: "2026-12" }));
   assert.deepEqual(await postgresCopilot(target).gem("default", "gem-move"), await sqliteCopilot(source).gem("default", "gem-move"));
   assert.deepEqual(await postgresCopilot(target).researchReport("default", "rep-move"), await sqliteCopilot(source).researchReport("default", "rep-move"));
   assert.deepEqual(await postgresCopilot(target).dailyBriefing("default", "u-ada", "2026-12-05"), await sqliteCopilot(source).dailyBriefing("default", "u-ada", "2026-12-05"));
@@ -1303,6 +1366,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await poMoved.listProposals("default"), await poBefore.listProposals("default"));
   assert.deepEqual(await poMoved.listConsentAcks("default"), await poBefore.listConsentAcks("default"));
   assert.deepEqual(await poMoved.listTrainedAssets("default"), await poBefore.listTrainedAssets("default"));
+  const [discBefore, discMoved] = [sqliteAiDisclosure(source), postgresAiDisclosure(target)];
+  assert.deepEqual(await discMoved.getPolicy("default"), await discBefore.getPolicy("default"));
+  assert.deepEqual(await discMoved.getUserPreferences("default", "u-ada"), await discBefore.getUserPreferences("default", "u-ada"));
+  assert.deepEqual(await discMoved.listRecords("default"), await discBefore.listRecords("default"));
+  assert.deepEqual(await discMoved.listTextMarks("default", "sheet"), await discBefore.listTextMarks("default", "sheet"));
   const [approvalsBefore, approvalsMoved] = [sqliteApprovals(source), postgresApprovals(target)];
   assert.deepEqual(await approvalsMoved.listTemplates("default"), await approvalsBefore.listTemplates("default"));
   assert.deepEqual(await approvalsMoved.listTemplateVersions("default", "tmpl-move-1"), await approvalsBefore.listTemplateVersions("default", "tmpl-move-1"));
@@ -1365,6 +1433,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.equal(await appsMoved.touchGrantItem("item", now + 1), true);
   assert.equal(await appsMoved.touchGrantItem("item", now + 2), false);
   assert.equal(await appsMoved.policy("default", "app"), "trusted");
+  assert.deepEqual(await appsMoved.policyRules("default", "app"), await sqliteApps(source).policyRules("default", "app"));
   // The service account moves with its credential's hash, and a token still knows the credential it was made with.
   assert.deepEqual(await appsMoved.serviceAccount("sa"), await sqliteApps(source).serviceAccount("sa"));
   assert.deepEqual(await appsMoved.serviceCredentials("sa"), await sqliteApps(source).serviceCredentials("sa"));

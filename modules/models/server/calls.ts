@@ -164,6 +164,17 @@ export interface CallsOptions {
   }): Promise<void>;
   /** Rules-only degradation notifier when primary and all fallbacks fail (BP59 Part M.8). */
   onProviderUnavailable?(context: ExecutionContext, useId: string, reason: string): Promise<void>;
+  /** Automatic AI disclosure stamping & auditing for generated images and audio (BP65 Requirement W). */
+  onMediaGenerated?(input: {
+    workspace: string;
+    useId: string;
+    bytes: Uint8Array;
+    mediaType: string;
+    contentKind: "media" | "audio";
+    locale?: string;
+  }): Promise<{ bytes: Uint8Array; mediaType: string }>;
+  /** Automatic privacy-safe AI disclosure auditing by modelUse for text generations (BP65 Requirement W). */
+  onTextGenerated?(input: { workspace: string; useId: string }): Promise<void>;
   /** Where a call refused by the policy or the budget is recorded, with which of the two it was. */
   audit?: AuditRepository;
   now?(): number;
@@ -987,7 +998,19 @@ export function createCalls(options: CallsOptions): Calls {
     const reading = await options.reading?.(context) ?? { maxCharacters: MAX_SPEECH_CHARACTERS };
     const excerpt = speechExcerpt(input.text, reading.maxCharacters);
     if (!excerpt.text) throw new WorkspaceError("invalid_input", "There is nothing to read aloud.");
-    return await call("speak", input.use, context, { ...excerpt, voice: input.voice ?? reading.voice, priority: input.priority, signal: input.signal, authorize: input.authorize, ...(input.allowance ? { allowance: input.allowance } : {}), ...m7HintsOf(input) }) as SpokenAudio;
+    const result = await call("speak", input.use, context, { ...excerpt, voice: input.voice ?? reading.voice, priority: input.priority, signal: input.signal, authorize: input.authorize, ...(input.allowance ? { allowance: input.allowance } : {}), ...m7HintsOf(input) }) as SpokenAudio;
+    if (options.onMediaGenerated && result.bytes.byteLength > 0) {
+      const stamped = await options.onMediaGenerated({
+        workspace: context.workspace,
+        useId: input.use,
+        bytes: result.bytes,
+        mediaType: result.mediaType,
+        contentKind: "audio",
+        locale: context.localization?.uiLocale,
+      }).catch(() => undefined);
+      if (stamped) return { ...result, bytes: stamped.bytes, mediaType: stamped.mediaType };
+    }
+    return result;
   }
 
   /**
@@ -1146,13 +1169,25 @@ export function createCalls(options: CallsOptions): Calls {
     if (!prompt) throw new WorkspaceError("invalid_input", "There is nothing to draw: describe the picture.");
     // Cutting a description would draw something else than was asked for, so a long one is refused.
     if (prompt.length > MAX_IMAGE_PROMPT) throw new WorkspaceError("invalid_input", `A picture's description is at most ${MAX_IMAGE_PROMPT} characters long.`);
-    return await call("draw", input.use, context, {
+    const result = await call("draw", input.use, context, {
       prompt, shape: input.shape ?? "square", priority: input.priority, signal: input.signal, authorize: input.authorize,
       ...(input.sourceImage ? { sourceImage: input.sourceImage } : {}),
       ...(input.transparentBackground ? { transparentBackground: input.transparentBackground } : {}),
       ...(input.allowance ? { allowance: input.allowance } : {}),
       ...m7HintsOf(input),
     }) as DrawnImage;
+    if (options.onMediaGenerated && result.bytes.byteLength > 0) {
+      const stamped = await options.onMediaGenerated({
+        workspace: context.workspace,
+        useId: input.use,
+        bytes: result.bytes,
+        mediaType: result.mediaType,
+        contentKind: "media",
+        locale: context.localization?.uiLocale,
+      }).catch(() => undefined);
+      if (stamped) return { ...result, bytes: stamped.bytes, mediaType: stamped.mediaType };
+    }
+    return result;
   }
 
   async function engineOf(candidate: Candidate) {
@@ -1267,7 +1302,13 @@ export function createCalls(options: CallsOptions): Calls {
 
 
   const service: ModelService = {
-    generate: (input, context) => call("generate", input.use, context, input) as Promise<GenerateResult>,
+    generate: async (input, context) => {
+      const result = await call("generate", input.use, context, input) as GenerateResult;
+      if (options.onTextGenerated) {
+        await options.onTextGenerated({ workspace: context.workspace, useId: input.use }).catch(() => undefined);
+      }
+      return result;
+    },
     embed: (input, context) => call("embed", input.use, context, input) as Promise<Embeddings>,
     transcribe: (input, context) => recording(input, context),
     async streamTranscribe(input, context): Promise<TranscriptStream> {

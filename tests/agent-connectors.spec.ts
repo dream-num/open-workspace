@@ -140,12 +140,13 @@ test("shows the Connections catalog and Add agent dialog in Chinese", async ({ p
     await page.goto("/#/admin/p/automation.connectors");
     const main = page.getByRole("main");
     await expect(main.getByText("还没有连接器。")).toBeVisible();
-    await expect(main).not.toContainText(/\b(?!MCP\b)[a-z]+\b/i);
+    await expect(main.getByText("已验证的搜索与网页读取预设")).toBeVisible();
+    await expect.poll(async () => (await main.innerText()).replace(/\b(?:MCP|Tavily|Exa|Brave|Parallel)\b/g, "")).not.toMatch(/[a-z]/i);
     await main.getByRole("button", { name: "添加连接器" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("类型").selectOption("agent");
     await expect(dialog.getByLabel("智能体地址")).toBeVisible();
-    expect((await dialog.innerText()).replaceAll("MCP", "")).not.toMatch(/[a-z]/i);
+    expect((await dialog.innerText()).replace(/\b(?:MCP|HTTP|REST)\b/g, "")).not.toMatch(/[a-z]/i);
   } finally {
     await resetPreferences({ request });
   }

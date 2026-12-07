@@ -7,7 +7,7 @@ import { AgentMark } from "./AgentIntro";
 import { useAgent } from "./agent-store";
 import { BackgroundWork } from "./BackgroundWork";
 import { BriefingPanel } from "./BriefingPanel";
-import { ConnectorsPanel } from "./ConnectorsPanel";
+import { ConnectionsOverview } from "./ConnectionsOverview";
 import { Conversation } from "./Conversation";
 import { DeckCreator } from "./DeckCreator";
 import { GemsPanel } from "./GemsPanel";
@@ -74,6 +74,6 @@ export default function Panel({ close }: SidePanelProps) {
     {view === "briefing" && <div className="cp-pane"><BriefingPanel/></div>}
     {view === "images" && <div className="cp-pane"><ImageStudio/></div>}
     {view === "decks" && <div className="cp-pane"><DeckCreator/></div>}
-    {view === "connectors" && <div className="cp-pane"><ConnectorsPanel/></div>}
+    {view === "connectors" && <div className="cp-pane"><ConnectionsOverview/></div>}
   </div>;
 }

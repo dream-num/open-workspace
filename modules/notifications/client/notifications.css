@@ -52,10 +52,11 @@
 .nt-card { margin: 0 0 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); overflow: hidden; }
 .nt-card > h2 { margin: 0; padding: 16px 24px 4px; font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .nt-card > .nt-head { padding-block: 0; padding-inline: 16px 12px; }
-.nt-filter { display: flex; flex: 1; gap: 8px; }
-.nt-filter button { height: var(--ow-control-height-32); padding: 0 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer;
-  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
-.nt-filter button[aria-pressed="true"] { border-color: transparent; background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.nt-filter { display: flex; flex: 1; gap: 6px; min-width: 0; }
+.popover-items .nt-filter button, .nt-filter button { display: inline-flex; align-items: center; justify-content: center; width: auto; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-display); white-space: nowrap; }
+.popover-items .nt-filter button:hover, .nt-filter button:hover { background: var(--ow-color-state-hover); }
+.popover-items .nt-filter button[aria-pressed="true"], .nt-filter button[aria-pressed="true"] { border-color: transparent; background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .nt-note { margin: 0; padding: 0 24px 8px; font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
 .nt-message { margin: 0 0 16px; padding: 12px 16px; border-radius: var(--ow-radius-8); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .nt-message.failed { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
@@ -80,21 +81,21 @@
 :root[data-form-factor="mobile"] .nt-item > a { padding-inline-end: 4px; }
 
 /* Part K.2 & K.4: Bell filters, priority pills, and single bottom-right Attention Card. */
-.nt-bell-filters { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--ow-color-outline-variant); flex-wrap: wrap; }
-.nt-kind-select { height: var(--ow-control-height-32); padding: 0 8px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); max-width: 150px; }
+.nt-bell-filters { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--ow-color-outline-variant); flex-wrap: wrap; }
+.nt-kind-select { height: var(--ow-control-height-32); padding: 0 8px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); max-width: 140px; }
 .nt-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .nt-level { display: inline-flex; align-items: center; flex: none; padding: 1px 6px; border-radius: var(--ow-radius-pill); font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-display); }
 .nt-level-p0 { background: var(--ow-color-error); color: var(--ow-color-on-primary); }
 .nt-level-p1 { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .nt-level-p2 { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
-.nt-level-p3 { background: var(--ow-color-surface-variant); color: var(--ow-color-on-surface-variant); }
-.nt-state-pill { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface-variant); color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-11); }
+.nt-level-p3 { background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
+.nt-state-pill { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-11); }
 .nt-state-warn { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
 .nt-num-input { width: 80px; height: var(--ow-control-height-32); padding: 0 8px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; }
 .nt-muted-list { padding: 0 0 12px; }
 .nt-muted-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 24px; }
 
-.nt-at-card { position: fixed; z-index: 55; bottom: 20px; inset-inline-end: 20px; width: min(380px, calc(100vw - 32px)); box-sizing: border-box; padding: 14px 16px; border-radius: var(--ow-radius-16);
+.nt-at-card { position: fixed; z-index: 35; bottom: 20px; inset-inline-end: 20px; width: min(380px, calc(100vw - 32px)); box-sizing: border-box; padding: 14px 16px; border-radius: var(--ow-radius-16);
   border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); color: var(--ow-color-on-surface); box-shadow: var(--ow-elevation-popup);
   display: flex; flex-direction: column; gap: 8px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 body.panel-open .nt-at-card { inset-inline-end: calc(var(--side-panel-width, 360px) + 20px); }
@@ -105,7 +106,17 @@ body.panel-open .nt-at-card { inset-inline-end: calc(var(--side-panel-width, 360
 .nt-at-card-close:hover { background: var(--ow-color-state-hover); }
 .nt-at-card-title { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .nt-at-card-body { font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
-.nt-at-card-facts { padding: 6px 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.nt-at-card-facts { padding: 6px 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+
+/* Admin › Apps › Notifications policy grid & override select polish. */
+.nt-admin-policy-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; max-width: 1040px; margin-block: 14px 24px; }
+.nt-admin-policy-card { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; padding: 16px 18px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.nt-admin-policy-card > span { font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
+.nt-admin-policy-row { display: flex; align-items: center; gap: 10px; }
+.nt-admin-policy-row .ad-input { flex: 1; min-width: 0; max-width: 140px; }
+.nt-admin-subhead { margin: 24px 0 6px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.nt-admin-override-select { min-width: 152px; white-space: nowrap; }
+.nt-admin-override-num { width: 88px; }
 .nt-at-card-warn { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
 .nt-at-card-actions, .nt-at-card-snooze { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .nt-at-btn { display: inline-flex; align-items: center; gap: 4px; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-pill); background: transparent; color: var(--ow-color-on-surface); cursor: pointer;

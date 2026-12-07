@@ -241,6 +241,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
     at: number,
     opts?: { fromCard?: boolean; sampleForReview?: boolean },
   ): PendingChangeDecisionLabel {
+    const knownAt = record.knownAt ?? record.createdAt ?? at;
     if (record.editedBeforeConfirm) {
       return {
         kind: "preference_pair",
@@ -249,6 +250,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         comparisonOpened: record.comparisonOpenedAt !== undefined,
         changesRequestedCount: record.changesRequestedCount,
         recordedAt: at,
+        knownAt,
       };
     }
     if (record.changesRequestedCount > 0) {
@@ -259,6 +261,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         comparisonOpened: record.comparisonOpenedAt !== undefined,
         changesRequestedCount: record.changesRequestedCount,
         recordedAt: at,
+        knownAt,
       };
     }
     if (record.detailOpenedAt !== undefined && opts?.fromCard !== true) {
@@ -269,6 +272,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         comparisonOpened: record.comparisonOpenedAt !== undefined,
         changesRequestedCount: 0,
         recordedAt: at,
+        knownAt,
       };
     }
     return {
@@ -279,6 +283,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
       comparisonOpened: record.comparisonOpenedAt !== undefined,
       changesRequestedCount: 0,
       recordedAt: at,
+      knownAt,
     };
   }
 
@@ -334,6 +339,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
           requiresDetailReview: record.requiresDetailReview,
           detailOpened: record.detailOpenedAt !== undefined,
           comparisonOpened: record.comparisonOpenedAt !== undefined,
+          ...(record.knownAt !== undefined ? { knownAt: record.knownAt } : {}),
         },
       },
     }).catch(() => undefined);
@@ -601,6 +607,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         ...(sensitivityLabels.length ? { sensitivityLabels: sensitivityLabels.map((l) => l.name ?? l.labelId) } : {}),
         targetLabel: input.fileName,
         capturedAt: at,
+        knownAt: at,
       };
       const fingerprint = contentDigest({
         worktreeId: input.worktreeId,
@@ -638,6 +645,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         changesRequestedCount: existing?.changesRequestedCount ?? 0,
         editedBeforeConfirm: Boolean(input.editedBeforeConfirm || existing?.editedBeforeConfirm),
         ...(input.conflictMessage ? { conflictMessage: input.conflictMessage } : {}),
+        knownAt: at,
         createdAt: existing?.createdAt ?? at,
         updatedAt: at,
       };
@@ -748,6 +756,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         comparisonOpened: existing.comparisonOpenedAt !== undefined,
         changesRequestedCount: existing.changesRequestedCount,
         recordedAt: at,
+        knownAt: existing.knownAt ?? existing.createdAt,
       };
       const discarded: PendingChangeRecord = {
         ...existing,
@@ -771,7 +780,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
       if (!repository) return;
       const existing = await repository.getPendingChangeByWorktree(context.workspace, worktreeId);
       if (!existing || (existing.status !== "pending" && existing.status !== "changes_requested")) return;
-      const label: PendingChangeDecisionLabel = { kind: "expired", weight: "low", recordedAt: at };
+      const label: PendingChangeDecisionLabel = { kind: "expired", weight: "low", recordedAt: at, knownAt: existing.knownAt ?? existing.createdAt };
       const expired: PendingChangeRecord = {
         ...existing,
         status: "expired",
@@ -1001,6 +1010,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         storageBytes: 0,
         changesRequestedCount: 0,
         editedBeforeConfirm: false,
+        knownAt: at,
         createdAt: at,
         updatedAt: at,
       };
@@ -1093,6 +1103,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
             ...(checkedLabels.labels.length ? { sensitivityLabels: checkedLabels.labels.map((l) => l.name ?? l.labelId) } : {}),
             ...(req.resource?.name ? { targetLabel: req.resource.name } : {}),
             capturedAt: at,
+            knownAt: at,
           };
           const record: PendingChangeRecord = {
             id: randomUUID(),
@@ -1115,6 +1126,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
             storageBytes: 0,
             changesRequestedCount: 0,
             editedBeforeConfirm: false,
+            knownAt: at,
             createdAt: at,
             updatedAt: at,
           };
@@ -1164,6 +1176,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
               comparisonOpened: existing.comparisonOpenedAt !== undefined,
               changesRequestedCount: existing.changesRequestedCount,
               recordedAt: at,
+              knownAt: existing.knownAt ?? existing.createdAt,
             };
             const discarded: PendingChangeRecord = {
               ...existing,
@@ -1182,7 +1195,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
               targetId: discarded.targetId,
             }, { subject: discarded.id }).catch(() => undefined);
           } else if (news.what === "lapsed") {
-            const label: PendingChangeDecisionLabel = { kind: "expired", weight: "low", recordedAt: at };
+            const label: PendingChangeDecisionLabel = { kind: "expired", weight: "low", recordedAt: at, knownAt: existing.knownAt ?? existing.createdAt };
             const expired: PendingChangeRecord = {
               ...existing,
               status: "expired",
@@ -1661,6 +1674,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         comparisonOpened: record.comparisonOpenedAt !== undefined,
         changesRequestedCount: record.changesRequestedCount,
         recordedAt: at,
+        knownAt: record.knownAt ?? record.createdAt,
       };
       const discarded: PendingChangeRecord = {
         ...record,

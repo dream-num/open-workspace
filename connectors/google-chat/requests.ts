@@ -1,4 +1,5 @@
 import { createPrivateKey, createSign, type KeyObject } from "node:crypto";
+import { defaultAiBadgeLabel } from "@open-workspace/core/ai-disclosure";
 import type { PlatformAnswer, PlatformBearer, PlatformCredentialRequest, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformMention, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformSpeaker, PlatformState } from "@open-workspace/core/chat-platform";
 import { assertionLife, chatApi, chatBotScope, privateSpaceScopes, tokenUrl } from "./hosts.ts";
 import { entered, id, parsed, record, serviceAccount, spaceName, userName, within } from "./json.ts";
@@ -31,8 +32,20 @@ function linkCards(links: PlatformAnswer["links"] = []) {
   return [{ cardId: "links", card: { sections: [{ widgets: [{ buttonList: { buttons } }] }] } }];
 }
 
-function authorCard(agent: PlatformReplyTarget["personalAgent"]) {
-  return agent ? [{ cardId: "agent", card: { header: { title: agent.name, ...(agent.image && { imageUrl: agent.image, imageAltText: agent.name }) } } }] : [];
+function authorCard(agent: PlatformReplyTarget["personalAgent"], aiDisclosure?: PlatformReplyTarget["aiDisclosure"]) {
+  const aiBadge = aiDisclosure ? (aiDisclosure.label?.trim() || defaultAiBadgeLabel(aiDisclosure.locale)) : undefined;
+  const title = agent?.name ?? (aiDisclosure ? (aiDisclosure.agentName?.trim() || aiBadge) : undefined);
+  if (!title) return [];
+  return [{
+    cardId: "agent",
+    card: {
+      header: {
+        title,
+        ...(aiBadge ? { subtitle: aiBadge } : {}),
+        ...(agent?.image && { imageUrl: agent.image, imageAltText: agent.name }),
+      },
+    },
+  }];
 }
 
 /** `spaces.messages.create` in the space, replying in the thread where there is one: the thread's name and the option to start one when it is gone. */
@@ -52,7 +65,7 @@ function placed(target: PlatformReplyTarget): { space: string; thread?: string }
 function message(target: PlatformReplyTarget, text: string, links: PlatformAnswer["links"], messageId?: string): PlatformRequest {
   const at = placed(target);
   if (!at) return { kind: "unsupported", feature: target?.thread === undefined ? "states" : "threads" };
-  const cardsV2 = [...authorCard(target.personalAgent), ...linkCards(links)];
+  const cardsV2 = [...authorCard(target.personalAgent, target.aiDisclosure), ...linkCards(links)];
   if (messageId !== undefined) {
     // `spaces.messages.patch` changes a message the app made: its text, and its buttons, which an earlier state did not have.
     if (!within(at.space, "messages", messageId)) return { kind: "unsupported", feature: "editAnswer" };
@@ -118,8 +131,9 @@ export function googleChatRequests(now: () => number = Date.now) {
     private(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest {
       const at = placed(target);
       if (!at || speaker?.platform !== googleChatPlatform || !userName.test(speaker.user)) return { kind: "unsupported", feature: "privateReplies" };
+      const cardsV2 = authorCard(target.personalAgent, target.aiDisclosure);
       return create(at.space, at.thread, { text: plain(text), ...chatSyntax, privateMessageViewer: { name: speaker.user },
-        ...(target.personalAgent && { cardsV2: authorCard(target.personalAgent) }) });
+        ...(cardsV2.length ? { cardsV2 } : {}) });
     },
 
     /** `spaces.members.get` for the speaker in the space, as the app. */

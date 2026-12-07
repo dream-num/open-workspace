@@ -25,6 +25,8 @@ import { initialContent } from "./initial-content.ts";
 import { queuedTools } from "./queue.ts";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
+import { AI_DISCLOSURE_PORT, inspectAiProvenance } from "@open-workspace/server-core/ai-disclosure";
+import { agentCall } from "@open-workspace/server-core/agents";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import type { ServerModule } from "@open-workspace/server-core/module";
@@ -136,7 +138,7 @@ const documentRange = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], provides: [PENDING_CHANGE_WORKTREE_PORT, OFFICE_FORMS_PORT, BASE_REPORTING_PORT], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, EMBEDDED_FILES, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION, MODELS, BLOB_STORAGE, REGION_POLICY, NOTIFICATIONS, STORAGE_QUOTA_PORT, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }], configuration: translateSettings([...generationSettings, ...brandingSettings, ...worktreeStalenessSettings], { "zh-CN": settingsZhCN }), models: generationUses, aiFeatures: translateFeatures(generationFeatures, { "zh-CN": featuresZhCN }), events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions, ...Object.values(officeBrandingEvents), ...Object.values(officeTemplateEvents)], privileges: [{
     id: "office.templates.manage",
     name: "Office templates & branding",
     description: "Publishes, edits, and removes organization Office templates and sets Office branding defaults.",
@@ -451,7 +453,14 @@ export const office: ServerModule = {
         if (mode === "summary") {
           if (range || summaryRevision === undefined) throw new ToolInputError("A summary needs the saved document revision.");
           const file = await fileOf(context, given, "doc", "smartdoc");
-          return kit.change(context, "office.doc.write", file, nativeDocs, (api, doc) => writeSummary(api, doc, content, beforeParagraph), summaryRevision);
+          const result = await kit.change(context, "office.doc.write", file, nativeDocs, (api, doc) => writeSummary(api, doc, content, beforeParagraph), summaryRevision);
+          const disclosure = services.find(AI_DISCLOSURE_PORT);
+          if (disclosure) {
+            await disclosure.recordTextMark(context.workspace, {
+              fileId: file.id, blockKey: beforeParagraph ?? "summary", excerpt: content.slice(0, 200), modelUse: "office.doc.summary", generatedAt: new Date().toISOString(), revision: summaryRevision,
+            }).catch(() => undefined);
+          }
+          return result;
         }
         if (summaryRevision !== undefined || beforeParagraph !== undefined) throw new ToolInputError("Summary options require summary mode.");
         if ((mode === "selection") !== Boolean(range)) throw new WorkspaceError("invalid_input", "Selection mode requires a range. Other modes do not accept a range.");
@@ -483,6 +492,16 @@ export const office: ServerModule = {
           if (changes.length) {
             const afterRevision = await submitToolChange(collaboration, context, file.id, changes, revision, { capability: "office.doc.write", kind: file.kind }, output);
             await recordDirectSecretaryEdit({ context, file, capability: "office.doc.write", beforeRevision: revision, afterRevision, beforeSnapshot: before });
+            const disclosure = services.find(AI_DISCLOSURE_PORT);
+            if (disclosure) {
+              if (agentCall(context) || context.actor.kind === "service") {
+                await disclosure.recordTextMark(context.workspace, {
+                  fileId: file.id, blockKey: `rev:${afterRevision}`, excerpt: written.slice(0, 200), modelUse: "copilot.doc.write", generatedAt: new Date().toISOString(), revision: afterRevision,
+                }).catch(() => undefined);
+              } else {
+                await disclosure.markTextEdited(context.workspace, file.id).catch(() => undefined);
+              }
+            }
           }
           return output;
         });
@@ -507,6 +526,16 @@ export const office: ServerModule = {
             await changed(context, "office.doc.write", entry, contentRevision(entry));
           });
           await recordDirectSecretaryEdit({ context, file, capability: "office.doc.write", beforeRevision: revision, afterRevision: contentRevision(saved), beforeSnapshot: before });
+          const disclosure = services.find(AI_DISCLOSURE_PORT);
+          if (disclosure) {
+            if (agentCall(context) || context.actor.kind === "service") {
+              await disclosure.recordTextMark(context.workspace, {
+                fileId: file.id, blockKey: `rev:${contentRevision(saved)}`, excerpt: written.slice(0, 200), modelUse: "copilot.doc.write", generatedAt: new Date().toISOString(), revision: contentRevision(saved),
+              }).catch(() => undefined);
+            } else {
+              await disclosure.markTextEdited(context.workspace, file.id).catch(() => undefined);
+            }
+          }
           return output;
         }));
       }),
@@ -534,7 +563,15 @@ export const office: ServerModule = {
       }, async ({ id: given, blocks, mode, expectedRevision, beforeParagraph }, context) => {
         const checked = checkedDocBlocks(blocks);
         const file = await fileOf(context, given, "doc", "smartdoc");
-        return kit.change(context, "office.doc.place", file, nativeDocs, (api, doc) => placeDocBlocks(api, doc, checked, mode, beforeParagraph), expectedRevision);
+        const placed = await kit.change(context, "office.doc.place", file, nativeDocs, (api, doc) => placeDocBlocks(api, doc, checked, mode, beforeParagraph), expectedRevision);
+        const disclosure = services.find(AI_DISCLOSURE_PORT);
+        if (disclosure) {
+          const excerpt = checked.map((b) => b.text).join(" ").slice(0, 200);
+          await disclosure.recordTextMark(context.workspace, {
+            fileId: file.id, blockKey: beforeParagraph ?? `place:${expectedRevision}`, excerpt, modelUse: "office.doc.draft", generatedAt: new Date().toISOString(), revision: expectedRevision,
+          }).catch(() => undefined);
+        }
+        return placed;
       }),
       capability<{ id: string; expectedRevision: number; data: string; mediaType: AllowedImageType; alt?: string; width?: number; height?: number; beforeParagraph?: string }>({
         ...command, id: "office.doc.image.place", idempotent: false,
@@ -612,6 +649,23 @@ export const office: ServerModule = {
           for (const stale of storedFileIds) {
             if (stale !== committedFileId) await embedded?.remove?.(stale, context.actor.id);
           }
+          const disclosure = services.find(AI_DISCLOSURE_PORT);
+          if (disclosure) {
+            const inspected = inspectAiProvenance(valid.bytes, valid.mediaType);
+            if (inspected.containsAiGenerated) {
+              await disclosure.recordDisclosure({
+                workspace: context.workspace,
+                resourceType: "drive.file",
+                resourceId: file.id,
+                contentKind: "media",
+                modelUse: inspected.modelUse ?? "office.doc.illustrate",
+                standards: inspected.standards,
+                humanEdited: inspected.humanEdited ?? false,
+                sourceOrigin: "generated",
+                explicitLabel: "AI-generated",
+              }).catch(() => undefined);
+            }
+          }
           return outcome;
         } catch (error) {
           for (const created of storedFileIds) await embedded?.remove?.(created, context.actor.id);
@@ -620,7 +674,8 @@ export const office: ServerModule = {
       }),
     ];
 
-    const tools = [...capabilities, ...rangeTools(kit), ...slideTools(kit, embedded), ...baseTools(kit, getBaseRecordLocks), ...boardTools(kit), ...exportTools({
+    const getAiDisclosure = () => services.find(AI_DISCLOSURE_PORT);
+    const tools = [...capabilities, ...rangeTools(kit), ...slideTools(kit, embedded, getAiDisclosure), ...baseTools(kit, getBaseRecordLocks), ...boardTools(kit), ...exportTools({
       documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events, repository, locales, tasks: services.find(TASKS),
     })];
     const reportingBaseKind: UnitKind<Base> = {
@@ -649,7 +704,7 @@ export const office: ServerModule = {
     // model waits on its connection's queue and would hold a place of the headless one meanwhile.
     const models = services.find(MODELS);
     const blobs = services.find(BLOB_STORAGE)?.area("blobs");
-    const generated = models ? generationTools({ models, kit, documents, snapshots: collaboration ?? documents, textOf, license, configuration, repository, events, blobs }) : [];
+    const generated = models ? generationTools({ models, kit, documents, snapshots: collaboration ?? documents, textOf, license, configuration, repository, events, blobs, aiDisclosure: getAiDisclosure }) : [];
     // A tool that changes a document's content asks `edit` of it, or `write_worktree` where the caller's change is
     // held for review and goes to its worktree (AP5, AGP-025): an app is granted the one or the other.
     if (reviews) {

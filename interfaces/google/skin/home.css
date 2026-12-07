@@ -10,7 +10,7 @@
 :where(.ph button:disabled) { cursor: default; }
 :where(.ph a) { color: inherit; text-decoration: none; }
 :where(.ph h2, .ph h3, .ph p) { margin: 0; }
-.ph :focus-visible:not(input):not(textarea):not(select), .ph :is(input[type="checkbox"], input[type="radio"]):focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.ph :focus-visible:not(input):not(textarea):not(select), .ph :is(input[type="checkbox"], input[type="radio"]):focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 .ph-width { width: calc(var(--ph-columns) * var(--ph-pitch)); margin-inline: auto; }
 @media (max-width: 1229px) { .ph { --ph-columns: 4; } }
 @media (max-width: 999px) { .ph { --ph-columns: 3; } }
@@ -118,6 +118,7 @@
 .ph-select > .popover-trigger { gap: 4px; width: auto; height: var(--ow-control-height-32); padding-block: 0; padding-inline: 12px 8px; border-radius: var(--ow-radius-4); font-weight: var(--ow-font-weight-medium); white-space: nowrap; }
 .ph-select > .popover-trigger svg { fill: currentColor; }
 .ph .ph-menu .popover-items { min-width: 194px; padding: 6px 0; border: 0; border-radius: var(--ow-radius-4); box-shadow: var(--ow-elevation-compact-menu); }
+:root[data-theme="dark"] .ph .ph-menu .popover-items { border: 1px solid var(--ow-color-divider-soft); background: var(--ow-color-surface-tonal); }
 .ph .ph-menu .popover-items :is(button, a) { gap: 12px; padding-block: 7px; padding-inline: 12px 42px; border-radius: 0; font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-on-surface); }
 .ph .ph-menu .popover-items :is(button, a):hover { background: var(--ow-color-state-hover); }
 .ph .ph-menu .popover-items [aria-checked="true"] { font-weight: var(--ow-font-weight-medium) !important; }

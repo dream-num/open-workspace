@@ -27,6 +27,31 @@ export function entityOf(workspace: string, type: string, of: { resource: Resour
 }
 export const relationId = (workspace: string, type: string, from: string, to: string) => hash(["relation", workspace, type, from, to]);
 
+/** Extracts the source's own timestamp from event data when present, falling back to the event time (U.2). */
+function sourceTimeOf(event: EventEnvelope, data: Record<string, unknown>): number | undefined {
+  for (const field of ["effectiveAt", "validFrom", "startsAt", "joinedAt", "savedAt", "updatedAt", "createdAt"]) {
+    const raw = data[field];
+    if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) return Math.trunc(raw);
+    if (typeof raw === "string") {
+      const parsed = Date.parse(raw);
+      if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+    }
+  }
+  const eventMs = Date.parse(event.time);
+  return Number.isFinite(eventMs) && eventMs >= 0 ? eventMs : undefined;
+}
+
+function sourceEndTimeOf(data: Record<string, unknown>): number | null {
+  for (const field of ["validTo", "endsAt", "expiresAt"]) {
+    const raw = data[field];
+    if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) return Math.trunc(raw);
+    if (typeof raw === "string") {
+      const parsed = Date.parse(raw);
+      if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+    }
+  }
+  return null;
+}
 /** An id an event carries: a string that is not empty, or a number. */
 const idIn = (data: Record<string, unknown>, field: string) => {
   const value = data[field];
@@ -86,10 +111,21 @@ export function ontologyOf(manifests: readonly Pick<ModuleManifest, "id" | "know
         const resource: ResourceRef = { workspace: event.workspace, type: fact.source.resource, id: source };
         const key = JSON.stringify(identity(resource));
         const entry = stated.get(key) ?? { resource, facts: [] };
+        const sourceTime = sourceTimeOf(event, data);
+        const validTo = sourceEndTimeOf(data);
         for (const relation of fact.relations) {
           const from = end(relation.from, event, data), to = end(relation.to, event, data);
           if (!from || !to || from.id === to.id) continue;
-          entry.facts.push({ id: relationId(event.workspace, relation.type, from.id, to.id), type: relation.type, from, to, module, origin: "module" });
+          entry.facts.push({
+            id: relationId(event.workspace, relation.type, from.id, to.id),
+            type: relation.type,
+            from,
+            to,
+            module,
+            origin: "module",
+            ...(sourceTime !== undefined ? { validFrom: sourceTime, sourceTime } : {}),
+            ...(validTo !== null ? { validTo } : {}),
+          });
         }
         if (entry.facts.length) stated.set(key, entry);
       }

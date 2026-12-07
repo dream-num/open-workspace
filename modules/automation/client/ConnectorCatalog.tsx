@@ -22,7 +22,7 @@ function stateOf(connector: ConnectorView) {
 }
 
 const labels = {
-  agent: "flows.connectors.agent", mcp: "flows.connectors.mcp", everyone: "flows.connections.everyone",
+  agent: "flows.connectors.agent", mcp: "flows.connectors.mcp", http: "flows.connectors.http", code: "flows.connectors.code", everyone: "flows.connections.everyone",
   chosen: "flows.connectors.chosen", nobody: "flows.connectors.nobody", off: "flows.editor.off",
   waiting: "flows.connectors.waiting", allowed: "flows.connectors.allowed", changedCard: "flows.connectors.changedCard",
   failing: "flows.connections.failing",
@@ -70,7 +70,7 @@ export function ConnectorCatalog({ connectors, mcpActions, turn }: {
     <label className="cn-search"><Search size={22}/><input type="search" aria-label={t("flows.connectors.search")} placeholder={t("flows.connectors.search")}
       value={query} onChange={(event) => setQuery(event.target.value)}/></label>
     <div className="cn-filters">
-      <Filter title={t("flows.connectors.kind")} options={["agent", "mcp"]} value={kind} onChange={setKind}/>
+      <Filter title={t("flows.connectors.kind")} options={["agent", "mcp", "http", "code"]} value={kind} onChange={setKind}/>
       <Filter title={t("flows.connectors.audience")} options={["everyone", "chosen", "nobody"]} value={audience} onChange={setAudience}/>
       <Filter title={t("flows.connectors.state")} options={["allowed", "waiting", "changedCard", "off", "failing"]} value={state} onChange={setState}/>
     </div>
@@ -84,12 +84,13 @@ export function ConnectorCatalog({ connectors, mcpActions, turn }: {
           <td>{t(labels[c.kind])}{c.kind === "mcp" && <small className="fl-conn-sub">{t(`flows.connectors.signInKind.${c.signIn.kind}`)}</small>}</td><td><span className="cn-address" title={c.address}>{c.address}</span></td>
           <td><AudienceLabel audience={c.audience}/></td><td>{t(c.audience.places.includes("chat") ? "flows.connectors.chat" : "flows.connectors.noPlaces")}</td>
           <td><ConnectorState connector={c}/>{c.kind === "mcp" && c.waiting > 0 && <small className="fl-conn-sub">{t("flows.connectors.waitingCount", { count: String(c.waiting) })}</small>}{c.review === "changed" && <small className="fl-conn-sub">{t("flows.connectors.heldReason")}</small>}
+            {c.monthlyUsage && c.monthlyCallLimit !== undefined && <small className="fl-conn-sub">{t("flows.connectors.usageRatio", { used: String(c.monthlyUsage.calls), limit: String(c.monthlyCallLimit) })}</small>}
             {c.health?.ok === false && <small className="fl-conn-sub">{c.health.message}</small>}</td>
           <td><Menu.Root><Menu.Trigger className="cn-menu-trigger">{t("flows.admin.actions")} <ChevronDown size={16}/></Menu.Trigger>
             <Menu.Portal><Menu.Positioner className="cn-menu-layer" align="end"><Menu.Popup className="cn-menu">
               <Menu.Item onClick={() => { location.hash = connectorHref(c.id) + "/audience/list"; }}>{t("flows.connectors.changeAudience")}</Menu.Item>
               <Menu.Item onClick={() => { location.hash = connectorHref(c.id); }}>{t("flows.connectors.details")}</Menu.Item>
-              {c.kind === "mcp" && mcpActions(c)}
+              {(c.kind === "mcp" || c.kind === "http" || c.kind === "code") && mcpActions(c)}
               <Menu.Separator/><Menu.Item onClick={() => turn(c, !c.enabled)}>{t(c.enabled ? "flows.connectors.turnOff" : "flows.connectors.turnOn")}</Menu.Item>
             </Menu.Popup></Menu.Positioner></Menu.Portal></Menu.Root>
           </td>

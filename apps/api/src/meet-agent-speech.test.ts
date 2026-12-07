@@ -375,7 +375,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const ttsCalls = (await speechRequests()).filter((req) => req.path === "/v1/audio/speech");
     assert.equal(ttsCalls.length, 1);
     assert.equal(ttsCalls[0].voice, "nova");
-    assert.equal(ttsCalls[0].input, "\u5927\u5bb6\u597d\uff0c\u73b0\u5728\u5f00\u59cb\u4f1a\u8bae\u3002");
+    assert.equal(ttsCalls[0].input, "\u4f60\u597d\uff0c\u6211\u662f\u672c\u6b21\u4f1a\u8bae\u7684 AI \u52a9\u624b Mochi \u00b7 ada's agent\u3002 \u5927\u5bb6\u597d\uff0c\u73b0\u5728\u5f00\u59cb\u4f1a\u8bae\u3002");
   });
 
   test(`${engine}: AX2 audience safety blocks private sources in meet.agent.say, and /metrics exports stage histogram`, async (t) => {

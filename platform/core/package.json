@@ -10,6 +10,7 @@
     "./address-book": "./src/address-book.ts",
     "./admin-reports": "./src/admin-reports.ts",
     "./admin-roles": "./src/admin-roles.ts",
+    "./ai-disclosure": "./src/ai-disclosure.ts",
     "./aiops": "./src/aiops.ts",
     "./approvals": "./src/approvals.ts",
     "./attention": "./src/attention.ts",
@@ -122,6 +123,6 @@
     "./transport": "./src/transport.ts",
     "./trusted-domains": "./src/trusted-domains.ts",
     "./wake-name": "./src/wake-name.ts",
-    "./workspace-connectors": "./src/workspace-connectors.ts"
+    "./outside-connections": "./src/outside-connections.ts"
   }
 }

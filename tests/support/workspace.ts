@@ -18,8 +18,21 @@ export const menuItem = (page: Page, name: string) => page.getByRole("menuitem",
 // The end-to-end tests run with the workspace server, which is where the files are then kept.
 export const SERVER = "http://127.0.0.1:3010";
 export const saved = (page: Page, timeout?: number) => expect(page.locator(".save-status")).toContainText("Saved to Drive", { timeout });
+/** Removes leftover notifications and floating attention cards so prior specs in a shard cannot cover page controls. */
+export async function clearAttention(request: APIRequestContext, server = SERVER) {
+  const ids = new Set<string>();
+  const notif = await request.post(`${server}/workspace-api/capabilities/notifications.notification.list`, { data: { limit: 100 } });
+  if (notif.ok()) for (const entry of ((await notif.json()) as { notifications?: { id: string }[] }).notifications ?? []) ids.add(entry.id);
+  const attn = await request.post(`${server}/workspace-api/capabilities/notifications.attention.list`, { data: { status: "todo", limit: 100 } });
+  if (attn.ok()) for (const entry of ((await attn.json()) as { items?: { id: string }[] }).items ?? []) ids.add(entry.id);
+  if (ids.size) await request.post(`${server}/workspace-api/capabilities/notifications.notification.remove`, { data: { ids: [...ids] } });
+}
+
 /** Each case starts from a workspace without files; its browser then moves in the sample files it starts with. */
-export const startEmpty = async ({ request }: { request: APIRequestContext }) => { expect((await request.post(`${SERVER}/workspace-api/testing/reset`)).status()).toBe(204); };
+export const startEmpty = async ({ request }: { request: APIRequestContext }) => {
+  expect((await request.post(`${SERVER}/workspace-api/testing/reset`)).status()).toBe(204);
+  await clearAttention(request);
+};
 
 /** Goes from Drive to a product's home page through the apps launcher. */
 export async function openProduct(page: Page, name: string) {

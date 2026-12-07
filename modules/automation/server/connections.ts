@@ -9,6 +9,7 @@ import { administrationLeftOut, type CapabilityDefinition } from "@open-workspac
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
+import { auditActorAttribution, outboundAgentHeaders } from "@open-workspace/server-core/agents";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
@@ -206,7 +207,8 @@ export function startConnections(options: ConnectionsOptions) {
         await beforeSend(current);
       };
       await beforeSend(connection);
-      const response = await outside.call(connection, operation, await opened(connection), { id: context.requestId, body: args, authorize });
+      const agentHeaders = outboundAgentHeaders(context);
+      const response = await outside.call(connection, operation, await opened(connection), { id: context.requestId, body: args, ...(Object.keys(agentHeaders).length ? { headers: agentHeaders } : {}), authorize });
       const error = refusalOf(connection, operation, response);
       if (error) throw error;
       await authorize();
@@ -242,12 +244,16 @@ export function startConnections(options: ConnectionsOptions) {
     for (const run of await repository.documentRuns(workspace, { flow, state: "waiting", limit: 200 })) await runner.wake(workspace, run.id);
   }
 
-  const record = async (context: ExecutionContext, capability: string, outcome: "done" | ErrorCode, operation: { connection: string; flow: string; run?: string; owner: string; service?: string; ending?: string }) => {
+  const record = async (context: ExecutionContext, capability: string, outcome: "done" | ErrorCode, operation: { connection: string; connectionName?: string; flow: string; run?: string; owner: string; service?: string; ending?: string }) => {
+    const attribution = auditActorAttribution(context);
+    const externalService = operation.connectionName ? `http:${operation.connectionName}` : `http:${operation.connection}`;
     await audit?.add({
       id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability, outcome, requestId: context.requestId,
       ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
+      ...attribution,
+      externalService,
       operation: {
-        connection: operation.connection, onBehalfOf: operation.owner, resource: { workspace: context.workspace, type: "automation.flow", id: operation.flow },
+        connection: operation.connection, onBehalfOf: operation.owner || attribution.onBehalfOfUserId, externalService, resource: { workspace: context.workspace, type: "automation.flow", id: operation.flow },
         ...(operation.run ? { parent: { workspace: context.workspace, type: "automation.run", id: operation.run } } : {}),
         ...(operation.service ? { service: operation.service } : {}), ...(operation.ending ? { ending: operation.ending } : {}),
       },
@@ -350,14 +356,15 @@ export function startConnections(options: ConnectionsOptions) {
       }
       const proof = await opened(connection);
       const id = `${run.id}:${key}`;
+      const agentHeaders = outboundAgentHeaders(context);
       if (!waits) {
-        const answer = await outside.call(connection, operation, proof, { id, body: input.body, signal: given.signal });
+        const answer = await outside.call(connection, operation, proof, { id, body: input.body, ...(Object.keys(agentHeaders).length ? { headers: agentHeaders } : {}), signal: given.signal });
         const refusal = refusalOf(connection, operation, answer);
         if (refusal) {
-          await record(context, capability, isWorkspaceError(refusal) ? refusal.code : "unavailable", { connection: connection.id, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(answer.status) });
+          await record(context, capability, isWorkspaceError(refusal) ? refusal.code : "unavailable", { connection: connection.id, connectionName: connection.name, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(answer.status) });
           throw Object.assign(refusal, { recorded: true });
         }
-        await record(context, capability, "done", { connection: connection.id, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(answer.status) });
+        await record(context, capability, "done", { connection: connection.id, connectionName: connection.name, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(answer.status) });
         return { output: { status: answer.status, body: answerBody(answer) } };
       }
 
@@ -381,13 +388,13 @@ export function startConnections(options: ConnectionsOptions) {
       const callback = { url, expiresAt: expires };
       const sent = input.body === undefined || input.body === null ? { callback }
         : typeof input.body === "object" && !Array.isArray(input.body) ? { ...input.body as Record<string, unknown>, callback } : input.body;
-      const answer = await outside.call(connection, operation, proof, { id, body: sent, headers: { [callbackHeaders.url]: url, [callbackHeaders.expires]: expires }, signal: given.signal });
+      const answer = await outside.call(connection, operation, proof, { id, body: sent, headers: { ...agentHeaders, [callbackHeaders.url]: url, [callbackHeaders.expires]: expires }, signal: given.signal });
       const refusal = refusalOf(connection, operation, answer);
       if (refusal) {
-        await record(context, capability, isWorkspaceError(refusal) ? refusal.code : "unavailable", { connection: connection.id, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(answer.status) });
+        await record(context, capability, isWorkspaceError(refusal) ? refusal.code : "unavailable", { connection: connection.id, connectionName: connection.name, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(answer.status) });
         throw Object.assign(refusal, { recorded: true });
       }
-      await record(context, capability, "done", { connection: connection.id, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(answer.status) });
+      await record(context, capability, "done", { connection: connection.id, connectionName: connection.name, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(answer.status) });
       // The service may have called back already, before its answer was read: the wait is read again, never written over.
       const current = (await repository.callbackOf(run.id, key))!;
       if (current.state === "pending") await repository.putCallback({ ...current, status: answer.status });
@@ -441,24 +448,25 @@ export function startConnections(options: ConnectionsOptions) {
       }
       const proof = await opened(connection);
       const id = `${run.id}:${key}`;
+      const agentHeaders = outboundAgentHeaders(context);
       const started = now();
       let attempt = 0;
       const ask = async (body: unknown, requestId: string): Promise<AgentAnswer> => {
-        const answer = await outside.call(connection, operation, proof, { id: `${id}:${attempt++}`, body, headers: { [A2A_HEADER]: A2A_VERSION }, signal: given.signal });
+        const answer = await outside.call(connection, operation, proof, { id: `${id}:${attempt++}`, body, headers: { ...agentHeaders, [A2A_HEADER]: A2A_VERSION }, signal: given.signal });
         const refusal = refusalOf(connection, operation, answer);
         if (refusal) {
-          await record(context, capability, isWorkspaceError(refusal) ? refusal.code : "unavailable", { connection: connection.id, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(answer.status) });
+          await record(context, capability, isWorkspaceError(refusal) ? refusal.code : "unavailable", { connection: connection.id, connectionName: connection.name, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(answer.status) });
           throw Object.assign(refusal, { recorded: true });
         }
         try { return readAnswer(answerBody(answer), requestId); } catch (problem) {
           if (!(problem instanceof NotA2a)) throw problem;
-          await record(context, capability, "invalid_input", { connection: connection.id, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: "not_a2a" });
+          await record(context, capability, "invalid_input", { connection: connection.id, connectionName: connection.name, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: "not_a2a" });
           throw Object.assign(new WorkspaceError("not_configured", `${connection.name} did not answer as an A2A ${A2A_VERSION} agent: ${problem.message}`, { hint: "An administrator checks that the connection's operation is the agent's A2A endpoint in Admin › Apps › Connections for flows." }), { recorded: true });
         }
       };
       const failed = async (code: number) => {
         const { code: workspaceCode, message } = errorOf(code);
-        await record(context, capability, workspaceCode, { connection: connection.id, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(code) });
+        await record(context, capability, workspaceCode, { connection: connection.id, connectionName: connection.name, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(code) });
         if (workspaceCode === "unavailable") throw Object.assign(new RetryLater(`${connection.name}: ${message}`, 30_000, { unavailable: true }), { recorded: true });
         throw Object.assign(new WorkspaceError(workspaceCode, `${connection.name}: ${message}`, { hint: "Check what the step sends, or ask an administrator to check the connection." }), { recorded: true });
       };
@@ -474,7 +482,7 @@ export function startConnections(options: ConnectionsOptions) {
         if (next.kind === "error") return await failed(next.code);
         answer = next;
       }
-      await record(context, capability, "done", { connection: connection.id, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: answer.state });
+      await record(context, capability, "done", { connection: connection.id, connectionName: connection.name, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: answer.state });
       return { output: { state: answer.state, ...(answer.task ? { task: answer.task } : {}), ...(answer.contextId ? { contextId: answer.contextId } : {}), text: answer.text, data: answer.data } };
     } catch (problem) {
       if ((isWorkspaceError(problem) || problem instanceof RetryLater) && !(problem as { recorded?: boolean }).recorded) {

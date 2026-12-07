@@ -1,4 +1,5 @@
 import { expect, type Browser, type Page } from "@playwright/test";
+import { clearAttention } from "./workspace";
 
 /*
  * The second workspace server playwright.config.ts starts: one with accounts, where people sign in from the test
@@ -50,11 +51,13 @@ export async function prepareAccounts(browser: Browser, ...people: string[]): Pr
     // The first account inherits the local user's ID. Reserve it for Ada so Hedy can create organizations.
     await signInAs(ada, adaName);
     await openTheOrganization(hedy);
+    await clearAttention(hedy.request, PAGE);
     for (const person of people) {
       const page = person === adaName ? ada : await browser.newPage();
       pages.push(page);
       if (page !== ada) await signInAs(page, person);
       await workIn(page);
+      await clearAttention(page.request, PAGE);
     }
     return pages;
   } catch (error) {

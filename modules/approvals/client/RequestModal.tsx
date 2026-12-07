@@ -113,7 +113,7 @@ export function RequestModal({ templates, initialTemplateId, onClose, onCreated 
     <Modal onClose={onClose} className="ap-modal" labelledBy={titleId}>
       <div className="ap-panel-head" style={{ marginBottom: 12 }}>
         <h2 id={titleId}>{t("approvals.new.title")}</h2>
-        <button type="button" aria-label={t("approvals.action.close")} onClick={onClose}>
+        <button type="button" className="ap-icon-btn" aria-label={t("approvals.action.close")} onClick={onClose}>
           <X size={18} />
         </button>
       </div>

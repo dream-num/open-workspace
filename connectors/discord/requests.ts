@@ -1,3 +1,4 @@
+import { defaultAiBadgeLabel } from "@open-workspace/core/ai-disclosure";
 import type { PlatformAnswer, PlatformFailure, PlatformIdentified, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformSpeaker, PlatformState } from "@open-workspace/core/chat-platform";
 import { contentLimit, discordApi, userAgent } from "./api.ts";
 
@@ -34,8 +35,19 @@ function content(text: string, links: PlatformAnswer["links"] = []) {
 }
 
 function messageContent(target: PlatformReplyTarget, text: string, links?: PlatformAnswer["links"]) {
-  return { content: content(text, links), allowed_mentions: quiet,
-    ...(target.personalAgent && { embeds: [{ author: { name: target.personalAgent.name, icon_url: target.personalAgent.image } }] }) };
+  const aiBadge = target.aiDisclosure ? (target.aiDisclosure.label?.trim() || defaultAiBadgeLabel(target.aiDisclosure.locale)) : undefined;
+  const authorName = target.personalAgent
+    ? (aiBadge ? `${target.personalAgent.name} [${aiBadge}]` : target.personalAgent.name)
+    : (aiBadge ? `${target.aiDisclosure?.agentName ? `${target.aiDisclosure.agentName} ` : ""}[${aiBadge}]` : undefined);
+  return {
+    content: content(text, links),
+    allowed_mentions: quiet,
+    ...(authorName && {
+      embeds: [{
+        author: { name: authorName, ...(target.personalAgent?.image !== undefined ? { icon_url: target.personalAgent.image } : {}) },
+      }],
+    }),
+  };
 }
 
 function message(target: PlatformReplyTarget, text: string, messageId?: string, links?: PlatformAnswer["links"]): Request {

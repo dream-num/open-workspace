@@ -108,7 +108,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_connection_list",
     // A person's connections to outside MCP servers, and the calls through them their Copilot and agent make (X8).
     "automation_connection_operations", "automation_connection_read", "automation_connection_write",
-    "automation_connector_add", "automation_connector_change", "automation_connector_check", "automation_connector_connect", "automation_connector_delete",
+    "automation_connector_add", "automation_connector_change", "automation_connector_check", "automation_connector_code_upload", "automation_connector_connect", "automation_connector_delete",
     "automation_connector_disconnect", "automation_connector_finish", "automation_connector_list",
     // Three-layer data sync connections, published nodes, schema drift & freshness (BP52; admin node/grant/template/oversight tools follow workspace.mcpAdministration).
     "automation_dataconnection_personal_policy", "automation_dataconnection_list", "automation_dataconnection_create",
@@ -191,10 +191,11 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Mail core policies, aliases, sender blocking, personalized bulk email (BP22), and Mail CRM context lookup (BP24; model-gated Mail AI tools appear once enabled).
     "mail_alias_list", "mail_access_policy_get", "mail_security_policy_get", "mail_sender_list", "mail_sender_block", "mail_sender_unblock", "mail_bulk_send",
     "mail_ai_crm_context", "mail_external_policy_get", "mail_external_sync",
-    // The graph beside the index (KG2). Answers are offered only where the organization chose a model for them.
+    // The graph beside the index (KG2) and bitemporal facts & conflict review (BP68 Requirement U). Answers are offered only where the organization chose a model for them.
     "knowledge_search", "knowledge_source_list", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_ontology_apply", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
     "knowledge_expertise_search", "knowledge_expertise_mine", "knowledge_expertise_correct", "knowledge_searchbackend_status", "knowledge_searchbackend_test",
     "knowledge_ontology_suggestions", "knowledge_ontology_propose",
+    "knowledge_fact_record", "knowledge_facts_list", "knowledge_fact_history", "knowledge_conflict_list", "knowledge_conflict_resolve",
     "knowledge_notebook_list", "knowledge_notebook_get", "knowledge_notebook_create", "knowledge_notebook_update", "knowledge_notebook_delete",
     "knowledge_notebook_source_add", "knowledge_notebook_source_remove",
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
@@ -253,7 +254,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "recording_call_get", "recording_recording_stop", "recording_recording_get", "recording_recording_list", "recording_recording_export",
     "recording_recording_share", "recording_recording_delete", "transcription_transcript_get", "transcription_transcript_find", "transcription_transcript_export", "transcription_transcript_edit", "transcription_transcript_search", "transcription_transcript_file", "minutes_summary_get", "minutes_summary_find", "minutes_summary_edit", "minutes_summary_export", "minutes_summary_notify", "minutes_summary_propose", "models_voice_get", "models_voice_set", "models_speech_get",
     // A person's own model (A2), current AI allowances (BP19, GEN-013), employee learning data notice/opt-out/capture/erasure (BP54), and personal learning view/proposals (BP59); the fixture's document summaries ask the model inside the call, with no availability of their own.
-    "models_allowances_get", "models_personal_get", "models_personal_set", "models_learning_notice_get", "models_learning_optout_set", "models_learning_capture_record", "models_learning_erasure_request", "models_learning_mine", "models_learning_proposals_scan", "models_learning_proposals_list", "models_learning_proposals_decide", "modelsfixture_document_summarize",
+    "models_allowances_get", "models_disclosure_inspect", "models_disclosure_preferences_get", "models_disclosure_preferences_set", "models_personal_get", "models_personal_set", "models_learning_notice_get", "models_learning_optout_set", "models_learning_capture_record", "models_learning_erasure_request", "models_learning_mine", "models_learning_proposals_scan", "models_learning_proposals_list", "models_learning_proposals_decide", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     // The texts an organization published for its language, as its pages show them (G3.2); publishing them is administration.
     "localization_catalog_texts",
@@ -271,8 +272,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
     // Place-scoped memory per meeting series and per Chat space (AX3; AGH-015, AGH-016), strictly apart from personal memory.
     "copilot_place_memory_list", "copilot_place_memory_get", "copilot_place_memory_add", "copilot_place_memory_update", "copilot_place_memory_forget", "copilot_place_memory_clear",
-    // Workspace connectors, Gems, research report history, daily briefings, and connected apps overview (BP29; model-gated tools appear once configured).
-    "copilot_connector_list", "copilot_connector_save", "copilot_connector_upload", "copilot_connector_delete", "copilot_connector_test", "copilot_connector_query",
+    // Gems, research report history, daily briefings, and connected apps overview (BP29; outside connectors consolidated onto X6/X8 in BP66/ADR 0080).
     "copilot_gem_list", "copilot_gem_get", "copilot_gem_create", "copilot_gem_update", "copilot_gem_delete",
     "copilot_research_get", "copilot_research_list",
     "copilot_briefing_daily", "copilot_briefing_list",

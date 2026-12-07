@@ -30,6 +30,17 @@ Open the conversation with your own secretary. Use **@** or **Sources** to choos
 
 An operator can exercise these steps in their own CRM with a test opportunity, a permitted employee and a second account. The workspace never needs a copy of the tenant's CRM database to perform this lookup.
 
+## Outside agents coming in (V.8)
+
+People who want a general open agent (such as Claude Code, Codex, OpenClaw, or another MCP/CLI client) connect it to `/workspace-api/mcp` or the CLI under their own workspace rights ([decision 0080](../decisions/0080-outside-services-through-connectors.md)). Administrators control which outside agents may connect and what they may touch in **Admin › Security › App access control** (`identity.client.list`, `identity.client.policy`):
+
+- **Allow, trust, or block** any outside client (`policy: "trusted" | "blocked" | null`). Blocking stops every active token immediately.
+- **Audience (`rules.audience`)**: restrict a client to specific `users`, `groups`, or `departments`. Callers outside the configured audience are refused at OAuth consent and receive `403 forbidden` on HTTP/MCP calls.
+- **Allowed toolsets (`rules.allowedToolsets`)**: narrow which modules or toolsets (for example `["drive", "office"]`) the client sees in `tools/list` and may invoke at runtime. Calls outside the allowed toolsets return `403 forbidden`.
+- **Read-only (`rules.readOnly: true`)**: strip `write` and `administer` scopes at consent and runtime, hide non-read tools from `tools/list`, and refuse every non-read operation with `403 forbidden`.
+- **Blocked sensitivity labels (`rules.blockedSensitivityLabels`)**: list BP30 sensitivity label IDs or names (such as `["Confidential"]`) that the outside client cannot read or discover; direct reads return `403 forbidden` and list/search responses omit labeled files.
+- **Personal visibility and one-click revoke**: in **My agents** (`#/agents`, backed by `identity.app.list`, `identity.activity.list`, and `identity.app.revoke`), every user sees every outside agent connected to their account, the organization rules applied to it, its recent audited acts, and a one-click **Disconnect** button that revokes its grant and tokens immediately.
+
 ## Over HTTP
 
 `GET /workspace-api/capabilities` answers with the catalog the caller may use: each capability's definition, its schemas, the channels it is served over and, in `leftOut`, why it is not served on the others, and whether it can run now, with the reason when it cannot. `POST /workspace-api/capabilities/<id>` runs one; the body is its input and the answer its output as JSON, or a picture. A refusal comes with a status and `{ "code", "message" }`: 400 `invalid_input`, 401 `unauthenticated`, 403 `forbidden`, 404 `not_found`, 409 `conflict`, 503 `not_configured` or `unavailable`. The routes are in the OpenAPI document at `/workspace-api/openapi.json`, served by [protocols/http/src/http.ts](../../protocols/http/src/http.ts).

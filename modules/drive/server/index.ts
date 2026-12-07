@@ -365,7 +365,9 @@ export const files: ServerModule = {
     });
     const docsPort = documentStore(repository);
     services.provide(DOCUMENTS, docsPort);
-    services.provide(FILE_LABELS, fileLabelsPort({ repository, access, announce, assertUnlocked: approvals.assertUnlocked }));
+    const labelsPort = fileLabelsPort({ repository, access, announce, assertUnlocked: approvals.assertUnlocked });
+    services.provide(FILE_LABELS, labelsPort);
+    services.find(CAPABILITIES)?.registerFileLabels(labelsPort);
     services.provide(MINUTES_DOCUMENTS, minutesDocuments(repository, documentStore, authorization, checkQuota));
     services.provide(FIRST_DAY_FILES, firstDayFiles(repository, documentStore, memberships, authorization, checkQuota));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));

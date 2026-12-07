@@ -36,7 +36,7 @@ What a person's own Workspace Agent may do is another matter: the skill `admin-a
 ### Admitting or stopping an app
 
 1. Find it in `capability:identity.client.list`. An app registers itself and appears once someone approved it; there is nothing to pre-register.
-2. `capability:identity.client.policy` with its `id` and `policy` `trusted` or `blocked`; `null` takes the organization's word back. A blocked app's calls stop at once for everyone who gave it access: ask first, and say how many people use it.
+2. `capability:identity.client.policy` with its `id`, optional `policy` (`trusted`, `blocked`, or `null`), and optional `rules` (`audience` by `users`/`groups`/`departments`, `allowedToolsets`, `readOnly`, and `blockedSensitivityLabels`). A blocked app's calls stop at once for everyone who gave it access; narrowing `rules` applies immediately at OAuth consent, MCP tool listing, and runtime execution: ask first, and say how many people use it.
 3. To allow only apps the administrators trust: `setting:identity.appAccess` to `trusted` (`any` lets people approve any app that is not blocked). Before changing it, list the apps in use that are not trusted: they stop working for their people with the change.
 
 ### How long grants last

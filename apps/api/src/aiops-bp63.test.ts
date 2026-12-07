@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
 import type { TestContext } from "node:test";
 import { adminRoleCapabilities, prebuiltAdminRoleIds } from "@open-workspace/core/admin-roles";
+import type { EventEnvelope } from "@open-workspace/core/event";
+import { LIVE_PROTOCOL, LIVE_ROUTE, type LiveServerMessage } from "@open-workspace/core/live";
 import {
   aiopsCapabilities,
   aiopsEvents,
@@ -39,7 +42,7 @@ import { accountsServer, type Headers } from "./testing.ts";
  *    administrators and hidden from non-administrators.
  */
 
-const MODULES = "files,drive,office,admin,organization,authorization,localization,notifications,mail,chat,models,modelsfixture,copilot,aiopsprobe";
+const MODULES = "files,drive,office,admin,organization,authorization,localization,outbound,notifications,mail,chat,models,modelsfixture,copilot,aiopsprobe";
 
 async function setupServer(context: TestContext, db: Record<string, string>) {
   let capturedRegistry: CapabilityRegistry | undefined;
@@ -779,14 +782,16 @@ copilotScenario(
     assert.equal(firstTry.body.detail?.resolution, "approve_yourself");
     assert.ok(firstTry.body.detail?.request?.id, "refusal must carry a server-side confirmation request");
 
-    // Once the human explicitly approves the confirmation request, retrying succeeds and records verified human decider!
+    // Once the human explicitly approves the confirmation request, retrying executes the real remediation capability
+    // and records the verified human decider (even when outbound mail is unconfigured so live post-probe fails honestly).
     assert.equal(await confirm(firstTry.body, ada), true);
     const afterConfirm = await ok<IncidentRemediationResult>(aiopsCapabilities.incidentRemediate.id, {
       id: corr.incident.id,
       stepId,
       confirmed: true,
     }, trustedAdminApp.headers);
-    assert.equal(afterConfirm.verified, true);
+    assert.equal(afterConfirm.verified, false, "unconfigured outbound mail must fail real execution & live probe");
+    assert.match(afterConfirm.fallbackNextStep ?? "", /mail\.renew-tls-cert/);
     assert.equal(afterConfirm.action.confirmedBy, "ada");
 
     // 2. Autonomous agent (`onItsOwn: true`) and service account calling directly through registry MUST be refused 403.
@@ -853,7 +858,7 @@ copilotScenario(
       stepId,
       confirmed: true,
     }, specialistAgentCtx) as IncidentRemediationResult;
-    assert.equal(specialistApproved.verified, true);
+    assert.equal(specialistApproved.verified, false, "unconfigured outbound mail must fail real execution & live probe");
     assert.equal(specialistApproved.action.confirmedBy, "mailadmin");
   },
 );
@@ -1059,5 +1064,269 @@ copilotScenario(
       },
     }, ada);
     assert.equal(injectedPage.status, 400, "newline in adminContext.page must be rejected by schema");
+  },
+);
+
+copilotScenario(
+  "Owner Decision A4: real remediation execution + live probe, incident notification actions, M.8/queue/flow event ingestion, patrol prediction notifications, and Emergency Stop live event + P0 notice",
+  async (context, db) => {
+    const { ada, person, ok, database } = await setupServer(context, db);
+    const storageAdmin = await person("storageadmin", "member");
+    const storageRole = await ok<{ id: string }>(adminRoleCapabilities.create.id, {
+      name: "Storage Admin",
+      privileges: ["admin.storage.manage"],
+    }, ada);
+    await ok(adminRoleCapabilities.assignmentAssign.id, {
+      roleId: storageRole.id,
+      principalKind: "user",
+      principalId: "storageadmin",
+      scopeKind: "organization",
+    }, ada);
+
+    // 1. Incident notification carries executable actions (`admin.incident.diagnose`, `admin.incident.remediate`, `admin.incident.resolve`).
+    const qCorr = await ok<CorrelateSignalsResult>(aiopsCapabilities.incidentCorrelate.id, {
+      signals: [{ kind: "queue.backlog_high", title: "Queue dead-letter spike", severity: "p0" }],
+    }, ada);
+    const adaAttention = await ok<{
+      items: {
+        resource?: { id: string };
+        kind: string;
+        level: string;
+        actions: { capability: string }[];
+        requiresDetailReview: boolean;
+      }[];
+    }>("notifications.attention.list", { status: "all", limit: 30 }, ada);
+    const incNotif = adaAttention.items.find((n) => n.resource?.id === qCorr.incident.id);
+    assert.ok(incNotif, "admin.incident attention item must be delivered");
+    assert.equal(incNotif.kind, "admin.incident");
+    assert.equal(incNotif.requiresDetailReview, true);
+    const actionCaps = new Set((incNotif.actions ?? []).map((a) => a.capability));
+    assert.ok(actionCaps.has(aiopsCapabilities.incidentDiagnose.id), "must attach admin.incident.diagnose action");
+    assert.ok(actionCaps.has(aiopsCapabilities.incidentRemediate.id), "must attach admin.incident.remediate action");
+    assert.ok(actionCaps.has(aiopsCapabilities.incidentResolve.id), "must attach admin.incident.resolve action");
+
+    // 2. Real remediation on queue incident: insert a REAL failed task, run `admin.incident.remediate` (no verificationOutcome!),
+    // verify `admin.task.retry` actually re-queued the task and live probe confirmed recovery!
+    const failedTaskId = "a4-dead-task-1";
+    await database.work.tasks.add({
+      id: failedTaskId,
+      kind: "aiops.test.deadletter",
+      queue: "capabilities",
+      workspace: "default",
+      actor: { kind: "person", id: "ada", name: "ada" },
+      scopes: ["read", "write"],
+      requestId: "req-a4-task",
+      correlationId: "corr-a4-task",
+      input: {},
+      state: "failed",
+      priority: "batch",
+      attempts: 3,
+      maxAttempts: 3,
+      runAfter: Date.now() - 1000,
+      cancelRequested: false,
+      createdAt: Date.now() - 5000,
+      endedAt: Date.now() - 1000,
+      error: { code: "unavailable", message: "Simulated downstream timeout" },
+    });
+    const qRemediated = await ok<IncidentRemediationResult>(aiopsCapabilities.incidentRemediate.id, {
+      id: qCorr.incident.id,
+      stepId: "queues.retry-stalled",
+      confirmed: true,
+    }, ada);
+    assert.equal(qRemediated.verified, true, "real admin.task.retry + live queue probe must verify recovery");
+    assert.equal(qRemediated.incident.state, "mitigated");
+    const taskAfter = await database.work.tasks.get(failedTaskId);
+    assert.equal(taskAfter?.state, "queued", "admin.task.retry must have actually transitioned the failed task back to queued");
+
+    // 3. Patrol prediction emits `admin.patrol.prediction` notification to storage privilege holders and persists real disk metrics.
+    const day = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const patrol = await ok<PatrolRun>(aiopsCapabilities.patrolRun.id, {
+      diskSamples: [
+        { at: now - 3 * day, usedBytes: 500_000_000, totalBytes: 1_000_000_000 },
+        { at: now, usedBytes: 650_000_000, totalBytes: 1_000_000_000 },
+      ],
+      openIncidents: false,
+    }, ada);
+    const diskCheck = patrol.checks.find((c) => c.id === "patrol.disk");
+    assert.equal(diskCheck?.detail?.usedBytes, 650_000_000, "patrol.disk must persist usedBytes for future linear projections");
+    assert.equal(diskCheck?.detail?.totalBytes, 1_000_000_000, "patrol.disk must persist totalBytes for future linear projections");
+    const storageAttention = await ok<{ items: { kind: string }[] }>("notifications.attention.list", { status: "all", limit: 20 }, storageAdmin);
+    assert.ok(
+      storageAttention.items.some((n) => n.kind === "admin.patrol.prediction"),
+      "storageAdmin must receive admin.patrol.prediction attention item",
+    );
+
+    // 4. Emergency Stop activate & lift emit `admin.emergencystop.changed` live event and P0 `admin.emergencystop` notification!
+    await ok(aiopsCapabilities.emergencyStopActivate.id, { reason: "A4 live notification check" }, ada);
+    await ok(aiopsCapabilities.emergencyStopLift.id, { note: "A4 cleared" }, ada);
+
+    const outboxEvents = await database.work.outbox.list({ workspace: "default", limit: 200 });
+    const estopEvents = outboxEvents.filter((e) => e.type === aiopsEvents.emergencyStopChanged.type);
+    assert.ok(estopEvents.length >= 2, `expected activate + lift admin.emergencystop.changed events, got ${estopEvents.length}`);
+
+    const adaAttentionAfter = await ok<{ items: { kind: string; level: string }[] }>(
+      "notifications.attention.list",
+      { status: "all", limit: 40 },
+      ada,
+    );
+    assert.ok(
+      adaAttentionAfter.items.some((n) => n.kind === "admin.emergencystop" && n.level === "P0"),
+      "Emergency Stop activate/lift must deliver P0 admin.emergencystop attention item",
+    );
+  },
+);
+
+copilotScenario(
+  "Round 1 Findings #7 & #8: Emergency Stop live WebSocket delivery (minimized payload to active members, blocked for guests) and confirmed specialist-agent remediation without inner 403",
+  async (context, db) => {
+    const { server, ada, person, ok, confirm, registry, database } = await setupServer(context, db);
+    const member = await person("livemember", "member");
+    const guest = await person("liveguest", "guest");
+    const tasksAdmin = await person("tasksadmin", "member");
+    const secAdmin = await person("secadmin2", "member");
+
+    // 1. Finding #7: Real WebSocket subscription to `admin.emergencystop.changed`!
+    await server.app.listen({ port: 0, host: "127.0.0.1" });
+    const { port } = server.app.server.address() as AddressInfo;
+    const wsUrl = `ws://127.0.0.1:${port}${LIVE_ROUTE}`;
+
+    const openLive = async (headers: Headers) => {
+      const socket = new WebSocket(wsUrl, { protocols: [LIVE_PROTOCOL], headers });
+      const received: LiveServerMessage[] = [];
+      const waiters: (() => void)[] = [];
+      socket.onmessage = (msg) => {
+        received.push(JSON.parse(String(msg.data)) as LiveServerMessage);
+        waiters.splice(0).forEach((w) => w());
+      };
+      await new Promise<void>((resolve, reject) => {
+        socket.onopen = () => resolve();
+        socket.onerror = () => reject(new Error("WebSocket failed to open"));
+      });
+      context.after(() => socket.close());
+      return {
+        received,
+        events: () => received.filter((m) => m.type === "event").map((m) => (m as { event: EventEnvelope }).event),
+        subscribe: (types: string[]) => socket.send(JSON.stringify({ type: "subscribe", types })),
+        async until(pred: () => boolean, ms = 2500) {
+          const deadline = Date.now() + ms;
+          while (!pred()) {
+            if (Date.now() > deadline) assert.fail(`Timed out waiting for live WS event: ${JSON.stringify(received)}`);
+            await new Promise<void>((resolve) => { waiters.push(resolve); setTimeout(resolve, 40); });
+          }
+        },
+      };
+    };
+
+    const memberLive = await openLive(member);
+    const guestLive = await openLive(guest);
+    memberLive.subscribe([aiopsEvents.emergencyStopChanged.type]);
+    guestLive.subscribe([aiopsEvents.emergencyStopChanged.type]);
+    await new Promise((r) => setTimeout(r, 80));
+
+    await ok(aiopsCapabilities.emergencyStopActivate.id, { reason: "Sensitive internal incident #99" }, ada);
+    await memberLive.until(() => memberLive.events().some((e) => e.type === aiopsEvents.emergencyStopChanged.type && (e.data as { active?: boolean })?.active === true));
+
+    await ok(aiopsCapabilities.emergencyStopLift.id, { note: "Confidential post-mortem note" }, ada);
+    await memberLive.until(() => memberLive.events().some((e) => e.type === aiopsEvents.emergencyStopChanged.type && (e.data as { active?: boolean })?.active === false));
+    await new Promise((r) => setTimeout(r, 150));
+
+    const memberEvents = memberLive.events().filter((e) => e.type === aiopsEvents.emergencyStopChanged.type);
+    assert.equal(memberEvents.length, 2, `active member must receive both activate and lift live events, got ${JSON.stringify(memberEvents)}`);
+    for (const ev of memberEvents) {
+      assert.equal((ev.data as Record<string, unknown>).actorId, undefined, "live event must never expose actorId");
+      assert.equal((ev.data as Record<string, unknown>).reason, undefined, "live event must never expose reason or post-lift note");
+      assert.equal(typeof (ev.data as Record<string, unknown>).active, "boolean");
+      assert.equal(typeof (ev.data as Record<string, unknown>).at, "number");
+    }
+    const guestEvents = guestLive.events().filter((e) => e.type === aiopsEvents.emergencyStopChanged.type);
+    assert.equal(guestEvents.length, 0, "guest must NEVER receive admin.emergencystop.changed live events");
+
+    // 2. Finding #8: BP57 specialist admins (`admin.tasks.manage`, `admin.security.manage`) and confirmed interactive
+    // agent execute inner runbook capabilities (`admin.task.retry`, `admin.security.posture.get`) without inner 403!
+    const tasksRole = await ok<{ id: string }>(adminRoleCapabilities.create.id, {
+      name: "Queue Ops Specialist",
+      privileges: ["admin.tasks.manage", "admin.incidents.manage"],
+    }, ada);
+    await ok(adminRoleCapabilities.assignmentAssign.id, {
+      roleId: tasksRole.id,
+      principalKind: "user",
+      principalId: "tasksadmin",
+      scopeKind: "organization",
+    }, ada);
+    await ok(adminRoleCapabilities.assignmentAssign.id, {
+      roleId: prebuiltAdminRoleIds[4], // prebuilt:security (admin.security.manage + admin.incidents.manage)
+      principalKind: "user",
+      principalId: "secadmin2",
+      scopeKind: "organization",
+    }, ada);
+
+    const qInc = await ok<CorrelateSignalsResult>(aiopsCapabilities.incidentCorrelate.id, {
+      signals: [{ kind: "queue.backlog_high", title: "Specialist queue dead-letter", severity: "p1" }],
+    }, ada);
+    const deadTaskId = "r1-specialist-dead-task";
+    await database.work.tasks.add({
+      id: deadTaskId,
+      kind: "aiops.test.specialist",
+      queue: "capabilities",
+      workspace: "default",
+      actor: { kind: "person", id: "ada", name: "ada" },
+      scopes: ["read", "write"],
+      requestId: "req-r1-task",
+      correlationId: "corr-r1-task",
+      input: {},
+      state: "failed",
+      priority: "batch",
+      attempts: 3,
+      maxAttempts: 3,
+      runAfter: Date.now() - 1000,
+      cancelRequested: false,
+      createdAt: Date.now() - 5000,
+      endedAt: Date.now() - 1000,
+      error: { code: "unavailable", message: "Simulated worker stall" },
+    });
+
+    const tasksAgentCtx = inOwnConversation({
+      workspace: "default",
+      role: "member",
+      actor: { kind: "person", id: "tasksadmin", name: "tasksadmin", agent: { id: "agent-tasks", name: "OpsBot" } },
+      channel: "http",
+      requestId: "req-tasks-agent-remediate",
+      scopes: ["read", "write"],
+    });
+    let tasksRefusal: unknown;
+    await assert.rejects(
+      () => registry.execute(aiopsCapabilities.incidentRemediate.id, {
+        id: qInc.incident.id,
+        stepId: "queues.retry-stalled",
+        confirmed: true,
+      }, tasksAgentCtx),
+      (err: unknown) => {
+        tasksRefusal = (err as { toBody?: () => unknown })?.toBody?.();
+        return true;
+      },
+    );
+    assert.equal(await confirm(tasksRefusal, tasksAdmin), true);
+    const tasksRemediated = await registry.execute(aiopsCapabilities.incidentRemediate.id, {
+      id: qInc.incident.id,
+      stepId: "queues.retry-stalled",
+      confirmed: true,
+    }, tasksAgentCtx) as IncidentRemediationResult;
+    assert.equal(tasksRemediated.verified, true, "confirmed tasks specialist agent must execute admin.task.retry without inner 403 and verify recovery");
+    assert.equal(tasksRemediated.action.confirmedBy, "tasksadmin");
+    assert.equal((await database.work.tasks.get(deadTaskId))?.state, "queued");
+
+    // Specialist Security admin calling ops-sign-in-anomalies remediation executes real admin.security.posture.get without 403,
+    // and the live probe reads real high-severity `action_needed` checks on the default org posture!
+    const secInc = await ok<CorrelateSignalsResult>(aiopsCapabilities.incidentCorrelate.id, {
+      signals: [{ kind: "signin.brute_force", title: "Credential stuffing spike", severity: "p0" }],
+    }, ada);
+    const secRes = await ok<IncidentRemediationResult>(aiopsCapabilities.incidentRemediate.id, {
+      id: secInc.incident.id,
+      stepId: "signin.revoke-sessions-enforce-mfa",
+      confirmed: true,
+    }, secAdmin);
+    assert.doesNotMatch(secRes.action.error ?? "", /forbidden|403|only organization administrators/i, "specialist security admin must not hit 403 on admin.security.posture.get");
+    assert.match(secRes.verificationSummary, /high-severity security check\(s\) still needing action/i, "live posture probe must inspect real action_needed high-severity checks");
   },
 );

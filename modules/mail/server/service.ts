@@ -9,6 +9,7 @@ import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
+import { grantedAdminPrivilege, stripAdminPrivilege, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import {
   appendLegalSignatureHtml, appendLegalSignatureText, cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions, mailConnectKinds,
@@ -224,6 +225,7 @@ export function createMail(deps: {
   accounts?: MailAccounts;
   serviceAccounts?: ServiceAccounts;
   memberships?: Pick<Memberships, "of" | "withTransactionReads" | "domainOwner" | "expandGroupAddresses" | "deliverToGroup">;
+  adminPrivileges?: AdminPrivilegeService;
   addressBook?: () => AddressBookPort | undefined;
   trustedDomains?: TrustedDomains;
   reviewers?: () => FlowTaskReviewers | undefined;
@@ -1930,8 +1932,20 @@ export function createMail(deps: {
       }
       await repository.atomically(async store => {
         const checkCurrent = async () => {
-          const membership = (await deps.memberships?.of(context.actor.id))?.find(org => org.id === context.workspace);
-          if (!membership || !administers(membership.role)) throw new WorkspaceError("forbidden", "A current organization administrator must assign or revoke a sending address.");
+          let allowed = context.scopes.includes("admin");
+          if (!allowed) {
+            const membership = (await deps.memberships?.of(context.actor.id))?.find(org => org.id === context.workspace);
+            allowed = Boolean(membership && administers(membership.role));
+          }
+          if (!allowed) {
+            if (deps.adminPrivileges) {
+              const privScope = await deps.adminPrivileges.scopeForPrivileges({ ...stripAdminPrivilege(context), role: "member" }, ["mail.mailboxes.manage"]);
+              allowed = privScope?.mode === "organization";
+            } else {
+              allowed = grantedAdminPrivilege(context)?.mode === "organization";
+            }
+          }
+          if (!allowed) throw new WorkspaceError("forbidden", "A current organization administrator must assign or revoke a sending address.");
           if (input.bound) await writableAccount();
         };
         if (deps.memberships?.withTransactionReads) await deps.memberships.withTransactionReads(checkCurrent);

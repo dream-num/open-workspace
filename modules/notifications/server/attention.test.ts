@@ -5,6 +5,8 @@ import { attentionEvents, type AttentionKindDeclaration } from "@open-workspace/
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { notificationEvents } from "@open-workspace/core/notification";
 import { deriveContext } from "@open-workspace/intl/context";
+import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
 import type { AwayDelegatePort, CalendarAvailabilitySnapshot, CalendarOooPort } from "@open-workspace/server-core/approvals";
 import { memoryConfiguration } from "@open-workspace/server-core/config/memory";
 import { createEvents } from "@open-workspace/server-core/events";
@@ -67,7 +69,31 @@ async function setup() {
   const availabilityByUser = new Map<string, CalendarAvailabilitySnapshot>();
   const delegateByUser = new Map<string, string>();
   const deptByUser = new Map<string, string>();
+  const delegatedAttentionAdmins = new Set<string>();
+  const whoCanByPrivilege = new Map<string, string[]>();
+  let emergencyStopped = false;
   let minGroupSize = 10;
+
+  const emergencyStop: EmergencyStopPort = {
+    async isActive() { return emergencyStopped; },
+    async get(workspaceId: string) { return { workspaceId, active: emergencyStopped, updatedAt: clock.now }; },
+  };
+  const adminPrivileges = {
+    async scopeForPrivileges(ctx: ExecutionContext, privs: readonly string[]) {
+      if (privs.includes("notifications.attention.admin") && delegatedAttentionAdmins.has(ctx.actor.id)) {
+        return { mode: "organization" as const };
+      }
+      return undefined;
+    },
+    async whoCan(workspace: string, privilege: string) {
+      const ids = whoCanByPrivilege.get(privilege) ?? [];
+      return {
+        workspace,
+        privilege,
+        holders: ids.map((userId) => ({ userId, name: userId.toUpperCase(), via: "direct" as const, roleId: "custom", roleName: "Ops", scopeKind: "organization" as const })),
+      };
+    },
+  } as unknown as AdminPrivilegeService;
 
   const calendarOoo: CalendarOooPort = {
     async isOutOfOffice(_w, userId) {
@@ -128,6 +154,8 @@ async function setup() {
     minimumGroupSize: () => minimumGroupSize,
     calendarOoo: () => calendarOoo,
     awayDelegate: () => awayDelegate,
+    emergencyStop: () => emergencyStop,
+    adminPrivileges: () => adminPrivileges,
     renderNotifications: (w, stored, user) => service.renderNotifications!(w, stored, user),
     notifySystem: async (ctx, req, opts) => {
       const ids: string[] = [];
@@ -139,7 +167,12 @@ async function setup() {
   engine.registerKinds(KINDS);
   service.attachAttention!(engine);
 
-  return { clock, engine, service, repository, taskRepo, tasks, configuration, availabilityByUser, delegateByUser, deptByUser, setMinGroupSize: (n: number) => { minGroupSize = n; } };
+  return {
+    clock, engine, service, repository, taskRepo, tasks, configuration,
+    availabilityByUser, delegateByUser, deptByUser, delegatedAttentionAdmins, whoCanByPrivilege,
+    setEmergencyStop: (v: boolean) => { emergencyStopped = v; },
+    setMinGroupSize: (n: number) => { minGroupSize = n; },
+  };
 }
 
 test("Scenario 1 & 2: P0 shows immediately in a meeting, P1s wait and appear one at a time, detail review gate & outside-org cap hold", async () => {
@@ -453,4 +486,102 @@ test("Security regressions (Findings 1–4, 6–8, 10): action HMAC verification
   assert.equal(bobCard.item?.level, "P0");
   assert.ok(bobCard.item?.id === urgentForBob.id || bobCard.item?.onBehalfOfUserId === "ada");
   void service;
+});
+
+test("F1 regressions: Owner Decision A2 (allowP0OutsideHours default false + opt-in true), P3 push suppression, scheduled digest sweep, delegated attention admin, whoCan incident escalation, and per-kind overrides", async () => {
+  const {
+    clock, engine, service, repository, tasks, taskRepo, configuration,
+    availabilityByUser, delegatedAttentionAdmins, whoCanByPrivilege, setEmergencyStop,
+  } = await setup();
+  const admin = as("admin", "admin");
+  const ada = as("ada");
+  const bob = as("bob");
+  const carol = as("carol");
+
+  // 1. Owner Decision A2: allowP0OutsideHours MUST default to false!
+  const defaultPrefs = await engine.preferences(ada);
+  assert.equal(defaultPrefs.allowP0OutsideHours, false, "allowP0OutsideHours must default to false per Owner Decision A2 / K.6");
+
+  // Outside working hours: P0 does NOT interrupt card or escalate when allowP0OutsideHours is false.
+  availabilityByUser.set("ada", {
+    free: false, busyReason: "quiet_hours", inMeeting: false, inFocusTime: false, outOfOffice: false, withinWorkingHours: false, timeZone: "UTC",
+  });
+  const afterHoursP0 = (await engine.createItem(admin, {
+    recipients: ["ada"], kind: "admin.incident.open", title: "Midnight outage", level: "P0", decision: true,
+    actions: [{ id: "ack", label: "Ack", capability: "notifications.attention.act", fingerprint: "fp-mid", primary: true }],
+  })).items[0];
+  assert.equal((await engine.nextCard(ada)).item, undefined, "P0 must wait outside working hours when allowP0OutsideHours is false");
+  clock.now += 40 * 60_000;
+  assert.equal((await engine.sweepEscalations("default")).repushed, 0, "P0 must not escalate outside working hours when allowP0OutsideHours is false");
+
+  // Opt-in to allowP0OutsideHours = true -> P0 immediately surfaces outside working hours!
+  const optedIn = await engine.updatePreferences(ada, { allowP0OutsideHours: true });
+  assert.equal(optedIn.allowP0OutsideHours, true);
+  assert.equal((await engine.nextCard(ada)).item?.id, afterHoursP0.id, "P0 must surface outside hours after explicit opt-in");
+  await engine.dismiss(ada, { id: afterHoursP0.id });
+  availabilityByUser.delete("ada");
+
+  // 2. P3 items suppress phone push (suppressPush === true).
+  await repository.putDevice({
+    id: "dev-ada", workspace: "default", user: "ada", service: "apns", token: "tok-1", appId: "app.ow", name: "Ada Phone",
+    createdAt: clock.now, seenAt: clock.now,
+  });
+  await service.notify(admin, {
+    recipients: ["ada"], includeActor: true, app: "notifications", category: "notice", key: "f1-p3-silent",
+    title: { id: "notifications.attention.custom", params: { text: "Quiet P3 update" } },
+    attention: { kind: "notifications.notice", level: "P3", decision: false },
+  });
+  const pushTasksAfterP3 = await tasks.list({ workspace: "default", queue: "notifications.push", limit: 50 });
+  const pushDetailsAfterP3 = await Promise.all(pushTasksAfterP3.map((t) => taskRepo.get(t.id)));
+  const p3Item = (await engine.list(ada, { level: "P3" })).items.find((i) => i.title === "Quiet P3 update");
+  assert.ok(p3Item);
+  assert.equal(pushDetailsAfterP3.some((t) => (t?.input as { notification?: string } | undefined)?.notification === p3Item.id), false, "P3 item MUST suppress push");
+
+  // 3. Scheduled automatic digest sweep: skipped under Emergency Stop, fires once per local HH:MM slot (idempotent)!
+  await engine.updatePreferences(ada, { digestTimes: ["17:00"] });
+  clock.now = Date.UTC(2026, 10, 24, 17, 1, 0); // 17:01 UTC matches 17:00 slot
+  setEmergencyStop(true);
+  assert.deepEqual(await engine.sweepDigests("default"), { created: 0, itemsDigested: 0, mailed: 0 });
+  setEmergencyStop(false);
+  const dig1 = await engine.sweepDigests("default");
+  assert.equal(dig1.created, 1);
+  assert.ok(dig1.itemsDigested >= 1);
+  // Repeating inside the same slot is strictly idempotent (zero duplicate digests)!
+  const dig2 = await engine.sweepDigests("default");
+  assert.equal(dig2.created, 0);
+
+  // 4. Delegated BP57 privilege `notifications.attention.admin` authorizes non-admin Bob on metrics, capAlerts, and sweep!
+  await assert.rejects(engine.metrics(bob, {}), /Only organization administrators/);
+  delegatedAttentionAdmins.add("bob");
+  const bobMetrics = await engine.metrics(bob, {});
+  assert.equal(bobMetrics.minimumGroupSize, 10);
+  const bobAlerts = await engine.capAlerts(bob, {});
+  assert.ok(Array.isArray(bobAlerts));
+  const bobSweep = await engine.sweepEscalationsForCaller(bob);
+  assert.equal(typeof bobSweep.repushed, "number");
+
+  // 5. K.6 2nd-step escalation for system-originated admin.incident routes via ADMIN_PRIVILEGES.whoCan(workspace, requiredPrivilege)!
+  clock.now = Date.UTC(2026, 10, 24, 10, 0, 0);
+  whoCanByPrivilege.set("mail.policy.manage", ["ada", "carol"]);
+  const sysCtx: ExecutionContext = { workspace: "default", actor: { id: "system", name: "System", kind: "system" }, scopes: [], channel: "automation", requestId: randomUUID() };
+  await service.notify(sysCtx, {
+    recipients: ["ada"], includeActor: true, app: "admin", category: "alert", key: "sys-inc-mail-1",
+    title: { id: "notifications.digest.title", params: { count: 1 } },
+    body: { id: "notifications.digest.body", params: { summary: "Mail outage", privilege: "mail.policy.manage" } },
+    attention: { kind: "admin.incident.open", level: "P0", decision: true },
+  });
+  clock.now += 31 * 60_000;
+  assert.equal((await engine.sweepEscalations("default")).repushed, 1);
+  clock.now += 31 * 60_000;
+  assert.equal((await engine.sweepEscalations("default")).escalatedToDelegate, 1);
+  const carolItems = await engine.list(carol, { status: "todo" });
+  assert.ok(carolItems.items.some((item) => item.onBehalfOfUserId === "ada" && item.level === "P0"), "2nd-step escalation must route to whoCan holder Carol");
+
+  // 6. Per-kind priority override (`notifications.attention.kindOverrides`) applies live!
+  await configuration.change("notifications.attention.kindOverrides", "organization", { organization: "default" }, {
+    actor: "admin", expectedVersion: 0, value: ["notifications.notice:P3"],
+  });
+  const overridden = (await engine.createItem(ada, { kind: "notifications.notice", title: "Org-downgraded notice" })).items[0];
+  assert.equal(overridden.baseLevel, "P3");
+  assert.equal(overridden.level, "P3");
 });

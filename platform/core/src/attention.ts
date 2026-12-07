@@ -51,6 +51,9 @@ export const ATTENTION_FILTER_KINDS = [
   { id: "todos.task.due", key: "todosDue" },
   { id: "approvals.request.pending", key: "approvals" },
   { id: "copilot.pending_change", key: "pendingChanges" },
+  { id: "copilot.proposal", key: "copilotProposals" },
+  { id: "admin.incident", key: "incidents" },
+  { id: "models.learning.proposal", key: "learningProposals" },
   { id: "notifications.request.pending", key: "requests" },
   { id: "notifications.mention", key: "mentions" },
   { id: "notifications.digest", key: "digest" },
@@ -59,6 +62,52 @@ export const ATTENTION_FILTER_KINDS = [
 export const P0_DAILY_CAP_SETTING = "notifications.attention.p0DailyCap";
 export const P0_ESCALATION_MINUTES_SETTING = "notifications.attention.p0EscalationMinutes";
 export const CARD_COLLAPSE_SECONDS_SETTING = "notifications.attention.cardCollapseSeconds";
+export const KIND_OVERRIDES_SETTING = "notifications.attention.kindOverrides";
+
+/** Organization-level override for one attention kind's default priority and/or escalation cadence. */
+export interface AttentionKindOverride {
+  kind: string;
+  level?: AttentionLevel;
+  escalationMinutes?: number;
+}
+
+/** Parses `notifications.attention.kindOverrides` entries formatted as `<kind>:<level>[:<escalationMinutes>]`. */
+export function parseAttentionKindOverrides(entries: readonly string[] | undefined): Map<string, AttentionKindOverride> {
+  const result = new Map<string, AttentionKindOverride>();
+  if (!Array.isArray(entries)) return result;
+  for (const raw of entries) {
+    if (typeof raw !== "string") continue;
+    const parts = raw.trim().split(":");
+    const kind = parts[0]?.trim();
+    if (!kind) continue;
+    const levelRaw = parts[1]?.trim();
+    const level = levelRaw && (attentionLevels as readonly string[]).includes(levelRaw) ? levelRaw as AttentionLevel : undefined;
+    const escRaw = parts[2]?.trim();
+    const escNum = escRaw ? Number(escRaw) : NaN;
+    const escalationMinutes = Number.isInteger(escNum) && escNum >= 1 && escNum <= 240 ? escNum : undefined;
+    if (!level && escalationMinutes === undefined) continue;
+    result.set(kind, {
+      kind,
+      ...(level ? { level } : {}),
+      ...(escalationMinutes !== undefined ? { escalationMinutes } : {}),
+    });
+  }
+  return result;
+}
+
+/** Serializes attention kind overrides back to the list setting format `<kind>:<level>[:<escalationMinutes>]`. */
+export function formatAttentionKindOverrides(overrides: readonly AttentionKindOverride[]): string[] {
+  const out: string[] = [];
+  for (const entry of overrides) {
+    const kind = entry.kind.trim();
+    if (!kind) continue;
+    const level = entry.level ?? "";
+    const esc = entry.escalationMinutes !== undefined ? String(Math.max(1, Math.min(240, Math.round(entry.escalationMinutes)))) : "";
+    if (!level && !esc) continue;
+    out.push(esc ? `${kind}:${level}:${esc}` : `${kind}:${level}`);
+  }
+  return out;
+}
 
 /**
  * What every module declares in its `ModuleManifest.attentionKinds` (K.3, K.8).
@@ -150,6 +199,8 @@ export interface NotificationAttentionInput {
   deadlineAt?: number;
   delegateUserId?: string;
   onBehalfOfUserId?: string;
+  /** Optional BP57 administrative privilege whose holders receive 2nd-step escalation for incidents (Part K.6 / O.6). */
+  requiredPrivilege?: string;
 }
 
 /** Unified attention item returned to Bell, bottom-right Card, Detail Panel, MCP, CLI, and flows (K.1). */
@@ -217,6 +268,7 @@ export interface AttentionPreferencesView {
   mutedKinds: string[];
   kindAdjustments: Record<string, AttentionKindAdjustment>;
   delegateUserId?: string;
+  delegateUserName?: string;
   updatedAt?: number;
 }
 

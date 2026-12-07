@@ -73,11 +73,10 @@ dualDb("Wave 3 seams: AIOps->Attention kind, Emergency Stop across BP62/BP59, an
     expectedVersion: 0,
   }, ada);
 
-  // Set working hours 24/7 UTC for Ada so P0 escalation test is independent of wall clock.
-  await ok("calendar.hours.set", {
-    timeZone: "UTC",
-    days: [1, 2, 3, 4, 5, 6, 7].map((day) => ({ day, working: true, hours: [{ start: "00:00", end: "23:59" }] })),
-  }, ada).catch(() => undefined);
+  // Owner Decision A2: allowP0OutsideHours defaults to false; opt Ada in so P0 escalation test is independent of UTC wall clock.
+  const defaultPrefs = await ok<{ allowP0OutsideHours: boolean }>("notifications.attention.preferences.get", {}, ada);
+  assert.equal(defaultPrefs.allowP0OutsideHours, false);
+  await ok("notifications.attention.preferences.update", { allowP0OutsideHours: true }, ada);
 
   // -------------------------------------------------------------------------
   // Seam 1: BP63 AIOps incident -> BP62 Attention Inbox (`admin.incident`)

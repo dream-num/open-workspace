@@ -36,6 +36,12 @@ function todos(database: PostgresDatabase, reads: string[]) {
     steps: async (on, workspace, parent) => (await on.query<TodoRow>("SELECT * FROM todos WHERE workspace_id = $1 AND parent_id = $2", [workspace, parent])).rows.map(todoRow),
     planned: async (on, workspace, owners, from, to) => owners.length === 0 ? [] : (await on.query<TodoRow>(`SELECT * FROM todos WHERE workspace_id = $1 AND owner_id = ANY($2::text[])
       AND state = 'open' AND planned_from IS NOT NULL AND planned_from < $3 AND planned_to > $4`, [workspace, owners, to, from])).rows.map(todoRow),
+    listOpenWithDue: async (on, workspace, limit = 500) => {
+      const result = workspace
+        ? await on.query<TodoRow>("SELECT * FROM todos WHERE workspace_id = $1 AND state = 'open' AND data LIKE '%\"due\"%' ORDER BY updated_at ASC LIMIT $2", [workspace, limit])
+        : await on.query<TodoRow>("SELECT * FROM todos WHERE state = 'open' AND data LIKE '%\"due\"%' ORDER BY updated_at ASC LIMIT $1", [limit]);
+      return result.rows.map(todoRow).filter((entry) => entry.due !== undefined);
+    },
     async putTodo(on, entry) {
       await on.query(`INSERT INTO todos (workspace_id, id, list_id, owner_id, parent_id, state, planned_from, planned_to, data, version, created_at, updated_at, starred)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)

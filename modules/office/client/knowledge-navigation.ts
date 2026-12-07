@@ -14,8 +14,14 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     status?.remove();
     const [path, query = ""] = location.hash.slice(1).split("?", 2);
     const search = new URLSearchParams(query);
+    if (path !== documentRoute(file)) return;
+    const selectionAnchor = search.get("anchor");
+    if (selectionAnchor && session.focusSelectionAnchor) {
+      await Promise.resolve(session.focusSelectionAnchor(selectionAnchor)).catch(() => false);
+      return;
+    }
     const id = search.get("passage"), revision = search.get("revision");
-    if (path !== documentRoute(file) || !id || !revision) return;
+    if (!id || !revision) return;
     try {
       const passage = await callCapability<KnowledgePassage>(knowledgeCapabilities.get.id, { id });
       if (request !== ticket) return;

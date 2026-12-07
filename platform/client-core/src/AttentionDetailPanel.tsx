@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { ATTENTION_LIVE_EVENTS, safeAttentionHref, type AttentionAction, type AttentionHistoryEntry, type AttentionItemView } from "@open-workspace/core/attention";
+import { pendingChangeCapabilities } from "@open-workspace/core/pending-changes";
 import { useSession } from "./account";
 import { closeAttentionDetail, findAttentionDetailRenderer, notifyAttentionChanged, showAttentionSnackbar } from "./attention";
 import { callCapability } from "./capabilities";
 import { useLocale, useT } from "./i18n";
 import { useLiveEvents } from "./live";
+import { PeoplePicker } from "./people/PeoplePicker";
 import { errorText } from "./shell";
 import { askSecretary, providerId } from "./surface";
 import { composing } from "./text";
@@ -38,6 +40,7 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
   const [showAskBox, setShowAskBox] = useState(false);
   const [showHandoverBox, setShowHandoverBox] = useState(false);
   const [delegateUserId, setDelegateUserId] = useState("");
+  const [delegateUserName, setDelegateUserName] = useState("");
   const [handoverNote, setHandoverNote] = useState("");
   const [showSnoozeChoices, setShowSnoozeChoices] = useState(false);
 
@@ -91,9 +94,11 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
       });
       setData((prev) => prev ? { ...prev, item: res.item } : prev);
       notifyAttentionChanged();
+      const undoTodo = res.item.canUndo && action.capability === "todos.item.complete" && typeof action.input?.item === "string";
+      const undoPending = res.item.canUndo && action.capability === pendingChangeCapabilities.confirm && typeof action.input?.id === "string";
       showAttentionSnackbar({
         text: t("workspace.attention.actionDone", { action: action.label }),
-        ...(res.item.canUndo && action.capability === "todos.item.complete" && typeof action.input?.item === "string"
+        ...(undoTodo
           ? {
             undoLabel: t("workspace.attention.undo"),
             onUndo: async () => {
@@ -101,7 +106,15 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
               notifyAttentionChanged();
             },
           }
-          : {}),
+          : undoPending
+            ? {
+              undoLabel: t("workspace.attention.undo"),
+              onUndo: async () => {
+                await callCapability(pendingChangeCapabilities.undo, { id: action.input!.id, kind: "pending_change" });
+                notifyAttentionChanged();
+              },
+            }
+            : {}),
       });
       closeAttentionDetail();
     } catch (failure) {
@@ -257,6 +270,7 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
               return <li key={`${ev.label}-${index}`}>
                 {safeEvLink ? <a href={safeEvLink} rel="noopener noreferrer">{ev.label}</a> : <span>{ev.label}</span>}
                 {ev.status && <span className="at-badge">{ev.status}</span>}
+                {ev.checkResult && <span className="at-note"> — {ev.checkResult}</span>}
               </li>;
             })}
           </ul>
@@ -266,16 +280,36 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
         <section className="at-section" aria-label={t("workspace.attention.sectionEffect")}>
           <h3>{t("workspace.attention.sectionEffect")}</h3>
           {item.effect?.summary && <p>{item.effect.summary}</p>}
-          {item.deadlineAt !== undefined && <p className="at-note"><Clock3 size={14}/> {t("workspace.attention.deadline", { when: formatTime(item.deadlineAt) })}</p>}
-          {item.decision && !item.canUndo && (
+          {item.effect?.affected && item.effect.affected.length > 0 && (
+            <p className="at-note"><strong>{t("workspace.attention.effectAffected")}:</strong> {item.effect.affected.join(", ")}</p>
+          )}
+          {item.effect?.outsideOrg && (
+            <p className="at-warn"><TriangleAlert size={14}/> {t("workspace.attention.effectOutsideOrg")}</p>
+          )}
+          {item.effect?.conflicts && item.effect.conflicts.length > 0 && (
+            <p className="at-warn"><TriangleAlert size={14}/> <strong>{t("workspace.attention.effectConflicts")}:</strong> {item.effect.conflicts.join(" · ")}</p>
+          )}
+          {(item.deadlineAt ?? item.effect?.deadlineAt) !== undefined && (
+            <p className="at-note"><Clock3 size={14}/> {t("workspace.attention.deadline", { when: formatTime((item.deadlineAt ?? item.effect?.deadlineAt)!) })}</p>
+          )}
+          {item.effect?.undoNote && <p className="at-note">{item.effect.undoNote}</p>}
+          {item.decision && !item.canUndo && !item.effect?.undoNote && (
             <p className="at-warn"><TriangleAlert size={14}/> {t("workspace.attention.cannotUndo")}</p>
           )}
-          {item.canUndo && <p className="at-note">{t("workspace.attention.canUndoHint")}</p>}
+          {item.canUndo && !item.effect?.undoNote && <p className="at-note">{t("workspace.attention.canUndoHint")}</p>}
         </section>
 
         {/* 5. Trigger & provenance */}
         {item.provenance && <section className="at-section" aria-label={t("workspace.attention.sectionProvenance")}>
           <h3>{t("workspace.attention.sectionProvenance")}</h3>
+          {item.provenance.triggerKind === "content" && (
+            <p className="at-actions">
+              <span className="at-badge" data-testid="attention-detail-content-badge">{t("workspace.attention.contentTriggeredBadge")}</span>
+              {(item.provenance.sourceLabel || item.provenance.sourceKind) && (
+                <span className="at-note">{item.provenance.sourceLabel ?? item.provenance.sourceKind}</span>
+              )}
+            </p>
+          )}
           <p className="at-note">
             {t("workspace.attention.provenanceInitiation", { initiation: item.provenance.triggerKind })}
             {(item.provenance.sourceLabel || item.provenance.sourceKind) && <> · {item.provenance.sourceLabel ?? item.provenance.sourceKind}</>}
@@ -288,32 +322,35 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
         {/* 6. Full actions */}
         <section className="at-section" aria-label={t("workspace.attention.sectionActions")}>
           <h3>{t("workspace.attention.sectionActions")}</h3>
-          {isOpenTodo && <div className="at-actions">
-            {item.actions.map((action) => <button
-              key={action.id}
-              type="button"
-              className={action.primary ? "at-btn at-btn-primary" : "at-btn"}
-              disabled={busy !== ""}
-              data-testid={`attention-detail-action-${action.id}`}
-              onClick={() => void runAction(action)}
-            >
-              {action.label}
-            </button>)}
-            {item.decision && <button type="button" className="at-btn" disabled={busy !== ""} onClick={() => setShowAskBox((v) => !v)}>
-              {t("workspace.attention.askChanges")}
-            </button>}
-            <button type="button" className="at-btn" disabled={busy !== ""} onClick={() => setShowSnoozeChoices((v) => !v)}>
-              {t("workspace.attention.later")}
-            </button>
-            <button type="button" className="at-btn" disabled={busy !== ""} onClick={() => setShowHandoverBox((v) => !v)}>
-              {t("workspace.attention.handOver")}
-            </button>
-            <button type="button" className="at-btn" disabled={busy !== ""} onClick={() => void runDismiss()}>
-              {t("workspace.attention.dismiss")}
-            </button>
+          <div className="at-actions">
+            {isOpenTodo && <>
+              {item.actions.map((action) => <button
+                key={action.id}
+                type="button"
+                className={action.primary ? "at-btn at-btn-primary" : "at-btn"}
+                disabled={busy !== ""}
+                data-testid={`attention-detail-action-${action.id}`}
+                onClick={() => void runAction(action)}
+              >
+                {action.label}
+              </button>)}
+              {item.decision && <button type="button" className="at-btn" disabled={busy !== ""} onClick={() => setShowAskBox((v) => !v)}>
+                {t("workspace.attention.askChanges")}
+              </button>}
+              <button type="button" className="at-btn" disabled={busy !== ""} onClick={() => setShowSnoozeChoices((v) => !v)}>
+                {t("workspace.attention.later")}
+              </button>
+              <button type="button" className="at-btn" disabled={busy !== ""} onClick={() => setShowHandoverBox((v) => !v)}>
+                {t("workspace.attention.handOver")}
+              </button>
+              <button type="button" className="at-btn" disabled={busy !== ""} onClick={() => void runDismiss()}>
+                {t("workspace.attention.dismiss")}
+              </button>
+            </>}
             <button
               type="button"
               className="at-btn"
+              data-testid="attention-detail-ask-secretary"
               onClick={() => {
                 closeAttentionDetail();
                 askSecretary({
@@ -340,7 +377,7 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
             >
               <Sparkles size={14}/> {t("workspace.attention.askSecretary")}
             </button>
-          </div>}
+          </div>
 
           {showSnoozeChoices && <div className="at-actions">
             <button type="button" className="at-btn" disabled={busy !== ""} onClick={() => void runSnooze(15)}>{t("workspace.attention.snooze15m")}</button>
@@ -361,12 +398,20 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
           </div>}
 
           {showHandoverBox && <div className="at-section">
-            <input
-              type="text"
-              value={delegateUserId}
+            <PeoplePicker
+              kinds={["person"]}
+              label={t("workspace.attention.handOverPickerLabel")}
               placeholder={t("workspace.attention.handOverUserPlaceholder")}
-              onChange={(event) => setDelegateUserId(event.target.value)}
+              exclude={who?.principal?.user.id ? [who.principal.user.id] : undefined}
+              disabled={busy !== ""}
+              onPick={(entry) => { setDelegateUserId(entry.id); setDelegateUserName(entry.name); }}
             />
+            {delegateUserId && <p className="at-note">
+              {t("workspace.attention.handOverSelected", { name: delegateUserName || delegateUserId })}{" "}
+              <button type="button" className="at-btn" disabled={busy !== ""} onClick={() => { setDelegateUserId(""); setDelegateUserName(""); }}>
+                {t("workspace.attention.handOverClear")}
+              </button>
+            </p>}
             <input
               type="text"
               value={handoverNote}

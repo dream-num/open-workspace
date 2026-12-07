@@ -130,8 +130,9 @@ export async function runCsvDepartmentImport(options: {
   context: ExecutionContext;
   csv: string;
   dryRun: boolean;
+  scimOwned?: boolean;
 }): Promise<CsvDepartmentImportResult> {
-  const { repository, configuration, events, memberNews, chatSpaces, depthLimit, now, log, context, csv, dryRun } = options;
+  const { repository, configuration, events, memberNews, chatSpaces, depthLimit, now, log, context, csv, dryRun, scimOwned } = options;
 
   if (Buffer.byteLength(csv, "utf8") > CSV_IMPORT_MAX_BYTES) {
     throw new WorkspaceError("invalid_input", `CSV payload exceeds the maximum allowed size of ${CSV_IMPORT_MAX_BYTES} bytes.`);
@@ -987,6 +988,22 @@ export async function runCsvDepartmentImport(options: {
     }
 
     deptChanges.push(...plannedDeptById.values());
+
+    if (scimOwned && deptOps.length > 0) {
+      if (apply) {
+        throw new WorkspaceError("conflict", "Department tree is managed by SCIM provisioning.");
+      }
+      for (const change of deptChanges) {
+        if (change.action !== "unchanged") {
+          errors.push({
+            row: change.row,
+            column: "department_path",
+            code: "scim_managed",
+            message: "Department tree is managed by SCIM provisioning.",
+          });
+        }
+      }
+    }
 
     const summary = {
       rows: dataRows.length,

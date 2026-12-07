@@ -26,6 +26,18 @@ export interface ResolvedRoleSkill {
   role: AgentSkillRole;
 }
 
+/** Snapshot of one organization-published skill for AI configuration release versioning & rollback (Part M.3). */
+export interface OrganizationSkillSnapshot {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  role?: AgentSkillRole;
+  roleDefault?: boolean;
+  publishedFrom?: string;
+  updatedAt: number;
+}
+
 export interface Skills {
   /**
    * The skills among `ids` that the context's person has turned on and the organization lets them use, read now, in
@@ -40,6 +52,10 @@ export interface Skills {
   forRole?(workspace: string, role: AgentSkillRole, skillId?: string): Promise<ResolvedRoleSkill | undefined>;
   /** Lists the selectable skills for `role` in `workspace` (organization-published versions when any exist, otherwise the shipped skill). */
   roleOptions?(workspace: string, role: AgentSkillRole): Promise<RoleSkillSummary[]>;
+  /** Lists all organization-published skills in `workspace` for AI release snapshotting (Part M.3). */
+  listOrganizationSkills?(workspace: string): Promise<OrganizationSkillSnapshot[]>;
+  /** Atomically restores organization-published skills in `workspace` from an AI release snapshot (Part M.3). */
+  restoreOrganizationSkills?(workspace: string, skills: readonly OrganizationSkillSnapshot[], actorId: string): Promise<void>;
 }
 
 export const SKILLS = token<Skills>("copilot.skills", "the skills a person turned on, for work done as them");

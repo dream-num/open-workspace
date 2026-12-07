@@ -24,7 +24,7 @@ import { reviewHeld, type DocumentReview } from "@open-workspace/server-core/doc
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import { isPresentableKind } from "@open-workspace/core/call-presentation";
 import type { CallPresentations, PresentationCollab, PresentationPageContent } from "@open-workspace/server-core/call-presentations";
-import type { BaseRecordLocks } from "@open-workspace/server-core/office-tables";
+import { mergeBaseRecordLocks, type BaseRecordLocks } from "@open-workspace/server-core/office-tables";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { peopleOf } from "./people.ts";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
@@ -136,6 +136,8 @@ export interface CollaborationOptions {
   presentations?: () => CallPresentations | undefined;
   /** Authoritative locked Base record IDs from Forms (BP56 C.3). */
   baseRecordLocks?: () => BaseRecordLocks | undefined;
+  /** Authoritative locked Base record IDs from Approvals reporting sync (BP55 B.6). */
+  approvalRecordLocks?: () => BaseRecordLocks | undefined;
   /** Optional organization-branded initial snapshot builder for newly opened blank documents (BP30, DOCM-003). */
   brandedBlank?: (workspace: string, kind: string, id: string, name: string) => Promise<unknown | undefined>;
   log(error: unknown): void;
@@ -574,8 +576,11 @@ export function setUpCollaboration(options: CollaborationOptions) {
         const lock = await documents.lockState(unitInfo.file.workspace, changeset.unitID);
         if (lock?.locked) throw new CollabError("OT_CONFLICT", fileLockRefusalMessage(lock), { retryable: false });
       }
-      if (unitInfo?.file?.kind === "base" && options.baseRecordLocks) {
-        const lockedByTable = await options.baseRecordLocks()?.lockedRecordsByTable(unitInfo.file.workspace, changeset.unitID);
+      if (unitInfo?.file?.kind === "base" && (options.baseRecordLocks || options.approvalRecordLocks)) {
+        const effectiveLocks = ctx.customData.trustedReportingSync
+          ? options.baseRecordLocks?.()
+          : mergeBaseRecordLocks(options.baseRecordLocks ?? (() => undefined), options.approvalRecordLocks ?? (() => undefined));
+        const lockedByTable = await effectiveLocks?.lockedRecordsByTable(unitInfo.file.workspace, changeset.unitID);
         if (lockedByTable && lockedByTable.size > 0) {
           const mutations = changeset.mutations ?? [];
           let lockedCellRowsByTable: Map<string, Set<string>> | undefined;
@@ -588,11 +593,11 @@ export function setUpCollaboration(options: CollaborationOptions) {
               const snapshot = await dataOf(unitInfo.unit.type, loaded);
               lockedCellRowsByTable = lockedCellRowsFromSnapshot(snapshot, lockedByTable);
             } catch {
-              throw denied("Locked form response records cannot be edited or deleted.");
+              throw denied("Locked form response or approval reporting records cannot be edited or deleted.");
             }
           }
           if (changesetTouchesLockedBaseRecords(mutations, lockedByTable, lockedCellRowsByTable)) {
-            throw denied("Locked form response records cannot be edited or deleted.");
+            throw denied("Locked form response or approval reporting records cannot be edited or deleted.");
           }
         }
       }
@@ -862,10 +867,17 @@ export function setUpCollaboration(options: CollaborationOptions) {
         }
       }
       const expectedRevision = change && "expectedRevision" in change ? change.expectedRevision : undefined;
+      const trustedReportingSync = Boolean(change && "trustedReportingSync" in change && change.trustedReportingSync);
       const result = await service.submitChangeset({ changeset }, {
         userID: caller.user,
         memberID,
-        customData: { context: caller.context, admitted: true, reviewedRevision: expectedRevision, ...(!commentOnly ? { syncExternalEdit: true } : {}) },
+        customData: {
+          context: caller.context,
+          admitted: true,
+          reviewedRevision: expectedRevision,
+          ...(!commentOnly ? { syncExternalEdit: true } : {}),
+          ...(trustedReportingSync ? { trustedReportingSync: true } : {}),
+        },
       });
       if (result.status === "rejected" || result.status === "retry") {
         if (notification) await notification.cancel().catch(log);

@@ -1,16 +1,18 @@
 import type { ChatPerson, ConversationView, HistoryGrant, HistoryMode } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
+import { rememberPick } from "@open-workspace/client-core/people/directory";
+import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
 import { RecipientPicker } from "@open-workspace/client-core/people/RecipientPicker";
 import type { Recipient } from "@open-workspace/core/recipient";
 import { isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal, ProductIcon } from "@open-workspace/client-core/shell";
 import { X } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon } from "@open-workspace/client-core/uploads";
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { chatApi, type FileCheck, type Member } from "./api";
 import { Avatar, External } from "./Message";
 import { SpaceAgentMember } from "./SpaceAgent";
-import { findPeople } from "./people";
+import { chatExternalPolicy, findPeople, type ChatPickerEntry } from "./people";
 
 /* The dialogs of Chat, in the arrangement of Google Chat's: a title, the fields, and text buttons on the right. */
 
@@ -22,30 +24,82 @@ export function Dialog({ title, onClose, children, wide, className = "" }: { tit
   </Modal>;
 }
 
-/** Choose people of the organization by name or address; the plain picker of people.ts. */
-export function PeopleField({ chosen, onChange, exclude = [], known = [], label }: {
-  chosen: ChatPerson[]; onChange: (people: ChatPerson[]) => void; exclude?: string[]; known?: ChatPerson[]; label: string;
+/** Choose people through the unified workspace address book, honoring BP33 external Chat policy. */
+export function PeopleField({ chosen, onChange, exclude = [], known = [], label, allowExternal = true }: {
+  chosen: ChatPerson[]; onChange: (people: ChatPerson[]) => void; exclude?: string[]; known?: ChatPerson[]; label: string; allowExternal?: boolean;
 }) {
   const t = useT();
+  const listId = useId();
   const [query, setQuery] = useState("");
-  const [found, setFound] = useState<ChatPerson[]>([]);
+  const [found, setFound] = useState<ChatPickerEntry[]>([]);
+  const [active, setActive] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [externalNotice, setExternalNotice] = useState("");
+  const excludeIds = useMemo(() => [...exclude, ...chosen.map((entry) => entry.id)], [exclude, chosen]);
+  const excludeKey = excludeIds.join("\u0000");
+
   useEffect(() => {
     let live = true;
-    void findPeople(query, known).then((people) => { if (live) setFound(people.filter((person) => !exclude.includes(person.id) && !chosen.some((entry) => entry.id === person.id))); });
-    return () => { live = false; };
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      void findPeople(query, { known, allowExternal, exclude: excludeIds }).then((people) => {
+        if (live) { setFound(people); setActive(0); setLoading(false); }
+      });
+    }, 80);
+    return () => { live = false; window.clearTimeout(timer); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, chosen.length]);
+  }, [query, allowExternal, excludeKey]);
+
+  const pick = (entry: PickerEntry) => {
+    const candidate = entry as ChatPickerEntry;
+    if (!candidate.userId) {
+      setExternalNotice(t("chat.inviteExternalFirst", { name: candidate.name, email: candidate.email ?? "" }));
+      setQuery("");
+      return;
+    }
+    setExternalNotice("");
+    rememberPick(entry);
+    const person: ChatPerson = {
+      id: candidate.userId,
+      name: candidate.name,
+      ...(candidate.email ? { email: candidate.email } : {}),
+      ...(candidate.picture ? { picture: candidate.picture } : {}),
+      ...(candidate.external || candidate.guest ? { external: true } : {}),
+    };
+    onChange([...chosen, person]);
+    setQuery("");
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (!found.length) return;
+      event.preventDefault();
+      setActive((current) => (current + (event.key === "ArrowDown" ? 1 : found.length - 1)) % found.length);
+    } else if (event.key === "Enter" && found[active] && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      pick(found[active]);
+    } else if (event.key === "Backspace" && !query && chosen.length) {
+      onChange(chosen.slice(0, -1));
+    }
+  };
+
   return <div className="ch-people">
     <div className="ch-people-chosen">
       {chosen.map((person) => <span key={person.id} className="ch-chip person"><Avatar person={person} size={20}/>{person.name}{person.external && <External/>}
         <button type="button" aria-label={t("chat.removePerson", { name: person.name })} onClick={() => onChange(chosen.filter((entry) => entry.id !== person.id))}><X size={14}/></button></span>)}
-      <input aria-label={label} placeholder={label} value={query} onChange={(event) => setQuery(event.target.value)} autoFocus/>
+      <input aria-label={label} placeholder={label} value={query} onChange={(event) => { setQuery(event.target.value); setExternalNotice(""); }} onKeyDown={onKeyDown} autoFocus/>
     </div>
-    <ul className="ch-people-found" role="listbox" aria-label={t("chat.people")}>
-      {found.map((person) => <li key={person.id} role="option" aria-selected={false} onClick={() => { onChange([...chosen, person]); setQuery(""); }}>
-        <Avatar person={person} size={32}/><span><strong>{person.name}</strong>{person.email && <small>{person.email}</small>}</span>{person.external && <External/>}
-      </li>)}
-    </ul>
+    {externalNotice && <p className="ch-warning" role="status">{externalNotice}</p>}
+    <PeopleList
+      id={listId}
+      label={t("chat.people")}
+      results={found}
+      active={active}
+      loading={loading}
+      showSourceBadge={allowExternal}
+      onPick={pick}
+      onActive={setActive}
+    />
   </div>;
 }
 
@@ -53,8 +107,14 @@ export function PeopleField({ chosen, onChange, exclude = [], known = [], label 
 export function NewConversationDialog({ me, onClose, onMade }: { me: string; onClose: () => void; onMade: (conversation: ConversationView) => void }) {
   const t = useT();
   const [people, setPeople] = useState<ChatPerson[]>([]);
+  const [allowExternal, setAllowExternal] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void chatExternalPolicy().then((policy) => { if (live) setAllowExternal(policy.messaging !== "off"); });
+    return () => { live = false; };
+  }, []);
   const hasExternal = people.some((person) => person.external);
   async function start(event: FormEvent) {
     event.preventDefault();
@@ -72,7 +132,7 @@ export function NewConversationDialog({ me, onClose, onMade }: { me: string; onC
   }
   return <Dialog title={t("chat.startConversation")} onClose={onClose}>
     <form onSubmit={start}>
-      <PeopleField chosen={people} onChange={setPeople} exclude={[me]} label={t("chat.addPeopleField")}/>
+      <PeopleField chosen={people} onChange={setPeople} exclude={[me]} allowExternal={allowExternal} label={t("chat.addPeopleField")}/>
       {hasExternal && <p className="ch-warning">{t("chat.addingGuests")}</p>}
       {error && <p className="ch-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
@@ -112,14 +172,20 @@ export function NewSpaceDialog({ me, onClose, onMade }: { me: string; onClose: (
   const [description, setDescription] = useState("");
   const [people, setPeople] = useState<ChatPerson[]>([]);
   const [allowsGuests, setAllowsGuests] = useState(false);
+  const [externalSpacesAllowed, setExternalSpacesAllowed] = useState(false);
   const [discoverable, setDiscoverable] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void chatExternalPolicy().then((policy) => { if (live) setExternalSpacesAllowed(policy.spaces !== "off"); });
+    return () => { live = false; };
+  }, []);
   async function make(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     try {
-      onMade(await chatApi.create({ kind: "space", name, description, people: people.map((person) => person.id), allowsGuests, discoverable: discoverable && !allowsGuests }));
+      onMade(await chatApi.create({ kind: "space", name, description, people: people.map((person) => person.id), allowsGuests: allowsGuests && externalSpacesAllowed, discoverable: discoverable && !(allowsGuests && externalSpacesAllowed) }));
     } catch (failure) {
       setError(errorText(failure));
       setBusy(false);
@@ -129,9 +195,13 @@ export function NewSpaceDialog({ me, onClose, onMade }: { me: string; onClose: (
     <form onSubmit={make}>
       <label className="ch-label">{t("chat.spaceName")}<input value={name} maxLength={128} onChange={(event) => setName(event.target.value)} required autoFocus/></label>
       <label className="ch-label">{t("chat.spaceDescription")}<input value={description} maxLength={150} onChange={(event) => setDescription(event.target.value)}/></label>
-      <PeopleField chosen={people} onChange={setPeople} exclude={[me]} label={t("chat.addPeopleField")}/>
-      <label className="ch-check"><input type="checkbox" checked={allowsGuests} onChange={(event) => setAllowsGuests(event.target.checked)}/>
-        <span><strong>{t("chat.allowGuests")}</strong><small>{t("chat.allowGuestsMeans")}</small></span></label>
+      <PeopleField chosen={people} onChange={setPeople} exclude={[me]} allowExternal={externalSpacesAllowed && allowsGuests} label={t("chat.addPeopleField")}/>
+      <label className="ch-check"><input type="checkbox" checked={allowsGuests && externalSpacesAllowed} disabled={!externalSpacesAllowed} onChange={(event) => {
+        const checked = event.target.checked;
+        setAllowsGuests(checked);
+        if (!checked) setPeople((previous) => previous.filter((person) => !person.external));
+      }}/>
+        <span><strong>{t("chat.allowGuests")}</strong><small>{externalSpacesAllowed ? t("chat.allowGuestsMeans") : t("chat.why.externalSpacesOff")}</small></span></label>
       <label className="ch-check"><input type="checkbox" checked={discoverable && !allowsGuests} disabled={allowsGuests} onChange={(event) => setDiscoverable(event.target.checked)}/>
         <span><strong>{t("chat.discoverable")}</strong><small>{allowsGuests ? t("chat.discoverableNoGuests") : t("chat.discoverableMeans")}</small></span></label>
       {error && <p className="ch-error" role="alert">{error}</p>}
@@ -167,7 +237,7 @@ export function AddPeopleDialog({ conversation, me, onClose, onDone }: { convers
   }
   return <Dialog title={t("chat.addPeople")} onClose={onClose}>
     <form onSubmit={add}>
-      <PeopleField chosen={people} onChange={setPeople} exclude={[me, ...conversation.people.map((person) => person.id)]} label={t("chat.addPeopleField")}/>
+      <PeopleField chosen={people} onChange={setPeople} exclude={[me, ...conversation.people.map((person) => person.id)]} allowExternal={conversation.may.addGuests.allowed} label={t("chat.addPeopleField")}/>
       {guests && <p className="ch-warning">{t("chat.addingGuests")}</p>}
       {blocked && !blocked.allowed && <p className="ch-error" role="alert">{t(`chat.why.${blocked.why}`)}</p>}
       {conversation.lastActivityAt > conversation.createdAt && <fieldset className="ch-history">

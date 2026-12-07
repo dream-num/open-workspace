@@ -57,7 +57,7 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
   const addDocumentRun = sql(`INSERT INTO automation_document_runs (${runColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
   const putDocumentRun = sql(`INSERT INTO automation_document_runs (${runColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET state = excluded.state, ended_at = excluded.ended_at, task_id = excluded.task_id, reason = excluded.reason, error = excluded.error,
-      confirmed = excluded.confirmed, revision = excluded.revision`);
+      input = excluded.input, confirmed = excluded.confirmed, revision = excluded.revision`);
   const documentRun = sql("SELECT * FROM automation_document_runs WHERE workspace_id = ? AND id = ?");
   const documentRanInChain = sql("SELECT 1 FROM automation_document_runs WHERE flow_id = ? AND correlation_id = ? AND event_id IS NOT NULL AND event_id <> ? AND state <> 'suppressed' LIMIT 1");
   const documentRunsSince = sql("SELECT COUNT(*) AS n FROM automation_document_runs WHERE flow_id = ? AND mode = 'live' AND at >= ? AND state <> 'suppressed'");

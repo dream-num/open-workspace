@@ -5,6 +5,7 @@ import { CapabilityRefusal, callCapability as capability } from "@open-workspace
 import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Pencil, Plus, RotateCw, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import { adminPrivilegeIds, type AdminMeResult } from "@open-workspace/core/admin-roles";
 import { administers } from "@open-workspace/core/organization";
 import LearningDataTab from "./LearningData";
 import "./models.css";
@@ -71,9 +72,21 @@ interface Usage {
   inputTokens?: number; outputTokens?: number; costMicros?: number; durationMs: number; outcome: string; detail?: string; attempt: number;
   meter: Meter; place?: { type: string; id: string }; app?: { id: string; name: string };
 }
-/** Whose cost a call is (AGP-073, AGH-031), as models.usage.list and models.policy.get name the lines. */
-const meters = ["conversation", "onItsOwn", "meetingHost", "spaceAgent", "organizationAgent", "service"] as const;
+/** Whose cost a call is (AGP-073, AGH-031, M.4), as models.usage.list and models.policy.get name the lines. */
+const meters = ["conversation", "onItsOwn", "meetingHost", "spaceAgent", "organizationAgent", "service", "replay"] as const;
 type Meter = (typeof meters)[number];
+
+const RELEASES_NOTICE_KEY = "ow.models.releasesNotice";
+const MODELS_PRIVILEGES = [
+  adminPrivilegeIds.modelsConnectionsManage,
+  adminPrivilegeIds.modelsBudgetManage,
+  adminPrivilegeIds.modelsFeaturesManage,
+  adminPrivilegeIds.modelsLearningManage,
+  adminPrivilegeIds.modelsReleasePromote,
+  adminPrivilegeIds.modelsProcessManage,
+  adminPrivilegeIds.modelsAssetsManage,
+  adminPrivilegeIds.modelsTraceRead,
+] as const;
 
 const tabs = ["roles", "connections", "models", "features", "policies", "usage", "learning", "releases"] as const;
 type Tab = (typeof tabs)[number];
@@ -96,11 +109,41 @@ const formatUsd = (locale: string, micros: number) =>
   new Intl.NumberFormat(locale, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(micros / 1_000_000);
 const formatDeltaUsd = (locale: string, micros: number) => `${micros > 0 ? "+" : ""}${formatUsd(locale, micros)}`;
 
-/** What the reader may do: the deployment's administrators everything, an organization's its uses. */
+/** What the reader may do, gated on BP57 admin privileges rather than raw org role checks. */
 function useReader() {
   const principal = useSession()?.principal;
   const deployment = Boolean(principal?.scopes.includes("admin"));
-  return { deployment, administers: deployment || administers(principal?.workspace?.role) };
+  const [adminMe, setAdminMe] = useState<AdminMeResult | null | undefined>(undefined);
+
+  useEffect(() => {
+    let active = true;
+    void capability<AdminMeResult>("admin.me")
+      .then((me) => { if (active) setAdminMe(me); })
+      .catch(() => { if (active) setAdminMe(null); });
+    return () => { active = false; };
+  }, [principal?.user?.id, principal?.workspace?.id]);
+
+  const hasPriv = (privilege: string) => {
+    if (deployment) return true;
+    if (adminMe) return adminMe.isUnrestrictedAdmin || adminMe.privileges.includes(privilege);
+    return adminMe === null && administers(principal?.workspace?.role);
+  };
+  const anyModelsAccess = deployment
+    || (adminMe
+      ? (adminMe.isUnrestrictedAdmin || MODELS_PRIVILEGES.some((priv) => adminMe.privileges.includes(priv)))
+      : adminMe === null && administers(principal?.workspace?.role));
+
+  return {
+    loading: adminMe === undefined && !deployment,
+    deployment,
+    administers: anyModelsAccess,
+    canManageConnections: hasPriv(adminPrivilegeIds.modelsConnectionsManage),
+    canManageBudget: hasPriv(adminPrivilegeIds.modelsBudgetManage),
+    canManageFeatures: hasPriv(adminPrivilegeIds.modelsFeaturesManage),
+    canManageLearning: hasPriv(adminPrivilegeIds.modelsLearningManage),
+    canManageReleases: hasPriv(adminPrivilegeIds.modelsReleasePromote),
+    canReadTraces: hasPriv(adminPrivilegeIds.modelsTraceRead),
+  };
 }
 
 /** A refusal in the reader's words: the server's reason, which says what to do. */
@@ -178,13 +221,14 @@ export default function AiModels({ route }: AdminPageProps) {
     <div className="md-tabs" role="tablist" aria-label={t("models.title")}>
       {tabs.map((each) => <a key={each} role="tab" aria-selected={tab === each} className="md-tab" href={`#/admin/p/models.ai/${each}`}>{t(`models.tab.${each}`)}</a>)}
     </div>
-    {reader.administers && <NewFeatures/>}
-    {!reader.administers && <p className="ad-message">{t("models.notAdministrator")}</p>}
-    {reader.administers && tab === "roles" && <RolesTab setUp={setUp} onSetUp={openSetUp}/>}
-    {reader.administers && tab === "connections" && <ConnectionsTab deployment={reader.deployment}/>}
-    {reader.administers && tab === "models" && <ModelsTab deployment={reader.deployment}/>}
+    {reader.administers && reader.canManageFeatures && <NewFeatures/>}
+    {reader.loading && <p className="ad-message" role="status">{t("models.loading")}</p>}
+    {!reader.loading && !reader.administers && <p className="ad-message">{t("models.notAdministrator")}</p>}
+    {reader.administers && tab === "roles" && <RolesTab setUp={setUp} onSetUp={openSetUp} canEdit={reader.canManageBudget} canReplay={reader.canManageReleases}/>}
+    {reader.administers && tab === "connections" && <ConnectionsTab deployment={reader.deployment || reader.canManageConnections}/>}
+    {reader.administers && tab === "models" && <ModelsTab deployment={reader.deployment || reader.canManageConnections}/>}
     {reader.administers && tab === "features" && <FeaturesTab setUp={setUp} onSetUp={openSetUp}/>}
-    {reader.administers && tab === "policies" && <PoliciesTab/>}
+    {reader.administers && tab === "policies" && <PoliciesTab canEdit={reader.canManageBudget}/>}
     {reader.administers && tab === "usage" && <UsageTab/>}
     {reader.administers && tab === "learning" && <LearningDataTab/>}
     {reader.administers && tab === "releases" && <Suspense fallback={<p className="ad-message" role="status">{t("models.loading")}</p>}><ReleasesTab/></Suspense>}
@@ -196,7 +240,7 @@ export default function AiModels({ route }: AdminPageProps) {
  * Each of the eight named roles maps to a primary model and an optional fallback; Images in is hidden while
  * Main model already reads images. Changing a role previews affected features and 30-day cost delta first.
  */
-function RolesTab({ setUp, onSetUp }: { setUp: boolean; onSetUp: (open: boolean) => void }) {
+function RolesTab({ setUp, onSetUp, canEdit, canReplay }: { setUp: boolean; onSetUp: (open: boolean) => void; canEdit: boolean; canReplay: boolean }) {
   const t = useT();
   const locale = useLocale();
   const roles = useAnswer<{ roles: RoleView[] }>("models.role.list");
@@ -213,7 +257,7 @@ function RolesTab({ setUp, onSetUp }: { setUp: boolean; onSetUp: (open: boolean)
   return <section aria-labelledby="md-roles">
     <div className="md-heading">
       <p id="md-roles" className="ad-message">{t("models.roles.lead")}</p>
-      {hasUsableModels && <button type="button" className="ad-button primary" onClick={() => onSetUp(true)}>{t("models.setup.open")}</button>}
+      {hasUsableModels && canEdit && <button type="button" className="ad-button primary" onClick={() => onSetUp(true)}>{t("models.setup.open")}</button>}
     </div>
     <Failure text={roles.failure || models.failure || connections.failure}/>
     {connections.answer && connections.answer.length === 0 && <div className="md-notice">
@@ -265,7 +309,7 @@ function RolesTab({ setUp, onSetUp }: { setUp: boolean; onSetUp: (open: boolean)
               <span className="md-sub">{t("models.features.callsValue", { count: entry.calls30d })}</span>
             </td>
             <td className="md-row-actions">
-              <button type="button" className="ad-button" aria-label={t("models.roles.changeName", { role: roleName })}
+              <button type="button" className="ad-button" disabled={!canEdit && !canReplay} aria-label={t("models.roles.changeName", { role: roleName })}
                 onClick={() => setEditingRole(entry.role)}>{t("models.roles.change")}</button>
             </td>
           </tr>
@@ -286,14 +330,15 @@ function RolesTab({ setUp, onSetUp }: { setUp: boolean; onSetUp: (open: boolean)
       })}</tbody>
     </table>}
     {editing && <EditRoleDialog key={`${editing.role}:${editing.version}`} role={editing} models={models.answer ?? []} enabledConnections={enabledConnections} label={label}
+      canEdit={canEdit} canReplay={canReplay}
       onClose={() => setEditingRole(undefined)} onDone={reloadAll}/>}
     {setUp && <QuickSetUp onClose={() => onSetUp(false)} onDone={reloadAll}/>}
   </section>;
 }
 
-/** Changing a role's primary and fallback models with live affected-feature and 30-day cost-delta preview. */
-function EditRoleDialog({ role, models, enabledConnections, label, onClose, onDone }: {
-  role: RoleView; models: Model[]; enabledConnections?: ReadonlySet<string>; label: (ref: Ref) => string; onClose: () => void; onDone: () => void;
+/** Changing a role's primary and fallback models: Part R.3 "Replay first" is the primary save action; "Save immediately" stays secondary. */
+function EditRoleDialog({ role, models, enabledConnections, label, canEdit, canReplay, onClose, onDone }: {
+  role: RoleView; models: Model[]; enabledConnections?: ReadonlySet<string>; label: (ref: Ref) => string; canEdit: boolean; canReplay: boolean; onClose: () => void; onDone: () => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -304,6 +349,9 @@ function EditRoleDialog({ role, models, enabledConnections, label, onClose, onDo
   const [preview, setPreview] = useState<RolePreview>();
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewFailure, setPreviewFailure] = useState("");
+  const [busyAction, setBusyAction] = useState<"replay" | "immediate" | null>(null);
+  const [actionFailure, setActionFailure] = useState("");
+  const [stale, setStale] = useState(false);
   const pass = useRef(0);
   const options = usableModels(models, role.role, [], enabledConnections);
   const fallbackOptions = options.filter((entry) => keyOf(entry) !== modelKey);
@@ -324,53 +372,144 @@ function EditRoleDialog({ role, models, enabledConnections, label, onClose, onDo
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [role.role, modelKey, fallbackKey]);
 
-  return <FormDialog title={t("models.roles.editTitle", { role: roleName })} action={t("models.roles.saveConfirm")} onClose={onClose} onReload={onDone}
-    onSubmit={() => capability("models.role.update", {
-      role: role.role,
-      expectedVersion: role.version,
-      model: refOf(modelKey),
-      fallback: refOf(fallbackKey),
-    }).then(onDone)}>
-    <p>{t("models.roles.editLead")}</p>
-    <label className="md-field">{t("models.roles.selectModel")}
-      <select value={modelKey} onChange={(event) => {
-        const next = event.target.value;
-        setModelKey(next);
-        if (next && next === fallbackKey) setFallbackKey("");
-      }}>
-        <option value="">{t("models.roles.unset")}</option>
-        {options.map((entry) => <option key={keyOf(entry)} value={keyOf(entry)}>{label(entry)}</option>)}
-      </select>
-    </label>
-    <label className="md-field">{t("models.roles.selectFallback")}
-      <select value={fallbackKey} onChange={(event) => setFallbackKey(event.target.value)}>
-        <option value="">{t("models.roles.noFallback")}</option>
-        {fallbackOptions.map((entry) => <option key={keyOf(entry)} value={keyOf(entry)}>{label(entry)}</option>)}
-      </select>
-    </label>
-    <div className="md-impact" role="region" aria-label={t("models.roles.impactTitle")}>
-      <h3>{t("models.roles.impactTitle")}</h3>
-      {previewBusy && !preview && <p role="status">{t("models.roles.impactLoading")}</p>}
-      {previewFailure && <p className="error" role="alert">{previewFailure}</p>}
-      {preview && <>
-        {preview.affectedFeatureCount > 0
-          ? <p>{t("models.roles.impactAffected", { count: preview.affectedFeatureCount, names: preview.affectedFeatures.map((each) => each.name).join(", ") })}</p>
-          : preview.affectedUseCount > 0
-            ? <p>{t("models.roles.impactAffected", { count: preview.affectedUseCount, names: preview.affectedUses.map((each) => each.label).join(", ") })}</p>
-            : <p>{t("models.roles.impactNone")}</p>}
-        {preview.unaffectedOverrideCount > 0 && <p>{t("models.roles.impactOverrides", { count: preview.unaffectedOverrideCount })}</p>}
-        {(preview.affectedUseCount > 0 || preview.currentCost30dMicros > 0) && (
-          preview.priceAvailable && preview.projectedCost30dMicros !== undefined && preview.estimatedDeltaMicros !== undefined
-            ? <p>{t("models.roles.impactCost", {
-              current: formatUsd(locale, preview.currentCost30dMicros),
-              projected: formatUsd(locale, preview.projectedCost30dMicros),
-              delta: formatDeltaUsd(locale, preview.estimatedDeltaMicros),
-            })}</p>
-            : <p>{t("models.roles.impactNoPrice", { current: formatUsd(locale, preview.currentCost30dMicros) })}</p>
-        )}
-      </>}
-    </div>
-  </FormDialog>;
+  const selectedModel = refOf(modelKey);
+  const selectedFallback = refOf(fallbackKey);
+
+  async function replayFirst(event: FormEvent) {
+    event.preventDefault();
+    if (busyAction || !selectedModel || !canReplay) return;
+    setBusyAction("replay");
+    setActionFailure("");
+    try {
+      const proposed = await capability<{ release: { id: string; versionNumber: number; name: string } }>("models.release.propose", {
+        name: t("models.roles.replayReleaseName", { role: roleName }),
+        description: t("models.roles.replayReleaseDescription", { role: roleName, model: label(selectedModel) }),
+        changes: {
+          roles: {
+            [role.role]: {
+              model: selectedModel,
+              ...(selectedFallback ? { fallback: selectedFallback } : {}),
+            },
+          },
+        },
+      });
+      const replayed = await capability<{ replay: { passed: boolean; scores: { overallCandidateAccuracy: number; interceptedSideEffects: number }; failingCases: unknown[] } }>(
+        "models.release.replay",
+        { releaseId: proposed.release.id },
+      );
+      const rp = replayed.replay;
+      const notice = rp.passed
+        ? t("models.roles.replayFirstPassed", {
+            version: proposed.release.versionNumber,
+            acc: Math.round(rp.scores.overallCandidateAccuracy * 100),
+            intercepted: rp.scores.interceptedSideEffects,
+          })
+        : t("models.roles.replayFirstFailed", {
+            version: proposed.release.versionNumber,
+            failed: rp.failingCases.length,
+          });
+      try { sessionStorage.setItem(RELEASES_NOTICE_KEY, notice); } catch { /* ignore storage errors */ }
+      onDone();
+      onClose();
+      location.hash = "#/admin/p/models.ai/releases";
+    } catch (error) {
+      setActionFailure(refusal(error));
+      setBusyAction(null);
+    }
+  }
+
+  async function saveImmediately() {
+    if (busyAction || stale || !canEdit) return;
+    setBusyAction("immediate");
+    setActionFailure("");
+    try {
+      await capability("models.role.update", {
+        role: role.role,
+        expectedVersion: role.version,
+        model: selectedModel,
+        fallback: selectedFallback,
+      });
+      onDone();
+      onClose();
+    } catch (error) {
+      setActionFailure(refusal(error));
+      setStale(Boolean(error instanceof CapabilityRefusal && (error.code === "conflict" || error.code === "not_found")));
+      setBusyAction(null);
+    }
+  }
+
+  return <Modal className="file-dialog md-dialog" labelledBy="md-dialog-title" onClose={onClose}>
+    <form onSubmit={(event) => {
+      if (canReplay) {
+        void replayFirst(event);
+      } else {
+        event.preventDefault();
+        void saveImmediately();
+      }
+    }}>
+      <h2 id="md-dialog-title">{t("models.roles.editTitle", { role: roleName })}</h2>
+      <p>{t("models.roles.editLead")}</p>
+      <label className="md-field">{t("models.roles.selectModel")}
+        <select value={modelKey} onChange={(event) => {
+          const next = event.target.value;
+          setModelKey(next);
+          if (next && next === fallbackKey) setFallbackKey("");
+        }}>
+          <option value="">{t("models.roles.unset")}</option>
+          {options.map((entry) => <option key={keyOf(entry)} value={keyOf(entry)}>{label(entry)}</option>)}
+        </select>
+      </label>
+      <label className="md-field">{t("models.roles.selectFallback")}
+        <select value={fallbackKey} onChange={(event) => setFallbackKey(event.target.value)}>
+          <option value="">{t("models.roles.noFallback")}</option>
+          {fallbackOptions.map((entry) => <option key={keyOf(entry)} value={keyOf(entry)}>{label(entry)}</option>)}
+        </select>
+      </label>
+      <div className="md-impact" role="region" aria-label={t("models.roles.impactTitle")}>
+        <h3>{t("models.roles.impactTitle")}</h3>
+        {previewBusy && !preview && <p role="status">{t("models.roles.impactLoading")}</p>}
+        {previewFailure && <p className="error" role="alert">{previewFailure}</p>}
+        {preview && <>
+          {preview.affectedFeatureCount > 0
+            ? <p>{t("models.roles.impactAffected", { count: preview.affectedFeatureCount, names: preview.affectedFeatures.map((each) => each.name).join(", ") })}</p>
+            : preview.affectedUseCount > 0
+              ? <p>{t("models.roles.impactAffected", { count: preview.affectedUseCount, names: preview.affectedUses.map((each) => each.label).join(", ") })}</p>
+              : <p>{t("models.roles.impactNone")}</p>}
+          {preview.unaffectedOverrideCount > 0 && <p>{t("models.roles.impactOverrides", { count: preview.unaffectedOverrideCount })}</p>}
+          {(preview.affectedUseCount > 0 || preview.currentCost30dMicros > 0) && (
+            preview.priceAvailable && preview.projectedCost30dMicros !== undefined && preview.estimatedDeltaMicros !== undefined
+              ? <p>{t("models.roles.impactCost", {
+                current: formatUsd(locale, preview.currentCost30dMicros),
+                projected: formatUsd(locale, preview.projectedCost30dMicros),
+                delta: formatDeltaUsd(locale, preview.estimatedDeltaMicros),
+              })}</p>
+              : <p>{t("models.roles.impactNoPrice", { current: formatUsd(locale, preview.currentCost30dMicros) })}</p>
+          )}
+        </>}
+      </div>
+      {actionFailure && <p className="error" role="alert">{actionFailure}</p>}
+      <div className="dialog-actions">
+        <button type="button" className="text-button" onClick={onClose}>{t("models.cancel")}</button>
+        {stale
+          ? <button type="button" className="text-button" onClick={onDone}>{t("models.connections.reload")}</button>
+          : <>
+            <button
+              type={canReplay ? "button" : "submit"}
+              className={canReplay ? "ad-button" : "ad-button primary"}
+              disabled={Boolean(busyAction) || !canEdit}
+              onClick={canReplay ? () => void saveImmediately() : undefined}
+            >
+              {t("models.roles.saveImmediately")}
+            </button>
+            {canReplay && (
+              <button type="submit" className="ad-button primary" disabled={Boolean(busyAction) || !selectedModel}>
+                {busyAction === "replay" ? t("models.roles.replaying") : t("models.roles.replayFirst")}
+              </button>
+            )}
+          </>}
+      </div>
+    </form>
+  </Modal>;
 }
 
 function ConnectionsTab({ deployment }: { deployment: boolean }) {
@@ -1109,11 +1248,12 @@ interface Policy {
 /** The policy's settings by the last part of their keys, as models.policy.get lists them. */
 const policy = {
   allowed: "allowedModels", personal: "personalChoice", privateData: "privateData", limit: "monthlyLimit", quota: "personMonthlyLimit", warn: "warnPercent", interactive: "interactive",
-  ownWork: "ownWorkMonthlyLimit", conversations: "conversationMonthlyLimit", meeting: "meetingLimit", space: "spaceMonthlyLimit",
+  ownWork: "ownWorkMonthlyLimit", conversations: "conversationMonthlyLimit", meeting: "meetingLimit", space: "spaceMonthlyLimit", replay: "replay", traceRetention: "retentionDays",
 } as const;
 const monthlyAmounts = [[policy.limit, "models.policies.limit"], [policy.quota, "models.policies.quota"],
   [policy.ownWork, "models.policies.ownWorkLimit"], [policy.conversations, "models.policies.conversationLimit"],
-  [policy.meeting, "models.policies.meetingLimit"], [policy.space, "models.policies.spaceLimit"]] as const;
+  [policy.meeting, "models.policies.meetingLimit"], [policy.space, "models.policies.spaceLimit"],
+  [policy.replay, "models.policies.replayLimit"]] as const;
 const allowanceFields = [
   ["docStyleImitation", "models.policies.allowance.docStyleImitation"],
   ["imageGeneration", "models.policies.allowance.imageGeneration"],
@@ -1129,7 +1269,7 @@ const allowanceFields = [
  * company's own servers, and the budgets with what was spent this month. Each part is a setting, changed with
  * Admin's capability for settings against the version the policy was read at; a locked one is shown with the reason.
  */
-function PoliciesTab() {
+function PoliciesTab({ canEdit }: { canEdit: boolean }) {
   const t = useT();
   const locale = useLocale();
   const refusal = useRefusal();
@@ -1138,11 +1278,13 @@ function PoliciesTab() {
   const [busy, setBusy] = useState(false);
   const [budget, setBudget] = useState<Record<string, string>>({});
   const [allowances, setAllowances] = useState<Record<string, string>>({});
+  const [traceRetentionDays, setTraceRetentionDays] = useState("");
   const setting = (name: string) => read.answer?.settings.find((entry) => entry.key.endsWith(`.${name}`));
   useEffect(() => {
     const value = (name: string) => { const found = read.answer?.settings.find((entry) => entry.key.endsWith(`.${name}`))?.value; return found === undefined ? "" : String(found); };
     setBudget({ ...Object.fromEntries(monthlyAmounts.map(([name]) => [name, value(name)])), [policy.warn]: value(policy.warn), [policy.interactive]: value(policy.interactive) || "warn" });
     setAllowances(Object.fromEntries(allowanceFields.map(([name]) => [name, value(name)])));
+    setTraceRetentionDays(value(policy.traceRetention));
   }, [read.answer]);
   /** Saves settings one after the other, each against the version read; then reads the policy again. */
   async function save(changes: { key: string; value: unknown }[]) {
@@ -1178,7 +1320,7 @@ function PoliciesTab() {
     <div className="ad-section">
       <h2 id="md-policy-models">{t("models.policies.models")}</h2>
       <p className="md-hint">{t("models.policies.modelsLead")}</p>
-      <label className="md-check"><input type="checkbox" checked={limited} disabled={busy || Boolean(locked(policy.allowed))}
+      <label className="md-check"><input type="checkbox" checked={limited} disabled={!canEdit || busy || Boolean(locked(policy.allowed))}
         onChange={(event) => void save([{ key: policy.allowed, value: event.target.checked ? models.map(keyOf) : undefined }])}/>{t("models.policies.limitModels")}</label>
       <Lock name={policy.allowed}/>
       {models.length === 0 ? <p className="ad-message">{t("models.models.none")}</p>
@@ -1188,13 +1330,13 @@ function PoliciesTab() {
             <td><strong>{model.name}</strong>{model.name !== model.model && <span className="md-sub">{model.model}</span>}</td>
             <td>{model.connectionName}</td>
             <td>{model.private ? t("models.connections.stays") : t("models.connections.leaves")}</td>
-            <td><label className="ad-switch"><input type="checkbox" role="switch" checked={allowed.has(keyOf(model))} disabled={busy || !limited || Boolean(locked(policy.allowed))}
+            <td><label className="ad-switch"><input type="checkbox" role="switch" checked={allowed.has(keyOf(model))} disabled={!canEdit || busy || !limited || Boolean(locked(policy.allowed))}
               aria-label={t("models.policies.allow", { name: model.name, connection: model.connectionName })}
               onChange={(event) => void save([{ key: policy.allowed, value: models.map(keyOf).filter((each) => each === keyOf(model) ? event.target.checked : allowed.has(each)) }])}/>
               <span>{allowed.has(keyOf(model)) ? t("models.policies.yes") : t("models.policies.no")}</span></label></td>
           </tr>)}</tbody>
         </table>}
-      <label className="md-check"><input type="checkbox" checked={personal} disabled={busy || Boolean(locked(policy.personal))}
+      <label className="md-check"><input type="checkbox" checked={personal} disabled={!canEdit || busy || Boolean(locked(policy.personal))}
         onChange={(event) => void save([{ key: policy.personal, value: event.target.checked }])}/>{t("models.policies.personal")}</label>
       <p className="md-hint">{t("models.policies.personalLead")}</p>
       <Lock name={policy.personal}/>
@@ -1204,7 +1346,7 @@ function PoliciesTab() {
       <h2>{t("models.policies.data")}</h2>
       <p className="md-hint">{t("models.policies.dataLead")}</p>
       <fieldset className="md-choices"><legend>{t("models.policies.dataKinds")}</legend>
-        {dataKinds.map((kind) => <label key={kind} className="md-check"><input type="checkbox" checked={kept.has(kind)} disabled={busy || Boolean(locked(policy.privateData))}
+        {dataKinds.map((kind) => <label key={kind} className="md-check"><input type="checkbox" checked={kept.has(kind)} disabled={!canEdit || busy || Boolean(locked(policy.privateData))}
           onChange={(event) => { const next = dataKinds.filter((each) => each === kind ? event.target.checked : kept.has(each)); void save([{ key: policy.privateData, value: next.length ? next : undefined }]); }}/>
           {t(`models.data.${kind}`)}</label>)}
       </fieldset>
@@ -1220,26 +1362,33 @@ function PoliciesTab() {
         {spent.state !== "ok" && <span className={`ad-status ${spent.state === "reached" ? "refused" : "task-waiting"} md-state`}>{t(`models.policies.state.${spent.state}`)}</span>}</p>
       {/* The inside agents' lines apart from the workspace's services; every line counts against the budget (AGP-073). */}
       <table className="ad-table md-table md-meters" aria-label={t("models.policies.byMeter")}>
-        <tbody>{meters.map((line) => <tr key={line}><th scope="row">{t(`models.meter.${line}`)}</th><td>{money(spent.meters[line])}</td></tr>)}</tbody>
+        <tbody>{meters.map((line) => <tr key={line}><th scope="row">{t(`models.meter.${line}`)}</th><td>{money(spent.meters[line] ?? 0)}</td></tr>)}</tbody>
       </table>
       <form onSubmit={(event) => {
         event.preventDefault();
+        const traceRetVal = traceRetentionDays.trim() ? Math.round(Number(traceRetentionDays)) : undefined;
         void save([
           ...monthlyAmounts.map(([key]) => ({ key, value: amount(key) })),
           { key: policy.warn, value: amount(policy.warn) }, { key: policy.interactive, value: budget[policy.interactive] },
+          { key: policy.traceRetention, value: traceRetVal },
           ...allowanceFields.map(([key]) => ({ key, value: allowanceAmount(key) })),
         ].filter(({ key, value }) => (setting(key)?.value ?? undefined) !== value && !locked(key)));
       }}>
         <div className="md-fields md-budget">
           {monthlyAmounts.map(([name, label]) => <label key={name} className="md-field">{t(label)}<input type="number" min={0} step="any"
-            disabled={busy || Boolean(locked(name))} value={budget[name] ?? ""} placeholder={t("models.policies.none")}
+            disabled={!canEdit || busy || Boolean(locked(name))} value={budget[name] ?? ""} placeholder={t("models.policies.none")}
             onChange={(event) => setBudget((current) => ({ ...current, [name]: event.target.value }))}/><Lock name={name}/></label>)}
-          <label className="md-field">{t("models.policies.warn")}<input type="number" min={1} max={100} value={budget[policy.warn] ?? ""}
+          <label className="md-field">{t("models.policies.warn")}<input type="number" min={1} max={100} disabled={!canEdit || busy} value={budget[policy.warn] ?? ""}
             onChange={(event) => setBudget((current) => ({ ...current, [policy.warn]: event.target.value }))}/></label>
-          <label className="md-field">{t("models.policies.interactive")}<select value={budget[policy.interactive] ?? "warn"}
+          <label className="md-field">{t("models.policies.interactive")}<select disabled={!canEdit || busy} value={budget[policy.interactive] ?? "warn"}
             onChange={(event) => setBudget((current) => ({ ...current, [policy.interactive]: event.target.value }))}>
             <option value="warn">{t("models.policies.interactive.warn")}</option><option value="refuse">{t("models.policies.interactive.refuse")}</option>
           </select></label>
+          {setting(policy.traceRetention) && (
+            <label className="md-field">{t("models.policies.traceRetentionDays")}<input type="number" min={1} max={365} step={1}
+              disabled={!canEdit || busy || Boolean(locked(policy.traceRetention))} value={traceRetentionDays}
+              onChange={(event) => setTraceRetentionDays(event.target.value)}/><Lock name={policy.traceRetention}/></label>
+          )}
         </div>
         <p className="md-hint">{t("models.policies.budgetLead")}</p>
         <p className="md-hint">{t("models.policies.agentLimits")}</p>
@@ -1247,10 +1396,10 @@ function PoliciesTab() {
         <p className="md-hint">{t("models.policies.allowancesLead")}</p>
         <div className="md-fields md-budget">
           {allowanceFields.map(([name, label]) => <label key={name} className="md-field">{t(label)}<input type="number" min={0} max={1000000} step={1}
-            disabled={busy || Boolean(locked(name))} value={allowances[name] ?? ""}
+            disabled={!canEdit || busy || Boolean(locked(name))} value={allowances[name] ?? ""}
             onChange={(event) => setAllowances((current) => ({ ...current, [name]: event.target.value }))}/><Lock name={name}/></label>)}
         </div>
-        <button className="ad-button primary" disabled={busy}>{t("models.save")}</button>
+        <button className="ad-button primary" disabled={!canEdit || busy}>{t("models.save")}</button>
       </form>
     </div>
     <p className="md-hint">{t("models.policies.diagnosis")}</p>

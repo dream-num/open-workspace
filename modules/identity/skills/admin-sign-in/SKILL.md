@@ -114,6 +114,7 @@ The page is Admin › Security › SCIM provisioning. Administrators manage orga
 - `capability:identity.scim.token.list` lists the organization's SCIM bearer tokens (non-secret prefixes and timestamps only) and returns the SCIM 2.0 base URL.
 - `capability:identity.scim.token.create` creates a high-entropy bearer token bound strictly to the organization; its raw token is shown once (`oneTimeResult`) and stored only as a salted SHA-256 hash. Because it outputs a secret once, direct the administrator to Admin › Security › SCIM provisioning or their own terminal rather than repeating the secret in chat.
 - `capability:identity.scim.token.revoke` immediately revokes an active SCIM token so subsequent SCIM calls using it are rejected with 401. Ask first before revoking an active integration token.
+- `setting:identity.scim.ownsDepartmentTree` (`false` by default): when enabled alongside an active SCIM token, inbound SCIM 2.0 provisioning owns the organization's department tree and manual administrator creates, updates, moves, and archives via `organization.department.*` are refused (`409 conflict`) until turned off or SCIM tokens are revoked.
 
 ### Signing a member out
 

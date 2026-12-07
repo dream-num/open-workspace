@@ -166,6 +166,23 @@ export const meet: ServerModule = {
         uses: [MEET_INTERPRETATION_SPEECH_USE], runs: "asked",
       },
     ], { "zh-CN": featuresZhCN }),
+    attentionKinds: [
+      {
+        id: "meet.call.incoming",
+        defaultLevel: "P0",
+        decision: true,
+        defaultActions: ["notifications.attention.act"],
+        p0Criteria: "Active incoming call or ringing meeting invitation requiring immediate answer or decline.",
+        description: "A live incoming call or meeting invitation ringing for the caller.",
+      },
+      {
+        id: "meet.notes.ready",
+        defaultLevel: "P2",
+        decision: false,
+        p0Criteria: "Never P0; informational notice when meeting notes or attendee summaries are ready.",
+        description: "Meeting notes or attendee summaries are ready to review.",
+      },
+    ],
   },
   async start(context, services) {
     const configuration = services.get(CONFIGURATION);

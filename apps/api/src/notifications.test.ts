@@ -150,7 +150,7 @@ test(database + ": a person's notifications over HTTP and MCP: read, unread, rem
   // The notices are listed for everyone and refused to all but administrators (K3).
   assert.deepEqual(listed.sort(), [
     "notifications_attention_act", "notifications_attention_collapse", "notifications_attention_create", "notifications_attention_digest",
-    "notifications_attention_dismiss", "notifications_attention_get", "notifications_attention_list", "notifications_attention_mutekind",
+    "notifications_attention_dismiss", "notifications_attention_get", "notifications_attention_kinds", "notifications_attention_list", "notifications_attention_mutekind",
     "notifications_attention_nextcard", "notifications_attention_open", "notifications_attention_preferences_get", "notifications_attention_preferences_update",
     "notifications_attention_present", "notifications_attention_snooze",
     "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister", "notifications_notice_list", "notifications_notice_send", "notifications_notification_count", "notifications_notification_list",

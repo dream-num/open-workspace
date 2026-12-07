@@ -32,8 +32,8 @@ async function clean(request: APIRequestContext) {
   for (const feature of ((await capability(request, "models.feature.list")).body.features ?? []) as { id: string; enabled: boolean; version: number }[]) {
     if (feature.enabled) await capability(request, "models.feature.disable", { feature: feature.id, expectedVersion: feature.version });
   }
-  for (const use of ((await capability(request, "models.use.list")).body.uses ?? []) as { id: string; enabled: boolean; model?: object; fallbacks: object[]; version: number }[]) {
-    if (!use.enabled || use.model || use.fallbacks.length) await capability(request, "models.use.update", { use: use.id, expectedVersion: use.version, enabled: true, model: null, fallbacks: [] });
+  for (const use of ((await capability(request, "models.use.list")).body.uses ?? []) as { id: string; enabled: boolean; followsRole?: boolean; model?: object; fallbacks: object[]; version: number }[]) {
+    if (!use.enabled || use.followsRole || use.model || use.fallbacks.length) await capability(request, "models.use.update", { use: use.id, expectedVersion: use.version, enabled: true, followsRole: false, model: null, fallbacks: [] });
   }
 }
 const script = (model: string, responses: object[]) =>
@@ -115,7 +115,7 @@ test("one connection is added and tested and the defaults are chosen: nothing is
     await page.getByRole("button", { name: `Change ${roleName}` }).click();
     const editRole = page.getByRole("dialog", { name: `Change ${roleName}` });
     await editRole.getByLabel("Primary model").selectOption({ label: `${model} · Stand-in` });
-    await editRole.getByRole("button", { name: "Confirm and save" }).click();
+    await editRole.getByRole("button", { name: "Save immediately" }).click();
     await expect(editRole).toBeHidden();
   }
   await tab(page, "Features").click();
@@ -216,7 +216,7 @@ test("a feature turned off is shown off with the reason, and its capability is n
   await page.getByRole("button", { name: "Change Main model" }).click();
   const editMain = page.getByRole("dialog", { name: "Change Main model" });
   await editMain.getByLabel("Primary model").selectOption({ label: "gpt-4.1 · Stand-in" });
-  await editMain.getByRole("button", { name: "Confirm and save" }).click();
+  await editMain.getByRole("button", { name: "Save immediately" }).click();
   await expect(editMain).toBeHidden();
   await tab(page, "Features").click();
   const summaries = fixtureRow(page, "Test summaries");

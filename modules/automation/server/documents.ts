@@ -456,10 +456,21 @@ export function documentCapabilities(options: DocumentOptions) {
     ...(run.event ? { event: run.event } : {}), ...(run.task ? { task: run.task } : {}), ...(run.reason ? { reason: run.reason } : {}), ...(run.error ? { error: run.error } : {}),
   });
 
+  const isApprovalFlowId = (id: string) => id.startsWith("approval-flow:");
+  const isApprovalDefinition = (def?: FlowDocument) =>
+    (def?.document?.metadata as { kind?: unknown } | undefined)?.kind === "approval_template";
+  const isApprovalRun = (run: DocumentRun) =>
+    Boolean(run.event?.startsWith("approval:") || isApprovalFlowId(run.flow));
+
   /** A run the caller may follow: one that runs as them, or of a flow they may read. */
   async function readableRun(context: ExecutionContext, id: string) {
     const run = await repository.documentRun(context.workspace, id);
     if (!run) throw new WorkspaceError("not_found", "There is no such run.");
+    // Approval template runs are strictly governed by BP55 record-level visibility (`approvals.request.get`)
+    // and driven solely by `modules/approvals`; never expose or allow cancel/resume via generic Flows run APIs.
+    if (isApprovalRun(run)) throw new WorkspaceError("not_found", "There is no such run.");
+    const rev = await repository.revision(run.workspace, run.flow, run.revision);
+    if (isApprovalDefinition(rev?.definition)) throw new WorkspaceError("not_found", "There is no such run.");
     // An organization's run is followed by its administrators, who see what it did and not what it read (FLW-041).
     const organization = run.actor.kind === "service" && administers(context.role);
     if (run.actor.id !== context.actor.id && !organization && !await documents().find(callerOf(context), run.flow)) throw new WorkspaceError("not_found", "There is no such run.");
@@ -469,7 +480,7 @@ export function documentCapabilities(options: DocumentOptions) {
   async function functions(context: ExecutionContext): Promise<FlowFunction[]> {
     const blocked = new Set(await settings.blocked(context.workspace));
     return (await registry.catalog({ ...context, channel: "automation" }))
-      .filter((entry) => entry.channels.includes("automation") && !blocked.has(entry.module))
+      .filter((entry) => entry.channels.includes("automation") && !blocked.has(entry.module) && entry.id !== "automation.approvals.step")
       .map((entry) => ({
         name: flowFunctionName(entry), id: entry.id, version: entry.version, description: entry.description, input: entry.input, output: entry.output as Record<string, unknown>,
         effect: entry.effect, ...(entry.preview ? { preview: true as const } : {}), availability: entry.availability,
@@ -487,9 +498,11 @@ export function documentCapabilities(options: DocumentOptions) {
       return false;
     };
     for (const flow of await repository.documentFlows(context.workspace)) {
+      if (isApprovalFlowId(flow.id)) continue;
       const file = await documents().find(callerOf(context), flow.id);
       if (!file) continue;
       const shown = await view(context, { ...flow, name: file.name }, file);
+      if (isApprovalDefinition(shown.definition)) continue;
       const kind = startsOnIncomingWebhook(shown.definition) ? "incoming_webhook" : !shown.definition.schedule ? "manual" : scheduleOf(shown.definition) ? "schedule" : "event";
       if (starter && starter !== kind) continue;
       if (uses && !containsCall(shown.definition, uses)) {
@@ -503,17 +516,35 @@ export function documentCapabilities(options: DocumentOptions) {
   }
 
   async function documentRuns(input: { flow?: string; limit?: number; state?: FlowRunSummary["state"]; after?: number; before?: number }, context: ExecutionContext) {
+    if (input.flow && isApprovalFlowId(input.flow)) return [];
     const flows = new Map<string, string>();
+    const approvalFlowIds = new Set<string>();
     for (const flow of await repository.documentFlows(context.workspace)) {
+      if (isApprovalFlowId(flow.id)) {
+        approvalFlowIds.add(flow.id);
+        continue;
+      }
+      const latestRev = flow.activeRevision !== undefined
+        ? await repository.revision(context.workspace, flow.id, flow.activeRevision)
+        : (await repository.revisions(context.workspace, flow.id))[0];
+      if (isApprovalDefinition(latestRev?.definition)) {
+        approvalFlowIds.add(flow.id);
+        continue;
+      }
       const file = await documents().find(callerOf(context), flow.id);
       if (file) flows.set(flow.id, file.name);
     }
+    if (input.flow && approvalFlowIds.has(input.flow)) return [];
     const limit = input.limit ?? 50;
     const visibleIds = input.flow ? (flows.has(input.flow) ? [input.flow] : []) : [...flows.keys()];
     const filter = { limit, ...(input.state ? { state: input.state } : {}), ...(input.after !== undefined ? { after: input.after } : {}), ...(input.before !== undefined ? { before: input.before } : {}) };
-    const runs = await repository.documentRuns(context.workspace, { ...filter, flows: visibleIds });
-    // A run that ran as the caller is theirs to follow, whatever became of the flow's sharing.
-    const mine = input.flow && flows.has(input.flow) ? [] : (await repository.documentRuns(context.workspace, { ...filter, ...(input.flow ? { flow: input.flow } : {}), actor: context.actor.id })).filter((run) => !flows.has(run.flow));
+    const runs = (await repository.documentRuns(context.workspace, { ...filter, flows: visibleIds }))
+      .filter((run) => !isApprovalRun(run) && !approvalFlowIds.has(run.flow));
+    // A run that ran as the caller is theirs to follow, whatever became of the flow's sharing (excluding private approval runs).
+    const mine = input.flow && flows.has(input.flow)
+      ? []
+      : (await repository.documentRuns(context.workspace, { ...filter, ...(input.flow ? { flow: input.flow } : {}), actor: context.actor.id }))
+          .filter((run) => !flows.has(run.flow) && !isApprovalRun(run) && !approvalFlowIds.has(run.flow));
     return [...runs, ...mine].sort((left, right) => right.at - left.at || right.id.localeCompare(left.id)).slice(0, limit).map((run) => summary(run, flows.get(run.flow)));
   }
 
@@ -616,18 +647,23 @@ export function documentCapabilities(options: DocumentOptions) {
 
   async function adminList(context: ExecutionContext): Promise<AdminFlow[]> {
     administering(context);
-    return Promise.all((await repository.documentFlows(context.workspace)).map(async (flow) => {
+    const items = await Promise.all((await repository.documentFlows(context.workspace)).map(async (flow) => {
+      if (isApprovalFlowId(flow.id)) return undefined;
       const revision = flow.activeRevision !== undefined ? await repository.revision(context.workspace, flow.id, flow.activeRevision) : (await repository.revisions(context.workspace, flow.id))[0];
       const definition = revision?.definition;
+      if (isApprovalDefinition(definition)) return undefined;
       const calls = definition ? [...walk(readFlow(definition))].flatMap((node) => node.kind === "call" ? [node.function.split(":")[0]] : []) : [];
       const starter = definition ? (startsOnIncomingWebhook(definition) ? "incoming_webhook" : definition.schedule ? ("on" in definition.schedule ? definition.schedule.on?.one?.with?.type : "schedule") : "manual") : undefined;
-      const lastRuns = (await repository.documentRuns(context.workspace, { flow: flow.id, limit: 5 })).map((run) => ({ id: run.id, state: run.state, at: run.at }));
+      const lastRuns = (await repository.documentRuns(context.workspace, { flow: flow.id, limit: 5 }))
+        .filter((run) => !isApprovalRun(run))
+        .map((run) => ({ id: run.id, state: run.state, at: run.at }));
       // What a flow is built from and how it went, never what its runs read (FLW-041).
       return {
         id: flow.id, name: flow.name, owner: flow.owner, enabled: flow.enabled, ...(flow.enabledBy ? { enabledBy: shownActor(flow.enabledBy) } : {}), ...(flow.paused ? { paused: flow.paused } : {}),
         ...(starter ? { starter } : {}), functions: [...new Set(calls)], steps: definition ? stepCount(definition) : 0, lastRuns,
       };
     }));
+    return items.filter((item): item is AdminFlow => item !== undefined);
   }
   const administering = (context: ExecutionContext) => {
     if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators see every flow in Admin.");
@@ -840,6 +876,7 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
       description: "Pauses any flow of the organization, as its administrators may, without opening it: it is turned off with the reason given, which its owner reads in Flows, until someone who may edit it turns it on again. Answers with the flow as Admin lists it.",
     }, async ({ id, reason }, context) => {
       flows.administering(context);
+      if (id.startsWith("approval-flow:")) throw new WorkspaceError("not_found", "There is no such flow.");
       await flows.turnOff(id, context, { reason: reason?.trim() || "Paused by an administrator of the organization.", at: Date.now(), by: context.actor.name });
       return (await flows.adminList(context)).find((entry) => entry.id === id)!;
     }),

@@ -51,6 +51,10 @@ export default {
     label: "AI 模型：每个空间每月预算（美元）",
     description: "管理智能体在单个空间内的月度花费硬上限。留空则使用委任者的智能体预算。",
   },
+  "models.budget.replay": {
+    label: "AI 模型：每月沙箱回放预算（美元）",
+    description: "专门用于 AI 配置发布沙箱回放的月度花费硬上限。每次回放预览前都会显示该预算状态，并在回放前与回放过程中强制执行。未设置时不单独限制回放线路。",
+  },
   "models.budget.warnPercent": {
     label: "AI 模型：提醒阈值（预算的百分比）",
     description: "软上限：从预算或配额的这一比例起，调用继续进行，但会告知发起调用的人。90 是 Google Cloud Billing 在达到预算前建议的最后一个阈值。",

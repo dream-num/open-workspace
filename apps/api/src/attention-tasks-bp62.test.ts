@@ -3,6 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { adminRoleCapabilities } from "@open-workspace/core/admin-roles";
 import type { AttentionItemView, AttentionMetricsResponse, AttentionNextCardResponse, AttentionP0CapAlertView } from "@open-workspace/core/attention";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
@@ -91,6 +92,11 @@ dualDb("BP62 Part K Scenarios 1–3 & 5: meeting pacing, one-at-a-time cards, de
     time: { kind: "zoned", start: toLocal(nowMs - 15 * 60_000), end: toLocal(nowMs + 45 * 60_000), timeZone: "UTC" },
     busy: true,
   }, ada);
+
+  // Owner Decision A2 (K.6): allowP0OutsideHours MUST default to false; explicitly opt in to true for wall-clock independent P0 delivery during meetings.
+  const adaDefaultPrefs = await ok<{ allowP0OutsideHours: boolean }>("notifications.attention.preferences.get", {}, ada);
+  assert.equal(adaDefaultPrefs.allowP0OutsideHours, false, "allowP0OutsideHours must default to false");
+  await ok("notifications.attention.preferences.update", { allowP0OutsideHours: true }, ada);
 
   // Set Ada's working hours business calendar to cover every day 00:00-23:59 so this test is wall-clock independent!
   await ok("calendar.hours.set", {
@@ -399,4 +405,81 @@ dualDb("BP62 Security Regressions (Findings 1–8): confused-deputy actions, det
   ]);
   const statuses = [r1.status, r2.status].sort((a, b) => a - b);
   assert.deepEqual(statuses, [200, 409]);
+
+  // F1 regressions: Owner Decision A2 allowP0OutsideHours default=false + opt-in=true, declared kinds, and BP57 delegated notifications.attention.admin!
+  const bobPrefs = await ok<{ allowP0OutsideHours: boolean }>("notifications.attention.preferences.get", {}, bob);
+  assert.equal(bobPrefs.allowP0OutsideHours, false, "allowP0OutsideHours MUST default to false");
+  const bobOptIn = await ok<{ allowP0OutsideHours: boolean }>("notifications.attention.preferences.update", { allowP0OutsideHours: true }, bob);
+  assert.equal(bobOptIn.allowP0OutsideHours, true);
+
+  const kindsRes = await ok<{ kinds: { id: string }[] }>("notifications.attention.kinds", {}, bob);
+  for (const requiredKind of ["forms.response.received", "minutes.summary.ready", "recording.filed", "office.worktree.stale", "identitynotices.bot.revoked"]) {
+    assert.ok(kindsRes.kinds.some((k) => k.id === requiredKind), `Missing declared attention kind ${requiredKind}`);
+  }
+
+  // Delegated BP57 custom role with notifications.attention.admin grants Bob access to metrics, capalerts, and sweep!
+  assert.equal((await server.capability("notifications.attention.metrics", {}, bob)).status, 403);
+  const customRole = await ok<{ id: string }>(adminRoleCapabilities.create.id, {
+    name: "Attention Pacing Admin",
+    description: "Manages attention pacing and metrics",
+    privileges: ["notifications.attention.admin"],
+  }, ada);
+  await ok(adminRoleCapabilities.assignmentAssign.id, {
+    roleId: customRole.id,
+    principalKind: "user",
+    principalId: "bob",
+    scopeKind: "organization",
+  }, ada);
+  const delegatedMetrics = await ok<AttentionMetricsResponse>("notifications.attention.metrics", {}, bob);
+  assert.equal(delegatedMetrics.minimumGroupSize, 10);
+  const delegatedCapAlerts = await ok<AttentionP0CapAlertView[]>("notifications.attention.capalerts", {}, bob);
+  assert.ok(Array.isArray(delegatedCapAlerts));
+  const delegatedSweep = await ok<{ repushed: number }>("notifications.attention.sweep", {}, bob);
+  assert.equal(typeof delegatedSweep.repushed, "number");
+
+  // Round 1 Finding #2: notifications.attention.open and notifications.attention.act with explicit Idempotency-Key
+  // must strip the outer idempotencyKey before nested registry.execute calls (no idempotency key conflict!).
+  const idemTask = await ok<{ id: string }>("todos.item.create", { title: "Idempotency nested act test", due: today }, ada);
+  const idemInbox = await ok<{ items: AttentionItemView[] }>("notifications.attention.list", { status: "todo", kind: "todos.task.due" }, ada);
+  const idemTaskItem = idemInbox.items.find((i) => i.title.includes("Idempotency nested act test"));
+  assert.ok(idemTaskItem, "due task attention item must exist");
+
+  const openedWithKey = await server.capability(
+    "notifications.attention.open",
+    { id: idemTaskItem!.id },
+    { ...ada, "idempotency-key": "idem-bp62-open-task-1" },
+  );
+  assert.equal(openedWithKey.status, 200, `open with Idempotency-Key failed: ${JSON.stringify(openedWithKey.body)}`);
+  const actedWithKey = await server.capability(
+    "notifications.attention.act",
+    { id: idemTaskItem!.id, actionId: "complete", via: "panel" },
+    { ...ada, "idempotency-key": "idem-bp62-act-task-1" },
+  );
+  assert.equal(actedWithKey.status, 200, `act with Idempotency-Key must not collide with nested todos.item.complete: ${JSON.stringify(actedWithKey.body)}`);
+  const completedTask = await ok<{ state: string }>("todos.item.get", { item: idemTask.id }, ada);
+  assert.equal(completedTask.state, "done");
+
+  // Trigger a real AP3 workspace.request attention item so open() runs nested workspace.request.get
+  // (which unlocks the detail-review gate) and act() runs nested workspace.request.decide — BOTH with Idempotency-Key!
+  const deleteTarget = await ok<{ id: string }>("todos.item.create", { title: "Idempotency request test", due: today }, ada);
+  const delRefusal = await server.capability("todos.item.delete", { item: deleteTarget.id }, delegatedApp.headers);
+  assert.equal(delRefusal.status, 403);
+  const reqId = (delRefusal.body as { detail?: { request?: { id?: string } } })?.detail?.request?.id;
+  assert.ok(reqId, "delegated destructive call must raise a workspace.request");
+  const reqInbox = await ok<{ items: AttentionItemView[] }>("notifications.attention.list", { status: "todo", limit: 30 }, ada);
+  const reqItem = reqInbox.items.find((i) => i.resource?.type === "workspace.request" && i.resource?.id === reqId);
+  assert.ok(reqItem, "workspace.request must surface in Attention inbox");
+
+  const reqOpened = await server.capability(
+    "notifications.attention.open",
+    { id: reqItem!.id },
+    { ...ada, "idempotency-key": "idem-bp62-open-req-1" },
+  );
+  assert.equal(reqOpened.status, 200, `open(workspace.request) with Idempotency-Key failed: ${JSON.stringify(reqOpened.body)}`);
+  const reqActed = await server.capability(
+    "notifications.attention.act",
+    { id: reqItem!.id, actionId: "approve", via: "panel" },
+    { ...ada, "idempotency-key": "idem-bp62-act-req-1" },
+  );
+  assert.equal(reqActed.status, 200, `act(workspace.request) with Idempotency-Key failed (proving open unlocked detail review without idempotency collision): ${JSON.stringify(reqActed.body)}`);
 });

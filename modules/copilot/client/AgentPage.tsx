@@ -9,7 +9,7 @@ import { repeatIntervalLabel } from "@open-workspace/intl/recurrence";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { UserText } from "@open-workspace/client-core/text";
 import { Check, CircleAlert, ExternalLink, Play, ProgressActivity, Settings, StopCircle, X } from "@open-workspace/client-core/ui/icons";
-import { CALENDAR_EVENT_RESOURCE, type FailureView } from "@open-workspace/copilot-contracts";
+import { CALENDAR_EVENT_RESOURCE, type FailureView, type WakePreview } from "@open-workspace/copilot-contracts";
 import { requestOperations, requestPage, type WorkspaceRequest } from "@open-workspace/core/request";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
@@ -82,6 +82,110 @@ function ApprovalRule() {
 }
 
 const PrivateConversation = lazy(() => import("./PrivateConversation"));
+
+function PersonalWakeCadence({ onSaved }: { onSaved: () => void }) {
+  const t = useT();
+  type WakeState = {
+    effectiveSchedule: string;
+    effectiveMinutes: number;
+    source: string;
+    ownMinutes?: number;
+    ownVersion: number;
+    minMinutes: number;
+    minSource: string;
+    locked?: { by: string; reason: string };
+  };
+  const [state, setState] = useState<WakeState>();
+  const [minutes, setMinutes] = useState("10");
+  const [preview, setPreview] = useState<WakePreview>();
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [problem, setProblem] = useState("");
+
+  const load = useCallback(async () => {
+    const res = await callCapability<WakeState>("copilot.wake.get").catch(() => undefined);
+    if (res) {
+      setState(res);
+      setMinutes(String(res.ownMinutes ?? res.effectiveMinutes));
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const parsed = Number(minutes);
+  useEffect(() => {
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 1440) { setPreview(undefined); return; }
+    let cancelled = false;
+    void callCapability<WakePreview>("copilot.wake.preview", { scope: "person", wakeMinutes: parsed })
+      .then((res) => { if (!cancelled) setPreview(res); }, () => { if (!cancelled) setPreview(undefined); });
+    return () => { cancelled = true; };
+  }, [parsed]);
+
+  if (!state) return null;
+
+  async function save(nextMinutes: number | null) {
+    if (!state) return;
+    setSaving(true);
+    setProblem("");
+    setNotice("");
+    try {
+      const updated = await callCapability<WakeState>("copilot.wake.set", {
+        wakeMinutes: nextMinutes,
+        expectedVersion: state.ownVersion,
+      });
+      setState(updated);
+      setMinutes(String(updated.ownMinutes ?? updated.effectiveMinutes));
+      setNotice(t("copilot.work.cadenceSaved"));
+      onSaved();
+    } catch (failure) {
+      setProblem(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <div className="ag-cadence" data-testid="personal-wake-cadence">
+    <h3>{t("copilot.work.cadenceTitle")}</h3>
+    <p className="ag-detail">
+      {t("copilot.work.cadenceFloor", { min: state.minMinutes, source: state.source })}
+      {state.locked ? ` · ${t("copilot.profile.locked", { reason: state.locked.reason })}` : ""}
+    </p>
+    <div className="ag-buttons">
+      <label className="ag-text">
+        {t("copilot.work.cadenceInterval")}
+        <input
+          type="number"
+          min={1}
+          max={1440}
+          value={minutes}
+          disabled={saving || Boolean(state.locked)}
+          onChange={(event) => setMinutes(event.target.value)}
+        />
+      </label>
+      <button
+        type="button"
+        className="secondary"
+        disabled={saving || Boolean(state.locked) || !Number.isInteger(parsed) || parsed < 1 || parsed > 1440}
+        onClick={() => void save(parsed)}
+      >
+        {t("copilot.profile.save")}
+      </button>
+      {state.ownMinutes !== undefined && !state.locked && (
+        <button type="button" className="secondary" disabled={saving} onClick={() => void save(null)}>
+          {t("copilot.work.cadenceReset")}
+        </button>
+      )}
+    </div>
+    {preview && <p className="ag-detail" data-testid="personal-wake-preview">
+      {t("copilot.work.cadencePreview", {
+        wakes: preview.totalWakesPerMonth,
+        spend: preview.estimatedMonthlySpendUsd.toFixed(2),
+      })}
+    </p>}
+    {notice && <p className="cp-bp-ok" role="status">{notice}</p>}
+    {problem && <p className="cp-error" role="alert">{problem}</p>}
+  </div>;
+}
 
 function MeetingPreparation() {
   const t = useT();
@@ -214,6 +318,7 @@ function WorkPage({ app }: AppPageProps) {
           })}</p>
           {status.wakeSchedule && <p className="ag-text">{t("copilot.work.checkInterval", { interval: repeatIntervalLabel(status.wakeSchedule, locale) })}</p>}
           {status.nextWake !== undefined && <p className="ag-text">{t("copilot.work.nextCheck", { time: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: status.hours.timeZone }).format(status.nextWake), zone: status.hours.timeZone })}</p>}
+          <PersonalWakeCadence onSaved={() => { void load(); }}/>
           <MeetingPreparation/>
           <DailyReport/>
           <ApprovalRule/>

@@ -2,12 +2,13 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { IndexingTarget } from "@open-workspace/core/knowledge";
 import { administers } from "@open-workspace/core/organization";
+import { grantedAdminPrivilege, stripAdminPrivilege, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { IndexedSource, IndexingControls } from "@open-workspace/server-core/knowledge";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { KnowledgeRepository } from "./repository.ts";
 
 export function indexingControls(store: KnowledgeRepository, sources: () => readonly Pick<IndexedSource, "module" | "indexingPlace">[], memberships: Memberships | undefined,
-  changed: (context: ExecutionContext, target: IndexingTarget, enabled: boolean, version: number) => Promise<void>): IndexingControls {
+  changed: (context: ExecutionContext, target: IndexingTarget, enabled: boolean, version: number) => Promise<void>, adminPrivileges?: AdminPrivilegeService): IndexingControls {
   function admin(context: ExecutionContext) {
     if (!context.scopes.includes("admin") && !administers(context.role)) throw new WorkspaceError("forbidden", "Only organization administrators manage indexing.");
   }
@@ -44,8 +45,16 @@ export function indexingControls(store: KnowledgeRepository, sources: () => read
       const { scope } = await target(input, context);
       await store.setEnabled(scope, enabled, { expectedVersion, async onChanged(version) {
         if (!context.scopes.includes("admin") && memberships?.withTransactionReads) {
-          const entries = await memberships.withTransactionReads(() => memberships.of(context.actor.id));
-          if (!administers(entries.find(entry => entry.id === context.workspace)?.role)) throw new WorkspaceError("forbidden", "The administrator's organization role ended.");
+          const allowed = await memberships.withTransactionReads(async () => {
+            const entries = await memberships.of(context.actor.id);
+            if (administers(entries.find(entry => entry.id === context.workspace)?.role)) return true;
+            if (adminPrivileges) {
+              const privScope = await adminPrivileges.scopeForPrivileges({ ...stripAdminPrivilege(context), role: "member" }, ["admin.indexing.manage"]);
+              return privScope?.mode === "organization";
+            }
+            return grantedAdminPrivilege(context)?.mode === "organization";
+          });
+          if (!allowed) throw new WorkspaceError("forbidden", "The administrator's organization role ended.");
         }
         await changed(context, input, enabled, version);
       } });

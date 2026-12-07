@@ -58,17 +58,34 @@ export const modelsFixture: ServerModule = {
         definition: definition("modelsfixture.text.summarize", "Summarizes a text in one sentence with the model the organization chose for test summaries. A fixture of the tests.",
           {
             type: "object", required: ["text"], additionalProperties: false,
-            properties: { text: { type: "string", minLength: 1 }, stream: { type: "boolean" }, priority: { enum: ["interactive", "batch"], description: "Whether someone waits for it, or it is background work." } },
+            properties: {
+              text: { type: "string", minLength: 1 },
+              stream: { type: "boolean" },
+              priority: { enum: ["interactive", "batch"], description: "Whether someone waits for it, or it is background work." },
+              taskId: { type: "string" },
+              processId: { type: "string" },
+              stepName: { type: "string" },
+              flowStepModel: {
+                type: "object",
+                required: ["connection", "model"],
+                additionalProperties: false,
+                properties: { connection: { type: "string" }, model: { type: "string" } },
+              },
+            },
           },
           { type: "object", required: ["summary"], properties: { summary: { type: "string" }, pieces: { type: "integer" }, notices: { type: "array", items: { type: "string" } } } }),
         // Not offered where the organization turned the use off, or no model serves it (AI-03).
         availability: (context) => models.available("modelsfixture.summary", context),
         async run(input, context) {
-          const { text, stream, priority } = input as { text: string; stream?: boolean; priority?: "interactive" | "batch" };
+          const { text, stream, priority, taskId, processId, stepName, flowStepModel } = input as {
+            text: string; stream?: boolean; priority?: "interactive" | "batch";
+            taskId?: string; processId?: string; stepName?: string; flowStepModel?: { connection: string; model: string };
+          };
           let pieces = 0;
           const answer = await models.generate({
             use: "modelsfixture.summary", messages: [{ role: "system", content: "Summarize the text in one sentence." }, { role: "user", content: text }],
             ...(stream ? { onText: () => { pieces += 1; } } : {}), ...(priority ? { priority } : {}),
+            ...(taskId ? { taskId } : {}), ...(processId ? { processId } : {}), ...(stepName ? { stepName } : {}), ...(flowStepModel ? { flowStepModel } : {}),
           }, context);
           return { summary: answer.text, ...(stream ? { pieces } : {}), ...(answer.notices?.length ? { notices: answer.notices } : {}) };
         },

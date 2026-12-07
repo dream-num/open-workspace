@@ -222,16 +222,18 @@ export function resourceRoleProblems(resourceRoles, capabilities, fixtureCapabil
  * - Every kind with `decision: true` must declare non-empty `defaultActions`.
  * - Kind ids must be unique across modules and prefixed with `<module>.`.
  */
-export function attentionKindProblems(attentionKinds) {
+export function attentionKindProblems(attentionKinds, notifyingModules = []) {
   const found = [];
   const validLevels = new Set(attentionLevels);
   const seen = new Map();
+  const declaredModules = new Set();
   for (const kind of attentionKinds) {
     if (!kind || typeof kind !== "object") {
       found.push("attentionKinds entry must be an object");
       continue;
     }
     const mod = kind.module ?? "unknown";
+    if (mod !== "unknown") declaredModules.add(mod);
     const id = typeof kind.id === "string" ? kind.id.trim() : "";
     if (!id) {
       found.push(`module ${mod}: attention kind is missing id`);
@@ -263,6 +265,11 @@ export function attentionKindProblems(attentionKinds) {
       found.push(`${id}: must declare description`);
     }
   }
+  for (const mod of notifyingModules) {
+    if (!declaredModules.has(mod)) {
+      found.push(`module ${mod}: declares NOTIFICATIONS dependency but has no manifest attentionKinds (Part K.8)`);
+    }
+  }
   return found;
 }
 
@@ -276,10 +283,11 @@ const isModule = (value) => isObject(value) && isObject(value.manifest) && typeo
 export async function loadCatalog(extra = [], removeDirectory = removeTestDirectory) {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const from = (path) => import(pathToFileURL(join(root, path)).href);
-  const [{ readConfig }, { compose, installed, version }, { CAPABILITIES }, { EVENTS }, { PLATFORM_API }, { SERVER_SKILLS }, { CONFIGURATION }, { envName }, { toolVariables }] = await Promise.all([
+  const [{ readConfig }, { compose, installed, version }, { CAPABILITIES }, { EVENTS }, { PLATFORM_API }, { SERVER_SKILLS }, { CONFIGURATION }, { envName }, { toolVariables }, { NOTIFICATIONS }] = await Promise.all([
     from("platform/server-core/src/config.ts"), from("apps/api/src/server.ts"), from("platform/server-core/src/capabilities.ts"),
     from("platform/server-core/src/events/bus.ts"), from("platform/server-core/src/module.ts"), from("platform/server-core/src/server-skills.ts"),
     from("platform/server-core/src/config/service.ts"), from("platform/core/src/configuration.ts"), from("platform/server-core/src/config/platform.ts"),
+    from("platform/server-core/src/notifications.ts"),
   ]);
   let registry;
   let events;
@@ -288,6 +296,7 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
   let privileges = [];
   let resourceRoles = [];
   let attentionKinds = [];
+  let notifyingModules = [];
   // Started like any module, it is handed the registry and the events the server built.
   const reader = {
     manifest: { id: "capabilitycheck", version: "0.0.0", platform: PLATFORM_API, requires: [CAPABILITIES, EVENTS, SERVER_SKILLS, CONFIGURATION] },
@@ -307,6 +316,10 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
         ...(context.modules ?? []).flatMap((manifest) => (manifest.resourceRoles ?? []).map((mapping) => ({ ...mapping, module: manifest.id }))),
       ];
       attentionKinds = (context.modules ?? []).flatMap((manifest) => (manifest.attentionKinds ?? []).map((kind) => ({ ...kind, module: manifest.id })));
+      notifyingModules = (context.modules ?? [])
+        .filter((manifest) => !manifest.testing && manifest.id !== "capabilitycheck")
+        .filter((manifest) => [...(manifest.requires ?? []), ...(manifest.optional ?? [])].some((dep) => dep?.key === NOTIFICATIONS.key))
+        .map((manifest) => manifest.id);
       return {};
     },
   };
@@ -334,7 +347,7 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
       await server.app.ready();
       const httpRoutes = extractHttpRoutes(server.app.swagger());
       return {
-        capabilities: registry.definitions(), fixtureCapabilities, events: events.definitions(), privileges, resourceRoles, attentionKinds,
+        capabilities: registry.definitions(), fixtureCapabilities, events: events.definitions(), privileges, resourceRoles, attentionKinds, notifyingModules,
         httpRoutes, skills: skills.all(), settings, variables: [...toolVariables, ...serviceVariables(root)], version,
       };
     } finally {
@@ -383,7 +396,7 @@ export async function checkCapabilities(extra = [], removeDirectory = removeTest
     return 1;
   }
   console.log(`Resource-role mappings verified: ${catalog.resourceRoles.length} resource kinds mapped onto core roles.`);
-  const brokenAttentionKinds = attentionKindProblems(catalog.attentionKinds ?? []);
+  const brokenAttentionKinds = attentionKindProblems(catalog.attentionKinds ?? [], catalog.notifyingModules ?? []);
   if (brokenAttentionKinds.length) {
     console.error(`${brokenAttentionKinds.length} attention-kind rule${brokenAttentionKinds.length === 1 ? " is" : "s are"} broken (BP62, Part K.8):\n  ${brokenAttentionKinds.join("\n  ")}`);
     return 1;

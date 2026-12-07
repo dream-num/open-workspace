@@ -115,7 +115,11 @@ test("Admin manages Learning Loop dashboard, AI Releases sandbox replay, trained
   await page.goto("/#/my-learning");
   const minePage = page.getByRole("main", { name: "What of my work was used for learning" });
   await expect(minePage).toBeVisible();
-  await expect(minePage.getByRole("region", { name: "Capture switches that apply to you" })).toBeVisible();
+  const switchesCard = minePage.getByRole("region", { name: "Capture switches that apply to you" });
+  await expect(switchesCard).toBeVisible();
+  await expect(switchesCard.locator('[data-applicable-policies="true"]')).toBeVisible();
+  await expect(switchesCard.locator('[data-content-apps="true"]')).toContainText("*");
+  await expect(minePage.getByRole("region", { name: "Erase my learning data" })).toBeVisible();
   await expect(minePage.getByRole("region", { name: "Your own capture summary" })).toBeVisible();
 
   // Save personal opt-out choice & reset
@@ -145,6 +149,7 @@ test("Admin inspects Process Map bottlenecks, AI task participation, 6 measures,
   const pages = await prepareAccounts(browser, "Grace Hopper");
   const [hedy] = pages;
   const importedUserIds: string[] = [];
+  let smallDeptId: string | undefined;
   try {
     const stamp = Date.now().toString(36);
     const existing = await accountsCall<{ userId: string; state: string; role: string }[]>(hedy, "organization.member.list", {});
@@ -166,6 +171,7 @@ test("Admin inspects Process Map bottlenecks, AI task participation, 6 measures,
 
     // Create a small department (1 member -> < 10) to verify Part S.1 suppression on department filter!
     const smallDept = await accountsCall<{ id: string }>(hedy, "organization.department.create", { name: `Boutique Legal ${stamp}` });
+    smallDeptId = smallDept.id;
     if (importedUserIds[0]) {
       await accountsCall(hedy, "organization.member.departments.set", {
         userId: importedUserIds[0],
@@ -219,21 +225,59 @@ test("Admin inspects Process Map bottlenecks, AI task participation, 6 measures,
     await expect(mapRegion.locator('[data-step-id="legal_review"][data-slowest="true"]')).toContainText("Slowest step");
     await expect(mapRegion.locator('[data-step-id="ai_routing"][data-has-ai="true"]')).toContainText("AI task");
 
-    // Filter by the small department (< 10 members) -> strictly suppressed ("Fewer than 10 people")!
+    // All 5 M.2 SLO fields are exposed and save cleanly!
+    const sloForm = mapRegion.getByRole("form", { name: "Process SLOs" });
+    await sloForm.getByLabel("First-pass yield").fill("0.9");
+    await sloForm.getByLabel("Max cycle time (hours)").fill("24");
+    await sloForm.getByLabel("Overdue share").fill("0.05");
+    await sloForm.getByLabel("Max cost / case (USD)").fill("0.25");
+    await sloForm.getByLabel("Satisfaction").fill("4.2");
+    await sloForm.getByRole("button", { name: "Save SLO" }).click();
+    await expect(procPage.getByRole("status")).toContainText("Process SLO targets saved.");
+
+    // M.6 Redacted Trace Viewer drawer opens for models.trace.read holders with NO per-person filter!
+    await procPage.getByRole("button", { name: "View redacted traces" }).click();
+    const traceDrawer = procPage.getByRole("region", { name: "Redacted model call traces" });
+    await expect(traceDrawer).toBeVisible();
+    await expect(traceDrawer).toContainText(/per-person filtering is disabled/i);
+    await traceDrawer.getByRole("button", { name: "Close" }).click();
+    await expect(traceDrawer).toBeHidden();
+
+    // Filter by the small department (< 10 members) -> strictly suppressed ("Fewer than 10 people")
+    // AND Owner Decision A2: exact numeric headcount MUST NOT be shown on suppressed UI rows!
     await mapRegion.getByLabel("Filter by department").selectOption(smallDept.id);
-    await expect(mapRegion.locator('[data-suppressed="true"]')).toContainText(/Fewer than 10 people/i);
+    const suppressedProcessBox = mapRegion.locator('[data-suppressed="true"]');
+    await expect(suppressedProcessBox).toContainText(`Boutique Legal ${stamp}`);
+    await expect(suppressedProcessBox).toContainText(/Fewer than 10 people/i);
+    await expect(suppressedProcessBox).not.toContainText(/1 people/i);
     await expect(mapRegion.locator("svg.md-process-svg")).toHaveCount(0);
 
-    // Also verify Admin › Apps › AI models › Learning shows unsuppressed org KPIs (>= 12 members)
-    // AND suppressed "Fewer than 10 people" row for the small department!
+    // Also verify Admin › Apps › AI models › Learning shows unsuppressed org KPIs (>= 12 members),
+    // includes the `Discard rate` column in the per-department table, AND hides exact numeric headcount
+    // on the suppressed "Boutique Legal" row (Owner Decision A2)!
     await visit(hedy, "#/admin/p/models.ai/learning");
     const learningOverview = hedy.getByRole("region", { name: "Learning loop overview" });
     await expect(learningOverview).toBeVisible();
     await expect(learningOverview).toContainText("Confirm rate");
-    await expect(learningOverview.locator("tbody tr", { hasText: `Boutique Legal ${stamp}` })).toContainText(/Fewer than 10 people/i);
+    await expect(learningOverview.locator("table thead")).toContainText("Discard rate");
+    const smallDeptRow = learningOverview.locator("tbody tr", { hasText: `Boutique Legal ${stamp}` });
+    await expect(smallDeptRow).toContainText(/Fewer than 10 people/i);
+    await expect(smallDeptRow).not.toContainText(/1 people/i);
+
+    // Verify self-service erasure on `#/my-learning` in this isolated `prepareAccounts` workspace!
+    await visit(hedy, "#/my-learning");
+    const hedyMine = hedy.getByRole("main", { name: "What of my work was used for learning" });
+    const erasureCard = hedyMine.getByRole("region", { name: "Erase my learning data" });
+    await erasureCard.getByLabel("Reason (optional)").fill("Verify self-service erasure in E2E");
+    await erasureCard.getByRole("button", { name: "Request erasure" }).click();
+    await expect(hedyMine.getByRole("status").first()).toContainText(/Erasure recorded:/i);
+    await expect(hedyMine).toContainText(/Erasure active/i);
   } finally {
     for (const userId of importedUserIds) {
       await accountsCall(hedy, "organization.member.remove", { userId }).catch(() => undefined);
+    }
+    if (smallDeptId) {
+      await accountsCall(hedy, "organization.department.archive", { id: smallDeptId }).catch(() => undefined);
     }
     await closeAccounts(pages);
   }

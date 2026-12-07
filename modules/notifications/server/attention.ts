@@ -22,8 +22,10 @@ import {
   DEFAULT_P0_DAILY_CAP,
   DEFAULT_P0_ESCALATION_MINUTES,
   isAttentionTodo,
+  KIND_OVERRIDES_SETTING,
   P0_DAILY_CAP_SETTING,
   P0_ESCALATION_MINUTES_SETTING,
+  parseAttentionKindOverrides,
   REACTION_LOWER_THRESHOLD,
   resolveAttentionLevel,
   safeAttentionHref,
@@ -36,6 +38,7 @@ import {
   type AttentionItemView,
   type AttentionKindAdjustment,
   type AttentionKindDeclaration,
+  type AttentionKindOverride,
   type AttentionLevel,
   type AttentionMetricsGroup,
   type AttentionMetricsResponse,
@@ -49,6 +52,7 @@ import {
 } from "@open-workspace/core/attention";
 import type { NotificationRequest, NotificationView } from "@open-workspace/core/notification";
 import { pendingChangeComputedFactsSchema, pendingChangeProvenanceSchema, type PendingChangeComputedFacts, type PendingChangeProvenance } from "@open-workspace/core/pending-changes";
+import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
 import type { AwayDelegatePort, CalendarAvailabilitySnapshot, CalendarOooPort } from "@open-workspace/server-core/approvals";
 import type { AttentionGuardrailSummary } from "@open-workspace/server-core/notifications";
@@ -132,6 +136,31 @@ function isWeekdayWorkingDefault(at: number, timeZone: string): boolean {
   }
 }
 
+function localDateAndMinutes(at: number, timeZone: string): { date: string; minutes: number } {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(new Date(at));
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    const date = `${map.year}-${map.month}-${map.day}`;
+    const hour = Number(map.hour ?? 0) % 24;
+    const minute = Number(map.minute ?? 0);
+    return { date, minutes: hour * 60 + minute };
+  } catch {
+    const d = new Date(at);
+    return { date: d.toISOString().slice(0, 10), minutes: d.getUTCHours() * 60 + d.getUTCMinutes() };
+  }
+}
+
+function parseSlotMinutes(slot: string): number | undefined {
+  const match = /^(\d{2}):(\d{2})$/.exec(slot.trim());
+  if (!match) return undefined;
+  const hh = Number(match[1]);
+  const mm = Number(match[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return undefined;
+  return hh * 60 + mm;
+}
+
 export interface AttentionEngineOptions {
   repository: NotificationsRepository;
   configuration: ConfigurationService;
@@ -143,6 +172,7 @@ export interface AttentionEngineOptions {
   calendarOoo?: () => CalendarOooPort | undefined;
   awayDelegate?: () => AwayDelegatePort | undefined;
   emergencyStop?: () => EmergencyStopPort | undefined;
+  adminPrivileges?: () => AdminPrivilegeService | undefined;
   capabilities?: () => CapabilityRegistry | undefined;
   /** Returns the 32-byte server key used to HMAC-sign server-originated executable attention actions. */
   actionSigningKey?: () => Buffer;
@@ -225,12 +255,15 @@ export interface AttentionEngine {
     onBehalfOfUserId?: string;
   }): Promise<{ ids: string[]; items: AttentionItemView[] }>;
   sweepEscalations(workspace?: string): Promise<{ repushed: number; escalatedToDelegate: number; wokenFromSnooze: number; expired: number }>;
-  buildDigest(context: ExecutionContext): Promise<{ digestId?: string; itemCount: number; mailed: boolean }>;
+  sweepEscalationsForCaller(context: ExecutionContext): Promise<{ repushed: number; escalatedToDelegate: number; wokenFromSnooze: number; expired: number }>;
+  sweepDigests(workspace?: string): Promise<{ created: number; itemsDigested: number; mailed: number }>;
+  buildDigest(context: ExecutionContext, slotKey?: string): Promise<{ digestId?: string; itemCount: number; mailed: boolean }>;
   metrics(context: ExecutionContext, input: { from?: number; to?: number; departmentId?: string; kind?: string }): Promise<AttentionMetricsResponse>;
   /** Strictly aggregate K.9 guardrail summary (enforces S.1 minimum group size, never per-person). */
   guardrailSummary(input: { workspace: string; from: number; to: number; departmentIds?: readonly string[] }): Promise<AttentionGuardrailSummary | undefined>;
   capAlerts(context: ExecutionContext, input?: { unacknowledgedOnly?: boolean; limit?: number }): Promise<AttentionP0CapAlertView[]>;
   acknowledgeCapAlert(context: ExecutionContext, id: string): Promise<AttentionP0CapAlertView>;
+  recordReaction(workspace: string, userId: string, kind: string, reaction: "ignore" | "snooze" | "quick_act"): Promise<void>;
 }
 
 const personOf = (context: ExecutionContext): string => {
@@ -251,15 +284,6 @@ const isUnrestrictedOrgAdmin = (context: ExecutionContext): boolean => {
   return administers(context.role) || context.scopes.includes("admin");
 };
 
-const requireAdmin = (context: ExecutionContext) => {
-  if (context.delegation && !context.delegation.administer) {
-    throw new WorkspaceError("forbidden", "This app was not granted permission to administer the organization.");
-  }
-  if (!administers(context.role) && !context.scopes.includes("admin")) {
-    throw new WorkspaceError("forbidden", "Only organization administrators can inspect aggregate attention metrics and P0 cap alerts.");
-  }
-};
-
 export function createAttentionEngine(options: AttentionEngineOptions): AttentionEngine {
   const { repository, configuration, tasks, events } = options;
   const now = options.now ?? Date.now;
@@ -267,6 +291,20 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
   const kindMap = new Map<string, AttentionKindDeclaration>();
   let fallbackSigningKey: Buffer | undefined;
   const signingKey = () => options.actionSigningKey?.() ?? (fallbackSigningKey ??= randomBytes(32));
+
+  /** Authorizes org admins and BP57 delegated holders of `notifications.attention.admin`. */
+  async function requireAdmin(context: ExecutionContext): Promise<void> {
+    if (context.delegation && !context.delegation.administer) {
+      throw new WorkspaceError("forbidden", "This app was not granted permission to administer the organization.");
+    }
+    if (administers(context.role) || context.scopes.includes("admin")) return;
+    const privs = options.adminPrivileges?.();
+    if (privs) {
+      const scope = await privs.scopeForPrivileges(context, ["notifications.attention.admin"]).catch(() => undefined);
+      if (scope) return;
+    }
+    throw new WorkspaceError("forbidden", "Only organization administrators can inspect aggregate attention metrics and P0 cap alerts.");
+  }
 
   function signAttentionAction(workspaceId: string, itemId: string, capability: string, input: Record<string, unknown> | undefined): string {
     return `v1:${createHmac("sha256", signingKey()).update(canonicalJson({ workspaceId, itemId, capability, input: input ?? {} })).digest("hex")}`;
@@ -362,7 +400,8 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     return {
       workspaceId,
       userId,
-      allowP0OutsideHours: true,
+      // Owner Decision A2 (Part K.6): opt-in quiet-hours protection — P0s stay quiet outside working hours unless allowed.
+      allowP0OutsideHours: false,
       cardCollapseSeconds: DEFAULT_CARD_COLLAPSE_SECONDS,
       desktopKindsJson: "[]",
       digestTimesJson: JSON.stringify([...DEFAULT_DIGEST_TIMES]),
@@ -373,7 +412,14 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     };
   }
 
-  function prefsViewFromStored(stored: StoredAttentionPreferences): AttentionPreferencesView {
+  async function hydratePrefsView(stored: StoredAttentionPreferences): Promise<AttentionPreferencesView> {
+    let delegateUserName: string | undefined;
+    if (stored.delegateUserId && options.memberships) {
+      try {
+        const people = await options.memberships.people(stored.workspaceId, [stored.delegateUserId]);
+        delegateUserName = people.find((p) => p.id === stored.delegateUserId)?.name;
+      } catch (err) { log(err); }
+    }
     return {
       allowP0OutsideHours: stored.allowP0OutsideHours,
       cardCollapseSeconds: stored.cardCollapseSeconds,
@@ -382,7 +428,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       digestMail: stored.digestMail,
       mutedKinds: parseJson<string[]>(stored.mutedKindsJson, []),
       kindAdjustments: parseJson<Record<string, AttentionKindAdjustment>>(stored.kindAdjustmentsJson, {}),
-      ...(stored.delegateUserId ? { delegateUserId: stored.delegateUserId } : {}),
+      ...(stored.delegateUserId ? { delegateUserId: stored.delegateUserId, ...(delegateUserName ? { delegateUserName } : {}) } : {}),
       updatedAt: stored.updatedAt,
     };
   }
@@ -607,6 +653,8 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
 
     async prepareForNotification(workspace, recipients, request, at) {
       const p0DailyCap = await configuration.value<number>(P0_DAILY_CAP_SETTING, placesOf(workspace)).catch(() => undefined) ?? DEFAULT_P0_DAILY_CAP;
+      const rawOverrides = await configuration.value<string[]>(KIND_OVERRIDES_SETTING, placesOf(workspace)).catch(() => undefined);
+      const kindOverrides = parseAttentionKindOverrides(rawOverrides);
       const meta = request.attention;
       const kind = inferKind(request);
       const delegates = new Map<string, { delegateUserId?: string; delegatedTo?: { userId: string; onBehalfOf: string } }>();
@@ -629,7 +677,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
           delegates.set(user, { ...(delegateUserId ? { delegateUserId } : {}), ...(delegatedTo ? { delegatedTo } : {}) });
         }
       }
-      return { p0DailyCap, delegates };
+      return { p0DailyCap, delegates, kindOverrides };
     },
 
     async createForNotification(store, context, notification, request, departmentId, prepared) {
@@ -637,7 +685,10 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       const meta = request.attention;
       const kind = inferKind(request);
       const defaults = defaultLevelFor(kind, request);
-      const baseLevel = defaults.level;
+      const kindOverrides = prepared?.kindOverrides
+        ?? parseAttentionKindOverrides(await configuration.value<string[]>(KIND_OVERRIDES_SETTING, placesOf(notification.workspace)).catch(() => undefined));
+      const kindOverride = kindOverrides.get(kind);
+      const baseLevel = kindOverride?.level ?? defaults.level;
       const prefs = await loadPrefs(store, notification.workspace, notification.user);
       const mutedKinds = parseJson<string[]>(prefs.mutedKindsJson, []);
       const adjustments = parseJson<Record<string, AttentionKindAdjustment>>(prefs.kindAdjustmentsJson, {});
@@ -800,7 +851,9 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         itemId: item.id, state: item.state, level: item.level,
       });
 
-      return { item, suppressPush: popupSuppressed, ...(delegatedTo ? { delegatedTo } : {}) };
+      // Diagnostic push tests (`notifications.test`) remain P3 so they never pop up as attention cards,
+      // while still reaching phone push providers so administrators and people can verify receipts (RAT-31).
+      return { item, suppressPush: popupSuppressed || (level === "P3" && kind !== "notifications.test"), ...(delegatedTo ? { delegatedTo } : {}) };
     },
 
     async afterNotify(context, notification, request, created) {
@@ -1071,11 +1124,17 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         await publishInbox(context, "notifications.attention.updated", userId, { itemId: next.id, state: next.state, level: next.level, via: "panel" });
         return next;
       });
-      // If backed by a pending change, unlock its detail-review gate too.
+      // If backed by a pending change or AP3 request, unlock its detail-review gate too.
       const notif = await repository.get(context.workspace, id);
       const registry = options.capabilities?.();
+      const childCtx = (): ExecutionContext => {
+        const { idempotencyKey: _outerKey, ...restCtx } = context;
+        return { ...restCtx, requestId: randomUUID(), correlationId: context.correlationId ?? context.requestId };
+      };
       if (notif?.resource?.type === "copilot.pending_change" && registry?.definitions().some((d) => d.id === "copilot.pendingchange.markopened")) {
-        await registry.execute("copilot.pendingchange.markopened", { id: notif.resource.id, surface: "detail" }, context).catch(() => undefined);
+        await registry.execute("copilot.pendingchange.markopened", { id: notif.resource.id }, childCtx()).catch(() => undefined);
+      } else if (notif?.resource?.type === "workspace.request" && registry?.definitions().some((d) => d.id === "workspace.request.get")) {
+        await registry.execute("workspace.request.get", { id: notif.resource.id }, childCtx()).catch(() => undefined);
       }
       return (await hydrateItems(context.workspace, userId, [updated]))[0];
     },
@@ -1228,21 +1287,28 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       });
 
       let executionResult: unknown;
+      const childCtx = (): ExecutionContext => {
+        const { idempotencyKey: _outerKey, ...restCtx } = context;
+        return { ...restCtx, requestId: randomUUID(), correlationId: context.correlationId ?? context.requestId };
+      };
       try {
         if (willExecuteChosen && chosen && registry?.definitions().some((d) => d.id === chosen.capability)) {
           const capInput: Record<string, unknown> = { ...(chosen.input ?? {}) };
+          if (chosen.capability === "copilot.pendingchange.confirm" && capInput.fromCard === undefined) {
+            capInput.fromCard = input.via === "card";
+          }
           if (input.note) {
             if (chosen.capability === "copilot.pendingchange.requestchanges") capInput.note = input.note;
             else if (!("note" in capInput) && !("reason" in capInput) && chosen.requiresNote) capInput.note = input.note;
           }
-          executionResult = await registry.execute(chosen.capability, capInput, context);
+          executionResult = await registry.execute(chosen.capability, capInput, childCtx());
         } else if (input.actionId === "ask_changes") {
           const origNotif = await repository.get(context.workspace, item.id);
           if (origNotif?.resource?.type === "copilot.pending_change" && registry?.definitions().some((d) => d.id === "copilot.pendingchange.requestchanges")) {
             executionResult = await registry.execute("copilot.pendingchange.requestchanges", {
               id: origNotif.resource.id,
               note: input.note?.trim() || "Please revise this draft.",
-            }, context);
+            }, childCtx());
           }
         }
       } catch (err) {
@@ -1368,12 +1434,12 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         }
         return nextPrefs;
       });
-      return prefsViewFromStored(saved);
+      return hydratePrefsView(saved);
     },
 
     async preferences(context) {
       const userId = personOf(context);
-      return prefsViewFromStored(await loadPrefs(repository, context.workspace, userId));
+      return hydratePrefsView(await loadPrefs(repository, context.workspace, userId));
     },
 
     async updatePreferences(context, patch) {
@@ -1411,7 +1477,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         await store.putAttentionPreferences(next);
         return next;
       });
-      return prefsViewFromStored(saved);
+      return hydratePrefsView(saved);
     },
 
     async createItem(context, input) {
@@ -1553,6 +1619,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
             await store.addAttentionHistory({
               workspaceId: item.workspaceId, id: randomUUID(), itemId: item.id, at, event: "expired",
             });
+            await adjustKindReaction(store, item.workspaceId, item.userId, item.kind, "ignore", at);
             await recordMetric(store, exp, "expired", at, { departmentId: itemDeptId });
             await publishInbox(ctx, "notifications.attention.updated", item.userId, { itemId: item.id, state: "expired", level: item.level });
             return true;
@@ -1583,7 +1650,12 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         // Part O.6: pause automated background escalations while organization-wide Emergency Stop is active.
         if (item.level !== "P0" || !isAttentionTodo(item.state) || item.onBehalfOfUserId) continue;
         if (await isEmergencyStopped(item.workspaceId)) continue;
-        const periodMinutes = await configuration.value<number>(P0_ESCALATION_MINUTES_SETTING, placesOf(item.workspaceId)) ?? DEFAULT_P0_ESCALATION_MINUTES;
+        const kindOverrides = parseAttentionKindOverrides(
+          await configuration.value<string[]>(KIND_OVERRIDES_SETTING, placesOf(item.workspaceId)).catch(() => undefined),
+        );
+        const periodMinutes = kindOverrides.get(item.kind)?.escalationMinutes
+          ?? await configuration.value<number>(P0_ESCALATION_MINUTES_SETTING, placesOf(item.workspaceId))
+          ?? DEFAULT_P0_ESCALATION_MINUTES;
         const periodMs = Math.max(1, periodMinutes) * 60_000;
         const prefs = await loadPrefs(repository, item.workspaceId, item.userId);
         const avail = await availabilityOf(item.workspaceId, item.userId, at);
@@ -1615,8 +1687,25 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
           if (claimed) repushed += 1;
         } else if (item.escalatedCount === 1 && item.lastEscalatedAt !== undefined && at - item.lastEscalatedAt >= periodMs) {
           let delegateId = await resolveDelegateFor(repository, item.workspaceId, item.userId, at, item.delegateUserId, notif?.actor?.id);
-          // Fallback to next holder (organization administrator) ONLY for system-originated incident/approval notifications (never user-created custom items!).
+          // Fallback to next holder ONLY for system-originated incident/approval notifications (never user-created custom items!).
+          // For admin.* incidents, consult ADMIN_PRIVILEGES.whoCan(workspace, requiredPrivilege) first per Part K.6 / O.6.
           const isSystemOriginated = Boolean(notif && !notif.actor && notif.title.id !== "notifications.attention.custom");
+          if (!delegateId && isSystemOriginated && item.kind.startsWith("admin.")) {
+            const adminPrivs = options.adminPrivileges?.();
+            if (adminPrivs) {
+              const requiredPrivilege = typeof notif?.body?.params?.privilege === "string" && notif.body.params.privilege.trim()
+                ? notif.body.params.privilege.trim()
+                : "admin.incidents.manage";
+              const who = await adminPrivs.whoCan(item.workspaceId, requiredPrivilege).catch(() => undefined);
+              for (const holder of who?.holders ?? []) {
+                if (holder.scopeKind !== "organization") continue;
+                if (await isEligibleDelegate(item.workspaceId, holder.userId, item.userId, notif?.actor?.id)) {
+                  delegateId = holder.userId;
+                  break;
+                }
+              }
+            }
+          }
           if (!delegateId && isSystemOriginated && (item.kind.startsWith("admin.") || item.kind.startsWith("approvals."))) {
             const admins = await options.memberships?.administrators?.(item.workspaceId).catch(() => []) ?? [];
             for (const candidate of admins) {
@@ -1686,7 +1775,57 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       return { repushed, escalatedToDelegate, wokenFromSnooze, expired };
     },
 
-    async buildDigest(context) {
+    async sweepEscalationsForCaller(context) {
+      await requireAdmin(context);
+      return this.sweepEscalations(context.workspace);
+    },
+
+    async sweepDigests(workspace) {
+      if (!repository.listDigestPendingUsers) return { created: 0, itemsDigested: 0, mailed: 0 };
+      const at = now();
+      const pending = await repository.listDigestPendingUsers(workspace, 500);
+      let created = 0;
+      let itemsDigested = 0;
+      let mailed = 0;
+      const stopCache = new Map<string, boolean>();
+      const isStopped = async (ws: string): Promise<boolean> => {
+        const cached = stopCache.get(ws);
+        if (cached !== undefined) return cached;
+        const active = await options.emergencyStop?.()?.isActive(ws).catch(() => false) ?? false;
+        stopCache.set(ws, active);
+        return active;
+      };
+
+      for (const { workspaceId, userId } of pending) {
+        if (await isStopped(workspaceId)) continue;
+        const prefs = await loadPrefs(repository, workspaceId, userId);
+        const digestTimes = parseJson<string[]>(prefs.digestTimesJson, [...DEFAULT_DIGEST_TIMES]);
+        if (!digestTimes.length) continue;
+        const avail = await availabilityOf(workspaceId, userId, at);
+        const { date: localDate, minutes: nowMins } = localDateAndMinutes(at, avail.timeZone || "UTC");
+        for (const rawSlot of digestTimes) {
+          const slot = rawSlot.trim();
+          const slotMins = parseSlotMinutes(slot);
+          if (slotMins === undefined) continue;
+          // 5-minute window paired with per-(user, localDate, slot) idempotency key ensures resilience against timer jitter without duplicates.
+          if (nowMins < slotMins || nowMins >= slotMins + 5) continue;
+          const slotKey = `digest:${userId}:${localDate}:${slot}`;
+          const res = await this.buildDigest({
+            ...systemContext(workspaceId),
+            actor: { id: userId, name: userId, kind: "person" },
+          }, slotKey);
+          if (res.digestId && res.itemCount > 0) {
+            created += 1;
+            itemsDigested += res.itemCount;
+            if (res.mailed) mailed += 1;
+            break;
+          }
+        }
+      }
+      return { created, itemsDigested, mailed };
+    },
+
+    async buildDigest(context, slotKey?: string) {
       const userId = personOf(context);
       const at = now();
       const candidates = await repository.listDigestCandidates(context.workspace, userId);
@@ -1695,12 +1834,12 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       const hydrated = await hydrateItems(context.workspace, userId, candidates);
       const summaryLines = hydrated.slice(0, 10).map((item) => `[${item.level}] ${item.title}`);
 
-      const { ids } = await options.notifySystem(context, {
+      const { told, ids } = await options.notifySystem(context, {
         recipients: [userId],
         includeActor: true,
         app: "notifications",
         category: "digest",
-        key: `digest:${userId}:${at}`,
+        key: slotKey ?? `digest:${userId}:${at}`,
         title: { id: "notifications.digest.title", params: { count: candidates.length } },
         body: { id: "notifications.digest.body", params: { summary: summaryLines.join(" · ") } },
         link: "/#/notifications",
@@ -1715,6 +1854,10 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         },
       }, { push: false });
 
+      if (told.length === 0 || !ids[0]) {
+        return { itemCount: 0, mailed: false };
+      }
+
       await repository.atomically(async (store) => {
         for (const item of candidates) {
           await store.putAttentionItem({ ...item, digestedAt: at, updatedAt: at });
@@ -1723,24 +1866,22 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
             detailJson: JSON.stringify({ digestId: ids[0] }),
           });
         }
-        if (ids[0]) {
-          await publishInbox(context, "notifications.attention.digest.created", userId, {
-            digestId: ids[0], itemCount: candidates.length, mailed: prefs.digestMail,
-          });
-        }
+        await publishInbox(context, "notifications.attention.digest.created", userId, {
+          digestId: ids[0], itemCount: candidates.length, mailed: prefs.digestMail,
+        });
       });
 
-      if (prefs.digestMail && ids[0]) {
+      if (prefs.digestMail) {
         await tasks.enqueue(MAIL_SEND, { notification: ids[0] }, systemContext(context.workspace, context), {
           priority: "batch", idempotencyKey: `${MAIL_SEND}:digest:${ids[0]}`,
         }).catch(() => undefined);
       }
 
-      return { ...(ids[0] ? { digestId: ids[0] } : {}), itemCount: candidates.length, mailed: prefs.digestMail };
+      return { digestId: ids[0], itemCount: candidates.length, mailed: prefs.digestMail };
     },
 
     async metrics(context, input) {
-      requireAdmin(context);
+      await requireAdmin(context);
       const to = input.to ?? now();
       const from = input.from ?? (to - 30 * DAY_MS);
       const minGroupSize = await getMinimumGroupSize(options.minimumGroupSize?.(), context.workspace);
@@ -1868,17 +2009,35 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       const created = scoped.filter((ev) => ev.eventType === "created");
       const decided = scoped.filter((ev) => ev.eventType === "decided");
       const ignoredOrSnoozed = scoped.filter((ev) => ev.eventType === "snoozed" || ev.eventType === "dismissed" || ev.eventType === "expired");
+      const escalated = scoped.filter((ev) => ev.eventType === "escalated");
       const p0Created = created.filter((ev) => ev.level === "P0");
+      const decisionTimes = decided.map((ev) => ev.timeToDecisionMs).filter((t): t is number => typeof t === "number");
+      const avgTimeToDecisionMs = decisionTimes.length
+        ? Math.round(decisionTimes.reduce((s, v) => s + v, 0) / decisionTimes.length)
+        : null;
+      const cardConfirmRate = decided.length
+        ? Number((decided.filter((ev) => ev.decidedVia === "card").length / decided.length).toFixed(4))
+        : null;
+      const detailOpenRate = decided.length
+        ? Number((decided.filter((ev) => ev.openedBeforeDecide).length / decided.length).toFixed(4))
+        : null;
+      const escalationRate = p0Created.length > 0
+        ? Number(Math.min(1, escalated.length / p0Created.length).toFixed(4))
+        : 0;
       const totalOutcomes = Math.max(1, created.length || (decided.length + ignoredOrSnoozed.length));
       return {
         p0PerPersonPerDay: Number((p0Created.length / (distinctUsers.size * daySpan)).toFixed(4)),
         discardRate: Number(Math.min(1, ignoredOrSnoozed.length / totalOutcomes).toFixed(4)),
+        avgTimeToDecisionMs,
+        cardConfirmRate,
+        escalationRate,
+        detailOpenRate,
         sampleCount: created.length || scoped.length,
       };
     },
 
     async capAlerts(context, input = {}) {
-      requireAdmin(context);
+      await requireAdmin(context);
       const rows = await repository.listP0CapAlerts(context.workspace, input);
       return rows.map((row) => ({
         id: row.id,
@@ -1894,7 +2053,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
     },
 
     async acknowledgeCapAlert(context, id) {
-      requireAdmin(context);
+      await requireAdmin(context);
       const updated = await repository.acknowledgeP0CapAlert(context.workspace, id, context.actor.id, now());
       if (!updated) throw new WorkspaceError("not_found", "No such P0 cap alert.");
       return {
@@ -1908,6 +2067,13 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         ...(updated.acknowledgedAt !== undefined ? { acknowledgedAt: updated.acknowledgedAt } : {}),
         ...(updated.acknowledgedBy ? { acknowledgedBy: updated.acknowledgedBy } : {}),
       };
+    },
+
+    async recordReaction(workspace, userId, kind, reaction) {
+      const at = now();
+      await repository.atomically(async (store) => {
+        await adjustKindReaction(store, workspace, userId, kind, reaction, at);
+      });
     },
   };
 }
@@ -1933,6 +2099,7 @@ const preferencesSchema: JsonSchema = {
     mutedKinds: { type: "array", items: { type: "string" } },
     kindAdjustments: { type: "object", additionalProperties: true },
     delegateUserId: { type: "string" },
+    delegateUserName: { type: "string" },
     updatedAt: { type: "number" },
   },
 };
@@ -2201,6 +2368,37 @@ export function attentionCapabilities(engine: AttentionEngine): Capability[] {
     }, (_input, ctx) => engine.buildDigest(ctx)),
 
     define({
+      ...query,
+      id: "notifications.attention.kinds",
+      acts: [{ act: "read", resource: "notifications.attention" }],
+      description: "Lists every module-declared attention kind with its default priority level, decision flag, P0 criteria, and description for personal desktop settings and organization attention tuning.",
+      input: obj({}),
+      output: {
+        type: "object",
+        required: ["kinds"],
+        properties: {
+          kinds: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["id", "defaultLevel", "decision", "p0Criteria", "description"],
+              properties: {
+                id: { type: "string" },
+                defaultLevel: { type: "string", enum: [...attentionLevels] },
+                decision: { type: "boolean" },
+                defaultActions: { type: "array", items: { type: "string" } },
+                p0Criteria: { type: "string" },
+                description: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+    }, async () => ({
+      kinds: engine.declaredKinds().sort((a, b) => a.id.localeCompare(b.id)),
+    })),
+
+    define({
       ...command,
       id: "notifications.attention.sweep",
       idempotent: true,
@@ -2220,10 +2418,7 @@ export function attentionCapabilities(engine: AttentionEngine): Capability[] {
           expired: { type: "integer" },
         },
       },
-    }, (_input, ctx) => {
-      requireAdmin(ctx);
-      return engine.sweepEscalations(ctx.workspace);
-    }),
+    }, (_input, ctx) => engine.sweepEscalationsForCaller(ctx)),
 
     define<{ from?: number; to?: number; departmentId?: string; kind?: string }>({
       ...query,

@@ -8,7 +8,7 @@ import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationReposit
 import {
   adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
   adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, directoryAttributeRow, type DirectoryAttributeRow, domainRow,
-  dynamicGroupRuleRow, type DynamicGroupRuleRow,
+  dynamicGroupRuleRow, type DynamicGroupRuleRow, encodeInvitationMeta,
   groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
   invitationRow, memberCustomAttributeRow, type MemberCustomAttributeRow, memberRow, orgRoleConflictRow, type OrgRoleConflictRow, orgRoleHolderRow, type OrgRoleHolderRow, orgRoleRow, type OrgRoleRow,
   organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
@@ -486,8 +486,11 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       return row && invitationRow(row);
     },
     invitationsFor: (email, now) => (invitationsFor.all(email.toLowerCase(), now) as (InvitationRow & { workspace_name: string; invited_by_name: string })[])
-      .map((row): InvitationFor => ({ ...invitationRow(row), ...(row.destination ? { destination: destinationOf(row.destination) } : {}), workspaceName: row.workspace_name, invitedByName: row.invited_by_name })),
-    putInvitation: (entry: Invitation, destination) => void putInvitation.run(entry.id, entry.workspace, entry.email.toLowerCase(), entry.role, entry.invitedBy, entry.createdAt, entry.expiresAt, destination ? JSON.stringify(destination) : null),
+      .map((row): InvitationFor => {
+        const dest = destinationOf(row.destination);
+        return { ...invitationRow(row), ...(dest ? { destination: dest } : {}), workspaceName: row.workspace_name, invitedByName: row.invited_by_name };
+      }),
+    putInvitation: (entry: Invitation, destination) => void putInvitation.run(entry.id, entry.workspace, entry.email.toLowerCase(), entry.role, entry.invitedBy, entry.createdAt, entry.expiresAt, encodeInvitationMeta(destination, entry.primaryDepartmentId)),
     removeInvitation: (id) => void removeInvitation.run(id),
     setInvitationLink: (id, linkHash) => void setInvitationLink.run(linkHash, id),
     invitationByLink(linkHash, now) {
@@ -498,7 +501,8 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     takeInvitationByLink(linkHash, now) {
       const row = invitationByLink.get(linkHash, now) as (InvitationRow & { workspace_name: string; invited_by_name: string }) | undefined;
       if (!row || removeInvitation.run(row.id).changes === 0) return undefined;
-      return { ...invitationRow(row), ...(row.destination ? { destination: destinationOf(row.destination) } : {}), workspaceName: row.workspace_name, invitedByName: row.invited_by_name };
+      const dest = destinationOf(row.destination);
+      return { ...invitationRow(row), ...(dest ? { destination: dest } : {}), workspaceName: row.workspace_name, invitedByName: row.invited_by_name };
     },
     domains: (workspace) => (domains.all(workspace) as DomainRow[]).map(domainRow),
     domain: (name) => {

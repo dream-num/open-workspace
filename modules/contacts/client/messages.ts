@@ -98,6 +98,7 @@ export default {
   "contacts.directory.allDepartments": "All departments",
   "contacts.directory.allGroups": "All groups",
   "contacts.directory.department": "Department",
+  "contacts.directory.includeDescendants": "and below",
   "contacts.directory.group": "Group",
   "contacts.directory.restricted": "Your administrator limited directory browsing to your permitted departments.",
   "contacts.directory.empty": "No directory members found",

@@ -166,6 +166,8 @@ export function sqliteProcessOps(database: SqliteDatabase): ProcessOpsRepository
       if (filter.status) { where.push("status = ?"); values.push(filter.status); }
       return (database.prepare(`SELECT * FROM models_release_rollouts WHERE ${where.join(" AND ")} ORDER BY started_at DESC, id ASC`).all(...values) as ReleaseRolloutRow[]).map(releaseRolloutFromRow);
     },
+    listAllActiveReleaseRollouts: () =>
+      (database.prepare("SELECT * FROM models_release_rollouts WHERE status = 'active' ORDER BY started_at DESC, id ASC").all() as ReleaseRolloutRow[]).map(releaseRolloutFromRow),
     getReleaseRollout: (workspace, id) => {
       const row = getReleaseRollout.get(workspace, id) as ReleaseRolloutRow | undefined;
       return row ? releaseRolloutFromRow(row) : undefined;

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
+import { FORMS_RETENTION_SWEEP } from "@open-workspace/forms-server";
 import { COLLABORATION, type Collaboration } from "@open-workspace/office-server/collaboration";
 import { AUTHORIZATION, type Authorization } from "@open-workspace/server-core/authorization";
 import { copilotScenario } from "./copilot-testing.ts";
@@ -83,13 +84,25 @@ async function setupWorkspace(
 ) {
   let authorization: Authorization | undefined;
   let collaboration: Collaboration | undefined;
+  let sweepFormsRetention: ((workspaceId: string, atMs?: number) => Promise<{ inspected: number; preserved: number; purged: number }>) | undefined;
   const wrappedModules = installed.map((mod) => {
     if (mod.manifest.id === "forms") {
       return {
         ...mod,
-        start(ctx: Parameters<typeof mod.start>[0], services: Parameters<typeof mod.start>[1]) {
+        async start(ctx: Parameters<typeof mod.start>[0], services: Parameters<typeof mod.start>[1]) {
           authorization = services.find(AUTHORIZATION);
-          return mod.start(ctx, services);
+          const wrappedServices: typeof services = {
+            ...services,
+            get: services.get.bind(services),
+            find: services.find.bind(services),
+            provide<T>(tok: Parameters<typeof services.provide<T>>[0], value: T) {
+              if (tok === (FORMS_RETENTION_SWEEP as unknown)) {
+                sweepFormsRetention = value as typeof sweepFormsRetention;
+              }
+              return services.provide(tok, value);
+            },
+          };
+          return mod.start(ctx, wrappedServices);
         },
       };
     }
@@ -142,7 +155,7 @@ async function setupWorkspace(
     return { value: value as T, isError: Boolean(result.isError) };
   };
 
-  return { ...server, authorization: authorization!, collaboration, ada, bob, carol, ok, setSetting, mcpTool, call };
+  return { ...server, authorization: authorization!, collaboration, sweepFormsRetention, ada, bob, carol, ok, setSetting, mcpTool, call };
 }
 
 async function waitFor<T>(fn: () => Promise<T | undefined>, timeoutMs = 6000): Promise<T> {
@@ -1505,7 +1518,7 @@ copilotScenario("BP56 Security B: ReDoS (#3), collaboration & record-lock bypass
 // neutralization, invalid base64/filename, and Shared Drive form uploads.
 // ---------------------------------------------------------------------------
 copilotScenario("BP56 Security C: challenge HMAC & rate-limited /challenge (#5), creator policy override & uniform 404 (#12), upload IDOR/spoofing/MIME/>1MB/Shared Drive (#6)", async (context, db) => {
-  const { ada, bob, carol, ok, capability, setSetting, call } = await setupWorkspace(context, db);
+  const { ada, bob, carol, ok, capability, setSetting, call, sweepFormsRetention } = await setupWorkspace(context, db);
 
   // Finding #5 & #12: Creator's group override disables public forms -> uniform 404 across GET, /challenge, /responses!
   await setSetting("forms.public.allowed", true, 0);
@@ -1662,4 +1675,95 @@ copilotScenario("BP56 Security C: challenge HMAC & rate-limited /challenge (#5),
     answers: { "q-file": [bigUp.body] },
   }, bob);
   assert.equal(reuse.status, 400, "reusing an already-linked uploadId must be rejected");
+
+  // -------------------------------------------------------------------------
+  // Secondary department audience matching (departmentMemberUserIds covers primary + secondary!)
+  const primaryDept = await ok<{ id: string }>("organization.department.create", { name: "Primary Eng" }, ada);
+  const secondaryDept = await ok<{ id: string }>("organization.department.create", { name: "Secondary Security" }, ada);
+  await ok("organization.member.departments.set", {
+    userId: "bob",
+    primaryDepartmentId: primaryDept.id,
+    secondaryDepartmentIds: [secondaryDept.id],
+  }, ada);
+  await ok("organization.member.departments.set", {
+    userId: "carol",
+    primaryDepartmentId: primaryDept.id,
+    secondaryDepartmentIds: [],
+  }, ada);
+
+  const secDeptForm = await ok<FormDefinition>("forms.form.create", {
+    title: "Security Taskforce Survey",
+    sections: [{ id: "s1", title: "Main", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{ id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Status", required: true }],
+  }, ada);
+  await ok("forms.form.publish", {
+    id: secDeptForm.id,
+    audience: { kind: "departments", departments: [{ departmentId: secondaryDept.id, includeDescendants: false }] },
+  }, ada);
+
+  // Carol (not in secondaryDept) is refused with 403!
+  const carolSecDenied = await capability("forms.response.submit", {
+    formId: secDeptForm.id,
+    answers: { q1: "Should fail" },
+  }, carol);
+  assert.equal(carolSecDenied.status, 403, "member outside target secondary department must be refused");
+
+  // Bob (member via SECONDARY department) CAN read & submit cleanly!
+  const bobSecSub = await ok<{ response: FormResponseView }>("forms.response.submit", {
+    formId: secDeptForm.id,
+    answers: { q1: "Secondary dept member submitted" },
+  }, bob);
+  assert.equal(bobSecSub.response.answers.q1, "Secondary dept member submitted");
+
+  // -------------------------------------------------------------------------
+  // BP21 Legal Hold protection on BOTH form responses AND forms.form.delete, plus locked-response sweepRetention Base cleanup!
+  const hold = await ok<{ id: string }>("admin.retention.hold.create", {
+    name: "Forms Audit Hold",
+    app: "forms",
+    targetResources: [secDeptForm.id],
+    reason: "Preserve security survey responses during audit",
+  }, ada);
+  const heldDelete = await capability("forms.response.delete", { id: bobSecSub.response.id }, ada);
+  assert.equal(heldDelete.status, 403, "deleting a form response covered by an active BP21 legal hold must be refused");
+  const heldFormDelete = await capability("forms.form.delete", { id: secDeptForm.id }, ada);
+  assert.equal(heldFormDelete.status, 403, "deleting a form covered by an active BP21 legal hold must be refused");
+
+  await ok("admin.retention.hold.release", { id: hold.id, reason: "Audit completed" }, ada);
+  const unheldDelete = await ok<{ deleted: boolean }>("forms.response.delete", { id: bobSecSub.response.id }, ada);
+  assert.equal(unheldDelete.deleted, true, "deleting form response succeeds after BP21 legal hold is released");
+
+  // Round 1 Finding #5: sweepRetention MUST unlock locked responses in the Forms repository BEFORE deleting from Base
+  // so expired PII is actually purged from the Univer Base smart table (zero orphaned rows)!
+  const expiredQuizForm = await ok<FormDefinition>("forms.form.create", {
+    title: "Retention Sweep Locked Quiz",
+    sections: [{ id: "s1", title: "Quiz", order: 0, nextAction: { kind: "submit" } }],
+    questions: [{
+      id: "q1", sectionId: "s1", order: 0, type: "short_answer", title: "Secret PII", required: true,
+      quiz: { points: 5, manualGrading: true },
+    }],
+    quizConfig: { enabled: true, releaseMode: "after_review", lockRecordsOnGrade: true },
+    publishing: { audience: { kind: "organization" }, collectIdentity: "verified" },
+  }, ada);
+  await ok("forms.form.publish", { id: expiredQuizForm.id, audience: { kind: "organization" } }, ada);
+  const expSub = await ok<{ response: FormResponseView }>("forms.response.submit", {
+    formId: expiredQuizForm.id,
+    answers: { q1: "Expired PII payload" },
+  }, bob);
+  await ok("forms.quiz.grade", { responseId: expSub.response.id, grades: { q1: { points: 5 } }, releaseNow: true }, ada);
+  // Confirm locked form cannot be deleted while it has locked responses!
+  assert.equal((await capability("forms.form.delete", { id: expiredQuizForm.id }, ada)).status, 403);
+  const baseBeforeSweep = await ok<{ records: { id: string }[] }>("office.base.read", { id: expiredQuizForm.baseFileId, table: expiredQuizForm.tableId }, ada);
+  assert.ok(baseBeforeSweep.records.some((r) => r.id === expSub.response.baseRecordId), "locked response exists in Base before sweep");
+
+  assert.ok(sweepFormsRetention, "FORMS_RETENTION_SWEEP must be provided by forms module");
+  const swept = await sweepFormsRetention!("default", Date.now() + 400 * 86_400_000);
+  assert.ok(swept.purged >= 1, `expected locked expired response to be purged, got ${JSON.stringify(swept)}`);
+  const baseAfterSweep = await ok<{ records: { id: string }[] }>("office.base.read", { id: expiredQuizForm.baseFileId, table: expiredQuizForm.tableId }, ada);
+  assert.equal(
+    baseAfterSweep.records.some((r) => r.id === expSub.response.baseRecordId),
+    false,
+    "expired locked response PII MUST be removed from the Univer Base smart table during sweepRetention",
+  );
+  const respListAfterSweep = await ok<{ responses: { id: string }[] }>("forms.response.list", { formId: expiredQuizForm.id }, ada);
+  assert.equal(respListAfterSweep.responses.some((r) => r.id === expSub.response.id), false, "purged response removed from Forms DB");
 });

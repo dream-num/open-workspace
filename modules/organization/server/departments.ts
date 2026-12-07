@@ -12,11 +12,13 @@ import {
 } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, type Member } from "@open-workspace/core/organization";
+import { scimSettingKeys } from "@open-workspace/core/scim";
 import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
+import { isScimProvisioning, type AccountProvisioning } from "@open-workspace/server-core/scim";
 import {
   activeAdminScopesFor, coveredDepartmentIds, isOrgAdmin, matchDepartmentAdmin, matchDepartmentMoveAdmin,
   privilegesOnDepartment, requireOrgOrDepartmentAdmin, requireOrgOrMemberAdmin,
@@ -229,6 +231,7 @@ export function createDepartments(options: {
   audit?: AuditRepository;
   memberNews?: MemberNews;
   chatSpaces?: () => DepartmentChatSpaces | undefined;
+  provisioning?: () => AccountProvisioning | undefined;
   log?: (error: unknown) => void;
   now?: () => number;
 }): {
@@ -239,8 +242,25 @@ export function createDepartments(options: {
     input: ScimEnterpriseUserInput | Record<string, unknown>,
   ) => Promise<{ primaryDepartmentId: string | null; managerId: string | null; title?: string; employeeId?: string; costCenter?: string }>;
 } {
-  const { repository, configuration, events, audit, memberNews, chatSpaces, log } = options;
+  const { repository, configuration, events, audit, memberNews, chatSpaces, provisioning, log } = options;
   const clock = options.now ?? Date.now;
+
+  async function isDepartmentTreeScimOwned(context: ExecutionContext): Promise<boolean> {
+    if (context.actor.kind === "system" || isScimProvisioning(context) || !configuration) return false;
+    const owned = await configuration.value<boolean>(scimSettingKeys.ownsDepartmentTree, { organization: context.workspace });
+    if (!owned) return false;
+    const prov = provisioning?.();
+    if (prov?.hasActiveScimConnection) {
+      return prov.hasActiveScimConnection(context.workspace, clock());
+    }
+    return true;
+  }
+
+  function assertManualDepartmentEditAllowed(scimOwned: boolean): void {
+    if (scimOwned) {
+      throw new WorkspaceError("conflict", "Department tree is managed by SCIM provisioning.");
+    }
+  }
 
   async function depthLimit(workspace: string): Promise<number> {
     if (!configuration) return DEFAULT_DEPARTMENT_DEPTH_LIMIT;
@@ -315,6 +335,7 @@ export function createDepartments(options: {
         const parentId = input.parentId ?? null;
         const sortOrder = input.sortOrder ?? 0;
         const limit = await depthLimit(context.workspace);
+        const scimOwned = await isDepartmentTreeScimOwned(context);
         const now = clock();
 
         return repository.atomically(async (store) => {
@@ -327,6 +348,7 @@ export function createDepartments(options: {
             }
             noteAudit(context, { adminScope: matched });
           }
+          assertManualDepartmentEditAllowed(scimOwned);
           const all = await store.departments(context.workspace, { includeArchived: true });
           const parent = parentId ? all.find((entry) => entry.id === parentId) : undefined;
           if (parentId !== null) {
@@ -377,6 +399,7 @@ export function createDepartments(options: {
       definition: departmentCapabilities.update,
       async run(rawInput, context): Promise<Department> {
         const input = rawInput as { id: string; name?: string; code?: string | null; sortOrder?: number; headIds?: string[]; expectedVersion?: number };
+        const scimOwned = await isDepartmentTreeScimOwned(context);
         const now = clock();
 
         const updated = await repository.atomically(async (store) => {
@@ -384,6 +407,7 @@ export function createDepartments(options: {
             store, context, input.id, "departments.manage",
             "Only organization administrators or department administrators with departments.manage over this department can update it.",
           );
+          assertManualDepartmentEditAllowed(scimOwned);
           const all = await store.departments(context.workspace, { includeArchived: true });
           const target = all.find((entry) => entry.id === input.id);
           if (!target) throw new WorkspaceError("not_found", "There is no such department in this organization.");
@@ -477,6 +501,7 @@ export function createDepartments(options: {
       async run(rawInput, context): Promise<Department> {
         const input = rawInput as { id: string; parentId: string | null; sortOrder?: number; expectedVersion?: number };
         const limit = await depthLimit(context.workspace);
+        const scimOwned = await isDepartmentTreeScimOwned(context);
         const now = clock();
         let notifyKeys: string[] = [];
         let touchedForSpaces: string[] = [];
@@ -493,6 +518,7 @@ export function createDepartments(options: {
             }
             noteAudit(context, { adminScope: matched });
           }
+          assertManualDepartmentEditAllowed(scimOwned);
           if (!target) throw new WorkspaceError("not_found", "There is no such department in this organization.");
           if (target.state !== "active") throw new WorkspaceError("conflict", "Archived departments cannot be moved.");
           if (input.expectedVersion !== undefined && target.version !== input.expectedVersion) {
@@ -610,6 +636,7 @@ export function createDepartments(options: {
       definition: departmentCapabilities.archive,
       async run(rawInput, context): Promise<Department> {
         const input = rawInput as { id: string; expectedVersion?: number };
+        const scimOwned = await isDepartmentTreeScimOwned(context);
         const now = clock();
 
         return repository.atomically(async (store) => {
@@ -617,6 +644,7 @@ export function createDepartments(options: {
             store, context, input.id, "departments.manage",
             "Only organization administrators or department administrators with departments.manage over this department can archive it.",
           );
+          assertManualDepartmentEditAllowed(scimOwned);
           const all = await store.departments(context.workspace, { includeArchived: true });
           const target = all.find((entry) => entry.id === input.id);
           if (!target) throw new WorkspaceError("not_found", "There is no such department in this organization.");
@@ -1227,6 +1255,7 @@ export function createDepartments(options: {
             throw new WorkspaceError("forbidden", "Only organization administrators or delegated department administrators can import departments.");
           }
         }
+        const scimOwned = await isDepartmentTreeScimOwned(context);
         const imported = await runCsvDepartmentImport({
           repository,
           configuration,
@@ -1239,6 +1268,7 @@ export function createDepartments(options: {
           context,
           csv: input.csv,
           dryRun,
+          scimOwned,
         });
         noteAudit(context, {
           service: "organization",

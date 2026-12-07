@@ -90,6 +90,15 @@ export function memoryApprovals(): ApprovalsRepository {
         .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
       return list.slice(0, filter.limit ?? 200).map(clone);
     },
+    async listRequestsSyncedToBase(workspaceId, baseFileId) {
+      return [...requests.values()]
+        .filter((r) => {
+          if (r.workspaceId !== workspaceId) return false;
+          const syncMap = r.resolvedChain?.reportingSync as Record<string, unknown> | undefined;
+          return Boolean(syncMap && Object.hasOwn(syncMap, baseFileId));
+        })
+        .map(clone);
+    },
     async getRequest(workspaceId, id) {
       const found = requests.get(k(workspaceId, id));
       return found ? clone(found) : undefined;

@@ -11,13 +11,14 @@ import {
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { orgRoleEvents, type OrganizationRole, type OrganizationRoleHolder, type OrganizationRoleScope } from "@open-workspace/core/org-roles";
 import { administers, workspaceRoles, type Member, type MembershipState, type WorkspaceRole } from "@open-workspace/core/organization";
+import { scimSettingKeys } from "@open-workspace/core/scim";
 import { isUnrestrictedOrgAdmin, originalWorkspaceRole, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
-import type { AccountProvisioning } from "@open-workspace/server-core/scim";
+import { isScimProvisioning, type AccountProvisioning } from "@open-workspace/server-core/scim";
 import { assertCanModifyRoleAssignedGroup } from "./admin-scopes.ts";
 import { syncDepartmentGroups, syncLinkedChatSpaces } from "./department-sync.ts";
 import { syncDynamicGroups } from "./dynamic-groups.ts";
@@ -124,6 +125,11 @@ export function memberCsvImportCapabilities(options: {
       const dryRun = input.dryRun !== false;
       const createDepartments = input.createDepartments !== false;
       const createGroups = input.createGroups !== false;
+      const scimOwned = !isScimProvisioning(context) && context.actor.kind !== "system" && Boolean(
+        configuration
+        && (await configuration.value<boolean>(scimSettingKeys.ownsDepartmentTree, { organization: context.workspace }).catch(() => false))
+        && (!provisioning()?.hasActiveScimConnection || await provisioning()!.hasActiveScimConnection!(context.workspace, Date.now())),
+      );
       const isOwner = originalWorkspaceRole(context) === "owner" || context.scopes.includes("admin");
       const fullAdmin = isUnrestrictedOrgAdmin(context) || Boolean(await adminPrivileges?.isUnrestrictedAdmin(context));
 
@@ -308,10 +314,18 @@ export function memberCsvImportCapabilities(options: {
           departmentDisplay = formatDepartmentPath(departmentSegments);
           for (let depth = 1; depth <= departmentSegments.length; depth++) {
             const subPath = formatDepartmentPath(departmentSegments.slice(0, depth));
-            if (!knownDeptPaths.has(subPath.toLowerCase()) && !createDepartments) {
-              recordError(`Department "${subPath}" does not exist and createDepartments is disabled.`);
-              departmentSegments = undefined;
-              break;
+            if (!knownDeptPaths.has(subPath.toLowerCase())) {
+              if (!createDepartments) {
+                recordError(`Department "${subPath}" does not exist and createDepartments is disabled.`);
+                departmentSegments = undefined;
+                break;
+              }
+              if (scimOwned) {
+                if (!dryRun) throw new WorkspaceError("conflict", "Department tree is managed by SCIM provisioning.");
+                recordError("Department tree is managed by SCIM provisioning.");
+                departmentSegments = undefined;
+                break;
+              }
             }
           }
           if (departmentSegments === undefined) continue;
@@ -402,10 +416,18 @@ export function memberCsvImportCapabilities(options: {
                 break;
               }
               const display = formatDepartmentPath(segs);
-              if (!knownDeptPaths.has(display.toLowerCase()) && !createDepartments) {
-                recordError(`Department "${display}" for organization role "${foundRole.name}" does not exist.`);
-                orgRoleFailed = true;
-                break;
+              if (!knownDeptPaths.has(display.toLowerCase())) {
+                if (!createDepartments) {
+                  recordError(`Department "${display}" for organization role "${foundRole.name}" does not exist.`);
+                  orgRoleFailed = true;
+                  break;
+                }
+                if (scimOwned) {
+                  if (!dryRun) throw new WorkspaceError("conflict", "Department tree is managed by SCIM provisioning.");
+                  recordError("Department tree is managed by SCIM provisioning.");
+                  orgRoleFailed = true;
+                  break;
+                }
               }
               parsedOrgRoles.push({ role: foundRole, departmentPath: display, departmentSegments: segs, scope });
             }
@@ -797,7 +819,14 @@ export function memberCsvImportCapabilities(options: {
               const currentDepts = await store.memberDepartments(context.workspace, userId);
               let nextPrimaryDept = currentDepts.primaryDepartmentId;
               if (item.departmentSegments) {
-                const { departmentId, createdPaths, createdDepartments } = await ensureDepartmentPath(store, context.workspace, item.departmentSegments, depthLimit, now, createDepartments);
+                const { departmentId, createdPaths, createdDepartments } = await ensureDepartmentPath(
+                  store, context.workspace, item.departmentSegments, depthLimit, now, createDepartments && !scimOwned,
+                ).catch((error: unknown) => {
+                  if (scimOwned && createDepartments && error instanceof WorkspaceError && error.code === "not_found") {
+                    throw new WorkspaceError("conflict", "Department tree is managed by SCIM provisioning.");
+                  }
+                  throw error;
+                });
                 for (const createdPath of createdPaths) {
                   if (!appliedDepartmentsCreated.includes(createdPath)) appliedDepartmentsCreated.push(createdPath);
                 }
@@ -860,7 +889,14 @@ export function memberCsvImportCapabilities(options: {
                   if (spec.departmentPath === "/") {
                     targetDeptId = null;
                   } else if (spec.departmentSegments) {
-                    const ensured = await ensureDepartmentPath(store, context.workspace, spec.departmentSegments, depthLimit, now, createDepartments);
+                    const ensured = await ensureDepartmentPath(
+                      store, context.workspace, spec.departmentSegments, depthLimit, now, createDepartments && !scimOwned,
+                    ).catch((error: unknown) => {
+                      if (scimOwned && createDepartments && error instanceof WorkspaceError && error.code === "not_found") {
+                        throw new WorkspaceError("conflict", "Department tree is managed by SCIM provisioning.");
+                      }
+                      throw error;
+                    });
                     targetDeptId = ensured.departmentId;
                     for (const createdPath of ensured.createdPaths) {
                       if (!appliedDepartmentsCreated.includes(createdPath)) appliedDepartmentsCreated.push(createdPath);

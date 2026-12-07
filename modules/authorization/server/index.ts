@@ -182,6 +182,7 @@ export const authorization: ServerModule = {
         description: "Inspects and exports cross-app access reviews by person or by group, organization role, department, or admin role.",
         acts: ["read", "export"],
         resourceKinds: ["authorization.review"],
+        capabilities: ["admin.role.list"],
         departmentScopable: false,
       },
     ],

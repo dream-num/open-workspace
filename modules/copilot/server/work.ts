@@ -29,6 +29,7 @@ import { actedResource, reversibleAct } from "@open-workspace/server-core/undo";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { MeetingMinutesSource } from "@open-workspace/server-core/call-permissions";
 import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
+import type { PendingChangesPort } from "@open-workspace/server-core/pending-changes";
 import { firstDayNoteTexts, issuedFirstHourRequest, personalUpload, withinFirstHour } from "./first-hour.ts";
 import { invitationEntered, type InvitationDestination } from "@open-workspace/core/organization";
 import { fileSavedEvent } from "@open-workspace/core/files";
@@ -118,12 +119,25 @@ export const workSettings: ServerConfigDefinition[] = [
   },
 ];
 
+const WAKE_LAYER_RANK: Record<string, number> = {
+  default: 0,
+  file: 1,
+  environment: 2,
+  installation: 3,
+  organization: 4,
+  department: 5,
+  group: 6,
+  user: 7,
+};
+
 /**
- * Enforces Part K.7 wake interval narrowing rules on BOTH `copilot.agentWakeMinutes` and `copilot.agentWakeSchedule`:
- * - Resolves `copilot.agentWakeMinMinutes` against the full `at` (preserving `at.user`, department chains, and groups)
- *   so no lower scope can bypass a floor set above it.
+ * Enforces Part K.7 wake interval narrowing rules on `copilot.agentWakeMinutes`, `copilot.agentWakeSchedule`,
+ * and `copilot.agentWakeMinMinutes`:
+ * - Enforces cross-setting locks at write time so locking either wake key blocks overriding its sibling at lower scopes.
+ * - Prevents a lower scope from lowering `copilot.agentWakeMinMinutes` below its parent cadence unless an ancestor at or
+ *   above the parent schedule explicitly set `copilot.agentWakeMinMinutes`.
  * - For `department`, `group`, and `user` scopes, refuses choosing a more frequent interval than the effective parent
- *   interval unless a higher scope explicitly allowed faster checks via `copilot.agentWakeMinMinutes`.
+ *   interval unless a higher scope at or above the parent schedule explicitly allowed faster checks via `copilot.agentWakeMinMinutes`.
  */
 export async function validateWakeChange(
   scope: ConfigScope,
@@ -132,28 +146,67 @@ export async function validateWakeChange(
   reader: ConfigReader,
 ): Promise<void> {
   const candidates: { key: string; minutes: number }[] = [];
+  let newMinMinutes: number | undefined;
+  let touchesScheduleOrMinutes = false;
   for (const entry of changes) {
-    if (entry.key === WAKE_MINUTES_SETTING && typeof entry.state.value === "number") {
-      candidates.push({ key: WAKE_MINUTES_SETTING, minutes: entry.state.value });
-    } else if (entry.key === WAKE_SCHEDULE_SETTING && typeof entry.state.value === "string") {
-      candidates.push({ key: WAKE_SCHEDULE_SETTING, minutes: repeatIntervalMinutes(entry.state.value) });
+    if (entry.key === WAKE_MINUTES_SETTING) {
+      touchesScheduleOrMinutes = true;
+      if (typeof entry.state.value === "number") candidates.push({ key: WAKE_MINUTES_SETTING, minutes: entry.state.value });
+    } else if (entry.key === WAKE_SCHEDULE_SETTING) {
+      touchesScheduleOrMinutes = true;
+      if (typeof entry.state.value === "string") candidates.push({ key: WAKE_SCHEDULE_SETTING, minutes: repeatIntervalMinutes(entry.state.value) });
+    } else if (entry.key === WAKE_MIN_MINUTES_SETTING && typeof entry.state.value === "number") {
+      newMinMinutes = entry.state.value;
     }
   }
-  if (!candidates.length) return;
+  if (!touchesScheduleOrMinutes && newMinMinutes === undefined) return;
 
-  // Resolve full floor (including user's department chain & groups) and strict parent floor above `scope`.
-  const effectiveMin = await reader.resolve(WAKE_MIN_MINUTES_SETTING, at);
-  const parentMin = await reader.resolve(WAKE_MIN_MINUTES_SETTING, at, scope);
-  const parentSchedule = scope !== "organization" ? await reader.resolve(WAKE_SCHEDULE_SETTING, at, scope) : undefined;
+  // Resolve strict parent values above `scope` and full effective floor.
+  const [effectiveMin, parentMin, parentSchedule, parentMinutesKey] = await Promise.all([
+    reader.resolve(WAKE_MIN_MINUTES_SETTING, at),
+    reader.resolve(WAKE_MIN_MINUTES_SETTING, at, scope),
+    scope !== "organization" ? reader.resolve(WAKE_SCHEDULE_SETTING, at, scope) : Promise.resolve(undefined),
+    scope !== "organization" ? reader.resolve(WAKE_MINUTES_SETTING, at, scope) : Promise.resolve(undefined),
+  ]);
+
+  // Enforce cross-setting lock symmetry at write time: a lock on either wake key blocks writing the sibling at lower scopes.
+  if (touchesScheduleOrMinutes && scope !== "organization") {
+    const crossLock = parentSchedule?.locked ?? parentMinutesKey?.locked;
+    if (crossLock) {
+      throw new WorkspaceError(
+        "forbidden",
+        `Wake schedule is locked by the ${crossLock.by}${crossLock.reason ? `: ${crossLock.reason}` : ""}.`,
+      );
+    }
+  }
+
   const parentMinutes = typeof parentSchedule?.value === "string"
     ? repeatIntervalMinutes(parentSchedule.value)
     : workDefaults.wakeMinutes;
+  // Require the scope that explicitly configured `agentWakeMinMinutes` to be at or above the scope that set `parentSchedule`.
+  const parentMinRank = WAKE_LAYER_RANK[parentMin.source] ?? 0;
+  const parentSchedRank = WAKE_LAYER_RANK[parentSchedule?.source ?? "default"] ?? 0;
+  const parentMinAuthorizesFaster = parentMin.source !== "default"
+    && (parentSchedRank === 0 || parentMinRank <= parentSchedRank);
+
+  // Prevent a department/group from weakening an org/ancestor cadence by writing a lower `copilot.agentWakeMinMinutes`.
+  if (newMinMinutes !== undefined && scope !== "organization") {
+    if (!parentMinAuthorizesFaster && newMinMinutes < parentMinutes) {
+      throw new WorkspaceError(
+        "forbidden",
+        `${WAKE_MIN_MINUTES_SETTING} at ${scope} scope cannot be set below the parent wake interval (${parentMinutes} minutes) unless a higher scope explicitly lowered ${WAKE_MIN_MINUTES_SETTING}.`,
+      );
+    }
+  }
 
   for (const { key, minutes: candidate } of candidates) {
     if (effectiveMin.source !== "default" && typeof effectiveMin.value === "number" && candidate < effectiveMin.value) {
       throw new WorkspaceError("forbidden", `${key} cannot be faster than ${effectiveMin.value} minutes (set by ${effectiveMin.source} via ${WAKE_MIN_MINUTES_SETTING}).`);
     }
-    if (scope !== "organization" && parentMin.source === "default" && candidate < parentMinutes) {
+    if (newMinMinutes !== undefined && candidate < newMinMinutes) {
+      throw new WorkspaceError("forbidden", `${key} cannot be faster than ${newMinMinutes} minutes (${WAKE_MIN_MINUTES_SETTING}).`);
+    }
+    if (scope !== "organization" && !parentMinAuthorizesFaster && candidate < parentMinutes) {
       throw new WorkspaceError("forbidden", `A lower scope (${scope}) may choose a less frequent wake interval (>= ${parentMinutes} minutes), not more frequent, unless a higher level allows faster checks via ${WAKE_MIN_MINUTES_SETTING}.`);
     }
   }
@@ -213,6 +266,7 @@ export interface WorkOptions {
   localize?: LocalizationResolver;
   time?: ITimeService;
   emergencyStop?: EmergencyStopPort;
+  pendingChanges?: Pick<PendingChangesPort, "checkContentSource">;
   ensureConversationAgent?(context: ExecutionContext): Promise<{ id: string }>;
   now?: () => number;
 }
@@ -698,6 +752,16 @@ export function createWork(options: WorkOptions) {
       if (!agent || !file) return;
       const ruled = await registry.agentDecision(acting, { id: "drive.file.update", effect: "write" });
       if (ruled.decision === "forbidden" || !withinFirstHour(agent.createdAt, input.happened, now())) return;
+      if (options.pendingChanges) {
+        const checked = await options.pendingChanges.checkContentSource(acting, {
+          sourceKind: FILE_RESOURCE,
+          sourceId: file.id,
+          text: file.name,
+          outsideOrg: false,
+          sourceLabel: file.name,
+        }).catch(() => ({ allowed: true }));
+        if (!checked.allowed) return;
+      }
       title = `Star “${file.name}”`;
     }
     const source = { workspace: context.workspace, type: FILE_RESOURCE, id: input.id };
@@ -870,7 +934,27 @@ export function createWork(options: WorkOptions) {
       const minutes = items.filter(item => item.source.kind === "event" && item.source.name === "minutes.summary.ready");
       const highlights = items.filter(item => item.source.kind === "event" && item.source.name === chatNotification);
       await deliverHighlights(context, highlights, agent, work, input.reason === "person");
-      const changed = items.filter(item => item.source.kind !== "person" && item.source.name !== "minutes.summary.ready" && item.source.name !== chatNotification);
+      const rawChanged = items.filter(item => item.source.kind !== "person" && item.source.name !== "minutes.summary.ready" && item.source.name !== chatNotification);
+      const changed: StoredInboxItem[] = [];
+      const blockedInboxIds: string[] = [];
+      for (const item of rawChanged) {
+        if (options.pendingChanges) {
+          const checked = await options.pendingChanges.checkContentSource(context, {
+            sourceKind: item.source.resource?.type ?? item.source.name ?? item.source.kind,
+            sourceId: item.source.resource?.id ?? item.source.id ?? item.id,
+            text: item.text,
+            outsideOrg: false,
+          }).catch(() => ({ allowed: true }));
+          if (!checked.allowed) {
+            blockedInboxIds.push(item.id);
+            continue;
+          }
+        }
+        changed.push(item);
+      }
+      if (blockedInboxIds.length) {
+        await repository.takeInbox(workspace, person, blockedInboxIds);
+      }
       // Each piece of work is let go once it was dealt with, so that a wake cut short does none of it twice.
       const prompts: { prompt: string; source: WorkSource; items: string[] }[] = asked.map((item) => ({ prompt: item.text, source: item.source, items: [item.id] }));
       for (const item of minutes) {
@@ -1315,13 +1399,97 @@ export function createWork(options: WorkOptions) {
       }
     },
 
+    /** Reads the caller's personal wake cadence, effective schedule, floor, and lock state (Part K.7). */
+    async wakeSettings(context: ExecutionContext) {
+      personOnly(context);
+      if (context.role === "guest") {
+        throw new WorkspaceError("forbidden", "Guests do not have a personal Workspace Agent wake schedule.");
+      }
+      const target = at(context);
+      const [effectiveSched, effectiveMin, ownMin] = await Promise.all([
+        configuration.resolve(WAKE_SCHEDULE_SETTING, target),
+        configuration.resolve(WAKE_MIN_MINUTES_SETTING, target),
+        configuration.stored(WAKE_MINUTES_SETTING, "user", target),
+      ]);
+      const scheduleValue = typeof effectiveSched.value === "string" ? effectiveSched.value : `FREQ=MINUTELY;INTERVAL=${workDefaults.wakeMinutes}`;
+      const effectiveMinutes = repeatIntervalMinutes(scheduleValue);
+      const minMinutes = typeof effectiveMin.value === "number" ? effectiveMin.value : workDefaults.wakeMinutes;
+      const locked = effectiveSched.locked && effectiveSched.locked.by !== "user"
+        ? { by: effectiveSched.locked.by, reason: effectiveSched.locked.reason }
+        : undefined;
+      return {
+        effectiveSchedule: scheduleValue,
+        effectiveMinutes,
+        source: effectiveSched.source,
+        ...(typeof ownMin.value === "number" ? { ownMinutes: ownMin.value } : {}),
+        ownVersion: ownMin.version,
+        minMinutes,
+        minSource: effectiveMin.source,
+        ...(locked ? { locked } : {}),
+      };
+    },
+
+    /** Updates or clears the caller's personal `copilot.agentWakeMinutes` setting (Part K.7). */
+    async setPersonalWake(context: ExecutionContext, input: { wakeMinutes: number | null; expectedVersion: number }) {
+      personOnly(context);
+      if (context.role === "guest") {
+        throw new WorkspaceError("forbidden", "Guests do not have a personal Workspace Agent wake schedule.");
+      }
+      if (input.wakeMinutes !== null && (!Number.isInteger(input.wakeMinutes) || input.wakeMinutes < 1 || input.wakeMinutes > 1440)) {
+        throw new WorkspaceError("invalid_input", "wakeMinutes must be an integer between 1 and 1440, or null to inherit.");
+      }
+      const target = at(context);
+      const precheckSched = await configuration.resolve(WAKE_SCHEDULE_SETTING, target);
+      if (precheckSched.locked && precheckSched.locked.by !== "user") {
+        throw new WorkspaceError(
+          "forbidden",
+          `Your wake schedule is locked by the ${precheckSched.locked.by}${precheckSched.locked.reason ? `: ${precheckSched.locked.reason}` : ""}.`,
+        );
+      }
+      await configuration.change(
+        WAKE_MINUTES_SETTING,
+        "user",
+        target,
+        {
+          ...(input.wakeMinutes !== null ? { value: input.wakeMinutes } : {}),
+          expectedVersion: input.expectedVersion,
+          actor: context.actor.id,
+        },
+        context,
+      );
+      await plan(context, now(), false).catch(() => undefined);
+      const [effectiveSched, effectiveMin, ownMin] = await Promise.all([
+        configuration.resolve(WAKE_SCHEDULE_SETTING, target),
+        configuration.resolve(WAKE_MIN_MINUTES_SETTING, target),
+        configuration.stored(WAKE_MINUTES_SETTING, "user", target),
+      ]);
+      const scheduleValue = typeof effectiveSched.value === "string" ? effectiveSched.value : `FREQ=MINUTELY;INTERVAL=${workDefaults.wakeMinutes}`;
+      const locked = effectiveSched.locked && effectiveSched.locked.by !== "user"
+        ? { by: effectiveSched.locked.by, reason: effectiveSched.locked.reason }
+        : undefined;
+      return {
+        effectiveSchedule: scheduleValue,
+        effectiveMinutes: repeatIntervalMinutes(scheduleValue),
+        source: effectiveSched.source,
+        ...(typeof ownMin.value === "number" ? { ownMinutes: ownMin.value } : {}),
+        ownVersion: ownMin.version,
+        minMinutes: typeof effectiveMin.value === "number" ? effectiveMin.value : workDefaults.wakeMinutes,
+        minSource: effectiveMin.source,
+        ...(locked ? { locked } : {}),
+      };
+    },
+
     /** Estimates monthly model spend and queue load before saving a wake interval or concurrency change (K.7). */
     async previewWake(
       context: ExecutionContext,
       input: { scope?: "organization" | "department" | "group" | "person"; targetId?: string; wakeMinutes: number; concurrency?: number },
     ): Promise<WakePreview> {
       const scope = input.scope ?? "organization";
-      if (scope !== "person") {
+      if (scope === "person") {
+        if (context.role === "guest") {
+          throw new WorkspaceError("forbidden", "Guests do not have a personal Workspace Agent wake schedule.");
+        }
+      } else {
         if (context.delegation && !context.delegation.administer) {
           throw new WorkspaceError("forbidden", "This app was not granted permission to preview organization, department, or group wake capacity.");
         }

@@ -15,11 +15,11 @@ import type { EventDefinition } from "./event.ts";
 export const RETENTION_RESOURCE = "admin.retention";
 
 /** Apps governed by retention rules and legal holds; `all` covers every app in the organization. */
-export const retentionApps = ["chat", "mail", "drive", "calendar", "meet", "approvals", "all"] as const;
+export const retentionApps = ["chat", "mail", "drive", "calendar", "meet", "approvals", "forms", "all"] as const;
 export type RetentionApp = typeof retentionApps[number];
 
 /** Concrete apps evaluated when checking whether a resource may be deleted by policy. */
-export const retentionCheckApps = ["chat", "mail", "drive", "calendar", "meet", "approvals"] as const;
+export const retentionCheckApps = ["chat", "mail", "drive", "calendar", "meet", "approvals", "forms"] as const;
 export type RetentionCheckApp = typeof retentionCheckApps[number];
 
 /** Actions a retention rule performs: `expire` allows policy deletion after `retentionDays`; `keep` prevents deletion. */

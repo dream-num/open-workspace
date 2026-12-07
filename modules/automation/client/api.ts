@@ -1,3 +1,4 @@
+import { adminPrivilegeIds, type AdminMeResult } from "@open-workspace/core/admin-roles";
 import { flowOperations } from "@open-workspace/automation-contracts";
 import { ownMentionCapabilities, type OwnMentionSource } from "@open-workspace/core/chat-platform-installations";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -158,7 +159,29 @@ export const api = {
   deleteWebhook: (id: string) => callCapability<{ deleted: string }>("automation.webhook.delete", { id }),
   serviceAccounts: () => callCapability<{ accounts: ServiceAccount[] }>(serviceAccountCapabilities.list.id)
     .then((result) => result.accounts.filter((account) => account.state === "active"), () => [] as ServiceAccount[]),
+  adminMe: () => callCapability<AdminMeResult>("admin.me"),
 };
+
+/** Reads the caller's BP57 administrative privileges from the admin-me capability (never raw administers(role)). */
+export function useAutomationAdminPrivileges() {
+  const [me, setMe] = useState<AdminMeResult>();
+  useEffect(() => {
+    let alive = true;
+    void api.adminMe().then(
+      (res) => { if (alive) setMe(res); },
+      () => { if (alive) setMe(undefined); },
+    );
+    return () => { alive = false; };
+  }, []);
+  const isUnrestrictedAdmin = Boolean(me?.isUnrestrictedAdmin);
+  const privileges = me?.privileges ?? [];
+  return {
+    me,
+    isUnrestrictedAdmin,
+    canManageFlows: isUnrestrictedAdmin || privileges.includes(adminPrivilegeIds.automationFlowsManage) || privileges.includes(adminPrivilegeIds.adminServicesManage),
+    canManageConnections: isUnrestrictedAdmin || privileges.includes(adminPrivilegeIds.automationConnectionsManage),
+  };
+}
 
 /** An answer read when a page opens and again on `reload`; a newer reading wins over an older one. */
 export function useLoaded<T>(load: () => Promise<T>, keys: unknown[]) {

@@ -28,6 +28,8 @@ export interface Notifications {
   notify(context: ExecutionContext, request: NotificationRequest): Promise<{ told: string[] }>;
   /** Takes back what was told under `key` and not read yet, as when a message is removed: gone from the lists, nothing more sent. */
   withdraw(context: ExecutionContext, key: string): Promise<void>;
+  /** Records a K.3 priority reaction signal (for example, an ignored/expired pending change) so personal attention priority adapts over time. */
+  recordAttentionReaction?(workspace: string, userId: string, kind: string, reaction: "ignore" | "snooze" | "quick_act"): Promise<void>;
 }
 
 /** The notifications module provides it. */
@@ -37,6 +39,10 @@ export const NOTIFICATIONS = token<Notifications>("workspace.notifications", "te
 export interface AttentionGuardrailSummary {
   p0PerPersonPerDay: number;
   discardRate: number;
+  avgTimeToDecisionMs: number | null;
+  cardConfirmRate: number | null;
+  escalationRate: number;
+  detailOpenRate: number | null;
   sampleCount: number;
 }
 

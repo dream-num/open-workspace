@@ -10,6 +10,7 @@ import {
 import { sessionSettingKeys } from "@open-workspace/core/session-control";
 import { transportSettingKeys } from "@open-workspace/core/transport";
 import { trustedDomainSettingKeys } from "@open-workspace/core/trusted-domains";
+import { grantedAdminPrivilege } from "@open-workspace/server-core/admin-roles";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Config } from "@open-workspace/server-core/config";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -49,7 +50,7 @@ export function securityPostureCapabilities(options: SecurityPostureOptions): Ca
   return [{
     definition: securityPostureCapability,
     run: async (rawInput, context: ExecutionContext): Promise<SecurityPostureReport> => {
-      if (!administers(context.role) && !context.scopes.includes("admin")) {
+      if (!administers(context.role) && !context.scopes.includes("admin") && !grantedAdminPrivilege(context)) {
         throw new WorkspaceError("forbidden", "Only organization administrators can view security posture recommendations.");
       }
       const input = (rawInput ?? {}) as { category?: PostureCategory; severity?: PostureSeverity };

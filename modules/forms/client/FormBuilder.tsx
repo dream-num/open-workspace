@@ -453,21 +453,148 @@ export function FormBuilder({ form, canEdit, onSaved }: FormBuilderProps) {
                         </div>
                       ))}
                       {canEdit && (
-                        <button
-                          type="button"
-                          className="fm-btn fm-btn-sm"
-                          style={{ width: "fit-content" }}
-                          onClick={() =>
-                            updateQuestion(q.id, {
-                              options: [
-                                ...(q.options ?? []),
-                                { id: nextId("opt"), label: t("forms.builder.optionDefault", { num: String((q.options?.length ?? 0) + 1) }) },
-                              ],
-                            })
-                          }
-                        >
-                          <Plus size={12} /> {t("forms.builder.addOption")}
-                        </button>
+                        <div className="fm-row" style={{ flexWrap: "wrap", gap: 12 }}>
+                          <button
+                            type="button"
+                            className="fm-btn fm-btn-sm"
+                            style={{ width: "fit-content" }}
+                            onClick={() =>
+                              updateQuestion(q.id, {
+                                options: [
+                                  ...(q.options ?? []),
+                                  { id: nextId("opt"), label: t("forms.builder.optionDefault", { num: String((q.options?.length ?? 0) + 1) }) },
+                                ],
+                              })
+                            }
+                          >
+                            <Plus size={12} /> {t("forms.builder.addOption")}
+                          </button>
+                          <label className="fm-toggle">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(q.allowOther)}
+                              onChange={(e) => updateQuestion(q.id, { allowOther: e.target.checked })}
+                            />
+                            <span>{t("forms.builder.allowOther")}</span>
+                          </label>
+                          <label className="fm-toggle">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(q.shuffleOptions)}
+                              onChange={(e) => updateQuestion(q.id, { shuffleOptions: e.target.checked })}
+                            />
+                            <span>{t("forms.builder.shuffleOptions")}</span>
+                          </label>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(q.type === "multiple_choice_grid" || q.type === "checkbox_grid") && (
+                    <div className="fm-col" style={{ gap: 8 }}>
+                      <div className="fm-row" style={{ alignItems: "flex-start", gap: 16, flexWrap: "wrap" }}>
+                        <div className="fm-col" style={{ flex: 1, minWidth: 180, gap: 6 }}>
+                          <strong style={{ fontSize: 12 }}>{t("forms.builder.gridRows")}</strong>
+                          {(q.gridRows ?? []).map((row, rIdx) => (
+                            <div key={row.id} className="fm-row">
+                              <input
+                                className="fm-input"
+                                value={row.label}
+                                disabled={!canEdit}
+                                onChange={(e) => {
+                                  const next = [...(q.gridRows ?? [])];
+                                  next[rIdx] = { ...row, label: e.target.value };
+                                  updateQuestion(q.id, { gridRows: next });
+                                }}
+                              />
+                              {canEdit && (q.gridRows?.length ?? 0) > 1 && (
+                                <button
+                                  type="button"
+                                  className="fm-btn fm-btn-sm fm-btn-danger"
+                                  aria-label={t("forms.builder.removeGridRow")}
+                                  onClick={() => updateQuestion(q.id, { gridRows: (q.gridRows ?? []).filter((x) => x.id !== row.id) })}
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                          {canEdit && (
+                            <button
+                              type="button"
+                              className="fm-btn fm-btn-sm"
+                              style={{ width: "fit-content" }}
+                              onClick={() =>
+                                updateQuestion(q.id, {
+                                  gridRows: [
+                                    ...(q.gridRows ?? []),
+                                    { id: nextId("row"), label: t("forms.builder.gridRowDefault", { num: String((q.gridRows?.length ?? 0) + 1) }) },
+                                  ],
+                                })
+                              }
+                            >
+                              <Plus size={12} /> {t("forms.builder.addGridRow")}
+                            </button>
+                          )}
+                        </div>
+                        <div className="fm-col" style={{ flex: 1, minWidth: 180, gap: 6 }}>
+                          <strong style={{ fontSize: 12 }}>{t("forms.builder.gridColumns")}</strong>
+                          {(q.gridColumns ?? []).map((col, cIdx) => (
+                            <div key={col.id} className="fm-row">
+                              <input
+                                className="fm-input"
+                                value={col.label}
+                                disabled={!canEdit}
+                                onChange={(e) => {
+                                  const next = [...(q.gridColumns ?? [])];
+                                  next[cIdx] = { ...col, label: e.target.value };
+                                  updateQuestion(q.id, { gridColumns: next });
+                                }}
+                              />
+                              {canEdit && (q.gridColumns?.length ?? 0) > 1 && (
+                                <button
+                                  type="button"
+                                  className="fm-btn fm-btn-sm fm-btn-danger"
+                                  aria-label={t("forms.builder.removeGridCol")}
+                                  onClick={() => updateQuestion(q.id, { gridColumns: (q.gridColumns ?? []).filter((x) => x.id !== col.id) })}
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                          {canEdit && (
+                            <button
+                              type="button"
+                              className="fm-btn fm-btn-sm"
+                              style={{ width: "fit-content" }}
+                              onClick={() =>
+                                updateQuestion(q.id, {
+                                  gridColumns: [
+                                    ...(q.gridColumns ?? []),
+                                    { id: nextId("col"), label: t("forms.builder.gridColDefault", { num: String((q.gridColumns?.length ?? 0) + 1) }) },
+                                  ],
+                                })
+                              }
+                            >
+                              <Plus size={12} /> {t("forms.builder.addGridCol")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {canEdit && (
+                        <label className="fm-toggle">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(q.validation?.requireOnePerRow)}
+                            onChange={(e) =>
+                              updateQuestion(q.id, {
+                                validation: { ...(q.validation ?? {}), requireOnePerRow: e.target.checked },
+                              })
+                            }
+                          />
+                          <span>{t("forms.builder.requireOnePerRow")}</span>
+                        </label>
                       )}
                     </div>
                   )}
@@ -509,38 +636,277 @@ export function FormBuilder({ form, canEdit, onSaved }: FormBuilderProps) {
                     </div>
                   )}
 
-                  {form.quizConfig.enabled && (
-                    <div className="fm-row" style={{ background: "#f8f9fa", padding: 10, borderRadius: 8 }}>
-                      <div className="fm-field" style={{ maxWidth: 110 }}>
-                        <label>{t("forms.quiz.pointsLabel")}</label>
-                        <input
-                          type="number"
-                          min={0}
-                          className="fm-input"
-                          disabled={!canEdit}
-                          value={q.quiz?.points ?? 0}
-                          onChange={(e) =>
-                            updateQuestion(q.id, {
-                              quiz: { ...(q.quiz ?? { points: 0 }), points: Number(e.target.value) || 0 },
-                            })
-                          }
-                        />
+                  {canEdit && (
+                    <details>
+                      <summary style={{ cursor: "pointer", fontSize: 12, color: "#5f6368" }}>
+                        {t("forms.builder.validationHeading")}
+                      </summary>
+                      <div className="fm-row" style={{ flexWrap: "wrap", gap: 10, marginTop: 8 }}>
+                        {(q.type === "short_answer" || q.type === "paragraph") && (
+                          <>
+                            <div className="fm-field" style={{ maxWidth: 110 }}>
+                              <label>{t("forms.builder.valMinLength")}</label>
+                              <input
+                                type="number"
+                                min={0}
+                                className="fm-input"
+                                value={q.validation?.minLength ?? ""}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, {
+                                    validation: { ...(q.validation ?? {}), minLength: e.target.value === "" ? undefined : Number(e.target.value) },
+                                  })
+                                }
+                              />
+                            </div>
+                            <div className="fm-field" style={{ maxWidth: 110 }}>
+                              <label>{t("forms.builder.valMaxLength")}</label>
+                              <input
+                                type="number"
+                                min={1}
+                                className="fm-input"
+                                value={q.validation?.maxLength ?? ""}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, {
+                                    validation: { ...(q.validation ?? {}), maxLength: e.target.value === "" ? undefined : Number(e.target.value) },
+                                  })
+                                }
+                              />
+                            </div>
+                            <div className="fm-field" style={{ maxWidth: 140 }}>
+                              <label>{t("forms.builder.valFormat")}</label>
+                              <select
+                                className="fm-select"
+                                value={q.validation?.format ?? ""}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, {
+                                    validation: {
+                                      ...(q.validation ?? {}),
+                                      format: (e.target.value || undefined) as "email" | "url" | undefined,
+                                    },
+                                  })
+                                }
+                              >
+                                <option value="">{t("forms.builder.valFormatNone")}</option>
+                                <option value="email">{t("forms.qtype.email")}</option>
+                                <option value="url">{t("forms.builder.valFormatUrl")}</option>
+                              </select>
+                            </div>
+                            <div className="fm-field" style={{ minWidth: 160 }}>
+                              <label>{t("forms.builder.valPattern")}</label>
+                              <input
+                                className="fm-input"
+                                placeholder={t("forms.builder.valPatternPlaceholder")}
+                                value={q.validation?.pattern ?? ""}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, {
+                                    validation: { ...(q.validation ?? {}), pattern: e.target.value || undefined },
+                                  })
+                                }
+                              />
+                            </div>
+                            <div className="fm-field" style={{ minWidth: 180 }}>
+                              <label>{t("forms.builder.valPatternMessage")}</label>
+                              <input
+                                className="fm-input"
+                                value={q.validation?.patternMessage ?? ""}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, {
+                                    validation: { ...(q.validation ?? {}), patternMessage: e.target.value || undefined },
+                                  })
+                                }
+                              />
+                            </div>
+                          </>
+                        )}
+                        {(q.type === "number" || q.type === "currency") && (
+                          <>
+                            <div className="fm-field" style={{ maxWidth: 120 }}>
+                              <label>{t("forms.builder.valMin")}</label>
+                              <input
+                                type="number"
+                                className="fm-input"
+                                value={q.validation?.min ?? ""}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, {
+                                    validation: { ...(q.validation ?? {}), min: e.target.value === "" ? undefined : Number(e.target.value) },
+                                  })
+                                }
+                              />
+                            </div>
+                            <div className="fm-field" style={{ maxWidth: 120 }}>
+                              <label>{t("forms.builder.valMax")}</label>
+                              <input
+                                type="number"
+                                className="fm-input"
+                                value={q.validation?.max ?? ""}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, {
+                                    validation: { ...(q.validation ?? {}), max: e.target.value === "" ? undefined : Number(e.target.value) },
+                                  })
+                                }
+                              />
+                            </div>
+                          </>
+                        )}
+                        {q.type === "checkboxes" && (
+                          <>
+                            <div className="fm-field" style={{ maxWidth: 130 }}>
+                              <label>{t("forms.builder.valMinSelected")}</label>
+                              <input
+                                type="number"
+                                min={0}
+                                className="fm-input"
+                                value={q.validation?.minSelected ?? ""}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, {
+                                    validation: { ...(q.validation ?? {}), minSelected: e.target.value === "" ? undefined : Number(e.target.value) },
+                                  })
+                                }
+                              />
+                            </div>
+                            <div className="fm-field" style={{ maxWidth: 130 }}>
+                              <label>{t("forms.builder.valMaxSelected")}</label>
+                              <input
+                                type="number"
+                                min={1}
+                                className="fm-input"
+                                value={q.validation?.maxSelected ?? ""}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, {
+                                    validation: { ...(q.validation ?? {}), maxSelected: e.target.value === "" ? undefined : Number(e.target.value) },
+                                  })
+                                }
+                              />
+                            </div>
+                          </>
+                        )}
+                        {q.type === "line_items" && (
+                          <>
+                            <div className="fm-field" style={{ maxWidth: 120 }}>
+                              <label>{t("forms.builder.valMinRows")}</label>
+                              <input
+                                type="number"
+                                min={0}
+                                className="fm-input"
+                                value={q.validation?.minRows ?? ""}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, {
+                                    validation: { ...(q.validation ?? {}), minRows: e.target.value === "" ? undefined : Number(e.target.value) },
+                                  })
+                                }
+                              />
+                            </div>
+                            <div className="fm-field" style={{ maxWidth: 120 }}>
+                              <label>{t("forms.builder.valMaxRows")}</label>
+                              <input
+                                type="number"
+                                min={1}
+                                className="fm-input"
+                                value={q.validation?.maxRows ?? ""}
+                                onChange={(e) =>
+                                  updateQuestion(q.id, {
+                                    validation: { ...(q.validation ?? {}), maxRows: e.target.value === "" ? undefined : Number(e.target.value) },
+                                  })
+                                }
+                              />
+                            </div>
+                          </>
+                        )}
+                        {q.type === "file_upload" && (
+                          <div className="fm-field" style={{ maxWidth: 130 }}>
+                            <label>{t("forms.builder.valMaxFiles")}</label>
+                            <input
+                              type="number"
+                              min={1}
+                              className="fm-input"
+                              value={q.validation?.maxFiles ?? ""}
+                              onChange={(e) =>
+                                updateQuestion(q.id, {
+                                  validation: { ...(q.validation ?? {}), maxFiles: e.target.value === "" ? undefined : Number(e.target.value) },
+                                })
+                              }
+                            />
+                          </div>
+                        )}
                       </div>
-                      <div className="fm-field">
-                        <label>{t("forms.quiz.answerKeyLabel")}</label>
-                        <input
-                          className="fm-input"
-                          disabled={!canEdit}
-                          value={Array.isArray(q.quiz?.correctAnswers) ? q.quiz.correctAnswers.join(", ") : typeof q.quiz?.correctAnswers === "number" ? String(q.quiz.correctAnswers) : ""}
-                          onChange={(e) =>
-                            updateQuestion(q.id, {
-                              quiz: {
-                                ...(q.quiz ?? { points: 1 }),
-                                correctAnswers: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
-                              },
-                            })
-                          }
-                        />
+                    </details>
+                  )}
+
+                  {form.quizConfig.enabled && (
+                    <div className="fm-col" style={{ background: "#f8f9fa", padding: 10, borderRadius: 8, gap: 8 }}>
+                      <div className="fm-row" style={{ flexWrap: "wrap", gap: 10 }}>
+                        <div className="fm-field" style={{ maxWidth: 110 }}>
+                          <label>{t("forms.quiz.pointsLabel")}</label>
+                          <input
+                            type="number"
+                            min={0}
+                            className="fm-input"
+                            disabled={!canEdit}
+                            value={q.quiz?.points ?? 0}
+                            onChange={(e) =>
+                              updateQuestion(q.id, {
+                                quiz: { ...(q.quiz ?? { points: 0 }), points: Number(e.target.value) || 0 },
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="fm-field" style={{ flex: 1, minWidth: 180 }}>
+                          <label>{t("forms.quiz.answerKeyLabel")}</label>
+                          <input
+                            className="fm-input"
+                            disabled={!canEdit}
+                            value={Array.isArray(q.quiz?.correctAnswers) ? q.quiz.correctAnswers.join(", ") : typeof q.quiz?.correctAnswers === "number" ? String(q.quiz.correctAnswers) : ""}
+                            onChange={(e) =>
+                              updateQuestion(q.id, {
+                                quiz: {
+                                  ...(q.quiz ?? { points: 1 }),
+                                  correctAnswers: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                                },
+                              })
+                            }
+                          />
+                        </div>
+                        <label className="fm-toggle" style={{ alignSelf: "flex-end" }}>
+                          <input
+                            type="checkbox"
+                            disabled={!canEdit}
+                            checked={Boolean(q.quiz?.manualGrading)}
+                            onChange={(e) =>
+                              updateQuestion(q.id, {
+                                quiz: { ...(q.quiz ?? { points: 0 }), manualGrading: e.target.checked },
+                              })
+                            }
+                          />
+                          <span>{t("forms.quiz.manualGrading")}</span>
+                        </label>
+                      </div>
+                      <div className="fm-row" style={{ flexWrap: "wrap", gap: 10 }}>
+                        <div className="fm-field" style={{ flex: 1, minWidth: 180 }}>
+                          <label>{t("forms.quiz.correctFeedback")}</label>
+                          <input
+                            className="fm-input"
+                            disabled={!canEdit}
+                            value={q.quiz?.correctFeedback ?? ""}
+                            onChange={(e) =>
+                              updateQuestion(q.id, {
+                                quiz: { ...(q.quiz ?? { points: 0 }), correctFeedback: e.target.value || undefined },
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="fm-field" style={{ flex: 1, minWidth: 180 }}>
+                          <label>{t("forms.quiz.incorrectFeedback")}</label>
+                          <input
+                            className="fm-input"
+                            disabled={!canEdit}
+                            value={q.quiz?.incorrectFeedback ?? ""}
+                            onChange={(e) =>
+                              updateQuestion(q.id, {
+                                quiz: { ...(q.quiz ?? { points: 0 }), incorrectFeedback: e.target.value || undefined },
+                              })
+                            }
+                          />
+                        </div>
                       </div>
                     </div>
                   )}

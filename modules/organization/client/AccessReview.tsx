@@ -49,7 +49,12 @@ export default function AccessReview() {
     void capability<AdminMeResult>("admin.me")
       .then((me) => {
         if (!active) return;
-        if (!me.isUnrestrictedAdmin && !me.privileges.includes(adminPrivilegeIds.adminRolesManage)) return;
+        if (
+          !me.isUnrestrictedAdmin
+          && !me.privileges.includes(adminPrivilegeIds.adminRolesManage)
+          && !me.privileges.includes(adminPrivilegeIds.auditRead)
+          && !me.privileges.includes(adminPrivilegeIds.authorizationReviewRead)
+        ) return;
         return capability<{ roles: AdminRole[] }>("admin.role.list").then((res) => {
           if (active) setAdminRoleList(res.roles ?? []);
         });
@@ -79,6 +84,10 @@ export default function AccessReview() {
   );
   const activeDepartments = useMemo(
     () => (departments.answer?.departments ?? []).filter((d) => d.state === "active"),
+    [departments.answer],
+  );
+  const departmentLabels = useMemo(
+    () => new Map((departments.answer?.departments ?? []).map((d) => [d.id, d.displayPath ?? d.name])),
     [departments.answer],
   );
 
@@ -324,7 +333,7 @@ export default function AccessReview() {
                         <span className="og-dept-badge">
                           {role.scopeKind === "organization"
                             ? t("organization.adminroles.entireOrg")
-                            : role.scopes.map((s) => s.departmentId).join(", ") || t("organization.adminroles.specificDepartment")}
+                            : role.scopes.map((s) => departmentLabels.get(s.departmentId) ?? s.departmentId).join(", ") || t("organization.adminroles.specificDepartment")}
                         </span>
                       </td>
                       <td>{role.explanation}</td>

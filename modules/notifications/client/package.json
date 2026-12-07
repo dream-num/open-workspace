@@ -13,7 +13,10 @@
     "@open-workspace/intl": "workspace:*"
   },
   "openWorkspace": {
-    "admin": [{ "export": "pushDiagnostics", "order": 48 }],
+    "admin": [
+      { "export": "adminNotifications", "order": 47 },
+      { "export": "pushDiagnostics", "order": 48 }
+    ],
     "client": [
       {
         "export": "notifications",

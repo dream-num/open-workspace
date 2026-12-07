@@ -10,7 +10,9 @@ import {
   personalConnectionPolicies, personalOutboundWritePolicies,
 } from "@open-workspace/automation-contracts/data-sync";
 import { DATA_NODES_PORT, FILE_FRESHNESS_PORT, FILE_LABELS } from "@open-workspace/server-core/data-sync";
-import { APPROVAL_FLOW_PORT, type FlowDecisionSummary } from "@open-workspace/server-core/approvals";
+import { AIOPS_AUTOMATION_HEALTH_PORT } from "@open-workspace/server-core/aiops";
+import { APPROVAL_FLOW_PORT } from "@open-workspace/server-core/approvals";
+import { APPROVAL_FLOW_STEP, createApprovalFlowEngine } from "./approval-flows.ts";
 import { startDataSync, type DataSyncService } from "./data-sync.ts";
 import {
   INCOMING_WEBHOOK_ROUTE, INCOMING_WEBHOOKS_ENABLED_SETTING, incomingWebhookEvents,
@@ -22,6 +24,7 @@ import { connectorLanding } from "./connector-return.ts";
 import { durableEvents } from "@open-workspace/automation-contracts/durable";
 import { tableEvents } from "@open-workspace/automation-contracts/tables";
 import { judgmentEvents } from "@open-workspace/automation-contracts/judgment";
+import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { FLOW_AGENTS } from "@open-workspace/server-core/agents";
 import { AGENT_RUNS } from "@open-workspace/server-core/agent-runs";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -279,7 +282,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT, AIOPS_AUTOMATION_HEALTH_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(incomingWebhookEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -442,7 +445,8 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}), ...(connectors?.steps ?? {}), ...(dataSync?.steps ?? {}) };
     const waitDays = (workspace: string) => value<number>("automation.waitDays", workspace);
     const chatStarter = chatMessageStarter(registry, services.find(MEMBERSHIPS));
-    const owners = taskOwners(repository, services.find(MEMBERSHIPS), services.find(SERVICE_ACCOUNTS));
+    const adminPrivileges = () => services.find(ADMIN_PRIVILEGES);
+    const owners = taskOwners(repository, services.find(MEMBERSHIPS), services.find(SERVICE_ACCOUNTS), adminPrivileges);
     services.provide(FLOW_TASK_REVIEWERS, owners);
     services.find(REQUESTS)?.registerManagers(owners.managers);
     const runner = startRunner({
@@ -477,6 +481,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       audit: services.find(AUDIT_LOG),
       memberships: services.find(MEMBERSHIPS),
       serviceAccounts: services.find(SERVICE_ACCOUNTS),
+      adminPrivileges,
       flows,
       runner,
       limits: async (workspace) => ({ runsPerDay: (await settings.limits(workspace)).runsPerDay }),
@@ -485,67 +490,17 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       now,
     }) : undefined;
     if (documents) services.provide(FORWARD_RULE_FLOWS, forwardingFlows(flows, documents, registry, settings, events, repository, runner));
-    services.provide(APPROVAL_FLOW_PORT, {
-      async listDecisions(ctx, filter = {}) {
-        const listCap = durable.capabilities.find((c) => c.definition.id === "automation.decision.list");
-        if (!listCap) return [];
-        const states: ("pending" | "approved" | "declined" | "expired" | "cancelled")[] = filter.state
-          ? [filter.state]
-          : ["pending", "approved", "declined", "expired", "cancelled"];
-        const all: FlowDecisionSummary[] = [];
-        for (const state of states) {
-          const batch = (await listCap.run({ state, limit: filter.limit ?? 50 }, ctx)) as FlowDecisionSummary[];
-          all.push(...batch);
-        }
-        return all;
-      },
-      async answerDecision(ctx, input) {
-        const answerCap = durable.capabilities.find((c) => c.definition.id === "automation.decision.answer");
-        if (!answerCap) throw new WorkspaceError("not_configured", "Flow decision answering is unavailable.");
-        return (await answerCap.run(input, ctx)) as FlowDecisionSummary;
-      },
-      async syncTemplateFlow(ctx, input) {
-        const safeName = `approval-${input.slug}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 64);
-        const stepTasks = input.stepLabels.map((label, idx) => ({
-          [`approvalStep${idx + 1}`]: {
-            call: "automation.decision.ask:1@default",
-            with: { message: `${input.name} — ${label}` },
-          },
-        }));
-        const definition: FlowDocument = {
-          document: {
-            dsl: "1.0.0",
-            namespace: ctx.workspace,
-            name: safeName,
-            version: `${input.version}.0.0`,
-            title: `Approval: ${input.name}`,
-            summary: `Backing flow for approval template ${input.name} (v${input.version})`,
-          },
-          schedule: { on: { one: { with: { type: "approvals.request.created" } } } },
-          do: stepTasks as FlowDocument["do"],
-        };
-        if (documents) {
-          if (input.existingFlowId) {
-            const existing = await repository.documentFlow(ctx.workspace, input.existingFlowId);
-            if (existing) {
-              try {
-                await flows.update(existing.id, definition, existing.activeRevision ?? 1, ctx);
-                return { flowId: existing.id };
-              } catch {
-                return { flowId: existing.id };
-              }
-            }
-          }
-          try {
-            const created = await flows.create(definition, `Approval: ${input.name}`, ctx);
-            return { flowId: created.id };
-          } catch {
-            // Fall back to deterministic flow binding id if Drive/Flow file creation is unavailable in isolated tests
-          }
-        }
-        return { flowId: input.existingFlowId ?? `approval-flow:${input.templateId}` };
-      },
+    const approvalFlows = createApprovalFlowEngine({
+      repository,
+      runner,
+      documents,
+      flows,
+      durableCapabilities: durable.capabilities,
+      waitDays,
+      now,
     });
+    steps[APPROVAL_FLOW_STEP] = approvalFlows.engineStep;
+    services.provide(APPROVAL_FLOW_PORT, approvalFlows.port);
     // A leaver's flows go to their successor in the step Drive's owner transfer runs (ENT-014).
     services.find(HANDOVERS)?.register(flowHandover({ repository, events, turnOff: (id, asked, paused) => flows.turnOff(id, asked, paused) }));
     // A flow drafted from words is checked by the same checks as one made by hand, as the person asking.
@@ -728,6 +683,35 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     const withRemove = { ...flows, remove };
     // Schedules that were on when the server stopped get their waiting tasks back, and new time zone rules their new instants.
     for (const problem of (await schedules.reconcile()).problems) context.app.log.warn({ flow: problem.flow }, `A flow's schedule could not be looked after: ${problem.message}`);
+    services.provide(AIOPS_AUTOMATION_HEALTH_PORT, {
+      async summary(workspace: string, sinceMs: number) {
+        const [docFlows, failedRuns] = await Promise.all([
+          repository.documentFlows(workspace),
+          repository.documentRuns(workspace, { state: "failed", limit: 200 }),
+        ]);
+        const activeFailingFlows = docFlows.filter((flow) => Boolean(flow.failing && flow.failing.runs > 0 && !flow.paused));
+        const recentFailedRuns = failedRuns.filter((run) => run.at >= sinceMs);
+        let syncErrors = 0;
+        const syncFlowIds = new Set<string>();
+        for (const flow of docFlows) {
+          const schemas = await repository.dataSyncSchemas(workspace, flow.id);
+          if (schemas.length > 0) syncFlowIds.add(flow.id);
+          for (const schema of schemas) {
+            if (schema.drift && !schema.acknowledgedAt) syncErrors++;
+          }
+        }
+        for (const run of recentFailedRuns) {
+          if (syncFlowIds.has(run.flow) || /sync|drift|schema/i.test(run.error?.message ?? "")) {
+            syncErrors++;
+          }
+        }
+        return {
+          failedFlows: Math.max(activeFailingFlows.length, recentFailedRuns.length),
+          syncErrors,
+          failingFlowIds: activeFailingFlows.map((flow) => flow.id),
+        };
+      },
+    });
     return {
       capabilities: [
         ...automationCapabilities(repository, tasks, engine.checked, settings.allowed, events, documents ? withRemove : undefined),
@@ -739,6 +723,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
         ...dispatch.capabilities, ...mentionTasks.capabilities,
         ...(documents ? [...ai.capabilities, ...drafts.capabilities, ...durable.capabilities, ...agentCapabilities(flows, repository)] : []),
         ...tables.capabilities,
+        approvalFlows.stepCapability,
         ...(documents ? judgments.capabilities((asking, id) => flows.visible(asking, id)) : []),
         capability<Parameters<typeof schedules.preview>[0]>({
           ...query, id: flowOperations.previewSchedule.id, description: flowOperations.previewSchedule.description, input: flowOperations.previewSchedule.input, output: flowOperations.previewSchedule.output,

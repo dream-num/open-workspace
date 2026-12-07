@@ -84,6 +84,7 @@ export interface FormsRepository {
   getFormByFileId(workspaceId: string, fileId: string): Promise<StoredForm | undefined>;
   getFormByPublicToken(publicToken: string): Promise<StoredForm | undefined>;
   listForms(workspaceId: string): Promise<StoredForm[]>;
+  listWorkspacesWithForms(): Promise<string[]>;
   listFormsByBaseFile(workspaceId: string, baseFileId: string): Promise<StoredForm[]>;
   createForm(form: StoredForm): Promise<void>;
   updateForm(form: StoredForm, expectedVersion: number): Promise<boolean>;

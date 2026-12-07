@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import type { ProcessCatalogEntry, ProcessOutcomeMetrics } from "@open-workspace/core/process-ops";
+import { adminPrivilegeIds, type AdminMeResult } from "@open-workspace/core/admin-roles";
+import { administers } from "@open-workspace/core/organization";
+import type { ModelCallTraceRecord, ProcessCatalogEntry, ProcessOutcomeMetrics } from "@open-workspace/core/process-ops";
 import "./models.css";
 
 interface DeptSummary { id: string; name: string; displayPath?: string }
@@ -36,16 +39,41 @@ interface ProcessMapResponse {
 export default function ProcessesPage(_props: AdminPageProps) {
   const t = useT();
   const locale = useLocale();
+  const principal = useSession()?.principal;
+  const deployment = Boolean(principal?.scopes.includes("admin"));
+  const [adminMe, setAdminMe] = useState<AdminMeResult | null | undefined>(undefined);
   const [processes, setProcesses] = useState<ProcessCatalogEntry[]>([]);
   const [departments, setDepartments] = useState<DeptSummary[]>([]);
   const [selectedSlug, setSelectedSlug] = useState("");
   const [selectedDeptId, setSelectedDeptId] = useState("");
   const [mapData, setMapData] = useState<ProcessMapResponse>();
-  const [sloYield, setSloYield] = useState("0.85");
-  const [sloCycleHours, setSloCycleHours] = useState("48");
+  const [sloYield, setSloYield] = useState("");
+  const [sloCycleHours, setSloCycleHours] = useState("");
+  const [sloOverdueShare, setSloOverdueShare] = useState("");
+  const [sloCostPerCase, setSloCostPerCase] = useState("");
+  const [sloSatisfaction, setSloSatisfaction] = useState("");
+  const [tracesOpen, setTracesOpen] = useState(false);
+  const [traceScope, setTraceScope] = useState<"process" | "all">("process");
+  const [traceStatus, setTraceStatus] = useState<"" | ModelCallTraceRecord["status"]>("");
+  const [traces, setTraces] = useState<ModelCallTraceRecord[]>([]);
+  const [selectedTrace, setSelectedTrace] = useState<ModelCallTraceRecord | null>(null);
+  const [traceBusy, setTraceBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [statusNote, setStatusNote] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void capability<AdminMeResult>("admin.me")
+      .then((me) => { if (active) setAdminMe(me); })
+      .catch(() => { if (active) setAdminMe(null); });
+    return () => { active = false; };
+  }, [principal?.user?.id, principal?.workspace?.id]);
+
+  const canReadTraces = deployment
+    || (adminMe
+      ? (adminMe.isUnrestrictedAdmin || adminMe.privileges.includes(adminPrivilegeIds.modelsTraceRead))
+      : adminMe === null && administers(principal?.workspace?.role));
 
   const loadList = useCallback(async () => {
     try {
@@ -73,8 +101,11 @@ export default function ProcessesPage(_props: AdminPageProps) {
         ...(selectedDeptId ? { departmentId: selectedDeptId } : {}),
       });
       setMapData(res);
-      if (res.process.slo.minFirstPassYield !== undefined) setSloYield(String(res.process.slo.minFirstPassYield));
-      if (res.process.slo.maxCycleTimeMs !== undefined) setSloCycleHours(String(Math.round(res.process.slo.maxCycleTimeMs / 3_600_000)));
+      setSloYield(res.process.slo.minFirstPassYield !== undefined ? String(res.process.slo.minFirstPassYield) : "");
+      setSloCycleHours(res.process.slo.maxCycleTimeMs !== undefined ? String(Math.round((res.process.slo.maxCycleTimeMs / 3_600_000) * 10) / 10) : "");
+      setSloOverdueShare(res.process.slo.maxOverdueShare !== undefined ? String(res.process.slo.maxOverdueShare) : "");
+      setSloCostPerCase(res.process.slo.maxCostPerCaseUsd !== undefined ? String(res.process.slo.maxCostPerCaseUsd) : "");
+      setSloSatisfaction(res.process.slo.minSatisfactionScore !== undefined ? String(res.process.slo.minSatisfactionScore) : "");
       setFailure("");
     } catch (err) {
       setFailure(errorText(err));
@@ -82,6 +113,39 @@ export default function ProcessesPage(_props: AdminPageProps) {
   }, [selectedSlug, selectedDeptId]);
 
   useEffect(() => { void loadMap(); }, [loadMap]);
+
+  const loadTraces = useCallback(async () => {
+    if (!canReadTraces || !tracesOpen) return;
+    setTraceBusy(true);
+    try {
+      const res = await capability<{ traces: ModelCallTraceRecord[] }>("models.trace.list", {
+        ...(traceScope === "process" && selectedSlug ? { processId: selectedSlug } : {}),
+        ...(selectedDeptId ? { departmentId: selectedDeptId } : {}),
+        ...(traceStatus ? { status: traceStatus } : {}),
+        limit: 50,
+      });
+      setTraces(res.traces ?? []);
+      setFailure("");
+    } catch (err) {
+      setFailure(errorText(err));
+    } finally {
+      setTraceBusy(false);
+    }
+  }, [canReadTraces, tracesOpen, traceScope, selectedSlug, selectedDeptId, traceStatus]);
+
+  useEffect(() => { void loadTraces(); }, [loadTraces]);
+
+  async function inspectTrace(id: string) {
+    setTraceBusy(true); setFailure("");
+    try {
+      const res = await capability<{ trace: ModelCallTraceRecord }>("models.trace.get", { id });
+      setSelectedTrace(res.trace);
+    } catch (err) {
+      setFailure(errorText(err));
+    } finally {
+      setTraceBusy(false);
+    }
+  }
 
   async function discover() {
     setBusy(true); setFailure(""); setStatusNote("");
@@ -98,12 +162,15 @@ export default function ProcessesPage(_props: AdminPageProps) {
     if (!selectedSlug) return;
     setBusy(true); setFailure(""); setStatusNote("");
     try {
+      const slo: Record<string, number> = {};
+      if (sloYield.trim() !== "") slo.minFirstPassYield = Number(sloYield);
+      if (sloCycleHours.trim() !== "") slo.maxCycleTimeMs = Math.max(1, Math.round(Number(sloCycleHours) * 3_600_000));
+      if (sloOverdueShare.trim() !== "") slo.maxOverdueShare = Number(sloOverdueShare);
+      if (sloCostPerCase.trim() !== "") slo.maxCostPerCaseUsd = Number(sloCostPerCase);
+      if (sloSatisfaction.trim() !== "") slo.minSatisfactionScore = Number(sloSatisfaction);
       await capability("models.process.slo.set", {
         slug: selectedSlug,
-        slo: {
-          minFirstPassYield: Number(sloYield),
-          maxCycleTimeMs: Math.max(1, Math.round(Number(sloCycleHours) * 3_600_000)),
-        },
+        slo,
       });
       setStatusNote(t("models.processes.sloSaved"));
       await loadMap();
@@ -127,7 +194,14 @@ export default function ProcessesPage(_props: AdminPageProps) {
         <h1>{t("models.processes.title")}</h1>
         <p className="ad-lead">{t("models.processes.lead")}</p>
       </div>
-      <button type="button" className="ad-button primary" disabled={busy} onClick={() => void discover()}>{t("models.processes.discover")}</button>
+      <div className="ad-actions">
+        {canReadTraces && (
+          <button type="button" className="ad-button" onClick={() => setTracesOpen((open) => !open)}>
+            {tracesOpen ? t("models.processes.hideTraces") : t("models.processes.viewTraces")}
+          </button>
+        )}
+        <button type="button" className="ad-button primary" disabled={busy} onClick={() => void discover()}>{t("models.processes.discover")}</button>
+      </div>
     </div>
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {statusNote && <p className="md-notice" role="status">{statusNote}</p>}
@@ -165,7 +239,12 @@ export default function ProcessesPage(_props: AdminPageProps) {
 
         {mapData.suppressed ? (
           <div className="md-suppressed-box" data-suppressed="true">
-            <strong>{t("models.learning.fewerThanPeople", { count: mapData.minimumGroupSize })}</strong>
+            <strong>
+              {selectedDeptId
+                ? `${departments.find((d) => d.id === selectedDeptId)?.displayPath ?? departments.find((d) => d.id === selectedDeptId)?.name ?? selectedDeptId} | `
+                : ""}
+              {t("models.learning.fewerThanPeople", { count: mapData.minimumGroupSize })}
+            </strong>
           </div>
         ) : (
           <>
@@ -220,18 +299,118 @@ export default function ProcessesPage(_props: AdminPageProps) {
               ))}
             </div>
 
-            {/* SLO Configuration */}
+            {/* SLO Configuration (all 5 M.2 outcome targets) */}
             <form className="md-learning-form" onSubmit={(e) => void saveSlo(e)} aria-label={t("models.processes.sloTitle")}>
               <h3>{t("models.processes.sloTitle")}</h3>
               <div className="md-fields">
-                <label className="md-field"><span>{t("models.processes.firstPassYield")}</span><input type="number" step="0.01" min="0" max="1" value={sloYield} onChange={(e) => setSloYield(e.target.value)}/></label>
-                <label className="md-field"><span>{t("models.processes.cycleTime")} (h)</span><input type="number" min="1" value={sloCycleHours} onChange={(e) => setSloCycleHours(e.target.value)}/></label>
+                <label className="md-field">
+                  <span>{t("models.processes.firstPassYield")}</span>
+                  <input type="number" step="0.01" min="0" max="1" value={sloYield} onChange={(e) => setSloYield(e.target.value)}/>
+                </label>
+                <label className="md-field">
+                  <span>{t("models.processes.sloMaxCycleHours")}</span>
+                  <input type="number" step="0.5" min="0.5" value={sloCycleHours} onChange={(e) => setSloCycleHours(e.target.value)}/>
+                </label>
+                <label className="md-field">
+                  <span>{t("models.processes.overdueShare")}</span>
+                  <input type="number" step="0.01" min="0" max="1" value={sloOverdueShare} onChange={(e) => setSloOverdueShare(e.target.value)}/>
+                </label>
+                <label className="md-field">
+                  <span>{t("models.processes.sloMaxCostUsd")}</span>
+                  <input type="number" step="0.01" min="0" value={sloCostPerCase} onChange={(e) => setSloCostPerCase(e.target.value)}/>
+                </label>
+                <label className="md-field">
+                  <span>{t("models.processes.satisfaction")}</span>
+                  <input type="number" step="0.1" min="1" max="5" value={sloSatisfaction} onChange={(e) => setSloSatisfaction(e.target.value)}/>
+                </label>
               </div>
               <div className="ad-actions">
                 <button type="submit" className="ad-button primary" disabled={busy}>{t("models.processes.saveSlo")}</button>
               </div>
             </form>
           </>
+        )}
+      </section>
+    )}
+
+    {/* M.6 Redacted Call Trace Viewer (strictly gated on models.trace.read; no per-person filters) */}
+    {canReadTraces && tracesOpen && (
+      <section className="ad-card md-learning-card" role="region" aria-label={t("models.processes.tracesTitle")} data-trace-viewer="open">
+        <div className="md-heading">
+          <div>
+            <h2>{t("models.processes.tracesTitle")}</h2>
+            <p className="md-hint">{t("models.processes.tracesPrivacyHint")}</p>
+          </div>
+          <div className="ad-actions">
+            <button type="button" className="ad-button" disabled={traceBusy} onClick={() => void loadTraces()}>{t("models.processes.tracesRefresh")}</button>
+            <button type="button" className="ad-button" onClick={() => { setTracesOpen(false); setSelectedTrace(null); }}>{t("models.close")}</button>
+          </div>
+        </div>
+        <div className="md-fields">
+          <label className="md-field">
+            <span>{t("models.processes.tracesScope")}</span>
+            <select value={traceScope} onChange={(e) => setTraceScope(e.target.value as "process" | "all")}>
+              <option value="process">{t("models.processes.tracesScopeProcess")}</option>
+              <option value="all">{t("models.processes.tracesScopeAll")}</option>
+            </select>
+          </label>
+          <label className="md-field">
+            <span>{t("models.connections.status")}</span>
+            <select value={traceStatus} onChange={(e) => setTraceStatus(e.target.value as "" | ModelCallTraceRecord["status"])}>
+              <option value="">{t("models.processes.tracesAllStatuses")}</option>
+              <option value="done">{t("models.processes.traceStatus.done")}</option>
+              <option value="fallback_done">{t("models.processes.traceStatus.fallback_done")}</option>
+              <option value="failed">{t("models.processes.traceStatus.failed")}</option>
+              <option value="degraded_rules_only">{t("models.processes.traceStatus.degraded_rules_only")}</option>
+            </select>
+          </label>
+        </div>
+        {traces.length === 0 ? <p className="ad-message">{t("models.processes.noTraces")}</p> : (
+          <table className="ad-table md-table">
+            <thead><tr>
+              <th>{t("models.processes.traceTime")}</th>
+              <th>{t("models.learning.useId")}</th>
+              <th>{t("models.processes.traceModel")}</th>
+              <th>{t("models.processes.traceLatency")}</th>
+              <th>{t("models.processes.traceCost")}</th>
+              <th>{t("models.connections.status")}</th>
+              <th>{t("models.actions")}</th>
+            </tr></thead>
+            <tbody>{traces.map((tr) => (
+              <tr key={tr.id} data-trace-id={tr.id}>
+                <td>{new Date(tr.createdAt).toLocaleString(locale)}</td>
+                <td><code>{tr.useId}</code>{tr.taskId && <span className="md-sub"><code>{tr.taskId}</code></span>}</td>
+                <td>{tr.connectionId}/{tr.modelId}</td>
+                <td>{t("models.processes.traceLatencyValue", { ms: tr.latencyMs })}</td>
+                <td>{formatUsd(tr.costUsd)}</td>
+                <td><span className="ad-status">{tr.status}</span>{tr.fallbackUsed && <span className="md-sub">{t("models.processes.traceFallbackUsed")}</span>}</td>
+                <td><button type="button" className="ad-button" disabled={traceBusy} onClick={() => void inspectTrace(tr.id)}>{t("models.processes.inspect")}</button></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        )}
+        {selectedTrace && (
+          <div className="md-impact" role="region" aria-label={t("models.processes.traceDetailTitle")} data-trace-detail={selectedTrace.id}>
+            <div className="md-heading">
+              <h3>{t("models.processes.traceDetailTitle")}: <code>{selectedTrace.id}</code></h3>
+              <button type="button" className="ad-button" onClick={() => setSelectedTrace(null)}>{t("models.close")}</button>
+            </div>
+            <p>{t("models.processes.traceMeta", {
+              model: `${selectedTrace.connectionId}/${selectedTrace.modelId}`,
+              tokensIn: selectedTrace.tokensIn,
+              tokensOut: selectedTrace.tokensOut,
+              latency: selectedTrace.latencyMs,
+              cost: formatUsd(selectedTrace.costUsd),
+            })}</p>
+            {selectedTrace.redactedIo ? (
+              <>
+                {selectedTrace.redactedIo.promptSummary && <p><strong>{t("models.processes.tracePrompt")}:</strong> {selectedTrace.redactedIo.promptSummary}</p>}
+                {selectedTrace.redactedIo.outputSummary && <p><strong>{t("models.processes.traceOutput")}:</strong> {selectedTrace.redactedIo.outputSummary}</p>}
+              </>
+            ) : (
+              <p className="md-hint">{t("models.processes.traceIoWithheld")}</p>
+            )}
+          </div>
         )}
       </section>
     )}

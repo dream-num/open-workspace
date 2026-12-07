@@ -9,6 +9,7 @@ import {
   type OntologyGraphNode, type OntologyGraphSource, type OntologyGraphView, type OntologyMapping, type OntologyMappingInput,
 } from "@open-workspace/core/knowledge";
 import { administers } from "@open-workspace/core/organization";
+import { grantedAdminPrivilege, stripAdminPrivilege, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -54,12 +55,22 @@ function suggestedTermId(label: string, taken: ReadonlySet<string>): string {
   return "org." + (taken.has("org." + stem) ? stem + digest : stem);
 }
 
-export function organizationOntology(store: KnowledgeRepository, graph: Graph, memberships: Memberships | undefined, events: Events, registry?: CapabilityRegistry, suggestionsEnabled: (workspace: string) => Promise<boolean> = async () => false) {
+export function organizationOntology(store: KnowledgeRepository, graph: Graph, memberships: Memberships | undefined, events: Events, registry?: CapabilityRegistry, suggestionsEnabled: (workspace: string) => Promise<boolean> = async () => false, adminPrivileges?: AdminPrivilegeService) {
   async function reviewEditor(context: ExecutionContext) {
-    if (!context.scopes.includes("admin") && memberships) {
+    if (context.scopes.includes("admin")) return;
+    if (memberships) {
       const places = await memberships.of(context.actor.id);
-      if (!administers(places.find(place => place.id === context.workspace)?.role)) throw new WorkspaceError("forbidden", "The editor's organization role changed.");
+      if (administers(places.find(place => place.id === context.workspace)?.role)) return;
+    } else if (!adminPrivileges) {
+      return;
     }
+    if (adminPrivileges) {
+      const scope = await adminPrivileges.scopeForPrivileges({ ...stripAdminPrivilege(context), role: "member" }, ["knowledge.ontology.manage"]);
+      if (scope?.mode === "organization") return;
+    } else if (grantedAdminPrivilege(context)?.mode === "organization") {
+      return;
+    }
+    throw new WorkspaceError("forbidden", "The editor's organization role changed.");
   }
   async function active(context: ExecutionContext, version?: number) {
     const result = await store.publishedMappings(context.workspace, version);

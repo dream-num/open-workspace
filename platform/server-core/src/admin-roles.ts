@@ -77,7 +77,8 @@ export interface AdminRoleRepository {
 export interface AdminRoleDirectory {
   member(workspace: string, userId: string): Promise<{ userId: string; role: WorkspaceRole; state: "active" | "suspended" } | undefined>;
   members(workspace: string): Promise<{ userId: string; role: WorkspaceRole; state: "active" | "suspended"; name?: string; email?: string }[]>;
-  groups(workspace: string): Promise<{ id: string; name: string; email?: string }[]>;
+  groups(workspace: string): Promise<{ id: string; name: string; email?: string; kind?: string; departmentId?: string; includeDescendants?: boolean }[]>;
+  group?(workspace: string, id: string): Promise<{ id: string; name?: string; kind?: string; departmentId?: string; includeDescendants?: boolean } | undefined>;
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   departments(workspace: string, options?: { includeArchived?: boolean }): Promise<Department[]>;
   allMemberDepartments(workspace: string): Promise<Map<string, { primaryDepartmentId: string | null; secondaryDepartmentIds: string[] }>>;
@@ -251,7 +252,7 @@ export interface AdminPrivilegeService {
    */
   settingPrefixesFor(
     context: ExecutionContext,
-    target: { scope: "organization" } | { scope: "department"; departmentId: string },
+    target: { scope: "organization" } | { scope: "department"; departmentId: string; requireDescendants?: boolean },
   ): Promise<string[]>;
   /**
    * Returns non-admin member user ids whose primary department falls inside `userId`'s department-scoped
@@ -265,13 +266,15 @@ export interface AdminPrivilegeService {
     departmentId?: string,
   ): Promise<string[] | undefined>;
   /**
-   * Returns true iff `userId` holds any of `privilegeIds` organization-wide or over the active department `departmentId`.
+   * Returns true iff `userId` holds any of `privilegeIds` organization-wide or over the active department `departmentId`
+   * (requiring an `includeDescendants: true` scope when `options.requireDescendants` is set).
    */
   canActOnDepartment(
     workspace: string,
     userId: string,
     privilegeIds: readonly string[],
     departmentId: string,
+    options?: { requireDescendants?: boolean },
   ): Promise<boolean>;
   /**
    * Returns the set of active department IDs covered by `userId`'s department-scoped assignments carrying
@@ -740,9 +743,14 @@ export function createAdminPrivilegeService(options: {
         let matchedTarget: AdminScopeTarget | undefined;
 
         if (!evalOptions?.recheckingTask) {
+          if (definition.id === "admin.setting.exception.order.get" || definition.id === "admin.setting.exception.order.set") {
+            return { mode: "denied", reason: "Your administrative privilege is scoped to departments and cannot manage organization group exception precedence." };
+          }
+          const rawGroupId = typeof inputRecord.groupId === "string" ? inputRecord.groupId.trim() : "";
+          const hasSettingsDepartment = deptMatchingPrivs.some((p) => p.id === "settings.department");
           if (definition.id === "admin.setting.list") {
             const requestedScope = typeof inputRecord.scope === "string" ? inputRecord.scope : "";
-            if (requestedScope !== "department") {
+            if (requestedScope !== "department" && !(requestedScope === "group" && rawGroupId && hasSettingsDepartment)) {
               return { mode: "denied", reason: "Your administrative privilege is scoped to specific departments and cannot read organization-wide settings." };
             }
           }
@@ -755,11 +763,39 @@ export function createAdminPrivilegeService(options: {
               return { mode: "denied", reason: "Your administrative privilege is scoped to specific departments and cannot inspect individual user settings." };
             }
           }
-          if (SETTING_CAPABILITIES.has(definition.id) && typeof inputRecord.groupId === "string" && inputRecord.groupId.trim()) {
-            return { mode: "denied", reason: "Your administrative privilege is scoped to departments and cannot modify group policy exceptions." };
+          let groupDepartmentMatched = false;
+          if (SETTING_CAPABILITIES.has(definition.id) && rawGroupId) {
+            if (!hasSettingsDepartment) {
+              return { mode: "denied", reason: "Your administrative privilege is scoped to departments and cannot modify group policy exceptions." };
+            }
+            const group = dir.group
+              ? await dir.group(context.workspace, rawGroupId)
+              : (await dir.groups(context.workspace)).find((g) => g.id === rawGroupId);
+            if (!group || group.kind !== "department" || !group.departmentId) {
+              return { mode: "denied", reason: "Your administrative privilege is scoped to departments and can only manage policy exceptions on department groups inside your assigned scope." };
+            }
+            const { departmentsById } = await loadDepartments(context.workspace);
+            const settingsDeptTargets: AdminScopeTarget[] = [];
+            for (const entry of active) {
+              if (entry.assignment.scopeKind !== "department" || !entry.assignment.scopes.length) continue;
+              if (entry.privileges.includes("settings.department")) {
+                settingsDeptTargets.push(...entry.assignment.scopes);
+              }
+            }
+            const requiredGroupTarget: AdminScopeTarget = {
+              departmentId: group.departmentId,
+              includeDescendants: Boolean(group.includeDescendants),
+            };
+            matchedTarget = normalizeTargetList(settingsDeptTargets).find((candidate) =>
+              targetContainsTarget(candidate, requiredGroupTarget, departmentsById),
+            );
+            if (!matchedTarget) {
+              return { mode: "denied", reason: "This department group is outside your assigned administrative scope." };
+            }
+            groupDepartmentMatched = true;
           }
           const rawDeptId = typeof inputRecord.departmentId === "string" ? inputRecord.departmentId.trim() : "";
-          if (DEPARTMENT_REQUIRED_FOR_SCOPED.has(definition.id) && !rawDeptId) {
+          if (DEPARTMENT_REQUIRED_FOR_SCOPED.has(definition.id) && !rawDeptId && !groupDepartmentMatched) {
             return { mode: "denied", reason: "Your administrative privilege is scoped to specific departments and cannot change organization-wide settings." };
           }
           if (DEPARTMENT_FIELD_CHECKED.has(definition.id) && rawDeptId) {
@@ -920,7 +956,7 @@ export function createAdminPrivilegeService(options: {
         return result.sort();
       },
 
-      async canActOnDepartment(workspace, userId, privilegeIds, departmentId) {
+      async canActOnDepartment(workspace, userId, privilegeIds, departmentId, options) {
         const wanted = new Set(privilegeIds);
         const { departmentsById } = await loadDepartments(workspace);
         const requested = departmentsById.get(departmentId);
@@ -930,6 +966,10 @@ export function createAdminPrivilegeService(options: {
         if (administers(member.role)) return true;
         const snapshot = await getSnapshot(workspace);
         const active = await activeUserAssignments(workspace, userId, snapshot);
+        const requestedTarget: AdminScopeTarget = {
+          departmentId,
+          includeDescendants: Boolean(options?.requireDescendants),
+        };
         for (const entry of active) {
           if (entry.assignment.scopeKind === "organization") {
             if (entry.privileges.some((id) => wanted.has(id))) return true;
@@ -937,7 +977,7 @@ export function createAdminPrivilegeService(options: {
             const hasScopable = entry.privileges.some((id) => wanted.has(id) && catalogById.get(id)?.departmentScopable);
             if (!hasScopable) continue;
             const activeScopes = entry.assignment.scopes.filter((t) => departmentsById.get(t.departmentId)?.state === "active");
-            if (firstMatchingTarget(activeScopes, departmentId, departmentsById)) return true;
+            if (activeScopes.some((t) => targetContainsTarget(t, requestedTarget, departmentsById))) return true;
           }
         }
         return false;
@@ -1017,7 +1057,11 @@ export function createAdminPrivilegeService(options: {
               for (const p of priv.settingPrefixes ?? []) prefixes.add(p);
             }
           } else if (target.scope === "department" && entry.assignment.scopeKind === "department") {
-            const matched = firstMatchingTarget(entry.assignment.scopes, target.departmentId, departmentsById!);
+            const requestedTarget: AdminScopeTarget = {
+              departmentId: target.departmentId,
+              includeDescendants: Boolean(target.requireDescendants),
+            };
+            const matched = entry.assignment.scopes.find((candidate) => targetContainsTarget(candidate, requestedTarget, departmentsById!));
             if (!matched) continue;
             for (const privId of entry.privileges) {
               const priv = catalogById.get(privId);

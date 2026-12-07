@@ -50,6 +50,15 @@ export const recording: ServerModule = {
     optional: [CALLS, CALL_EXITS, BLOB_STORAGE, DOCUMENTS, NOTIFICATIONS, CALL_EVENTS, REGION_POLICY, STORAGE_QUOTA_PORT, { ...HOST_ACTS, lookup: "on-use" }], provides: [MEETING_CAPTURE, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, CALL_SCHEDULES],
     resourceRoles: [
       { resourceKind: "recording.recording", label: "Call or meeting recording", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+    ],
+    attentionKinds: [
+      {
+        id: "recording.filed",
+        defaultLevel: "P3",
+        decision: false,
+        p0Criteria: "Never P0; informational notice that a finished recording was filed in Drive.",
+        description: "A meeting recording finished processing and was saved to Drive.",
+      },
     ] },
   start(server, services) {
     const { app } = server;

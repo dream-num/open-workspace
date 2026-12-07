@@ -11,6 +11,7 @@ import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, domainOf, type WorkspaceRole } from "@open-workspace/core/organization";
+import { grantedAdminPrivilege, stripAdminPrivilege, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
@@ -48,6 +49,7 @@ export interface ChatDeps {
   provider: ChatProvider;
   settings: ChatSettings;
   memberships?: Memberships;
+  adminPrivileges?: AdminPrivilegeService;
   trustedDomains?: TrustedDomains;
   retention?: RetentionPort;
   serviceAccounts?: ServiceAccounts;
@@ -938,8 +940,20 @@ export function createChat(deps: ChatDeps) {
       const workspace = context.workspace;
       return repository.atomically(workspace, async store => {
         const check = async () => {
-          const role = (await memberships?.roles?.(workspace, [context.actor.id]))?.get(context.actor.id);
-          if (!administers(role)) throw new WorkspaceError("forbidden", "Only an organization administrator can bind a conversation to a department.");
+          let allowed = context.scopes.includes("admin");
+          if (!allowed) {
+            const role = (await memberships?.roles?.(workspace, [context.actor.id]))?.get(context.actor.id);
+            allowed = administers(role);
+          }
+          if (!allowed) {
+            if (deps.adminPrivileges) {
+              const privScope = await deps.adminPrivileges.scopeForPrivileges({ ...stripAdminPrivilege(context), role: "member" }, ["chat.spaces.manage"]);
+              allowed = privScope?.mode === "organization";
+            } else {
+              allowed = grantedAdminPrivilege(context)?.mode === "organization";
+            }
+          }
+          if (!allowed) throw new WorkspaceError("forbidden", "Only an organization administrator can bind a conversation to a department.");
           if (department && !await memberships?.groupExists?.(workspace, department)) {
             throw new WorkspaceError("not_found", "This department is unavailable.");
           }

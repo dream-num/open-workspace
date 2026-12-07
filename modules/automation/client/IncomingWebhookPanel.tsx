@@ -21,8 +21,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, CircleAlert, Copy, KeyRound, RefreshCw, ShieldCheck, Trash2, X } from "@open-workspace/client-core/ui/icons";
-import { administers } from "@open-workspace/core/organization";
-import { api, useLoaded } from "./api";
+import { api, useAutomationAdminPrivileges, useLoaded } from "./api";
 
 const DEFAULT_SCHEMA_TEXT = JSON.stringify({ type: "object", properties: {} }, null, 2);
 
@@ -47,7 +46,8 @@ export function IncomingWebhookPanel({
   const locale = useLocale();
   const id = useId();
   const principal = useSession()?.principal;
-  const administrator = principal?.kind === "person" && !principal.via && administers(principal.workspace?.role);
+  const { canManageFlows } = useAutomationAdminPrivileges();
+  const administrator = principal?.kind === "person" && !principal.via && canManageFlows;
 
   const loaded = useLoaded(() => api.webhooks(file), [file]);
   const accounts = useLoaded(

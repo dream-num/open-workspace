@@ -36,6 +36,12 @@ export function sqliteTodos(database: SqliteDatabase): TodoRepository {
     steps: (workspace, parent) => rows(steps.all(workspace, parent)),
     planned: (workspace, owners, from, to) => owners.length === 0 ? [] : rows(database.prepare(`SELECT * FROM todos WHERE workspace_id = ? AND owner_id IN (${owners.map(() => "?").join(", ")})
       AND state = 'open' AND planned_from IS NOT NULL AND planned_from < ? AND planned_to > ?`).all(workspace, ...owners, to, from)),
+    listOpenWithDue: (workspace, limit = 500) => {
+      const found = workspace
+        ? database.prepare("SELECT * FROM todos WHERE workspace_id = ? AND state = 'open' AND data LIKE '%\"due\"%' ORDER BY updated_at ASC LIMIT ?").all(workspace, limit)
+        : database.prepare("SELECT * FROM todos WHERE state = 'open' AND data LIKE '%\"due\"%' ORDER BY updated_at ASC LIMIT ?").all(limit);
+      return rows(found).filter((entry) => entry.due !== undefined);
+    },
     putTodo: (entry) => {
       put.run(...todoValues(entry));
       removePeople.run(entry.workspace, entry.id);

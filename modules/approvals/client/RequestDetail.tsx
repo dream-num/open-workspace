@@ -219,30 +219,49 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
   }
 
   function renderFormValue(field: ApprovalFormField, val: unknown) {
-    if (field.type === "line_items" && Array.isArray(val)) {
-      const cols = field.columns ?? [];
-      return (
-        <table className="ap-table">
-          <thead>
-            <tr>
-              {cols.map((col) => (
-                <th key={col.id}>{col.label}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {(val as Record<string, unknown>[]).map((row, idx) => (
-              <tr key={idx}>
+    if (field.type === "line_items") {
+      const rows = Array.isArray(val)
+        ? (val as Record<string, unknown>[])
+        : val && typeof val === "object" && "rows" in val && Array.isArray((val as { rows: unknown }).rows)
+          ? ((val as { rows: Record<string, unknown>[] }).rows)
+          : [];
+      const cols = field.lineItemColumns ?? field.columns ?? [];
+      if (rows.length > 0 && cols.length > 0) {
+        return (
+          <table className="ap-table">
+            <thead>
+              <tr>
                 {cols.map((col) => (
-                  <td key={col.id}>{row[col.id] === undefined || row[col.id] === null ? "" : String(row[col.id])}</td>
+                  <th key={col.id}>{col.label}</th>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
-      );
+            </thead>
+            <tbody>
+              {rows.map((row, idx) => (
+                <tr key={idx}>
+                  {cols.map((col) => (
+                    <td key={col.id}>{row[col.id] === undefined || row[col.id] === null ? "" : String(row[col.id])}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        );
+      }
     }
-    if (Array.isArray(val)) return val.join(", ");
+    if (val && typeof val === "object" && !Array.isArray(val)) {
+      if ("amount" in val && "currency" in val) {
+        const c = val as { amount: number; currency: string };
+        return `${c.currency} ${Number(c.amount).toLocaleString()}`;
+      }
+      const entries = Object.entries(val as Record<string, unknown>);
+      if (entries.length) {
+        return entries.map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`).join("; ");
+      }
+    }
+    if (Array.isArray(val)) {
+      return val.map((item) => (item && typeof item === "object" && "fileName" in item ? String((item as { fileName: string }).fileName) : String(item))).join(", ");
+    }
     if (typeof val === "boolean") return val ? t("approvals.yes") : t("approvals.no");
     return val === undefined || val === null || val === "" ? "—" : String(val);
   }

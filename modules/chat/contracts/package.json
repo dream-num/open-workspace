@@ -6,6 +6,7 @@
   "description": "Chat's model, links, events and message text, shared by its server and its page",
   "exports": {
     ".": "./index.ts",
+    "./settings": "./settings.ts",
     "./text": "./text.ts"
   },
   "dependencies": {

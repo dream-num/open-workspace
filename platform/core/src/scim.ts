@@ -43,6 +43,11 @@ export const SCIM_TOKEN_RESOURCE = "identity.scim.token";
 /** Resource type for SCIM-provisioned directory entries in events and audit logs. */
 export const SCIM_PROVISIONING_RESOURCE = "identity.scim";
 
+/** Organization-scoped SCIM provisioning settings (BP51 §7.10). */
+export const scimSettingKeys = {
+  ownsDepartmentTree: "identity.scim.ownsDepartmentTree",
+} as const;
+
 /** Audit capability identifiers recorded for inbound SCIM 2.0 mutations. */
 export const scimAuditActions = {
   userCreated: "identity.scim.user.create",

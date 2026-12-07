@@ -69,6 +69,10 @@
 .og-dept-row:hover { background: var(--ow-color-surface-tonal); }
 .og-dept-row.selected { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .og-dept-row.archived { opacity: 0.72; }
+.og-dept-row[draggable="true"] { cursor: grab; }
+.og-dept-row.drag-over { outline: 2px dashed var(--ow-color-primary); background: var(--ow-color-primary-container); }
+.og-dept-root-drop { margin-bottom: 8px; padding: 8px 10px; border: 1px dashed var(--ow-color-outline); border-radius: var(--ow-radius-8); font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); text-align: center; }
+.og-dept-root-drop.drag-over { border-color: var(--ow-color-primary); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .og-dept-toggle { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: var(--ow-radius-4); background: transparent; color: inherit; cursor: pointer; flex: none; padding: 0; }
 .og-dept-toggle-spacer { width: 24px; height: 24px; flex: none; }
 .og-dept-select { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; border: 0; background: transparent; color: inherit; cursor: pointer; text-align: start; padding: 6px 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }

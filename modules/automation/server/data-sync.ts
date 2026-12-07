@@ -1407,49 +1407,51 @@ export function startDataSync(options: DataSyncOptions) {
         repository.dataNodeGrants(context.workspace),
       ]);
       const enabledNodes = allNodes.filter((n) => n.enabled);
-      if (!enabledNodes.length) return [];
       const userId = context.actor.id;
-      const admin = isOrgAdmin(context);
-      const [chain, groups, heldRoles, depts] = await Promise.all([
-        memberships?.departmentChain?.(context.workspace, { user: userId }) ?? Promise.resolve([]),
-        memberships?.groupsOf(context.workspace, userId) ?? Promise.resolve([]),
-        orgRoles?.()?.rolesHeldBy(context.workspace, userId) ?? Promise.resolve([]),
-        departmentMap(context.workspace),
-      ]);
-      const groupSet = new Set(groups);
-      const roleSet = new Set(heldRoles);
-      const primaryDeptId = chain.length ? chain[chain.length - 1] : undefined;
-      const grantsByNode = new Map<string, StoredDataNodeGrant[]>();
-      for (const g of allGrants) {
-        const list = grantsByNode.get(g.nodeId) ?? [];
-        list.push(g);
-        grantsByNode.set(g.nodeId, list);
-      }
-
       const permitted: CopilotDataNode[] = [];
-      for (const node of enabledNodes) {
-        const grants = grantsByNode.get(node.id) ?? [];
-        const hasGrant = admin || grants.some((grant) =>
-          (grant.subjectKind === "user" && grant.subjectId === userId)
-          || (grant.subjectKind === "group" && groupSet.has(grant.subjectId))
-          || (grant.subjectKind === ORGANIZATION_ROLE_SUBJECT && roleSet.has(grant.subjectId))
-          || (grant.subjectKind === "department" && Boolean(primaryDeptId) && departmentCovers(depts, grant.subjectId, grant.includeDescendants, primaryDeptId!)),
-        );
-        if (!hasGrant) continue;
-        const version = await repository.dataNodeVersion(context.workspace, node.id, node.currentVersion);
-        if (!version) continue;
-        permitted.push({
-          id: node.id,
-          name: node.name,
-          icon: node.icon,
-          description: node.description,
-          layer: node.layer,
-          kind: node.kind,
-          accessMode: node.accessMode,
-          version: node.currentVersion,
-          parameterSchema: parameterFieldsToJsonSchema(version.parameterSchema, version.callerBindings),
-          ...(version.sensitivityLabelId ? { sensitivityLabelId: version.sensitivityLabelId } : {}),
-        });
+
+      if (enabledNodes.length) {
+        const admin = isOrgAdmin(context);
+        const [chain, groups, heldRoles, depts] = await Promise.all([
+          memberships?.departmentChain?.(context.workspace, { user: userId }) ?? Promise.resolve([]),
+          memberships?.groupsOf(context.workspace, userId) ?? Promise.resolve([]),
+          orgRoles?.()?.rolesHeldBy(context.workspace, userId) ?? Promise.resolve([]),
+          departmentMap(context.workspace),
+        ]);
+        const groupSet = new Set(groups);
+        const roleSet = new Set(heldRoles);
+        const primaryDeptId = chain.length ? chain[chain.length - 1] : undefined;
+        const grantsByNode = new Map<string, StoredDataNodeGrant[]>();
+        for (const g of allGrants) {
+          const list = grantsByNode.get(g.nodeId) ?? [];
+          list.push(g);
+          grantsByNode.set(g.nodeId, list);
+        }
+
+        for (const node of enabledNodes) {
+          const grants = grantsByNode.get(node.id) ?? [];
+          const hasGrant = admin || grants.some((grant) =>
+            (grant.subjectKind === "user" && grant.subjectId === userId)
+            || (grant.subjectKind === "group" && groupSet.has(grant.subjectId))
+            || (grant.subjectKind === ORGANIZATION_ROLE_SUBJECT && roleSet.has(grant.subjectId))
+            || (grant.subjectKind === "department" && Boolean(primaryDeptId) && departmentCovers(depts, grant.subjectId, grant.includeDescendants, primaryDeptId!)),
+          );
+          if (!hasGrant) continue;
+          const version = await repository.dataNodeVersion(context.workspace, node.id, node.currentVersion);
+          if (!version) continue;
+          permitted.push({
+            id: node.id,
+            name: node.name,
+            icon: node.icon,
+            description: node.description,
+            layer: node.layer,
+            kind: node.kind,
+            accessMode: node.accessMode,
+            version: node.currentVersion,
+            parameterSchema: parameterFieldsToJsonSchema(version.parameterSchema, version.callerBindings),
+            ...(version.sensitivityLabelId ? { sensitivityLabelId: version.sensitivityLabelId } : {}),
+          });
+        }
       }
       // Also surface the caller's own enabled personal connections (Layer 3, read-only by default, 0042 floor for writes).
       if (context.actor.kind === "person") {

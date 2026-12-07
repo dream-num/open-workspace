@@ -23,6 +23,7 @@ import { connectorLanding } from "./connector-return.ts";
 import { durableEvents } from "@open-workspace/automation-contracts/durable";
 import { tableEvents } from "@open-workspace/automation-contracts/tables";
 import { judgmentEvents } from "@open-workspace/automation-contracts/judgment";
+import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { FLOW_AGENTS } from "@open-workspace/server-core/agents";
 import { AGENT_RUNS } from "@open-workspace/server-core/agent-runs";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -280,7 +281,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(incomingWebhookEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -443,7 +444,8 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}), ...(connectors?.steps ?? {}), ...(dataSync?.steps ?? {}) };
     const waitDays = (workspace: string) => value<number>("automation.waitDays", workspace);
     const chatStarter = chatMessageStarter(registry, services.find(MEMBERSHIPS));
-    const owners = taskOwners(repository, services.find(MEMBERSHIPS), services.find(SERVICE_ACCOUNTS));
+    const adminPrivileges = () => services.find(ADMIN_PRIVILEGES);
+    const owners = taskOwners(repository, services.find(MEMBERSHIPS), services.find(SERVICE_ACCOUNTS), adminPrivileges);
     services.provide(FLOW_TASK_REVIEWERS, owners);
     services.find(REQUESTS)?.registerManagers(owners.managers);
     const runner = startRunner({
@@ -478,6 +480,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       audit: services.find(AUDIT_LOG),
       memberships: services.find(MEMBERSHIPS),
       serviceAccounts: services.find(SERVICE_ACCOUNTS),
+      adminPrivileges,
       flows,
       runner,
       limits: async (workspace) => ({ runsPerDay: (await settings.limits(workspace)).runsPerDay }),

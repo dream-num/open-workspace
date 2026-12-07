@@ -1,6 +1,5 @@
 import { useSession } from "@open-workspace/client-core/account";
 import { approvalStarterTemplates } from "@open-workspace/core/approvals";
-import { administers } from "@open-workspace/core/organization";
 import { useId, useMemo, useState } from "react";
 import { type FlowDocument, type FlowRunSummary, type FlowView } from "@open-workspace/automation-contracts";
 import type { FlowTemplate } from "@open-workspace/automation-contracts/ai";
@@ -11,7 +10,7 @@ import { translateText, useLocale, useT } from "@open-workspace/client-core/i18n
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Check, CircleAlert, CirclePause, Play, Plus, Sparkles, Upload, Users, X } from "@open-workspace/client-core/ui/icons";
-import { api, finished, useLoaded, usePolling } from "./api";
+import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
 import { isTimed, scheduleLine } from "./Chart";
 import { ShareReport } from "./ShareReport";
 
@@ -153,7 +152,8 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
   const locale = useLocale();
   const flows = useLoaded(() => api.flows(), []);
   const principal = useSession()?.principal;
-  const administrator = principal?.kind === "person" && !principal.via && administers(principal.workspace?.role);
+  const { canManageFlows } = useAutomationAdminPrivileges();
+  const administrator = principal?.kind === "person" && !principal.via && canManageFlows;
   const [problem, setProblem] = useState("");
   const [running, setRunning] = useState<FlowView>();
   const [sharing, setSharing] = useState<FlowView>();

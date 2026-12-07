@@ -10,13 +10,12 @@ import { decisionSteps, waitUntilStep } from "@open-workspace/automation-contrac
 import { INCOMING_WEBHOOK_STARTER_KEY } from "@open-workspace/automation-contracts/incoming-webhooks";
 import { startsOnAgent } from "@open-workspace/automation-contracts/judgment";
 import { useSession } from "@open-workspace/client-core/account";
-import { administers } from "@open-workspace/core/organization";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { ArrowLeft, Bell, CircleAlert, CircleCheck, Clock3, Download, FlaskConical, GitBranch, Hand, History, Repeat, Search, ShieldCheck, Sparkles, Trash2, X, ZoomIn, ZoomOut, Fit } from "@open-workspace/client-core/ui/icons";
-import { api, finished, useLoaded, usePolling } from "./api";
+import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
 import { appOfModule, Chart, STARTER, stepName } from "./Chart";
 import { RunSummary, StepDetail, stepsByPointer } from "./Run";
 import { OrganizationApprovals } from "./OrganizationApprovals";
@@ -35,7 +34,8 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   const t = useT();
   const locale = useLocale();
   const principal = useSession()?.principal;
-  const administrator = principal?.kind === "person" && !principal.via && administers(principal.workspace?.role);
+  const { canManageFlows } = useAutomationAdminPrivileges();
+  const administrator = principal?.kind === "person" && !principal.via && canManageFlows;
   const [approvals, setApprovals] = useState(false);
   const [exporting, setExporting] = useState(false);
   const loaded = useLoaded(() => Promise.all([api.flow(id), api.functions(), api.starters()]), [id]);

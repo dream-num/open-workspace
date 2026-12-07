@@ -1,3 +1,4 @@
+import type { FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
 import {
   formLayoutBlockKinds,
   formQuestionTypes,
@@ -168,6 +169,8 @@ export interface RespondentFormView {
   postSubmit: FormPostSubmit;
   challengeRequired?: boolean;
   challenge?: PublicChallengePayload;
+  /** BP65 (W.2/W.4): AI disclosure summary when the form was AI-generated or carries AI-marked media. */
+  aiDisclosure?: FileAiDisclosureSummary;
 }
 
 export const gradeStatuses = ["none", "auto_graded", "pending_review", "graded", "released"] as const;

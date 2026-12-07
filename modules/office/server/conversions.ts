@@ -29,6 +29,8 @@ export interface ConversionOptions {
   pollMs?: number;
   /** Additional formats supported by exchange-node, executed by the same queue worker. */
   additionalExport?: (input: ExportInput, context: ExecutionContext, signal: AbortSignal) => Promise<ExportTaskResult | undefined>;
+  /** BP65 (W.3): post-processes completed exports to embed/preserve C2PA and China GB 45438 metadata. */
+  postProcessExport?: (input: ExportInput, result: ExportTaskResult, context: ExecutionContext) => Promise<ExportTaskResult>;
 }
 
 /** The SDK's view of the caller, from the workspace's context of a task. */
@@ -75,8 +77,10 @@ export function queuedConversions(service: IUniverExchangeService, tasks: Tasks,
   tasks.define({
     kind: KINDS.export, queue: CONVERSIONS_QUEUE, maxAttempts: 2,
     description: "Converts a document of the editors into an Office or PDF file to download.",
-    run: async (input: ExportInput, { context, signal }) =>
-      await options.additionalExport?.(input, context, signal) ?? convert("export", input, context, signal),
+    run: async (input: ExportInput, { context, signal }) => {
+      const result = (await options.additionalExport?.(input, context, signal) ?? await convert("export", input, context, signal)) as ExportTaskResult;
+      return options.postProcessExport ? await options.postProcessExport(input, result, context) : result;
+    },
   });
 
   async function enqueue(kind: "import" | "export", input: ImportInput | ExportInput, context: CollabContext) {

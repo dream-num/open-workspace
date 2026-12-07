@@ -1,4 +1,5 @@
 import type { Availability } from "@open-workspace/core/capability";
+import type { FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { mailDeliverabilityEvents } from "./deliverability.ts";
 import { mailCoreEvents, type MailCalendarInvite } from "./policies.ts";
@@ -179,7 +180,7 @@ export interface MailPage { messages: MailSummary[]; total: number; position: nu
  * A file in a message, named by the provider's blob. Its bytes are read with the message's authorization (MAIL-061).
  * E4: a picture shown inside the message's HTML is `inline`, with the Content-ID its HTML names it by.
  */
-export interface MailAttachment { blobId: string; name: string; type: string; size: number; cid?: string; inline?: boolean }
+export interface MailAttachment { blobId: string; name: string; type: string; size: number; cid?: string; inline?: boolean; aiDisclosure?: FileAiDisclosureSummary }
 
 /** A message as Web Mail reads it: its text, never its HTML as such, which E4 cleans (MAIL-060). */
 export interface MailMessage extends MailSummary {
@@ -211,6 +212,8 @@ export interface MailMessage extends MailSummary {
   language?: string[];
   /** BP22: parsed iCalendar invitation carried by the message, for inline RSVP in Web Mail. */
   calendarInvite?: MailCalendarInvite;
+  /** BP65: true when the email was authored or sent by an AI assistant/agent. */
+  aiGenerated?: boolean;
 }
 
 /**
@@ -232,6 +235,8 @@ export interface MailCard {
   /** The file's current name and kind, for a reader who may open it. */
   name?: string;
   kind?: string;
+  /** BP65: AI provenance summary when the linked workspace file carries AI disclosure metadata. */
+  aiDisclosure?: FileAiDisclosureSummary;
 }
 
 /** Whether each recipient may open a file put in a message as a card, before it is sent (MAIL-050). */
@@ -364,6 +369,8 @@ export interface OutgoingMessage {
   references?: string[];
   /** Files to attach: ones the provider holds already, by blob, or new ones with their bytes. */
   attachments?: (MailAttachment | { name: string; type: string; bytes: Uint8Array })[];
+  /** BP65: marks outbound email as sent or drafted by an AI assistant (adds X-Open-Workspace-AI-Generated header). */
+  aiGenerated?: boolean;
 }
 
 /** What became of one recipient when a send was submitted. Delivery after that is a delivery record's (E4). */
@@ -543,6 +550,8 @@ export interface OutgoingDraft {
   inReplyTo?: string;
   references?: string[];
   attachments?: (MailAttachment | { name: string; type: string; bytes: Uint8Array })[];
+  /** BP65: marks outbound email draft as sent or drafted by an AI assistant. */
+  aiGenerated?: boolean;
 }
 
 /** Whether a provider answers now, and if not, why, for a person who can do something about it. */

@@ -19,6 +19,7 @@ import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { MEETING_SERIES_MEMORY_POLICY } from "@open-workspace/server-core/place-memory";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { TEXT_TRANSLATOR } from "@open-workspace/server-core/translation";
+import { AI_DISCLOSURE_PORT } from "@open-workspace/server-core/ai-disclosure";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { createMeetAfterMeeting, FOLLOWUP_CHECK_TASK, meetAfterMeetingNotificationTexts, meetAfterMeetingSettings } from "./after-meeting.ts";
 import { meetAgent } from "./agent.ts";
@@ -116,6 +117,7 @@ export const meet: ServerModule = {
       { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" },
       { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...MEETING_TODOS, lookup: "on-use" }, { ...MEETING_CONVERSATION_POSTS, lookup: "on-use" },
       { ...TRUSTED_DOMAINS, lookup: "on-use" },
+      { ...AI_DISCLOSURE_PORT, lookup: "on-use" },
     ],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events,
     resourceRoles: [
@@ -480,6 +482,7 @@ export const meet: ServerModule = {
       available,
     });
     services.find(CALL_VOICE_SESSIONS)?.translator?.(liveTranslation.hook);
+    let speech: ReturnType<typeof speechCapabilities> | undefined;
     const unlisten = services.find(EVENTS)?.listen((event) => {
       delegations();
       registerPrompt();
@@ -489,17 +492,19 @@ export const meet: ServerModule = {
       }
       if (event.type === "rtc.call.ended" && typeof event.subject === "string") {
         liveTranslation.forgetCall(event.workspace, event.subject);
+        speech?.forgetCall(event.workspace, event.subject);
       }
     });
     const unrestrict = calls.onRestrict?.((notice) => {
       void agent.recordPrivateRestriction(notice).catch((error) => context.app.log.error(error, "Recording private restriction notice failed"));
     });
     // Captions a person reads for themselves (MA2), live translation (MA11), speech by the hosting agent (MA3), and grounded Q&A with Sources panel (MA6).
-    const speech = speechCapabilities({
+    speech = speechCapabilities({
       agents: () => services.find(CALL_AGENTS),
       models: () => services.find(MODELS),
       audiences: () => services.find(AUDIENCES),
       delegations: () => services.find(AGENT_DELEGATIONS),
+      disclosure: () => services.find(AI_DISCLOSURE_PORT),
       inForce: (workspace, call) => agent.activeAppointment(workspace, call),
       attendeeUpdate: (workspace, call, person) => agent.attendeeNotesPort.preparedUpdate(workspace, call, person),
       onAttendeeSpoke: (workspace, call, person, spokenText) => agent.attendeeNotesPort.markSpokeUpdate(workspace, call, person, spokenText),

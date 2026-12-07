@@ -882,4 +882,6 @@ export default {
   "chat.approvalCard.status.returned": "Returned",
   "chat.approvalCard.status.withdrawn": "Withdrawn",
   "chat.approvalCard.status.expired": "Expired",
+  "chat.aiDisclosure.containsAi": "Contains AI-generated content",
+  "chat.aiDisclosure.fileMeans": "This file carries C2PA or GB 45438 AI-generated content provenance metadata.",
 } satisfies Record<string, string>;

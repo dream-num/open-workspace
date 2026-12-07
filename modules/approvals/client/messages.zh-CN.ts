@@ -245,4 +245,5 @@ export default {
   "approvals.delegation.limitLabel": "金额上限：{currency} {amount}",
   "approvals.delegation.agentSaved": "已授予智能体模板审批代理权。",
   "approvals.delegation.agentRevoked": "已撤销智能体模板审批代理权。",
+  "approvals.aiDisclosure.badge": "AI 生成",
 } satisfies Record<string, string>;

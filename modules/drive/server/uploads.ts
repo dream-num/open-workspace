@@ -76,6 +76,10 @@ export interface UploadOptions {
   readSharedDriveLimits?: (workspace: string) => Promise<Pick<SharedDriveLimits, "maxItems" | "maxDepth">>;
   /** Enforces file approval locks and resets active approvals when bytes are replaced (BP55 Step 1). */
   approvals?: Pick<FileApprovalService, "assertUnlocked" | "onFileEditedInTransaction" | "syncAfterEditReset">;
+  /** BP65 (W.4): inspects committed upload bytes for C2PA / GB 45438 AI provenance metadata. */
+  onFileBytesStored?: (workspace: string, fileId: string, blobKey: string, mediaType: string | undefined, filename: string, size: number) => Promise<void>;
+  /** BP65 (W.4): enriches a FileView with AI disclosure summary after upload finishes. */
+  enrichView?: (workspace: string, view: FileView | undefined) => Promise<FileView | undefined>;
   now?: () => number;
 }
 
@@ -271,6 +275,8 @@ export function uploadsOf(options: UploadOptions) {
       if (postReset) {
         await options.approvals?.syncAfterEditReset(caller, postReset.file, postReset.resetRequestsToWithdraw, postReset.resetApprovalIds);
       }
+      const storedView = await access.view(caller, fileId);
+      await options.onFileBytesStored?.(workspace, fileId, key, entry?.mediaType ?? storedView?.mediaType, entry?.name ?? storedView?.name ?? fileId, facts.size).catch(() => undefined);
     } catch (error) {
       // The bytes are committed and no row names them: they go now, and the session with them.
       await release([key]);
@@ -278,7 +284,9 @@ export function uploadsOf(options: UploadOptions) {
       throw error;
     }
     const finished = await repository.upload(workspace, id);
-    return { session: sessionOf(finished ?? { ...upload, received: upload.size, finishedAt: now() }), file: await access.view(caller, fileId) };
+    const rawView = await access.view(caller, fileId);
+    const file = options.enrichView ? await options.enrichView(workspace, rawView) : rawView;
+    return { session: sessionOf(finished ?? { ...upload, received: upload.size, finishedAt: now() }), file };
   }
 
   /**

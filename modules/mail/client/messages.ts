@@ -753,4 +753,6 @@ export default {
   "mail.admin.external.policy": "External mail accounts policy",
   "mail.admin.external.allow": "Allow external mail accounts",
   "mail.admin.external.lastSynced": "Last synced",
+  "mail.aiDisclosure.sentByAi": "AI-generated — Sent by AI assistant",
+  "mail.aiDisclosure.containsAi": "Contains AI-generated content",
 } satisfies Record<string, string>;

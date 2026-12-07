@@ -5,6 +5,7 @@
  * as it is and answer with the entry to store, or throw a `CatalogError` that says what is wrong.
  */
 import type { FileCapabilities, Role } from "./access.ts";
+import { fileAiDisclosureSummarySchema, type FileAiDisclosureSummary } from "./ai-disclosure.ts";
 import type { FileLabelSummary } from "./document-management.ts";
 import type { FileLockSummary } from "./drive-approvals.ts";
 import type { EventDefinition } from "./event.ts";
@@ -98,6 +99,8 @@ export interface WorkspaceFile {
   labels?: FileLabelSummary[];
   /** Present when the file is currently locked for or after approval (BP55 Step 1). */
   lock?: FileLockSummary;
+  /** Present when the file carries AI-generated provenance or was detected with C2PA/GB 45438 metadata (BP65 Requirement W). */
+  aiDisclosure?: FileAiDisclosureSummary;
 }
 
 /** The version of a file's content, for anything derived from it. Renaming or moving a file does not change it. */
@@ -348,6 +351,7 @@ export const fileEntrySchema = {
         note: { type: "string" },
       },
     },
+    aiDisclosure: fileAiDisclosureSummarySchema,
   },
   required: ["id", "name", "kind", "parentId", "createdAt", "modifiedAt"],
 } as const;

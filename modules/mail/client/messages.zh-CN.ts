@@ -756,4 +756,6 @@ export default {
   "mail.admin.external.policy": "外部邮箱账号策略",
   "mail.admin.external.allow": "允许连接外部邮箱账号",
   "mail.admin.external.lastSynced": "上次同步",
+  "mail.aiDisclosure.sentByAi": "AI 生成 — 由 AI 助手发送",
+  "mail.aiDisclosure.containsAi": "包含 AI 生成内容",
 } satisfies Record<string, string>;

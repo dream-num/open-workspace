@@ -1,3 +1,4 @@
+import { defaultAiBadgeLabel } from "@open-workspace/core/ai-disclosure";
 import { slackText } from "@open-workspace/core/chat-platform-targets";
 import type { PlatformAnswer, PlatformIdentified, PlatformFailure, PlatformSpeaker, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformState } from "@open-workspace/core/chat-platform";
 
@@ -13,17 +14,21 @@ export const slackIdentify = () => post("auth.test", {});
 
 function content(target: PlatformReplyTarget, text: string, links: PlatformAnswer["links"] = [], marker?: string) {
   const elements: { type: string; text: string; url?: string }[] = [{ type: "text", text }];
-  const fallback = [text];
+  const aiBadge = target.aiDisclosure ? (target.aiDisclosure.label?.trim() || defaultAiBadgeLabel(target.aiDisclosure.locale)) : undefined;
+  const fallback = [aiBadge ? `[${aiBadge}] ${text}` : text];
   for (const link of links) {
     elements.push({ type: "text", text: "\n" }, { type: "link", text: link.text, url: link.url });
     fallback.push(link.text);
   }
+  const contextLabel = target.personalAgent
+    ? (aiBadge ? `${target.personalAgent.name} · ${aiBadge}` : target.personalAgent.name)
+    : (aiBadge ? (target.aiDisclosure?.agentName ? `${target.aiDisclosure.agentName} · ${aiBadge}` : aiBadge) : undefined);
   return {
     channel: target.conversation,
     text: slackText(fallback.join("\n")),
-    blocks: [...(target.personalAgent ? [{ type: "context", elements: [
-      ...(target.personalAgent.image ? [{ type: "image", image_url: target.personalAgent.image, alt_text: target.personalAgent.name }] : []),
-      { type: "plain_text", text: target.personalAgent.name },
+    blocks: [...(contextLabel ? [{ type: "context", elements: [
+      ...(target.personalAgent?.image ? [{ type: "image", image_url: target.personalAgent.image, alt_text: target.personalAgent.name }] : []),
+      { type: "plain_text", text: contextLabel },
     ] }] : []), { type: "rich_text", ...(marker && { block_id: marker }), elements: [{ type: "rich_text_section", elements }] }],
     parse: "none", link_names: false,
   };

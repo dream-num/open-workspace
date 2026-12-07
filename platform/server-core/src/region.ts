@@ -78,6 +78,8 @@ export interface RegionPolicyService {
   decide(context: ExecutionContext, action: ResidencyAction, target: ResidencyTarget): Promise<ResidencyDecision>;
   /** The region an organization belongs to. */
   regionOf(workspace: string): Promise<string>;
+  /** The region id plus optional registered name and human-readable place for jurisdiction-aware compliance rules. */
+  regionInfo?(workspace: string): Promise<{ id: string; name?: string; place?: string }>;
   /** The deployment's own home region id, when known. */
   homeRegion?(): string;
   /** Declares where a module's providers keep and compute data, asked again each time the list is shown. */

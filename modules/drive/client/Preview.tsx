@@ -119,6 +119,7 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
         : <a className="dv-button" href={back} aria-label={t("drive.close")} title={t("drive.close")}><ArrowLeft size={22} className="ow-mirror"/></a>}
       <Icon size={22} className="dv-kind" aria-hidden/>
       <h1 title={file.name}><UserText>{file.name}</UserText></h1>
+      {file.aiDisclosure?.containsAiGenerated && <span className="dr-ai-badge" data-testid="drive-preview-ai-badge" title={t("drive.aiDisclosure.means")}>{t("drive.aiDisclosure.containsAi")}</span>}
       {editors.length > 0 && <div className="dv-open">
         <button type="button" disabled={awaitingBytes} onClick={() => void openWith(editors[0])}>
           <ProductIcon kind={editors[0]} size={20}/>{t("drive.openWithApp", { app: productName(editors[0]) })}

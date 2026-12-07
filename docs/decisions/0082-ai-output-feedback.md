@@ -39,7 +39,7 @@ Asking people to rate every AI answer with pop-up surveys disrupts real work and
    - Every person can list (`copilot.feedback.list`) and delete (`copilot.feedback.delete`) their own feedback, and `models.learning.erasure.request` purges every feedback row for the person. Deletion removes the record from `ai_feedback`, `ai_feedback_request_prompts`, linked `models_learning_captures`, linked `models_learning_release_samples`, and evaluation candidate sets so deleted feedback leaves every dataset.
 
 5. **Strict Decision 0054 / X.7 gating when no model is configured (`X.7`).**
-   - When an organization has no AI model configured (no enabled connection/model with an active role, feature, or use binding), every `copilot.feedback.*` and `copilot.feedbackRequest.*` capability reports `availability: { state: "not_configured" }`, is omitted from MCP `tools/list`, refuses execution with `WorkspaceError("not_configured")`, and exposes no feedback controls.
+   - When the workspace has no AI model configured (no enabled connection with an enabled model via `ModelService.configured`), every `copilot.feedback.*` and `copilot.feedbackRequest.*` capability reports `availability: { state: "not_configured" }`, is omitted from MCP `tools/list`, refuses execution with `WorkspaceError("not_configured")`, and exposes no feedback controls.
 
 ## Alternatives
 

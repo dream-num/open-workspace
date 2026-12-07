@@ -90,6 +90,8 @@ const GATED_PREFIXES = [
   "models.role.",
   "copilot.briefing.",
   "copilot.skill.",
+  "copilot.feedback.",
+  "copilot.feedbackRequest.",
 ] as const;
 
 const ALWAYS_READY_IDS = [
@@ -231,7 +233,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const byId = new Map(catalog.map((entry) => [entry.id, entry]));
 
       const gatedEntries = catalog.filter((entry) => GATED_PREFIXES.some((prefix) => entry.id.startsWith(prefix)));
-      assert.ok(gatedEntries.length >= 80, `expected >= 80 gated L/M/R/Skills/Briefing capabilities, found ${gatedEntries.length}`);
+      assert.ok(gatedEntries.length >= 95, `expected >= 95 gated L/M/R/X/Skills/Briefing capabilities, found ${gatedEntries.length}`);
+      const feedbackEntries = catalog.filter((entry) => entry.id.startsWith("copilot.feedback.") || entry.id.startsWith("copilot.feedbackRequest."));
+      assert.ok(feedbackEntries.length >= 14, `expected >= 14 gated Requirement X feedback capabilities, found ${feedbackEntries.length}`);
       for (const entry of gatedEntries) {
         assert.equal(entry.availability.state, "not_configured", `${entry.id} must be not_configured without a model`);
         assert.match(entry.availability.reason ?? "", /Admin › Apps › AI models/, `${entry.id} reason must guide admin`);
@@ -256,6 +260,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
         ["models.asset.list", {}],
         ["copilot.briefing.list", {}],
         ["copilot.skill.list", {}],
+        ["copilot.feedback.list", {}],
+        ["copilot.feedback.stats", {}],
+        ["copilot.feedback.submit", { outputId: "out-no-model", verdict: "good" }],
+        ["copilot.feedbackRequest.list", {}],
+        ["copilot.feedbackRequest.next", { outputId: "out-no-model", outputKind: "copilot_answer" }],
       ] as const) {
         const refused = await api.capability(id, input, ada);
         assert.equal(refused.status, 503, `${id} should return 503 not_configured, got ${refused.status}: ${JSON.stringify(refused.body)}`);

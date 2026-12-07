@@ -127,6 +127,8 @@ test("BP70 Part P.3 without a model: AI pages/tabs hidden, approval due today P0
     await visit(hedy, "#/my-learning");
     await expect(hedy.getByTestId("my-learning-no-model")).toBeVisible();
     await expect(hedy.getByRole("region", { name: "Your privacy opt-out choices" })).toHaveCount(0);
+    await expect(hedy.getByTestId("my-feedback-requests-toggle")).toHaveCount(0);
+    await expect(hedy.getByTestId("my-feedback-list")).toHaveCount(0);
     await expect(hedy.getByTestId("ai-disclosure-own-view-card")).toBeVisible();
 
     // 2. Admin nav hides Processes, Skills, Workspace Agent, Setup help; AI models hides Roles, Learning, Releases tabs.
@@ -162,6 +164,8 @@ test("BP70 Part P.3 without a model: AI pages/tabs hidden, approval due today P0
 
     // Deep-linking to hidden pages/tabs shows clean no-model notices (never empty/broken dashboards).
     await visit(hedy, "#/admin/p/models.ai/learning");
+    await expect(hedy.getByTestId("models-tab-no-model")).toBeVisible();
+    await visit(hedy, "#/admin/p/models.ai/feedback");
     await expect(hedy.getByTestId("models-tab-no-model")).toBeVisible();
     await visit(hedy, "#/admin/p/models.processes");
     await expect(hedy.getByTestId("admin-no-model-page")).toBeVisible();

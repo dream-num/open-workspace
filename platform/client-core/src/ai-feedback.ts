@@ -21,12 +21,10 @@ export const capability = (id: string) => id;
 
 export const AI_FEEDBACK_SUBMITTED_EVENT = "ow:ai-feedback-submitted";
 
-type SessionWithModels = Session & { modelsConfigured?: boolean };
-
 function isEligibleSession(who: Session | null | undefined): boolean {
   if (!who?.principal) return false;
   if (who.principal.workspace?.role === "guest") return false;
-  if ((who as SessionWithModels).modelsConfigured === false) return false;
+  if (who.modelsConfigured === false) return false;
   return true;
 }
 

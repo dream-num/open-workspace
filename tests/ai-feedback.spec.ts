@@ -448,9 +448,15 @@ test("BP69: quiet Level 2 controls, targeted Level 3 requests, Admin Learning & 
     expect(adminCandidatesAfter.candidates.some((c) => c.note === badNote)).toBe(false);
 
     // =========================================================================
-    // 5. No-model gating (X.7 / Decision 0054): ZERO controls, banners, settings,
-    //    and ZERO HTTP >= 400 errors!
+    // 5. No-model gating (X.7 / P.3 / Decision 0054): ZERO controls, banners,
+    //    settings, and ZERO HTTP >= 400 errors!
     // =========================================================================
+    if (connectionId) {
+      await workIn(hedy, activeOrgId);
+      await turnOff((id, input) => accountsCall(hedy, id, input), ["copilot.assistant"]);
+      await accountsCall(hedy, "models.connection.remove", { id: connectionId });
+      connectionId = undefined;
+    }
     const emptyOrg = await accountsCall<{ id: string }>(hedy, "organization.organization.create", {
       name: `No Model Feedback Org ${stamp}`,
     });
@@ -467,11 +473,12 @@ test("BP69: quiet Level 2 controls, targeted Level 3 requests, Admin Learning & 
     try {
       await visit(hedy, "#/my-learning");
       await expect(hedy.getByRole("main", { name: "What of my work was used for learning" })).toBeVisible();
+      await expect(hedy.getByTestId("my-learning-no-model")).toBeVisible();
       await expect(hedy.getByTestId("my-feedback-requests-toggle")).toHaveCount(0);
       await expect(hedy.getByTestId("my-feedback-list")).toHaveCount(0);
 
       await visit(hedy, "#/admin/p/models.ai/learning");
-      await expect(hedy.getByRole("region", { name: "Learning data" })).toBeVisible();
+      await expect(hedy.getByTestId("models-tab-no-model")).toBeVisible();
       await expect(hedy.getByTestId("learning-feedback-stats")).toHaveCount(0);
       await expect(hedy.getByTestId("learning-feedback-requests")).toHaveCount(0);
       await expect(hedy.getByTestId("learning-feedback-candidates")).toHaveCount(0);

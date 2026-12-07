@@ -177,7 +177,7 @@ export function policyCapabilitiesOf(options: PolicyOptions): Capability[] {
     }, async (_input, context) => {
       administering(context);
       const at = placesOf(context.workspace);
-      const settings = await Promise.all(organizationPolicyKeys.map(async (key) => {
+      const settings = await Promise.all(organizationPolicyKeys.filter((key) => Boolean(configuration.definition(key))).map(async (key) => {
         const [effective, own] = await Promise.all([configuration.resolve(key, at), configuration.stored(key, "organization", at)]);
         return { key, ...(effective.value !== undefined ? { value: effective.value } : {}), source: effective.source, ...(effective.locked ? { locked: effective.locked } : {}), version: own.version };
       }));

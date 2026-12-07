@@ -130,9 +130,12 @@ test("Admin manages learning capture policy, de-identified release review, TRL e
       },
     });
 
-    // 2. Create dataset definition, build release, inspect de-identified sample in review queue, approve sample & release.
+    // 2. Create dataset definition (with periodStart/periodEnd and de-identification rules), build release, inspect de-identified sample in review queue, approve sample & release.
     const dsCard = root.getByRole("region", { name: "Datasets and releases" });
     await dsCard.getByLabel("Dataset name").fill("Sales Preference Dataset");
+    await dsCard.getByLabel("Period start (UTC)").fill("2020-01-01");
+    await dsCard.getByLabel("Period end (UTC)").fill("2030-12-31");
+    await dsCard.getByLabel("Custom ontology types to redact (comma-separated)").fill("ProjectCode");
     await dsCard.getByRole("button", { name: "Create dataset definition" }).click();
     await expect(root.getByRole("status")).toContainText("Dataset definition created.");
 
@@ -152,8 +155,18 @@ test("Admin manages learning capture policy, de-identified release review, TRL e
     await dsCard.getByRole("button", { name: "Approve release" }).first().click();
     await expect(root.getByRole("status")).toContainText("Release approved for export.");
 
-    // 3. Export approved release and verify queued export completes live with a downloadable ZIP link.
+    // 3. Verify private Hugging Face Hub & external S3 export fields (with password-masked token), then run downloadable ZIP export.
     const exportCard = root.getByRole("region", { name: "Export packages" });
+    await exportCard.getByLabel("Delivery target").selectOption("huggingface");
+    await expect(exportCard.getByLabel("Hugging Face repository (owner/dataset)")).toBeVisible();
+    await expect(exportCard.getByLabel("Hugging Face Hub URL (optional)")).toBeVisible();
+    await expect(exportCard.getByLabel("Upload token (sealed, never stored plaintext)")).toHaveAttribute("type", "password");
+    await exportCard.getByLabel("Delivery target").selectOption("s3");
+    await expect(exportCard.getByLabel("S3 bucket")).toBeVisible();
+    await expect(exportCard.getByLabel("S3 endpoint URL (optional)")).toBeVisible();
+    await expect(exportCard.getByLabel("S3 region (optional)")).toBeVisible();
+    await expect(exportCard.getByLabel("Upload token (sealed, never stored plaintext)")).toHaveAttribute("type", "password");
+    await exportCard.getByLabel("Delivery target").selectOption("download");
     await exportCard.getByLabel("Release").selectOption({ index: 1 });
     await exportCard.getByRole("button", { name: "Export package" }).click();
     await expect(root.getByRole("status")).toContainText("Export package queued.");
@@ -170,10 +183,16 @@ test("Admin manages learning capture policy, de-identified release review, TRL e
     await expect(evalCard).toContainText("Candidate v2 Eval");
 
     await evalCard.getByLabel("Department").selectOption(sales.id);
-    await evalCard.getByLabel("Traffic (%)").fill("100");
+    await evalCard.getByLabel("Traffic (%)").first().fill("100");
     await evalCard.getByRole("button", { name: "Start rollout" }).click();
     await expect(root.getByRole("status")).toContainText("Rollout activated.");
     await expect(evalCard.getByRole("button", { name: "Roll back" })).toBeVisible();
+
+    // Update rollout traffic inline via `models.learning.rollout.update` before rolling back.
+    const activeRolloutRow = evalCard.locator("tbody tr[data-rollout-id]").first();
+    await activeRolloutRow.getByLabel("Traffic (%)").fill("50");
+    await activeRolloutRow.getByRole("button", { name: "Update %" }).click();
+    await expect(root.getByRole("status")).toContainText("Rollout traffic updated to 50%.");
 
     await evalCard.getByRole("button", { name: "Roll back" }).click();
     await expect(root.getByRole("status")).toContainText("Rollout reverted to baseline model.");

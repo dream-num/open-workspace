@@ -81,7 +81,18 @@ export default function ReleasesTab() {
     }
   }, []);
 
-  useEffect(() => { void loadAll(); }, [loadAll]);
+  useEffect(() => {
+    void loadAll();
+    try {
+      const pendingNotice = sessionStorage.getItem("ow.models.releasesNotice");
+      if (pendingNotice) {
+        sessionStorage.removeItem("ow.models.releasesNotice");
+        setStatusNote(pendingNotice);
+      }
+    } catch {
+      // Ignore storage read errors.
+    }
+  }, [loadAll]);
 
   const formatUsd = (amount: number) =>
     new Intl.NumberFormat(locale, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(amount);

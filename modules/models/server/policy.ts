@@ -73,7 +73,7 @@ export const policyKeys = {
   monthlyLimit: "models.budget.monthlyLimit", personMonthlyLimit: "models.budget.personMonthlyLimit", warnPercent: "models.budget.warnPercent",
   ownWorkMonthlyLimit: "models.budget.ownWorkMonthlyLimit", conversationMonthlyLimit: "models.budget.conversationMonthlyLimit",
   meetingLimit: "models.budget.meetingLimit", spaceMonthlyLimit: "models.budget.spaceMonthlyLimit",
-  replayLimit: "models.budget.replay",
+  replayLimit: "models.budget.replay", traceRetentionDays: "models.traces.retentionDays",
   interactive: "models.budget.interactive", personalModel: "models.personal.model",
 } as const;
 
@@ -81,7 +81,7 @@ export const policyKeys = {
 export const organizationPolicyKeys = [
   policyKeys.allowedModels, policyKeys.personalChoice, policyKeys.privateData, policyKeys.monthlyLimit, policyKeys.personMonthlyLimit,
   policyKeys.ownWorkMonthlyLimit, policyKeys.conversationMonthlyLimit, policyKeys.meetingLimit, policyKeys.spaceMonthlyLimit,
-  policyKeys.replayLimit, policyKeys.warnPercent, policyKeys.interactive,
+  policyKeys.replayLimit, policyKeys.traceRetentionDays, policyKeys.warnPercent, policyKeys.interactive,
   ...allowanceSettingKeys,
 ] as const;
 

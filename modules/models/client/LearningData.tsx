@@ -85,12 +85,23 @@ export default function LearningDataTab() {
   const [dsApps, setDsApps] = useState("");
   const [dsDepts, setDsDepts] = useState("");
   const [dsExcludedProviders, setDsExcludedProviders] = useState("");
+  const [dsPeriodStart, setDsPeriodStart] = useState("");
+  const [dsPeriodEnd, setDsPeriodEnd] = useState("");
+  const [dsReplacePerson, setDsReplacePerson] = useState(true);
+  const [dsReplaceMoney, setDsReplaceMoney] = useState(true);
+  const [dsReplaceIdentifier, setDsReplaceIdentifier] = useState(true);
+  const [dsCustomTypes, setDsCustomTypes] = useState("");
 
   // Export form state
   const [exportReleaseId, setExportReleaseId] = useState("");
   const [exportFormat, setExportFormat] = useState<LearningExportFormat>("trl_jsonl");
   const [exportTarget, setExportTarget] = useState<LearningExportTarget>("download");
   const [exportRepoOrPrefix, setExportRepoOrPrefix] = useState("");
+  const [exportBucket, setExportBucket] = useState("");
+  const [exportEndpoint, setExportEndpoint] = useState("");
+  const [exportRegion, setExportRegion] = useState("");
+  const [exportHubUrl, setExportHubUrl] = useState("");
+  const [exportToken, setExportToken] = useState("");
   const [exportConnectionId, setExportConnectionId] = useState("");
 
   // Eval & rollout form state
@@ -100,6 +111,7 @@ export default function LearningDataTab() {
   const [evalCandidateKey, setEvalCandidateKey] = useState("");
   const [rolloutDeptId, setRolloutDeptId] = useState("");
   const [rolloutPct, setRolloutPct] = useState(100);
+  const [rolloutEdits, setRolloutEdits] = useState<Record<string, string>>({});
 
   const loadAll = useCallback(async () => {
     try {
@@ -208,6 +220,9 @@ export default function LearningDataTab() {
     if (!dsName.trim() || !dsKinds.length) return;
     setBusy(true); setFailure(""); setStatusNote("");
     try {
+      const startMs = dsPeriodStart ? Date.parse(`${dsPeriodStart}T00:00:00.000Z`) : Number.NaN;
+      const endMs = dsPeriodEnd ? Date.parse(`${dsPeriodEnd}T23:59:59.999Z`) : Number.NaN;
+      const customTypes = dsCustomTypes.split(",").map((s) => s.trim()).filter(Boolean);
       await capability("models.learning.dataset.create", {
         name: dsName.trim(),
         description: dsDesc.trim(),
@@ -215,8 +230,16 @@ export default function LearningDataTab() {
         apps: dsApps.split(",").map((s) => s.trim()).filter(Boolean),
         departments: dsDepts.split(",").map((s) => s.trim()).filter(Boolean),
         excludedProviders: dsExcludedProviders.split(",").map((s) => s.trim()).filter(Boolean),
+        ...(Number.isFinite(startMs) ? { periodStart: startMs } : {}),
+        ...(Number.isFinite(endMs) ? { periodEnd: endMs } : {}),
+        deidentificationRules: {
+          replacePerson: dsReplacePerson,
+          replaceMoney: dsReplaceMoney,
+          replaceIdentifier: dsReplaceIdentifier,
+          ...(customTypes.length > 0 ? { customTypes } : {}),
+        },
       });
-      setDsName(""); setDsDesc("");
+      setDsName(""); setDsDesc(""); setDsPeriodStart(""); setDsPeriodEnd(""); setDsCustomTypes("");
       setStatusNote(t("models.learning.datasetCreated"));
       await loadAll();
     } catch (err) { setFailure(errorText(err)); }
@@ -262,13 +285,20 @@ export default function LearningDataTab() {
     const targetRelease = exportReleaseId || selectedReleaseId;
     if (!targetRelease) return;
     setBusy(true); setFailure(""); setStatusNote("");
+    const submittedToken = exportToken.trim();
+    setExportToken("");
     try {
       await capability("models.learning.export.create", {
         releaseId: targetRelease,
         target: exportTarget,
         format: exportFormat,
+        ...(exportTarget === "s3" && exportBucket.trim() ? { bucket: exportBucket.trim() } : {}),
         ...(exportTarget === "s3" && exportRepoOrPrefix.trim() ? { prefix: exportRepoOrPrefix.trim() } : {}),
+        ...(exportTarget === "s3" && exportEndpoint.trim() ? { endpoint: exportEndpoint.trim() } : {}),
+        ...(exportTarget === "s3" && exportRegion.trim() ? { region: exportRegion.trim() } : {}),
         ...(exportTarget === "huggingface" && exportRepoOrPrefix.trim() ? { repoId: exportRepoOrPrefix.trim() } : {}),
+        ...(exportTarget === "huggingface" && exportHubUrl.trim() ? { hubUrl: exportHubUrl.trim() } : {}),
+        ...((exportTarget === "s3" || exportTarget === "huggingface") && submittedToken ? { token: submittedToken } : {}),
         ...(exportTarget === "provider_api" && exportConnectionId ? { connectionId: exportConnectionId } : {}),
       });
       setStatusNote(t("models.learning.exportStarted"));
@@ -310,6 +340,19 @@ export default function LearningDataTab() {
         percentage: rolloutPct,
       });
       setStatusNote(t("models.learning.rolloutCreated"));
+      await loadAll();
+    } catch (err) { setFailure(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function updateRolloutPercentage(id: string, fallbackPercentage: number) {
+    const raw = rolloutEdits[id];
+    const parsed = raw !== undefined ? Math.round(Number(raw)) : fallbackPercentage;
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) return;
+    setBusy(true); setFailure(""); setStatusNote("");
+    try {
+      await capability("models.learning.rollout.update", { id, percentage: parsed });
+      setStatusNote(t("models.learning.rolloutUpdated", { percentage: parsed }));
       await loadAll();
     } catch (err) { setFailure(errorText(err)); }
     finally { setBusy(false); }
@@ -559,6 +602,14 @@ export default function LearningDataTab() {
             <span>{t("models.learning.filterDepartments")}</span>
             <input value={dsDepts} onChange={(e) => setDsDepts(e.target.value)} placeholder={t("models.learning.filterDepartmentsPlaceholder")}/>
           </label>
+          <label className="md-field">
+            <span>{t("models.learning.periodStart")}</span>
+            <input type="date" value={dsPeriodStart} onChange={(e) => setDsPeriodStart(e.target.value)}/>
+          </label>
+          <label className="md-field">
+            <span>{t("models.learning.periodEnd")}</span>
+            <input type="date" value={dsPeriodEnd} onChange={(e) => setDsPeriodEnd(e.target.value)}/>
+          </label>
         </div>
         <fieldset className="md-choices">
           <legend>{t("models.learning.datasetKinds")}</legend>
@@ -569,6 +620,25 @@ export default function LearningDataTab() {
             </label>
           ))}
         </fieldset>
+        <fieldset className="md-choices">
+          <legend>{t("models.learning.deidRulesTitle")}</legend>
+          <label className="md-check">
+            <input type="checkbox" checked={dsReplacePerson} onChange={(e) => setDsReplacePerson(e.target.checked)}/>
+            <span>{t("models.learning.deidReplacePerson")}</span>
+          </label>
+          <label className="md-check">
+            <input type="checkbox" checked={dsReplaceMoney} onChange={(e) => setDsReplaceMoney(e.target.checked)}/>
+            <span>{t("models.learning.deidReplaceMoney")}</span>
+          </label>
+          <label className="md-check">
+            <input type="checkbox" checked={dsReplaceIdentifier} onChange={(e) => setDsReplaceIdentifier(e.target.checked)}/>
+            <span>{t("models.learning.deidReplaceIdentifier")}</span>
+          </label>
+        </fieldset>
+        <label className="md-field">
+          <span>{t("models.learning.deidCustomTypes")}</span>
+          <input value={dsCustomTypes} onChange={(e) => setDsCustomTypes(e.target.value)} placeholder={t("models.learning.deidCustomTypesPlaceholder")}/>
+        </label>
         <div className="ad-actions">
           <button type="submit" className="ad-button primary" disabled={busy || !dsName.trim() || !dsKinds.length}>
             {t("models.learning.createDataset")}
@@ -653,11 +723,45 @@ export default function LearningDataTab() {
               {LEARNING_EXPORT_TARGETS.map((tgt) => <option key={tgt} value={tgt}>{tgt}</option>)}
             </select>
           </label>
-          {(exportTarget === "s3" || exportTarget === "huggingface") && (
-            <label className="md-field">
-              <span>{exportTarget === "huggingface" ? t("models.learning.exportHfRepo") : t("models.learning.exportS3Prefix")}</span>
-              <input value={exportRepoOrPrefix} onChange={(e) => setExportRepoOrPrefix(e.target.value)}/>
-            </label>
+          {exportTarget === "huggingface" && (
+            <>
+              <label className="md-field">
+                <span>{t("models.learning.exportHfRepo")}</span>
+                <input value={exportRepoOrPrefix} onChange={(e) => setExportRepoOrPrefix(e.target.value)}/>
+              </label>
+              <label className="md-field">
+                <span>{t("models.learning.exportHfHubUrl")}</span>
+                <input value={exportHubUrl} onChange={(e) => setExportHubUrl(e.target.value)} placeholder={t("models.learning.exportHfHubUrlPlaceholder")}/>
+              </label>
+              <label className="md-field">
+                <span>{t("models.learning.exportToken")}</span>
+                <input type="password" autoComplete="off" value={exportToken} onChange={(e) => setExportToken(e.target.value)}/>
+              </label>
+            </>
+          )}
+          {exportTarget === "s3" && (
+            <>
+              <label className="md-field">
+                <span>{t("models.learning.exportS3Bucket")}</span>
+                <input value={exportBucket} onChange={(e) => setExportBucket(e.target.value)}/>
+              </label>
+              <label className="md-field">
+                <span>{t("models.learning.exportS3Prefix")}</span>
+                <input value={exportRepoOrPrefix} onChange={(e) => setExportRepoOrPrefix(e.target.value)}/>
+              </label>
+              <label className="md-field">
+                <span>{t("models.learning.exportS3Endpoint")}</span>
+                <input value={exportEndpoint} onChange={(e) => setExportEndpoint(e.target.value)}/>
+              </label>
+              <label className="md-field">
+                <span>{t("models.learning.exportS3Region")}</span>
+                <input value={exportRegion} onChange={(e) => setExportRegion(e.target.value)}/>
+              </label>
+              <label className="md-field">
+                <span>{t("models.learning.exportToken")}</span>
+                <input type="password" autoComplete="off" value={exportToken} onChange={(e) => setExportToken(e.target.value)}/>
+              </label>
+            </>
           )}
           {exportTarget === "provider_api" && (
             <label className="md-field">
@@ -764,13 +868,30 @@ export default function LearningDataTab() {
           <th>{t("models.learning.useId")}</th><th>{t("models.learning.department")}</th><th>{t("models.learning.candidateModel")}</th>
           <th>{t("models.learning.rolloutPercentage")}</th><th>{t("models.connections.status")}</th><th>{t("models.actions")}</th>
         </tr></thead>
-        <tbody>{rollouts.map((r) => <tr key={r.id}>
+        <tbody>{rollouts.map((r) => <tr key={r.id} data-rollout-id={r.id}>
           <td><code>{r.useId}</code></td>
           <td>{deptLabel(r.departmentId)}</td>
           <td>{r.candidateModel.connection}/{r.candidateModel.model}</td>
-          <td>{r.percentage}%</td>
+          <td>
+            {r.status === "active" ? (
+              <input
+                type="number"
+                min={0}
+                max={100}
+                aria-label={t("models.learning.rolloutPercentage")}
+                value={rolloutEdits[r.id] ?? String(r.percentage)}
+                onChange={(e) => setRolloutEdits((prev) => ({ ...prev, [r.id]: e.target.value }))}
+                style={{ width: 72 }}
+              />
+            ) : `${r.percentage}%`}
+          </td>
           <td><span className="ad-status">{r.status}</span></td>
-          <td>{r.status === "active" && <button type="button" className="ad-button" disabled={busy} onClick={() => void rollbackRollout(r.id)}>{t("models.learning.rollback")}</button>}</td>
+          <td className="md-row-actions">
+            {r.status === "active" && <>
+              <button type="button" className="ad-button primary" disabled={busy} onClick={() => void updateRolloutPercentage(r.id, r.percentage)}>{t("models.learning.updateRollout")}</button>
+              <button type="button" className="ad-button" disabled={busy} onClick={() => void rollbackRollout(r.id)}>{t("models.learning.rollback")}</button>
+            </>}
+          </td>
         </tr>)}</tbody>
       </table>}
     </section>

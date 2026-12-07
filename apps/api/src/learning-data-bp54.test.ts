@@ -1173,5 +1173,45 @@ for (const engine of engines) {
       const mcpDatasetsRes = await mcp("tools/call", { name: "models_learning_dataset_list", arguments: {} }, adaAdminApp.headers);
       assert.equal(mcpDatasetsRes.status, 200);
       assert.notEqual(mcpDatasetsRes.body.result.isError, true);
+
+      // =========================================================================
+      // BP57: Delegated `models.learning.manage` admin privilege (Services role)
+      // =========================================================================
+      // Without `models.learning.manage`, carol is rejected from cited_qa / org_style & admin learning APIs.
+      assert.equal((await capability("models.learning.capture.record", {
+        kind: "cited_qa", app: "knowledge", outcome: "accepted", audience: "org_wide",
+        content: { question: "What is our SLA?", answer: "99.9% uptime." },
+      }, carol)).status, 403);
+      assert.equal((await capability("models.learning.policy.list", {}, carol)).status, 403);
+
+      // Grant carol a custom admin role with ONLY `models.learning.manage` (non-owner member).
+      const learningAdminRole = await ok<{ id: string }>("admin.role.create", {
+        name: "Delegated Learning Curator (BP57)",
+        description: "Delegated models.learning.manage holder (BP57)",
+        privileges: ["models.learning.manage"],
+      }, ada);
+      await ok("admin.role.assignment.assign", {
+        roleId: learningAdminRole.id,
+        principalKind: "user",
+        principalId: "carol",
+        scopeKind: "organization",
+      }, ada);
+
+      // Now carol CAN submit cited_qa & org_style captures and manage learning datasets & policies!
+      const carolCitedQa = await ok<{ captured: boolean; id: string }>("models.learning.capture.record", {
+        kind: "cited_qa", app: "knowledge", outcome: "accepted", audience: "org_wide",
+        content: { question: "What is our SLA?", answer: "99.9% uptime." },
+      }, carol);
+      assert.equal(carolCitedQa.captured, true, "models.learning.manage holder must be allowed to submit cited_qa");
+      const carolOrgStyle = await ok<{ captured: boolean; id: string }>("models.learning.capture.record", {
+        kind: "org_style", app: "office", outcome: "accepted", audience: "org_wide",
+        content: { templateTitle: "Quarterly Memo", documentText: "Concise executive summary." },
+      }, carol);
+      assert.equal(carolOrgStyle.captured, true, "models.learning.manage holder must be allowed to submit org_style");
+      const carolPolicies = await ok<{ policies: unknown[] }>("models.learning.policy.list", {}, carol);
+      assert.ok(Array.isArray(carolPolicies.policies), "models.learning.manage holder must be allowed to list policies");
+      const carolAdminMe = await ok<{ privileges: string[]; isUnrestrictedAdmin: boolean }>("admin.me", {}, carol);
+      assert.equal(carolAdminMe.isUnrestrictedAdmin, false);
+      assert.ok(carolAdminMe.privileges.includes("models.learning.manage"));
     });
 }

@@ -35,7 +35,8 @@ import type { Requests } from "@open-workspace/server-core/requests";
 import { PLAN_ACTS_MAX, requestPage, type RequestRef, type RequestState } from "@open-workspace/core/request";
 import type { Identity } from "@open-workspace/server-core/identity";
 import type { Events } from "@open-workspace/server-core/events";
-import type { LearningCapturePort } from "@open-workspace/server-core/learning";
+import type { LearningCapturePort, LearningGovernancePort } from "@open-workspace/server-core/learning";
+import type { WorkspaceConnectorService } from "@open-workspace/server-core/workspace-connectors";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
@@ -108,6 +109,11 @@ function mentionsCalendar(prompt: string): boolean {
 }
 function mentionsForms(prompt: string): boolean {
   return /\b(?:forms?|surveys?|questionnaires?|quizzes?|quiz)\b|\u8868\u5355|\u95ee\u5377|\u6d4b\u9a8c/iu.test(prompt);
+}
+/** Read-only workspace connector tools offered across every app's Copilot runs (BP29; COP-BP-001, COP-BP-002). */
+const CONNECTOR_TOOLS = new Set(["copilot.connector.list", "copilot.connector.query"]);
+function mentionsConnectors(prompt: string): boolean {
+  return /\b(?:crm|connectors?|accounts?|customers?|contacts?|opportunit(?:y|ies)|deals?|pipeline|renewal|salesforce|hubspot|codebase|code|repos?|repositor(?:y|ies)|github|source\s+files?)\b|\u5ba2\u6237|\u5546\u673a|\u4ee3\u7801|\u4ed3\u5e93|\u8fde\u63a5\u5668/iu.test(prompt);
 }
 /** How much of a tool's answer the model reads, in characters. */
 const TOOL_TEXT = 16_000;
@@ -235,6 +241,8 @@ export interface RunsOptions {
   registry: CapabilityRegistry;
   provider: AgentProvider;
   learningCapture?: LearningCapturePort;
+  learningGovernance?: () => LearningGovernancePort | undefined;
+  workspaceConnectors?: Pick<WorkspaceConnectorService, "list">;
   contexts: Contexts;
   profiles: Profiles;
   events?: Events;
@@ -517,7 +525,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // The calls through connections are offered one operation at a time, never as the bare capability (X8).
     // Administration is offered only in a conversation with its person there and then, never in a mention's task or
     // a flow's step, whatever the organization allows over MCP (section 13.1 of the agent permissions).
-    return live.mention?.connector !== undefined ? [] : catalog.filter((entry) => entry.channels.includes("mcp") && entry.channels.includes(channel) && entry.availability.state === "ready" && entry.module !== "copilot" && !CALLS.has(entry.id) && entry.id !== OPERATIONS && !(options.dataNodes?.() && DATA_NODE_CALLS.has(entry.id)) && (live.conversation === true || entry.administrative !== true) && keep(entry));
+    return live.mention?.connector !== undefined ? [] : catalog.filter((entry) => entry.channels.includes("mcp") && entry.channels.includes(channel) && entry.availability.state === "ready" && (entry.module !== "copilot" || CONNECTOR_TOOLS.has(entry.id)) && !CALLS.has(entry.id) && entry.id !== OPERATIONS && !(options.dataNodes?.() && DATA_NODE_CALLS.has(entry.id)) && (live.conversation === true || entry.administrative !== true) && keep(entry));
   }
 
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
@@ -537,6 +545,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const mailPriority = mentionsMail(live.record.prompt) ? 1 : mentionsMail(previousPrompt) ? 2 : undefined;
     const calendarPriority = mentionsCalendar(live.record.prompt) ? 1 : mentionsCalendar(previousPrompt) ? 2 : undefined;
     const formsPriority = mentionsForms(live.record.prompt) ? 1 : mentionsForms(previousPrompt) ? 2 : undefined;
+    const connectorPriority = mentionsConnectors(live.record.prompt) ? 1 : mentionsConnectors(previousPrompt) ? 2 : undefined;
+    const hasEnabledConnectors = !live.setup && !live.bounded && !live.flowProposal && !live.shared && !connector && !sources && options.workspaceConnectors
+      ? (await options.workspaceConnectors.list(acting(live)).catch(() => [])).some((item) => item.enabled)
+      : false;
     const searching = /\b(?:find|search|locate|look\s+(?:up|for))\b|[\u627e\u67e5\u641c]|[\u68c0\u6aa2]\u7d22/iu.test(live.record.prompt);
     const searchFiles = searching && /\b(?:drive|files?|documents?)\b|\u6587[\u4ef6\u6863\u6a94]|\u6a94\u6848/iu.test(live.record.prompt);
     const searchChat = searching && /\b(?:chats?|messages?|threads?|conversations?)\b|\u804a\u5929|[\u5bf9\u5c0d][\u8bdd\u8a71]|\u6d88\u606f|\u8a0a\u606f/iu.test(live.record.prompt);
@@ -563,6 +575,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const crowded = offered.length > room;
     const first = (entry: CatalogEntry) => {
       if (entry.administrative) return named(entry) ? 4 : 5;
+      if (CONNECTOR_TOOLS.has(entry.id)) {
+        if (!crowded) return 2;
+        if (connectorPriority) return connectorPriority;
+        if (hasEnabledConnectors) return 2;
+        return 4;
+      }
       if (entry.id === "workspace.skills.get" || entry.module === module) return 0;
       if (crowded && documentKinds.length && entry.module === "office" &&
           (entry.id === "office.document.create" || documentKinds.includes(entry.id.split(".")[1]))) return 1;
@@ -1235,30 +1253,37 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       ])];
       const hasDeclined = approvals.some((a) => a.decision === "declined");
       const hasApproved = approvals.some((a) => a.decision === "approved");
-      const captureTask = options.learningCapture.recordTrajectory(live.base, {
-        app: "copilot",
-        outcome: hasApproved ? "approved" : hasDeclined ? "declined" : "accepted",
-        ...(live.modelSource ? { modelId: live.modelSource.model, provider: live.modelSource.provider } : {}),
-        capabilityIds,
-        objectTypes,
-        approvals,
-        timings: {
-          startedAt: record.startedAt,
-          endedAt: record.endedAt ?? now(),
-          durationMs: Math.max(0, (record.endedAt ?? now()) - record.startedAt),
-        },
-        audience: "private",
-        ...(record.target?.resource ? { sourceResourceType: record.target.resource.type, sourceResourceId: record.target.resource.id } : {}),
-        content: {
-          prompt: record.prompt,
-          answer: record.answer,
-          toolCalls: doneSteps.map((s, idx) => ({
-            id: `call_${idx + 1}`,
-            capability: s.capability,
-            objectType: record.target?.resource.type ?? (s.capability.split(".")[1] ?? "Resource"),
-          })),
-        },
-      }).catch(() => undefined);
+      const captureTask = (async () => {
+        const targetRes = record.target?.resource;
+        const isDriveFile = targetRes?.type === FILE_RESOURCE || targetRes?.type === FILE_RESOURCE_TYPE || targetRes?.type === "file";
+        const isOrgWide = isDriveFile && targetRes?.id
+          ? await options.learningGovernance?.()?.isFileOrgWide?.(record.workspace, targetRes.id).catch(() => false)
+          : false;
+        await options.learningCapture!.recordTrajectory(live.base, {
+          app: "copilot",
+          outcome: hasApproved ? "approved" : hasDeclined ? "declined" : "accepted",
+          ...(live.modelSource ? { modelId: live.modelSource.model, provider: live.modelSource.provider } : {}),
+          capabilityIds,
+          objectTypes,
+          approvals,
+          timings: {
+            startedAt: record.startedAt,
+            endedAt: record.endedAt ?? now(),
+            durationMs: Math.max(0, (record.endedAt ?? now()) - record.startedAt),
+          },
+          audience: isOrgWide ? "org_wide" : "private",
+          ...(targetRes ? { sourceResourceType: targetRes.type, sourceResourceId: targetRes.id } : {}),
+          content: {
+            prompt: record.prompt,
+            answer: record.answer,
+            toolCalls: doneSteps.map((s, idx) => ({
+              id: `call_${idx + 1}`,
+              capability: s.capability,
+              objectType: targetRes?.type ?? (s.capability.split(".")[1] ?? "Resource"),
+            })),
+          },
+        });
+      })().catch(() => undefined);
       pendingCaptures.add(captureTask);
       void captureTask.finally(() => pendingCaptures.delete(captureTask));
     }

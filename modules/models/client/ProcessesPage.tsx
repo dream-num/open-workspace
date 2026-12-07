@@ -165,7 +165,12 @@ export default function ProcessesPage(_props: AdminPageProps) {
 
         {mapData.suppressed ? (
           <div className="md-suppressed-box" data-suppressed="true">
-            <strong>{t("models.learning.fewerThanPeople", { count: mapData.minimumGroupSize })}</strong>
+            <strong>
+              {selectedDeptId
+                ? `${departments.find((d) => d.id === selectedDeptId)?.displayPath ?? departments.find((d) => d.id === selectedDeptId)?.name ?? selectedDeptId} | `
+                : ""}
+              {t("models.learning.fewerThanPeople", { count: mapData.minimumGroupSize })}
+            </strong>
           </div>
         ) : (
           <>

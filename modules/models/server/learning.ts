@@ -2888,6 +2888,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
                 activeContributors: { type: "integer", minimum: 0 },
                 acceptanceRate: { type: "number", minimum: 0, maximum: 1 },
                 editRate: { type: "number", minimum: 0, maximum: 1 },
+                rejectionRate: { type: "number", minimum: 0, maximum: 1 },
               },
             },
           },
@@ -3025,6 +3026,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
           activeContributors?: number;
           acceptanceRate?: number;
           editRate?: number;
+          rejectionRate?: number;
         };
         const rawEntries: { row: DeptStatRow; userIds: Set<string>; suppress: () => DeptStatRow }[] = [];
         for (const dept of sortedDepts) {
@@ -3051,6 +3053,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
             activeContributors: stats.activeContributors,
             acceptanceRate: stats.acceptanceRate,
             editRate: stats.editRate,
+            rejectionRate: stats.rejectionRate,
           });
           rawEntries.push({
             row: { departmentId: dept.id, departmentName: deptName, ...gated },

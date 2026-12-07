@@ -444,7 +444,7 @@ export const copilot: ServerModule = {
     const recordings = storage && voiceFiles(repository, storage.area("agent-voice"));
     const runs = createRuns({
       voiceFiles: recordings,
-      repository, registry, provider: piProvider(models), learningCapture: services.find(LEARNING_CAPTURE), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents,
+      repository, registry, provider: piProvider(models), learningCapture: services.find(LEARNING_CAPTURE), learningGovernance: () => services.find(LEARNING_GOVERNANCE), workspaceConnectors: workspaceConnectors.port, contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents,
       tasks, audit: services.find(AUDIT_LOG), ...(requests ? { requests } : {}), pendingChanges: pendingChanges.port, taskModel: (context) => models.available(CHAT_USE, context),
       work, backgroundProvider: piProvider(work.budgeted), skills, serverSkills: services.find(SERVER_SKILLS), adminPrivileges: services.find(ADMIN_PRIVILEGES), time,
       // A run that answers where others hear or read it reads through the audience of its place (AX2) and that place's memory (AX3).

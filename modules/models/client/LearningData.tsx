@@ -27,6 +27,7 @@ interface DeptStatRow {
   totalCaptures?: number;
   acceptanceRate?: number;
   editRate?: number;
+  rejectionRate?: number;
 }
 interface LearningStatsResponse {
   headcount: number;
@@ -362,16 +363,18 @@ export default function LearningDataTab() {
             <th>{t("models.learning.totalCaptures")}</th>
             <th>{t("models.learning.confirmRate")}</th>
             <th>{t("models.learning.editRate")}</th>
+            <th>{t("models.learning.discardRate")}</th>
           </tr></thead>
           <tbody>{stats.byDepartment.map((dept) => <tr key={dept.departmentId} data-dept-suppressed={dept.suppressed ? "true" : "false"}>
-            <td>{t("models.learning.cohortPeople", { name: dept.departmentName, count: dept.headcount })}</td>
+            <td>{dept.suppressed ? dept.departmentName : t("models.learning.cohortPeople", { name: dept.departmentName, count: dept.headcount })}</td>
             {dept.suppressed ? (
-              <td colSpan={3}>{t("models.learning.fewerThanPeople", { count: dept.minimumGroupSize })}</td>
+              <td colSpan={4}>{t("models.learning.fewerThanPeople", { count: dept.minimumGroupSize })}</td>
             ) : (
               <>
                 <td>{dept.totalCaptures ?? 0}</td>
                 <td>{formatPct(dept.acceptanceRate)}</td>
                 <td>{formatPct(dept.editRate)}</td>
+                <td>{formatPct(dept.rejectionRate)}</td>
               </>
             )}
           </tr>)}</tbody>

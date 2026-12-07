@@ -364,6 +364,72 @@ for (const engine of engines) {
       assert.equal(daveNoticeAfter.contentCaptureEnabled, true, "Sub-department Enterprise Sales member inherits Sales content capture");
       assert.equal(carolNoticeAfter.contentCaptureEnabled, false, "Engineering member keeps content capture OFF");
 
+      // BP54 automatic Copilot content capture: when department content capture is ON (Sales) and Copilot run targets
+      // an org-wide Drive file, `runs.ts` resolves `isFileOrgWide` via `LEARNING_GOVERNANCE` and captures `audience: "org_wide"`
+      // with `captureMode: "content"`; targeting a private Drive file remains `audience: "private"` (`structure_only`).
+      const orgWideDoc = await ok<{ id: string }>("office.document.create", {
+        kind: "doc",
+        name: "Sales Org-Wide Playbook",
+        text: "Standard Acme Corp enterprise renewal playbook.",
+      }, bob);
+      await ok("drive.access.grant", {
+        id: orgWideDoc.id,
+        subject: { kind: "members" },
+        role: "viewer",
+      }, bob);
+      const privateDoc = await ok<{ id: string }>("office.document.create", {
+        kind: "doc",
+        name: "Bob Private Scratchpad",
+        text: "Private notes never shared org-wide.",
+      }, bob);
+      const waitCaptureForSource = async (sourceId: string) => {
+        for (let i = 0; i < 120; i++) {
+          const list = await ok<{ captures: { id: string; kind: string; captureMode: string; audience: string; sourceResourceId?: string; hasContent: boolean }[] }>(
+            "models.learning.capture.list", {}, ada);
+          const found = list.captures.find((c) => c.kind === "trajectory" && c.sourceResourceId === sourceId);
+          if (found) return found;
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        return undefined;
+      };
+      await ok<{ id: string }>("copilot.run.start", {
+        prompt: "Summarize this org-wide sales playbook.",
+        context: {
+          schemaVersion: 1,
+          contextId: `ctx-orgwide-${Date.now()}`,
+          workspaceId: "default",
+          moduleId: "office",
+          surfaceId: `doc:${orgWideDoc.id}`,
+          resources: [{ workspace: "default", type: "drive.file", id: orgWideDoc.id }],
+          capturedAt: Date.now(),
+          providerId: "office.doc",
+        },
+      }, bob);
+      const orgWideAutoCap = await waitCaptureForSource(orgWideDoc.id);
+      assert.ok(orgWideAutoCap, "Copilot run on org-wide Drive file must produce an automatic trajectory capture");
+      assert.equal(orgWideAutoCap.audience, "org_wide", "Org-wide Drive file target must resolve audience=org_wide");
+      assert.equal(orgWideAutoCap.captureMode, "content", "Sales dept with content capture ON must capture org-wide Copilot trajectory content");
+      assert.equal(orgWideAutoCap.hasContent, true);
+
+      await ok<{ id: string }>("copilot.run.start", {
+        prompt: "Summarize my private scratchpad.",
+        context: {
+          schemaVersion: 1,
+          contextId: `ctx-private-${Date.now()}`,
+          workspaceId: "default",
+          moduleId: "office",
+          surfaceId: `doc:${privateDoc.id}`,
+          resources: [{ workspace: "default", type: "drive.file", id: privateDoc.id }],
+          capturedAt: Date.now(),
+          providerId: "office.doc",
+        },
+      }, bob);
+      const privateAutoCap = await waitCaptureForSource(privateDoc.id);
+      assert.ok(privateAutoCap, "Copilot run on private Drive file must still produce a structure-only trajectory capture");
+      assert.equal(privateAutoCap.audience, "private", "Private Drive file target must keep audience=private");
+      assert.equal(privateAutoCap.captureMode, "structure_only", "Private Drive file target must NEVER capture content even when dept content capture is ON");
+      assert.equal(privateAutoCap.hasContent, false);
+
       // Record edited drafts in Sales (bob & sub-department dave) -> captures content; Engineering (carol) -> structure_only!
       const salesEdit = await ok<{ captured: boolean; id: string; captureMode: string }>("models.learning.capture.record", {
         kind: "ai_outcome",

@@ -383,8 +383,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Seed Organization domain, trusted domain, and invitations for Grace + an outside email to verify personal isolation.
     await ok("organization.domain.add", { domain: "acme-bp37.example" }, ada);
     await ok("organization.trusteddomain.add", { domain: "partner-bp37.example", note: "Partner" }, ada);
-    await ok("organization.invitation.create", { email: "outsider-bp37@example.com", role: "member", link: true }, ada);
-    await ok("organization.invitation.create", { email: "grace@example.com", role: "member", link: true }, ada);
+    await ok("organization.invitation.create", { email: "outsider-bp37@example.com", role: "member", primaryDepartmentId: engDept.id, link: true }, ada);
+    await ok("organization.invitation.create", { email: "grace@example.com", role: "member", primaryDepartmentId: engDept.id, link: true }, ada);
 
     // Guest is refused on ALL admin.export.personal.* capabilities
     assert.equal((await server.capability("admin.export.personal.sources", {}, guest)).status, 403);

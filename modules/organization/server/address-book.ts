@@ -257,9 +257,12 @@ export function createAddressBookDirectory(options: {
     let deptFilterSet: Set<string> | undefined;
     if (filter.departmentId) {
       const root = allDepts.find(d => d.id === filter.departmentId)!;
+      const includeDescendants = filter.includeDescendants ?? true;
       deptFilterSet = new Set(
         allDepts
-          .filter(d => d.state === "active" && (d.path === root.path || d.path.startsWith(root.path + "/")) && (!visibleDepts || visibleDepts.has(d.id)))
+          .filter(d => d.state === "active"
+            && (includeDescendants ? (d.path === root.path || d.path.startsWith(root.path + "/")) : d.id === root.id)
+            && (!visibleDepts || visibleDepts.has(d.id)))
           .map(d => d.id),
       );
     }

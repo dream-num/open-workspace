@@ -6,7 +6,7 @@ import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/c
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
   administers, createInvitationInput, DOMAIN, domainOf, enterInvitation, groupMembersVisibilities, invitationArrival, invitationEntered, memberWelcome, joinPolicies, verificationRecord, workspaceRoles,
-  type CreateInvitationInput, type GroupMembersVisibility, type InvitationDestination, type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
+  type CreateInvitationInput, type GroupMembersVisibility, type Invitation, type InvitationDestination, type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
 } from "@open-workspace/core/organization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { DEPARTMENT_CHAT_SPACES, type DepartmentChatSpaces } from "@open-workspace/server-core/chat-posts";
@@ -120,7 +120,7 @@ const memberSchema: JsonSchema = {
 };
 const invitationSchema: JsonSchema = {
   type: "object", required: ["id", "workspace", "email", "role", "invitedBy", "createdAt", "expiresAt"],
-  properties: { id: { type: "string" }, workspace: { type: "string" }, email: { type: "string" }, role, invitedBy: { type: "string" }, createdAt: { type: "number" }, expiresAt: { type: "number" } },
+  properties: { id: { type: "string" }, workspace: { type: "string" }, email: { type: "string" }, role, invitedBy: { type: "string" }, createdAt: { type: "number" }, expiresAt: { type: "number" }, primaryDepartmentId: { type: "string" } },
 };
 const domainSchema: JsonSchema = {
   type: "object", required: ["domain", "workspace", "verification", "addedAt"],
@@ -233,6 +233,20 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
   seats?: () => SeatManagement | undefined): Memberships {
   const pending = async (store: OrganizationRepository, user: User, emailVerified: boolean, now: number) =>
     emailVerified && user.email ? await store.invitationsFor(user.email, now) : [];
+  const assignInvitedDepartment = async (
+    store: OrganizationRepository,
+    workspace: string,
+    userId: string,
+    role: WorkspaceRole,
+    primaryDepartmentId: string | undefined,
+    now: number,
+  ) => {
+    if (role === "guest" || !primaryDepartmentId) return;
+    const dept = await store.department(workspace, primaryDepartmentId);
+    if (!dept || dept.state !== "active") return;
+    await store.setMemberDepartments(workspace, userId, dept.id, [], now);
+    await syncDepartmentGroups(store, workspace, [dept.id], now);
+  };
   return {
     withTransactionReads: repository.withTransactionReads?.bind(repository),
     async of(user) {
@@ -298,7 +312,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
         }
       }
       return repository.atomically(async (store) => {
-        const join = async (workspace: string, as: WorkspaceRole, source: string, destination?: AcceptedDestination) => {
+        const join = async (workspace: string, as: WorkspaceRole, source: string, destination?: AcceptedDestination, primaryDepartmentId?: string) => {
           if (await store.member(workspace, user.id)) return false;
           if (consumesSeat(as, "active") && seats?.()) {
             try {
@@ -309,6 +323,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
             }
           }
           await store.putMember(workspace, user.id, as, "active", source, now, destination);
+          await assignInvitedDepartment(store, workspace, user.id, as, primaryDepartmentId, now);
           await syncDynamicGroups(store, workspace, now);
           await news(own(user, workspace), "organization.member.joined", { userId: user.id, role: as, source });
           return true;
@@ -322,7 +337,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
           for (const invitation of await store.invitationsFor(user.email, now)) {
             if (scopedWorkspace && invitation.workspace !== scopedWorkspace) continue;
             if (!allowedInvitations.has(invitation.id)) continue;
-            await join(invitation.workspace, invitation.role, "invitation", acceptedPartner(invitation));
+            await join(invitation.workspace, invitation.role, "invitation", acceptedPartner(invitation), invitation.primaryDepartmentId);
             await store.removeInvitation(invitation.id);
           }
           const held = await store.domain(domainOf(user.email) ?? "");
@@ -361,6 +376,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
             await seats()!.assertSeatAvailable(store, invitation.workspace, 1);
           }
           await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, acceptedPartner(invitation));
+          await assignInvitedDepartment(store, invitation.workspace, user.id, invitation.role, invitation.primaryDepartmentId, now);
           await syncDynamicGroups(store, invitation.workspace, now);
           await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
         }
@@ -452,6 +468,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
             await seats()!.assertSeatAvailable(store, invitation.workspace, 1);
           }
           await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, acceptedPartner(invitation));
+          await assignInvitedDepartment(store, invitation.workspace, user.id, invitation.role, invitation.primaryDepartmentId, now);
           await syncDynamicGroups(store, invitation.workspace, now);
           await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
         }
@@ -754,7 +771,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       description: "Invites an address to the organization as a member, guest, admin or owner. Whoever signs in with that address, verified by their sign-in provider, joins. With link true the answer also carries a link, shown only in this answer, that makes an account of the workspace's own for that address once, or lets someone signed in join; where the workspace sends mail, the link is mailed instead when link is left out. An invitation lasts 30 days; inviting the same address again renews it and ends its earlier link. An optional destination names a readable document or Chat space and grants no access to it.",
       input: createInvitationInput,
       output: { ...invitationSchema, properties: { ...(invitationSchema.properties as Record<string, JsonSchema>), link: { type: "string", description: "The invitation's link, shown only in this answer." } } },
-    }, async ({ email, role: as = "member", link, destination }, context) => {
+    }, async ({ email, role: as = "member", link, destination, primaryDepartmentId }, context) => {
       check.administering(context);
       if (as === "owner" && originalWorkspaceRole(context) !== "owner" && !context.scopes.includes("admin")) {
         throw new WorkspaceError("forbidden", "Only an owner can invite an owner.");
@@ -764,13 +781,30 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       }
       const address = email.trim().toLowerCase();
       if (!EMAIL.test(address)) throw new WorkspaceError("invalid_input", "That is not an email address.");
+      const primaryDept = primaryDepartmentId?.trim() || undefined;
+      if (as === "guest" && primaryDept) {
+        throw new WorkspaceError("invalid_input", "Guests cannot be assigned to a department.");
+      }
       if (as === "guest") await options.trustedDomains?.checkAddress(context.workspace, address, "invite");
       if (destination && !await options.mayOpen?.(context, destination)) {
         throw new WorkspaceError("not_found", "The invitation destination is unavailable.");
       }
       const now = Date.now();
-      const invitation = { id: randomUUID(), workspace: context.workspace, email: address, role: as, invitedBy: context.actor.id, createdAt: now, expiresAt: now + INVITATION_LIFE };
+      const invitation: Invitation = {
+        id: randomUUID(), workspace: context.workspace, email: address, role: as, invitedBy: context.actor.id, createdAt: now, expiresAt: now + INVITATION_LIFE,
+        ...(primaryDept ? { primaryDepartmentId: primaryDept } : {}),
+      };
       await repository.atomically(async (store) => {
+        if (as !== "guest") {
+          const activeDepts = await store.departments(context.workspace, { includeArchived: false });
+          if (primaryDept) {
+            if (!activeDepts.some((dept) => dept.id === primaryDept)) {
+              throw new WorkspaceError("not_found", "The chosen primary department does not exist or is archived.");
+            }
+          } else if (activeDepts.length > 0) {
+            throw new WorkspaceError("invalid_input", "Choose a primary department when inviting a member to an organization that has departments.");
+          }
+        }
         if (consumesSeat(as, "active") && options.seats) {
           await options.seats.assertSeatAvailable(store, context.workspace, 1, {
             includePendingInvitations: true,

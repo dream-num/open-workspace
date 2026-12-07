@@ -178,20 +178,26 @@ const ordered = (results: PickerEntry[]) => SECTIONS.flatMap(({ kind }) => resul
  * A field that picks people where there is no text to mention them in. Typing narrows the list from the first
  * character; an empty field shows the place and recent people on focus.
  */
-export function PeoplePicker({ label, placeholder, onPick, kinds, sources, includeContacts, includeLabels, among, exclude, disabled, showSourceBadge }: PeopleQuery & {
+export function PeoplePicker({ label, placeholder, onPick, kinds, sources, includeContacts, includeLabels, among, exclude, disabled, showSourceBadge, inputId, value, onValueChange }: PeopleQuery & {
   label: string; placeholder?: string; onPick: (entry: PickerEntry) => void; disabled?: boolean; showSourceBadge?: boolean;
+  inputId?: string; value?: string; onValueChange?: (next: string) => void;
 }) {
   const id = useId();
-  const [text, setText] = useState("");
+  const [internalText, setInternalText] = useState("");
+  const text = value !== undefined ? value : internalText;
+  const setText = (next: string) => {
+    if (value === undefined) setInternalText(next);
+    onValueChange?.(next);
+  };
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const unified = Boolean(sources?.length || includeContacts || includeLabels || kinds?.includes("label"));
   const found = usePeopleSearch(open ? text : undefined, { kinds, sources, includeContacts, includeLabels, among, exclude });
   const results = ordered(found.results);
   useEffect(() => setActive(0), [found.results]);
-  const pick = (entry: PickerEntry) => { rememberPick(entry); onPick(entry); setText(""); setOpen(false); };
+  const pick = (entry: PickerEntry) => { rememberPick(entry); if (value === undefined) setInternalText(""); onPick(entry); setOpen(false); };
   return <div className="pp-field">
-    <input type="text" role="combobox" aria-label={label} placeholder={placeholder} value={text} disabled={disabled} autoComplete="off"
+    <input id={inputId} type="text" role="combobox" aria-label={label} placeholder={placeholder} value={text} disabled={disabled} autoComplete="off"
       aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list" aria-activedescendant={open && results[active] ? `${id}-list-${active}` : undefined}
       onChange={(event) => { setText(event.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
       onKeyDown={(event) => { if (!open && event.key === "ArrowDown") { setOpen(true); return; } listKeys(event, results, active, setActive, pick, () => setOpen(false)); }}/>

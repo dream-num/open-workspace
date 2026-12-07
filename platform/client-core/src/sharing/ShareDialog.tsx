@@ -53,7 +53,9 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
   const [groups, setGroups] = useState<Group[]>([]);
   const [audiences, setAudiences] = useState<TargetAudience[]>([]);
   const [orgRoles, setOrgRoles] = useState<OrganizationRole[]>([]);
+  const [trustedPolicy, setTrustedPolicy] = useState<{ trustedDomainsOnly: boolean; domains: string[]; orgDomains: string[] }>();
   const [failure, setFailure] = useState("");
+  const [guidance, setGuidance] = useState("");
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<"people" | "adding" | "settings">("people");
   const [query, setQuery] = useState("");
@@ -84,6 +86,18 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     void callCapability<Group[]>("organization.group.list").then(setGroups, () => undefined);
     void callCapability<TargetAudience[]>("organization.audience.list").then(setAudiences, () => undefined);
     void callCapability<{ roles: OrganizationRole[] }>("organization.role.list", {}).then((res) => setOrgRoles(res.roles ?? []), () => undefined);
+    void Promise.all([
+      callCapability<{ trustedDomainsOnly: boolean; domains: { domain: string }[] }>("organization.trusteddomain.list", {}).catch(() => undefined),
+      callCapability<{ domain: string; verifiedAt?: number }[]>("organization.domain.list", {}).catch(() => undefined),
+    ]).then(([trusted, orgDoms]) => {
+      if (trusted) {
+        setTrustedPolicy({
+          trustedDomainsOnly: trusted.trustedDomainsOnly,
+          domains: trusted.domains.map((d) => d.domain.toLowerCase()),
+          orgDomains: (orgDoms ?? []).filter((d) => d.verifiedAt !== undefined).map((d) => d.domain.toLowerCase()),
+        });
+      }
+    });
   }, []);
   useEffect(() => { if (offered(mine).length && !offered(mine).includes(role)) setRole(offered(mine).at(-1)!); }, [mine, role]);
 
@@ -158,18 +172,27 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
 
   /* ---- adding people ---- */
   const granted = new Set(people.map((entry) => keyOf(entry.subject)));
+  const memberByEmail = useMemo(() => {
+    const map = new Map<string, Member>();
+    for (const member of members) {
+      if (member.state === "active" && member.email) {
+        map.set(member.email.trim().toLowerCase(), member);
+      }
+    }
+    return map;
+  }, [members]);
   const needle = query.trim().toLowerCase();
   useEffect(() => {
     if (!needle || !canShare) { setAddressSuggestions(null); setAddressFallback(false); return; }
     let live = true;
     const timer = window.setTimeout(() => {
-      void searchAddressBook({ query: needle, sources: ["directory", "group", "label"], limit: 12 })
+      void searchAddressBook({ query: needle, sources: ["directory", "group", "label", "contact", "other", "external"], limit: 12 })
         .then(({ results }) => { if (live) { setAddressSuggestions(results); setAddressFallback(false); } },
           () => { if (live) { setAddressSuggestions(null); setAddressFallback(true); } });
     }, 100);
     return () => { live = false; window.clearTimeout(timer); };
   }, [needle, canShare]);
-  type ShareSuggestion = Person & { source?: AddressBookEntry["source"] | "role"; memberUserIds?: string[]; memberCount?: number };
+  type ShareSuggestion = Person & { source?: AddressBookEntry["source"] | "role"; memberUserIds?: string[]; memberCount?: number; externalContact?: boolean };
   const matchingOrgRoles: ShareSuggestion[] = needle
     ? orgRoles
         .filter((entry) => !granted.has(`${ORGANIZATION_ROLE_SUBJECT}:${entry.id}`) && !picked.some((chosen) => chosen.kind === ORGANIZATION_ROLE_SUBJECT && chosen.id === entry.id))
@@ -184,10 +207,22 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     ...matchingOrgRoles,
   ].filter((entry) => !granted.has(keyOf(entry)) && !picked.some((chosen) => chosen.kind === entry.kind && chosen.id === entry.id))
     .filter((entry) => entry.name.toLowerCase().includes(needle) || entry.email?.toLowerCase().includes(needle)).slice(0, 8) : [];
+  const seenUserIds = new Set<string>();
   const addressMapped: ShareSuggestion[] = (addressSuggestions ?? []).flatMap((entry): ShareSuggestion[] => {
     if (entry.kind === "person" && entry.source === "directory") {
-      if (entry.id === access?.owner || granted.has(`user:${entry.id}`) || picked.some((c) => c.kind === "user" && c.id === entry.id)) return [];
+      if (entry.id === access?.owner || granted.has(`user:${entry.id}`) || picked.some((c) => c.kind === "user" && c.id === entry.id) || seenUserIds.has(entry.id)) return [];
+      seenUserIds.add(entry.id);
       return [{ kind: "user", id: entry.id, name: entry.name, email: entry.email, source: "directory" }];
+    }
+    if (entry.kind === "person" && (entry.source === "contact" || entry.source === "other" || entry.source === "external")) {
+      const candidateEmails = [entry.email, ...(entry.emails ?? [])].filter((e): e is string => Boolean(e)).map((e) => e.trim().toLowerCase());
+      const matchedMember = candidateEmails.map((email) => memberByEmail.get(email)).find((m): m is Member => Boolean(m));
+      if (matchedMember) {
+        if (matchedMember.userId === access?.owner || granted.has(`user:${matchedMember.userId}`) || picked.some((c) => c.kind === "user" && c.id === matchedMember.userId) || seenUserIds.has(matchedMember.userId)) return [];
+        seenUserIds.add(matchedMember.userId);
+        return [{ kind: "user", id: matchedMember.userId, name: matchedMember.name || entry.name, email: matchedMember.email ?? entry.email, source: entry.source }];
+      }
+      return [{ kind: "user", id: entry.id, name: entry.name, email: entry.email ?? entry.emails?.[0], source: entry.source, externalContact: true }];
     }
     if (entry.kind === "group") {
       if (granted.has(`group:${entry.id}`) || picked.some((c) => c.kind === "group" && c.id === entry.id)) return [];
@@ -206,6 +241,19 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
       ? [...addressMapped, ...matchingOrgRoles].slice(0, 10)
       : matchingOrgRoles;
   const add = (entry: ShareSuggestion) => {
+    if (entry.externalContact) {
+      const email = entry.email ?? "";
+      const domain = email.includes("@") ? email.split("@")[1]?.toLowerCase() ?? "" : "";
+      if (trustedPolicy?.trustedDomainsOnly && domain && !trustedPolicy.domains.includes(domain) && !trustedPolicy.orgDomains.includes(domain)) {
+        setGuidance(t("workspace.share.inviteAsGuestBlockedDomain", { name: entry.name, email, domain }));
+      } else {
+        setGuidance(t("workspace.share.inviteAsGuestFirst", { name: entry.name, email }));
+      }
+      setQuery("");
+      field.current?.focus();
+      return;
+    }
+    setGuidance("");
     if (entry.source === "label" && entry.memberUserIds?.length) {
       const additions: Person[] = entry.memberUserIds.map((uid) => {
         const m = members.find((row) => row.userId === uid);
@@ -275,6 +323,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
   return <Modal className="sh-dialog" labelledBy={title} onClose={onClose} focus={field}>
     {heading}
     {failure && <p className="sh-error" role="alert">{failure}</p>}
+    {guidance && <p className="sh-note" role="status">{guidance}</p>}
 
     {view !== "settings" && <div className={`sh-add ${view === "adding" ? "adding" : ""}`}>
       <div className="sh-field">
@@ -282,7 +331,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
           <span className="sh-avatar small" aria-hidden>{entry.kind === ORGANIZATION_ROLE_SUBJECT ? <ShieldCheck size={14}/> : entry.kind === "group" ? <Users size={14}/> : initial(entry.name)}</span>{entry.name}
           <button type="button" aria-label={t("workspace.share.removeName", { name: entry.name })} onClick={() => setPicked(picked.filter((other) => other !== entry))}><X size={16}/></button>
         </span>)}
-        <input ref={field} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={keys} disabled={!canShare}
+        <input ref={field} value={query} onChange={(event) => { setQuery(event.target.value); setGuidance(""); }} onKeyDown={keys} disabled={!canShare}
           placeholder={canShare ? t("workspace.share.addPeopleAndGroups") : t("workspace.share.cannotAddPeople")}
           aria-label={t("workspace.share.addPeopleAndGroups")} role="combobox" aria-expanded={suggestions.length > 0} aria-autocomplete="list"/>
       </div>

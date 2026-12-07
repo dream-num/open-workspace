@@ -583,14 +583,43 @@ export const directoryAttributeRow = (row: DirectoryAttributeRow): DirectoryAttr
   updatedAt: Number(row.updated_at),
 });
 
+/** Encodes optional private partner destination and optional onboarding primary department id in `invitations.destination` JSON without adding a schema column. */
+export function encodeInvitationMeta(destination?: InvitationDestination, primaryDepartmentId?: string): string | null {
+  if (!destination && !primaryDepartmentId) return null;
+  return JSON.stringify({
+    ...(destination ? { type: destination.type, id: destination.id } : {}),
+    ...(primaryDepartmentId ? { primaryDepartmentId } : {}),
+  });
+}
+
 /** Only the two private references are kept. Public invitation and member views use explicit field lists. */
-export const destinationOf = (value: string | null): InvitationDestination | undefined => value ? JSON.parse(value) : undefined;
+export const destinationOf = (value: string | null): InvitationDestination | undefined => {
+  if (!value) return undefined;
+  const parsed = JSON.parse(value) as Record<string, unknown>;
+  if (typeof parsed.type !== "string" || typeof parsed.id !== "string") return undefined;
+  if ("primaryDepartmentId" in parsed) {
+    const { primaryDepartmentId: _ignored, ...rest } = parsed;
+    return rest as unknown as InvitationDestination;
+  }
+  return parsed as unknown as InvitationDestination;
+};
+
+/** Reads the optional onboarding `primaryDepartmentId` kept inside `invitations.destination` JSON. */
+export const invitationPrimaryDepartmentOf = (value: string | null): string | undefined => {
+  if (!value) return undefined;
+  const parsed = JSON.parse(value) as Record<string, unknown>;
+  return typeof parsed.primaryDepartmentId === "string" && parsed.primaryDepartmentId.trim() ? parsed.primaryDepartmentId : undefined;
+};
 
 export interface InvitationRow { destination: string | null; id: string; workspace_id: string; email: string; role: string; invited_by: string; created_at: number; expires_at: number }
-export const invitationRow = (row: InvitationRow): Invitation => ({
-  id: row.id, workspace: row.workspace_id, email: row.email, role: row.role as WorkspaceRole, invitedBy: row.invited_by,
-  createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
-});
+export const invitationRow = (row: InvitationRow): Invitation => {
+  const primaryDepartmentId = invitationPrimaryDepartmentOf(row.destination);
+  return {
+    id: row.id, workspace: row.workspace_id, email: row.email, role: row.role as WorkspaceRole, invitedBy: row.invited_by,
+    createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
+    ...(primaryDepartmentId ? { primaryDepartmentId } : {}),
+  };
+};
 
 export interface DomainRow { domain: string; workspace_id: string; verification: string; verified_at: number | null; added_at: number }
 export const domainRow = (row: DomainRow): OrganizationDomain => ({

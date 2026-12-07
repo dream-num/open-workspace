@@ -447,6 +447,8 @@ export default {
   "workspace.share.generalAccess": "一般访问权限",
   "workspace.share.help": "帮助",
   "workspace.share.helpUnavailable": "此工作区暂未提供帮助",
+  "workspace.share.inviteAsGuestBlockedDomain": "{name}（{email}）不是工作区成员，且 {domain} 不在组织的受信任合作域名列表中。请先在“管理 › 安全 › 受信任域名”中添加 {domain}，再将其邀请为访客。",
+  "workspace.share.inviteAsGuestFirst": "请先邀请为访客：{name}（{email}）尚未加入此工作区。请先将其邀请为访客（须符合组织的受信任域名策略），然后再共享此文件。",
   "workspace.share.limitedByDrive": "受共享云端硬盘设置限制",
   "workspace.share.limitedByFolder": "受“{name}”限制",
   "workspace.share.limitedByPolicy": "受你的组织政策限制",

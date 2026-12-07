@@ -445,6 +445,8 @@ export default {
   "workspace.share.generalAccess": "General access",
   "workspace.share.help": "Help",
   "workspace.share.helpUnavailable": "Help is not available in this workspace yet",
+  "workspace.share.inviteAsGuestBlockedDomain": "{name} ({email}) is not a workspace member, and {domain} is not in your organization's trusted partner domains. Add {domain} in Admin › Security › Trusted domains before inviting them as a guest.",
+  "workspace.share.inviteAsGuestFirst": "Invite as guest first: {name} ({email}) is not yet a member of this workspace. Invite them as a guest (subject to your organization's Trusted domains policy) before sharing this file.",
   "workspace.share.limitedByDrive": "Limited by the shared drive",
   "workspace.share.limitedByFolder": "Limited by “{name}”",
   "workspace.share.limitedByPolicy": "Limited by your organization's policy",

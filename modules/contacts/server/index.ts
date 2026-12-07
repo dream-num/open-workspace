@@ -1270,6 +1270,7 @@ function contactCapabilities(options: {
         input: object({
           query: { type: "string", maxLength: 200 },
           departmentId: identifier,
+          includeDescendants: { type: "boolean" },
           groupId: identifier,
           after: identifier,
           limit: { type: "integer", minimum: 1, maximum: 100 },
@@ -1293,6 +1294,7 @@ function contactCapabilities(options: {
         return dir.browse(ctx, {
           query: input.query as string | undefined,
           departmentId: input.departmentId as string | undefined,
+          includeDescendants: typeof input.includeDescendants === "boolean" ? input.includeDescendants : undefined,
           groupId: input.groupId as string | undefined,
           after: input.after as string | undefined,
           limit: input.limit !== undefined ? Number(input.limit) : undefined,

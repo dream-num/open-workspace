@@ -127,6 +127,10 @@ test("the console is laid out as Google's, with what is not built yet greyed and
   }
   // A module's settings are a page under Apps, the server's under Account.
   await expect(nav.locator(".ad-nav-section").filter({ hasText: "Account" }).getByRole("link", { name: "Server", exact: true })).toBeVisible();
+  // Chat appears once under Apps as "Chat" (never duplicated or labeled with Google's trademark).
+  const appsNav = nav.locator(".ad-nav-section").filter({ has: page.getByRole("heading", { name: "Apps", exact: true }) });
+  await expect(appsNav.getByRole("link", { name: "Chat", exact: true })).toHaveCount(1);
+  await expect(appsNav.getByRole("link", { name: "Google Chat", exact: true })).toHaveCount(0);
 });
 
 test("Developer tools shows the live capability schemas and why a service is unavailable (AGT-01, AGT-08)", async ({ page, request }) => {

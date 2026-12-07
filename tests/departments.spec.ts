@@ -98,10 +98,13 @@ test("DAT-04: an administrator builds a 3-level department tree, assigns heads, 
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog).toBeHidden();
 
-    // Grace appears in Core with Primary badge; edit her title and manager
+    // Grace appears in Core with Primary badge and "No manager" before manager assignment; edit her title and manager
     const membersTable = hedy.getByRole("table", { name: "Members" });
     const graceRow = membersTable.getByRole("row").filter({ hasText: "Grace Hopper" });
     await expect(graceRow).toContainText("Primary");
+    await expect(graceRow).toContainText("No manager");
+    await expect(hedy.getByRole("heading", { name: "Department administrators" })).toBeVisible();
+    await expect(tree.locator("[draggable='true']").first()).toBeVisible();
     await graceRow.getByRole("button", { name: "Edit profile" }).click();
     dialog = hedy.getByRole("dialog", { name: "Profile for Grace Hopper" });
     await dialog.getByLabel("Job title").fill("Staff Engineer");

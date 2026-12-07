@@ -4,7 +4,7 @@ import { passwordPolicyKeys, signInRequirementKeys } from "@open-workspace/core/
 import { memberCsvImportCapability, type MemberCsvImportResult } from "@open-workspace/core/csv-import";
 import type { Member } from "@open-workspace/core/organization";
 import {
-  SCIM_CONTENT_TYPE, scimAuditActions, scimCapabilities, scimRoutes, scimSchemas,
+  SCIM_CONTENT_TYPE, scimAuditActions, scimCapabilities, scimRoutes, scimSchemas, scimSettingKeys,
   type ScimTokenCreated, type ScimTokenListView,
 } from "@open-workspace/core/scim";
 import { securityPostureCapability, type SecurityPostureReport } from "@open-workspace/core/security-posture";
@@ -637,6 +637,58 @@ for (const engine of engines) {
     assert.equal(orgBPosture.checks.find((c) => c.id === "auth.mfa")?.status, "action_needed");
     assert.equal(orgBPosture.checks.find((c) => c.id === "directory.scim")?.status, "action_needed");
     assert.ok(orgAPosture.score > orgBPosture.score);
+
+    // 7. BP51 §7.10: `identity.scim.ownsDepartmentTree` blocks manual admin edits (409 conflict)
+    //    while allowing inbound SCIM provisioning sync to create/update departments freely.
+    const manualDeptRes = await cap("organization.department.create", { name: "Manual Before Lock" }, ada);
+    assert.equal(manualDeptRes.status, 200);
+    const manualDept = manualDeptRes.body as { id: string; version: number };
+
+    assert.equal((await cap("admin.setting.change", { key: scimSettingKeys.ownsDepartmentTree, value: true, expectedVersion: 0 }, ada)).status, 200);
+
+    // While SCIM owns the tree AND an active SCIM token exists, all manual department mutations return 409 conflict.
+    const blockedCreate = await cap("organization.department.create", { name: "Blocked Manual Dept" }, ada);
+    assert.equal(blockedCreate.status, 409);
+    assert.match(String((blockedCreate.body as { message?: string }).message ?? ""), /Department tree is managed by SCIM provisioning/i);
+
+    const blockedUpdate = await cap("organization.department.update", { id: manualDept.id, name: "Blocked Rename", expectedVersion: manualDept.version }, ada);
+    assert.equal(blockedUpdate.status, 409);
+    assert.match(String((blockedUpdate.body as { message?: string }).message ?? ""), /Department tree is managed by SCIM provisioning/i);
+
+    const blockedMove = await cap("organization.department.move", { id: manualDept.id, parentId: null, expectedVersion: manualDept.version }, ada);
+    assert.equal(blockedMove.status, 409);
+    assert.match(String((blockedMove.body as { message?: string }).message ?? ""), /Department tree is managed by SCIM provisioning/i);
+
+    const blockedArchive = await cap("organization.department.archive", { id: manualDept.id, expectedVersion: manualDept.version }, ada);
+    assert.equal(blockedArchive.status, 409);
+    assert.match(String((blockedArchive.body as { message?: string }).message ?? ""), /Department tree is managed by SCIM provisioning/i);
+
+    // Inbound SCIM provisioning sync bypasses the manual-edit lock and creates new departments seamlessly!
+    const scimUserWithDept = await inject("POST", scimRoutes.users, JSON.stringify({
+      schemas: [scimSchemas.user, scimSchemas.enterpriseUser],
+      userName: "scim-tree-owner@acme.example",
+      name: { formatted: "SCIM Tree User" },
+      active: true,
+      [scimSchemas.enterpriseUser]: { department: "SCIM Root/SCIM Child" },
+    }), scimHeaders(orgAToken));
+    assert.equal(scimUserWithDept.status, 201, scimUserWithDept.text);
+    const deptsAfterScim = (await cap("organization.department.list", {}, ada)).body as { departments: { name: string }[] };
+    assert.ok(deptsAfterScim.departments.some((d) => d.name === "SCIM Root"));
+    assert.ok(deptsAfterScim.departments.some((d) => d.name === "SCIM Child"));
+
+    // Turning `identity.scim.ownsDepartmentTree` off re-enables manual admin department edits immediately.
+    assert.equal((await cap("admin.setting.change", { key: scimSettingKeys.ownsDepartmentTree, value: false, expectedVersion: 1 }, ada)).status, 200);
+    const allowedRename = await cap("organization.department.update", { id: manualDept.id, name: "Manual Unlocked", expectedVersion: manualDept.version }, ada);
+    assert.equal(allowedRename.status, 200);
+
+    // Turning `identity.scim.ownsDepartmentTree` back on and revoking all SCIM tokens also releases the lock!
+    assert.equal((await cap("admin.setting.change", { key: scimSettingKeys.ownsDepartmentTree, value: true, expectedVersion: 2 }, ada)).status, 200);
+    const tokensNow = ((await cap(scimCapabilities.list.id, {}, ada)).body as ScimTokenListView).tokens;
+    for (const token of tokensNow.filter((entry) => !entry.revokedAt)) {
+      assert.equal((await cap(scimCapabilities.revoke.id, { id: token.id }, ada)).status, 200);
+    }
+    const allowedAfterRevoke = await cap("organization.department.archive", { id: manualDept.id }, ada);
+    assert.equal(allowedAfterRevoke.status, 200);
     void bob;
   });
 }

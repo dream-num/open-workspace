@@ -386,6 +386,15 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       return { inviter: inviter.userId, destination };
     },
     groupExists: async (workspace, groupId) => Boolean(await repository.group(workspace, groupId)),
+    groupInfo: async (workspace, groupId) => {
+      const group = await repository.group(workspace, groupId);
+      if (!group) return undefined;
+      return {
+        id: group.id,
+        kind: group.kind ?? "standard",
+        ...(group.departmentId ? { departmentId: group.departmentId } : {}),
+      };
+    },
     departmentExists: async (workspace, departmentId) => {
       const dept = await repository.department(workspace, departmentId);
       return Boolean(dept && dept.state === "active");
@@ -1285,7 +1294,7 @@ export const organization: ServerModule = {
     const mail = services.find(OUTBOUND_MAIL);
     const chatSpaces = () => services.find(DEPARTMENT_CHAT_SPACES);
     const log = (error: unknown) => context.app.log.error(error);
-    const departments = createDepartments({ repository, configuration, events, audit: services.find(AUDIT_LOG), memberNews: news, chatSpaces, log });
+    const departments = createDepartments({ repository, configuration, events, audit: services.find(AUDIT_LOG), memberNews: news, chatSpaces, provisioning: () => services.find(ACCOUNT_PROVISIONING), log });
     const seatManagement = createSeatManagement({ repository, configuration, events });
     const directoryAdmin = createDirectoryAdmin({ repository, configuration, events, memberNews: news });
     let trusted: ReturnType<typeof createTrustedDomains> | undefined;

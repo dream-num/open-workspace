@@ -165,7 +165,7 @@ const definitions: CapabilityDefinition[] = [{
 }, {
   ...query, id: "admin.setting.change", kind: "command", effect: "write", idempotent: false,
   acts: [{ act: "change", resource: "workspace.setting" }],
-  description: "Changes an organization setting, a department setting (for organization or scoped department administrators), or an IT group policy exception (for organization administrators). Refused when someone saved since `expectedVersion`, when a safety floor would be loosened, or when a higher layer locked the setting.",
+  description: "Changes an organization setting, a department setting (for organization or scoped department administrators), or an IT group policy exception (for organization administrators on any group, or scoped department administrators holding settings.department on in-scope department groups). Refused when someone saved since `expectedVersion`, when a safety floor would be loosened, or when a higher layer locked the setting.",
   input: changeInput, output: { type: "object", required: ["own", "effective"], properties: { own: ownSchema, effective: effectiveSchema } },
 }, {
   ...query, id: "admin.setting.history", kind: "query", effect: "none", idempotent: true,
@@ -288,11 +288,33 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
       if (!memberships) throw new WorkspaceError("not_configured", "Group exceptions need the organization directory.");
       const role = (await memberships.of(context.actor.id)).find((member) => member.id === context.workspace)?.role;
       const grant = grantedAdminPrivilege(context);
-      if (context.scopes.includes("admin") || (administers(context.role) && administers(role)) || grant?.mode === "organization") {
-        if (!await memberships.groupExists?.(context.workspace, id)) throw new WorkspaceError("not_found", "This group is unavailable.");
-        return;
+      const isBaselineOrgAdmin = context.scopes.includes("admin") || (administers(context.role) && administers(role));
+      const group = memberships.groupInfo
+        ? await memberships.groupInfo(context.workspace, id)
+        : (await memberships.groupExists?.(context.workspace, id)) ? { id, kind: "standard" as const } : undefined;
+      if (isBaselineOrgAdmin || grant?.mode === "organization") {
+        if (!group) throw new WorkspaceError("not_found", "This group is unavailable.");
+        return { group, adminScope: undefined };
       }
-      throw new WorkspaceError("forbidden", "Only organization administrators can manage IT policy exceptions on groups.");
+      if (!role || role === "guest") {
+        throw new WorkspaceError("forbidden", "Only organization administrators or scoped department administrators can manage IT policy exceptions on groups.");
+      }
+      if (group?.kind === "department" && group.departmentId) {
+        const hasSettingsDept = adminPrivileges
+          ? await adminPrivileges.canActOnDepartment(context.workspace, context.actor.id, ["settings.department"], group.departmentId)
+          : false;
+        const matched = await memberships.checkDepartmentAdmin?.(context.workspace, context.actor.id, group.departmentId, "settings.department");
+        if (hasSettingsDept || matched) {
+          if (!await memberships.departmentExists?.(context.workspace, group.departmentId)) {
+            throw new WorkspaceError("not_found", "This department is unavailable.");
+          }
+          const adminScope = matched ?? (grant?.mode === "department" && grant.matchedTarget
+            ? { scopeId: grant.assignmentId, role: grant.roleId, departmentId: grant.matchedTarget.departmentId, includeDescendants: grant.matchedTarget.includeDescendants }
+            : undefined);
+          return { group, adminScope };
+        }
+      }
+      throw new WorkspaceError("forbidden", "Only organization administrators can manage IT policy exceptions on non-department groups or groups outside your department scope.");
     };
     return transaction && memberships?.withTransactionReads ? memberships.withTransactionReads(check) : check();
   }
@@ -308,8 +330,13 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
     }
     if (input.groupId !== undefined) {
       if (input.expectedWorkspace && input.expectedWorkspace !== context.workspace) throw new WorkspaceError("conflict", "The active organization changed.");
-      await authorizeGroup(context, input.groupId);
-      return { scope: "group" as const, at: { organization: context.workspace, group: input.groupId }, adminScope: undefined };
+      const { group, adminScope } = await authorizeGroup(context, input.groupId);
+      const at: ConfigContext = {
+        organization: context.workspace,
+        group: input.groupId,
+        ...(group.kind === "department" && group.departmentId ? { department: group.departmentId } : {}),
+      };
+      return { scope: "group" as const, at, adminScope };
     }
     return { scope: "organization" as const, at: organization(context, input.expectedWorkspace), adminScope: undefined };
   }
@@ -421,10 +448,14 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
       } else if (scope === "group") {
         if (!context.scopes.includes("write")) throw new WorkspaceError("forbidden", "Changing group policy exceptions requires write access.");
         const groupId = input.groupId!;
-        change.authorizeWrite = () => authorizeGroup(context, groupId, true);
+        change.authorizeWrite = async () => {
+          const { adminScope: matched } = await authorizeGroup(context, groupId, true);
+          if (matched) noteAudit(context, { adminScope: matched });
+        };
         change.afterWrite = async ({ version }) => {
           await events?.publish(context, groupSettingChanged.type, { groupId, key: input.key, version }, { subject: groupId });
         };
+        if (adminScope) noteAudit(context, { adminScope });
       }
       const own = await configuration.change(input.key, scope, at, change, context);
       if ((directoryProfileSettingKeys as readonly string[]).includes(input.key)) {
@@ -542,7 +573,7 @@ export const admin: ServerModule = {
         description: "Reads and exports workspace audit logs and cross-app access reviews organization-wide or scoped to assigned departments.",
         acts: ["read", "export"],
         resourceKinds: ["admin.audit"],
-        capabilities: ["authorization.review.byPerson", "authorization.review.bySubject", "authorization.review.export", "admin.whoCan", "organization.privacy.get"],
+        capabilities: ["authorization.review.byPerson", "authorization.review.bySubject", "authorization.review.export", "admin.whoCan", "admin.role.list", "organization.privacy.get"],
         crossModule: true,
         departmentScopable: true,
       },
@@ -604,7 +635,7 @@ export const admin: ServerModule = {
         description: "Explains effective resource access for any member in the organization and discovers privilege holders.",
         acts: ["read"],
         resourceKinds: ["authorization.grant"],
-        capabilities: ["admin.whoCan"],
+        capabilities: ["admin.whoCan", "admin.role.list"],
         departmentScopable: false,
       },
       {

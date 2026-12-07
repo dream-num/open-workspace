@@ -12,6 +12,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import { administers } from "@open-workspace/core/organization";
 import { PRIVATE_DATA_SETTING } from "@open-workspace/server-core/data-policy";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
+import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { IDENTITY, LOCAL_USER } from "@open-workspace/server-core/identity";
@@ -53,7 +54,7 @@ const extractionSources = [
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS, LEARNING_GOVERNANCE], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS, ONTOLOGY_INFO],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, ADMIN_PRIVILEGES, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS, LEARNING_GOVERNANCE], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS, ONTOLOGY_INFO],
     privileges: [
       {
         id: "knowledge.ontology.manage",
@@ -195,8 +196,9 @@ export const knowledge: ServerModule = {
       return resolved;
     } });
     const expertise = expertiseCapabilities(graph, index, store, memberships, services.get(EVENTS), expertiseEnabled, ownProfile);
+    const adminPrivileges = services.find(ADMIN_PRIVILEGES);
     const organization = organizationOntology(store, graph, services.find(MEMBERSHIPS), services.get(EVENTS), services.find(CAPABILITIES), async workspace =>
-      await extractionEnabled(workspace, "chat.message") && await services.get(CONFIGURATION).value<boolean>(ontologySuggestionSetting, { organization: workspace }) === true);
+      await extractionEnabled(workspace, "chat.message") && await services.get(CONFIGURATION).value<boolean>(ontologySuggestionSetting, { organization: workspace }) === true, adminPrivileges);
     // BP54: expose active published ontology version, entity types, and org-wide cited Q&A candidates to `modules/models` without cross-module imports.
     services.provide(ONTOLOGY_INFO, {
       async activeVersion(workspace) {
@@ -399,7 +401,7 @@ export const knowledge: ServerModule = {
       if (enabled) {
         for (const [type, source] of types) if (source.module === target.module) await backfill(context.workspace, type, "scope:" + version);
       }
-    }));
+    }, adminPrivileges));
     tasks.define({ kind: "knowledge.extraction.clear", queue: "knowledge.index", description: "Withdraw model observations after the organization turns extraction off.",
       async run({ version, type = "minutes.summary" }: { version: string; type?: string }, { context }) {
         if (context.actor.kind !== "system") throw new WorkspaceError("forbidden", "Only the knowledge worker withdraws observations.");

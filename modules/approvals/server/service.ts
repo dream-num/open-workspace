@@ -449,11 +449,115 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         version: versionNumber,
         existingFlowId: template.flowId,
         stepLabels: stepLabels.length ? stepLabels : ["Approval step"],
+        chainSpec: template.chainSpec,
+        formSchema: template.formSchema,
+        timeoutConfig: template.timeoutConfig,
       });
       return res.flowId;
     } catch {
       return template.flowId;
     }
+  }
+
+  async function buildFlowContextData(
+    workspaceId: string,
+    requesterId: string,
+    deptChain: string[],
+    amount: number | undefined,
+    currency: string | undefined,
+  ): Promise<Record<string, unknown>> {
+    const primaryDeptId = deptChain.length > 0 ? deptChain[deptChain.length - 1] : null;
+    const profiles = memberships?.memberProfiles
+      ? await memberships.memberProfiles(workspaceId, [requesterId]).catch(() => new Map())
+      : new Map();
+    const profile = profiles.get(requesterId);
+    return {
+      $requesterId: requesterId,
+      "$requester.userId": requesterId,
+      "$requester.departmentId": primaryDeptId ?? "",
+      "$requester.departmentPath": deptChain.join("/"),
+      "$requester.title": profile?.title ?? "",
+      "$requester.costCenter": profile?.costCenter ?? "",
+      amount: amount ?? 0,
+      currency: currency ?? "USD",
+    };
+  }
+
+  async function startBackingFlowRun(
+    context: ExecutionContext,
+    params: {
+      template: StoredApprovalTemplate;
+      versionSnap?: StoredApprovalTemplateVersion;
+      rules: EffectiveTemplateRules;
+      request: StoredApprovalRequest;
+      steps: StoredApprovalStep[];
+      stepSpecIdsByStepId: Record<string, string>;
+      deptChain: string[];
+      amount: number | undefined;
+      currency: string | undefined;
+    },
+  ): Promise<{ flowId: string; flowRunId: string; revision: number } | undefined> {
+    const flowPort = options.flowApprovals?.();
+    if (!flowPort?.startApprovalRun) return undefined;
+    try {
+      const people = await peopleMap(context.workspace, [params.request.requesterId]);
+      const contextData = await buildFlowContextData(
+        context.workspace,
+        params.request.requesterId,
+        params.deptChain,
+        params.amount,
+        params.currency,
+      );
+      return await flowPort.startApprovalRun(context, {
+        flowId: params.versionSnap?.flowId ?? params.template.flowId ?? undefined,
+        templateId: params.template.id,
+        templateSlug: params.template.slug,
+        templateName: params.rules.templateName,
+        templateVersion: params.request.templateVersion ?? params.template.activeVersion ?? 1,
+        requestId: params.request.id,
+        title: params.request.title,
+        requesterId: params.request.requesterId,
+        requesterName: nameOf(people, params.request.requesterId),
+        formValues: params.request.formValues,
+        contextData,
+        steps: params.steps.map((s) => ({
+          stepId: s.id,
+          stepSpecId: params.stepSpecIdsByStepId[s.id] ?? `step-${s.stepOrder + 1}`,
+          stepOrder: s.stepOrder,
+          label: s.label,
+          mode: s.mode,
+          status: s.status,
+          assignedUserIds: s.assignedUserIds,
+          dueAt: s.dueAt,
+        })),
+        chainSpec: params.rules.chainSpec,
+        formSchema: params.rules.formSchema,
+        timeoutConfig: params.rules.specialCases.timeouts,
+      });
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function advanceBackingFlowStep(
+    context: ExecutionContext,
+    request: StoredApprovalRequest,
+    stepId: string,
+    outcome: "approved" | "declined" | "returned" | "withdrawn" | "expired" | "auto_passed",
+    decidedBy?: { id: string; name: string },
+    comment?: string,
+  ): Promise<void> {
+    const flowPort = options.flowApprovals?.();
+    const flowRunId = typeof request.resolvedChain.flowRunId === "string" ? request.resolvedChain.flowRunId : undefined;
+    if (!flowPort?.advanceApprovalRun || !flowRunId) return;
+    await flowPort.advanceApprovalRun(context, {
+      flowRunId,
+      requestId: request.id,
+      stepId,
+      outcome,
+      ...(decidedBy ? { decidedBy } : {}),
+      ...(comment ? { comment } : {}),
+    }).catch(() => undefined);
   }
 
   async function createTemplate(
@@ -1222,12 +1326,21 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       createdAt: c.createdAt,
     }));
 
+    const flowId =
+      typeof request.resolvedChain.flowId === "string"
+        ? request.resolvedChain.flowId
+        : (versionSnap?.flowId ?? template?.flowId ?? undefined);
+    const flowRunId =
+      typeof request.resolvedChain.flowRunId === "string" ? request.resolvedChain.flowRunId : undefined;
+
     return {
       id: request.id,
       workspaceId: request.workspaceId,
       templateId: request.templateId,
       templateVersion: request.templateVersion,
       templateName: versionSnap?.name ?? template?.name ?? null,
+      ...(flowId ? { flowId } : {}),
+      ...(flowRunId ? { flowRunId } : {}),
       subjectKind: request.subjectKind,
       subjectRefId: request.subjectRefId,
       title: request.title,
@@ -1315,6 +1428,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
 
     // Build concrete step rows; first non-skipped step starts as "active", subsequent steps start as "waiting"!
     const steps: StoredApprovalStep[] = [];
+    const stepSpecIdsByStepId: Record<string, string> = {};
     let activatedIndex = -1;
     for (const s of preview.steps) {
       const skipped = Boolean(s.skippedReason || s.approvers.length === 0);
@@ -1326,8 +1440,10 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         ...(a.roleName ? { roleName: a.roleName } : {}),
         ...(a.delegatedFromUserId ? { onBehalfOfUserId: a.delegatedFromUserId, onBehalfOfName: a.delegatedFromName } : {}),
       }));
+      const concreteStepId = randomUUID();
+      stepSpecIdsByStepId[concreteStepId] = s.stepSpecId;
       steps.push({
-        id: randomUUID(),
+        id: concreteStepId,
         workspaceId: context.workspace,
         requestId,
         stepOrder: s.stepOrder,
@@ -1376,6 +1492,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         currency: preview.currency,
         appliedOverrideDepartmentId: preview.appliedOverrideDepartmentId,
         warnings: preview.warnings,
+        stepSpecIdsByStepId,
+        ...(versionSnap?.flowId || template.flowId ? { flowId: versionSnap?.flowId ?? template.flowId } : {}),
       },
       resubmissionCount: 0,
       createdAt: at,
@@ -1405,6 +1523,28 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         dueAt: activeStep.dueAt,
       }, { subject: request.id });
     });
+
+    // Launch the real Flows engine run backing this approval chain (Owner Decision A4, Part B.3).
+    const startedFlowRun = await startBackingFlowRun(context, {
+      template,
+      versionSnap,
+      rules,
+      request,
+      steps,
+      stepSpecIdsByStepId,
+      deptChain,
+      amount: preview.amount,
+      currency: preview.currency,
+    });
+    if (startedFlowRun) {
+      request.resolvedChain = {
+        ...request.resolvedChain,
+        flowId: startedFlowRun.flowId,
+        flowRunId: startedFlowRun.flowRunId,
+        flowRevision: startedFlowRun.revision,
+      };
+      await repository.putRequest(request);
+    }
 
     await notifyStepAssigned(context, request, activeStep, rules.templateName);
     if (copyToUserIds.length && notifications) {
@@ -1742,8 +1882,21 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }
     });
 
-    // Post-commit side effects: withdraw all open AP3 requests if step is done, OR only this approver's AP3 request if step continues!
+    // Post-commit side effects: advance the real Flows engine run, withdraw open AP3 requests & complete To-dos.
     if (stepDone) {
+      await advanceBackingFlowStep(
+        context,
+        updatedRequest,
+        activeStep.id,
+        input.decision,
+        { id: context.actor.id, name: nameOf(people, context.actor.id) },
+        input.comment?.trim(),
+      );
+      for (const s of stepsToSave) {
+        if (s.status === "auto_passed") {
+          await advanceBackingFlowStep(context, updatedRequest, s.id, "auto_passed");
+        }
+      }
       await withdrawStepAp3Requests(context.workspace, activeStep, `Step decided as ${input.decision}.`, input.ap3RequestId);
     } else if (actorAp3Id && actorAp3Id !== input.ap3RequestId && requests) {
       await requests.withdraw(context.workspace, actorAp3Id, `Approver decided as ${input.decision}.`).catch(() => undefined);
@@ -1859,6 +2012,14 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }, { subject: request.id });
     });
 
+    await advanceBackingFlowStep(
+      context,
+      updatedRequest,
+      activeStep.id,
+      "returned",
+      { id: context.actor.id, name: nameOf(people, context.actor.id) },
+      comment,
+    );
     await withdrawStepAp3Requests(context.workspace, activeStep, `Returned to submitter: ${comment}`);
     await completeTodosForUsers(context.workspace, request.id, activeStep.assignedUserIds);
 
@@ -1931,6 +2092,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     const staleWaitingIds = existingSteps.filter((s) => s.status === "waiting").map((s) => s.id);
 
     const newSteps: StoredApprovalStep[] = [];
+    const resubmitSpecIds: Record<string, string> = {};
     let activatedStep: StoredApprovalStep | undefined;
     let nextOrder = maxHistoricalOrder + 1;
     for (const s of preview.steps) {
@@ -1942,8 +2104,10 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         ...(a.roleName ? { roleName: a.roleName } : {}),
         ...(a.delegatedFromUserId ? { onBehalfOfUserId: a.delegatedFromUserId, onBehalfOfName: a.delegatedFromName } : {}),
       }));
+      const concreteStepId = randomUUID();
+      resubmitSpecIds[concreteStepId] = s.stepSpecId;
       const step: StoredApprovalStep = {
-        id: randomUUID(),
+        id: concreteStepId,
         workspaceId: context.workspace,
         requestId: request.id,
         stepOrder: nextOrder++,
@@ -1973,6 +2137,13 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       );
     }
 
+    const prevRunIds = Array.isArray(request.resolvedChain.previousFlowRunIds)
+      ? [...(request.resolvedChain.previousFlowRunIds as string[])]
+      : [];
+    if (typeof request.resolvedChain.flowRunId === "string") {
+      prevRunIds.push(request.resolvedChain.flowRunId);
+    }
+
     const updatedRequest: StoredApprovalRequest = {
       ...request,
       title: input.title?.trim() || request.title,
@@ -1985,6 +2156,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         amount: preview.amount,
         currency: preview.currency,
         warnings: preview.warnings,
+        stepSpecIdsByStepId: resubmitSpecIds,
+        ...(prevRunIds.length ? { previousFlowRunIds: prevRunIds } : {}),
       },
       resubmissionCount: nextResubCount,
       updatedAt: at,
@@ -2018,6 +2191,31 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         dueAt: activatedStep.dueAt,
       }, { subject: request.id });
     });
+
+    const resubmitDeptChain = memberships?.departmentChain
+      ? await memberships.departmentChain(context.workspace, { user: request.requesterId }).catch(() => [])
+      : [];
+    const resubmitVersionSnap = await repository.getTemplateVersion(context.workspace, template.id, request.templateVersion);
+    const restartedFlowRun = await startBackingFlowRun(context, {
+      template,
+      versionSnap: resubmitVersionSnap,
+      rules,
+      request: updatedRequest,
+      steps: newSteps,
+      stepSpecIdsByStepId: resubmitSpecIds,
+      deptChain: resubmitDeptChain,
+      amount: preview.amount,
+      currency: preview.currency,
+    });
+    if (restartedFlowRun) {
+      updatedRequest.resolvedChain = {
+        ...updatedRequest.resolvedChain,
+        flowId: restartedFlowRun.flowId,
+        flowRunId: restartedFlowRun.flowRunId,
+        flowRevision: restartedFlowRun.revision,
+      };
+      await repository.putRequest(updatedRequest);
+    }
 
     void staleWaitingIds;
     await notifyStepAssigned(context, updatedRequest, activatedStep, rules.templateName);
@@ -2069,6 +2267,14 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     });
 
     for (const s of activeSteps) {
+      await advanceBackingFlowStep(
+        context,
+        updated,
+        s.id,
+        "withdrawn",
+        { id: context.actor.id, name: context.actor.name },
+        input.reason?.trim(),
+      );
       await withdrawStepAp3Requests(context.workspace, s, "Withdrawn by submitter.");
       await completeTodosForUsers(context.workspace, request.id, s.assignedUserIds);
     }
@@ -2435,6 +2641,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
 
         const amount = typeof req.resolvedChain.amount === "number" ? req.resolvedChain.amount : undefined;
         const currency = typeof req.resolvedChain.currency === "string" ? req.resolvedChain.currency : undefined;
+        const reqFlowId = typeof req.resolvedChain.flowId === "string" ? req.resolvedChain.flowId : tmpl?.flowId ?? undefined;
+        const reqFlowRunId = typeof req.resolvedChain.flowRunId === "string" ? req.resolvedChain.flowRunId : undefined;
         items.push({
           id: req.id,
           kind: "template",
@@ -2451,6 +2659,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
           canDecide: awaitingMe && !agentCall(context),
           canReturn: awaitingMe && !agentCall(context),
           canWithdraw: sentByMe && (req.status === "pending" || req.status === "returned"),
+          ...(reqFlowId ? { flowId: reqFlowId } : {}),
+          ...(reqFlowRunId ? { flowRunId: reqFlowRunId } : {}),
           ...(activeStep?.assignedMeta.find((m) => m.userId === actorId)?.ap3RequestId || activeStep?.ap3RequestId
             ? { ap3RequestId: activeStep.assignedMeta.find((m) => m.userId === actorId)?.ap3RequestId ?? activeStep.ap3RequestId! }
             : {}),
@@ -2970,6 +3180,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
               completedAt: atMs,
             }, { subject: req.id });
           });
+          await advanceBackingFlowStep(sysContext, req, active.id, "expired", undefined, "SLA timeout expired");
           await withdrawStepAp3Requests(workspaceId, active, "Approval request expired after SLA timeout.");
           await completeTodosForUsers(workspaceId, req.id, active.assignedUserIds);
           expired++;

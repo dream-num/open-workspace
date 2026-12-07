@@ -1324,5 +1324,212 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Direct execution by service account MUST be refused!
     const svcCallRes = await capability("approvals.hub.list", { view: "all" }, svcHeaders);
     assert.ok(svcCallRes.status === 501 || svcCallRes.status === 403, `Expected service account refusal, got ${svcCallRes.status}`);
+
+    // -------------------------------------------------------------------------
+    // Owner Decision A4 Upgrade #1: Unified BP56 19-Question-Type + Multi-Section Branched Approval Form!
+    const richFormTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "rich-19-type-branched-approval",
+      name: "Rich 19-Type Branched Approval",
+      formSchema: {
+        amountFieldId: "items",
+        currencyFieldId: "currency",
+        defaultCurrency: "USD",
+        sections: [
+          { id: "sec-main", title: "Request Overview", order: 0 },
+          { id: "sec-software", title: "Software Security Review", order: 1, nextAction: { kind: "goto", sectionId: "sec-budget" } },
+          { id: "sec-hardware", title: "Hardware Shipping", order: 2, nextAction: { kind: "goto", sectionId: "sec-budget" } },
+          { id: "sec-budget", title: "Budget & Sign-Off", order: 3, nextAction: { kind: "submit" } },
+        ],
+        fields: [
+          {
+            id: "ticketCode",
+            label: "Ticket Code",
+            type: "short_answer",
+            sectionId: "sec-main",
+            required: true,
+            validation: { pattern: "^[A-Z]{2}-[0-9]{4}$", patternMessage: "Use format AB-1234." },
+          },
+          {
+            id: "purchaseType",
+            label: "Purchase Type",
+            type: "multiple_choice",
+            sectionId: "sec-main",
+            required: true,
+            options: [
+              { id: "opt-sw", label: "Software", branch: { kind: "goto", sectionId: "sec-software" } },
+              { id: "opt-hw", label: "Hardware", branch: { kind: "goto", sectionId: "sec-hardware" } },
+            ],
+          },
+          {
+            id: "riskScale",
+            label: "Security Risk Level",
+            type: "linear_scale",
+            sectionId: "sec-software",
+            required: true,
+            scaleMin: 1,
+            scaleMax: 5,
+          },
+          {
+            id: "complianceMatrix",
+            label: "Compliance Checklist",
+            type: "multiple_choice_grid",
+            sectionId: "sec-software",
+            required: true,
+            gridRows: [{ id: "r1", label: "SOC2" }, { id: "r2", label: "GDPR" }],
+            gridColumns: [{ id: "c1", label: "Verified" }, { id: "c2", label: "Pending" }],
+            validation: { requireOnePerRow: true },
+          },
+          {
+            id: "shippingAddress",
+            label: "Shipping Address",
+            type: "paragraph",
+            sectionId: "sec-hardware",
+            required: true,
+          },
+          {
+            id: "urgencyRating",
+            label: "Urgency Rating",
+            type: "rating",
+            sectionId: "sec-budget",
+            required: true,
+            ratingMax: 5,
+          },
+          {
+            id: "currency",
+            label: "Currency",
+            type: "dropdown",
+            sectionId: "sec-budget",
+            options: ["USD", "EUR"],
+            defaultValue: "USD",
+          },
+          {
+            id: "items",
+            label: "Line Items",
+            type: "line_items",
+            sectionId: "sec-budget",
+            required: true,
+          },
+        ],
+      },
+      chainSpec: {
+        nodes: [
+          { id: "step-mgr", kind: "step", label: "Manager Check", mode: "any_one", target: { kind: "users", userIds: [linus.id] } },
+          {
+            id: "branch-tier",
+            kind: "branch",
+            label: "Amount Routing",
+            branches: [
+              {
+                id: "tier-high",
+                label: "High value (> 3000)",
+                when: { kind: "leaf", field: "amount", op: "gt", value: 3000 },
+                steps: [
+                  { id: "step-vp", kind: "step", label: "VP Finance Sign-Off", mode: "any_one", target: { kind: "users", userIds: [carol.id] } },
+                ],
+              },
+            ],
+            defaultSteps: [],
+          },
+        ],
+      },
+      publish: true,
+    }, ada);
+    assert.ok(richFormTpl.flowId, "Published approval template MUST be bound to a compiled backing Flow");
+
+    // Shared validator rejects invalid regex on short_answer!
+    const badRegexRes = await capability("approvals.request.create", {
+      templateId: richFormTpl.id,
+      formValues: {
+        ticketCode: "bad-code",
+        purchaseType: "Software",
+        riskScale: 3,
+        complianceMatrix: { r1: "c1", r2: "c1" },
+        urgencyRating: 4,
+        currency: "USD",
+        items: [{ description: "License", amount: 4200 }],
+      },
+    }, grace.headers);
+    assert.equal(badRegexRes.status, 412, "Shared BP56 validator MUST reject invalid regex pattern on approval form");
+
+    // Shared validator evaluates section branching: choosing "Software" skips required "shippingAddress" in sec-hardware!
+    const richReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: richFormTpl.id,
+      title: "SaaS Enterprise Renewal",
+      formValues: {
+        ticketCode: "SW-4200",
+        purchaseType: "Software",
+        riskScale: 2,
+        complianceMatrix: { r1: "c1", r2: "c1" },
+        urgencyRating: 4,
+        currency: "USD",
+        items: [{ description: "Annual SaaS Seat Pack", quantity: 2, unitPrice: 2100 }],
+      },
+    }, grace.headers);
+    assert.equal((richReq.formValues.items as { total: number }).total, 4200, "Line-item total MUST be server-computed cleanly");
+    assert.equal(richReq.steps.length, 2, "Conditional branch amount > 3000 MUST expand 2 approval steps (Manager + VP Finance)");
+
+    // -------------------------------------------------------------------------
+    // Owner Decision A4 Upgrade #2: Approval Chains Execute on the REAL Flows Engine Runner!
+    assert.ok(richReq.flowId, "Approval request detail MUST expose real backing flowId");
+    assert.ok(richReq.flowRunId, "Approval request detail MUST expose real Flows engine flowRunId");
+
+    const waitForFlowRun = async (runId: string, predicate: (run: { state: string }) => boolean | Promise<boolean>, label: string) => {
+      const deadline = Date.now() + 8000;
+      let latest = await database.automation.documentRun(orgId, runId);
+      while (Date.now() < deadline) {
+        if (latest && (await predicate(latest))) return latest;
+        await new Promise((r) => setTimeout(r, 40));
+        latest = await database.automation.documentRun(orgId, runId);
+      }
+      assert.fail(`Timed out waiting for Flow run ${runId} (${label}); last state=${latest?.state}, error=${JSON.stringify(latest?.error)}`);
+    };
+
+    // 1. Flow run starts and pauses cleanly in `waiting` state at Step 1 (Manager Check)!
+    const runAtStep1 = await waitForFlowRun(richReq.flowRunId!, (r) => r.state === "waiting", "waiting at step 1");
+    assert.equal(runAtStep1.flow, richReq.flowId);
+    const stepsAt1 = await database.automation.steps(richReq.flowRunId!);
+    assert.ok(
+      stepsAt1.some((s) => s.state === "waiting" && s.name.startsWith("wait_step_mgr")),
+      "Flows engine MUST be paused at the compiled wait_step_mgr step",
+    );
+    // Backing approval flow waits MUST NOT duplicate as separate "flow" items in approvals.hub.list!
+    const linusHub = await ok<{ items: ApprovalHubItem[] }>("approvals.hub.list", { view: "awaiting_me" }, linus.headers);
+    assert.equal(
+      linusHub.items.filter((i) => i.kind === "flow" && i.flowRunId === richReq.flowRunId).length,
+      0,
+      "Backing approval flow step MUST NOT duplicate as a separate kind=flow hub item",
+    );
+
+    // 2. Linus approves Step 1 -> Flows engine resumes, evaluates conditional switch (amount > 3000), and pauses at Step 2 (VP Finance)!
+    await ok("approvals.request.decide", { id: richReq.id, decision: "approved", comment: "LGTM" }, linus.headers);
+    const runAtStep2 = await waitForFlowRun(
+      richReq.flowRunId!,
+      async (r) => {
+        if (r.state !== "waiting") return false;
+        const st = await database.automation.steps(richReq.flowRunId!);
+        return st.some((s) => s.state === "waiting" && s.name.startsWith("wait_step_vp"));
+      },
+      "waiting at conditional branch step 2",
+    );
+    assert.equal(runAtStep2.state, "waiting");
+
+    // 3. Carol approves Step 2 -> Flows engine finishes the workflow run cleanly (`state === "done"`)!
+    const finalApproval = await ok<ApprovalRequestDetail>(
+      "approvals.request.decide",
+      { id: richReq.id, decision: "approved", comment: "VP Approved" },
+      carol.headers,
+    );
+    assert.equal(finalApproval.status, "approved");
+    const runDone = await waitForFlowRun(richReq.flowRunId!, (r) => r.state === "done", "completed flow run");
+    assert.equal(runDone.state, "done", "Real Flows engine run MUST reach state=done after final approval");
+    const finalFlowSteps = await database.automation.steps(richReq.flowRunId!);
+    assert.ok(
+      finalFlowSteps.some((s) => s.state === "done" && (s.output as { stepId?: string } | undefined)?.stepId === richReq.steps[0].id),
+      "Step 1 outcome MUST be persisted in Flow run step history",
+    );
+    assert.ok(
+      finalFlowSteps.some((s) => s.state === "done" && (s.output as { stepId?: string } | undefined)?.stepId === richReq.steps[1].id),
+      "Step 2 outcome MUST be persisted in Flow run step history",
+    );
   });
 }

@@ -869,7 +869,11 @@ export function evaluateCondition(
   if (expr.kind === "or") return expr.conditions.some((child) => evaluateCondition(child, values, contextData, depth + 1));
   if (expr.kind === "not") return !evaluateCondition(expr.condition, values, contextData, depth + 1);
 
-  const actual = expr.field.startsWith("$") ? contextData[expr.field] : values[expr.field];
+  const actual = expr.field.startsWith("$")
+    ? contextData[expr.field]
+    : Object.hasOwn(values, expr.field)
+      ? values[expr.field]
+      : contextData[expr.field];
   const expected = expr.value;
   switch (expr.op) {
     case "eq":

@@ -779,14 +779,16 @@ copilotScenario(
     assert.equal(firstTry.body.detail?.resolution, "approve_yourself");
     assert.ok(firstTry.body.detail?.request?.id, "refusal must carry a server-side confirmation request");
 
-    // Once the human explicitly approves the confirmation request, retrying succeeds and records verified human decider!
+    // Once the human explicitly approves the confirmation request, retrying executes the real remediation capability
+    // and records the verified human decider (even when outbound mail is unconfigured so live post-probe fails honestly).
     assert.equal(await confirm(firstTry.body, ada), true);
     const afterConfirm = await ok<IncidentRemediationResult>(aiopsCapabilities.incidentRemediate.id, {
       id: corr.incident.id,
       stepId,
       confirmed: true,
     }, trustedAdminApp.headers);
-    assert.equal(afterConfirm.verified, true);
+    assert.equal(afterConfirm.verified, false, "unconfigured outbound mail must fail real execution & live probe");
+    assert.match(afterConfirm.fallbackNextStep ?? "", /mail\.renew-tls-cert/);
     assert.equal(afterConfirm.action.confirmedBy, "ada");
 
     // 2. Autonomous agent (`onItsOwn: true`) and service account calling directly through registry MUST be refused 403.
@@ -853,7 +855,7 @@ copilotScenario(
       stepId,
       confirmed: true,
     }, specialistAgentCtx) as IncidentRemediationResult;
-    assert.equal(specialistApproved.verified, true);
+    assert.equal(specialistApproved.verified, false, "unconfigured outbound mail must fail real execution & live probe");
     assert.equal(specialistApproved.action.confirmedBy, "mailadmin");
   },
 );
@@ -1059,5 +1061,115 @@ copilotScenario(
       },
     }, ada);
     assert.equal(injectedPage.status, 400, "newline in adminContext.page must be rejected by schema");
+  },
+);
+
+copilotScenario(
+  "Owner Decision A4: real remediation execution + live probe, incident notification actions, M.8/queue/flow event ingestion, patrol prediction notifications, and Emergency Stop live event + P0 notice",
+  async (context, db) => {
+    const { ada, person, ok, database } = await setupServer(context, db);
+    const storageAdmin = await person("storageadmin", "member");
+    const storageRole = await ok<{ id: string }>(adminRoleCapabilities.create.id, {
+      name: "Storage Admin",
+      privileges: ["admin.storage.manage"],
+    }, ada);
+    await ok(adminRoleCapabilities.assignmentAssign.id, {
+      roleId: storageRole.id,
+      principalKind: "user",
+      principalId: "storageadmin",
+      scopeKind: "organization",
+    }, ada);
+
+    // 1. Incident notification carries executable actions (`admin.incident.diagnose`, `admin.incident.remediate`, `admin.incident.resolve`).
+    const qCorr = await ok<CorrelateSignalsResult>(aiopsCapabilities.incidentCorrelate.id, {
+      signals: [{ kind: "queue.backlog_high", title: "Queue dead-letter spike", severity: "p0" }],
+    }, ada);
+    const adaAttention = await ok<{
+      items: {
+        resource?: { id: string };
+        kind: string;
+        level: string;
+        actions: { capability: string }[];
+        requiresDetailReview: boolean;
+      }[];
+    }>("notifications.attention.list", { status: "all", limit: 30 }, ada);
+    const incNotif = adaAttention.items.find((n) => n.resource?.id === qCorr.incident.id);
+    assert.ok(incNotif, "admin.incident attention item must be delivered");
+    assert.equal(incNotif.kind, "admin.incident");
+    assert.equal(incNotif.requiresDetailReview, true);
+    const actionCaps = new Set((incNotif.actions ?? []).map((a) => a.capability));
+    assert.ok(actionCaps.has(aiopsCapabilities.incidentDiagnose.id), "must attach admin.incident.diagnose action");
+    assert.ok(actionCaps.has(aiopsCapabilities.incidentRemediate.id), "must attach admin.incident.remediate action");
+    assert.ok(actionCaps.has(aiopsCapabilities.incidentResolve.id), "must attach admin.incident.resolve action");
+
+    // 2. Real remediation on queue incident: insert a REAL failed task, run `admin.incident.remediate` (no verificationOutcome!),
+    // verify `admin.task.retry` actually re-queued the task and live probe confirmed recovery!
+    const failedTaskId = "a4-dead-task-1";
+    await database.work.tasks.add({
+      id: failedTaskId,
+      kind: "aiops.test.deadletter",
+      queue: "capabilities",
+      workspace: "default",
+      actor: { kind: "person", id: "ada", name: "ada" },
+      scopes: ["read", "write"],
+      requestId: "req-a4-task",
+      correlationId: "corr-a4-task",
+      input: {},
+      state: "failed",
+      priority: "batch",
+      attempts: 3,
+      maxAttempts: 3,
+      runAfter: Date.now() - 1000,
+      cancelRequested: false,
+      createdAt: Date.now() - 5000,
+      endedAt: Date.now() - 1000,
+      error: { code: "unavailable", message: "Simulated downstream timeout" },
+    });
+    const qRemediated = await ok<IncidentRemediationResult>(aiopsCapabilities.incidentRemediate.id, {
+      id: qCorr.incident.id,
+      stepId: "queues.retry-stalled",
+      confirmed: true,
+    }, ada);
+    assert.equal(qRemediated.verified, true, "real admin.task.retry + live queue probe must verify recovery");
+    assert.equal(qRemediated.incident.state, "mitigated");
+    const taskAfter = await database.work.tasks.get(failedTaskId);
+    assert.equal(taskAfter?.state, "queued", "admin.task.retry must have actually transitioned the failed task back to queued");
+
+    // 3. Patrol prediction emits `admin.patrol.prediction` notification to storage privilege holders and persists real disk metrics.
+    const day = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const patrol = await ok<PatrolRun>(aiopsCapabilities.patrolRun.id, {
+      diskSamples: [
+        { at: now - 3 * day, usedBytes: 500_000_000, totalBytes: 1_000_000_000 },
+        { at: now, usedBytes: 650_000_000, totalBytes: 1_000_000_000 },
+      ],
+      openIncidents: false,
+    }, ada);
+    const diskCheck = patrol.checks.find((c) => c.id === "patrol.disk");
+    assert.equal(diskCheck?.detail?.usedBytes, 650_000_000, "patrol.disk must persist usedBytes for future linear projections");
+    assert.equal(diskCheck?.detail?.totalBytes, 1_000_000_000, "patrol.disk must persist totalBytes for future linear projections");
+    const storageAttention = await ok<{ items: { kind: string }[] }>("notifications.attention.list", { status: "all", limit: 20 }, storageAdmin);
+    assert.ok(
+      storageAttention.items.some((n) => n.kind === "admin.patrol.prediction"),
+      "storageAdmin must receive admin.patrol.prediction attention item",
+    );
+
+    // 4. Emergency Stop activate & lift emit `admin.emergencystop.changed` live event and P0 `admin.emergencystop` notification!
+    await ok(aiopsCapabilities.emergencyStopActivate.id, { reason: "A4 live notification check" }, ada);
+    await ok(aiopsCapabilities.emergencyStopLift.id, { note: "A4 cleared" }, ada);
+
+    const outboxEvents = await database.work.outbox.list({ workspace: "default", limit: 200 });
+    const estopEvents = outboxEvents.filter((e) => e.type === aiopsEvents.emergencyStopChanged.type);
+    assert.ok(estopEvents.length >= 2, `expected activate + lift admin.emergencystop.changed events, got ${estopEvents.length}`);
+
+    const adaAttentionAfter = await ok<{ items: { kind: string; level: string }[] }>(
+      "notifications.attention.list",
+      { status: "all", limit: 40 },
+      ada,
+    );
+    assert.ok(
+      adaAttentionAfter.items.some((n) => n.kind === "admin.emergencystop" && n.level === "P0"),
+      "Emergency Stop activate/lift must deliver P0 admin.emergencystop attention item",
+    );
   },
 );

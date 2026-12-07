@@ -758,4 +758,20 @@ export const processOpsEvents: EventDefinition[] = [
       },
     },
   },
+  {
+    type: "models.provider.degraded",
+    version: 1,
+    resource: "models.use",
+    description: "All configured model providers for a declared use failed and the workspace degraded cleanly to rules-only mode (M.8).",
+    data: {
+      type: "object",
+      additionalProperties: false,
+      required: ["useId", "reason", "degradedTo"],
+      properties: {
+        useId: { type: "string", description: "Declared model use that degraded." },
+        reason: { type: "string", description: "Provider failure reason." },
+        degradedTo: { enum: ["rules_only"], description: "Fallback operating mode." },
+      },
+    },
+  },
 ];

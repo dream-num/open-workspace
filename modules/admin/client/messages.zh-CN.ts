@@ -1417,7 +1417,7 @@ export default {
   "admin.aiops.componentLabel": "组件：{component}",
   "admin.aiops.evidenceCount": "{count} 条关联信号",
   "admin.aiops.runbookLabel": "运维手册：{skill}",
-  "admin.aiops.askSecretary": "询问运维秘书",
+  "admin.aiops.askSecretary": "问秘书",
   "admin.aiops.askSecretaryIncidentPrompt": "请诊断事件“{title}”并汇总建议的修复方案。",
   "admin.aiops.askSecretaryAlertPrompt": "请调查安全警报“{title}”并给出下一步建议。",
   "admin.aiops.askSecretarySettingPrompt": "为什么设置 {key} 未生效？当前由哪一层控制？",

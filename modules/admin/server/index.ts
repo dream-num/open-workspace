@@ -9,7 +9,7 @@ import { localizationSettingKeys } from "@open-workspace/core/localization-setti
 import { administers } from "@open-workspace/core/organization";
 import { MINIMUM_GROUP_SIZE_SETTING_KEY, validateMinimumGroupSize } from "@open-workspace/core/privacy";
 import { ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, grantedAdminPrivilege, isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf, type ChangeRequest, type ConfigContext, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { AUDIT_LOG, noteAudit } from "@open-workspace/server-core/audit";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
@@ -38,7 +38,12 @@ import { retentionEvents } from "@open-workspace/core/retention";
 import { storageEvents } from "@open-workspace/core/storage-quota";
 import { securityAlertEvents } from "@open-workspace/core/admin-reports";
 import { aiopsEvents } from "@open-workspace/core/aiops";
-import { AIOPS_REPOSITORY } from "@open-workspace/server-core/aiops";
+import {
+  AIOPS_AUTOMATION_HEALTH_PORT,
+  AIOPS_BACKUP_STATUS_PORT,
+  AIOPS_MODELS_HEALTH_PORT,
+  AIOPS_REPOSITORY,
+} from "@open-workspace/server-core/aiops";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { CALENDAR_IMPORT_PORT, CONTACTS_IMPORT_PORT, DRIVE_IMPORT_PORT } from "@open-workspace/server-core/export-import/ports";
@@ -484,7 +489,7 @@ export const admin: ServerModule = {
     id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [CONFIGURATION, SETUP_REPOSITORY],
     provides: [SETUP],
-    optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, MINIMUM_GROUP_SIZE, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, EXPORT_IMPORT_REPOSITORY, { ...DRIVE_IMPORT_PORT, lookup: "on-use" }, { ...CALENDAR_IMPORT_PORT, lookup: "on-use" }, { ...CONTACTS_IMPORT_PORT, lookup: "on-use" }, SECURITY_ALERT_REPOSITORY, AIOPS_REPOSITORY, NOTIFICATIONS, POSTURE_SIGNALS, RETENTION_PORT, STORAGE_QUOTA_PORT, SERVICE_LABELS, MONITORING_HEALTH, REGION_POLICY],
+    optional: [{ ...IDENTITY, lookup: "on-use" }, { ...CAPABILITIES, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, MINIMUM_GROUP_SIZE, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, EXPORT_IMPORT_REPOSITORY, { ...DRIVE_IMPORT_PORT, lookup: "on-use" }, { ...CALENDAR_IMPORT_PORT, lookup: "on-use" }, { ...CONTACTS_IMPORT_PORT, lookup: "on-use" }, SECURITY_ALERT_REPOSITORY, AIOPS_REPOSITORY, AIOPS_BACKUP_STATUS_PORT, { ...AIOPS_AUTOMATION_HEALTH_PORT, lookup: "on-use" }, { ...AIOPS_MODELS_HEALTH_PORT, lookup: "on-use" }, NOTIFICATIONS, POSTURE_SIGNALS, RETENTION_PORT, STORAGE_QUOTA_PORT, SERVICE_LABELS, MONITORING_HEALTH, REGION_POLICY],
     configuration: translateSettings(dataExportSettings, { "zh-CN": settingsZhCN }),
     attentionKinds: [
       {
@@ -766,9 +771,22 @@ export const admin: ServerModule = {
       memberships: services.find(MEMBERSHIPS),
       monitoring: services.find(MONITORING_HEALTH),
       audit: services.find(AUDIT_LOG),
+      capabilities: () => services.find(CAPABILITIES),
+      tasks: services.find(TASKS),
+      backupStatus: services.find(AIOPS_BACKUP_STATUS_PORT),
+      automationHealth: () => services.find(AIOPS_AUTOMATION_HEALTH_PORT),
+      modelsHealth: () => services.find(AIOPS_MODELS_HEALTH_PORT),
+      testing: Boolean(context.config.testing),
       now: context.now,
     });
     aiops.serve(context.app, context.allow);
+    let dailyPatrolTimer: ReturnType<typeof setInterval> | undefined;
+    if (context.config.worker !== "off" && services.find(AIOPS_REPOSITORY)) {
+      dailyPatrolTimer = setInterval(() => {
+        void aiops.runScheduledPatrol().catch(() => {});
+      }, 24 * 60 * 60_000);
+      dailyPatrolTimer.unref();
+    }
     const labels = services.find(SERVICE_LABELS);
     const monitoring = monitoringCapabilities(services.find(MONITORING_HEALTH));
     const posture = securityPostureCapabilities({
@@ -778,7 +796,15 @@ export const admin: ServerModule = {
       retention: services.find(RETENTION_PORT),
       now: context.now,
     });
-    return { capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS), labels, adminPrivileges), ...adminRoles, ...work, ...reports, ...alerts.capabilities, ...aiops.capabilities, ...posture, ...dataExport.capabilities, ...exportImport.capabilities, ...retentionServiceCapabilities(services.find(RETENTION_PORT)), ...storageAdminCapabilities(services.find(STORAGE_QUOTA_PORT)), ...indexingCapabilities(services.find(INDEXING_CONTROLS), labels), ...brand.capabilities, ...monitoring,
-      ...accessCapabilities({ authorization: () => services.find(AUTHORIZATION), memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS), reasons: services.find(ACCESS_REASONS) })] };
+    return {
+      capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS), labels, adminPrivileges), ...adminRoles, ...work, ...reports, ...alerts.capabilities, ...aiops.capabilities, ...posture, ...dataExport.capabilities, ...exportImport.capabilities, ...retentionServiceCapabilities(services.find(RETENTION_PORT)), ...storageAdminCapabilities(services.find(STORAGE_QUOTA_PORT)), ...indexingCapabilities(services.find(INDEXING_CONTROLS), labels), ...brand.capabilities, ...monitoring,
+        ...accessCapabilities({ authorization: () => services.find(AUTHORIZATION), memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS), reasons: services.find(ACCESS_REASONS) })],
+      close() {
+        if (dailyPatrolTimer) {
+          clearInterval(dailyPatrolTimer);
+          dailyPatrolTimer = undefined;
+        }
+      },
+    };
   },
 };

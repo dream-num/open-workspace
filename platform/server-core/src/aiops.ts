@@ -78,3 +78,58 @@ export function createEmergencyStopPort(repository: AiopsRepository): EmergencyS
     },
   };
 }
+
+/** Narrow read-only backup & workspace enumeration port for AIOps daily patrols and live remediation probes (Part O.4). */
+export interface AiopsBackupStatus {
+  ageHours?: number;
+  lastBackupAt?: number;
+  lastRestoreAt?: number;
+  held: boolean;
+  source: "backup_manifest" | "restore_report" | "none";
+}
+
+export interface AiopsBackupStatusPort {
+  latestBackup(): Promise<AiopsBackupStatus>;
+  /** Lists active organization IDs for the scheduled daily patrol timer. */
+  listWorkspaces?(): Promise<string[]>;
+}
+
+export const AIOPS_BACKUP_STATUS_PORT = token<AiopsBackupStatusPort>(
+  "workspace.aiops-backup-status",
+  "read-only backup/restore status and organization enumeration for AIOps patrols and probes",
+);
+
+/** Narrow read-only automation & BP52 data-sync health port provided by `modules/automation` for AIOps patrols and probes. */
+export interface AiopsAutomationHealthSummary {
+  failedFlows: number;
+  syncErrors: number;
+  failingFlowIds: string[];
+}
+
+export interface AiopsAutomationHealthPort {
+  summary(workspace: string, sinceMs: number): Promise<AiopsAutomationHealthSummary>;
+}
+
+export const AIOPS_AUTOMATION_HEALTH_PORT = token<AiopsAutomationHealthPort>(
+  "workspace.aiops-automation-health",
+  "read-only failed flow and data-sync health summary for AIOps patrols and probes",
+);
+
+/** Narrow read-only model spend & provider health port provided by `modules/models` for AIOps patrols and probes. */
+export interface AiopsModelsHealthSummary {
+  spentMicros: number;
+  limitMicros?: number;
+  usageRatio?: number;
+  degradedProviders: number;
+  totalConnections: number;
+  unhealthyConnectionIds: string[];
+}
+
+export interface AiopsModelsHealthPort {
+  health(workspace: string, nowMs: number): Promise<AiopsModelsHealthSummary>;
+}
+
+export const AIOPS_MODELS_HEALTH_PORT = token<AiopsModelsHealthPort>(
+  "workspace.aiops-models-health",
+  "read-only AI model budget spend and provider health summary for AIOps patrols and probes",
+);

@@ -1192,6 +1192,13 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       fallbackUsed: true,
     }).catch(() => undefined);
 
+    // M.8 -> O.4: Publish provider degradation event so AIOps correlates outages into incidents automatically.
+    await events?.publish(context, "models.provider.degraded", {
+      useId,
+      reason: reason.slice(0, 500),
+      degradedTo: "rules_only",
+    }, { subject: useId }).catch(() => undefined);
+
     let notified = false;
     if (notifications && context.actor.kind === "person") {
       const result = await notifications.notify(context, {

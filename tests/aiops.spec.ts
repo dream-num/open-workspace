@@ -25,7 +25,7 @@ async function callCap(id: string, input: object) {
 test("correlated incidents appear on Admin Home and Alert Center with diagnosis, confirmed remediation, and daily patrol", async ({ page }) => {
   // Isolate from any incidents left open by earlier specs sharing the dev E2E server.
   const clearOpenIncidents = async () => {
-    for (const state of ["open", "acknowledged", "mitigated"] as const) {
+    for (const state of ["open", "investigating", "mitigated"] as const) {
       const listed = await callCap("admin.incident.list", { state, limit: 100 });
       if (listed.status === 200 && Array.isArray(listed.body)) {
         for (const inc of listed.body as { id: string }[]) {
@@ -62,30 +62,45 @@ test("correlated incidents appear on Admin Home and Alert Center with diagnosis,
     await expect(homeCard).toContainText("3 correlated signals");
     await expect(homeCard).toContainText("ops-mail-delivery");
 
-    // Open Alert Center -> inspect & diagnose -> confirm remediation.
-    await homeCard.getByRole("link", { name: "Open Alert center" }).click();
+    // Deep-link from Admin Home Inspect & diagnose (`?incident=<id>`) auto-opens the incident detail dialog!
+    await homeCard.getByRole("link", { name: "Inspect & diagnose" }).first().click();
     const section = page.getByTestId("aiops-incidents-section");
     await expect(section).toBeVisible();
-    const row = section.locator(`tr[data-incident-id="${s1.body.incident.id}"]`);
-    await expect(row).toBeVisible();
-    await expect(row).toContainText("P0");
-
-    await row.getByRole("button", { name: "Inspect & diagnose" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("Correlated evidence (3)");
     await expect(dialog).toContainText("Read-only diagnosis");
     await expect(dialog).toContainText("Proposed remediation steps");
 
+    // Owner Decision A4: executing mail remediation on an unconfigured SMTP server runs real capability & live probe,
+    // honestly reporting post-verification failure rather than faking success.
     await dialog.getByRole("button", { name: "Confirm & execute" }).first().click();
-    await expect(section).toContainText("Remediation executed and post-action verification passed.");
+    await expect(section).toContainText("Remediation executed, but post-action verification failed.");
     await dialog.getByRole("button", { name: "Cancel" }).click();
+
+    // Queue incident where live probe confirms healthy queues passes verification genuinely!
+    const q1 = await callCap("admin.incident.correlate", {
+      signals: [{ kind: "queue.backlog_high", title: "Transient worker backlog", severity: "p1", occurredAt: now + 180_000 }],
+    });
+    expect(q1.status).toBe(200);
+    await page.goto("/#/admin/p/console.alerts");
+    const qRow = section.locator(`tr[data-incident-id="${q1.body.incident.id}"]`);
+    await expect(qRow).toBeVisible();
+    await qRow.getByRole("button", { name: "Inspect & diagnose" }).click();
+    const qDialog = page.getByRole("dialog");
+    await expect(qDialog).toBeVisible();
+    await qDialog.getByRole("button", { name: "Confirm & execute" }).first().click();
+    await expect(section).toContainText("Remediation executed and post-action verification passed.");
+    await qDialog.getByRole("button", { name: "Cancel" }).click();
 
     // Trigger daily patrol from the UI.
     await page.getByTestId("run-patrol-btn").click();
     await expect(page.getByTestId("latest-patrol-card")).toBeVisible();
 
-    // Resolve the incident cleanly.
+    // Resolve the mail incident cleanly.
+    const row = section.locator(`tr[data-incident-id="${s1.body.incident.id}"]`);
+    await expect(row).toBeVisible();
+    await expect(row).toContainText("P0");
     await row.getByRole("button", { name: "Resolve" }).click();
     await expect(section).toContainText("Incident resolved.");
   } finally {

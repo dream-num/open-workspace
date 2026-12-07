@@ -10,6 +10,7 @@ import {
   personalConnectionPolicies, personalOutboundWritePolicies,
 } from "@open-workspace/automation-contracts/data-sync";
 import { DATA_NODES_PORT, FILE_FRESHNESS_PORT, FILE_LABELS } from "@open-workspace/server-core/data-sync";
+import { AIOPS_AUTOMATION_HEALTH_PORT } from "@open-workspace/server-core/aiops";
 import { APPROVAL_FLOW_PORT, type FlowDecisionSummary } from "@open-workspace/server-core/approvals";
 import { startDataSync, type DataSyncService } from "./data-sync.ts";
 import {
@@ -279,7 +280,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT, AIOPS_AUTOMATION_HEALTH_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(incomingWebhookEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -728,6 +729,35 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     const withRemove = { ...flows, remove };
     // Schedules that were on when the server stopped get their waiting tasks back, and new time zone rules their new instants.
     for (const problem of (await schedules.reconcile()).problems) context.app.log.warn({ flow: problem.flow }, `A flow's schedule could not be looked after: ${problem.message}`);
+    services.provide(AIOPS_AUTOMATION_HEALTH_PORT, {
+      async summary(workspace: string, sinceMs: number) {
+        const [docFlows, failedRuns] = await Promise.all([
+          repository.documentFlows(workspace),
+          repository.documentRuns(workspace, { state: "failed", limit: 200 }),
+        ]);
+        const activeFailingFlows = docFlows.filter((flow) => Boolean(flow.failing && flow.failing.runs > 0 && !flow.paused));
+        const recentFailedRuns = failedRuns.filter((run) => run.at >= sinceMs);
+        let syncErrors = 0;
+        const syncFlowIds = new Set<string>();
+        for (const flow of docFlows) {
+          const schemas = await repository.dataSyncSchemas(workspace, flow.id);
+          if (schemas.length > 0) syncFlowIds.add(flow.id);
+          for (const schema of schemas) {
+            if (schema.drift && !schema.acknowledgedAt) syncErrors++;
+          }
+        }
+        for (const run of recentFailedRuns) {
+          if (syncFlowIds.has(run.flow) || /sync|drift|schema/i.test(run.error?.message ?? "")) {
+            syncErrors++;
+          }
+        }
+        return {
+          failedFlows: Math.max(activeFailingFlows.length, recentFailedRuns.length),
+          syncErrors,
+          failingFlowIds: activeFailingFlows.map((flow) => flow.id),
+        };
+      },
+    });
     return {
       capabilities: [
         ...automationCapabilities(repository, tasks, engine.checked, settings.allowed, events, documents ? withRemove : undefined),

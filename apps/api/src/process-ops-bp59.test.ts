@@ -78,6 +78,9 @@ async function startFakeModelServer(initialMode: "ok" | "fail") {
         const systemMsg = payload.messages?.find((m) => m.role === "system")?.content ?? "";
         const lastMsg = payload.messages?.at(-1)?.content ?? "";
         let text = `Model[${model}]: handled ${lastMsg.slice(0, 60)}`;
+        if (lastMsg.includes("[LOW_CONFIDENCE]") && model === "specialist-v1") {
+          text = JSON.stringify({ route: "uncertain", confidence: 0.32 });
+        }
         if (systemMsg.startsWith("Sandbox replay for ")) {
           if (garbageMode) {
             text = "Unstructured chatter with no routing tokens whatsoever.";
@@ -991,6 +994,68 @@ for (const engine of engines) {
       }, ada);
       assert.equal(lvl4.level, "role");
       assert.equal(lvl4.primary?.model, "baseline-v1");
+
+      // LIVE Part M.7 call verification through models.generate (modelsfixture.text.summarize):
+      // 1) Live Level-1 explicit flowStepModel (private) wins over task override & role!
+      const liveFlowStep = await ok<{ summary: string }>("modelsfixture.text.summarize", {
+        text: "Verify live flowStepModel precedence",
+        taskId: routingTask.id,
+        processId: "expense-pre-review",
+        stepName: "explicit_step",
+        flowStepModel: { connection: privateConn.id, model: "candidate-v2" },
+      }, ada);
+      assert.match(liveFlowStep.summary, /^Model\[candidate-v2\]:/, `Live flowStepModel must win: ${liveFlowStep.summary}`);
+
+      // 2) Live Level-1 NON-PRIVATE flowStepModel on privateOnly task MUST be skipped -> private specialist-v1 answers!
+      const livePrivateGuard = await ok<{ summary: string }>("modelsfixture.text.summarize", {
+        text: "Verify live privateOnly constraint skips public flowStepModel",
+        taskId: routingTask.id,
+        processId: "expense-pre-review",
+        stepName: "private_guard_step",
+        flowStepModel: { connection: publicConn.id, model: "public-cloud-v1" },
+      }, ada);
+      assert.match(livePrivateGuard.summary, /^Model\[specialist-v1\]:/, `Live privateOnly must skip public model: ${livePrivateGuard.summary}`);
+
+      // 3) Live Level-2 task override with minConfidence=0.80: specialist-v1 returns confidence 0.32 -> falls back to role's baseline-v1 & records L.3 sample + trace context!
+      await ok("models.task.upsert", {
+        id: routingTask.id,
+        useId: "modelsfixture.summary",
+        name: routingTask.name,
+        description: routingTask.description,
+        metricName: routingTask.metricName,
+        evalReleaseId: taskOverrideRel.id,
+        overrideModel: { connection: privateConn.id, model: "specialist-v1" },
+        fallbackModel: { connection: privateConn.id, model: "baseline-v1" },
+        constraints: { privateOnly: true, costCeilingUsd: 0.05, latencyCeilingMs: 5000, minConfidence: 0.8 },
+      }, ada);
+      const liveLowConf = await ok<{ summary: string }>("modelsfixture.text.summarize", {
+        text: "[LOW_CONFIDENCE] Ambiguous expense receipt",
+        taskId: routingTask.id,
+        processId: "expense-pre-review",
+        stepName: "specialist_confidence_step",
+      }, ada);
+      assert.match(liveLowConf.summary, /^Model\[baseline-v1\]:/, `Low confidence specialist output must fall back to role main model: ${liveLowConf.summary}`);
+
+      // Verify trace attribution (`processId`, `stepName`, `taskId`) AND L.3 specialist fallback capture!
+      const m7Traces = await ok<{ traces: ModelCallTraceRecord[] }>("models.trace.list", {
+        processId: "expense-pre-review",
+        taskId: routingTask.id,
+      }, ada);
+      assert.ok(
+        m7Traces.traces.some((tr) => tr.stepName === "explicit_step" && tr.modelId === "candidate-v2"),
+        `Expected trace for explicit_step/candidate-v2: ${JSON.stringify(m7Traces.traces)}`,
+      );
+      assert.ok(
+        m7Traces.traces.some((tr) => tr.stepName === "specialist_confidence_step" && tr.modelId === "baseline-v1" && tr.fallbackUsed),
+        `Expected fallback trace for specialist_confidence_step/baseline-v1: ${JSON.stringify(m7Traces.traces)}`,
+      );
+      const fbCaptures = await ok<{ captures: { kind: string; app: string; capabilityIds: string[]; outcome: string }[] }>(
+        "models.learning.capture.list", {}, ada,
+      );
+      assert.ok(
+        fbCaptures.captures.some((c) => c.capabilityIds.includes("models.task.resolve") && c.capabilityIds.includes("modelsfixture.summary")),
+        "Low-confidence specialist fallback must automatically record an L.3 specialist fallback training sample",
+      );
 
       // M.5 A/B Experiment Rollout + Statistical Power Sample-Size Guard!
       const abRelRes = await ok<{ release: AiReleaseRecord }>("models.release.propose", {

@@ -302,7 +302,7 @@ export const models: ServerModule = {
     let featureRefusal: (use: DeclaredUse, workspace: string) => Promise<string | undefined> = async () => undefined;
     const calls = createCalls({
       repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy, audit, ...(now ? { now } : {}),
-      resolveBinding: (workspace, useId, caller) => roles.resolveBindingForCall(workspace, useId, caller),
+      resolveBinding: (workspace, useId, caller, hints) => processOps.resolveBindingForCall(workspace, useId, caller, hints),
       rollout: (use, caller) => learning.resolveRollout(use, caller),
       onCallTrace: async (trace) => { await processOps.recordCallTrace(trace); },
       onFallbackSucceeded: async (fallback) => { await processOps.handleModelFallback(fallback); },

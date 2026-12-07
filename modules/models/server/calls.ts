@@ -124,8 +124,13 @@ export interface CallsOptions {
   personal?(context: ExecutionContext): Promise<{ ref: ModelRef; refused?: string } | undefined>;
   /** Gradual model rollout override for one use and caller department (BP54). */
   rollout?(use: string, context: ExecutionContext): Promise<ModelRef | undefined>;
-  /** Role-based and release-aware model resolution hook (Part R, R.2). */
-  resolveBinding?(workspace: string, useId: string, context?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>): Promise<ResolvedModelBinding>;
+  /** Role-based, release-aware, and task/flow-step model resolution hook (Part R + Part M.7). */
+  resolveBinding?(
+    workspace: string,
+    useId: string,
+    context?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>,
+    hints?: { taskId?: string; flowStepModel?: ModelRef },
+  ): Promise<ResolvedModelBinding>;
   /** Automatic private call tracing hook (BP59 Part M.6). Caller context is used only to resolve department & content-capture opt-out; never persisted. */
   onCallTrace?(trace: {
     workspace: string;
@@ -152,6 +157,7 @@ export interface CallsOptions {
   onFallbackSucceeded?(fallback: {
     context: ExecutionContext;
     useId: string;
+    taskId?: string;
     primaryModel: ModelRef;
     fallbackModel: ModelRef;
     reason: string;
@@ -189,6 +195,12 @@ interface Call {
   allowance?: ModelAllowance;
   /** Active AI configuration release that resolved this call (BP59 Part M.3/M.6). */
   releaseId?: string;
+  /** Resolved AI task card id for trace attribution & specialist fallback tracking (BP59 Part M.7/L.3). */
+  taskId?: string;
+  /** Optional business process id/slug for trace attribution (BP59 Part M.6/M.7). */
+  processId?: string;
+  /** Optional step name for trace attribution (BP59 Part M.6/M.7). */
+  stepName?: string;
   selected?: (candidate: Candidate) => void;
   /** Text has reached the caller: the call can no longer fall back. */
   delivered: boolean;
@@ -206,6 +218,26 @@ function budgetDenied(error: unknown): error is WorkspaceError {
   return typeof detail === "object" && detail.state === "budget";
 }
 const same = (left: ModelRef | undefined, right: ModelRef | undefined) => Boolean(left && right && left.connection === right.connection && left.model === right.model);
+
+/** Extracts a numeric `confidence` field from a structured generate output or JSON text for Part M.7 `minConfidence` checks. */
+function extractConfidence(result: GenerateResult): number | undefined {
+  const read = (value: unknown): number | undefined => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+    const raw = (value as Record<string, unknown>).confidence;
+    return typeof raw === "number" && Number.isFinite(raw) ? raw : undefined;
+  };
+  const fromOutput = read(result.output);
+  if (fromOutput !== undefined) return fromOutput;
+  const trimmed = result.text.trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      return read(JSON.parse(trimmed));
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
 
 /** Whether this call needs what the use did not declare: tools offered, a schema asked for, an image sent. */
 function needsOf(input: GenerateInput | undefined): ModelNeed[] {
@@ -324,28 +356,41 @@ export function createCalls(options: CallsOptions): Calls {
     return { candidate };
   }
 
-  async function resolve(id: string, context: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>, needs: ModelNeed[] = []) {
+  async function resolve(
+    id: string,
+    context: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>,
+    needs: ModelNeed[] = [],
+    hints?: { taskId?: string; flowStepModel?: ModelRef },
+  ) {
     const use = uses.get(id);
     if (!use) throw new WorkspaceError("not_found", `No module declares the use ${id}.`);
     const { kind } = use.declaration;
     const setting = await repository.use(context.workspace, id);
-    // Role-based and release-aware resolution when wired (Part R, decision 0078); otherwise the use's confirmed model.
+    // Role-based, release-aware, and task/flow-step resolution when wired (Part R + Part M.7); otherwise the use's confirmed model.
     let primary = setting?.model;
     let fallbacks = setting?.fallbacks ?? [];
     let bindingSource: ResolvedModelBinding["source"] = primary ? "use_override" : "none";
     let releaseId: string | undefined;
+    let resolvedTaskId: string | undefined;
+    let minConfidence: number | undefined;
+    let constraintReason: string | undefined;
     if (options.resolveBinding) {
-      const bound = await options.resolveBinding(context.workspace, id, context);
+      const bound = await options.resolveBinding(context.workspace, id, context, hints);
       primary = bound.primary;
       fallbacks = bound.fallbacks;
       bindingSource = bound.source;
       releaseId = bound.releaseId;
+      resolvedTaskId = bound.taskId;
+      minConfidence = bound.minConfidence;
+      constraintReason = bound.constraintReason;
     }
     const wanted = [...use.declaration.needs ?? [], ...needs];
-    // A person's own choice goes first; then any active BP54 rollout when no Part R/M release override applies; then the resolved model and fallbacks.
-    const own = context.actor ? await personalOf(use, context as ExecutionContext, wanted) : {};
+    const explicitBinding = bindingSource === "flow_step" || bindingSource === "task_override";
+    // A person's own choice goes first for ordinary uses (never overriding explicit flow-step/task bindings);
+    // then any active BP54 rollout when no Part R/M release or explicit override applies; then the resolved model and fallbacks.
+    const own = context.actor && !explicitBinding ? await personalOf(use, context as ExecutionContext, wanted) : {};
     const mine = own.candidate ? { connection: own.candidate.connection.id, model: own.candidate.model.model } : undefined;
-    const rolledOut = context.actor && options.rollout && bindingSource !== "release_use" && bindingSource !== "release_role"
+    const rolledOut = context.actor && options.rollout && !explicitBinding && bindingSource !== "release_use" && bindingSource !== "release_role"
       ? await options.rollout(id, context as ExecutionContext).catch(() => undefined)
       : undefined;
     const refs = [mine, rolledOut, primary, ...fallbacks].filter((ref, index, all): ref is ModelRef => Boolean(ref) && all.findIndex((other) => same(other, ref)) === index);
@@ -354,7 +399,14 @@ export function createCalls(options: CallsOptions): Calls {
       const candidate = await candidateOf(ref, kind, wanted);
       if (candidate) list.push(candidate);
     }
-    return { use, setting, list, ...(releaseId ? { releaseId } : {}), ...(own.notice ? { notice: own.notice } : {}) };
+    return {
+      use, setting, list,
+      ...(releaseId ? { releaseId } : {}),
+      ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),
+      ...(minConfidence !== undefined ? { minConfidence } : {}),
+      ...(constraintReason ? { constraintReason } : {}),
+      ...(own.notice ? { notice: own.notice } : {}),
+    };
   }
 
   function unavailable(use: DeclaredUse, setting: UseSetting | undefined, found: number, durable = false): Availability | undefined {
@@ -376,17 +428,31 @@ export function createCalls(options: CallsOptions): Calls {
    * less those the organization's policy keeps the data from. Throws the refusal a call gets when there is none, or
    * the budget is used up, with which of the reasons it is as its `detail.state`.
    */
-  async function admitted(id: string, context: ExecutionContext, needs: ModelNeed[] = [], how: { priority?: "interactive" | "batch"; check?: boolean; asking?: boolean; durable?: boolean; allowance?: ModelAllowance } = {}) {
-    const { use, setting, list, notice, releaseId } = await resolve(id, context, needs);
-    // The feature's switch first (A6, decision 0054), then the use's own, then the policy for every model it could try (A2).
+  async function admitted(
+    id: string,
+    context: ExecutionContext,
+    needs: ModelNeed[] = [],
+    how: { priority?: "interactive" | "batch"; check?: boolean; asking?: boolean; durable?: boolean; allowance?: ModelAllowance; hints?: { taskId?: string; flowStepModel?: ModelRef } } = {},
+  ) {
+    const { use, setting, list, notice, releaseId, taskId, minConfidence, constraintReason } = await resolve(id, context, needs, how.hints);
+    // The feature's switch first (A6, decision 0054), then the use's own, then task constraints, then the policy for every model it could try (A2).
     const off = await options.feature?.(use, context.workspace);
     if (off) throw new WorkspaceError("not_enabled", off, { detail: { state: "off" } });
+    if (!list.length && constraintReason) {
+      if (how.check) await refusal(context, use, "forbidden", "policy");
+      throw new WorkspaceError("forbidden", `${use.declaration.label} is not available: ${constraintReason}`, { detail: { state: "policy" } });
+    }
     const refused = unavailable(use, setting, list.length, how.durable);
     if (refused) throw new WorkspaceError(refused.state === "ready" ? "internal" : refused.state, refused.reason!, { detail: { state: refusedAs[refused.state] ?? "unavailable" } });
     const notices = notice ? [notice] : [];
     if (!options.policy) {
       if (use.declaration.privateConnectionSetting) throw new WorkspaceError("forbidden", "This use needs its organization model policy.");
-      return { use, list, notices, kept: [] as string[], ...(releaseId ? { releaseId } : {}) };
+      return {
+        use, list, notices, kept: [] as string[],
+        ...(releaseId ? { releaseId } : {}),
+        ...(taskId ? { taskId } : {}),
+        ...(minConfidence !== undefined ? { minConfidence } : {}),
+      };
     }
     const allowed: Candidate[] = [];
     const kept: string[] = [];
@@ -420,7 +486,12 @@ export function createCalls(options: CallsOptions): Calls {
         throw allowanceRefused(lim.id, lim.limit, used, at, false);
       }
     }
-    return { use, list: allowed, notices, kept, ...(releaseId ? { releaseId } : {}) };
+    return {
+      use, list: allowed, notices, kept,
+      ...(releaseId ? { releaseId } : {}),
+      ...(taskId ? { taskId } : {}),
+      ...(minConfidence !== undefined ? { minConfidence } : {}),
+    };
   }
 
   /** A call the policy, budget or allowance refused, in the audit log beside the capability that asked: which use, and why. */
@@ -436,7 +507,7 @@ export function createCalls(options: CallsOptions): Calls {
     }).catch(() => undefined);
   }
 
-  async function record(call: Pick<Call, "context" | "use" | "operation" | "allowance" | "releaseId" | "generate">, candidate: Candidate, attempt: number, started: number, outcome: UsageOutcome, detail?: string,
+  async function record(call: Pick<Call, "context" | "use" | "operation" | "allowance" | "releaseId" | "taskId" | "processId" | "stepName" | "generate">, candidate: Candidate, attempt: number, started: number, outcome: UsageOutcome, detail?: string,
     tokens: { inputTokens?: number; outputTokens?: number; audioSeconds?: number } = {}, budget?: AttemptBudget, unbilled = false, outputText?: string) {
     const { connection, model } = candidate;
     const atPlace = appointmentPlace(call.context);
@@ -458,12 +529,17 @@ export function createCalls(options: CallsOptions): Calls {
       const promptText = promptMsg
         ? (typeof promptMsg.content === "string" ? promptMsg.content : promptMsg.content.map((p) => (p.type === "text" ? p.text : "")).join(" "))
         : undefined;
+      const traceTaskId = call.generate?.taskId ?? call.taskId ?? call.context.taskId;
+      const traceProcessId = call.generate?.processId ?? call.processId;
+      const traceStepName = call.generate?.stepName ?? call.stepName;
       await options.onCallTrace({
         workspace: call.context.workspace,
         useId: call.use.declaration.id,
         app: call.use.module,
         caller: call.context,
-        ...(call.context.taskId ? { taskId: call.context.taskId } : {}),
+        ...(traceTaskId ? { taskId: traceTaskId } : {}),
+        ...(traceProcessId ? { processId: traceProcessId } : {}),
+        ...(traceStepName ? { stepName: traceStepName } : {}),
         ...(call.context.correlationId ? { correlationId: call.context.correlationId } : {}),
         ...(call.releaseId ? { releaseId: call.releaseId } : {}),
         connectionId: connection.id,
@@ -739,14 +815,29 @@ export function createCalls(options: CallsOptions): Calls {
     const allowance: ModelAllowance | undefined = operation === "draw"
       ? ((input as { allowance?: ModelAllowance }).allowance ?? "imageGeneration")
       : (input as { allowance?: ModelAllowance }).allowance;
-    const { use, list, notices, kept, releaseId } = await admitted(useId, context, needsOf(generate), { priority, check: true, ...(allowance ? { allowance } : {}) });
+    const callHintsInput = input as { taskId?: string; processId?: string; stepName?: string; flowStepModel?: ModelRef };
+    const effectiveTaskId = callHintsInput.taskId ?? context.taskId;
+    const hints = effectiveTaskId || callHintsInput.flowStepModel
+      ? { ...(effectiveTaskId ? { taskId: effectiveTaskId } : {}), ...(callHintsInput.flowStepModel ? { flowStepModel: callHintsInput.flowStepModel } : {}) }
+      : undefined;
+    const { use, list, notices, kept, releaseId, taskId: resolvedTaskId, minConfidence } = await admitted(
+      useId,
+      context,
+      needsOf(generate),
+      { priority, check: true, ...(allowance ? { allowance } : {}), ...(hints ? { hints } : {}) },
+    );
     if (operation !== "translate" && use.declaration.kind === "translation") throw new WorkspaceError("invalid_input", "A translation use must be called through translate.");
     if (operation !== "draw" && use.declaration.kind === "image") throw new WorkspaceError("invalid_input", "An image use must be called through draw.");
     if (!list.length) throw new WorkspaceError("unavailable", `None of the models of ${nameOf(use)} answered.`);
     if (generate && !generate.messages.length) throw new WorkspaceError("invalid_input", "A call needs at least one message.");
     if (operation === "embed" && !(input as EmbedInput).values.length) throw new WorkspaceError("invalid_input", "There is nothing to embed.");
     const current: Call = {
-      operation, use, context, selected, priority, ...(allowance ? { allowance } : {}), ...(releaseId ? { releaseId } : {}),
+      operation, use, context, selected, priority,
+      ...(allowance ? { allowance } : {}),
+      ...(releaseId ? { releaseId } : {}),
+      ...(resolvedTaskId ?? callHintsInput.taskId ? { taskId: resolvedTaskId ?? callHintsInput.taskId } : {}),
+      ...(callHintsInput.processId ? { processId: callHintsInput.processId } : {}),
+      ...(callHintsInput.stepName ? { stepName: callHintsInput.stepName } : {}),
       delivered: false, ...(input.signal ? { signal: input.signal } : {}),
       ...(generate ? { generate } : operation === "embed" ? { embed: input as EmbedInput } : operation === "translate" ? { translate: input as TranslateInput }
         : operation === "speak" ? { speak: input as NonNullable<Call["speak"]> } : operation === "draw" ? { draw: input as NonNullable<Call["draw"]> } : { transcribe: input as Recording }),
@@ -763,10 +854,20 @@ export function createCalls(options: CallsOptions): Calls {
         const outcome = await attempt(current, candidate, index);
         if (outcome.ok) {
           const { result } = outcome;
+          // Part M.7 / L.3: When a specialist call returns structured confidence below `minConfidence` and a fallback
+          // remains (and no streamed text was delivered), fall back to the next candidate (typically the role's main model).
+          if (operation === "generate" && minConfidence !== undefined && index < list.length - 1 && !current.delivered) {
+            const confidence = extractConfidence(result as GenerateResult);
+            if (confidence !== undefined && confidence < minConfidence) {
+              last = `confidence ${confidence.toFixed(3)} below minConfidence ${minConfidence}`;
+              break;
+            }
+          }
           if (index > 0 && options.onFallbackSucceeded && list[0]) {
             await options.onFallbackSucceeded({
               context,
               useId,
+              ...(current.taskId ? { taskId: current.taskId } : {}),
               primaryModel: { connection: list[0].connection.id, model: list[0].model.model },
               fallbackModel: { connection: candidate.connection.id, model: candidate.model.model },
               reason: last || "primary model failed",

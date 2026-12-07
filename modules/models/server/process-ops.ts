@@ -57,6 +57,7 @@ import {
   type ModelRolesPort,
   type ReleaseModelOverride,
   type ReleaseModelResolver,
+  type ResolvedModelBinding,
 } from "@open-workspace/server-core/models";
 import type { AttentionMetricsPort, Notifications } from "@open-workspace/server-core/notifications";
 import {
@@ -249,8 +250,10 @@ export interface ProcessOpsService {
     useId: string;
     taskId?: string;
     departmentId?: string;
+    groupIds?: string[];
     flowStepModel?: ModelRefContract;
-    context?: ExecutionContext;
+    context?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>;
+    liveCall?: boolean;
   }): Promise<{
     level: "flow_step" | "task_override" | "use_override" | "role";
     primary?: ModelRefContract;
@@ -260,9 +263,17 @@ export interface ProcessOpsService {
     constraintsApplied: string[];
     skippedCandidates: { ref: ModelRefContract; reason: string }[];
   }>;
+  /** Live call resolver wiring the full 4-layer stack (flowStep -> task -> use -> role) & constraints into `calls.ts` (Part M.7). */
+  resolveBindingForCall(
+    workspace: string,
+    useId: string,
+    caller?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>,
+    hints?: { taskId?: string; flowStepModel?: ModelRefContract },
+  ): Promise<ResolvedModelBinding>;
   handleModelFallback(input: {
     context: ExecutionContext;
     useId: string;
+    taskId?: string;
     primaryModel: ModelRefContract;
     fallbackModel: ModelRefContract;
     reason: string;
@@ -1226,32 +1237,31 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
    *   4. Part R role (resolved through active release / department rollout / A/B arm / org role)
    * Enforces constraints (`privateOnly`, `costCeilingUsd`, `latencyCeilingMs`) and keeps fallback to role's model.
    */
-  async function resolveTaskBinding(input: {
+  async function resolveTaskBindingDetailed(input: {
     workspace: string;
     useId: string;
     taskId?: string;
     departmentId?: string;
+    groupIds?: string[];
     flowStepModel?: ModelRefContract;
-    context?: ExecutionContext;
+    context?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>;
+    liveCall?: boolean;
   }) {
     const [task, roleBound, connections, models, allowedModels, allDepts] = await Promise.all([
       input.taskId ? repository.getTask(input.workspace, input.taskId) : Promise.resolve(undefined),
       rolesPort.resolveBindingForCall(input.workspace, input.useId, input.context ?? { workspace: input.workspace }),
       modelsRepository.connections(),
       modelsRepository.models(),
-      configuration.value<string[]>(policyKeys.allowedModels, placesOf(input.workspace)).catch(() => undefined),
+      input.liveCall
+        ? Promise.resolve(undefined)
+        : configuration.value<string[]>(policyKeys.allowedModels, placesOf(input.workspace)).catch(() => undefined),
       memberships?.listDepartments ? memberships.listDepartments(input.workspace).catch(() => []) : Promise.resolve([]),
     ]);
 
     const connById = new Map(connections.map((c) => [c.id, c]));
     const modelByKey = new Map(models.map((m) => [`${m.connection}\0${m.model}`, m]));
-    const constraints: TaskBindingConstraints = task?.constraints ?? {};
-    const constraintsApplied: string[] = [];
-    if (constraints.privateOnly) constraintsApplied.push("privateOnly");
-    if (constraints.costCeilingUsd !== undefined) constraintsApplied.push(`costCeilingUsd<=${constraints.costCeilingUsd}`);
-    if (constraints.latencyCeilingMs !== undefined) constraintsApplied.push(`latencyCeilingMs<=${constraints.latencyCeilingMs}`);
 
-    // Resolve full root-to-leaf department chain so parent-department task overrides inherit cleanly (Finding #5).
+    // Resolve full root-to-leaf department chain and caller groups so department/group task overrides inherit cleanly (M.7).
     let deptChain: string[] = [];
     if (input.departmentId) {
       deptChain = memberships?.departmentChain
@@ -1262,9 +1272,28 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     }
     const deptChainSet = new Set(deptChain);
 
+    const userGroups = input.groupIds
+      ? input.groupIds
+      : (input.context?.actor?.kind === "person" && memberships?.groupsOf
+        ? await memberships.groupsOf(input.workspace, input.context.actor.id).catch(() => [] as string[])
+        : []);
+    const userGroupSet = new Set(userGroups);
+
     const activeRel = roleBound.releaseId ? await repository.getAiRelease(input.workspace, roleBound.releaseId) : undefined;
     const releaseTaskOverride = input.taskId ? activeRel?.config.taskOverrides?.[input.taskId] : undefined;
     const deptMatchesTaskOverride = !releaseTaskOverride?.departmentId || deptChainSet.has(releaseTaskOverride.departmentId);
+    const groupMatchesTaskOverride = !releaseTaskOverride?.groupId || userGroupSet.has(releaseTaskOverride.groupId);
+    const releaseTaskOverrideActive = Boolean(releaseTaskOverride && deptMatchesTaskOverride && groupMatchesTaskOverride);
+
+    const constraints: TaskBindingConstraints = {
+      ...(task?.constraints ?? {}),
+      ...(releaseTaskOverrideActive && releaseTaskOverride?.constraints ? releaseTaskOverride.constraints : {}),
+    };
+    const constraintsApplied: string[] = [];
+    if (constraints.privateOnly) constraintsApplied.push("privateOnly");
+    if (constraints.costCeilingUsd !== undefined) constraintsApplied.push(`costCeilingUsd<=${constraints.costCeilingUsd}`);
+    if (constraints.latencyCeilingMs !== undefined) constraintsApplied.push(`latencyCeilingMs<=${constraints.latencyCeilingMs}`);
+    if (constraints.minConfidence !== undefined) constraintsApplied.push(`minConfidence>=${constraints.minConfidence}`);
 
     // Preload recent traces only when latencyCeilingMs constraint is configured to compute observed p95 latency.
     const recentTraces = constraints.latencyCeilingMs !== undefined
@@ -1285,7 +1314,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     if (input.flowStepModel) {
       orderedLevels.push({ level: "flow_step", ref: input.flowStepModel });
     }
-    if (releaseTaskOverride?.model && deptMatchesTaskOverride) {
+    if (releaseTaskOverrideActive && releaseTaskOverride?.model) {
       orderedLevels.push({ level: "task_override", ref: releaseTaskOverride.model });
       if (releaseTaskOverride.fallback) orderedLevels.push({ level: "task_override", ref: releaseTaskOverride.fallback });
     } else if (task?.overrideConnectionId && task.overrideModelId) {
@@ -1351,13 +1380,72 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
 
     const primary = admitted[0];
     return {
-      level: primary?.level ?? "role",
-      ...(primary ? { primary: primary.ref } : {}),
-      fallbacks: admitted.slice(1).map((e) => e.ref),
-      ...(roleBound.releaseId ? { releaseId: roleBound.releaseId } : {}),
-      ...(roleBound.arm ? { arm: roleBound.arm } : {}),
-      constraintsApplied,
-      skippedCandidates,
+      roleBound,
+      resolvedTaskId: task?.id ?? (releaseTaskOverrideActive ? input.taskId : undefined),
+      constraints,
+      result: {
+        level: primary?.level ?? "role",
+        ...(primary ? { primary: primary.ref } : {}),
+        fallbacks: admitted.slice(1).map((e) => e.ref),
+        ...(roleBound.releaseId ? { releaseId: roleBound.releaseId } : {}),
+        ...(roleBound.arm ? { arm: roleBound.arm } : {}),
+        constraintsApplied,
+        skippedCandidates,
+      },
+    };
+  }
+
+  async function resolveTaskBinding(input: {
+    workspace: string;
+    useId: string;
+    taskId?: string;
+    departmentId?: string;
+    groupIds?: string[];
+    flowStepModel?: ModelRefContract;
+    context?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>;
+    liveCall?: boolean;
+  }) {
+    const detailed = await resolveTaskBindingDetailed(input);
+    return detailed.result;
+  }
+
+  /** Live call resolver wired into `calls.ts` enforcing 4-layer precedence & task constraints (Part M.7). */
+  async function resolveBindingForCall(
+    workspace: string,
+    useId: string,
+    caller?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>,
+    hints?: { taskId?: string; flowStepModel?: ModelRefContract },
+  ): Promise<ResolvedModelBinding> {
+    const detailed = await resolveTaskBindingDetailed({
+      workspace,
+      useId,
+      ...(hints?.taskId ? { taskId: hints.taskId } : {}),
+      ...(hints?.flowStepModel ? { flowStepModel: hints.flowStepModel } : {}),
+      ...(caller ? { context: caller } : {}),
+      liveCall: true,
+    });
+    const { roleBound, resolvedTaskId, constraints, result } = detailed;
+    const source: ResolvedModelBinding["source"] = !result.primary
+      ? "none"
+      : result.level === "flow_step"
+        ? "flow_step"
+        : result.level === "task_override"
+          ? "task_override"
+          : roleBound.source;
+    const constraintSkip = !result.primary
+      ? result.skippedCandidates.find((s) => s.reason.includes("constraint") || s.reason.includes("ceiling"))
+      : undefined;
+    return {
+      source,
+      roleKind: roleBound.roleKind,
+      followsRole: source === "role" || source === "release_role",
+      ...(result.primary ? { primary: result.primary } : {}),
+      fallbacks: result.fallbacks,
+      ...(result.releaseId ? { releaseId: result.releaseId } : {}),
+      ...(result.arm ? { arm: result.arm } : {}),
+      ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),
+      ...(constraints.minConfidence !== undefined ? { minConfidence: constraints.minConfidence } : {}),
+      ...(constraintSkip ? { constraintReason: constraintSkip.reason } : {}),
     };
   }
 
@@ -1369,20 +1457,24 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
   async function handleModelFallback(input: {
     context: ExecutionContext;
     useId: string;
+    taskId?: string;
     primaryModel: ModelRefContract;
     fallbackModel: ModelRefContract;
     reason: string;
   }) {
     if (sandboxReleaseOverride.getStore()) return;
+    const effectiveTaskId = input.taskId ?? input.context.taskId;
     const tasks = await repository.listTasks(input.context.workspace, input.useId);
-    const matchedTask = (input.context.taskId ? tasks.find((t) => t.id === input.context.taskId) : undefined)
+    const matchedTask = (effectiveTaskId ? tasks.find((t) => t.id === effectiveTaskId) : undefined)
       ?? tasks.find((t) => t.overrideConnectionId === input.primaryModel.connection && t.overrideModelId === input.primaryModel.model);
     if (!matchedTask) {
       const activeRel = await repository.getActiveAiRelease(input.context.workspace);
       const relTaskOv = activeRel
-        ? Object.values(activeRel.config.taskOverrides ?? {}).find(
-            (ov) => ov.useId === input.useId && ov.model.connection === input.primaryModel.connection && ov.model.model === input.primaryModel.model,
-          )
+        ? (effectiveTaskId && activeRel.config.taskOverrides?.[effectiveTaskId]
+            ? activeRel.config.taskOverrides[effectiveTaskId]
+            : Object.values(activeRel.config.taskOverrides ?? {}).find(
+                (ov) => ov.useId === input.useId && ov.model.connection === input.primaryModel.connection && ov.model.model === input.primaryModel.model,
+              ))
         : undefined;
       if (!relTaskOv) return;
       await recordSpecialistFallback({
@@ -3620,6 +3712,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     recordCallTrace,
     notifyProviderDegraded,
     resolveTaskBinding,
+    resolveBindingForCall,
     handleModelFallback,
     recordSpecialistFallback,
   };

@@ -63,6 +63,7 @@ export interface ReleaseTaskOverrideConfig {
   taskId: string;
   useId: string;
   departmentId?: string;
+  groupId?: string;
   model: ModelRefContract;
   fallback?: ModelRefContract;
   constraints?: TaskBindingConstraints;

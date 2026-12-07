@@ -77,8 +77,8 @@ export interface AdminRoleRepository {
 export interface AdminRoleDirectory {
   member(workspace: string, userId: string): Promise<{ userId: string; role: WorkspaceRole; state: "active" | "suspended" } | undefined>;
   members(workspace: string): Promise<{ userId: string; role: WorkspaceRole; state: "active" | "suspended"; name?: string; email?: string }[]>;
-  groups(workspace: string): Promise<{ id: string; name: string; email?: string; kind?: string; departmentId?: string }[]>;
-  group?(workspace: string, id: string): Promise<{ id: string; name?: string; kind?: string; departmentId?: string } | undefined>;
+  groups(workspace: string): Promise<{ id: string; name: string; email?: string; kind?: string; departmentId?: string; includeDescendants?: boolean }[]>;
+  group?(workspace: string, id: string): Promise<{ id: string; name?: string; kind?: string; departmentId?: string; includeDescendants?: boolean } | undefined>;
   groupsOf(workspace: string, userId: string): Promise<string[]>;
   departments(workspace: string, options?: { includeArchived?: boolean }): Promise<Department[]>;
   allMemberDepartments(workspace: string): Promise<Map<string, { primaryDepartmentId: string | null; secondaryDepartmentIds: string[] }>>;
@@ -252,7 +252,7 @@ export interface AdminPrivilegeService {
    */
   settingPrefixesFor(
     context: ExecutionContext,
-    target: { scope: "organization" } | { scope: "department"; departmentId: string },
+    target: { scope: "organization" } | { scope: "department"; departmentId: string; requireDescendants?: boolean },
   ): Promise<string[]>;
   /**
    * Returns non-admin member user ids whose primary department falls inside `userId`'s department-scoped
@@ -266,13 +266,15 @@ export interface AdminPrivilegeService {
     departmentId?: string,
   ): Promise<string[] | undefined>;
   /**
-   * Returns true iff `userId` holds any of `privilegeIds` organization-wide or over the active department `departmentId`.
+   * Returns true iff `userId` holds any of `privilegeIds` organization-wide or over the active department `departmentId`
+   * (requiring an `includeDescendants: true` scope when `options.requireDescendants` is set).
    */
   canActOnDepartment(
     workspace: string,
     userId: string,
     privilegeIds: readonly string[],
     departmentId: string,
+    options?: { requireDescendants?: boolean },
   ): Promise<boolean>;
   /**
    * Returns the set of active department IDs covered by `userId`'s department-scoped assignments carrying
@@ -780,7 +782,13 @@ export function createAdminPrivilegeService(options: {
                 settingsDeptTargets.push(...entry.assignment.scopes);
               }
             }
-            matchedTarget = firstMatchingTarget(normalizeTargetList(settingsDeptTargets), group.departmentId, departmentsById);
+            const requiredGroupTarget: AdminScopeTarget = {
+              departmentId: group.departmentId,
+              includeDescendants: Boolean(group.includeDescendants),
+            };
+            matchedTarget = normalizeTargetList(settingsDeptTargets).find((candidate) =>
+              targetContainsTarget(candidate, requiredGroupTarget, departmentsById),
+            );
             if (!matchedTarget) {
               return { mode: "denied", reason: "This department group is outside your assigned administrative scope." };
             }
@@ -948,7 +956,7 @@ export function createAdminPrivilegeService(options: {
         return result.sort();
       },
 
-      async canActOnDepartment(workspace, userId, privilegeIds, departmentId) {
+      async canActOnDepartment(workspace, userId, privilegeIds, departmentId, options) {
         const wanted = new Set(privilegeIds);
         const { departmentsById } = await loadDepartments(workspace);
         const requested = departmentsById.get(departmentId);
@@ -958,6 +966,10 @@ export function createAdminPrivilegeService(options: {
         if (administers(member.role)) return true;
         const snapshot = await getSnapshot(workspace);
         const active = await activeUserAssignments(workspace, userId, snapshot);
+        const requestedTarget: AdminScopeTarget = {
+          departmentId,
+          includeDescendants: Boolean(options?.requireDescendants),
+        };
         for (const entry of active) {
           if (entry.assignment.scopeKind === "organization") {
             if (entry.privileges.some((id) => wanted.has(id))) return true;
@@ -965,7 +977,7 @@ export function createAdminPrivilegeService(options: {
             const hasScopable = entry.privileges.some((id) => wanted.has(id) && catalogById.get(id)?.departmentScopable);
             if (!hasScopable) continue;
             const activeScopes = entry.assignment.scopes.filter((t) => departmentsById.get(t.departmentId)?.state === "active");
-            if (firstMatchingTarget(activeScopes, departmentId, departmentsById)) return true;
+            if (activeScopes.some((t) => targetContainsTarget(t, requestedTarget, departmentsById))) return true;
           }
         }
         return false;
@@ -1045,7 +1057,11 @@ export function createAdminPrivilegeService(options: {
               for (const p of priv.settingPrefixes ?? []) prefixes.add(p);
             }
           } else if (target.scope === "department" && entry.assignment.scopeKind === "department") {
-            const matched = firstMatchingTarget(entry.assignment.scopes, target.departmentId, departmentsById!);
+            const requestedTarget: AdminScopeTarget = {
+              departmentId: target.departmentId,
+              includeDescendants: Boolean(target.requireDescendants),
+            };
+            const matched = entry.assignment.scopes.find((candidate) => targetContainsTarget(candidate, requestedTarget, departmentsById!));
             if (!matched) continue;
             for (const privId of entry.privileges) {
               const priv = catalogById.get(privId);

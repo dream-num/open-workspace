@@ -1255,6 +1255,7 @@ export function createDepartments(options: {
             throw new WorkspaceError("forbidden", "Only organization administrators or delegated department administrators can import departments.");
           }
         }
+        const scimOwned = await isDepartmentTreeScimOwned(context);
         const imported = await runCsvDepartmentImport({
           repository,
           configuration,
@@ -1267,6 +1268,7 @@ export function createDepartments(options: {
           context,
           csv: input.csv,
           dryRun,
+          scimOwned,
         });
         noteAudit(context, {
           service: "organization",

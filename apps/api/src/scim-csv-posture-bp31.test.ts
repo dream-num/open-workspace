@@ -663,6 +663,28 @@ for (const engine of engines) {
     assert.equal(blockedArchive.status, 409);
     assert.match(String((blockedArchive.body as { message?: string }).message ?? ""), /Department tree is managed by SCIM provisioning/i);
 
+    // Round 1 Finding 3: CSV department import and CSV member import MUST ALSO respect SCIM department tree ownership!
+    const deptCsvPayload = "department_path\n/CSV Bypass Dept\n";
+    const blockedDeptCsvDry = await cap("organization.department.import.csv", { csv: deptCsvPayload, dryRun: true }, ada);
+    assert.equal(blockedDeptCsvDry.status, 200);
+    assert.ok(
+      ((blockedDeptCsvDry.body as { errors?: { code?: string; message?: string }[] }).errors ?? [])
+        .some((e) => e.code === "scim_managed" && /SCIM provisioning/i.test(e.message ?? "")),
+      "dryRun department CSV import must report scim_managed error",
+    );
+    const blockedDeptCsvApply = await cap("organization.department.import.csv", { csv: deptCsvPayload, dryRun: false }, ada);
+    assert.equal(blockedDeptCsvApply.status, 409);
+    assert.match(String((blockedDeptCsvApply.body as { message?: string }).message ?? ""), /Department tree is managed by SCIM provisioning/i);
+
+    const memberCsvNewDept = "email,name,role,status,department\ncsv-bypass@acme.example,CSV Bypass,member,active,/CSV Member Bypass Dept\n";
+    const blockedMemberCsvDry = await cap(memberCsvImportCapability.id, { csv: memberCsvNewDept, dryRun: true, createDepartments: true }, ada);
+    assert.equal(blockedMemberCsvDry.status, 200);
+    assert.equal((blockedMemberCsvDry.body as MemberCsvImportResult).errors, 1);
+    assert.match((blockedMemberCsvDry.body as MemberCsvImportResult).rows[0]?.error ?? "", /SCIM provisioning/i);
+    const blockedMemberCsvApply = await cap(memberCsvImportCapability.id, { csv: memberCsvNewDept, dryRun: false, createDepartments: true }, ada);
+    assert.equal(blockedMemberCsvApply.status, 409);
+    assert.match(String((blockedMemberCsvApply.body as { message?: string }).message ?? ""), /Department tree is managed by SCIM provisioning/i);
+
     // Inbound SCIM provisioning sync bypasses the manual-edit lock and creates new departments seamlessly!
     const scimUserWithDept = await inject("POST", scimRoutes.users, JSON.stringify({
       schemas: [scimSchemas.user, scimSchemas.enterpriseUser],
@@ -675,6 +697,12 @@ for (const engine of engines) {
     const deptsAfterScim = (await cap("organization.department.list", {}, ada)).body as { departments: { name: string }[] };
     assert.ok(deptsAfterScim.departments.some((d) => d.name === "SCIM Root"));
     assert.ok(deptsAfterScim.departments.some((d) => d.name === "SCIM Child"));
+
+    // Assigning a CSV-imported member to an ALREADY EXISTING department still succeeds while SCIM owns the tree!
+    const memberCsvExistingDept = "email,name,role,status,department\ncsv-existing-dept@acme.example,CSV Existing Dept,member,active,/SCIM Root\n";
+    const okMemberCsvApply = await cap(memberCsvImportCapability.id, { csv: memberCsvExistingDept, dryRun: false, createDepartments: true }, ada);
+    assert.equal(okMemberCsvApply.status, 200, JSON.stringify(okMemberCsvApply.body));
+    assert.equal((okMemberCsvApply.body as MemberCsvImportResult).errors, 0);
 
     // Turning `identity.scim.ownsDepartmentTree` off re-enables manual admin department edits immediately.
     assert.equal((await cap("admin.setting.change", { key: scimSettingKeys.ownsDepartmentTree, value: false, expectedVersion: 1 }, ada)).status, 200);

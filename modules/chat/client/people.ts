@@ -33,13 +33,19 @@ function parsePolicy(raw: unknown): ChatExternalPolicyLevel {
 
 /** Reads the caller's effective BP33 external messaging and external spaces policies from user-scope settings. */
 export function chatExternalPolicy(): Promise<ChatExternalPolicies> {
-  cachedPolicies ??= callCapability<{ key: string; effective: { value?: unknown } }[]>("admin.setting.list", { scope: "user" })
-    .then((rows) => {
-      const messaging = parsePolicy(rows.find((row) => row.key === chatPolicySettingKeys.externalMessaging)?.effective.value);
-      const spaces = parsePolicy(rows.find((row) => row.key === chatPolicySettingKeys.externalSpaces)?.effective.value);
-      return { messaging, spaces };
-    })
-    .catch(() => ({ messaging: "anyone", spaces: "anyone" }));
+  if (!cachedPolicies) {
+    const pending = callCapability<{ key: string; effective: { value?: unknown } }[]>("admin.setting.list", { scope: "user" })
+      .then((rows) => {
+        const messaging = parsePolicy(rows.find((row) => row.key === chatPolicySettingKeys.externalMessaging)?.effective.value);
+        const spaces = parsePolicy(rows.find((row) => row.key === chatPolicySettingKeys.externalSpaces)?.effective.value);
+        return { messaging, spaces };
+      })
+      .catch(() => {
+        if (cachedPolicies === pending) cachedPolicies = undefined;
+        return { messaging: "off" as const, spaces: "off" as const };
+      });
+    cachedPolicies = pending;
+  }
   return cachedPolicies;
 }
 
@@ -72,14 +78,16 @@ export async function findPeople(
     for (const entry of results) {
       if (entry.kind !== "person") continue;
       if (entry.source === "directory") {
-        if (skip.has(entry.id)) continue;
-        if (!allowExternal && entry.guest) continue;
         const item: ChatPickerEntry = {
           ...entry,
           userId: entry.id,
           ...(entry.guest ? { external: true } : {}),
         };
-        if (item.email) dirByEmail.set(item.email.toLowerCase(), item);
+        for (const email of [entry.email, ...(entry.emails ?? [])]) {
+          if (email) dirByEmail.set(email.toLowerCase(), item);
+        }
+        if (skip.has(entry.id)) continue;
+        if (!allowExternal && entry.guest) continue;
         seenIds.add(item.id);
         out.push(item);
       }

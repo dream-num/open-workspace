@@ -61,8 +61,8 @@ export interface Memberships {
   local(): Promise<WorkspaceSummary>;
   /** Whether a group belongs to this organization. */
   groupExists?(workspace: string, groupId: string): Promise<boolean>;
-  /** Returns basic group classification (kind and linked department, if any) for policy authorization. */
-  groupInfo?(workspace: string, groupId: string): Promise<{ id: string; kind: GroupKind; departmentId?: string } | undefined>;
+  /** Returns basic group classification (kind, linked department, and subtree flag if any) for policy authorization. */
+  groupInfo?(workspace: string, groupId: string): Promise<{ id: string; kind: GroupKind; departmentId?: string; includeDescendants?: boolean } | undefined>;
   /** Whether a group or any nested child group inside it allows self-joining or join requests (`joinPolicy !== "invited_only"`). */
   groupAllowsSelfJoin?(workspace: string, groupId: string): Promise<boolean>;
   /** Whether an active department belongs to this organization. */
@@ -92,7 +92,13 @@ export interface Memberships {
   /** Active delegated department admin scopes held by a user (directly or via groups). */
   adminScopesFor?(workspace: string, userId: string): Promise<AdminScope[]>;
   /** Checks whether `userId` has delegated `privilege` over `departmentId`; returns the matching scope for audit, or undefined. */
-  checkDepartmentAdmin?(workspace: string, userId: string, departmentId: string, privilege: DelegatableAdminPrivilege): Promise<{ scopeId: string; role: string; departmentId: string; includeDescendants: boolean } | undefined>;
+  checkDepartmentAdmin?(
+    workspace: string,
+    userId: string,
+    departmentId: string,
+    privilege: DelegatableAdminPrivilege,
+    options?: { requireDescendants?: boolean },
+  ): Promise<{ scopeId: string; role: string; departmentId: string; includeDescendants: boolean } | undefined>;
   /** Checks whether `userId` has delegated `privilege` over `targetUserId` (primary department in scope, never org admins). */
   checkMemberAdmin?(workspace: string, userId: string, targetUserId: string, privilege: DelegatableAdminPrivilege): Promise<{ scopeId: string; role: string; departmentId: string; includeDescendants: boolean } | undefined>;
   /** Member user ids whose primary department falls inside `userId`'s scopes with `privilege`, or undefined if none. */

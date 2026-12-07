@@ -257,11 +257,13 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
       const role = (await memberships.of(context.actor.id)).find((member) => member.id === context.workspace)?.role;
       const grant = grantedAdminPrivilege(context);
       const isBaselineOrgAdmin = context.scopes.includes("admin") || (administers(context.role) && administers(role));
+      if (!isBaselineOrgAdmin && (!role || role === "guest")) {
+        throw new WorkspaceError("forbidden", "You may administer settings only for your assigned departments.");
+      }
       if (isBaselineOrgAdmin || (grant?.mode === "organization" && (!settingKey || !grant.settingPrefixes || privilegeCoversSettingKey({ settingPrefixes: grant.settingPrefixes }, settingKey)))) {
         if (!await memberships.departmentExists?.(context.workspace, id)) throw new WorkspaceError("not_found", "This department is unavailable.");
         return undefined;
       }
-      if (!role || role === "guest") throw new WorkspaceError("forbidden", "You may administer settings only for your assigned departments.");
       // Check BP57 department-scoped privilege (e.g. chat.policy.manage covering chat.* or settings.department covering *).
       if (grant?.mode === "department") {
         const prefixes = await adminPrivileges?.settingPrefixesFor(context, { scope: "department", departmentId: id }) ?? [];
@@ -283,27 +285,28 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
     };
     return transaction && memberships?.withTransactionReads ? memberships.withTransactionReads(check) : check();
   }
-  async function authorizeGroup(context: ExecutionContext, id: string, transaction = false) {
+  async function authorizeGroup(context: ExecutionContext, id: string, settingKey?: string, transaction = false) {
     const check = async () => {
       if (!memberships) throw new WorkspaceError("not_configured", "Group exceptions need the organization directory.");
       const role = (await memberships.of(context.actor.id)).find((member) => member.id === context.workspace)?.role;
       const grant = grantedAdminPrivilege(context);
       const isBaselineOrgAdmin = context.scopes.includes("admin") || (administers(context.role) && administers(role));
+      if (!isBaselineOrgAdmin && (!role || role === "guest")) {
+        throw new WorkspaceError("forbidden", "Only organization administrators or scoped department administrators can manage IT policy exceptions on groups.");
+      }
       const group = memberships.groupInfo
         ? await memberships.groupInfo(context.workspace, id)
         : (await memberships.groupExists?.(context.workspace, id)) ? { id, kind: "standard" as const } : undefined;
-      if (isBaselineOrgAdmin || grant?.mode === "organization") {
+      if (isBaselineOrgAdmin || (grant?.mode === "organization" && (!settingKey || !grant.settingPrefixes || privilegeCoversSettingKey({ settingPrefixes: grant.settingPrefixes }, settingKey)))) {
         if (!group) throw new WorkspaceError("not_found", "This group is unavailable.");
         return { group, adminScope: undefined };
       }
-      if (!role || role === "guest") {
-        throw new WorkspaceError("forbidden", "Only organization administrators or scoped department administrators can manage IT policy exceptions on groups.");
-      }
       if (group?.kind === "department" && group.departmentId) {
+        const requireDescendants = Boolean(group.includeDescendants);
         const hasSettingsDept = adminPrivileges
-          ? await adminPrivileges.canActOnDepartment(context.workspace, context.actor.id, ["settings.department"], group.departmentId)
+          ? await adminPrivileges.canActOnDepartment(context.workspace, context.actor.id, ["settings.department"], group.departmentId, { requireDescendants })
           : false;
-        const matched = await memberships.checkDepartmentAdmin?.(context.workspace, context.actor.id, group.departmentId, "settings.department");
+        const matched = await memberships.checkDepartmentAdmin?.(context.workspace, context.actor.id, group.departmentId, "settings.department", { requireDescendants });
         if (hasSettingsDept || matched) {
           if (!await memberships.departmentExists?.(context.workspace, group.departmentId)) {
             throw new WorkspaceError("not_found", "This department is unavailable.");
@@ -326,19 +329,19 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
     if (input.departmentId !== undefined) {
       if (input.expectedWorkspace && input.expectedWorkspace !== context.workspace) throw new WorkspaceError("conflict", "The active organization changed.");
       const adminScope = await authorizeDepartment(context, input.departmentId, input.key);
-      return { scope: "department" as const, at: { organization: context.workspace, department: input.departmentId }, adminScope };
+      return { scope: "department" as const, at: { organization: context.workspace, department: input.departmentId }, adminScope, group: undefined };
     }
     if (input.groupId !== undefined) {
       if (input.expectedWorkspace && input.expectedWorkspace !== context.workspace) throw new WorkspaceError("conflict", "The active organization changed.");
-      const { group, adminScope } = await authorizeGroup(context, input.groupId);
+      const { group, adminScope } = await authorizeGroup(context, input.groupId, input.key);
       const at: ConfigContext = {
         organization: context.workspace,
         group: input.groupId,
         ...(group.kind === "department" && group.departmentId ? { department: group.departmentId } : {}),
       };
-      return { scope: "group" as const, at, adminScope };
+      return { scope: "group" as const, at, adminScope, group };
     }
-    return { scope: "organization" as const, at: organization(context, input.expectedWorkspace), adminScope: undefined };
+    return { scope: "organization" as const, at: organization(context, input.expectedWorkspace), adminScope: undefined, group: undefined };
   }
   const settable = (key: string, scope: "organization" | "department" | "group") => {
     const definition = configuration.definition(key);
@@ -357,13 +360,17 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
       if ((scope === "group") !== (groupId !== undefined)) throw new WorkspaceError("invalid_input", "Group scope requires a group ID and only that scope accepts one.");
       if (scope === "deployment") allowed(context, scope);
       if (scope === "user" && (!context.role || context.role === "guest")) throw new WorkspaceError("forbidden", "Only members see their own effective policies.");
-      const at = scope === "deployment" ? {} : scope === "user" ? placesOf(context.workspace, context.actor.id) : (await target(input, context)).at;
+      const resolvedTarget = scope === "deployment" || scope === "user" ? undefined : await target(input, context);
+      const at = scope === "deployment" ? {} : scope === "user" ? placesOf(context.workspace, context.actor.id) : resolvedTarget!.at;
       const grant = grantedAdminPrivilege(context);
       let allowedPrefixes: string[] | undefined;
-      if (adminPrivileges && grant?.assignmentId && (scope === "organization" || scope === "department")) {
-        const resolved = await adminPrivileges.settingPrefixesFor(context, scope === "department"
-          ? { scope: "department", departmentId: departmentId! }
-          : { scope: "organization" });
+      if (adminPrivileges && grant?.assignmentId && (scope === "organization" || scope === "department" || scope === "group")) {
+        const prefixTarget = scope === "department"
+          ? { scope: "department" as const, departmentId: departmentId! }
+          : scope === "group" && grant.mode === "department" && resolvedTarget?.group?.departmentId
+            ? { scope: "department" as const, departmentId: resolvedTarget.group.departmentId, requireDescendants: Boolean(resolvedTarget.group.includeDescendants) }
+            : { scope: "organization" as const };
+        const resolved = await adminPrivileges.settingPrefixesFor(context, prefixTarget);
         if (!resolved.includes("*")) allowedPrefixes = resolved;
       }
       const shown = configuration.definitions().filter((definition) => {
@@ -449,7 +456,7 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
         if (!context.scopes.includes("write")) throw new WorkspaceError("forbidden", "Changing group policy exceptions requires write access.");
         const groupId = input.groupId!;
         change.authorizeWrite = async () => {
-          const { adminScope: matched } = await authorizeGroup(context, groupId, true);
+          const { adminScope: matched } = await authorizeGroup(context, groupId, input.key, true);
           if (matched) noteAudit(context, { adminScope: matched });
         };
         change.afterWrite = async ({ version }) => {

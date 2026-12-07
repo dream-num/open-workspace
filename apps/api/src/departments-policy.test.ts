@@ -489,4 +489,54 @@ for (const engine of engines) test(`${engine}: delegated admin security boundari
 
   await ok("organization.adminscope.revoke", { id: deptSettingsScope.id }, ada);
   assert.equal((await capability("admin.setting.change", { groupId: subSalesDeptGroup.id, key: "copilot.agentDailyBudget", value: 160, expectedVersion: 1 }, dAdmin)).status, 403);
+
+  // --- Round 1 Finding 1: Shallow department admin (`includeDescendants: false`) on Sales CAN edit
+  // `dept-group:<sales>:direct` (`includeDescendants: false`) and gets 403 on `dept-group:<sales>:subtree`! ---
+  const salesDirectGroup = deptGroups.find((g) => g.kind === "department" && g.departmentId === sales.id && g.includeDescendants === false);
+  const salesSubtreeGroup = deptGroups.find((g) => g.kind === "department" && g.departmentId === sales.id && g.includeDescendants !== false);
+  assert.ok(salesDirectGroup && salesSubtreeGroup, "Expected both direct and subtree automatic department groups for Sales");
+
+  const shallowSettingsScope = await ok<AdminScope>("organization.adminscope.assign", {
+    principalKind: "user",
+    principalId: "dadmin",
+    role: "sales_direct_policy_admin",
+    scopes: [{ departmentId: sales.id, includeDescendants: false }],
+    privileges: ["settings.department"],
+  }, ada);
+
+  // Direct group (`includeDescendants: false`) is allowed:
+  const directList = await ok<SettingRow[]>("admin.setting.list", { scope: "group", groupId: salesDirectGroup.id }, dAdmin);
+  const directBudget = directList.find((row) => row.key === "copilot.agentDailyBudget");
+  assert.ok(directBudget);
+  await ok("admin.setting.change", { groupId: salesDirectGroup.id, key: "copilot.agentDailyBudget", value: 210, expectedVersion: directBudget.own?.version ?? 0 }, dAdmin);
+
+  // Subtree group (`includeDescendants: true`) MUST be refused (403) for a shallow (`includeDescendants: false`) admin!
+  assert.equal((await capability("admin.setting.list", { scope: "group", groupId: salesSubtreeGroup.id }, dAdmin)).status, 403);
+  assert.equal((await capability("admin.setting.preview", { groupId: salesSubtreeGroup.id, key: "copilot.agentDailyBudget", value: 205, expectedVersion: 1 }, dAdmin)).status, 403);
+  assert.equal((await capability("admin.setting.change", { groupId: salesSubtreeGroup.id, key: "copilot.agentDailyBudget", value: 205, expectedVersion: 1 }, dAdmin)).status, 403);
+  assert.equal((await capability("admin.setting.history", { groupId: salesSubtreeGroup.id, key: "copilot.agentDailyBudget" }, dAdmin)).status, 403);
+  await ok("organization.adminscope.revoke", { id: shallowSettingsScope.id }, ada);
+
+  // --- Round 1 Finding 4: Prefix-scoped org admin holding ONLY `identity.scim.manage` CANNOT read or mutate
+  // Copilot/Drive/Chat group policy exceptions via `admin.setting.{list,preview,change,history}`! ---
+  const scimOnly = await person("scimonly", "member");
+  const scimOnlyRole = await ok<{ id: string }>("admin.role.create", {
+    name: "SCIM Only Role",
+    privileges: ["identity.scim.manage"],
+  }, ada);
+  const scimOnlyAssign = await ok<{ id: string }>("admin.role.assignment.assign", {
+    roleId: scimOnlyRole.id,
+    principalKind: "user",
+    principalId: "scimonly",
+    scopeKind: "organization",
+  }, ada);
+  const scimGroupListRes = await capability("admin.setting.list", { scope: "group", groupId: parentGroup.id }, scimOnly);
+  assert.equal(scimGroupListRes.status, 200);
+  const scimGroupRows = scimGroupListRes.body as SettingRow[];
+  assert.equal(scimGroupRows.some((row) => !row.key.startsWith("identity.scim.")), false, "SCIM-only admin must not read non-SCIM group policy exceptions");
+  assert.equal((await capability("admin.setting.preview", { groupId: parentGroup.id, key: "copilot.agentDailyBudget", value: 99, expectedVersion: 1 }, scimOnly)).status, 403);
+  assert.equal((await capability("admin.setting.change", { groupId: parentGroup.id, key: "copilot.agentDailyBudget", value: 99, expectedVersion: 1 }, scimOnly)).status, 403);
+  assert.equal((await capability("admin.setting.history", { groupId: parentGroup.id, key: "copilot.agentDailyBudget" }, scimOnly)).status, 403);
+  await ok("admin.role.assignment.revoke", { id: scimOnlyAssign.id }, ada);
+  await ok("admin.role.delete", { id: scimOnlyRole.id }, ada);
 });

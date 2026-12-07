@@ -107,7 +107,7 @@ export function PeopleField({ chosen, onChange, exclude = [], known = [], label,
 export function NewConversationDialog({ me, onClose, onMade }: { me: string; onClose: () => void; onMade: (conversation: ConversationView) => void }) {
   const t = useT();
   const [people, setPeople] = useState<ChatPerson[]>([]);
-  const [allowExternal, setAllowExternal] = useState(true);
+  const [allowExternal, setAllowExternal] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -172,7 +172,7 @@ export function NewSpaceDialog({ me, onClose, onMade }: { me: string; onClose: (
   const [description, setDescription] = useState("");
   const [people, setPeople] = useState<ChatPerson[]>([]);
   const [allowsGuests, setAllowsGuests] = useState(false);
-  const [externalSpacesAllowed, setExternalSpacesAllowed] = useState(true);
+  const [externalSpacesAllowed, setExternalSpacesAllowed] = useState(false);
   const [discoverable, setDiscoverable] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -196,7 +196,11 @@ export function NewSpaceDialog({ me, onClose, onMade }: { me: string; onClose: (
       <label className="ch-label">{t("chat.spaceName")}<input value={name} maxLength={128} onChange={(event) => setName(event.target.value)} required autoFocus/></label>
       <label className="ch-label">{t("chat.spaceDescription")}<input value={description} maxLength={150} onChange={(event) => setDescription(event.target.value)}/></label>
       <PeopleField chosen={people} onChange={setPeople} exclude={[me]} allowExternal={externalSpacesAllowed && allowsGuests} label={t("chat.addPeopleField")}/>
-      <label className="ch-check"><input type="checkbox" checked={allowsGuests && externalSpacesAllowed} disabled={!externalSpacesAllowed} onChange={(event) => setAllowsGuests(event.target.checked)}/>
+      <label className="ch-check"><input type="checkbox" checked={allowsGuests && externalSpacesAllowed} disabled={!externalSpacesAllowed} onChange={(event) => {
+        const checked = event.target.checked;
+        setAllowsGuests(checked);
+        if (!checked) setPeople((previous) => previous.filter((person) => !person.external));
+      }}/>
         <span><strong>{t("chat.allowGuests")}</strong><small>{externalSpacesAllowed ? t("chat.allowGuestsMeans") : t("chat.why.externalSpacesOff")}</small></span></label>
       <label className="ch-check"><input type="checkbox" checked={discoverable && !allowsGuests} disabled={allowsGuests} onChange={(event) => setDiscoverable(event.target.checked)}/>
         <span><strong>{t("chat.discoverable")}</strong><small>{allowsGuests ? t("chat.discoverableNoGuests") : t("chat.discoverableMeans")}</small></span></label>

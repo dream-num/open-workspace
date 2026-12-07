@@ -143,7 +143,9 @@ export default function Departments({ route, delegatedScopes }: AdminPageProps) 
     const [deptRes, memberRes, assignRes] = await Promise.all([
       capability<{ departments: Department[] }>(departmentCapabilities.list.id, { includeArchived }),
       capability<Member[]>("organization.member.list", {}),
-      capability<{ assignments: AdminRoleAssignment[] }>("admin.role.assignment.list", {}).catch(() => ({ assignments: [] as AdminRoleAssignment[] })),
+      capability<{ assignments: AdminRoleAssignment[] }>("admin.role.assignment.list", {})
+        .catch(() => capability<{ assignments: AdminRoleAssignment[] }>("admin.role.assignment.list", { mine: true }))
+        .catch(() => ({ assignments: [] as AdminRoleAssignment[] })),
     ]);
     setDepartments(deptRes.departments);
     setMembers(memberRes);

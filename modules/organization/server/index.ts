@@ -409,6 +409,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
         id: group.id,
         kind: group.kind ?? "standard",
         ...(group.departmentId ? { departmentId: group.departmentId } : {}),
+        ...(group.kind === "department" ? { includeDescendants: Boolean(group.includeDescendants) } : {}),
       };
     },
     departmentExists: async (workspace, departmentId) => {
@@ -435,7 +436,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       }));
     },
     adminScopesFor: (workspace, userId) => activeAdminScopesFor(repository, workspace, userId),
-    checkDepartmentAdmin: (workspace, userId, departmentId, privilege) => matchDepartmentAdmin(repository, workspace, userId, departmentId, privilege),
+    checkDepartmentAdmin: (workspace, userId, departmentId, privilege, options) => matchDepartmentAdmin(repository, workspace, userId, departmentId, privilege, options),
     checkMemberAdmin: (workspace, userId, targetUserId, privilege) => matchMemberAdmin(repository, workspace, userId, targetUserId, privilege),
     scopedMemberIds: (workspace, userId, privilege) => scopedMemberIdsFor(repository, workspace, userId, privilege),
     groupsOf: (workspace, userId) => repository.groupsOf(workspace, userId),

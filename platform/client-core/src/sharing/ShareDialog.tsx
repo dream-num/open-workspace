@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import { atLeast, ORGANIZATION_ROLE_SUBJECT, roles, type AccessSetting, type Role, type SettingInEffect, type Subject } from "@open-workspace/core/access";
 import { TARGET_AUDIENCE_SUBJECT, type TargetAudience } from "@open-workspace/core/groups";
 import type { OrganizationRole } from "@open-workspace/core/org-roles";
+import { administers } from "@open-workspace/core/organization";
 import type { AddressBookEntry } from "@open-workspace/core/address-book";
 import { useSession } from "../account";
 import { callCapability, CapabilityRefusal } from "../capabilities";
@@ -46,6 +47,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
   const title = useId();
   const who = useSession();
   const me = who?.principal?.user.id;
+  const isAdmin = Boolean(who?.principal?.scopes.includes("admin") || administers(who?.principal?.workspace?.role));
   const organization = who?.principal?.workspace?.name ?? t("workspace.share.yourOrganization");
   const [access, setAccess] = useState<AccessList>();
   const [hidden, setHidden] = useState("");
@@ -86,19 +88,22 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
     void callCapability<Group[]>("organization.group.list").then(setGroups, () => undefined);
     void callCapability<TargetAudience[]>("organization.audience.list").then(setAudiences, () => undefined);
     void callCapability<{ roles: OrganizationRole[] }>("organization.role.list", {}).then((res) => setOrgRoles(res.roles ?? []), () => undefined);
+  }, []);
+  useEffect(() => {
+    if (!isAdmin) return;
     void Promise.all([
-      callCapability<{ trustedDomainsOnly: boolean; domains: { domain: string }[] }>("organization.trusteddomain.list", {}).catch(() => undefined),
+      callCapability<{ only: boolean; domains: { domain: string }[] }>("organization.trusteddomain.list", {}).catch(() => undefined),
       callCapability<{ domain: string; verifiedAt?: number }[]>("organization.domain.list", {}).catch(() => undefined),
     ]).then(([trusted, orgDoms]) => {
       if (trusted) {
         setTrustedPolicy({
-          trustedDomainsOnly: trusted.trustedDomainsOnly,
+          trustedDomainsOnly: trusted.only,
           domains: trusted.domains.map((d) => d.domain.toLowerCase()),
           orgDomains: (orgDoms ?? []).filter((d) => d.verifiedAt !== undefined).map((d) => d.domain.toLowerCase()),
         });
       }
     });
-  }, []);
+  }, [isAdmin]);
   useEffect(() => { if (offered(mine).length && !offered(mine).includes(role)) setRole(offered(mine).at(-1)!); }, [mine, role]);
 
   const person = (subject: Subject) => {

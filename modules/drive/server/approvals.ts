@@ -12,6 +12,7 @@ import {
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentRevision, fileRef, isContainer, isTrashed, type FileView } from "@open-workspace/core/files";
 import { requestPage } from "@open-workspace/core/request";
+import { agentCall } from "@open-workspace/server-core/agents";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import { isInOwnConversation, isInQueuedOwnConversation, type Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -1301,8 +1302,8 @@ export function createDriveApprovals(options: DriveApprovalsOptions): FileApprov
     if (context.actor.kind === "service") {
       throw new WorkspaceError("forbidden", "Service accounts cannot decide file approval requests.");
     }
-    if (context.actor.agent) {
-      throw new WorkspaceError("forbidden", "File approval decisions must be made directly by the assigned approver, not autonomously by an agent.");
+    if (agentCall(context)) {
+      throw new WorkspaceError("forbidden", "File approval decisions must be made directly by the assigned approver, not autonomously by an agent or delegated app.");
     }
     const comment = input.comment?.trim() ? input.comment.trim().slice(0, MAX_COMMENT) : undefined;
     const email = await callerEmailOf(workspace, user);

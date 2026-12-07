@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
-import { useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import type { OrganizationRole } from "@open-workspace/core/org-roles";
-import { administers } from "@open-workspace/core/organization";
 import {
   DEFAULT_MAX_CONCURRENT_QUERIES, DEFAULT_ROW_LIMIT, DEFAULT_RUN_DETAILS_RETENTION_DAYS,
   type CallerBindingTarget, type DataConnectionAccessMode, type DataConnectionKind, type DataConnectionView,
@@ -14,7 +12,7 @@ import {
   type DataNodeParameterField, type DataNodeVersionView,
 } from "@open-workspace/automation-contracts/data-sync";
 import { Check, History, Pencil, Plus, RotateCw, ShieldCheck, Trash2, X } from "@open-workspace/client-core/ui/icons";
-import { api } from "./api";
+import { api, useAutomationAdminPrivileges } from "./api";
 import "./flows.css";
 
 /*
@@ -103,8 +101,8 @@ function formatCallerBindingLines(bindings: Record<string, CallerBindingTarget>)
 export default function AdminDataSync({ delegatedScopes }: AdminPageProps) {
   const t = useT();
   const locale = useLocale();
-  const principal = useSession()?.principal;
-  const isOrgAdmin = Boolean(principal && (principal.scopes.includes("admin") || administers(principal.workspace?.role)));
+  const { isUnrestrictedAdmin, canManageConnections: hasConnectionsPrivilege } = useAutomationAdminPrivileges();
+  const isOrgAdmin = isUnrestrictedAdmin || hasConnectionsPrivilege;
   const connScopes = useMemo(
     () => (delegatedScopes ?? []).filter((s) => s.privileges.includes("departments.connections")),
     [delegatedScopes],

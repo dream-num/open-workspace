@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
+import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { Copy, Link, Lock, X } from "@open-workspace/client-core/ui/icons";
 import {
   evaluateSignInRequirement,
@@ -8,7 +9,7 @@ import {
   type FormAudienceKind,
   type FormDefinition,
 } from "@open-workspace/forms-contracts";
-import { formsApi } from "./api";
+import { formsApi, type FormDepartmentOption } from "./api";
 
 interface PublishDialogProps {
   form: FormDefinition;
@@ -33,13 +34,27 @@ export function PublishDialog({ form, onUpdated, onClose }: PublishDialogProps) 
   );
   const [prefillValues, setPrefillValues] = useState<Record<string, string>>({});
   const [prefillUrl, setPrefillUrl] = useState<string | null>(null);
+  const [departments, setDepartments] = useState<FormDepartmentOption[]>([]);
+  const [pickedLabels, setPickedLabels] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     void formsApi.policy().then(setPolicy).catch(() => undefined);
+    void formsApi.listDepartments().then(setDepartments).catch(() => undefined);
   }, []);
+
+  const selectedTokens = idList.split(",").map((s) => s.trim()).filter(Boolean);
+  const addTargetId = (id: string, label?: string) => {
+    if (!id) return;
+    if (label) setPickedLabels((prev) => ({ ...prev, [id]: label }));
+    if (selectedTokens.includes(id)) return;
+    setIdList([...selectedTokens, id].join(", "));
+  };
+  const removeTargetId = (id: string) => {
+    setIdList(selectedTokens.filter((x) => x !== id).join(", "));
+  };
 
   const signInReq = evaluateSignInRequirement(form);
 
@@ -130,6 +145,59 @@ export function PublishDialog({ form, onUpdated, onClose }: PublishDialogProps) 
 
         {(kind === "users" || kind === "groups" || kind === "org_roles" || kind === "departments") && (
           <div className="fm-col">
+            {(kind === "users" || kind === "groups") && (
+              <div className="fm-field">
+                <label>{kind === "users" ? t("forms.publish.pickUsers") : t("forms.publish.pickGroups")}</label>
+                <PeoplePicker
+                  label={kind === "users" ? t("forms.publish.pickUsers") : t("forms.publish.pickGroups")}
+                  placeholder={kind === "users" ? t("forms.publish.pickUsersPlaceholder") : t("forms.publish.pickGroupsPlaceholder")}
+                  kinds={kind === "users" ? ["person"] : ["group"]}
+                  exclude={selectedTokens}
+                  onPick={(entry) => addTargetId(entry.id, entry.name)}
+                />
+              </div>
+            )}
+            {kind === "departments" && departments.length > 0 && (
+              <div className="fm-field">
+                <label htmlFor="fm-audience-dept-picker">{t("forms.publish.pickDepartments")}</label>
+                <select
+                  id="fm-audience-dept-picker"
+                  className="fm-select"
+                  value=""
+                  onChange={(e) => {
+                    const dept = departments.find((d) => d.id === e.target.value);
+                    if (dept) addTargetId(dept.id, dept.name);
+                  }}
+                >
+                  <option value="">{t("forms.publish.selectDepartment")}</option>
+                  {departments
+                    .filter((d) => !selectedTokens.includes(d.id))
+                    .map((d) => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                </select>
+              </div>
+            )}
+            {selectedTokens.length > 0 && (
+              <div className="fm-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                {selectedTokens.map((tok) => {
+                  const deptLabel = departments.find((d) => d.id === tok)?.name;
+                  return (
+                    <span key={tok} className="fm-badge" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      {pickedLabels[tok] ?? deptLabel ?? tok}
+                      <button
+                        type="button"
+                        aria-label={t("forms.builder.removeOption")}
+                        style={{ background: "none", border: "none", padding: 0, cursor: "pointer", display: "inline-flex" }}
+                        onClick={() => removeTargetId(tok)}
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
             <div className="fm-field">
               <label htmlFor="fm-audience-ids">{t("forms.publish.targetIdsLabel")}</label>
               <input

@@ -1,19 +1,44 @@
-import { administers } from "@open-workspace/core/organization";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import {
+  grantedAdminPrivilege,
+  isUnrestrictedOrgAdmin,
+  type AdminPrivilegeService,
+} from "@open-workspace/server-core/admin-roles";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ManagersProvider } from "@open-workspace/server-core/requests";
 import type { OrganizationTaskReview, ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import type { AutomationRepository, DocumentFlow } from "./repository.ts";
 
-export function taskOwners(repository: AutomationRepository, memberships?: Memberships, accounts?: ServiceAccounts) {
+const TASK_OWNER_ADMIN_PRIVILEGES = ["automation.flows.manage", "admin.services.manage"] as const;
+
+export function taskOwners(
+  repository: AutomationRepository,
+  memberships?: Memberships,
+  accounts?: ServiceAccounts,
+  adminPrivileges?: () => AdminPrivilegeService | undefined,
+) {
+  async function hasTaskOwnerAdminPrivilege(context: ExecutionContext): Promise<boolean> {
+    if (context.role === "guest" || context.actor.kind === "service") return false;
+    const privs = adminPrivileges?.();
+    if (privs) {
+      const scope = await privs.scopeForPrivileges(context, TASK_OWNER_ADMIN_PRIVILEGES).catch(() => undefined);
+      return scope?.mode === "organization";
+    }
+    const grant = grantedAdminPrivilege(context);
+    if (grant?.mode === "organization" && TASK_OWNER_ADMIN_PRIVILEGES.includes(grant.privilegeId as typeof TASK_OWNER_ADMIN_PRIVILEGES[number])) {
+      return true;
+    }
+    return isUnrestrictedOrgAdmin(context);
+  }
+
   async function validateAppointment(context: ExecutionContext, owner: string | null) {
-    if (context.actor.kind !== "person" || agentCall(context) || context.taskId || !administers(context.role))
-      throw new WorkspaceError("forbidden", "An organization administrator must appoint the task owner in their own session.");
+    if (context.actor.kind !== "person" || agentCall(context) || context.taskId || !(await hasTaskOwnerAdminPrivilege(context)))
+      throw new WorkspaceError("forbidden", "An administrator with Flows or Services privileges must appoint the task owner in their own session.");
     const roles = await memberships?.roles?.(context.workspace, owner ? [context.actor.id, owner] : [context.actor.id]);
-    const administrator = roles?.get(context.actor.id);
-    if (!administrator || !administers(administrator)) throw new WorkspaceError("forbidden", "Only a current organization administrator may appoint a task owner.");
+    const callerRole = roles?.get(context.actor.id);
+    if (!callerRole || callerRole === "guest") throw new WorkspaceError("forbidden", "Only an active organization administrator may appoint a task owner.");
     if (owner && (!roles?.has(owner) || roles.get(owner) === "guest")) throw new WorkspaceError("invalid_input", "Choose an active member of this organization as the task owner.");
   }
 
@@ -78,10 +103,11 @@ export function taskOwners(repository: AutomationRepository, memberships?: Membe
       const roles = await memberships?.roles?.(context.workspace, [...new Set([context.actor.id, ...appointed])]);
       const role = roles?.get(context.actor.id);
       if (!role || role === "guest") return [];
+      const isAdmin = await hasTaskOwnerAdminPrivilege(context);
       return flows.filter(flow => {
         const owner = flow.service?.taskOwner;
         const active = owner && roles?.get(owner);
-        return active && active !== "guest" ? owner === context.actor.id : administers(role);
+        return active && active !== "guest" ? owner === context.actor.id : isAdmin;
       }).map(flow => flow.id);
     },
     async people(workspace, id) {

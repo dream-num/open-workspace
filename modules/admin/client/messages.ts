@@ -1090,6 +1090,7 @@ export default {
   "admin.retention.app.calendar": "Calendar",
   "admin.retention.app.meet": "Meet",
   "admin.retention.app.approvals": "Approvals",
+  "admin.retention.app.forms": "Forms",
   "admin.retention.app.all": "All apps",
   "admin.retention.action.expire": "Expire",
   "admin.retention.action.keep": "Keep",

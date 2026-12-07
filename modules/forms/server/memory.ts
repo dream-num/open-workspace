@@ -52,6 +52,9 @@ export function memoryForms(): FormsRepository {
         .sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .map(clone);
     },
+    async listWorkspacesWithForms() {
+      return [...new Set([...forms.values()].map((f) => f.workspaceId))].sort();
+    },
     async listFormsByBaseFile(workspaceId, baseFileId) {
       return [...forms.values()]
         .filter((f) => f.workspaceId === workspaceId && f.baseFileId === baseFileId)

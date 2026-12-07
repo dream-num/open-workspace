@@ -97,7 +97,8 @@ export function unitSessions(options: {
 
   /** Opens a file without a page, lets `work` use it, and keeps what `work` changed when `saves` says it may. */
   async function onUnit<Unit, Result>(context: ExecutionContext, file: WorkspaceFile, kind: UnitKind<Unit>, capability: string | undefined,
-    work: (api: FUniver, unit: Unit) => Result | Promise<Result>, onSaved?: (file: WorkspaceFile) => Promise<void>, expectedRevision?: number): Promise<Worked<Result>> {
+    work: (api: FUniver, unit: Unit) => Result | Promise<Result>, onSaved?: (file: WorkspaceFile) => Promise<void>, expectedRevision?: number,
+    submitOptions?: { trustedReportingSync?: boolean }): Promise<Worked<Result>> {
     const owner = callerOf(context);
     const checkRevision = (revision: number) => {
       if (expectedRevision !== undefined && revision !== expectedRevision) throw new WorkspaceError("precondition_failed", "The source revision changed. Request a new suggestion.");
@@ -123,7 +124,20 @@ export function unitSessions(options: {
       const { result, mutations } = await recorded(api, () => work(api, unit));
       const changes = ofUnit(mutations, file.id);
       if (!capability || !changes.length) return { result };
-      const afterRevision = await submitToolChange(collaboration, context, file.id, changes, revision, { capability, kind: file.kind, expectedRevision }, result);
+      const afterRevision = await submitToolChange(
+        collaboration,
+        context,
+        file.id,
+        changes,
+        revision,
+        {
+          capability,
+          kind: file.kind,
+          expectedRevision,
+          ...(submitOptions?.trustedReportingSync ? { trustedReportingSync: true } : {}),
+        },
+        result,
+      );
       await onDirectEdit?.({ context, file, capability, beforeRevision: revision, afterRevision, beforeSnapshot });
       return { result, revision: afterRevision };
     });

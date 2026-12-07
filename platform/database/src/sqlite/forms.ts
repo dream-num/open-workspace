@@ -24,6 +24,7 @@ export function sqliteForms(database: SqliteDatabase): FormsRepository {
   const qGetFormByFile = sql("SELECT * FROM forms_definitions WHERE workspace_id = ? AND file_id = ?");
   const qGetFormByToken = sql("SELECT * FROM forms_definitions WHERE public_token = ?");
   const qListForms = sql("SELECT * FROM forms_definitions WHERE workspace_id = ? ORDER BY updated_at DESC, id ASC");
+  const qListWorkspaces = sql("SELECT DISTINCT workspace_id FROM forms_definitions ORDER BY workspace_id ASC");
   const qListFormsByBase = sql("SELECT * FROM forms_definitions WHERE workspace_id = ? AND base_file_id = ? ORDER BY created_at ASC, id ASC");
   const qInsertForm = sql(`
     INSERT INTO forms_definitions (
@@ -139,6 +140,7 @@ export function sqliteForms(database: SqliteDatabase): FormsRepository {
       return row ? formRowToStored(row) : undefined;
     },
     listForms: (workspaceId) => (qListForms.all(workspaceId) as FormDefinitionRow[]).map(formRowToStored),
+    listWorkspacesWithForms: () => (qListWorkspaces.all() as { workspace_id: string }[]).map((r) => r.workspace_id),
     listFormsByBaseFile: (workspaceId, baseFileId) => (qListFormsByBase.all(workspaceId, baseFileId) as FormDefinitionRow[]).map(formRowToStored),
     createForm: (form) => {
       qInsertForm.run(...formStoredToValues(form));

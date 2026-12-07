@@ -16,8 +16,12 @@ import {
 import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
-import { administers } from "@open-workspace/core/organization";
 import { SECRET_PREFIX, webhookHeaders } from "@open-workspace/core/subscription";
+import {
+  grantedAdminPrivilege,
+  isUnrestrictedOrgAdmin,
+  type AdminPrivilegeService,
+} from "@open-workspace/server-core/admin-roles";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
@@ -514,6 +518,7 @@ export interface IncomingWebhooksOptions {
   audit?: AuditRepository;
   memberships?: Pick<Memberships, "membership">;
   serviceAccounts?: ServiceAccounts;
+  adminPrivileges?: () => AdminPrivilegeService | undefined;
   flows: {
     visible(context: ExecutionContext, id: string): Promise<{ flow: DocumentFlow }>;
     editable(context: ExecutionContext, id: string): Promise<{ flow: DocumentFlow }>;
@@ -677,8 +682,8 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       return { runAsKind: "owner", runAsId: flow.owner.id, runAsName: flow.owner.name };
     }
     // service_account
-    if (!administers(context.role)) {
-      throw new WorkspaceError("forbidden", "Only organization administrators can bind an incoming webhook to run as a service account.");
+    if (!(await canAdministerFlows(context))) {
+      throw new WorkspaceError("forbidden", "Only administrators with Flows or Services privileges can bind an incoming webhook to run as a service account.");
     }
     const targetId = requestedRunAsId?.trim();
     if (!targetId) {
@@ -694,25 +699,42 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
     return { runAsKind: "service_account", runAsId: account.id, runAsName: account.name };
   }
 
+  const FLOW_ADMIN_PRIVILEGES = ["automation.flows.manage", "admin.services.manage"] as const;
+
+  async function canAdministerFlows(context: ExecutionContext): Promise<boolean> {
+    if (context.role === "guest" || context.actor.kind === "service") return false;
+    const privs = options.adminPrivileges?.();
+    if (privs) {
+      const scope = await privs.scopeForPrivileges(context, FLOW_ADMIN_PRIVILEGES).catch(() => undefined);
+      return scope?.mode === "organization";
+    }
+    const grant = grantedAdminPrivilege(context);
+    if (grant?.mode === "organization" && FLOW_ADMIN_PRIVILEGES.includes(grant.privilegeId as typeof FLOW_ADMIN_PRIVILEGES[number])) {
+      return true;
+    }
+    return isUnrestrictedOrgAdmin(context);
+  }
+
   /**
    * Ensures caller may mutate an existing webhook:
-   * - `disable` / `delete`: organization administrators may shut down or delete any webhook in the workspace
+   * - `disable` / `delete`: administrators with `automation.flows.manage` / `admin.services.manage` may shut down or delete any webhook in the workspace
    *   even on private unshared flows; post-handover flow owners may delete orphaned owner-bound webhooks.
    * - `edit` (including rotation & re-enabling): strictly requires editable flow access and matching authority
-   *   (active flow owner matching `webhook.runAsId` for owner-bound, or org admin for service_account).
+   *   (active flow owner matching `webhook.runAsId` for owner-bound, or flows/services admin for service_account).
    */
   async function authorizeManage(
     context: ExecutionContext,
     webhook: StoredIncomingWebhook,
     mode: "edit" | "disable" | "delete",
   ): Promise<DocumentFlow | undefined> {
-    if ((mode === "disable" || mode === "delete") && administers(context.role)) {
+    const isAdmin = await canAdministerFlows(context);
+    if ((mode === "disable" || mode === "delete") && isAdmin) {
       return repository.documentFlow(context.workspace, webhook.flowId);
     }
     const { flow } = await flows.editable(context, webhook.flowId);
     if (webhook.runAsKind === "service_account") {
-      if (!administers(context.role)) {
-        throw new WorkspaceError("forbidden", "Only organization administrators can manage an incoming webhook bound to a service account.");
+      if (!isAdmin) {
+        throw new WorkspaceError("forbidden", "Only administrators with Flows or Services privileges can manage an incoming webhook bound to a service account.");
       }
       return flow;
     }
@@ -1128,7 +1150,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
     if (context.role === "guest") {
       return { state: "not_enabled", reason: "Guests cannot create or manage incoming webhooks." };
     }
-    if (context.actor.kind === "service" && !administers(context.role)) {
+    if (context.actor.kind === "service" && !isUnrestrictedOrgAdmin(context)) {
       return { state: "not_enabled", reason: "Service accounts cannot create or manage incoming webhooks." };
     }
     return { state: "ready" };
@@ -1252,7 +1274,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
         const { flow } = await flows.visible(context, webhook.flowId);
         ownerId = flow.owner.id;
       } catch (error) {
-        if (!administers(context.role)) throw error;
+        if (!(await canAdministerFlows(context))) throw error;
         const flow = await repository.documentFlow(context.workspace, webhook.flowId);
         ownerId = flow?.owner.id ?? (webhook.runAsKind === "owner" ? webhook.runAsId : webhook.createdBy);
       }
@@ -1269,7 +1291,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       acts: [{ act: "read", resource: "automation.webhook" }],
     }, async ({ flowId }, context): Promise<IncomingWebhookListView> => {
       const callerPolicy = await policyFor(context.workspace, context.actor.kind === "person" ? context.actor.id : undefined);
-      const isAdmin = administers(context.role);
+      const isAdmin = await canAdministerFlows(context);
       if (flowId) {
         let ownerId: string | undefined;
         try {

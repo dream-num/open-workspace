@@ -561,16 +561,36 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
           <span>{t("forms.settings.notifyOwners")}</span>
         </label>
 
-        <div className="fm-field" style={{ maxWidth: 200 }}>
-          <label htmlFor="fm-max-responses">{t("forms.settings.maxResponses")}</label>
-          <input
-            id="fm-max-responses"
-            type="number"
-            min={1}
-            className="fm-input"
-            value={pub.maxResponses ?? ""}
-            onChange={(e) => setPub((prev) => ({ ...prev, maxResponses: e.target.value ? Number(e.target.value) : null }))}
-          />
+        <div className="fm-row" style={{ flexWrap: "wrap", gap: 16 }}>
+          <div className="fm-field" style={{ maxWidth: 200 }}>
+            <label htmlFor="fm-max-responses">{t("forms.settings.maxResponses")}</label>
+            <input
+              id="fm-max-responses"
+              type="number"
+              min={1}
+              className="fm-input"
+              value={pub.maxResponses ?? ""}
+              onChange={(e) => setPub((prev) => ({ ...prev, maxResponses: e.target.value ? Number(e.target.value) : null }))}
+            />
+          </div>
+          <div className="fm-field" style={{ maxWidth: 260 }}>
+            <label htmlFor="fm-closing-at">{t("forms.settings.closingAt")}</label>
+            <input
+              id="fm-closing-at"
+              type="datetime-local"
+              className="fm-input"
+              value={
+                typeof pub.closingAt === "number" && Number.isFinite(pub.closingAt)
+                  ? new Date(pub.closingAt - new Date(pub.closingAt).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+                  : ""
+              }
+              onChange={(e) => {
+                const raw = e.target.value;
+                const parsed = raw ? Date.parse(raw) : Number.NaN;
+                setPub((prev) => ({ ...prev, closingAt: Number.isFinite(parsed) ? parsed : null }));
+              }}
+            />
+          </div>
         </div>
       </div>
 

@@ -292,3 +292,18 @@ test("formatAnswerForSheet and neutralizeSpreadsheetFormula prevent OWASP formul
   assert.equal(formatAnswerForSheet(checkboxes, ["=A1", "Safe"]), "'=A1, Safe");
   assert.equal(formatAnswerForSheet(shortText, null), null);
 });
+
+test("required checkboxes rejects whitespace-only string arrays", () => {
+  const reqCheckboxes: FormQuestion = {
+    id: "q-cb",
+    sectionId: "s1",
+    order: 0,
+    type: "checkboxes",
+    title: "Agreements",
+    required: true,
+    options: [{ id: "o1", label: "Yes" }, { id: "o2", label: "No" }],
+  };
+  const blankOnly = validateQuestionAnswer(reqCheckboxes, ["   ", "\t\n"]);
+  assert.ok(blankOnly.issues.length > 0, "required checkboxes must reject whitespace-only arrays");
+  assert.match(blankOnly.issues[0].message, /required/i);
+});

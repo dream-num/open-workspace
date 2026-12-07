@@ -19,11 +19,12 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { MALWARE_SCANNER } from "@open-workspace/server-core/malware";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
-import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { PLATFORM_API, token, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { BASE_RECORD_LOCKS, OFFICE_FORMS_PORT } from "@open-workspace/server-core/office-tables";
 import { ORGANIZATION_ROLES } from "@open-workspace/server-core/org-roles";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
+import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { formsAiFeatures, formsModelUses } from "./ai.ts";
 import { formCapabilities } from "./capabilities.ts";
@@ -143,12 +144,16 @@ export const formsSettings: ServerConfigDefinition[] = [
   },
 ];
 
+export const FORMS_RETENTION_SWEEP = token<
+  (workspaceId: string, atMs?: number) => Promise<{ inspected: number; preserved: number; purged: number }>
+>("forms.retention-sweep", "runs a BP21 retention sweep for expired Forms responses");
+
 export const forms: ServerModule = {
   manifest: {
     id: "forms",
     version: "0.1.0",
     platform: PLATFORM_API,
-    provides: [BASE_RECORD_LOCKS],
+    provides: [BASE_RECORD_LOCKS, FORMS_RETENTION_SWEEP],
     requires: [FORMS_REPOSITORY, DOCUMENTS, OFFICE_FORMS_PORT, CONFIGURATION],
     optional: [
       AUTHORIZATION,
@@ -161,6 +166,7 @@ export const forms: ServerModule = {
       MALWARE_SCANNER,
       SERVER_SKILLS,
       REGION_POLICY,
+      { ...RETENTION_PORT, lookup: "on-use" },
     ],
     configuration: translateSettings(formsSettings, { "zh-CN": settingsZhCN }),
     events: [...allFormEvents],
@@ -359,9 +365,29 @@ export const forms: ServerModule = {
       notifications,
       models,
       malwareScanner: services.find(MALWARE_SCANNER),
+      retention: () => services.find(RETENTION_PORT),
       sealer: formsSealer,
       signingKey: formsSigningKey,
+      now: context.now,
     });
+
+    services.provide(FORMS_RETENTION_SWEEP, (workspaceId, atMs) => service.sweepRetention(workspaceId, atMs));
+
+    const RETENTION_SWEEP_MS = 60 * 60 * 1000;
+    let retentionSweeper: NodeJS.Timeout | undefined;
+    if (context.config.worker !== "off" && repository.listWorkspacesWithForms) {
+      retentionSweeper = setInterval(() => {
+        void repository
+          .listWorkspacesWithForms!()
+          .then(async (workspaces) => {
+            for (const workspaceId of workspaces) {
+              await service.sweepRetention(workspaceId).catch(() => undefined);
+            }
+          })
+          .catch(() => undefined);
+      }, RETENTION_SWEEP_MS);
+      retentionSweeper.unref();
+    }
 
     registerFormsRoutes({
       app: context.app,
@@ -373,6 +399,12 @@ export const forms: ServerModule = {
     return {
       status: () => ({ ready: true }),
       capabilities: formCapabilities(service, models),
+      async close() {
+        if (retentionSweeper) {
+          clearInterval(retentionSweeper);
+          retentionSweeper = undefined;
+        }
+      },
     };
   },
 };

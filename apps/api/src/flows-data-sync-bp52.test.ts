@@ -1067,6 +1067,73 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(personalCopilotRun.state, "done", `personal copilot run failed: ${JSON.stringify(personalCopilotRun)}`);
     assert.match(personalCopilotRun.answer ?? "", /Alpha/);
     assert.ok(personalCopilotRun.steps?.some((s) => s.capability === "automation.datanode.read"));
+
+    // BP52 regression: Layer 3 personal connections MUST STILL surface to Copilot even when ZERO enabled org/dept nodes exist!
+    const allAdminNodes = await ok<{ nodes: DataNodeAdminView[] }>("automation.datanode.admin.list", {}, ada);
+    const previouslyEnabled = allAdminNodes.nodes.filter((n) => n.enabled);
+    for (const node of previouslyEnabled) {
+      await ok("automation.datanode.update", { id: node.id, enabled: false }, ada);
+    }
+    const zeroOrgList = await ok<{ nodes: UsableDataNode[] }>("automation.datanode.list", {}, eastUser);
+    assert.equal(zeroOrgList.nodes.length, 0, "expected zero enabled org/dept nodes before personal-only Copilot test");
+    await scriptModel([
+      { toolCalls: [{ name: "datanode__my_personal_feed", arguments: { path: "/items" } }] },
+      { text: "Zero org nodes, yet personal feed still returned Alpha and Beta." },
+    ]);
+    const personalOnlyStart = await ok<{ id: string }>("copilot.run.start", {
+      prompt: "Read /items from My Personal Feed even with no org nodes.",
+    }, eastUser);
+    let personalOnlyRun!: { state: string; answer?: string; steps?: { capability: string; outcome?: string }[] };
+    const personalOnlyDeadline = Date.now() + 15_000;
+    while (Date.now() < personalOnlyDeadline) {
+      const readRes = await ok<{ run: typeof personalOnlyRun }>("copilot.run.read", { id: personalOnlyStart.id }, eastUser);
+      personalOnlyRun = readRes.run;
+      if (["done", "failed", "cancelled"].includes(personalOnlyRun.state)) break;
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    assert.equal(personalOnlyRun.state, "done", `personal-only copilot run failed: ${JSON.stringify(personalOnlyRun)}`);
+    assert.match(personalOnlyRun.answer ?? "", /Alpha/);
+    assert.ok(personalOnlyRun.steps?.some((s) => s.capability === "automation.datanode.read"));
+
+    // Round 1 Finding #6: Org policy `automation.personalConnections.policy = "nobody"` MUST hide personal connections
+    // from Copilot AND refuse direct execution (403); `outboundWrite = "forbidden"` MUST omit & refuse `:write`!
+    await world.setOrgSetting("automation.personalConnections.policy", "nobody");
+    await fail("automation.datanode.read", {
+      connectionId: personalForCopilot.id,
+      http: { method: "GET", path: "/items" },
+    }, 403, eastUser);
+    await scriptModel([
+      { toolCalls: [{ name: "datanode__my_personal_feed", arguments: { path: "/items" } }] },
+      { text: "Personal feed was unavailable under org policy." },
+    ]);
+    const policyBlockedStart = await ok<{ id: string }>("copilot.run.start", {
+      prompt: "Try reading My Personal Feed while personal connections are forbidden.",
+    }, eastUser);
+    let policyBlockedRun!: { state: string; answer?: string; steps?: { capability: string; outcome?: string }[] };
+    const policyBlockedDeadline = Date.now() + 15_000;
+    while (Date.now() < policyBlockedDeadline) {
+      const readRes = await ok<{ run: typeof policyBlockedRun }>("copilot.run.read", { id: policyBlockedStart.id }, eastUser);
+      policyBlockedRun = readRes.run;
+      if (["done", "failed", "cancelled"].includes(policyBlockedRun.state)) break;
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    assert.ok(
+      !policyBlockedRun.steps?.some((s) => s.capability === "automation.datanode.read" && s.outcome === "done"),
+      `Copilot must NOT execute personal connection when automation.personalConnections.policy=nobody: ${JSON.stringify(policyBlockedRun)}`,
+    );
+
+    // Restore policy to "everyone", test `outboundWrite = "forbidden"` blocks personal outbound writes!
+    await world.setOrgSetting("automation.personalConnections.policy", "everyone");
+    await world.setOrgSetting("automation.personalConnections.outboundWrite", "forbidden");
+    await fail("automation.datanode.write", {
+      connectionId: personalForCopilot.id,
+      http: { method: "POST", path: "/items", bodyTemplate: { x: 1 } },
+    }, 403, eastUser);
+    await world.setOrgSetting("automation.personalConnections.outboundWrite", "ask_first");
+
+    for (const node of previouslyEnabled) {
+      await ok("automation.datanode.update", { id: node.id, enabled: true }, ada);
+    }
     await ok("automation.dataconnection.delete", { id: personalForCopilot.id }, eastUser);
 
     // Safeguard 2 (Part B): Run details retention pruning (30-day default citing Power Automate & Zapier)

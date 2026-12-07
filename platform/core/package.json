@@ -52,6 +52,7 @@
     "./event": "./src/event.ts",
     "./extensions": "./src/extensions.ts",
     "./files": "./src/files.ts",
+    "./forms": "./src/forms.ts",
     "./glossaries": "./src/glossaries.ts",
     "./groups": "./src/groups.ts",
     "./html-text": "./src/html-text.ts",

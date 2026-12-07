@@ -29,6 +29,14 @@
   --ow-palette-overlay-shadow-deep: rgb(0 0 0 / 0.4);
   --ow-palette-overlay-shadow-tinted: rgb(65 69 73 / 0.3);
   --ow-palette-overlay-shadow-tinted-soft: rgb(65 69 73 / 0.15);
+  --ow-palette-avatar-0: #1a73e8;
+  --ow-palette-avatar-1: #d93025;
+  --ow-palette-avatar-2: #188038;
+  --ow-palette-avatar-3: #e37400;
+  --ow-palette-avatar-4: #9334e6;
+  --ow-palette-avatar-5: #129eaf;
+  --ow-palette-avatar-6: #c2185b;
+  --ow-palette-avatar-7: #5f6368;
   --ow-font-family-display: "Google Sans Variable", "Roboto Variable", "DM Sans Variable", system-ui, sans-serif;
   --ow-font-family-body: "Roboto Variable", "DM Sans Variable", system-ui, sans-serif;
   --ow-font-family-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -85,6 +93,12 @@
   --ow-radius-28: 28px;
   --ow-radius-pill: 9999px;
   --ow-radius-circle: 50%;
+  --ow-radius-xs: var(--ow-radius-4);
+  --ow-radius-sm: var(--ow-radius-8);
+  --ow-radius-md: var(--ow-radius-12);
+  --ow-radius-lg: var(--ow-radius-16);
+  --ow-radius-xl: var(--ow-radius-28);
+  --ow-radius-full: var(--ow-radius-pill);
   --ow-control-height-14: 14px;
   --ow-control-height-16: 16px;
   --ow-control-height-18: 18px;
@@ -135,6 +149,7 @@
   --ow-color-preview-document-panel: var(--ow-palette-neutral-100);
   --ow-color-preview-document-link: var(--ow-palette-primary-600);
   --ow-color-scrim: rgb(0 0 0 / 0.32);
+  --ow-color-focus-ring: var(--ow-color-primary);
   --ow-elevation-control: 0px 1px 2px 0px var(--ow-palette-overlay-shadow), 0px 1px 3px 1px var(--ow-palette-overlay-shadow-soft);
   --ow-elevation-menu: 0px 1px 2px 0px var(--ow-palette-overlay-shadow), 0px 2px 6px 2px var(--ow-palette-overlay-shadow-soft);
   --ow-elevation-popup: 0px 1px 3px 0px var(--ow-palette-overlay-shadow), 0px 4px 8px 3px var(--ow-palette-overlay-shadow-soft);
@@ -145,7 +160,9 @@
   --ow-elevation-switch-thumb: 0px 1px 3px 0px var(--ow-palette-overlay-shadow-deep);
   --ow-motion-duration-short: 150ms;
   --ow-motion-duration-medium: 250ms;
+  --ow-motion-duration-long: 350ms;
   --ow-motion-easing: cubic-bezier(0.2, 0, 0, 1);
+  --ow-motion-easing-decelerate: cubic-bezier(0, 0, 0, 1);
   --ow-color-page: var(--ow-palette-neutral-50);
   --ow-color-surface: var(--ow-palette-neutral-0);
   --ow-color-on-surface: var(--ow-palette-neutral-800);
@@ -187,6 +204,7 @@
   --ow-color-state-hover: rgb(31 31 31 / 0.08);
   --ow-color-primary-hover: rgb(11 87 208 / 0.08);
   --ow-color-error: #b3261e;
+  --ow-color-on-error: var(--ow-palette-neutral-0);
   --ow-color-error-container: #f9dedc;
   --ow-color-on-error-container: #8c1d18;
   --ow-color-inverse-surface: var(--ow-palette-neutral-700);
@@ -254,6 +272,7 @@
   --ow-color-state-hover: rgb(232 234 237 / 0.08);
   --ow-color-primary-hover: rgb(168 199 250 / 0.08);
   --ow-color-error: #ffb4ab;
+  --ow-color-on-error: #690005;
   --ow-color-error-container: #601410;
   --ow-color-on-error-container: #ffdad6;
   --ow-color-inverse-surface: var(--ow-palette-neutral-200);

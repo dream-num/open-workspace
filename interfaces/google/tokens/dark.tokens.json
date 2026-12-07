@@ -43,6 +43,7 @@
     "state-hover": {"$value": {"colorSpace": "srgb", "components": [0.9098039, 0.9176471, 0.9294118], "hex": "#e8eaed", "alpha": 0.08}},
     "primary-hover": {"$value": {"colorSpace": "srgb", "components": [0.6588235, 0.7803922, 0.9803922], "hex": "#a8c7fa", "alpha": 0.08}},
     "error": {"$value": {"colorSpace": "srgb", "components": [1, 0.7058824, 0.6705882], "hex": "#ffb4ab"}},
+    "on-error": {"$value": {"colorSpace": "srgb", "components": [0.4117647, 0, 0.0196078], "hex": "#690005"}},
     "error-container": {"$value": {"colorSpace": "srgb", "components": [0.3764706, 0.0784314, 0.0627451], "hex": "#601410"}},
     "on-error-container": {"$value": {"colorSpace": "srgb", "components": [1, 0.854902, 0.8392157], "hex": "#ffdad6"}},
     "inverse-surface": {"$value": "{palette.neutral.200}"},

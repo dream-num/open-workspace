@@ -183,7 +183,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
           <div className="fm-templates">
             <button type="button" className="fm-template-card" disabled={busy} onClick={() => void handleCreateBlank()}>
               <div className="fm-template-preview">
-                <Plus size={36} color="#673ab7" />
+                <Plus size={36} color="currentColor" />
               </div>
               <span className="fm-template-title">{t("forms.home.blankForm")}</span>
               <span className="fm-template-sub">{t("forms.home.blankSubtitle")}</span>
@@ -200,8 +200,11 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
                   disabled={busy}
                   onClick={() => void handleCreateFromTemplate(tpl.id, tplName)}
                 >
-                  <div className="fm-template-preview" style={{ background: tpl.theme.backgroundColor }}>
-                    <ClipboardList size={32} color={tpl.theme.accentColor} />
+                  <div
+                    className="fm-template-preview"
+                    style={{ "--fm-tpl-bg": tpl.theme.backgroundColor, "--fm-tpl-accent": tpl.theme.accentColor } as CSSProperties}
+                  >
+                    <ClipboardList size={32} color="currentColor" />
                   </div>
                   <span className="fm-template-title">{tplName}</span>
                   <span className="fm-template-sub">{tplSub}</span>

@@ -45,6 +45,14 @@ export function PublishDialog({ form, onUpdated, onClose }: PublishDialogProps) 
     void formsApi.listDepartments().then(setDepartments).catch(() => undefined);
   }, []);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   const selectedTokens = idList.split(",").map((s) => s.trim()).filter(Boolean);
   const addTargetId = (id: string, label?: string) => {
     if (!id) return;
@@ -115,7 +123,15 @@ export function PublishDialog({ form, onUpdated, onClose }: PublishDialogProps) 
     : `${window.location.origin}/#/forms/${form.id}/respond`;
 
   return (
-    <div className="fm-dialog-backdrop" role="dialog" aria-modal="true" aria-label={t("forms.publish.title")}>
+    <div
+      className="fm-dialog-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("forms.publish.title")}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="fm-dialog">
         <div className="fm-dialog-head">
           <h2>{t("forms.publish.title")}</h2>

@@ -5,6 +5,48 @@ import { MessagesSquare } from "@open-workspace/client-core/ui/icons";
 
 registerMessages("chat", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
+const capability = (id: string) => id;
+const UNREAD_CAPABILITY = capability("chat.unread.get");
+const CAPABILITY_CACHE_TTL_MS = 20_000;
+
+let unreadReadyCache: { ready: boolean; expiresAt: number } | null = null;
+let unreadReadyInFlight: Promise<boolean> | null = null;
+
+async function isUnreadReady(): Promise<boolean> {
+  const now = Date.now();
+  if (unreadReadyCache && now < unreadReadyCache.expiresAt) return unreadReadyCache.ready;
+  if (unreadReadyInFlight) return unreadReadyInFlight;
+  const pending = (async () => {
+    const { routes } = await import("@open-workspace/core/api");
+    const res = await fetch(routes.capabilities, { cache: "no-store" });
+    if (!res.ok) {
+      unreadReadyCache = null;
+      return false;
+    }
+    const catalog: unknown = await res.json();
+    if (!Array.isArray(catalog)) {
+      unreadReadyCache = null;
+      return false;
+    }
+    const unread = catalog.find(
+      (entry): entry is { id: string; availability?: { state?: string } } =>
+        Boolean(entry && typeof entry === "object" && (entry as { id?: unknown }).id === UNREAD_CAPABILITY),
+    );
+    const ready = unread?.availability?.state === "ready";
+    unreadReadyCache = { ready, expiresAt: Date.now() + CAPABILITY_CACHE_TTL_MS };
+    return ready;
+  })()
+    .catch(() => {
+      unreadReadyCache = null;
+      return false;
+    })
+    .finally(() => {
+      if (unreadReadyInFlight === pending) unreadReadyInFlight = null;
+    });
+  unreadReadyInFlight = pending;
+  return pending;
+}
+
 /**
  * Chat: direct messages, group conversations and spaces, laid out as Google Chat (docs/ui/chat.md). The page and
  * everything it needs load when Chat is opened (CHAT-123); the launcher's count asks the server on its own.
@@ -26,15 +68,12 @@ export const chat: AppManifest = {
   },
   // Conversations with something unread, each once, muted ones not (CHAT-031, CAT-14).
   count: async () => {
-    const capability = (id: string) => id;
-    const unreadId = capability("chat.unread.get");
-    const { routes } = await import("@open-workspace/core/api");
-    const catalog = await fetch(routes.capabilities, { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() as Promise<{ id: string; availability?: { state?: string } }[]> : []))
-      .catch(() => []);
-    const unread = catalog.find((entry) => entry.id === unreadId);
-    if (unread && unread.availability?.state !== "ready") return 0;
-    const { callCapability } = await import("@open-workspace/client-core/capabilities");
-    return (await callCapability<{ conversations: number }>(unreadId)).conversations;
+    if (!(await isUnreadReady())) return 0;
+    try {
+      const { callCapability } = await import("@open-workspace/client-core/capabilities");
+      return (await callCapability<{ conversations: number }>(UNREAD_CAPABILITY)).conversations;
+    } catch {
+      return 0;
+    }
   },
 };

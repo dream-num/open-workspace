@@ -114,6 +114,7 @@ test.describe("UI polish, layout & interactive health audit", () => {
   test.beforeEach(resetOrganizationLanguage);
   test.beforeEach(resetPreferences);
   test.afterEach(resetPreferences);
+  test.afterEach(startEmpty);
 
   test("end-user apps load cleanly with working interactive controls, aligned layouts, and dark mode", async ({ page }) => {
     test.setTimeout(120_000);
@@ -166,11 +167,11 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await assertNoOverflowOrRawKeys(page, "Calendar");
       const calCheck = page.locator(".cal-list input[type='checkbox']").first();
       const doneCheck = page.locator(".cal-show-done input[type='checkbox']");
-      if (await calCheck.isVisible() && await doneCheck.isVisible()) {
-        const a = await calCheck.boundingBox();
-        const b = await doneCheck.boundingBox();
-        expect(Math.abs((a?.x ?? 0) - (b?.x ?? 0)), "Completed tasks checkbox should align with My calendars").toBeLessThanOrEqual(2);
-      }
+      await expect(calCheck).toBeVisible();
+      await expect(doneCheck).toBeVisible();
+      const a = await calCheck.boundingBox();
+      const b = await doneCheck.boundingBox();
+      expect(Math.abs((a?.x ?? 0) - (b?.x ?? 0)), "Completed tasks checkbox should align with My calendars").toBeLessThanOrEqual(2);
 
       await page.goto("/#/calendar/tasks");
       await expect(page.getByRole("button", { name: /Add a task/i })).toBeVisible();
@@ -213,11 +214,11 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await page.getByRole("button", { name: /New template/i }).click();
       const minInput = page.locator(".ap-designer-section input[type='number']").first();
       const maxInput = page.locator(".ap-designer-section input[type='number']").nth(1);
-      if (await minInput.isVisible() && await maxInput.isVisible()) {
-        const minRect = await minInput.boundingBox();
-        const maxRect = await maxInput.boundingBox();
-        expect((minRect?.x ?? 0) + (minRect?.width ?? 0), "Min value input must not overlap Max value input").toBeLessThanOrEqual((maxRect?.x ?? 0) + 1);
-      }
+      await expect(minInput).toBeVisible();
+      await expect(maxInput).toBeVisible();
+      const minRect = await minInput.boundingBox();
+      const maxRect = await maxInput.boundingBox();
+      expect((minRect?.x ?? 0) + (minRect?.width ?? 0), "Min value input must not overlap Max value input").toBeLessThanOrEqual((maxRect?.x ?? 0) + 1);
 
       await page.getByRole("button", { name: /New request/i }).first().click();
       await expect(page.locator(".ap-modal")).toBeVisible();
@@ -225,9 +226,21 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await expect(page.locator(".ap-modal")).toHaveCount(0);
 
       // 5. Mail, Meet, Contacts, Flows, Sites, Copilot, Agent, Settings, My Learning, Notifications
-      for (const route of ["#/mail", "#/meet", "#/contacts", "#/flows", "#/sites", "#/copilot", "#/agent", "#/settings", "#/my-learning", "#/notifications"]) {
+      const endUserChecks: Array<[string, () => ReturnType<Page["locator"]>]> = [
+        ["#/mail", () => page.getByRole("heading", { name: /Mail is not set up|Inbox/i }).first()],
+        ["#/meet", () => page.getByRole("button", { name: /New meeting/i }).first()],
+        ["#/contacts", () => page.getByRole("button", { name: /Create contact/i }).first()],
+        ["#/flows", () => page.getByRole("heading", { name: "Discover", exact: true })],
+        ["#/sites", () => page.getByText("Start a new site").first()],
+        ["#/copilot", () => page.getByRole("button", { name: /New conversation/i })],
+        ["#/agent", () => page.locator("h1.ag-name, #ag-now").first()],
+        ["#/settings", () => page.getByRole("heading", { name: "Language and region" })],
+        ["#/my-learning", () => page.getByRole("heading", { name: "What of my work was used for learning" })],
+        ["#/notifications", () => page.getByRole("region", { name: "Notifications" })],
+      ];
+      for (const [route, ready] of endUserChecks) {
         await page.goto(`/${route}`);
-        await page.waitForTimeout(250);
+        await expect(ready()).toBeVisible();
         await assertNoOverflowOrRawKeys(page, route);
       }
 
@@ -261,11 +274,13 @@ test.describe("UI polish, layout & interactive health audit", () => {
 
     try {
       // 1. Groups App & Chat App
-      for (const route of ["#/groups", "#/chat"]) {
-        await hedy.goto(`${ACCOUNTS_PAGE}/${route}`);
-        await hedy.waitForTimeout(300);
-        await assertNoOverflowOrRawKeys(hedy, route);
-      }
+      await hedy.goto(`${ACCOUNTS_PAGE}/#/groups`);
+      await expect(hedy.getByRole("heading", { name: "Groups", exact: true })).toBeVisible();
+      await assertNoOverflowOrRawKeys(hedy, "#/groups");
+
+      await hedy.goto(`${ACCOUNTS_PAGE}/#/chat`);
+      await expect(hedy.getByRole("button", { name: /New chat/i })).toBeVisible();
+      await assertNoOverflowOrRawKeys(hedy, "#/chat");
 
       // 2. Admin Home (1440x900, 1280x800, dark mode)
       await hedy.goto(`${ACCOUNTS_PAGE}/#/admin`);
@@ -298,10 +313,9 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await hedy.goto(`${ACCOUNTS_PAGE}/#/admin/p/console.roles`);
       await expect(hedy.getByRole("heading", { name: "Admin roles", exact: true })).toBeVisible();
       const allPrivChip = hedy.locator(".og-dept-badge.primary").first();
-      if (await allPrivChip.isVisible()) {
-        const box = await allPrivChip.boundingBox();
-        expect(box && box.height, "All privileges badge must stay compact").toBeLessThanOrEqual(28);
-      }
+      await expect(allPrivChip).toBeVisible();
+      const chipBox = await allPrivChip.boundingBox();
+      expect(chipBox && chipBox.height, "All privileges badge must stay compact").toBeLessThanOrEqual(28);
 
       // 5. Admin Storage: verify unit selects do not overlap adjacent inputs & Save button has GM3 pill styling
       await hedy.goto(`${ACCOUNTS_PAGE}/#/admin/p/console.storage`);
@@ -330,17 +344,19 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await expect(hedy.getByRole("heading", { name: "Knowledge", exact: true })).toBeVisible();
       await assertNoOverflowOrRawKeys(hedy, "Admin Knowledge");
       const ocrBtn = hedy.getByRole("button", { name: /Test OCR/i });
-      if (await ocrBtn.isVisible()) {
-        const box = await ocrBtn.boundingBox();
-        expect(box && box.width, "Test OCR button should be auto-width, not stretched full-width").toBeLessThan(300);
-      }
+      await expect(ocrBtn).toBeVisible();
+      const ocrBox = await ocrBtn.boundingBox();
+      expect(ocrBox && ocrBox.width, "Test OCR button should be auto-width, not stretched full-width").toBeLessThan(300);
 
       // 7. Admin AI Models: cycle every tab cleanly
       await hedy.goto(`${ACCOUNTS_PAGE}/#/admin/p/models.ai`);
       await expect(hedy.getByRole("heading", { name: "AI models", exact: true })).toBeVisible();
       for (const tabName of ["Connections", "Models", "Features", "Policies", "Usage", "Learning", "Releases"]) {
-        await hedy.getByRole("tab", { name: new RegExp(tabName, "i") }).click();
-        await hedy.waitForTimeout(200);
+        const tab = hedy.getByRole("tab", { name: new RegExp(tabName, "i") });
+        await tab.click();
+        await expect(tab).toHaveAttribute("aria-selected", "true");
+        await expect(hedy.locator(".ad-main [role='status']", { hasText: /Loading/i })).toHaveCount(0);
+        await expect(hedy.locator(".ad-main section, .ad-main .ad-card, .ad-main table").first()).toBeVisible();
         await assertNoOverflowOrRawKeys(hedy, `AI Models › ${tabName}`);
       }
 
@@ -367,9 +383,13 @@ test.describe("UI polish, layout & interactive health audit", () => {
         "#/admin/p/automation.datasync",
         "#/admin/p/console.brand",
       ];
+      let prevAdminHeading = "AI models";
       for (const route of adminRoutes) {
         await hedy.goto(`${ACCOUNTS_PAGE}/${route}`);
-        await hedy.waitForTimeout(250);
+        const heading = hedy.locator(".ad-main h1").first();
+        await expect(heading).toBeVisible();
+        await expect(heading).not.toHaveText(prevAdminHeading);
+        prevAdminHeading = (await heading.innerText()).trim();
         await assertNoOverflowOrRawKeys(hedy, route);
       }
 

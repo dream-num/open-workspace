@@ -102,6 +102,7 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 .og-dept-head-chip small { color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-12); }
 .og-dept-badge { display: inline-flex; align-items: center; gap: 4px; min-height: 0; padding: 2px 8px; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); white-space: nowrap; cursor: default; }
 .og-dept-badge.primary { min-height: 0; padding: 2px 8px; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); cursor: default; }
+.og-dept-badge.primary:hover:not(:disabled) { background: var(--ow-color-primary-container); box-shadow: none; }
 .og-dept-badge.archived { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
 .og-dept-checklist { max-height: 220px; overflow-y: auto; display: grid; gap: 6px; padding: 8px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
 .og-dept-checklist .og-check { margin-bottom: 0; }

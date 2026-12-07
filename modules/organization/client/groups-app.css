@@ -158,6 +158,10 @@
   color: var(--ow-color-on-primary-container);
   cursor: default;
 }
+.grp-badge.primary:hover:not(:disabled) {
+  background: var(--ow-color-primary-container);
+  box-shadow: none;
+}
 .grp-badge.warning {
   background: var(--ow-color-warning-container);
   color: var(--ow-color-on-warning-container);

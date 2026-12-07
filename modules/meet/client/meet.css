@@ -211,7 +211,7 @@
 .mc-group > .mc-button { position: absolute; top: 0; right: 0; width: 48px; border-radius: 24px; }
 .mc-settings { display: flex; align-items: center; width: 40px; height: 48px; padding: 0 0 0 10px; border: 0; border-radius: 24px 0 0 24px; background: #282a2c; color: #e3e3e3; }
 .mc-settings:hover:not(:disabled) { background: #3c4043; }
-.mc-group .mc-menu { position: absolute; bottom: 56px; inset-inline-start: 0; left: auto; transform: none; z-index: 30; min-width: 280px; max-width: 360px; padding: 8px 0; border-radius: var(--ow-radius-12); background: var(--ow-color-surface); color: var(--ow-color-on-surface); box-shadow: var(--ow-elevation-menu); }
+.mc-group .mc-menu { position: absolute; bottom: 56px; inset-inline: 0 auto; transform: none; z-index: 30; min-width: 280px; max-width: 360px; padding: 8px 0; border-radius: var(--ow-radius-12); background: var(--ow-color-surface); color: var(--ow-color-on-surface); box-shadow: var(--ow-elevation-menu); }
 .mc-menu h3 { margin: 0; padding: 8px 16px 4px; font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
 .mc-menu [role=menuitemradio] { display: flex; align-items: center; gap: 12px; width: 100%; height: var(--ow-control-height-48); padding: 0 16px; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .mc-menu [role=menuitemradio]:hover, .mc-menu [role=menuitemradio]:focus-visible { background: var(--ow-color-state-hover); }

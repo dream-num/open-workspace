@@ -375,6 +375,34 @@
   background: var(--fm-accent, var(--ow-color-tertiary));
 }
 
+:root[data-theme="dark"] .fm-btn-primary {
+  background: var(--fm-accent, var(--ow-color-tertiary-container));
+  border-color: transparent;
+  color: var(--ow-color-on-avatar);
+}
+
+:root[data-theme="dark"] .fm-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background: var(--fm-accent, var(--ow-color-tertiary-container));
+}
+
+.fm-home .fm-btn-primary,
+.fm-ai-bar .fm-btn-primary,
+:root[data-theme="dark"] .fm-home .fm-btn-primary,
+:root[data-theme="dark"] .fm-ai-bar .fm-btn-primary {
+  background: var(--ow-color-primary);
+  border-color: transparent;
+  color: var(--ow-color-on-primary);
+}
+
+.fm-home .fm-btn-primary:hover:not(:disabled),
+.fm-ai-bar .fm-btn-primary:hover:not(:disabled),
+:root[data-theme="dark"] .fm-home .fm-btn-primary:hover:not(:disabled),
+:root[data-theme="dark"] .fm-ai-bar .fm-btn-primary:hover:not(:disabled) {
+  background: var(--ow-color-primary);
+  filter: brightness(0.94);
+}
+
 .fm-btn-danger {
   color: var(--ow-color-error);
   border-color: color-mix(in srgb, var(--ow-color-error) 45%, transparent);
@@ -543,6 +571,12 @@
 .fm-scale-btn.active {
   background: var(--fm-accent, var(--ow-color-tertiary));
   border-color: var(--fm-accent, var(--ow-color-tertiary));
+  color: var(--ow-color-on-avatar);
+}
+
+:root[data-theme="dark"] .fm-scale-btn.active {
+  background: var(--fm-accent, var(--ow-color-tertiary-container));
+  border-color: var(--fm-accent, var(--ow-color-tertiary-container));
   color: var(--ow-color-on-avatar);
 }
 

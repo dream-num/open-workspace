@@ -127,6 +127,7 @@ div.md-row-actions { display: flex; justify-content: flex-end; gap: 8px; white-s
 .md-mine-page .ad-button.primary { border-color: var(--ow-color-primary); background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .md-mine-page .ad-button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); box-shadow: var(--ow-elevation-control); }
 .md-mine-page .ad-button:disabled { opacity: .45; cursor: default; }
-.md-mine-page .ad-table { width: 100%; border-collapse: collapse; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); overflow: hidden; background: var(--ow-color-surface); font-size: var(--ow-font-size-13); }
+.md-mine-page .ad-table { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); overflow: hidden; background: var(--ow-color-surface); font-size: var(--ow-font-size-13); }
 .md-mine-page .ad-table th, .md-mine-page .ad-table td { padding: 10px 14px; border-block-end: 1px solid var(--ow-color-outline-variant); text-align: start; }
+.md-mine-page .ad-table tbody tr:last-child td { border-block-end: 0; }
 .md-mine-page .ad-table th { background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant); font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-12); }

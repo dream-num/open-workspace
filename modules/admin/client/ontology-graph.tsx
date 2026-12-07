@@ -211,7 +211,7 @@ export default function OntologyGraph({
       const sy = from.y + from.h / 2;
       const ex = to.x + to.w;
       const ey = to.y + to.h / 2;
-      const bulge = 34 + Math.min(48, Math.abs(ey - sy) * 0.18) + sameColSlot * 18;
+      const bulge = 34 + Math.min(48, Math.abs(ey - sy) * 0.18) + (sameColSlot % 4) * 18;
       return {
         d: `M ${sx} ${sy} C ${sx + bulge} ${sy}, ${ex + bulge} ${ey}, ${ex} ${ey}`,
         midX: sx + bulge * 0.78,
@@ -311,13 +311,17 @@ export default function OntologyGraph({
           {(() => {
             const laneSlots = new Map<string, number>();
             return graph.edges.map((edge) => {
+              const isSelfLoop = edge.from === edge.to;
               const fromPos = layout.nodes.get(edge.from);
               const toPos = layout.nodes.get(edge.to);
-              const bucket = fromPos && toPos
-                ? `${Math.min(fromPos.colIndex, toPos.colIndex)}-${Math.max(fromPos.colIndex, toPos.colIndex)}`
-                : "other";
-              const slot = laneSlots.get(bucket) ?? 0;
-              laneSlots.set(bucket, slot + 1);
+              let slot = 0;
+              if (!isSelfLoop) {
+                const bucket = fromPos && toPos
+                  ? `${Math.min(fromPos.colIndex, toPos.colIndex)}-${Math.max(fromPos.colIndex, toPos.colIndex)}`
+                  : "other";
+                slot = laneSlots.get(bucket) ?? 0;
+                laneSlots.set(bucket, slot + 1);
+              }
               const geom = edgePath(edge, slot);
               if (!geom) return null;
               const isSelected = selectedEdgeKey === edge.edgeKey || selectedId === edge.id || selectedId === edge.from || selectedId === edge.to;

@@ -28,5 +28,5 @@
 .aiops-plan-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .aiops-explain-box { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); display: flex; flex-direction: column; gap: 6px; font-size: var(--ow-font-size-13); }
 .aiops-explain-layers { margin: 4px 0 0; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 3px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
-.aiops-button-danger { border-color: var(--ow-color-error); background: var(--ow-color-error); color: var(--ow-color-on-primary); }
+.aiops-button-danger { border-color: var(--ow-color-error); background: var(--ow-color-error); color: var(--ow-color-on-error, var(--ow-color-on-primary)); }
 .aiops-button-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-error) 88%, var(--ow-color-on-surface)); }

@@ -11,7 +11,9 @@ import type { RegionPolicyService, ResidencyAction, ResidencyTarget } from "@ope
 import type { Calls } from "./calls.ts";
 import { memoryModels } from "./memory.ts";
 import { policyCapabilitiesOf } from "./policies.ts";
-import { SandboxCapabilityDispatcher, SandboxSideEffectRecorder } from "./process-ops.ts";
+import { createProcessOpsService, SandboxCapabilityDispatcher, SandboxSideEffectRecorder } from "./process-ops.ts";
+import { memoryProcessOps } from "./process-ops-repository.ts";
+import { memoryLearning } from "./learning-repository.ts";
 import { budgetOf, monthStart, organizationPolicy, policyKeys, policySettings } from "./policy.ts";
 import type { ModelConnection, ModelEntry } from "./repository.ts";
 
@@ -214,6 +216,74 @@ test("Part M.4 SandboxCapabilityDispatcher intercepts side effects, serves reads
   // Network connection restriction allows only release's declared connections
   assert.doesNotThrow(() => dispatcher.assertModelConnectionAllowed("conn-release-1"));
   assert.throws(() => dispatcher.assertModelConnectionAllowed("conn-unrelated"), /blocked network access/);
+});
+
+test("Part M.5 automated guardrail scheduler (`checkAllActiveRollouts`) respects Emergency Stop and rolls back on breach", async () => {
+  const { configuration, models } = setUp();
+  const repo = memoryProcessOps();
+  const learningRepo = memoryLearning();
+  let emergencyActive = true;
+  const alerted: string[] = [];
+  const svc = createProcessOpsService({
+    repository: repo,
+    modelsRepository: models,
+    learningRepository: learningRepo,
+    rolesPort: {
+      registerReleaseResolver: () => () => {},
+      resolveBindingForCall: async () => ({ source: "none", roleKind: "chat", followsRole: true, fallbacks: [] }),
+      listRoles: async () => [],
+    },
+    configuration,
+    audit: { add: async () => {}, list: async () => [] } as never,
+    notifications: {
+      catalog: () => {},
+      notify: async (_ctx, req) => { alerted.push(...req.recipients); return { told: req.recipients }; },
+      withdraw: async () => {},
+    },
+    attentionMetrics: () => ({
+      guardrailSummary: async () => ({
+        p0PerPersonPerDay: 2.5,
+        discardRate: 0.6,
+        avgTimeToDecisionMs: 90_000,
+        cardConfirmRate: 0.2,
+        escalationRate: 0.5,
+        detailOpenRate: 0.1,
+        sampleCount: 20,
+      }),
+    }),
+    emergencyStop: () => ({
+      isActive: async () => emergencyActive,
+      get: async () => ({ active: emergencyActive }) as never,
+    }),
+    declaredUses: new Map(),
+    now: () => NOW,
+  });
+
+  await repo.putAiRelease({
+    id: "rel-sched-1", workspace: "default", versionNumber: 1, name: "Sched Rel", description: "",
+    status: "rolling_out",
+    config: { roles: {}, useOverrides: {}, taskOverrides: {}, skills: {}, prompts: {}, secretaryRules: {}, pendingChangePolicy: {}, attentionPolicy: {}, softwareVersion: "0.1.0" },
+    createdBy: "ada", createdAt: NOW - 10_000,
+  });
+  await repo.putReleaseRollout({
+    id: "roll-sched-1", workspace: "default", releaseId: "rel-sched-1", mode: "department", departmentIds: ["dept-eng"],
+    guardrails: { maxEscalationRate: 0.2 }, status: "active", startedBy: "ada", startedAt: NOW - 5_000,
+  });
+
+  // Under Emergency Stop, scheduler tick skips the workspace cleanly
+  const paused = await svc.checkAllActiveRollouts();
+  assert.equal(paused.checked, 0);
+  assert.equal(paused.breached, 0);
+  assert.equal((await repo.getReleaseRollout("default", "roll-sched-1"))?.status, "active");
+
+  // Once Emergency Stop is lifted, scheduler tick detects the K.9 breach, rolls back, and sends P0 alert to ada!
+  emergencyActive = false;
+  const ran = await svc.checkAllActiveRollouts();
+  assert.equal(ran.checked, 1);
+  assert.equal(ran.breached, 1);
+  assert.equal((await repo.getReleaseRollout("default", "roll-sched-1"))?.status, "rolled_back");
+  assert.equal((await repo.getAiRelease("default", "rel-sched-1"))?.status, "rolled_back");
+  assert.deepEqual(alerted, ["ada"]);
 });
 
 test("unset meeting/space budgets share ownWorkMonthlyLimit with onItsOwn across budgetOf and concurrent reserveBudget (AGH-031, B3)", async () => {

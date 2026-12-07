@@ -340,6 +340,18 @@ export const models: ServerModule = {
     const speech = reading({ models: calls.service, uses, configuration });
     const voice = serveVoice(context, { calls, uses, repository, configuration, audit, tidies: tidy.on });
     services.provide(MODELS, calls.service);
+    // Periodic Part M.5 automated guardrail evaluator (skipped when worker is off or Emergency Stop is active).
+    let guardrailRunning = false;
+    const guardrailTimer = config.worker !== "off"
+      ? setInterval(() => {
+        if (guardrailRunning) return;
+        guardrailRunning = true;
+        void processOps.checkAllActiveRollouts()
+          .catch(() => undefined)
+          .finally(() => { guardrailRunning = false; });
+      }, 60_000)
+      : undefined;
+    guardrailTimer?.unref();
     // Each connection's queue is there before a task of it is taken, also one left over from before a restart.
     // Features are introduced before anything is served, followed by Part R's one-time use-to-role reconciliation.
     const ready = repository.connections()
@@ -361,7 +373,10 @@ export const models: ServerModule = {
         ...processOps.capabilities,
         ...learningLoop.capabilities,
       ],
-      close: () => voice.close(),
+      close: () => {
+        if (guardrailTimer) clearInterval(guardrailTimer);
+        voice.close();
+      },
     }));
   },
 };

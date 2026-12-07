@@ -37,6 +37,10 @@ export const NOTIFICATIONS = token<Notifications>("workspace.notifications", "te
 export interface AttentionGuardrailSummary {
   p0PerPersonPerDay: number;
   discardRate: number;
+  avgTimeToDecisionMs: number | null;
+  cardConfirmRate: number;
+  escalationRate: number;
+  detailOpenRate: number;
   sampleCount: number;
 }
 

@@ -1947,4 +1947,93 @@ for (const engine of engines) {
       assert.equal(polRes.budget.replayLimitMicros, 10_000_000);
       assert.equal(typeof polRes.budget.meters.replay, "number");
     });
+
+  test(`${engine}: Part M.5 all 6 M.2 process & all 6 K.9 attention guardrail metrics trigger auto-rollback`,
+    { skip: needsPostgres(engine), timeout: 90_000 }, async (context) => {
+      const ws = await setupWorkspace(context, engine);
+      const { ada, ok, privateConn, sales, eng } = ws;
+
+      const proc = (await ok<{ process: ProcessCatalogEntry }>("models.process.register", {
+        slug: "invoice-triage",
+        name: "Invoice Triage",
+        steps: [{ id: "s1", name: "Triage", app: "approvals", transitionsTo: [] }],
+      }, ada)).process;
+
+      const makeReplayPassedRelease = async (name: string) => {
+        const rel = (await ok<{ release: AiReleaseRecord }>("models.release.propose", {
+          name,
+          changes: { roles: { chat: { model: { connection: privateConn.id, model: "candidate-v2" } } } },
+        }, ada)).release;
+        await ok("models.release.replay", { releaseId: rel.id, processSlugs: ["expense-claim"] }, ada);
+        return rel;
+      };
+
+      // 1. Test extended M.2 guardrails: maxCostPerCaseUsd, minSatisfactionScore, minCasesPerPersonPerWeek
+      const relM2 = await makeReplayPassedRelease("M.5 Extended M.2 Guardrails");
+      const rollM2 = (await ok<{ rollout: ReleaseRolloutRecord }>("models.release.rollout", {
+        releaseId: relM2.id,
+        mode: "department",
+        departmentIds: [sales.id],
+        guardrails: {
+          processSlug: "invoice-triage",
+          maxCostPerCaseUsd: 0.01,
+          minSatisfactionScore: 4.0,
+          minCasesPerPersonPerWeek: 10,
+        },
+      }, ada)).rollout;
+
+      const t0 = Date.now() + 10;
+      await ok("models.process.instance.record", {
+        processId: proc.id,
+        correlationId: "inv-cost-breach-1",
+        departmentId: sales.id,
+        startedAt: t0,
+        completedAt: t0 + 1000,
+        reworkCount: 0,
+        modelCostUsd: 0.25,
+        satisfactionScore: 2.0,
+        outcome: "completed",
+      }, ada);
+
+      const m2Check = await ok<{ breached: number; rollbacks: { reason: string; p0Notified: string[] }[] }>(
+        "models.release.guardrails.check", { rolloutId: rollM2.id }, ada,
+      );
+      assert.equal(m2Check.breached, 1, "Extended M.2 guardrails must breach");
+      assert.match(m2Check.rollbacks[0]!.reason, /cost per case/i);
+      assert.match(m2Check.rollbacks[0]!.reason, /satisfaction score/i);
+      assert.match(m2Check.rollbacks[0]!.reason, /throughput/i);
+      assert.ok(m2Check.rollbacks[0]!.p0Notified.includes("ada"));
+
+      // 2. Test extended K.9 attention guardrails: maxTimeToDecisionMs, minCardConfirmRate, maxEscalationRate, minDetailOpenRate
+      const relK9 = await makeReplayPassedRelease("M.5 Extended K.9 Guardrails");
+      const rollK9 = (await ok<{ rollout: ReleaseRolloutRecord }>("models.release.rollout", {
+        releaseId: relK9.id,
+        mode: "department",
+        departmentIds: [eng.id],
+        guardrails: {
+          maxTimeToDecisionMs: 30_000,
+          minCardConfirmRate: 0.7,
+          maxEscalationRate: 0.1,
+          minDetailOpenRate: 0.2,
+        },
+      }, ada)).rollout;
+
+      const k9Check = await ok<{ breached: number; rollbacks: { reason: string; p0Notified: string[] }[] }>(
+        "models.release.guardrails.check", {
+          rolloutId: rollK9.id,
+          attentionMetrics: {
+            avgTimeToDecisionMs: 120_000,
+            cardConfirmRate: 0.3,
+            escalationRate: 0.45,
+            detailOpenRate: 0.05,
+          },
+        }, ada,
+      );
+      assert.equal(k9Check.breached, 1, "Extended K.9 attention guardrails must breach");
+      assert.match(k9Check.rollbacks[0]!.reason, /time to decision/i);
+      assert.match(k9Check.rollbacks[0]!.reason, /card confirm rate/i);
+      assert.match(k9Check.rollbacks[0]!.reason, /escalation rate/i);
+      assert.match(k9Check.rollbacks[0]!.reason, /detail open rate/i);
+      assert.ok(k9Check.rollbacks[0]!.p0Notified.includes("ada"));
+    });
 }

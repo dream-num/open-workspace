@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { DEFAULT_DEIDENTIFICATION_RULES, type LearningAudience, type LearningSensitivityTag } from "@open-workspace/core/learning";
 import {
@@ -381,6 +381,8 @@ export interface ProcessOpsService {
     specialistOutput?: string;
     fallbackOutput?: string;
   }): Promise<void>;
+  /** Periodic Part M.5 scheduler hook evaluating all active rollouts across workspaces (skipped under Emergency Stop). */
+  checkAllActiveRollouts(): Promise<{ checked: number; breached: number }>;
 }
 
 const sandboxReleaseOverride = new AsyncLocalStorage<ReleaseModelOverride | undefined>();
@@ -1179,6 +1181,208 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         await skillsPort.restoreOrganizationSkills(workspace, parsedSkills, actorId);
       }
     }
+  }
+
+  type GuardrailAttentionInput = {
+    p0PerPersonPerDay?: number;
+    discardRate?: number;
+    avgTimeToDecisionMs?: number;
+    cardConfirmRate?: number;
+    escalationRate?: number;
+    detailOpenRate?: number;
+  };
+
+  /**
+   * Shared Part M.5 guardrail evaluator covering ALL 6 M.2 process outcome metrics AND ALL 6 K.9 attention metrics.
+   * Called both by `models.release.guardrails.check` and by the periodic automated guardrail scheduler.
+   */
+  async function evaluateGuardrails(
+    workspace: string,
+    context: ExecutionContext,
+    active: ReleaseRolloutRecord[],
+    explicitAttention?: GuardrailAttentionInput,
+  ) {
+    const allDepts = memberships?.listDepartments ? await memberships.listDepartments(workspace) : [];
+    const rollbacks: { rolloutId: string; releaseId: string; departmentIds: string[]; reason: string; p0Notified: string[] }[] = [];
+
+    for (const rollout of active) {
+      const g = rollout.guardrails;
+      const breaches: string[] = [];
+
+      const rolloutScope = new Set<string>();
+      for (const d of rollout.departmentIds) {
+        for (const sub of departmentSubtreeIds(allDepts, d)) rolloutScope.add(sub);
+      }
+
+      if (g.processSlug) {
+        const proc = await repository.getProcessBySlug(workspace, g.processSlug);
+        if (proc) {
+          // Only evaluate process instances started at or after rollout.startedAt within the rollout's department subtrees (Finding #7).
+          const instances = await repository.listProcessInstances(workspace, {
+            processId: proc.id,
+            from: rollout.startedAt,
+            limit: 2000,
+          });
+          const relevant = rolloutScope.size > 0
+            ? instances.filter((i) => i.departmentId !== undefined && rolloutScope.has(i.departmentId) && i.startedAt >= rollout.startedAt)
+            : instances.filter((i) => i.startedAt >= rollout.startedAt);
+          if (relevant.length > 0) {
+            const live = computeProcessMetricsRaw(relevant, Math.max(1, relevant.length), now());
+            if (g.minFirstPassYield !== undefined && live.firstPassYield < g.minFirstPassYield) {
+              breaches.push(`first-pass yield ${(live.firstPassYield * 100).toFixed(1)}% fell below guardrail ${(g.minFirstPassYield * 100).toFixed(1)}% on ${g.processSlug}`);
+            }
+            if (g.maxCycleTimeMs !== undefined && live.cycleTimeMs > g.maxCycleTimeMs) {
+              breaches.push(`cycle time ${live.cycleTimeMs}ms exceeded guardrail ${g.maxCycleTimeMs}ms on ${g.processSlug}`);
+            }
+            if (g.maxOverdueShare !== undefined && live.overdueShare > g.maxOverdueShare) {
+              breaches.push(`overdue share ${(live.overdueShare * 100).toFixed(1)}% exceeded guardrail ${(g.maxOverdueShare * 100).toFixed(1)}% on ${g.processSlug}`);
+            }
+            if (g.maxCostPerCaseUsd !== undefined && live.costPerCaseUsd > g.maxCostPerCaseUsd) {
+              breaches.push(`cost per case $${live.costPerCaseUsd.toFixed(4)} exceeded guardrail $${g.maxCostPerCaseUsd} on ${g.processSlug}`);
+            }
+            if (g.minSatisfactionScore !== undefined && live.satisfactionScore !== null && live.satisfactionScore < g.minSatisfactionScore) {
+              breaches.push(`satisfaction score ${live.satisfactionScore.toFixed(2)} fell below guardrail ${g.minSatisfactionScore} on ${g.processSlug}`);
+            }
+            if (g.minCasesPerPersonPerWeek !== undefined && live.casesPerPersonPerWeek < g.minCasesPerPersonPerWeek) {
+              breaches.push(`throughput ${live.casesPerPersonPerWeek.toFixed(2)} cases/person/week fell below guardrail ${g.minCasesPerPersonPerWeek} on ${g.processSlug}`);
+            }
+          }
+        }
+      }
+
+      // Pull live aggregate K.9 attention metrics (BP62) when caller did not pass explicit overrides.
+      const needsAttention = (
+        g.maxAttentionP0PerPersonPerDay !== undefined
+        || g.maxDiscardRate !== undefined
+        || g.maxTimeToDecisionMs !== undefined
+        || g.minCardConfirmRate !== undefined
+        || g.maxEscalationRate !== undefined
+        || g.minDetailOpenRate !== undefined
+      );
+      let effectiveAttention: GuardrailAttentionInput | undefined = explicitAttention;
+      if (!effectiveAttention && needsAttention) {
+        const liveAttention = await attentionMetrics?.()?.guardrailSummary({
+          workspace,
+          from: rollout.startedAt,
+          to: now(),
+          ...(rolloutScope.size > 0 ? { departmentIds: [...rolloutScope] } : {}),
+        }).catch(() => undefined);
+        if (liveAttention) {
+          effectiveAttention = {
+            p0PerPersonPerDay: liveAttention.p0PerPersonPerDay,
+            discardRate: liveAttention.discardRate,
+            ...(liveAttention.avgTimeToDecisionMs !== null ? { avgTimeToDecisionMs: liveAttention.avgTimeToDecisionMs } : {}),
+            cardConfirmRate: liveAttention.cardConfirmRate,
+            escalationRate: liveAttention.escalationRate,
+            detailOpenRate: liveAttention.detailOpenRate,
+          };
+        }
+      }
+
+      if (g.maxAttentionP0PerPersonPerDay !== undefined && effectiveAttention?.p0PerPersonPerDay !== undefined && effectiveAttention.p0PerPersonPerDay > g.maxAttentionP0PerPersonPerDay) {
+        breaches.push(`P0 rate ${effectiveAttention.p0PerPersonPerDay}/person/day exceeded guardrail ${g.maxAttentionP0PerPersonPerDay}`);
+      }
+      if (g.maxDiscardRate !== undefined && effectiveAttention?.discardRate !== undefined && effectiveAttention.discardRate > g.maxDiscardRate) {
+        breaches.push(`discard rate ${(effectiveAttention.discardRate * 100).toFixed(1)}% exceeded guardrail ${(g.maxDiscardRate * 100).toFixed(1)}%`);
+      }
+      if (g.maxTimeToDecisionMs !== undefined && effectiveAttention?.avgTimeToDecisionMs !== undefined && effectiveAttention.avgTimeToDecisionMs > g.maxTimeToDecisionMs) {
+        breaches.push(`time to decision ${effectiveAttention.avgTimeToDecisionMs}ms exceeded guardrail ${g.maxTimeToDecisionMs}ms`);
+      }
+      if (g.minCardConfirmRate !== undefined && effectiveAttention?.cardConfirmRate !== undefined && effectiveAttention.cardConfirmRate < g.minCardConfirmRate) {
+        breaches.push(`card confirm rate ${(effectiveAttention.cardConfirmRate * 100).toFixed(1)}% fell below guardrail ${(g.minCardConfirmRate * 100).toFixed(1)}%`);
+      }
+      if (g.maxEscalationRate !== undefined && effectiveAttention?.escalationRate !== undefined && effectiveAttention.escalationRate > g.maxEscalationRate) {
+        breaches.push(`escalation rate ${(effectiveAttention.escalationRate * 100).toFixed(1)}% exceeded guardrail ${(g.maxEscalationRate * 100).toFixed(1)}%`);
+      }
+      if (g.minDetailOpenRate !== undefined && effectiveAttention?.detailOpenRate !== undefined && effectiveAttention.detailOpenRate < g.minDetailOpenRate) {
+        breaches.push(`detail open rate ${(effectiveAttention.detailOpenRate * 100).toFixed(1)}% fell below guardrail ${(g.minDetailOpenRate * 100).toFixed(1)}%`);
+      }
+
+      if (breaches.length === 0) continue;
+
+      const reason = breaches.join("; ");
+      const ts = now();
+      let rel: AiReleaseRecord | undefined;
+      await repository.atomically(async (store) => {
+        rel = await store.getAiRelease(workspace, rollout.releaseId);
+        await store.putReleaseRollout({ ...rollout, status: "rolled_back", breachReason: reason, endedAt: ts });
+        const remaining = (await store.listReleaseRollouts(workspace, { releaseId: rollout.releaseId, status: "active" }))
+          .filter((r) => r.id !== rollout.id);
+        // Only mark release rolled_back once no other active rollouts remain for that release (Finding #7).
+        if (rel && remaining.length === 0) {
+          await store.putAiRelease({ ...rel, status: "rolled_back", rolledBackAt: ts });
+        }
+      });
+
+      let p0Notified: string[] = [];
+      if (notifications) {
+        const recipients = [rollout.startedBy].filter(Boolean);
+        if (recipients.length > 0) {
+          const sent = await notifications.notify(context, {
+            recipients,
+            app: "models",
+            category: "alert",
+            key: `models.release.guardrail:${rollout.id}`,
+            title: { id: "models.release.guardrail.breach.title", params: { release: rel?.name ?? rollout.releaseId } },
+            body: { id: "models.release.guardrail.breach.body", params: { reason } },
+            link: "/#/admin/p/models.ai/releases",
+            resource: { type: "models.release", id: rollout.releaseId },
+            actor: context.actor.id,
+            includeActor: true,
+            urgency: "high",
+            attention: {
+              kind: "models.release.guardrail.breach",
+              level: "P0",
+              levelReason: `Release guardrail breached: ${reason}`,
+              decision: false,
+              secondLevelLinks: [{ kind: "other", label: "Open AI releases in Admin", href: "/#/admin/p/models.ai/releases" }],
+            },
+          }).catch(() => ({ told: [] as string[] }));
+          p0Notified = sent.told;
+        }
+      }
+
+      await writeAudit(context, "models.release.guardrails.check", { resource: { workspace, type: "models.release", id: rollout.releaseId } });
+      await publishEvent(context, "models.release.rolledback", {
+        releaseId: rollout.releaseId,
+        rolloutId: rollout.id,
+        automatic: true,
+        reason,
+      }, rollout.releaseId);
+      rollbacks.push({ rolloutId: rollout.id, releaseId: rollout.releaseId, departmentIds: rollout.departmentIds, reason, p0Notified });
+    }
+
+    return { checked: active.length, breached: rollbacks.length, rollbacks };
+  }
+
+  /** Automated Part M.5 scheduler tick: checks all active rollouts across workspaces, skipping any under Emergency Stop. */
+  async function checkAllActiveRollouts(): Promise<{ checked: number; breached: number }> {
+    const allActive = await repository.listAllActiveReleaseRollouts();
+    if (allActive.length === 0) return { checked: 0, breached: 0 };
+    const byWorkspace = new Map<string, ReleaseRolloutRecord[]>();
+    for (const rollout of allActive) {
+      const list = byWorkspace.get(rollout.workspace) ?? [];
+      list.push(rollout);
+      byWorkspace.set(rollout.workspace, list);
+    }
+    let checked = 0;
+    let breached = 0;
+    for (const [workspace, rollouts] of byWorkspace.entries()) {
+      if (await emergencyStop?.()?.isActive(workspace).catch(() => false)) {
+        continue;
+      }
+      const sysContext: ExecutionContext = {
+        workspace,
+        actor: SYSTEM_ACTOR,
+        scopes: ["read", "write", "admin"],
+        channel: "automation",
+        requestId: randomUUID(),
+      };
+      const res = await evaluateGuardrails(workspace, sysContext, rollouts);
+      checked += res.checked;
+      breached += res.breached;
+    }
+    return { checked, breached };
   }
 
   /** Helper: resolves organization member pool and department headcounts for Part S.1 suppression. */
@@ -3233,8 +3437,15 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
               minFirstPassYield: { type: "number", minimum: 0, maximum: 1 },
               maxCycleTimeMs: { type: "integer", minimum: 1 },
               maxOverdueShare: { type: "number", minimum: 0, maximum: 1 },
+              maxCostPerCaseUsd: { type: "number", minimum: 0 },
+              minSatisfactionScore: { type: "number", minimum: 0, maximum: 5 },
+              minCasesPerPersonPerWeek: { type: "number", minimum: 0 },
               maxAttentionP0PerPersonPerDay: { type: "number", minimum: 0 },
               maxDiscardRate: { type: "number", minimum: 0, maximum: 1 },
+              maxTimeToDecisionMs: { type: "integer", minimum: 1 },
+              minCardConfirmRate: { type: "number", minimum: 0, maximum: 1 },
+              maxEscalationRate: { type: "number", minimum: 0, maximum: 1 },
+              minDetailOpenRate: { type: "number", minimum: 0, maximum: 1 },
             },
           },
           ab: {
@@ -3355,12 +3566,12 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
 
     cap<{
       rolloutId?: string;
-      attentionMetrics?: { p0PerPersonPerDay?: number; discardRate?: number };
+      attentionMetrics?: GuardrailAttentionInput;
     }>({
       ...write,
       id: "models.release.guardrails.check",
       acts: [{ act: "run_once", resource: "models.release" }],
-      description: "Checks live M.2 process measures and K.9 attention measures against active release rollout guardrails. On any breach, automatically stops the rollout, rolls back the department in one step, and sends a P0 alert to the initiating administrator.",
+      description: "Checks all 6 live M.2 process outcome measures and all 6 K.9 attention measures against active release rollout guardrails. On any breach, automatically stops the rollout, rolls back the department in one step, and sends a P0 alert to the initiating administrator.",
       input: {
         type: "object",
         additionalProperties: false,
@@ -3372,6 +3583,10 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
             properties: {
               p0PerPersonPerDay: { type: "number", minimum: 0 },
               discardRate: { type: "number", minimum: 0, maximum: 1 },
+              avgTimeToDecisionMs: { type: "integer", minimum: 0 },
+              cardConfirmRate: { type: "number", minimum: 0, maximum: 1 },
+              escalationRate: { type: "number", minimum: 0, maximum: 1 },
+              detailOpenRate: { type: "number", minimum: 0, maximum: 1 },
             },
           },
         },
@@ -3390,126 +3605,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       const active = input.rolloutId
         ? [await repository.getReleaseRollout(context.workspace, input.rolloutId)].filter((r): r is ReleaseRolloutRecord => Boolean(r && r.status === "active"))
         : await repository.listReleaseRollouts(context.workspace, { status: "active" });
-
-      const allDepts = memberships?.listDepartments ? await memberships.listDepartments(context.workspace) : [];
-      const rollbacks: { rolloutId: string; releaseId: string; departmentIds: string[]; reason: string; p0Notified: string[] }[] = [];
-
-      for (const rollout of active) {
-        const g = rollout.guardrails;
-        const breaches: string[] = [];
-
-        const rolloutScope = new Set<string>();
-        for (const d of rollout.departmentIds) {
-          for (const sub of departmentSubtreeIds(allDepts, d)) rolloutScope.add(sub);
-        }
-
-        if (g.processSlug) {
-          const proc = await repository.getProcessBySlug(context.workspace, g.processSlug);
-          if (proc) {
-            // Only evaluate process instances started at or after rollout.startedAt within the rollout's department subtrees (Finding #7).
-            const instances = await repository.listProcessInstances(context.workspace, {
-              processId: proc.id,
-              from: rollout.startedAt,
-              limit: 2000,
-            });
-            const relevant = rolloutScope.size > 0
-              ? instances.filter((i) => i.departmentId !== undefined && rolloutScope.has(i.departmentId) && i.startedAt >= rollout.startedAt)
-              : instances.filter((i) => i.startedAt >= rollout.startedAt);
-            if (relevant.length > 0) {
-              const live = computeProcessMetricsRaw(relevant, Math.max(1, relevant.length), now());
-              if (g.minFirstPassYield !== undefined && live.firstPassYield < g.minFirstPassYield) {
-                breaches.push(`first-pass yield ${(live.firstPassYield * 100).toFixed(1)}% fell below guardrail ${(g.minFirstPassYield * 100).toFixed(1)}% on ${g.processSlug}`);
-              }
-              if (g.maxCycleTimeMs !== undefined && live.cycleTimeMs > g.maxCycleTimeMs) {
-                breaches.push(`cycle time ${live.cycleTimeMs}ms exceeded guardrail ${g.maxCycleTimeMs}ms on ${g.processSlug}`);
-              }
-              if (g.maxOverdueShare !== undefined && live.overdueShare > g.maxOverdueShare) {
-                breaches.push(`overdue share ${(live.overdueShare * 100).toFixed(1)}% exceeded guardrail ${(g.maxOverdueShare * 100).toFixed(1)}% on ${g.processSlug}`);
-              }
-            }
-          }
-        }
-        // Pull live aggregate K.9 attention metrics (BP62) when caller did not pass explicit metrics.
-        let effectiveAttention = input.attentionMetrics;
-        if (
-          !effectiveAttention
-          && (g.maxAttentionP0PerPersonPerDay !== undefined || g.maxDiscardRate !== undefined)
-        ) {
-          const liveAttention = await attentionMetrics?.()?.guardrailSummary({
-            workspace: context.workspace,
-            from: rollout.startedAt,
-            to: now(),
-            ...(rolloutScope.size > 0 ? { departmentIds: [...rolloutScope] } : {}),
-          }).catch(() => undefined);
-          if (liveAttention) {
-            effectiveAttention = {
-              p0PerPersonPerDay: liveAttention.p0PerPersonPerDay,
-              discardRate: liveAttention.discardRate,
-            };
-          }
-        }
-        if (g.maxAttentionP0PerPersonPerDay !== undefined && effectiveAttention?.p0PerPersonPerDay !== undefined && effectiveAttention.p0PerPersonPerDay > g.maxAttentionP0PerPersonPerDay) {
-          breaches.push(`P0 rate ${effectiveAttention.p0PerPersonPerDay}/person/day exceeded guardrail ${g.maxAttentionP0PerPersonPerDay}`);
-        }
-        if (g.maxDiscardRate !== undefined && effectiveAttention?.discardRate !== undefined && effectiveAttention.discardRate > g.maxDiscardRate) {
-          breaches.push(`discard rate ${(effectiveAttention.discardRate * 100).toFixed(1)}% exceeded guardrail ${(g.maxDiscardRate * 100).toFixed(1)}%`);
-        }
-
-        if (breaches.length === 0) continue;
-
-        const reason = breaches.join("; ");
-        const ts = now();
-        let rel: AiReleaseRecord | undefined;
-        await repository.atomically(async (store) => {
-          rel = await store.getAiRelease(context.workspace, rollout.releaseId);
-          await store.putReleaseRollout({ ...rollout, status: "rolled_back", breachReason: reason, endedAt: ts });
-          const remaining = (await store.listReleaseRollouts(context.workspace, { releaseId: rollout.releaseId, status: "active" }))
-            .filter((r) => r.id !== rollout.id);
-          // Only mark release rolled_back once no other active rollouts remain for that release (Finding #7).
-          if (rel && remaining.length === 0) {
-            await store.putAiRelease({ ...rel, status: "rolled_back", rolledBackAt: ts });
-          }
-        });
-
-        let p0Notified: string[] = [];
-        if (notifications) {
-          const recipients = [rollout.startedBy].filter(Boolean);
-          if (recipients.length > 0) {
-            const sent = await notifications.notify(context, {
-              recipients,
-              app: "models",
-              category: "alert",
-              key: `models.release.guardrail:${rollout.id}`,
-              title: { id: "models.release.guardrail.breach.title", params: { release: rel?.name ?? rollout.releaseId } },
-              body: { id: "models.release.guardrail.breach.body", params: { reason } },
-              link: "/#/admin/p/models.ai/releases",
-              resource: { type: "models.release", id: rollout.releaseId },
-              actor: context.actor.id,
-              includeActor: true,
-              urgency: "high",
-              attention: {
-                kind: "models.release.guardrail.breach",
-                level: "P0",
-                levelReason: `Release guardrail breached: ${reason}`,
-                decision: false,
-                secondLevelLinks: [{ kind: "other", label: "Open AI releases in Admin", href: "/#/admin/p/models.ai/releases" }],
-              },
-            }).catch(() => ({ told: [] as string[] }));
-            p0Notified = sent.told;
-          }
-        }
-
-        await writeAudit(context, "models.release.guardrails.check", { resource: { workspace: context.workspace, type: "models.release", id: rollout.releaseId } });
-        await publishEvent(context, "models.release.rolledback", {
-          releaseId: rollout.releaseId,
-          rolloutId: rollout.id,
-          automatic: true,
-          reason,
-        }, rollout.releaseId);
-        rollbacks.push({ rolloutId: rollout.id, releaseId: rollout.releaseId, departmentIds: rollout.departmentIds, reason, p0Notified });
-      }
-
-      return { checked: active.length, breached: rollbacks.length, rollbacks };
+      return evaluateGuardrails(context.workspace, context, active, input.attentionMetrics);
     }),
 
     cap<{
@@ -4077,5 +4173,6 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     resolveBindingForCall,
     handleModelFallback,
     recordSpecialistFallback,
+    checkAllActiveRollouts,
   };
 }

@@ -28,7 +28,7 @@ import { indexingCapabilities } from "./indexing.ts";
 import { workCapabilities } from "./work.ts";
 import { accessCapabilities } from "./access.ts";
 import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
-import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { SETUP, SETUP_PROBES, SETUP_REPOSITORY } from "@open-workspace/server-core/setup";
 import { setupStepChanged } from "@open-workspace/core/setup";
@@ -37,7 +37,7 @@ import { exportImportEvents } from "@open-workspace/core/export-import";
 import { retentionEvents } from "@open-workspace/core/retention";
 import { storageEvents } from "@open-workspace/core/storage-quota";
 import { securityAlertEvents } from "@open-workspace/core/admin-reports";
-import { aiopsEvents } from "@open-workspace/core/aiops";
+import { ADMIN_EMERGENCY_STOP_RESOURCE, aiopsEvents } from "@open-workspace/core/aiops";
 import {
   AIOPS_AUTOMATION_HEALTH_PORT,
   AIOPS_BACKUP_STATUS_PORT,
@@ -780,6 +780,28 @@ export const admin: ServerModule = {
       now: context.now,
     });
     aiops.serve(context.app, context.allow);
+    // Active non-guest members may subscribe to live emergency-stop state changes for their own organization.
+    const adminMemberships = services.find(MEMBERSHIPS);
+    services.find(AUTHORIZATION)?.register({
+      type: ADMIN_EMERGENCY_STOP_RESOURCE,
+      async resolve(workspace, ids, as) {
+        const placements = new Map<string, Placement>();
+        if (as.workspace !== workspace || as.role === "guest") return placements;
+        if (adminMemberships?.membership) {
+          const member = await adminMemberships.membership(workspace, as.actor.id).catch(() => undefined);
+          if (!member || member.state !== "active" || member.role === "guest") return placements;
+        }
+        for (const id of ids) {
+          if (id !== workspace) continue;
+          placements.set(id, {
+            owner: "system",
+            parents: [],
+            boundary: { id: `estop:${workspace}`, role: "viewer" },
+          });
+        }
+        return placements;
+      },
+    });
     let dailyPatrolTimer: ReturnType<typeof setInterval> | undefined;
     if (context.config.worker !== "off" && services.find(AIOPS_REPOSITORY)) {
       dailyPatrolTimer = setInterval(() => {

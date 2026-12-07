@@ -50,7 +50,8 @@ import type {
 } from "@open-workspace/server-core/aiops";
 import { noteAudit, recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
 import { agentCall } from "@open-workspace/server-core/agents";
-import { verifiedConfirmationOf, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { askedInPerson, verifiedConfirmationOf, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { fingerprintOf } from "@open-workspace/server-core/idempotency";
 import { placesOf, type ConfigContext, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -1228,8 +1229,17 @@ export function aiopsService(options: AiopsServiceOptions): {
 
   async function runScheduledPatrol(): Promise<{ ran: number; skipped: number }> {
     if (!repository) return { ran: 0, skipped: 0 };
-    const workspaces = await backupStatus?.listWorkspaces?.().catch(() => []) ?? [];
-    const targets = workspaces.length > 0 ? workspaces : ["default"];
+    let targets: string[];
+    if (backupStatus?.listWorkspaces) {
+      try {
+        targets = await backupStatus.listWorkspaces();
+      } catch {
+        return { ran: 0, skipped: 0 };
+      }
+      if (targets.length === 0) return { ran: 0, skipped: 0 };
+    } else {
+      targets = ["default"];
+    }
     let ran = 0;
     let skipped = 0;
     for (const ws of targets) {
@@ -1525,8 +1535,9 @@ export function aiopsService(options: AiopsServiceOptions): {
         // For any agent or delegated-app call, require server-verified human confirmation attached by the capability
         // pipeline (approved confirmation request or approved ask_for_plan step) — never trust caller input alone.
         let confirmedBy = context.actor.id;
+        let verifiedConfirm: ReturnType<typeof verifiedConfirmationOf> | undefined;
         if (agentCall(context)) {
-          const verifiedConfirm = verifiedConfirmationOf(context);
+          verifiedConfirm = verifiedConfirmationOf(context);
           if (!verifiedConfirm) {
             throw new WorkspaceError(
               "precondition_failed",
@@ -1552,11 +1563,19 @@ export function aiopsService(options: AiopsServiceOptions): {
         const registry = capabilitiesProvider?.();
         const stepInput = input.stepInput ?? {};
         // Forward caller identity & scopes into the inner capability call (dropping idempotencyKey to avoid outer collision).
-        const { idempotencyKey: _outerKey, ...restCtx } = context;
-        const dispatchCtx: ExecutionContext = {
-          ...restCtx,
-          requestId: randomUUID(),
-          correlationId: context.correlationId ?? context.requestId,
+        // When an agent/delegated-app call passed server-verified human confirmation on the outer remediation step,
+        // propagate single-step in-person confirmation for that declared capability while keeping recordedFirst auditing intact.
+        const buildInnerCtx = (capId: string, capInput: Record<string, unknown>, confirmedStep = false): ExecutionContext => {
+          const { idempotencyKey: _outerKey, ...restCtx } = context;
+          const inner: ExecutionContext = {
+            ...restCtx,
+            requestId: randomUUID(),
+            correlationId: context.correlationId ?? context.requestId,
+          };
+          if (confirmedStep && verifiedConfirm && agentCall(inner)) {
+            return askedInPerson(inner, fingerprintOf(capId, capInput));
+          }
+          return inner;
         };
 
         // Snapshot domain-specific state before executing so post-verification can compare before vs after.
@@ -1573,7 +1592,14 @@ export function aiopsService(options: AiopsServiceOptions): {
             throw new WorkspaceError("not_configured", `Capability registry is unavailable to execute ${capId}.`);
           }
           dispatchedCapability = capId;
-          return registry.execute(capId, capInput, dispatchCtx);
+          return registry.execute(capId, capInput, buildInnerCtx(capId, capInput, true));
+        };
+
+        const runProbeInner = async (capId: string, capInput: Record<string, unknown>) => {
+          if (!registry) {
+            throw new WorkspaceError("not_configured", `Capability registry is unavailable to execute ${capId}.`);
+          }
+          return registry.execute(capId, capInput, buildInnerCtx(capId, capInput, false));
         };
 
         // Real remediation capability execution (Part O.4): only declared runbook step capabilities may run.
@@ -1740,9 +1766,9 @@ export function aiopsService(options: AiopsServiceOptions): {
               let senderReason: string | undefined;
               if (registry) {
                 try {
-                  const sender = await registry.execute("outbound.sender.get", {}, dispatchCtx) as { ready?: boolean; reason?: string };
-                  senderReady = sender?.ready === true;
-                  senderReason = sender?.reason;
+                  const sender = await runProbeInner("outbound.sender.get", {}) as { state?: string; reason?: string };
+                  senderReady = sender?.state === "ready";
+                  senderReason = sender?.reason ?? (sender?.state && sender.state !== "ready" ? sender.state : undefined);
                 } catch (err) {
                   senderReason = err instanceof Error ? err.message : String(err);
                 }
@@ -1815,14 +1841,35 @@ export function aiopsService(options: AiopsServiceOptions): {
               break;
             }
             case "ops-sign-in-anomalies": {
-              const posture = executionResult as { checks?: { status?: string }[] } | undefined;
-              const criticalIssues = Array.isArray(posture?.checks)
-                ? posture.checks.filter((c) => c.status === "critical" || c.status === "fail").length
-                : 0;
-              verified = dispatchedCapability === "admin.setting.change" ? true : criticalIssues === 0;
-              verificationSummary = verified
-                ? "Live security posture probe verified sign-in hardening with no unresolved critical posture failures."
-                : `Live security posture probe found ${criticalIssues} critical security check(s) still failing; apply targeted sign-in policy or activate Emergency Stop.`;
+              type PostureProbe = {
+                summary?: { highRiskOpen?: number };
+                checks?: { status?: string; severity?: string }[];
+              };
+              let posture: PostureProbe | undefined;
+              let postureError: string | undefined;
+              if (dispatchedCapability === "admin.security.posture.get") {
+                posture = executionResult as PostureProbe | undefined;
+              } else if (registry) {
+                try {
+                  posture = await runProbeInner("admin.security.posture.get", {}) as PostureProbe | undefined;
+                } catch (err) {
+                  postureError = err instanceof Error ? err.message : String(err);
+                }
+              }
+              if (!posture || !Array.isArray(posture.checks)) {
+                verified = false;
+                verificationSummary = `Live security posture probe could not verify sign-in posture${postureError ? ` (${postureError})` : " (security posture checks unavailable)"}.`;
+              } else {
+                const failingHighChecks = posture.checks.filter((c) => c.status === "action_needed" && c.severity === "high").length;
+                const highRiskOpen = Math.max(
+                  failingHighChecks,
+                  typeof posture.summary?.highRiskOpen === "number" ? posture.summary.highRiskOpen : 0,
+                );
+                verified = highRiskOpen === 0;
+                verificationSummary = verified
+                  ? "Live security posture probe verified sign-in hardening with 0 open high-severity posture checks."
+                  : `Live security posture probe found ${highRiskOpen} high-severity security check(s) still needing action; apply targeted sign-in policy or activate Emergency Stop.`;
+              }
               break;
             }
             case "ops-collaboration": {
@@ -2036,8 +2083,6 @@ export function aiopsService(options: AiopsServiceOptions): {
         });
         await events?.publish(context, aiopsEvents.emergencyStopChanged.type, {
           active: true,
-          actorId: context.actor.id,
-          reason: trimmed,
           at,
         }, { subject: context.workspace }).catch(() => undefined);
         if (notifications) {
@@ -2121,8 +2166,6 @@ export function aiopsService(options: AiopsServiceOptions): {
         });
         await events?.publish(context, aiopsEvents.emergencyStopChanged.type, {
           active: false,
-          actorId: context.actor.id,
-          ...(note?.trim() ? { reason: note.trim() } : {}),
           at,
         }, { subject: context.workspace }).catch(() => undefined);
         if (notifications) {

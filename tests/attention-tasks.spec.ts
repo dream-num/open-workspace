@@ -98,6 +98,7 @@ test("Part K: P0 card appears immediately, Bell opens Detail Panel without leavi
     await expect(hedy.getByTestId("attention-snackbar")).toBeVisible();
     await expect(hedy.locator(`[data-testid="attention-card"][data-level="P0"]`)).toHaveCount(0);
   } finally {
+    await call(hedy, "notifications.attention.preferences.update", { allowP0OutsideHours: false }).catch(() => undefined);
     await clearNotifications(hedy).catch(() => undefined);
     await closeAccounts([hedy]);
   }
@@ -152,6 +153,7 @@ test("Part T: no separate Tasks app in launcher; Tasks side panel from Drive cre
     );
     expect(inbox.items.some((item) => item.title.includes(taskTitle) && item.level === "P1")).toBe(true);
   } finally {
+    await call(hedy, "notifications.attention.preferences.update", { allowP0OutsideHours: false }).catch(() => undefined);
     await clearNotifications(hedy).catch(() => undefined);
     await closeAccounts([hedy]);
   }

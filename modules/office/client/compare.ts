@@ -11,7 +11,43 @@ import type { OfficeKind } from "./kinds";
 interface Cell { v?: unknown; f?: string; si?: string; p?: { body?: { dataStream?: string } } }
 interface Sheet { name?: string; cellData?: Record<string, Record<string, Cell | null> | null> }
 interface Workbook { sheets?: Record<string, Sheet>; sheetOrder?: string[] }
-interface Document { body?: { dataStream?: string } }
+interface TextRun { st: number; ed: number; ts?: Record<string, unknown>; [key: string]: unknown }
+interface ParagraphEntry { startIndex: number; [key: string]: unknown }
+interface SectionBreakEntry { startIndex: number; [key: string]: unknown }
+interface DocumentBody {
+  dataStream?: string;
+  paragraphs?: ParagraphEntry[];
+  sectionBreaks?: SectionBreakEntry[];
+  textRuns?: TextRun[];
+  [key: string]: unknown;
+}
+interface Document { body?: DocumentBody }
+
+interface ParsedParagraph {
+  text: string;
+  start: number;
+  end: number;
+  entry?: ParagraphEntry;
+}
+
+function parseDocParagraphs(doc: Document): ParsedParagraph[] {
+  const raw = doc.body?.dataStream ?? "";
+  if (!raw) return [];
+  const trimmed = raw.replace(/\r?\n$/, "");
+  const texts = trimmed.split("\r");
+  const entriesByIndex = new Map<number, ParagraphEntry>();
+  for (const p of doc.body?.paragraphs ?? []) {
+    entriesByIndex.set(p.startIndex, p);
+  }
+  const parsed: ParsedParagraph[] = [];
+  let cursor = 0;
+  for (const text of texts) {
+    const end = cursor + text.length;
+    parsed.push({ text, start: cursor, end, entry: entriesByIndex.get(end) });
+    cursor = end + 1;
+  }
+  return parsed;
+}
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -139,19 +175,76 @@ export function buildSelectiveSnapshot(
   if (kind === "doc" || kind === "smartdoc") {
     const beforeDoc = isObject(theirs) ? (theirs as Document) : {};
     const afterDoc = cloned as Document;
-    const split = (doc: Document) => (doc.body?.dataStream ?? "").replace(/\r?\n$/, "").split("\r");
-    const left = split(beforeDoc);
-    const right = split(afterDoc);
-    const merged: string[] = [];
+    const left = parseDocParagraphs(beforeDoc);
+    const right = parseDocParagraphs(afterDoc);
+    const beforeRuns = Array.isArray(beforeDoc.body?.textRuns) ? beforeDoc.body!.textRuns! : [];
+    const afterRuns = Array.isArray(afterDoc.body?.textRuns) ? afterDoc.body!.textRuns! : [];
+    const hasTextRuns = Array.isArray(beforeDoc.body?.textRuns) || Array.isArray(afterDoc.body?.textRuns);
+
+    const chosen: { text: string; source: "before" | "after"; parsed?: ParsedParagraph }[] = [];
     const total = Math.max(left.length, right.length);
     for (let i = 0; i < total; i++) {
       const place = `¶ ${i + 1}`;
-      const chosen = rejectedPlaces.has(place) ? (left[i] ?? "") : (right[i] ?? "");
-      if (rejectedPlaces.has(place) && i >= left.length && chosen === "") continue;
-      merged.push(chosen);
+      const rejected = rejectedPlaces.has(place);
+      if (rejected && i >= left.length) continue;
+      if (rejected) {
+        chosen.push({ text: left[i]?.text ?? "", source: "before", parsed: left[i] });
+      } else {
+        chosen.push({ text: right[i]?.text ?? "", source: "after", parsed: right[i] });
+      }
     }
+    if (chosen.length === 0) {
+      chosen.push({ text: "", source: "before" });
+    }
+
     if (afterDoc.body && typeof afterDoc.body === "object") {
-      afterDoc.body.dataStream = `${merged.join("\r")}\r\n`;
+      const mergedStream = `${chosen.map((c) => c.text).join("\r")}\r\n`;
+      const newParagraphs: ParagraphEntry[] = [];
+      const newRuns: TextRun[] = [];
+      let dstCursor = 0;
+      for (const item of chosen) {
+        const dstStart = dstCursor;
+        const dstEnd = dstStart + item.text.length;
+        newParagraphs.push(
+          item.parsed?.entry
+            ? { ...structuredClone(item.parsed.entry), startIndex: dstEnd }
+            : { startIndex: dstEnd },
+        );
+        if (hasTextRuns && item.parsed) {
+          const srcStart = item.parsed.start;
+          const srcEnd = item.parsed.end;
+          const srcRuns = item.source === "before" ? beforeRuns : afterRuns;
+          const sliced: TextRun[] = [];
+          for (const run of srcRuns) {
+            const overlapSt = Math.max(run.st, srcStart);
+            const overlapEd = Math.min(run.ed, srcEnd);
+            if (overlapEd > overlapSt) {
+              sliced.push({
+                ...structuredClone(run),
+                st: dstStart + (overlapSt - srcStart),
+                ed: dstStart + (overlapEd - srcStart),
+              });
+            }
+          }
+          sliced.sort((a, b) => a.st - b.st || a.ed - b.ed);
+          newRuns.push(...sliced);
+        }
+        dstCursor = dstEnd + 1;
+      }
+
+      afterDoc.body.dataStream = mergedStream;
+      afterDoc.body.paragraphs = newParagraphs;
+      const firstSectionBreak = Array.isArray(afterDoc.body.sectionBreaks) && afterDoc.body.sectionBreaks.length > 0
+        ? structuredClone(afterDoc.body.sectionBreaks[0]!)
+        : undefined;
+      afterDoc.body.sectionBreaks = [
+        firstSectionBreak
+          ? { ...firstSectionBreak, startIndex: mergedStream.length - 1 }
+          : { startIndex: mergedStream.length - 1 },
+      ];
+      if (hasTextRuns) {
+        afterDoc.body.textRuns = newRuns;
+      }
     }
     return cloned;
   }

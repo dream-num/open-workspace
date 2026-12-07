@@ -1125,10 +1125,14 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       // If backed by a pending change or AP3 request, unlock its detail-review gate too.
       const notif = await repository.get(context.workspace, id);
       const registry = options.capabilities?.();
+      const childCtx = (): ExecutionContext => {
+        const { idempotencyKey: _outerKey, ...restCtx } = context;
+        return { ...restCtx, requestId: randomUUID(), correlationId: context.correlationId ?? context.requestId };
+      };
       if (notif?.resource?.type === "copilot.pending_change" && registry?.definitions().some((d) => d.id === "copilot.pendingchange.markopened")) {
-        await registry.execute("copilot.pendingchange.markopened", { id: notif.resource.id }, context).catch(() => undefined);
+        await registry.execute("copilot.pendingchange.markopened", { id: notif.resource.id }, childCtx()).catch(() => undefined);
       } else if (notif?.resource?.type === "workspace.request" && registry?.definitions().some((d) => d.id === "workspace.request.get")) {
-        await registry.execute("workspace.request.get", { id: notif.resource.id }, context).catch(() => undefined);
+        await registry.execute("workspace.request.get", { id: notif.resource.id }, childCtx()).catch(() => undefined);
       }
       return (await hydrateItems(context.workspace, userId, [updated]))[0];
     },
@@ -1281,6 +1285,10 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       });
 
       let executionResult: unknown;
+      const childCtx = (): ExecutionContext => {
+        const { idempotencyKey: _outerKey, ...restCtx } = context;
+        return { ...restCtx, requestId: randomUUID(), correlationId: context.correlationId ?? context.requestId };
+      };
       try {
         if (willExecuteChosen && chosen && registry?.definitions().some((d) => d.id === chosen.capability)) {
           const capInput: Record<string, unknown> = { ...(chosen.input ?? {}) };
@@ -1291,14 +1299,14 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
             if (chosen.capability === "copilot.pendingchange.requestchanges") capInput.note = input.note;
             else if (!("note" in capInput) && !("reason" in capInput) && chosen.requiresNote) capInput.note = input.note;
           }
-          executionResult = await registry.execute(chosen.capability, capInput, context);
+          executionResult = await registry.execute(chosen.capability, capInput, childCtx());
         } else if (input.actionId === "ask_changes") {
           const origNotif = await repository.get(context.workspace, item.id);
           if (origNotif?.resource?.type === "copilot.pending_change" && registry?.definitions().some((d) => d.id === "copilot.pendingchange.requestchanges")) {
             executionResult = await registry.execute("copilot.pendingchange.requestchanges", {
               id: origNotif.resource.id,
               note: input.note?.trim() || "Please revise this draft.",
-            }, context);
+            }, childCtx());
           }
         }
       } catch (err) {
@@ -1688,6 +1696,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
                 : "admin.incidents.manage";
               const who = await adminPrivs.whoCan(item.workspaceId, requiredPrivilege).catch(() => undefined);
               for (const holder of who?.holders ?? []) {
+                if (holder.scopeKind !== "organization") continue;
                 if (await isEligibleDelegate(item.workspaceId, holder.userId, item.userId, notif?.actor?.id)) {
                   delegateId = holder.userId;
                   break;

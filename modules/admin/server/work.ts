@@ -4,7 +4,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { taskStates, type TaskState } from "@open-workspace/core/task";
-import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import { grantedAdminPrivilege, isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { AuditRecord, AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
@@ -24,7 +24,9 @@ const command = { ...base, kind: "command", effect: "write", idempotent: true, r
 const limit = { type: "integer", minimum: 1, maximum: 500 };
 
 function administering(context: ExecutionContext) {
-  if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only the organization's administrators see its reports.");
+  if (!administers(context.role) && !context.scopes.includes("admin") && !grantedAdminPrivilege(context)) {
+    throw new WorkspaceError("forbidden", "Only the organization's administrators see its reports.");
+  }
 }
 
 const auditResource: JsonSchema = {

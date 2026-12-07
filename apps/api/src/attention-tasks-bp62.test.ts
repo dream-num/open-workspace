@@ -436,4 +436,50 @@ dualDb("BP62 Security Regressions (Findings 1–8): confused-deputy actions, det
   assert.ok(Array.isArray(delegatedCapAlerts));
   const delegatedSweep = await ok<{ repushed: number }>("notifications.attention.sweep", {}, bob);
   assert.equal(typeof delegatedSweep.repushed, "number");
+
+  // Round 1 Finding #2: notifications.attention.open and notifications.attention.act with explicit Idempotency-Key
+  // must strip the outer idempotencyKey before nested registry.execute calls (no idempotency key conflict!).
+  const idemTask = await ok<{ id: string }>("todos.item.create", { title: "Idempotency nested act test", due: today }, ada);
+  const idemInbox = await ok<{ items: AttentionItemView[] }>("notifications.attention.list", { status: "todo", kind: "todos.task.due" }, ada);
+  const idemTaskItem = idemInbox.items.find((i) => i.title.includes("Idempotency nested act test"));
+  assert.ok(idemTaskItem, "due task attention item must exist");
+
+  const openedWithKey = await server.capability(
+    "notifications.attention.open",
+    { id: idemTaskItem!.id },
+    { ...ada, "idempotency-key": "idem-bp62-open-task-1" },
+  );
+  assert.equal(openedWithKey.status, 200, `open with Idempotency-Key failed: ${JSON.stringify(openedWithKey.body)}`);
+  const actedWithKey = await server.capability(
+    "notifications.attention.act",
+    { id: idemTaskItem!.id, actionId: "complete", via: "panel" },
+    { ...ada, "idempotency-key": "idem-bp62-act-task-1" },
+  );
+  assert.equal(actedWithKey.status, 200, `act with Idempotency-Key must not collide with nested todos.item.complete: ${JSON.stringify(actedWithKey.body)}`);
+  const completedTask = await ok<{ state: string }>("todos.item.get", { item: idemTask.id }, ada);
+  assert.equal(completedTask.state, "done");
+
+  // Trigger a real AP3 workspace.request attention item so open() runs nested workspace.request.get
+  // (which unlocks the detail-review gate) and act() runs nested workspace.request.decide — BOTH with Idempotency-Key!
+  const deleteTarget = await ok<{ id: string }>("todos.item.create", { title: "Idempotency request test", due: today }, ada);
+  const delRefusal = await server.capability("todos.item.delete", { item: deleteTarget.id }, delegatedApp.headers);
+  assert.equal(delRefusal.status, 403);
+  const reqId = (delRefusal.body as { detail?: { request?: { id?: string } } })?.detail?.request?.id;
+  assert.ok(reqId, "delegated destructive call must raise a workspace.request");
+  const reqInbox = await ok<{ items: AttentionItemView[] }>("notifications.attention.list", { status: "todo", limit: 30 }, ada);
+  const reqItem = reqInbox.items.find((i) => i.resource?.type === "workspace.request" && i.resource?.id === reqId);
+  assert.ok(reqItem, "workspace.request must surface in Attention inbox");
+
+  const reqOpened = await server.capability(
+    "notifications.attention.open",
+    { id: reqItem!.id },
+    { ...ada, "idempotency-key": "idem-bp62-open-req-1" },
+  );
+  assert.equal(reqOpened.status, 200, `open(workspace.request) with Idempotency-Key failed: ${JSON.stringify(reqOpened.body)}`);
+  const reqActed = await server.capability(
+    "notifications.attention.act",
+    { id: reqItem!.id, actionId: "approve", via: "panel" },
+    { ...ada, "idempotency-key": "idem-bp62-act-req-1" },
+  );
+  assert.equal(reqActed.status, 200, `act(workspace.request) with Idempotency-Key failed (proving open unlocked detail review without idempotency collision): ${JSON.stringify(reqActed.body)}`);
 });

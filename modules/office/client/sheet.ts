@@ -97,7 +97,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
       focusSelectionAnchor(anchor) {
         const raw = anchor.trim();
         if (!raw) return false;
-        const bang = raw.indexOf("!");
+        const bang = raw.lastIndexOf("!");
         const sheetName = bang > 0 ? raw.slice(0, bang) : undefined;
         const rangeStr = bang > 0 ? raw.slice(bang + 1) : raw;
         const target = sheetName ? workbook.getSheetByName(sheetName) : workbook.getActiveSheet();

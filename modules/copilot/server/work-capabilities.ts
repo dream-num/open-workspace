@@ -141,7 +141,18 @@ export const workEvents: EventDefinition[] = [
 ];
 
 export function workCapabilities(work: Work, agents: Agents): Capability[] {
-  const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"], resources?: Capability<Input>["resources"]) => ({ definition, run, resources }) as Capability;
+  const define = <Input>(
+    definition: CapabilityDefinition,
+    run: Capability<Input>["run"],
+    resources?: Capability<Input>["resources"],
+    extra?: Pick<Capability<Input>, "availability">,
+  ) => ({ definition, run, resources, ...(extra ?? {}) }) as Capability;
+  const nonGuestAvailability: Pick<Capability, "availability"> = {
+    availability: (caller) =>
+      caller.role === "guest"
+        ? { state: "not_enabled", reason: "Guests do not have a personal Workspace Agent." }
+        : { state: "ready" },
+  };
   return [
     define<{ includeNotices?: boolean }>({ ...query, ...privateChannels, id: "copilot.agent.conversation.get", acts: [{ act: "read", resource: "copilot.agent" }],
       description: "Reads the signed-in employee's private agent conversation ID, recent proactive messages in chronological order, their calling preferences and the current invitation. Read or continue the same session with copilot.session.read and copilot.run.start.",
@@ -282,7 +293,7 @@ export function workCapabilities(work: Work, agents: Agents): Capability[] {
           locked: { type: "object", required: ["by", "reason"], properties: { by: { type: "string" }, reason: { type: "string" } } },
         },
       },
-    }, (_input, call) => work.wakeSettings(call)),
+    }, (_input, call) => work.wakeSettings(call), undefined, nonGuestAvailability),
 
     define<{ wakeMinutes: number | null; expectedVersion: number }>({
       ...command, id: "copilot.wake.set", idempotent: true, channels: ["http", "mcp", "cli"], leftOut: { automation: personOnly },
@@ -311,7 +322,7 @@ export function workCapabilities(work: Work, agents: Agents): Capability[] {
           locked: { type: "object", required: ["by", "reason"], properties: { by: { type: "string" }, reason: { type: "string" } } },
         },
       },
-    }, (input, call) => work.setPersonalWake(call, input)),
+    }, (input, call) => work.setPersonalWake(call, input), undefined, nonGuestAvailability),
 
   ];
 }

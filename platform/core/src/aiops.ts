@@ -991,11 +991,9 @@ export const aiopsEvents = {
     data: {
       type: "object",
       additionalProperties: false,
-      required: ["active", "actorId", "at"],
+      required: ["active", "at"],
       properties: {
         active: { type: "boolean", description: "Whether Emergency Stop is now active." },
-        actorId: { type: "string", description: "Administrator who changed Emergency Stop state." },
-        reason: { type: "string", description: "Operational reason or lift note." },
         at: { type: "integer", description: "Change epoch timestamp in milliseconds." },
       },
     },

@@ -96,12 +96,25 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         const match = /^doc:(?:([^:]+):)?(\d+)-(\d+)$/.exec(anchor.trim());
         if (!match) return false;
         const segmentId = match[1];
-        const start = Number(match[2]);
-        const end = Number(match[3]);
-        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return false;
-        if (segmentId) selections.replaceDocRanges([{ startOffset: start, endOffset: end, segmentId }], { unitId: file.id, subUnitId: file.id });
-        else document.setSelection(start, end);
-        return true;
+        const rawStart = Number(match[2]);
+        const rawEnd = Number(match[3]);
+        if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd) || rawEnd <= rawStart) return false;
+        const snapshot = document.save();
+        const body = segmentId ? (snapshot.headers?.[segmentId] ?? snapshot.footers?.[segmentId])?.body : snapshot.body;
+        const stream = body?.dataStream ?? "";
+        if (!stream.length) return false;
+        const trailing = stream.endsWith("\r\n") ? 2 : stream.endsWith("\n") ? 1 : 0;
+        const maxOffset = Math.max(0, stream.length - trailing);
+        const start = Math.max(0, Math.min(rawStart, maxOffset));
+        const end = Math.max(0, Math.min(rawEnd, maxOffset));
+        if (end <= start) return false;
+        try {
+          if (segmentId) selections.replaceDocRanges([{ startOffset: start, endOffset: end, segmentId }], { unitId: file.id, subUnitId: file.id });
+          else document.setSelection(start, end);
+          return true;
+        } catch {
+          return false;
+        }
       },
       surface: saved => {
         const range = selections.getActiveTextRange();

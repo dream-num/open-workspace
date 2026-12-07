@@ -316,8 +316,15 @@ test("Owner Decision A4: daily patrol reads real ports, computes disk projection
   await activateCap.run({ reason: "Unit test stop" }, ownerCtx());
 
   assert.ok(
-    publishedEvents.some((e) => e.type === aiopsEvents.emergencyStopChanged.type && (e.data as { active?: boolean }).active === true),
-    "activate must publish admin.emergencystop.changed event",
+    publishedEvents.some((e) => {
+      const data = e.data as Record<string, unknown>;
+      return e.type === aiopsEvents.emergencyStopChanged.type
+        && data.active === true
+        && typeof data.at === "number"
+        && data.actorId === undefined
+        && data.reason === undefined;
+    }),
+    "activate must publish minimized admin.emergencystop.changed event without actorId or reason",
   );
   assert.ok(
     notified.some((n) => n.kind === "admin.emergencystop" && n.level === "P0"),
@@ -330,7 +337,128 @@ test("Owner Decision A4: daily patrol reads real ports, computes disk projection
 
   await liftCap.run({ note: "Cleared" }, ownerCtx());
   assert.ok(
-    publishedEvents.some((e) => e.type === aiopsEvents.emergencyStopChanged.type && (e.data as { active?: boolean }).active === false),
-    "lift must publish admin.emergencystop.changed event",
+    publishedEvents.some((e) => {
+      const data = e.data as Record<string, unknown>;
+      return e.type === aiopsEvents.emergencyStopChanged.type
+        && data.active === false
+        && typeof data.at === "number"
+        && data.actorId === undefined
+        && data.reason === undefined;
+    }),
+    "lift must publish minimized admin.emergencystop.changed event without actorId or reason",
   );
+});
+
+test("Round 1 Findings #6 & #10d: mail/sign-in live probes read real schema fields and fail closed; scheduled patrol skips when listWorkspaces is empty or fails", async () => {
+  const repo = memoryAiopsRepo();
+  const configuration = makeConfig();
+  let senderState: { state: string; reason?: string; ready?: boolean } = { state: "not_configured", reason: "No SMTP", ready: true };
+  let postureResponse: unknown = undefined;
+  const executed: string[] = [];
+
+  const registry = {
+    async execute(cap: string) {
+      executed.push(cap);
+      if (cap === "outbound.message.test") return { task: "t-1", from: "noreply@example.com" };
+      if (cap === "outbound.sender.get") return senderState;
+      if (cap === "admin.setting.change") return { own: { version: 1 }, effective: { value: "required" } };
+      if (cap === "admin.security.posture.get") return postureResponse;
+      return {};
+    },
+  } as unknown as CapabilityRegistry;
+
+  const service = aiopsService({
+    repository: repo,
+    configuration,
+    audit: { add: async () => undefined } as unknown as AuditRepository,
+    capabilities: () => registry,
+    monitoring: { snapshot: async () => makeSnapshot() },
+    testing: false,
+  });
+
+  const correlate = service.capabilities.find((c) => c.definition.id === aiopsCapabilities.incidentCorrelate.id)!;
+  const remediate = service.capabilities.find((c) => c.definition.id === aiopsCapabilities.incidentRemediate.id)!;
+  const ctx = ownerCtx();
+
+  // 1. ops-mail-delivery probe checks sender.state === "ready" (NOT sender.ready === true!).
+  const mailInc = await correlate.run({
+    signals: [{ kind: "mail.bounce_spike", title: "Mail bounces", severity: "p1" }],
+  }, ctx) as { incident: Incident };
+  const mailFail = await remediate.run({
+    id: mailInc.incident.id, stepId: "mail.restore-dns-dkim", confirmed: true,
+  }, ctx) as IncidentRemediationResult;
+  assert.equal(mailFail.verified, false, "state=not_configured must fail probe even if extraneous ready=true exists");
+
+  senderState = { state: "ready" };
+  const mailPass = await remediate.run({
+    id: mailInc.incident.id, stepId: "mail.restore-dns-dkim", confirmed: true,
+  }, ctx) as IncidentRemediationResult;
+  assert.equal(mailPass.verified, true, "state=ready must pass live mail probe");
+
+  // 2. ops-sign-in-anomalies re-queries admin.security.posture.get after admin.setting.change,
+  // fails closed when checks are missing, fails when high-severity action_needed exists, and passes when highRiskOpen=0!
+  const signInInc = await correlate.run({
+    signals: [{ kind: "signin.brute_force", title: "Sign-in anomaly", severity: "p0" }],
+  }, ctx) as { incident: Incident };
+
+  // Missing checks -> fail closed!
+  postureResponse = {};
+  const missingChecks = await remediate.run({
+    id: signInInc.incident.id,
+    stepId: "signin.revoke-sessions-enforce-mfa",
+    confirmed: true,
+    stepInput: { key: "identity.signIn.secondStep", value: "required", expectedVersion: 0 },
+  }, ctx) as IncidentRemediationResult;
+  assert.equal(missingChecks.verified, false, "absent posture checks must fail closed after admin.setting.change");
+  assert.ok(executed.includes("admin.security.posture.get"), "must re-query admin.security.posture.get after admin.setting.change");
+
+  // High-severity check still action_needed -> fail!
+  postureResponse = {
+    summary: { highRiskOpen: 1 },
+    checks: [{ id: "mfa", status: "action_needed", severity: "high" }],
+  };
+  const highRiskStillOpen = await remediate.run({
+    id: signInInc.incident.id,
+    stepId: "signin.revoke-sessions-enforce-mfa",
+    confirmed: true,
+    stepInput: { key: "identity.signIn.secondStep", value: "required", expectedVersion: 1 },
+  }, ctx) as IncidentRemediationResult;
+  assert.equal(highRiskStillOpen.verified, false, "action_needed + severity=high check must fail live sign-in probe");
+
+  // Zero high-severity checks open -> pass!
+  postureResponse = {
+    summary: { highRiskOpen: 0 },
+    checks: [
+      { id: "mfa", status: "pass", severity: "high" },
+      { id: "scim", status: "action_needed", severity: "low" },
+    ],
+  };
+  const signInPass = await remediate.run({
+    id: signInInc.incident.id,
+    stepId: "signin.revoke-sessions-enforce-mfa",
+    confirmed: true,
+    stepInput: { key: "identity.signIn.secondStep", value: "required", expectedVersion: 2 },
+  }, ctx) as IncidentRemediationResult;
+  assert.equal(signInPass.verified, true, "0 high-severity action_needed checks must verify sign-in remediation");
+
+  // 3. Finding #10d: runScheduledPatrol returns { ran: 0, skipped: 0 } when listWorkspaces returns [] or throws.
+  const emptyPatrolService = aiopsService({
+    repository: memoryAiopsRepo(),
+    configuration,
+    backupStatus: {
+      latestBackup: async () => ({ ageHours: 2, held: false, source: "none" }),
+      listWorkspaces: async () => [],
+    },
+  });
+  assert.deepEqual(await emptyPatrolService.runScheduledPatrol(), { ran: 0, skipped: 0 });
+
+  const errorPatrolService = aiopsService({
+    repository: memoryAiopsRepo(),
+    configuration,
+    backupStatus: {
+      latestBackup: async () => ({ ageHours: 2, held: false, source: "none" }),
+      listWorkspaces: async () => { throw new Error("db unavailable"); },
+    },
+  });
+  assert.deepEqual(await errorPatrolService.runScheduledPatrol(), { ran: 0, skipped: 0 });
 });

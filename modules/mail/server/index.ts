@@ -74,6 +74,8 @@ export const mail = {
         description: "Manages mail gateways, organization mail rules, deliverability checks, access/security/external policies, delivery search, and inbound mail settings.",
         acts: ["read", "set_policy", "delete", "test_connection", "create"],
         resourceKinds: ["mail.server", "mail.delivery", "mail.message", "workspace.module"],
+        capabilities: ["outbound.sender.get", "outbound.message.test"],
+        crossModule: true,
         settingPrefixes: ["mail."],
         departmentScopable: false,
       },

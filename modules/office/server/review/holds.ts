@@ -119,18 +119,19 @@ export function reviewHolds(
     if (isOutsideAgentCall(context)) return true;
 
     const docs = resolveDocuments();
-    const entry = docs ? await docs.entry(context.workspace, file).catch(() => undefined) : undefined;
-    // Owner Decision A1: keep Shared Drive edits routing to worktrees (`pending`) for safety.
-    if (entry?.sharedDriveId) return true;
+    if (docs) {
+      const entry = await docs.entry(context.workspace, file).catch(() => undefined);
+      // Fail closed when file metadata cannot be verified, or when targeting a Shared Drive
+      // or another person's personal document (regardless of `copilot.pendingChanges.autonomous`).
+      if (!entry) return true;
+      const isOwnPersonalDoc = !entry.sharedDriveId && (entry.owner ?? entry.accessOwner) === context.actor.id;
+      if (!isOwnPersonalDoc) return true;
+    }
 
     if (isOwnSecretaryConversationCall(context)) {
-      // Only treat as ownRequests when the file is unambiguously the actor's own personal document (never another person's or Shared Drive).
-      const isOwnPersonalDoc = docs ? Boolean(entry && !entry.sharedDriveId && (entry.owner ?? entry.accessOwner) === context.actor.id) : true;
-      if (isOwnPersonalDoc) {
-        const mode = await readMode(PENDING_CHANGES_OWN_REQUESTS_SETTING, places, "direct");
-        if (mode === "unregistered") return false;
-        return mode === "pending";
-      }
+      const mode = await readMode(PENDING_CHANGES_OWN_REQUESTS_SETTING, places, "direct");
+      if (mode === "unregistered") return false;
+      return mode === "pending";
     }
     return autoMode === "pending";
   };

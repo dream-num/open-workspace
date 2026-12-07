@@ -521,7 +521,7 @@ test("Part K.7 cross-layer precedence: user/dept agentWakeMinutes beats org agen
   assert.equal(reset.source, "organization");
 
   // Same-scope newer agentWakeMinutes beats earlier org agentWakeSchedule.
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  w.at(w.now + 5_000);
   await w.configuration.change("copilot.agentWakeMinutes", "organization", place, { actor: "admin", expectedVersion: 0, value: 25 });
   assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=25");
 });

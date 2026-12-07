@@ -1117,6 +1117,9 @@ dualDb("F1 regressions: Owner Decision A1 outside-agent pending lock, Attention 
   const server = await accountsServer(context, vars, [...installed, module]);
   const { ok, mcpTool } = helpers(server);
   const ada = await server.person("ada", "admin");
+  for (let i = 1; i <= 9; i++) {
+    await server.person(`f1emp${i}`, "member");
+  }
   const assistant = await server.app("Outside MCP Agent", ada);
   await ok("admin.setting.change", { key: "features.worktree.enabled", value: true, expectedVersion: 0 }, ada);
 
@@ -1165,7 +1168,13 @@ dualDb("F1 regressions: Owner Decision A1 outside-agent pending lock, Attention 
   assert.ok(discardAudits.some((a) => a.capability === "office.worktree.discard" && a.operation?.pendingChange?.decisionLabel?.kind === "negative"), JSON.stringify(discardAudits));
 
   // 5. BP54 org-wide audience + modelId/provider propagation + sampledForReview attention routing!
-  await ok("models.learning.policy.update", { scopeType: "organization", app: "office", structureCapture: true, contentCapture: true, expectedVersion: 0 }, ada);
+  await ok("models.learning.policy.set", {
+    scopeType: "organization",
+    app: "*",
+    structureCapture: true,
+    contentCapture: true,
+    regionalDutiesConfirmed: true,
+  }, ada);
   const orgSheet = (await ok<{ id: string }>("office.document.create", {
     kind: "sheet",
     name: "Org Wide Budget",
@@ -1190,7 +1199,7 @@ dualDb("F1 regressions: Owner Decision A1 outside-agent pending lock, Attention 
     targetLabel: "Org Wide Budget",
     summary: "Update East budget row",
     priority: "P1",
-    capability: "office.range.write",
+    capability: "office.sheet.write",
     effect: "write",
     modelId: "gpt-4.1-mini",
     provider: "openai",
@@ -1219,4 +1228,15 @@ dualDb("F1 regressions: Owner Decision A1 outside-agent pending lock, Attention 
     sampledAtt.items.some((entry) => entry.resource?.id === proposal.pendingChange!.id && entry.level === "P2" && /sampled/i.test(entry.levelReason ?? "")),
     `Expected P2 sampled-review attention item: ${JSON.stringify(sampledAtt.items)}`,
   );
+
+  const captures = await ok<{ captures: Array<{ app?: string; outcome?: string; audience?: string; modelId?: string; provider?: string; objectTypes?: string[] }> }>(
+    "models.learning.capture.list",
+    { limit: 20 },
+    ada,
+  );
+  const matchedCapture = captures.captures.find((entry) => entry.modelId === "gpt-4.1-mini" && entry.provider === "openai");
+  assert.ok(matchedCapture, `Expected BP54 ai_outcome capture for org-wide sheet: ${JSON.stringify(captures)}`);
+  assert.equal(matchedCapture.audience, "org_wide");
+  assert.equal(matchedCapture.outcome, "accepted");
+  assert.ok(matchedCapture.objectTypes?.includes("sampled_for_review"), JSON.stringify(matchedCapture));
 });

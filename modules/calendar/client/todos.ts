@@ -83,7 +83,8 @@ export function sourceLink(source: Todo["source"]): string | undefined {
   if (source.type === "chat.conversation") return "#" + conversationRoute(source.id);
   if (source.type === MAILBOX_SOURCE_TYPE) return "#/mail";
   if (source.type === FILE_RESOURCE) {
-    return `#/file/${encodeURIComponent(source.id)}`;
+    const base = `#/file/${encodeURIComponent(source.id)}`;
+    return source.anchor?.id ? `${base}?anchor=${encodeURIComponent(source.anchor.id)}` : base;
   }
   return undefined;
 }

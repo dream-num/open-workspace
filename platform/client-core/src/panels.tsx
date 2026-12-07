@@ -122,6 +122,13 @@ export function PanelHost() {
     document.body.classList.toggle("panel-open", Boolean(app));
     return () => document.body.classList.remove("panel-open");
   }, [app]);
+  useEffect(() => {
+    if (!app) return;
+    // Escape pressed while an input method composes discards its candidate, and closes nothing.
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !composing(event)) closePanel(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [app]);
   if (!app) return null;
   const { Panel, Identity = StaticIdentity, namedLabel } = app.sidePanel!;
   return <Identity>{identity => <aside className="side-panel" aria-label={identity && namedLabel ? t(namedLabel, { name: identity.name }) : panelLabel(app)} data-panel={app.id}>

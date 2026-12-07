@@ -12,6 +12,7 @@ import { DIRECTORY } from "@open-workspace/server-core/directory";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { LEARNING_CAPTURE } from "@open-workspace/server-core/learning";
+import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
@@ -75,7 +76,7 @@ const texts = {
 export const todos: ServerModule = {
   manifest: {
     id: "todos", version: "0.1.0", platform: PLATFORM_API, requires: [TODO_REPOSITORY, EVENTS],
-    provides: [MEETING_TODOS, PERSONAL_TASK_RULES, SPACE_TODOS, APPROVAL_TODOS_PORT], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LEARNING_CAPTURE, lookup: "on-use" }],
+    provides: [MEETING_TODOS, PERSONAL_TASK_RULES, SPACE_TODOS, APPROVAL_TODOS_PORT], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, LOCALIZATION, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LEARNING_CAPTURE, lookup: "on-use" }],
     configuration: settings, events: Object.values(todoEvents),
     resourceRoles: [
       { resourceKind: "todos.list", label: "Task list", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
@@ -167,6 +168,7 @@ export const todos: ServerModule = {
       learningCapture: () => services.find(LEARNING_CAPTURE),
       ...(services.find(AUTHORIZATION) ? { authorization: services.find(AUTHORIZATION)! } : {}),
       ...(services.find(MEMBERSHIPS) ? { memberships: services.find(MEMBERSHIPS)! } : {}),
+      ...(services.find(LOCALIZATION) ? { localization: services.find(LOCALIZATION)! } : {}),
       ...(notifications ? { notifications } : {}),
       ...(tasks ? {
         // A reminder waits as a task until its lead before the due time; once there it asks whether the to-do is still due then.
@@ -210,6 +212,8 @@ export const todos: ServerModule = {
         const nowMs = epochMilliseconds(time.now());
         const listId = primaryList(input.assigneeId);
         const todoId = `approval:${input.approvalId}:${input.assigneeId}`;
+        let previous: import("./repository.ts").TodoRecord | undefined;
+        let saved: import("./repository.ts").TodoRecord | undefined;
         await todoRepo.atomically(async (store) => {
           const existingList = await store.list(context.workspace, listId);
           if (!existingList) {
@@ -225,8 +229,9 @@ export const todos: ServerModule = {
             });
           }
           const existing = await store.todo(context.workspace, todoId);
+          previous = existing;
           const dueDate = input.dueAt ? new Date(input.dueAt).toISOString().slice(0, 10) : undefined;
-          await store.putTodo({
+          const next: import("./repository.ts").TodoRecord = {
             id: todoId,
             workspace: context.workspace,
             list: listId,
@@ -245,8 +250,13 @@ export const todos: ServerModule = {
             version: (existing?.version ?? 0) + 1,
             createdAt: existing?.createdAt ?? nowMs,
             updatedAt: nowMs,
-          });
+          };
+          saved = next;
+          await store.putTodo(next);
         });
+        if (saved) {
+          await service.notifyDueAttention(context, previous, saved).catch(() => undefined);
+        }
         return { todoId };
       },
       async completeApprovalTodo(workspace, assigneeId, approvalId) {
@@ -267,6 +277,16 @@ export const todos: ServerModule = {
     });
     services.find(BUSY_TIME)?.register(service.busy);
     services.find(DIRECTORY)?.registerPlaces(service.places);
-    return { capabilities: [...service.capabilities, ...(rules?.capabilities ?? [])] };
+    // Periodic Part T due-today/overdue sweep so tasks that roll past midnight surface in Attention automatically.
+    const dueSweepTimer = server.config.worker !== "off" && notifications
+      ? setInterval(() => { void service.sweepDueAttention().catch(() => undefined); }, 15 * 60_000)
+      : undefined;
+    dueSweepTimer?.unref();
+    return {
+      capabilities: [...service.capabilities, ...(rules?.capabilities ?? [])],
+      close() {
+        if (dueSweepTimer) clearInterval(dueSweepTimer);
+      },
+    };
   },
 };

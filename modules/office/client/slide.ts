@@ -346,6 +346,17 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
         drawings.selectDrawings({ unitId: file.id, subUnitId: anchor.slideId }, anchor.elementId ? [anchor.elementId] : []);
         return true;
       },
+      focusSelectionAnchor(anchor) {
+        const match = /^slide:([^:]+)(?::(.+))?$/.exec(anchor.trim());
+        if (!match) return false;
+        const [, slideId, elementId] = match;
+        const slide = deck.getSlideById(slideId);
+        if (!slide || slide.getData().visible === false) return false;
+        if (elementId && !slide.getElementById(elementId)) return false;
+        deck.setActiveSlide(slide);
+        drawings.selectDrawings({ unitId: file.id, subUnitId: slideId }, elementId ? [elementId] : []);
+        return true;
+      },
       surface: saved => {
         const active = deck.getActiveSlide();
         const page = active?.getData();

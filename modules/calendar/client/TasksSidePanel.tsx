@@ -6,6 +6,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { describeSurface, watchSurface, type SurfaceDescription } from "@open-workspace/client-core/surface";
 import { Check, ExternalLink, Link, ListChecks, Plus, Star, StarFilled, X } from "@open-workspace/client-core/ui/icons";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
+import { extractSelectionAnchor } from "./tasks-layout";
 import { MAILBOX_SOURCE_TYPE, sourceLink, todosApi, type Todo, type TodoSourceInput, type TodoView } from "./todos";
 import "./calendar.css";
 
@@ -24,18 +25,7 @@ interface DetectedContext {
   detail?: string;
 }
 
-function extractSelectionAnchor(selection: unknown): string | undefined {
-  if (!selection) return undefined;
-  if (typeof selection === "string" && selection.trim()) return selection.trim().slice(0, 120);
-  if (typeof selection === "object") {
-    const rec = selection as Record<string, unknown>;
-    if (typeof rec.range === "string" && rec.range.trim()) return rec.range.trim().slice(0, 120);
-    if (typeof rec.a1 === "string" && rec.a1.trim()) return rec.a1.trim().slice(0, 120);
-    if (typeof rec.text === "string" && rec.text.trim()) return rec.text.trim().slice(0, 80);
-    if (typeof rec.slideId === "string" && rec.slideId.trim()) return `slide:${rec.slideId.trim()}`;
-  }
-  return undefined;
-}
+export { extractSelectionAnchor };
 
 function detectContext(surface: SurfaceDescription): DetectedContext | undefined {
   const fileRes = surface.resources.find((r) => r.type === FILE_RESOURCE);

@@ -92,6 +92,17 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         else document.setSelection(anchor.start, end);
         return true;
       },
+      focusSelectionAnchor(anchor) {
+        const match = /^doc:(?:([^:]+):)?(\d+)-(\d+)$/.exec(anchor.trim());
+        if (!match) return false;
+        const segmentId = match[1];
+        const start = Number(match[2]);
+        const end = Number(match[3]);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return false;
+        if (segmentId) selections.replaceDocRanges([{ startOffset: start, endOffset: end, segmentId }], { unitId: file.id, subUnitId: file.id });
+        else document.setSelection(start, end);
+        return true;
+      },
       surface: saved => {
         const range = selections.getActiveTextRange();
         const before = range && !range.segmentId && range.startOffset === range.endOffset

@@ -27,6 +27,12 @@ export function memoryTodos(): TodoRepository {
       return all(workspace).filter((todo) => owners.includes(todo.owner) && todo.state === "open" && todo.plannedFrom !== undefined && todo.plannedTo !== undefined
         && todo.plannedFrom < to && todo.plannedTo > from).map(copy);
     },
+    async listOpenWithDue(workspace, limit = 500) {
+      return [...state.todos.values()]
+        .filter((todo) => (!workspace || todo.workspace === workspace) && todo.state === "open" && todo.due !== undefined)
+        .slice(0, limit)
+        .map(copy);
+    },
     async putTodo(todo) { state.todos.set(key(todo.workspace, todo.id), copy(todo)); },
     async removeTodo(workspace, id) {
       state.todos.delete(key(workspace, id));

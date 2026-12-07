@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { spaceTodoListId } from "@open-workspace/core/space-todos";
-import { createTimeService } from "@open-workspace/intl/time";
+import { createTimeService, fixedClock, instant } from "@open-workspace/intl/time";
 import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
 import type { Events } from "@open-workspace/server-core/events";
 import { memoryTodos } from "./memory.ts";
@@ -99,4 +99,55 @@ test("ensureSpaceList succeeds when a concurrent caller finishes sealing version
   assert.equal(ensured.id, spaceTodoListId("space-race"));
   assert.equal(ensured.title, "Launch");
   assert.equal((await repository.list("default", spaceTodoListId("space-race")))?.version, 1);
+});
+
+test("Part T sweepDueAttention surfaces due-today & overdue tasks with idempotent keys and P0 for process deadlines", async () => {
+  const repository = memoryTodos();
+  const seenKeys = new Set<string>();
+  const delivered: Array<{ key: string; level?: string; recipients: string[] }> = [];
+  const notifications = {
+    catalog() {},
+    async notify(_ctx: ExecutionContext, req: { key: string; recipients: string[]; attention?: { level?: string } }) {
+      if (seenKeys.has(req.key)) return { told: [] };
+      seenKeys.add(req.key);
+      delivered.push({ key: req.key, level: req.attention?.level, recipients: req.recipients });
+      return { told: req.recipients };
+    },
+    async withdraw() {},
+  };
+  const clockMs = Date.UTC(2026, 10, 24, 10, 0, 0);
+  const time = createTimeService({ clock: fixedClock(instant(clockMs)) });
+  const events = { publish: async () => undefined } as unknown as Events;
+  const service = todoService({ repository, events, time, notifications: notifications as unknown as import("@open-workspace/server-core/notifications").Notifications });
+
+  await repository.putTodo({
+    id: "t-due", workspace: "default", list: "primary:ada", owner: "ada", title: "Due today",
+    state: "open", due: { date: "2026-11-24" }, busy: false, starred: false, position: 0,
+    related: [], membersCanEdit: false, createdBy: { kind: "person", id: "ada" }, version: 1, createdAt: clockMs, updatedAt: clockMs,
+  });
+  await repository.putTodo({
+    id: "t-approval", workspace: "default", list: "primary:ada", owner: "ada", title: "Approval SLA",
+    state: "open", due: { date: "2026-11-23" }, busy: false, starred: false, position: 1,
+    related: [], membersCanEdit: false, source: { type: "approvals.request", id: "apr-1" },
+    createdBy: { kind: "app", id: "approvals" }, version: 1, createdAt: clockMs, updatedAt: clockMs,
+  });
+  await repository.putTodo({
+    id: "t-future", workspace: "default", list: "primary:ada", owner: "ada", title: "Next week",
+    state: "open", due: { date: "2026-12-01" }, busy: false, starred: false, position: 2,
+    related: [], membersCanEdit: false, createdBy: { kind: "person", id: "ada" }, version: 1, createdAt: clockMs, updatedAt: clockMs,
+  });
+
+  const first = await service.sweepDueAttention("default");
+  assert.equal(first.checked, 3);
+  assert.equal(first.notified, 2);
+  assert.deepEqual(
+    delivered.map((d) => ({ key: d.key, level: d.level })),
+    [
+      { key: "todos:t-due:due:2026-11-24", level: "P1" },
+      { key: "todos:t-approval:due:2026-11-24", level: "P0" },
+    ],
+  );
+  // Repeating the sweep on the same day is strictly idempotent.
+  const second = await service.sweepDueAttention("default");
+  assert.equal(second.notified, 0);
 });

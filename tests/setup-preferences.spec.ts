@@ -10,16 +10,25 @@ test("SUT-05: working independently and using a skill require the person's choic
     await page.goto(server.link);
     await makeAdministrator(page);
     const step = page.getByRole("navigation", { name: "Steps of the set-up" }).getByRole("button", { name: "Meet your Workspace Agent" });
+    await expect(step).toBeVisible();
+    const request = async <T>(id: string, data = {}): Promise<T> => {
+      const answer = await page.request.post(`${server.origin}/workspace-api/capabilities/${id}`, { data, headers: { origin: server.origin } });
+      expect(answer.ok(), `${id}: ${await answer.text()}`).toBe(true);
+      return answer.json();
+    };
+    await request("models.connection.create", {
+      preset: "self-hosted",
+      name: "Setup Preferences Stub",
+      address: "http://127.0.0.1:1/v1",
+      models: ["stub-chat"],
+      private: true,
+    });
+    await page.reload();
     await step.click();
     const personal = page.getByLabel("Let my agent work on its own");
     const organization = page.getByRole("region", { name: "Limits for everyone in this organization" });
     const limit = organization.getByRole("group", { name: "Works on its own" });
     const skill = page.getByRole("button", { name: "Turn on Quick overview" });
-    const request = async <T>(id: string, data = {}): Promise<T> => {
-      const answer = await page.request.post(`${server.origin}/workspace-api/capabilities/${id}`, { data });
-      expect(answer.ok()).toBe(true);
-      return answer.json();
-    };
     const personalRule = async () => (await request<AgentRule[]>("copilot.policy.get")).find(rule => rule.key === "copilot.agentProactive")!;
     const made = () => request<SkillView[]>("copilot.skill.list");
     await expect(skill).toBeVisible();

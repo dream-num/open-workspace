@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { useModelsConfigured } from "@open-workspace/client-core/account";
+import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
+import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
+import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { DailyBriefingView } from "@open-workspace/core/outside-connections";
@@ -8,24 +12,37 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 
 export function BriefingPanel() {
   const t = useT();
+  const modelsConfigured = useModelsConfigured();
   const [briefing, setBriefing] = useState<DailyBriefingView>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
   const loadExisting = useCallback(async () => {
+    if (!modelsConfigured) return;
     try {
       const res = await callCapability<{ briefings: DailyBriefingView[] }>(capability("copilot.briefing.list"), { limit: 5 });
       if (res.briefings[0]) setBriefing(res.briefings[0]);
     } catch { /* ignore initial load errors */ }
-  }, []);
+  }, [modelsConfigured]);
 
-  useEffect(() => { void loadExisting(); }, [loadExisting]);
+  useEffect(() => {
+    if (!modelsConfigured) return;
+    void loadExisting();
+  }, [loadExisting, modelsConfigured]);
+
+  if (!modelsConfigured) {
+    return <section className="cp-bp-panel" aria-label={t("copilot.bp29.briefing.title")} data-testid="briefing-no-model">
+      <p className="cp-note" role="status">{t("copilot.bp29.common.modelUnavailable")}</p>
+    </section>;
+  }
 
   async function compile(refresh: boolean) {
+    const previousId = refresh ? briefing?.id : undefined;
     setBusy(true);
     setError(undefined);
     try {
       const res = await callCapability<{ briefing: DailyBriefingView }>(capability("copilot.briefing.daily"), { refresh });
+      if (previousId) void recordImplicitFeedbackSignal(previousId, "regenerated", "proactive_message");
       setBriefing(res.briefing);
     } catch (failure) {
       setError(errorText(failure));
@@ -76,6 +93,8 @@ export function BriefingPanel() {
             </li>)}
           </ul>
         </div>}
+        <AiFeedbackControls outputId={briefing.id} outputKind="proactive_message"/>
+        <AiFeedbackRequestBar outputId={briefing.id} outputKind="proactive_message" featureId="copilot"/>
       </article>}
   </section>;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useSession } from "@open-workspace/client-core/account";
+import { useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
@@ -134,9 +134,13 @@ function Describe({ onDrafted, onCancel }: { onDrafted(text: SkillText): void; o
 
 function Templates({ onPick, onCancel }: { onPick(text: SkillText & { template: string }): void; onCancel(): void }) {
   const t = useT();
+  const modelsConfigured = useModelsConfigured();
   const [templates, setTemplates] = useState<SkillTemplate[]>();
   const [error, setError] = useState("");
-  useEffect(() => { void callCapability<SkillTemplate[]>("copilot.skill.template.list").then(setTemplates, (failure: unknown) => setError(errorText(failure))); }, []);
+  useEffect(() => {
+    if (!modelsConfigured) return;
+    void callCapability<SkillTemplate[]>("copilot.skill.template.list").then(setTemplates, (failure: unknown) => setError(errorText(failure)));
+  }, [modelsConfigured]);
   // The workspace's templates are shown in the page's language by their id; the organization's as published.
   const named = (template: SkillTemplate, part: "name" | "description") => template.source === "workspace" ? t(`copilot.skillTemplate.${template.id}.${part}`) : template[part];
   return <section className="cp-skill" aria-label={t("copilot.skills.templates")}>
@@ -153,9 +157,15 @@ function Templates({ onPick, onCancel }: { onPick(text: SkillText & { template: 
 
 export function Skills({ open: first }: { open?: string } = {}) {
   const t = useT();
+  const modelsConfigured = useModelsConfigured();
   const { skills, error } = useSkills();
   const [editing, setEditing] = useState<Editing | undefined>(first ? { kind: "open", id: first } : undefined);
   const [mode, setMode] = useState<"describe" | "templates">();
+  if (!modelsConfigured) {
+    return <div className="cp-skills" data-testid="skills-no-model">
+      <p className="cp-note" role="status">{t("copilot.bp29.common.modelUnavailable")}</p>
+    </div>;
+  }
   const blank = { name: "", description: "", instructions: "" };
   if (editing?.kind === "open") return <SkillEditor key={editing.id} id={editing.id} onClose={() => setEditing(undefined)} onOpen={(id) => setEditing({ kind: "open", id })}/>;
   if (editing?.kind === "new") return <NewSkill start={editing.text} onMade={(view) => setEditing({ kind: "open", id: view.id })} onCancel={() => setEditing(undefined)}/>;

@@ -301,6 +301,16 @@ for (const engine of engines) test(`${engine}: BP57 Steps C & D (ROL-BP-AT-05, R
 
   // Seed users: owner + security + services + auditor + salesOps + 8 active cohort members + 1 formula-named user + 1 guest
   const owner = await person("ada", "owner");
+  // Seed a configured stub model connection so model-gated L/M/R capabilities are ready for BP57 privilege assertions (BP70 / Part P.3).
+  await server.database.models.putConnection({
+    id: "stub-conn", name: "Stub", preset: "self-hosted", address: "http://127.0.0.1:1/v1",
+    private: true, limits: { concurrency: 2, timeoutMs: 30_000 }, enabled: true, version: 1,
+    createdAt: Date.now(), changedAt: Date.now(), changedBy: "ada",
+  });
+  await server.database.models.putModel({
+    connection: "stub-conn", model: "stub-chat", name: "Stub Chat",
+    capabilities: ["chat", "tools", "structured-output"], corrected: true, enabled: true,
+  });
   const secAdmin = await person("sec", "member");
   const svcAdmin = await person("svc", "member");
   const auditReader = await person("auditor", "member");
@@ -814,6 +824,16 @@ for (const engine of engines) test(`${engine}: adversarial security regressions 
     (await mcp("tools/call", { name: toolName(id), arguments: args }, who)).body.result as { isError?: boolean; content: { text: string }[] };
 
   const owner = await person("ada", "owner");
+  // Seed a configured stub model connection so model-gated L/M/R capabilities are ready for adversarial privilege assertions (BP70 / Part P.3).
+  await server.database.models.putConnection({
+    id: "stub-conn", name: "Stub", preset: "self-hosted", address: "http://127.0.0.1:1/v1",
+    private: true, limits: { concurrency: 2, timeoutMs: 30_000 }, enabled: true, version: 1,
+    createdAt: Date.now(), changedAt: Date.now(), changedBy: "ada",
+  });
+  await server.database.models.putModel({
+    connection: "stub-conn", model: "stub-chat", name: "Stub Chat",
+    capabilities: ["chat", "tools", "structured-output"], corrected: true, enabled: true,
+  });
   const auditReader = await person("auditor", "member");
   const reportsReader = await person("analyst", "member");
   const groupsAdmin = await person("grpadmin", "member");

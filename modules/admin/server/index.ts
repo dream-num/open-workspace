@@ -15,6 +15,7 @@ import { AUDIT_LOG, noteAudit } from "@open-workspace/server-core/audit";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { IDENTITY } from "@open-workspace/server-core/identity";
 import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
+import { MODELS } from "@open-workspace/server-core/models";
 import { LOCALIZATION, type LocalizationService } from "@open-workspace/server-core/localization";
 import { PLATFORM_API, SERVICE_LABELS, type ServerModule } from "@open-workspace/server-core/module";
 import { MONITORING_HEALTH } from "@open-workspace/server-core/monitoring";
@@ -527,7 +528,7 @@ export const admin: ServerModule = {
     id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [CONFIGURATION, SETUP_REPOSITORY],
     provides: [SETUP],
-    optional: [{ ...IDENTITY, lookup: "on-use" }, { ...CAPABILITIES, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, MINIMUM_GROUP_SIZE, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, EXPORT_IMPORT_REPOSITORY, { ...DRIVE_IMPORT_PORT, lookup: "on-use" }, { ...CALENDAR_IMPORT_PORT, lookup: "on-use" }, { ...CONTACTS_IMPORT_PORT, lookup: "on-use" }, SECURITY_ALERT_REPOSITORY, AIOPS_REPOSITORY, AIOPS_BACKUP_STATUS_PORT, { ...AIOPS_AUTOMATION_HEALTH_PORT, lookup: "on-use" }, { ...AIOPS_MODELS_HEALTH_PORT, lookup: "on-use" }, NOTIFICATIONS, POSTURE_SIGNALS, RETENTION_PORT, STORAGE_QUOTA_PORT, SERVICE_LABELS, MONITORING_HEALTH, REGION_POLICY],
+    optional: [{ ...IDENTITY, lookup: "on-use" }, { ...CAPABILITIES, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, MINIMUM_GROUP_SIZE, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, EXPORT_IMPORT_REPOSITORY, { ...DRIVE_IMPORT_PORT, lookup: "on-use" }, { ...CALENDAR_IMPORT_PORT, lookup: "on-use" }, { ...CONTACTS_IMPORT_PORT, lookup: "on-use" }, SECURITY_ALERT_REPOSITORY, AIOPS_REPOSITORY, AIOPS_BACKUP_STATUS_PORT, { ...AIOPS_AUTOMATION_HEALTH_PORT, lookup: "on-use" }, { ...AIOPS_MODELS_HEALTH_PORT, lookup: "on-use" }, { ...MODELS, lookup: "on-use" }, NOTIFICATIONS, POSTURE_SIGNALS, RETENTION_PORT, STORAGE_QUOTA_PORT, SERVICE_LABELS, MONITORING_HEALTH, REGION_POLICY],
     configuration: translateSettings(dataExportSettings, { "zh-CN": settingsZhCN }),
     attentionKinds: [
       {
@@ -814,6 +815,7 @@ export const admin: ServerModule = {
       backupStatus: services.find(AIOPS_BACKUP_STATUS_PORT),
       automationHealth: () => services.find(AIOPS_AUTOMATION_HEALTH_PORT),
       modelsHealth: () => services.find(AIOPS_MODELS_HEALTH_PORT),
+      models: () => services.find(MODELS),
       testing: Boolean(context.config.testing),
       now: context.now,
     });

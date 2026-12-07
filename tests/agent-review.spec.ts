@@ -363,13 +363,24 @@ test("BP60 Part N: pending changes panel one-click confirm, high-impact detail g
       await expect(highCard).toBeHidden({ timeout: 20_000 });
 
       // Admin › Apps › Workspace Agent › Pending changes & safety tab renders settings, worktree storage, and prompt-injection flags.
-      await hedy.setViewportSize(DESKTOP);
-      await visit(hedy, "#/admin/p/copilot.agents/pending");
-      await expect(hedy.getByRole("tab", { name: "Pending changes & safety", selected: true })).toBeVisible({ timeout: 20_000 });
-      await expect(hedy.getByRole("heading", { name: "Initiation defaults & detail-review thresholds" })).toBeVisible();
-      await expect(hedy.getByRole("heading", { name: "Worktree storage & staleness sweep" })).toBeVisible();
-      await expect(hedy.getByRole("button", { name: "Run staleness sweep now", exact: true })).toBeVisible();
-      await expect(hedy.getByRole("heading", { name: "Prompt-injection flags" })).toBeVisible();
+      const stubConn = await call<{ id: string }>(hedy, "models.connection.create", {
+        preset: "self-hosted",
+        name: "Agent Review Stub",
+        address: "http://127.0.0.1:1/v1",
+        models: ["stub-chat"],
+        private: true,
+      });
+      try {
+        await hedy.setViewportSize(DESKTOP);
+        await visit(hedy, "#/admin/p/copilot.agents/pending");
+        await expect(hedy.getByRole("tab", { name: "Pending changes & safety", selected: true })).toBeVisible({ timeout: 20_000 });
+        await expect(hedy.getByRole("heading", { name: "Initiation defaults & detail-review thresholds" })).toBeVisible();
+        await expect(hedy.getByRole("heading", { name: "Worktree storage & staleness sweep" })).toBeVisible();
+        await expect(hedy.getByRole("button", { name: "Run staleness sweep now", exact: true })).toBeVisible();
+        await expect(hedy.getByRole("heading", { name: "Prompt-injection flags" })).toBeVisible();
+      } finally {
+        await call(hedy, "models.connection.remove", { id: stubConn.id }).catch(() => undefined);
+      }
     });
   } finally {
     await hedy.setViewportSize(DESKTOP);

@@ -18,6 +18,7 @@ const scriptPath = resolve(fileURLToPath(new URL("../../../tests/capacity/wake-c
 
 interface SmokeResult {
   engine: "sqlite" | "postgres";
+  noModel?: boolean;
   people: number;
   ticks: number;
   configuredScheduleInDb: boolean;
@@ -28,6 +29,7 @@ interface SmokeResult {
     idleWakes: number;
     idleWakesWithZeroCalls: number;
     activeWakes: number;
+    skippedNoModel?: number;
   };
   modelCalls: {
     idleModelCalls: number;
@@ -102,5 +104,39 @@ for (const engine of engines) {
     if (engine === "postgres") {
       assert.ok(report.environment.postgresVersion, "expected PostgreSQL server version in report");
     }
+  });
+
+  test(`wake capacity no-model (${engine}): 50 people x 5 ticks with no model make zero model calls and zero failed tasks (BP70 / Part P.3 + S)`, async () => {
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        scriptPath,
+        "--no-model",
+        "--engine", engine,
+        "--people", "50",
+        "--ticks", "5",
+        "--json", "-",
+        "--quiet",
+      ],
+      { maxBuffer: 4 * 1024 * 1024, env: process.env },
+    );
+
+    const report = JSON.parse(stdout) as SmokeReport;
+    assert.equal(report.results.length, 1);
+    const [result] = report.results;
+    assert.equal(result.engine, engine);
+    assert.equal(result.noModel, true);
+    assert.equal(result.people, 50);
+    assert.equal(result.ticks, 5);
+    assert.equal(result.configuredScheduleInDb, true);
+    assert.equal(result.wakes.failed, 0);
+    assert.equal(result.wakes.completed, result.wakes.expected);
+    assert.equal(result.wakes.skippedNoModel, result.wakes.completed);
+    assert.equal(result.modelCalls.idleModelCalls, 0);
+    assert.equal(result.modelCalls.activeTriageCalls, 0);
+    assert.equal(result.modelCalls.activeAutonomousCalls, 0);
+    assert.equal(result.modelCalls.interactiveModelCalls, 0);
+    assert.ok(result.tickWallMs.p95Ms < 60_000);
   });
 }

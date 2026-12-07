@@ -1,6 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
-import type { PlatformDelivery, PlatformFailure, PlatformMention, PlatformRequest } from "@open-workspace/core/chat-platform";
+import type { PlatformDelivery, PlatformFailure, PlatformFeedback, PlatformMention, PlatformRequest } from "@open-workspace/core/chat-platform";
 import type { ChannelWriteProof } from "@open-workspace/core/chat-platform-targets";
 import { chatEventsRoute, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
@@ -55,6 +55,7 @@ export interface ReceiverReach {
   member?: MemberCheck;
   inbox?(): ChatPrivateInbox | undefined;
   writeProof?(row: StoredInstallation, proof: ChannelWriteProof): Promise<void>;
+  onFeedback?(input: { row: StoredInstallation; feedback: PlatformFeedback; account: string; requestId: string }): Promise<void>;
 }
 
 /**
@@ -71,7 +72,12 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
   const { platforms, repository, events, secrets, now } = chat;
   // A platform that signs with keys it publishes (Teams) is checked against those keys, read outside any transaction.
   const published = reach.transport && publishedKeys(reach.transport, now);
-  type Taken = Receipt & { refused?: true; check?: PlatformMention; writeProof?: ChannelWriteProof };
+  type Taken = Receipt & {
+    refused?: true;
+    check?: PlatformMention;
+    writeProof?: ChannelWriteProof;
+    feedbackDispatch?: { feedback: PlatformFeedback; account: string };
+  };
 
   const taken = (platform: string, installation: string, received: PlatformDelivery | undefined, via: { channel: "http" | "automation"; requestId: string },
     alongside: ((store: ChatPlatformRepository) => Promise<void>) | undefined, keys: string | undefined, membership?: boolean): Promise<Taken> =>
@@ -159,6 +165,34 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
         await alongside?.(store);
         return { status: 200 };
       }
+      if (event.kind === "feedback") {
+        // Only body-signed platforms may submit feedback on a speaker's behalf (AGP-060: verify confirmed account link!).
+        if (!connector.speakerSigned) {
+          await store.claim({ installationId: row.id, deliveryId, receivedAt: at, outcome: "not_linked", state: "ignored" });
+          await alongside?.(store);
+          return { status: 200 };
+        }
+        const syntheticMention: PlatformMention = {
+          installation: event.feedback.installation,
+          speaker: event.feedback.speaker,
+          text: "",
+          conversation: event.feedback.conversation,
+          deliveryId: event.feedback.deliveryId,
+          sentAt: at,
+        };
+        const link = await resolvePlatformMentionLink(chat, store, row, syntheticMention, at);
+        if (!link) {
+          await store.claim({ installationId: row.id, deliveryId, receivedAt: at, outcome: "not_linked", state: "ignored" });
+          await alongside?.(store);
+          return { status: 200 };
+        }
+        const claimed = await store.claim({ installationId: row.id, deliveryId, receivedAt: at, outcome: "feedback", state: "handed" });
+        await alongside?.(store);
+        if (claimed) {
+          return { status: 200, row, feedbackDispatch: { feedback: event.feedback, account: link.account } };
+        }
+        return { status: 200 };
+      }
       const { mention } = event;
       // Where the message does not prove who spoke, the platform is first asked whether they are in the conversation,
       // outside this transaction; this one ends without a claim and runs again with the answer. A connector that
@@ -226,6 +260,15 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
       await reach.writeProof?.(result.row, result.writeProof);
       return { status: 200 };
     }
+    if (result.feedbackDispatch && result.row) {
+      await reach.onFeedback?.({
+        row: result.row,
+        feedback: result.feedbackDispatch.feedback,
+        account: result.feedbackDispatch.account,
+        requestId: via.requestId,
+      }).catch(() => undefined);
+      return { status: 200 };
+    }
     if (result.check && result.row) {
       let answer: boolean | PlatformFailure;
       try { answer = reach.member ? await reach.member(result.row, result.check) : { failed: "unknown" }; }
@@ -235,7 +278,7 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
       result = await take(platform, installation, received, via, alongside, keys, answer);
       if (result.check) return { status: 503 };
     }
-    const { refused: _refused, check: _check, ...receipt } = result;
+    const { refused: _refused, check: _check, feedbackDispatch: _feedbackDispatch, ...receipt } = result;
     return receipt;
   };
 }

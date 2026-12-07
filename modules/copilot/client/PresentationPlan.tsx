@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
+import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
+import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { describeSurface } from "@open-workspace/client-core/surface";
@@ -44,12 +47,15 @@ export function PresentationPlan({ deck, onClose }: { deck: OpenDeck; onClose():
   const [made, setMade] = useState<{ count: number; notices: string[] }>();
 
   async function ask() {
+    const regenerating = Boolean(plan);
     setBusy("planning");
     setError(undefined);
     try {
-      setPlan(await callCapability<Plan>(capability("office.presentation.outline"), {
+      const next = await callCapability<Plan>(capability("office.presentation.outline"), {
         instructions, ...(sources.length ? { sources } : {}), ...(plan ? { outline: { title: plan.title, slides: plan.slides } } : {}),
-      }));
+      });
+      if (regenerating) void recordImplicitFeedbackSignal(deck.id, "regenerated", "generated_slide");
+      setPlan(next);
     } catch (failure) { setError(message(failure)); }
     setBusy(undefined);
   }
@@ -64,6 +70,7 @@ export function PresentationPlan({ deck, onClose }: { deck: OpenDeck; onClose():
         outline: { title: plan.title, slides: plan.slides.map((step) => ({ title: step.title, points: step.points.filter((point) => point.trim()) })) },
         ...(instructions.trim() ? { instructions } : {}), ...(sources.length ? { sources } : {}), id: deck.id, expectedRevision: now.revision,
       });
+      void recordImplicitFeedbackSignal(deck.id, "inserted", "generated_slide");
       setMade({ count: answer.slides.length, notices: [...plan.notices ?? [], ...answer.notices ?? []] });
     } catch (failure) { setError(message(failure)); }
     setBusy(undefined);
@@ -80,6 +87,8 @@ export function PresentationPlan({ deck, onClose }: { deck: OpenDeck; onClose():
     <h2 className="cp-plan-title">{t("copilot.deck.title")}</h2>
     <p role="status">{t("copilot.deck.made", { count: made.count })}</p>
     {made.notices.map((notice) => <p key={notice} className="cp-plan-note">{notice}</p>)}
+    <AiFeedbackControls outputId={deck.id} outputKind="generated_slide"/>
+    <AiFeedbackRequestBar outputId={deck.id} outputKind="generated_slide" featureId="office"/>
     <button type="button" className="cp-chip" onClick={onClose}>{t("copilot.deck.close")}</button>
   </section>;
 
@@ -108,6 +117,7 @@ export function PresentationPlan({ deck, onClose }: { deck: OpenDeck; onClose():
         </li>)}
       </ol>
       <button type="button" className="cp-chip" disabled={Boolean(busy)} onClick={() => setPlan({ ...plan, slides: [...plan.slides, { title: "", points: [] }] })}>{t("copilot.deck.addStep")}</button>
+      <AiFeedbackControls outputId={deck.id} outputKind="generated_slide"/>
     </>}
     {plan && !complete && <p className="cp-plan-note">{t("copilot.deck.needsTitles")}</p>}
     {error && <p role="alert" className="cp-plan-error">{error}</p>}

@@ -47,6 +47,26 @@ test("a stale session response cannot restore an identity after sign-out", async
   assert.deepEqual(await reader.read(), signedOut);
 });
 
+test("revalidate keeps the cached reference when unchanged and reports true when modelsConfigured flips", async () => {
+  const withoutModel: Session = { ...signedIn("first"), modelsConfigured: false };
+  const withModel: Session = { ...signedIn("first"), modelsConfigured: true };
+  const responses = [
+    () => Promise.resolve(Response.json(withoutModel)),
+    () => Promise.resolve(Response.json(withoutModel)),
+    () => Promise.resolve(Response.json(withModel)),
+  ];
+  const reader = createSessionReader(() => responses.shift()!());
+  assert.equal(await reader.revalidate(), false);
+  const initial = await reader.read();
+  assert.equal(initial?.modelsConfigured, false);
+  assert.equal(await reader.revalidate(), false);
+  assert.equal(await reader.read(), initial);
+  assert.equal(await reader.revalidate(), true);
+  const updated = await reader.read();
+  assert.notEqual(updated, initial);
+  assert.equal(updated?.modelsConfigured, true);
+});
+
 test("an invitation uses only an encoded resource in the organization that was joined", () => {
   const workspace = { id: "target", name: "Target", role: "member" as const };
   const id = "notes/a%2Fb?#remote";

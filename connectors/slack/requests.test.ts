@@ -99,3 +99,19 @@ test("identity uses the bot user id, and private replies address one speaker in 
     body: JSON.stringify({ ...expectedContent(answer, fallback), user: speaker.user, thread_ts: target.thread }) });
   assert.deepEqual(slackSent({ status: 200, body: '{"ok":true,"message_ts":"123.4"}' }), { message: "123.4" });
 });
+
+test("AI answers with aiDisclosure include low-emphasis Good/Bad feedback action buttons (BP69 X.3)", () => {
+  const request = slackAnswer({
+    ...target,
+    text: "Quarterly summary ready.",
+    aiDisclosure: { label: "AI-generated", agentName: "Ada's agent", locale: "en-US" },
+  });
+  assert.equal(request.kind, "request");
+  const body = JSON.parse(request.body) as { blocks: Array<{ type: string; block_id?: string; elements?: Array<{ action_id?: string; value?: string }> }> };
+  const actions = body.blocks.find((b) => b.type === "actions" && b.block_id === "ow_feedback");
+  assert.ok(actions, "Expected ow_feedback actions block on AI answer");
+  assert.deepEqual(
+    actions.elements?.map((e) => [e.action_id, e.value]),
+    [["ow_feedback_good", "good"], ["ow_feedback_bad", "bad"]],
+  );
+});

@@ -21,6 +21,7 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { OutsideConnectionsService } from "@open-workspace/server-core/outside-connections";
+import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { CopilotRepository, StoredGem } from "./repository.ts";
 import { CHAT_USE } from "./runs.ts";
 
@@ -133,10 +134,11 @@ export interface GemsOptions {
   fileLabels?: FileLabelsPort;
   connectors?: () => OutsideConnectionsService | undefined;
   events?: Events;
+  aiFeedback?: Pick<AiFeedbackPort, "registerOutput">;
 }
 
 export function createGems(options: GemsOptions): { capabilities: Capability[]; events: EventDefinition[] } {
-  const { repository, models, documents, fileLabels, connectors, events } = options;
+  const { repository, models, documents, fileLabels, connectors, events, aiFeedback } = options;
 
   async function verifySourceFiles(fileIds: string[], context: ExecutionContext): Promise<{ id: string; name: string; excerpt: string }[]> {
     if (!fileIds.length) return [];
@@ -418,6 +420,7 @@ export function createGems(options: GemsOptions): { capabilities: Capability[]; 
         type: "object",
         required: ["gemId", "gemName", "prompt", "answer", "sourcesUsed", "citations"],
         properties: {
+          outputId: { type: "string", description: "Unique AI output identifier for submitting feedback." },
           gemId: { type: "string" },
           gemName: { type: "string" },
           prompt: { type: "string" },
@@ -557,11 +560,27 @@ export function createGems(options: GemsOptions): { capabilities: Capability[]; 
           },
         }, context);
 
+        const outputId = randomUUID();
+        const answerText = generated.text.trim();
+        await aiFeedback?.registerOutput({
+          workspace: context.workspace,
+          outputId,
+          outputKind: "gem",
+          app: "copilot",
+          useId: CHAT_USE,
+          skillId: gem.id,
+          knowledgeSources: sourcesUsed,
+          ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+          recipientUserId: context.actor.id,
+          ...(answerText ? { outputText: answerText } : {}),
+        }).catch(() => undefined);
+
         return {
+          outputId,
           gemId: gem.id,
           gemName: gem.name,
           prompt,
-          answer: generated.text.trim(),
+          answer: answerText,
           sourcesUsed,
           citations,
           ...(generated.notices?.length ? { notices: generated.notices } : {}),

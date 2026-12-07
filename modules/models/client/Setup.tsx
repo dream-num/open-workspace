@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { refreshSession } from "@open-workspace/client-core/account";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { getLocale, pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Typed, type SetupStepProps } from "@open-workspace/client-core/setup";
@@ -64,6 +65,7 @@ export function Connection({ done, later, alive }: SetupStepProps) {
       setMain(key(answer.proposal.main));
       setFast(key(answer.proposal.fast));
       setModels((await callCapability<Model[]>("models.model.list", { connection: answer.connection.id })).filter((entry) => entry.enabled && entry.capabilities.includes("chat")));
+      void refreshSession();
       alive();
     } catch (failure) {
       setError(reason(failure));

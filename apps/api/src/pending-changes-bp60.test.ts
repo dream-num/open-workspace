@@ -482,6 +482,16 @@ dualDb("PND-BP-AT-05: preference_pair (highest), multi_turn (high), negative (hi
   const server = await accountsServer(context, vars);
   const { ok, mcpTool } = helpers(server);
   const ada = await server.person("ada", "admin");
+  // Seed a configured stub model connection so BP54 learning capture capabilities are ready (BP70 / Part P.3).
+  await server.database.models.putConnection({
+    id: "stub-conn", name: "Stub", preset: "self-hosted", address: "http://127.0.0.1:1/v1",
+    private: true, limits: { concurrency: 2, timeoutMs: 30_000 }, enabled: true, version: 1,
+    createdAt: Date.now(), changedAt: Date.now(), changedBy: "ada",
+  });
+  await server.database.models.putModel({
+    connection: "stub-conn", model: "stub-chat", name: "Stub Chat",
+    capabilities: ["chat", "tools", "structured-output"], corrected: true, enabled: true,
+  });
   // Ensure 10 active non-guest members so Part S.1 minimum group size (default 10) allows org-level learning capture listing.
   for (let i = 1; i <= 9; i++) {
     await server.person(`emp${i}`, "member");
@@ -1168,6 +1178,16 @@ dualDb("F1 regressions: Owner Decision A1 outside-agent pending lock, Attention 
   assert.ok(discardAudits.some((a) => a.capability === "office.worktree.discard" && a.operation?.pendingChange?.decisionLabel?.kind === "negative"), JSON.stringify(discardAudits));
 
   // 5. BP54 org-wide audience + modelId/provider propagation + sampledForReview attention routing!
+  // Seed a configured stub model connection so BP54 learning capabilities are ready (BP70 / Part P.3).
+  await server.database.models.putConnection({
+    id: "stub-conn", name: "Stub", preset: "self-hosted", address: "http://127.0.0.1:1/v1",
+    private: true, limits: { concurrency: 2, timeoutMs: 30_000 }, enabled: true, version: 1,
+    createdAt: Date.now(), changedAt: Date.now(), changedBy: "ada",
+  });
+  await server.database.models.putModel({
+    connection: "stub-conn", model: "stub-chat", name: "Stub Chat",
+    capabilities: ["chat", "tools", "structured-output"], corrected: true, enabled: true,
+  });
   await ok("models.learning.policy.set", {
     scopeType: "organization",
     app: "*",

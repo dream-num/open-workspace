@@ -55,6 +55,7 @@ import { fingerprintOf } from "@open-workspace/server-core/idempotency";
 import { placesOf, type ConfigContext, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { isModelConfigured, type ModelService } from "@open-workspace/server-core/models";
 import type { MonitoringHealthProvider, MonitoringHealthSnapshot } from "@open-workspace/server-core/monitoring";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { ServerContext } from "@open-workspace/server-core/module";
@@ -145,6 +146,7 @@ export interface AiopsServiceOptions {
   backupStatus?: AiopsBackupStatusPort;
   automationHealth?: () => AiopsAutomationHealthPort | undefined;
   modelsHealth?: () => AiopsModelsHealthPort | undefined;
+  models?: () => ModelService | undefined;
   testing?: boolean;
   /** Optional deterministic probe hook for unit tests; omitted in runtime so real live probes execute. */
   postVerifyProbe?: (input: AiopsPostVerifyProbeInput) => Promise<{ verified: boolean; summary: string }>;
@@ -159,7 +161,7 @@ export function aiopsService(options: AiopsServiceOptions): {
 } {
   const {
     repository, adminPrivileges, configuration, events, notifications, memberships, monitoring, audit,
-    capabilities: capabilitiesProvider, tasks, backupStatus, automationHealth, modelsHealth, testing, postVerifyProbe,
+    capabilities: capabilitiesProvider, tasks, backupStatus, automationHealth, modelsHealth, models, testing, postVerifyProbe,
   } = options;
   const now = options.now ?? Date.now;
 
@@ -1474,6 +1476,11 @@ export function aiopsService(options: AiopsServiceOptions): {
         const descriptor = runbookRegistry[existing.runbookSkill];
         const snapshot = monitoring ? await monitoring.snapshot().catch(() => undefined) : undefined;
         const { readOnlyChecks, likelyCauses, proposedPlan } = descriptor.diagnose(existing, snapshot);
+        const modelConfigured = await isModelConfigured(models?.(), context.workspace);
+        const secretaryDiagnosisAvailable = modelConfigured;
+        const secretaryDiagnosisNote = modelConfigured
+          ? undefined
+          : "Secretary diagnosis is absent because no AI model is configured. Configure a model connection in Admin › Apps › AI models to enable AI-assisted diagnosis; deterministic runbook checks remain available.";
         const diagnosisSummary = `Runbook ${existing.runbookSkill}: ${likelyCauses.join(" ")} (${readOnlyChecks.filter((c) => c.status === "fail").length} failed check(s); ${proposedPlan.length} confirmed remediation step(s) proposed).`;
         // Strictly read-only query: never mutates incident state, timeline, updatedAt, or emits outbox events.
         const runbookStats = await repo.getRunbookStat(context.workspace, existing.runbookSkill);
@@ -1484,6 +1491,9 @@ export function aiopsService(options: AiopsServiceOptions): {
           readOnlyChecks,
           likelyCauses,
           proposedPlan,
+          modelConfigured,
+          secretaryDiagnosisAvailable,
+          ...(secretaryDiagnosisNote ? { secretaryDiagnosisNote } : {}),
           ...(runbookStats ? { runbookStats } : {}),
         };
       },

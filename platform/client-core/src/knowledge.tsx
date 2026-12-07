@@ -4,6 +4,7 @@ import { conversationRoute, documentRoute, isInternalRoute } from "@open-workspa
 import { passageFields, type KnowledgeAnswer, type KnowledgePassage, type KnowledgeSearchInput, type KnowledgeSearchPage, type PassageField } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
+import { AiReportProblemMenu } from "./AiReportProblemItem";
 import { appById, appName } from "./apps";
 import { callCapability } from "./capabilities";
 import { useLocale, useT } from "./i18n";
@@ -277,10 +278,18 @@ function SearchBody({ initial = "", scope, name, newTab, zone = deviceTimeZone()
 
     {busy && <p role="status">{t(busy === "sources" ? "workspace.search.loading" : "workspace.search.answering")}</p>}
     {error && <p role="alert">{error}</p>}
-    {answer && <section aria-live="polite"><p>{answer.found ? answer.answer : t("workspace.search.noAnswer")}</p>
+    {answer && <section aria-live="polite">
+      <div className="ws-result-head">
+        <p>{answer.found ? answer.answer : t("workspace.search.noAnswer")}</p>
+        {answer.found && <AiReportProblemMenu outputId={`search-answer:${query.trim().slice(0, 120)}`} outputKind="search_result"/>}
+      </div>
       {answer.found && <PassageLinks passages={answer.sources} name={name} newTab={newTab} highlight={query}/>}</section>}
     {results?.unavailableModules?.length ? <p role="status">{t("workspace.search.partial", { sources: results.unavailableModules.join(", ") })}</p> : null}
-    {results && <section aria-label={t("workspace.search.sources")}><h3>{t("workspace.search.sources")}</h3>
+    {results && <section aria-label={t("workspace.search.sources")}>
+      <div className="ws-result-head">
+        <h3>{t("workspace.search.sources")}</h3>
+        {results.passages.length > 0 && <AiReportProblemMenu outputId={`search:${query.trim().slice(0, 120)}`} outputKind="search_result"/>}
+      </div>
       {results.passages.length ? <>{Identity && Mark && <Identity>{identity => identity?.active && <button type="button" className="ws-ask" disabled={Boolean(busy)} onClick={() => void ask()}>
         <Mark size={24} state={busy === "answer" ? "thinking" : answer ? "done" : "idle"}/>{t("workspace.search.ask", { name: identity.name })}</button>}</Identity>}
         <PassageLinks passages={results.passages} name={name} newTab={newTab} highlight={query} action={action}/></> : <p>{t("workspace.search.empty")}</p>}

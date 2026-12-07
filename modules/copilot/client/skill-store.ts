@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type { SkillView } from "@open-workspace/core/skills";
 
@@ -22,10 +23,13 @@ export function loadSkills(force = false) {
   return loading;
 }
 
+const EMPTY_SKILLS: { skills: SkillView[]; error: string } = { skills: [], error: "" };
+
 export function useSkills() {
+  const modelsConfigured = useModelsConfigured();
   const current = useSyncExternalStore(subscribe, read);
-  useEffect(() => { void loadSkills(); }, []);
-  return current;
+  useEffect(() => { if (modelsConfigured) void loadSkills(); }, [modelsConfigured]);
+  return modelsConfigured ? current : EMPTY_SKILLS;
 }
 
 /** Calls a capability that answers a skill, and reads the list again. */

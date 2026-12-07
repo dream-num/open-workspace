@@ -16,6 +16,7 @@ const understood = (answer: unknown) => Array.isArray((answer as Session | null)
 /** A temporary transport error leaves the last confirmed identity in place. An explicit denial replaces it. */
 export function createSessionReader(fetchSession: () => Promise<Response>) {
   let confirmed: Session | undefined;
+  let confirmedKey: string | undefined;
   let pending: Promise<Session | undefined> | undefined;
 
   async function ask(): Promise<Session> {
@@ -33,7 +34,10 @@ export function createSessionReader(fetchSession: () => Promise<Response>) {
     if (pending) return pending;
     const request: Promise<Session | undefined> = ask().then((answer) => {
       if (pending !== request) return pending ?? confirmed;
+      const nextKey = JSON.stringify(answer);
+      if (confirmed !== undefined && confirmedKey === nextKey) return confirmed;
       confirmed = answer;
+      confirmedKey = nextKey;
       return confirmed;
     }, () => {
       if (pending !== request) return pending ?? confirmed;
@@ -51,6 +55,11 @@ export function createSessionReader(fetchSession: () => Promise<Response>) {
       // Consumers of the cached session keep the last identity. A caller checking before a scoped read
       // also needs to tell a fresh answer apart from that fallback.
       return request.then((answer) => pending === request ? answer : undefined);
+    },
+    revalidate() {
+      if (!confirmed) return Promise.resolve(false);
+      const before = confirmed;
+      return this.refresh().then((after) => Boolean(after && after !== before));
     },
   };
 }
@@ -74,6 +83,26 @@ export function sessionEnded() {
   return fresh;
 }
 
+/** Refreshes the cached session (e.g. after model connections change) and notifies all `useSession()` subscribers. */
+export const refreshSession = sessionEnded;
+
+let revalidating: Promise<void> | undefined;
+function revalidateSession() {
+  if (listeners.size === 0 || revalidating) return;
+  revalidating = sessions.revalidate().then((changed) => {
+    if (changed) listeners.forEach((listener) => listener());
+  }).finally(() => { revalidating = undefined; });
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("hashchange", revalidateSession);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") revalidateSession();
+    });
+  }
+}
+
 /** The session, kept current: `undefined` while asking, `null` without a server. */
 export function useSession() {
   const [who, setWho] = useState<Session | null>();
@@ -85,6 +114,11 @@ export function useSession() {
     return () => { live = false; listeners.delete(ask); };
   }, []);
   return who;
+}
+
+/** Whether the active organization has at least one configured AI model (false while loading or absent). */
+export function useModelsConfigured(): boolean {
+  return Boolean(useSession()?.modelsConfigured);
 }
 
 /** The token of a link the page was opened at (K7): `#/join/<token>` for an account or an invitation, `#/recover/<token>` to get back in. */

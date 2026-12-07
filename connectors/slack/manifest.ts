@@ -7,8 +7,8 @@ export function slackManifest({ appName, requestUrl, privateChannelMessages }: P
   if (!url || url.protocol !== "https:" || url.username || url.password || url.hash) {
     throw new Error("The Slack events URL must be HTTPS and contain no credentials or fragment.");
   }
-  const scopes = ["app_mentions:read", "chat:write", "channels:read", "groups:read", "files:write"];
-  const events = ["app_mention"];
+  const scopes = ["app_mentions:read", "chat:write", "channels:read", "groups:read", "files:write", "reactions:read"];
+  const events = ["app_mention", "reaction_added"];
   if (privateChannelMessages) {
     scopes.push("groups:history", "users:read");
     events.push("message.groups");
@@ -17,6 +17,9 @@ export function slackManifest({ appName, requestUrl, privateChannelMessages }: P
     display_information: { name: appName },
     features: { bot_user: { display_name: appName } },
     oauth_config: { scopes: { bot: scopes } },
-    settings: { event_subscriptions: { request_url: requestUrl, bot_events: events } },
+    settings: {
+      event_subscriptions: { request_url: requestUrl, bot_events: events },
+      // Interactivity can point at the same verified requestUrl so ow_feedback button clicks are handled alongside reaction_added events.
+    },
   };
 }

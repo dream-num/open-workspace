@@ -15,6 +15,7 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { OutsideConnectionsService } from "@open-workspace/server-core/outside-connections";
+import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { CopilotRepository } from "./repository.ts";
 import { CHAT_USE } from "./runs.ts";
 
@@ -151,10 +152,11 @@ export interface ResearchOptions {
   fileLabels?: FileLabelsPort;
   connectors?: () => OutsideConnectionsService | undefined;
   events?: Events;
+  aiFeedback?: Pick<AiFeedbackPort, "registerOutput">;
 }
 
 export function createResearch(options: ResearchOptions): { capabilities: Capability[]; events: EventDefinition[] } {
-  const { repository, registry, models, documents, fileLabels, connectors, events } = options;
+  const { repository, registry, models, documents, fileLabels, connectors, events, aiFeedback } = options;
 
   async function gatherEvidence(
     context: ExecutionContext,
@@ -500,6 +502,17 @@ export function createResearch(options: ResearchOptions): { capabilities: Capabi
         }
 
         await repository.putResearchReport(report);
+        await aiFeedback?.registerOutput({
+          workspace: context.workspace,
+          outputId: report.id,
+          outputKind: "research_report",
+          app: "copilot",
+          useId: CHAT_USE,
+          knowledgeSources: sourcesUsed,
+          ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+          recipientUserId: context.actor.id,
+          outputText: report.summary,
+        }).catch(() => undefined);
         await events?.publish(context, "copilot.research.created", {
           reportId: report.id,
           title: report.title,

@@ -37,6 +37,7 @@ import { PLAN_ACTS_MAX, requestPage, type RequestRef, type RequestState } from "
 import type { Identity } from "@open-workspace/server-core/identity";
 import type { Events } from "@open-workspace/server-core/events";
 import type { LearningCapturePort, LearningGovernancePort } from "@open-workspace/server-core/learning";
+import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
@@ -286,6 +287,7 @@ export interface RunsOptions {
   settings(context: ExecutionContext): Promise<{ maxTurns: number; retentionDays: number }>;
   /** Optional pending-changes port so reading a live conversation's `run.ask` marks full details opened for its human owner. */
   pendingChanges?: { markRequestDetailOpened?(context: ExecutionContext, requestId: string): Promise<void> };
+  aiFeedback?: Pick<AiFeedbackPort, "registerOutput">;
   now?: () => number;
 }
 
@@ -1368,6 +1370,35 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const flowDraft = live.record.artifacts.find(ref => ref.type === "automation.flow")?.id;
     emit(live, { type: "run.finished", state: live.record.state, ...(flowDraft && { flowDraft }), ...(proposal ? { identityProposal: proposal } : {}),
       ...(record.state === "done" && live.slideParagraphs && { slideParagraphs: live.slideParagraphs }), ...(live.record.error ? { error: live.record.error } : {}) });
+    if (!closed && options.aiFeedback && record.state === "done") {
+      const knowledgeSources: string[] = [];
+      if (record.context && typeof record.context === "object") {
+        if ("mentionRead" in record.context && Array.isArray(record.context.mentionRead)) {
+          for (const ref of record.context.mentionRead) knowledgeSources.push(`${ref.type}:${ref.id}`);
+        }
+        if ("resources" in record.context && Array.isArray(record.context.resources)) {
+          for (const ref of record.context.resources) knowledgeSources.push(`${ref.type}:${ref.id}`);
+        }
+        if ("passages" in record.context && Array.isArray(record.context.passages)) {
+          for (const p of record.context.passages) knowledgeSources.push(`knowledge.passage:${p.id}`);
+        }
+      }
+      const reg = options.aiFeedback.registerOutput({
+        workspace: record.workspace,
+        outputId: record.id,
+        outputKind: "copilot_answer",
+        app: "copilot",
+        useId: record.use,
+        ...(live.modelSource?.model ? { modelId: live.modelSource.model } : {}),
+        ...(record.skills?.[0]?.id ? { skillId: record.skills[0].id } : {}),
+        knowledgeSources: [...new Set(knowledgeSources)],
+        ...(live.base.correlationId ? { correlationId: live.base.correlationId } : {}),
+        recipientUserId: record.user,
+        ...(record.answer ? { outputText: record.answer } : {}),
+      }).catch(() => undefined);
+      pendingCaptures.add(reg);
+      void reg.finally(() => pendingCaptures.delete(reg));
+    }
     const key = runKey(record.workspace, record.id);
     setTimeout(() => { if (lives.get(key) === live) lives.delete(key); }, KEEP_MS).unref?.();
     // BP54: push structure-only (or opt-in department content) trajectory capture without blocking the run; never capture guests.

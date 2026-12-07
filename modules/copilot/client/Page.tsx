@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useModelsConfigured } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -41,6 +42,7 @@ function routeTab(route: string): { tab: Tab; notebookId?: string } {
  */
 export default function Page({ app, route }: AppPageProps) {
   const t = useT();
+  const modelsConfigured = useModelsConfigured();
   const { agent } = useAgent();
   const title = agent ? t("copilot.askNamed", { name: agent.name }) : t("copilot.pageTitle");
   const initial = routeTab(route);
@@ -66,12 +68,19 @@ export default function Page({ app, route }: AppPageProps) {
     }
   }
 
+  useEffect(() => {
+    if (!modelsConfigured) {
+      if (mode === "briefing") setMode("chat");
+      if (tab === "skills") setTab("history");
+    }
+  }, [modelsConfigured, mode, tab]);
+
   const wideTool = tab === "search" || tab === "notebooks";
   const modes: { id: MainMode; label: string }[] = [
     { id: "chat", label: "copilot.bp29.mode.chat" },
     { id: "gems", label: "copilot.bp29.mode.gems" },
     { id: "research", label: "copilot.bp29.mode.research" },
-    { id: "briefing", label: "copilot.bp29.mode.briefing" },
+    ...(modelsConfigured ? [{ id: "briefing" as const, label: "copilot.bp29.mode.briefing" }] : []),
     { id: "images", label: "copilot.bp29.mode.images" },
     { id: "decks", label: "copilot.bp29.mode.decks" },
     { id: "connectors", label: "copilot.bp29.mode.connectors" },
@@ -87,7 +96,7 @@ export default function Page({ app, route }: AppPageProps) {
           <button type="button" role="tab" aria-selected={tab === "notebooks"} onClick={() => selectTab("notebooks")}>{t("copilot.notebooks.title")}</button>
           <button type="button" role="tab" aria-selected={tab === "profile"} onClick={() => selectTab("profile")}>{t("copilot.profile.title")}</button>
           <button type="button" role="tab" aria-selected={tab === "agent"} onClick={() => selectTab("agent")}>{t("copilot.agent.title")}</button>
-          <button type="button" role="tab" aria-selected={tab === "skills"} onClick={() => selectTab("skills")}>{t("copilot.skills.title")}</button>
+          {modelsConfigured && <button type="button" role="tab" aria-selected={tab === "skills"} onClick={() => selectTab("skills")}>{t("copilot.skills.title")}</button>}
         </div>
         {!wideTool && (
           <div className="cp-sources-body" role="tabpanel">
@@ -112,7 +121,7 @@ export default function Page({ app, route }: AppPageProps) {
           </>}
           {mode === "gems" && <GemsPanel/>}
           {mode === "research" && <ResearchPanel/>}
-          {mode === "briefing" && <BriefingPanel/>}
+          {mode === "briefing" && modelsConfigured && <BriefingPanel/>}
           {mode === "images" && <ImageStudio/>}
           {mode === "decks" && <DeckCreator/>}
           {mode === "connectors" && <ConnectionsOverview/>}

@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
+import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { capability } from "./availability";
@@ -39,6 +41,7 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 export function IllustrationDraft({ target, onClose }: { target: IllustrationTarget; onClose(): void }) {
   const t = useT();
   const isSlide = target.kind === "slide";
+  const outputId = target.kind === "slide" ? target.deck.id : target.doc.id;
   const titleKey = isSlide ? "copilot.illustration.slide.title" : "copilot.illustration.doc.title";
   const [prompt, setPrompt] = useState("");
   const [style, setStyle] = useState("");
@@ -50,6 +53,7 @@ export function IllustrationDraft({ target, onClose }: { target: IllustrationTar
   const [inserted, setInserted] = useState(false);
 
   async function ask() {
+    const regenerating = Boolean(preview);
     setBusy("drawing");
     setError(undefined);
     try {
@@ -73,6 +77,7 @@ export function IllustrationDraft({ target, onClose }: { target: IllustrationTar
           revision: now.revision,
           ...(now.slide ? { slideId: now.slide } : {}),
         });
+        if (regenerating) void recordImplicitFeedbackSignal(outputId, "regenerated", "generated_image");
       } else {
         const now = docRevisionNow(target.doc);
         if ("reason" in now) { setError(t(now.reason)); setBusy(undefined); return; }
@@ -93,6 +98,7 @@ export function IllustrationDraft({ target, onClose }: { target: IllustrationTar
           revision: now.revision,
           ...(now.beforeParagraph ? { beforeParagraph: now.beforeParagraph } : {}),
         });
+        if (regenerating) void recordImplicitFeedbackSignal(outputId, "regenerated", "generated_image");
       }
     } catch (failure) {
       setError(message(failure));
@@ -124,6 +130,7 @@ export function IllustrationDraft({ target, onClose }: { target: IllustrationTar
           ...(preview.beforeParagraph ? { beforeParagraph: preview.beforeParagraph } : {}),
         });
       }
+      void recordImplicitFeedbackSignal(outputId, "inserted", "generated_image");
       setInserted(true);
     } catch (failure) {
       setError(message(failure));
@@ -135,6 +142,7 @@ export function IllustrationDraft({ target, onClose }: { target: IllustrationTar
     return <section className="cp-plan" aria-label={t(titleKey)}>
       <h2 className="cp-plan-title">{t(titleKey)}</h2>
       <p role="status">{t(isSlide ? "copilot.illustration.slide.inserted" : "copilot.illustration.doc.inserted")}</p>
+      <AiFeedbackControls outputId={outputId} outputKind="generated_image"/>
       <button type="button" className="cp-chip" onClick={onClose}>{t("copilot.deck.close")}</button>
     </section>;
   }
@@ -176,6 +184,7 @@ export function IllustrationDraft({ target, onClose }: { target: IllustrationTar
       <img src={`data:${preview.image.mediaType};base64,${preview.image.data}`} alt={preview.image.alt}/>
       <p className="cp-plan-note">{preview.image.alt}</p>
       {preview.notices?.map((notice) => <p key={notice} className="cp-plan-note">{notice}</p>)}
+      <AiFeedbackControls outputId={outputId} outputKind="generated_image"/>
     </article>}
     {error && <p role="alert" className="cp-plan-error">{error}</p>}
     {busy && <p role="status">{t(busy === "drawing" ? "copilot.illustration.drawing" : "copilot.illustration.placing")}</p>}

@@ -2,6 +2,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { defaultAiBadgeLabel } from "@open-workspace/core/ai-disclosure";
 import { agentArtworkUrl } from "@open-workspace/core/agent-face";
 import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
+import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { ChatPlatformConnector, PlatformMention, PlatformRequest, PlatformSent } from "@open-workspace/core/chat-platform";
 import { platformTaskPage } from "@open-workspace/core/chat-platform-runs";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -58,7 +59,8 @@ function ownContext({ delegation: _delegation, ...person }: ExecutionContext): E
 
 export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRun, tasks: Tasks, store: ChatPlatformRepository,
   grants: PlatformGrantRepository, now: () => number, installation: string, connector: ChatPlatformConnector, mention: PlatformMention, workspaceUrl: string | undefined,
-  waitLimitMs: number, agents?: Pick<AgentAccounts, "forPerson">, identity?: InsideAgentFeed["identity"]) {
+  waitLimitMs: number, agents?: Pick<AgentAccounts, "forPerson">, identity?: InsideAgentFeed["identity"],
+  aiFeedback?: () => Pick<AiFeedbackPort, "registerOutput" | "linkChatPlatformMessage"> | undefined) {
   const { context, signal, task } = run;
   const locale = context.localization?.uiLocale === "zh-CN" ? "zh-CN" : "en-US";
   const catalog = locale === "zh-CN" ? chinese : english;
@@ -123,6 +125,30 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
         if ("state" in notice && notice.state !== "no_model" && notice.state !== "private") {
           progress.message ??= result.message;
           progress.shown = notice.state;
+        }
+        if ("answer" in notice) {
+          const feedbackPort = aiFeedback?.();
+          if (feedbackPort) {
+            await feedbackPort.registerOutput({
+              workspace: context.workspace,
+              outputId: task.id,
+              outputKind: "chat_platform_reply",
+              app: "copilot",
+              useId: "copilot.chat",
+              ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+              recipientUserId: context.actor.id,
+              outputText: notice.answer,
+            }).catch(() => undefined);
+            await feedbackPort.linkChatPlatformMessage({
+              workspace: context.workspace,
+              installationId: installation,
+              conversation: mention.conversation,
+              platformMessageId: result.message,
+              outputId: task.id,
+              outputKind: "chat_platform_reply",
+              runId: task.id,
+            }).catch(() => undefined);
+          }
         }
       }
       delete progress.sending;

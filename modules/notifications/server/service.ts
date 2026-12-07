@@ -18,7 +18,7 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import type { Requests } from "@open-workspace/server-core/requests";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
-import { safeAttentionHref, type AttentionAction } from "@open-workspace/core/attention";
+import { safeAttentionHref, type AttentionAction, type AttentionKindOverride } from "@open-workspace/core/attention";
 import type { PushMessage, PushProvider, PushSettings } from "./push/provider.ts";
 import { checkManufacturerGateway, sendManufacturerCall } from "./push/makers.ts";
 import { personalSenders } from "./personal-agent.ts";
@@ -29,6 +29,7 @@ import type { DeviceRevocation, NotificationsRepository, StoredAttentionItem, St
 export interface PreparedNotificationAttention {
   p0DailyCap: number;
   delegates: Map<string, { delegateUserId?: string; delegatedTo?: { userId: string; onBehalfOf: string } }>;
+  kindOverrides?: Map<string, AttentionKindOverride>;
 }
 
 /** Optional Part K attention hook attached by `modules/notifications/server/index.ts`. */

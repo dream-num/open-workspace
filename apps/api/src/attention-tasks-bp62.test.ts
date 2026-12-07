@@ -3,6 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { adminRoleCapabilities } from "@open-workspace/core/admin-roles";
 import type { AttentionItemView, AttentionMetricsResponse, AttentionNextCardResponse, AttentionP0CapAlertView } from "@open-workspace/core/attention";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
@@ -91,6 +92,11 @@ dualDb("BP62 Part K Scenarios 1–3 & 5: meeting pacing, one-at-a-time cards, de
     time: { kind: "zoned", start: toLocal(nowMs - 15 * 60_000), end: toLocal(nowMs + 45 * 60_000), timeZone: "UTC" },
     busy: true,
   }, ada);
+
+  // Owner Decision A2 (K.6): allowP0OutsideHours MUST default to false; explicitly opt in to true for wall-clock independent P0 delivery during meetings.
+  const adaDefaultPrefs = await ok<{ allowP0OutsideHours: boolean }>("notifications.attention.preferences.get", {}, ada);
+  assert.equal(adaDefaultPrefs.allowP0OutsideHours, false, "allowP0OutsideHours must default to false");
+  await ok("notifications.attention.preferences.update", { allowP0OutsideHours: true }, ada);
 
   // Set Ada's working hours business calendar to cover every day 00:00-23:59 so this test is wall-clock independent!
   await ok("calendar.hours.set", {
@@ -399,4 +405,35 @@ dualDb("BP62 Security Regressions (Findings 1–8): confused-deputy actions, det
   ]);
   const statuses = [r1.status, r2.status].sort((a, b) => a - b);
   assert.deepEqual(statuses, [200, 409]);
+
+  // F1 regressions: Owner Decision A2 allowP0OutsideHours default=false + opt-in=true, declared kinds, and BP57 delegated notifications.attention.admin!
+  const bobPrefs = await ok<{ allowP0OutsideHours: boolean }>("notifications.attention.preferences.get", {}, bob);
+  assert.equal(bobPrefs.allowP0OutsideHours, false, "allowP0OutsideHours MUST default to false");
+  const bobOptIn = await ok<{ allowP0OutsideHours: boolean }>("notifications.attention.preferences.update", { allowP0OutsideHours: true }, bob);
+  assert.equal(bobOptIn.allowP0OutsideHours, true);
+
+  const kindsRes = await ok<{ kinds: { id: string }[] }>("notifications.attention.kinds", {}, bob);
+  for (const requiredKind of ["forms.response.received", "minutes.summary.ready", "recording.filed", "office.worktree.stale", "identitynotices.bot.revoked"]) {
+    assert.ok(kindsRes.kinds.some((k) => k.id === requiredKind), `Missing declared attention kind ${requiredKind}`);
+  }
+
+  // Delegated BP57 custom role with notifications.attention.admin grants Bob access to metrics, capalerts, and sweep!
+  assert.equal((await server.capability("notifications.attention.metrics", {}, bob)).status, 403);
+  const customRole = await ok<{ id: string }>(adminRoleCapabilities.create.id, {
+    name: "Attention Pacing Admin",
+    description: "Manages attention pacing and metrics",
+    privileges: ["notifications.attention.admin"],
+  }, ada);
+  await ok(adminRoleCapabilities.assignmentAssign.id, {
+    roleId: customRole.id,
+    principalKind: "user",
+    principalId: "bob",
+    scopeKind: "organization",
+  }, ada);
+  const delegatedMetrics = await ok<AttentionMetricsResponse>("notifications.attention.metrics", {}, bob);
+  assert.equal(delegatedMetrics.minimumGroupSize, 10);
+  const delegatedCapAlerts = await ok<AttentionP0CapAlertView[]>("notifications.attention.capalerts", {}, bob);
+  assert.ok(Array.isArray(delegatedCapAlerts));
+  const delegatedSweep = await ok<{ repushed: number }>("notifications.attention.sweep", {}, bob);
+  assert.equal(typeof delegatedSweep.repushed, "number");
 });

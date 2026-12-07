@@ -166,6 +166,23 @@ export const office: ServerModule = {
     { resourceKind: "office.export", label: "Office file export", roles: [{ role: "viewer", coreRole: "viewer" }] },
     { resourceKind: "office.branding", label: "Office document branding", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
     { resourceKind: "office.template", label: "Office template", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+  ],
+  attentionKinds: [
+    {
+      id: "office.worktree.stale",
+      defaultLevel: "P2",
+      decision: true,
+      defaultActions: ["office.worktree.merge", "office.worktree.discard"],
+      p0Criteria: "Never P0; staleness reminder before an unmerged Office worktree expires.",
+      description: "An unmerged Office document worktree was re-synced and awaits review or discard.",
+    },
+    {
+      id: "office.worktree.discarded",
+      defaultLevel: "P3",
+      decision: false,
+      p0Criteria: "Never P0; informational confirmation that an expired worktree was cleaned up.",
+      description: "Notice that an expired Office document worktree was automatically discarded.",
+    },
   ] },
   start({ config }, services) {
     const region = services.find(REGION_POLICY);

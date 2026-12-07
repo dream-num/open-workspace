@@ -49,7 +49,7 @@ export default function PushDiagnostics() {
   return <section className="ad-section">
     <h2>{t("notifications.push.credentials")}</h2>
     <p>{t("notifications.push.statusNote")}</p>
-    <a className="ad-button" href="#/admin/notifications">{t("notifications.push.configure")}</a>
+    <a className="ad-button" href="#/admin/p/notifications.settings">{t("notifications.push.configure")}</a>
     {status && <><p>{t(status.push ? "notifications.push.enabled" : "notifications.push.disabled")}</p>
       <table className="ad-table" aria-label={t("notifications.push.credentials")}><thead><tr>
         <th>{t("notifications.push.provider")}</th><th>{t("notifications.push.credentials")}</th>

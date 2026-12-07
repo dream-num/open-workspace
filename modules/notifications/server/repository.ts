@@ -266,6 +266,8 @@ export interface NotificationsRepository {
   listEscalationCandidates(workspace: string | undefined, nowMs: number, limit?: number): Promise<StoredAttentionItem[]>;
   /** Lists undigested P3 items and collapsed-unseen items for a user. */
   listDigestCandidates(workspace: string, userId: string): Promise<StoredAttentionItem[]>;
+  /** Lists distinct (workspaceId, userId) pairs that currently have undigested P3 or collapsed-unseen items. */
+  listDigestPendingUsers(workspace?: string, limit?: number): Promise<{ workspaceId: string; userId: string }[]>;
   /** Counts P0 items created for a person within [dayStartMs, dayEndMs). */
   countP0ForDay(workspace: string, userId: string, dayStartMs: number, dayEndMs: number): Promise<{ count: number; kinds: string[] }>;
 

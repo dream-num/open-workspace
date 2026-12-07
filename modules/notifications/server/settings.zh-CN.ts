@@ -26,6 +26,10 @@ export default {
     label: "注意力卡片自动收起时长（秒）",
     description: "未操作的 P1 或 P2 右下角卡片自动收起到铃铛（不标记已读）前的默认秒数。P0 卡片永不自动收起。默认 30 秒参考 Material/WCAG 非阻塞提示建议。",
   },
+  "notifications.attention.kindOverrides": {
+    label: "注意力按类型优先级与升级覆盖",
+    description: "可选的组织级覆盖规则，格式为 `<类型>:<级别>[:<升级分钟>]`（例如 `approvals.request.pending:P1:15`），用于按注意力类型调整默认优先级与 P0 升级节奏。",
+  },
   "notifications.attention.p0DailyCap": {
     label: "P0 每日打扰上限",
     description: "每人每天立即弹窗的 P0 事项上限；超出后仍留在铃铛中但抑制弹窗，并向管理员发送调优告警。默认 5 参考 PagerDuty 告警疲劳行业建议。",

@@ -247,7 +247,7 @@ export const copilot: ServerModule = {
         id: "copilot.worktree.stale",
         defaultLevel: "P2",
         decision: true,
-        defaultActions: ["copilot.pendingchange.confirm", "copilot.pendingchange.discard"],
+        defaultActions: ["copilot.pendingchange.confirm", "copilot.pendingchange.discard", "office.worktree.merge", "office.worktree.discard"],
         p0Criteria: "Never P0; periodic staleness reminder before expiry.",
         description: "Reminder that an unconfirmed agent worktree was re-synced and is nearing expiry.",
       },

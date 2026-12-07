@@ -120,6 +120,15 @@ export const mail = {
         description: "Summarize email threads, propose contextual replies, answer questions about readable mail, and suggest meeting times. The selected model receives readable messages, optional CRM context, and instructions you submit." },
     ], { "zh-CN": featuresZhCN }),
     configuration: mailSettings, events: [...mailEvents, vacationChanged, signatureChanged],
+    attentionKinds: [
+      {
+        id: "mail.import.status",
+        defaultLevel: "P2",
+        decision: false,
+        p0Criteria: "Never P0; informational status update for a mailbox import job.",
+        description: "Status update for an organization or personal mail migration import.",
+      },
+    ],
   },
   async start(context, services, checkProviderLogin?: Parameters<typeof importWorker>[4]) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

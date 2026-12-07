@@ -183,6 +183,22 @@ export function memoryNotifications(): NotificationsRepository {
         .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .map(copy);
     },
+    async listDigestPendingUsers(workspace, limit = 500) {
+      const seen = new Set<string>();
+      const out: { workspaceId: string; userId: string }[] = [];
+      for (const entry of state.attentionItems) {
+        if (workspace && entry.workspaceId !== workspace) continue;
+        if (entry.digestedAt !== undefined || entry.kind === "notifications.digest" || entry.state !== "new") continue;
+        const eligible = entry.level === "P3" || (entry.collapsedAt !== undefined && entry.openedAt === undefined);
+        if (!eligible) continue;
+        const key = `${entry.workspaceId}\0${entry.userId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ workspaceId: entry.workspaceId, userId: entry.userId });
+        if (out.length >= limit) break;
+      }
+      return out;
+    },
     async countP0ForDay(workspace, userId, dayStartMs, dayEndMs) {
       const matching = state.attentionItems.filter(
         (entry) => entry.workspaceId === workspace && entry.userId === userId && entry.level === "P0"

@@ -220,7 +220,12 @@ export const models: ServerModule = {
         "models.provider.degraded.body": "用途 {use} 的模型服务商暂不可用（{reason}），工作区已平稳降级为仅规则例程。",
       },
     });
-    let evaluateModelRef: ((ref: { connection: string; model: string }, input: Parameters<typeof calls.evaluateModel>[1], caller: Parameters<typeof calls.evaluateModel>[2]) => ReturnType<typeof calls.evaluateModel>) | undefined;
+    let evaluateModelRef: ((
+      ref: { connection: string; model: string },
+      input: Parameters<typeof calls.evaluateModel>[1],
+      caller: Parameters<typeof calls.evaluateModel>[2],
+      evalOptions?: Parameters<typeof calls.evaluateModel>[3],
+    ) => ReturnType<typeof calls.evaluateModel>) | undefined;
     const declaredFeatureMap = declaredFeatures(modules);
     const roles = createRoles({
       repository,
@@ -279,8 +284,9 @@ export const models: ServerModule = {
       attentionMetrics: () => services.find(ATTENTION_METRICS_PORT),
       emergencyStop: () => services.find(EMERGENCY_STOP_PORT),
       skills: () => services.find(SKILLS),
+      capabilitiesRegistry: () => services.find(CAPABILITIES),
       declaredUses: uses,
-      evaluateModel: (ref, input, caller) => evaluateModelRef!(ref, input, caller),
+      evaluateModel: (ref, input, caller, evalOptions) => evaluateModelRef!(ref, input, caller, evalOptions),
       ...(now ? { now } : {}),
     });
     const learningLoop = createLearningLoopService({

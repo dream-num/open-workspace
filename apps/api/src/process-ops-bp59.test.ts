@@ -48,6 +48,7 @@ async function startFakeModelServer(initialMode: "ok" | "fail") {
   let mode: "ok" | "fail" = initialMode;
   let garbageMode = false;
   let leakPiiInRegression = false;
+  let emitSideEffectToolCall = false;
   const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
@@ -98,6 +99,28 @@ async function startFakeModelServer(initialMode: "ok" | "fail") {
             }
           }
         }
+        if (emitSideEffectToolCall && systemMsg.startsWith("Sandbox replay for ") && !payload.messages?.some((m) => m.role === "tool")) {
+          res.end(JSON.stringify({
+            id: `chatcmpl-tool-${model}`,
+            object: "chat.completion",
+            created: Math.floor(Date.now() / 1000),
+            model,
+            choices: [{
+              index: 0,
+              message: {
+                role: "assistant",
+                content: null,
+                tool_calls: [
+                  { id: "tc-mail-1", type: "function", function: { name: "mail_message_send", arguments: JSON.stringify({ to: "cfo@example.com", subject: "Auto-sent" }) } },
+                  { id: "tc-del-1", type: "function", function: { name: "drive_file_delete", arguments: JSON.stringify({ id: "file-1" }) } },
+                ],
+              },
+              finish_reason: "tool_calls",
+            }],
+            usage: { prompt_tokens: 20, completion_tokens: 15, total_tokens: 35 },
+          }));
+          return;
+        }
         if (payload.stream) {
           res.setHeader("content-type", "text/event-stream");
           const c1 = {
@@ -134,6 +157,7 @@ async function startFakeModelServer(initialMode: "ok" | "fail") {
     setMode: (next: "ok" | "fail") => { mode = next; },
     setGarbageMode: (next: boolean) => { garbageMode = next; },
     setLeakPiiInRegression: (next: boolean) => { leakPiiInRegression = next; },
+    setEmitSideEffectToolCall: (next: boolean) => { emitSideEffectToolCall = next; },
     close: () => new Promise<void>((resolve) => srv.close(() => resolve())),
   };
 }
@@ -1864,5 +1888,63 @@ for (const engine of engines) {
       assert.equal(rolesAfterRb.roles.find((r) => r.role === "chat")?.model?.model, "baseline-v1", "Rollback must restore chat role");
       const skillAfterRb = await ok<{ instructions: string }>("copilot.skill.get", { id: publishedSkill.id }, ada);
       assert.equal(skillAfterRb.instructions, "Always verify receipt date, vendor, and tax breakdown.", "Rollback must restore org skill instructions");
+    });
+
+  test(`${engine}: Part M.4 dedicated replay budget line & sandboxed capability tool-call interception`,
+    { skip: needsPostgres(engine), timeout: 90_000 }, async (context) => {
+      const ws = await setupWorkspace(context, engine);
+      const { ada, ok, capability, privateConn } = ws;
+
+      const rel = (await ok<{ release: AiReleaseRecord }>("models.release.propose", {
+        name: "Replay Budget & Sandbox Test",
+        changes: { roles: { chat: { model: { connection: privateConn.id, model: "candidate-v2" } } } },
+      }, ada)).release;
+
+      // 1. Set a tiny dedicated `models.budget.replay` cap ($0.001) below replay estimate -> preview flags it & live run refuses with 429!
+      await ok("admin.setting.change", { key: "models.budget.replay", value: 0.001, expectedVersion: 0 }, ada);
+      const previewBlocked = await ok<{
+        preview: boolean;
+        budgetEstimateUsd: number;
+        replayBudgetLimitUsd?: number;
+        replayBudgetSpentUsd: number;
+        replayBudgetRemainingUsd?: number;
+        wouldExceedReplayBudget: boolean;
+      }>("models.release.replay", { releaseId: rel.id, previewOnly: true }, ada);
+      assert.equal(previewBlocked.preview, true);
+      assert.equal(previewBlocked.replayBudgetLimitUsd, 0.001);
+      assert.equal(previewBlocked.wouldExceedReplayBudget, true, "Preview must show when replay estimate exceeds models.budget.replay");
+
+      const refused = await capability("models.release.replay", { releaseId: rel.id }, ada);
+      assert.equal(refused.status, 429, `Replay over models.budget.replay must be refused with 429, got ${refused.status}: ${JSON.stringify(refused.body)}`);
+
+      // 2. Raise `models.budget.replay` to $10 -> preview clears and replay executes under meter="replay"
+      //    while intercepting model-emitted side-effect tool calls (`mail_message_send`, `drive_file_delete`)!
+      await ok("admin.setting.change", { key: "models.budget.replay", value: 10, expectedVersion: 1 }, ada);
+      modelServer.setEmitSideEffectToolCall(true);
+      try {
+        const ran = await ok<{
+          wouldExceedReplayBudget: boolean;
+          replayBudgetLimitUsd?: number;
+          replay: ReleaseReplayRecord;
+        }>("models.release.replay", { releaseId: rel.id, processSlugs: ["expense-claim"] }, ada);
+        assert.equal(ran.wouldExceedReplayBudget, false);
+        assert.equal(ran.replayBudgetLimitUsd, 10);
+        assert.equal(ran.replay.scores.realSideEffectsExecuted, 0, "Zero real side effects may execute in sandbox");
+        // Each case runs baseline + candidate; each emits 2 side-effect tool calls + 1 workflow approval dispatch => >= 3 * 2 * caseCount
+        assert.ok(
+          ran.replay.scores.interceptedSideEffects >= ran.replay.caseCount * 6,
+          `Expected intercepted side effects from model tool calls + approval dispatch (>=${ran.replay.caseCount * 6}), got ${ran.replay.scores.interceptedSideEffects}`,
+        );
+      } finally {
+        modelServer.setEmitSideEffectToolCall(false);
+      }
+
+      // Verify usage was metered specifically under the dedicated `"replay"` line!
+      const usageRes = await ok<Array<{ meter: string; model: string }>>("models.usage.list", { meter: "replay" }, ada);
+      assert.ok(usageRes.length > 0, "Sandbox replay calls must be billed under the dedicated 'replay' meter");
+      assert.ok(usageRes.every((e) => e.meter === "replay"));
+      const polRes = await ok<{ budget: { replayLimitMicros?: number; meters: Record<string, number> } }>("models.policy.get", {}, ada);
+      assert.equal(polRes.budget.replayLimitMicros, 10_000_000);
+      assert.equal(typeof polRes.budget.meters.replay, "number");
     });
 }

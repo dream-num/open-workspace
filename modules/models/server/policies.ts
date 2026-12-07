@@ -71,6 +71,7 @@ const budgetSchema: JsonSchema = {
     personLimitMicros: { type: "integer", description: "Each person's monthly quota, in millionths of a US dollar. Absent: none." },
     meetingLimitMicros: { type: "integer", description: "The budget per meeting for a hosting agent, in millionths of a US dollar. Absent: appointer's agent budget applies." },
     spaceMonthlyLimitMicros: { type: "integer", description: "The monthly budget per space for a managing agent, in millionths of a US dollar. Absent: appointer's agent budget applies." },
+    replayLimitMicros: { type: "integer", description: "The monthly sandbox replay budget for the organization, in millionths of a US dollar. Absent: unlimited." },
     state: { enum: ["ok", "warning", "reached"], description: "Below the soft limit, past it, or at the budget." },
     warnPercent: { type: "integer" }, interactive: { enum: ["refuse", "warn"] },
   },
@@ -195,6 +196,7 @@ export function policyCapabilitiesOf(options: PolicyOptions): Capability[] {
       const connections = new Map((await repository.connections()).map((connection) => [connection.id, connection]));
       const meetingUsd = settings.find((entry) => entry.key === policyKeys.meetingLimit)?.value as number | undefined;
       const spaceUsd = settings.find((entry) => entry.key === policyKeys.spaceMonthlyLimit)?.value as number | undefined;
+      const replayUsd = settings.find((entry) => entry.key === policyKeys.replayLimit)?.value as number | undefined;
       return {
         settings, dataKinds: [...dataKinds],
         budget: {
@@ -203,6 +205,7 @@ export function policyCapabilitiesOf(options: PolicyOptions): Capability[] {
           ...(budget.personLimitMicros !== undefined ? { personLimitMicros: budget.personLimitMicros } : {}),
           ...(meetingUsd !== undefined ? { meetingLimitMicros: Math.round(meetingUsd * 1e6) } : {}),
           ...(spaceUsd !== undefined ? { spaceMonthlyLimitMicros: Math.round(spaceUsd * 1e6) } : {}),
+          ...(replayUsd !== undefined ? { replayLimitMicros: Math.round(replayUsd * 1e6) } : {}),
           state, warnPercent: budget.warnPercent, interactive: budget.interactive,
         },
         models: (await repository.models()).map((model) => {

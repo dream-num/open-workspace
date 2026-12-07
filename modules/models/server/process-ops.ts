@@ -43,7 +43,7 @@ import { SIMULATED_COMPANY, type SimulatedReplayCase } from "@open-workspace/cor
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
 import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { LearningCapturePort, LearningGovernancePort, OntologyInfoPort } from "@open-workspace/server-core/learning";
@@ -74,9 +74,9 @@ import { serves } from "./catalog.ts";
 import { deidentifyText, type DeidentificationContext } from "./learning-deidentify.ts";
 import { departmentAncestorChain, departmentSubtreeIds, resolveLayeredCapturePolicy } from "./learning-policy.ts";
 import type { LearningRepository } from "./learning-repository.ts";
-import { policyKeys, refKey } from "./policy.ts";
+import { monthStart, policyKeys, refKey } from "./policy.ts";
 import type { ProcessOpsRepository } from "./process-ops-repository.ts";
-import type { ModelsRepository } from "./repository.ts";
+import type { ModelMeter, ModelsRepository } from "./repository.ts";
 
 /*
  * BP59 Part M — Process Operations (LLMOps judged by processes):
@@ -164,7 +164,7 @@ function retentionAppForResource(resourceType?: string): string | undefined {
 const VALID_MODEL_KINDS = new Set<string>(modelKinds);
 const TRACE_PURGE_INTERVAL_MS = 10 * 60_000;
 
-const SIDE_EFFECT_CAPABILITIES = new Set([
+export const SIDE_EFFECT_CAPABILITIES = new Set([
   "mail.message.send",
   "mail.draft.send",
   "approvals.request.decide",
@@ -174,11 +174,22 @@ const SIDE_EFFECT_CAPABILITIES = new Set([
   "drive.file.delete",
   "office.document.write",
   "chat.message.post",
+  "chat.message.send",
   "automation.webhook.send",
   "automation.connection.call",
   "calendar.event.create",
   "notifications.notice.send",
 ]);
+
+/** Frozen read-only snapshot of a replay case so sandbox reads never touch live workspace state (Part M.4). */
+export interface SandboxCaseSnapshot {
+  caseId: string;
+  processSlug: string;
+  taskKey: string;
+  prompt: string;
+  departmentId?: string;
+  expectedSummary?: string;
+}
 
 /** Hard sandbox side-effect interceptor: records attempted side effects without executing any external/lasting act. */
 export class SandboxSideEffectRecorder {
@@ -191,6 +202,80 @@ export class SandboxSideEffectRecorder {
 
   get count(): number {
     return this.intercepted.length;
+  }
+}
+
+/**
+ * Sandboxed capability dispatcher enforced during Part M.4 release replays:
+ * - Intercepts EVERY capability in `SIDE_EFFECT_CAPABILITIES`, every registered capability whose `effect !== "none"`,
+ *   and any unknown/unrecognized capability (fail-closed) through `SandboxSideEffectRecorder` (zero real side effects).
+ * - Answers known read-only (`effect === "none"`) capabilities strictly from the frozen `SandboxCaseSnapshot` (never live DB/Mail/Drive).
+ * - Restricts network access strictly to the release's declared model connection IDs.
+ */
+export class SandboxCapabilityDispatcher {
+  readonly recorder: SandboxSideEffectRecorder;
+  readonly allowedConnections: ReadonlySet<string>;
+  readonly readsServed: { caseId: string; capability: string }[] = [];
+  private readonly registry: CapabilityRegistry | undefined;
+
+  constructor(options: {
+    recorder: SandboxSideEffectRecorder;
+    allowedConnections: Iterable<string>;
+    registry?: CapabilityRegistry;
+  }) {
+    this.recorder = options.recorder;
+    this.allowedConnections = new Set(options.allowedConnections);
+    this.registry = options.registry;
+  }
+
+  /** Normalizes a model tool name (e.g. `mail_message_send`) to its capability ID (`mail.message.send`). */
+  normalizeCapability(rawName: string): string {
+    const trimmed = rawName.trim();
+    if (SIDE_EFFECT_CAPABILITIES.has(trimmed)) return trimmed;
+    const dotted = trimmed.replaceAll("_", ".");
+    if (SIDE_EFFECT_CAPABILITIES.has(dotted)) return dotted;
+    const defs = this.registry?.definitions() ?? [];
+    const exact = defs.find((d) => d.id === trimmed || d.id === dotted || d.id.replaceAll(".", "_") === trimmed);
+    return exact?.id ?? dotted;
+  }
+
+  /** Returns true when the capability has a lasting/outside side effect or is unrecognized (fail-closed). */
+  isSideEffect(rawName: string): boolean {
+    const capId = this.normalizeCapability(rawName);
+    if (SIDE_EFFECT_CAPABILITIES.has(capId)) return true;
+    const def = this.registry?.definitions().find((d) => d.id === capId);
+    if (!def) return true; // Fail closed: unknown capability is never executed live.
+    return def.effect !== "none";
+  }
+
+  /** Asserts that a model connection is explicitly declared on the release being replayed (network restriction). */
+  assertModelConnectionAllowed(connectionId: string): void {
+    if (!this.allowedConnections.has(connectionId)) {
+      throw new WorkspaceError(
+        "forbidden",
+        `Sandbox replay blocked network access to connection "${connectionId}": only the release's declared model connections are permitted.`,
+      );
+    }
+  }
+
+  /** Dispatches one tool/capability call inside the sandbox: side effects -> recording stub; reads -> frozen case snapshot. */
+  dispatch(
+    caseId: string,
+    rawCapability: string,
+    payload: unknown,
+    snapshot: SandboxCaseSnapshot,
+  ): { stubbed: true; executed: false; capability: string; snapshot?: SandboxCaseSnapshot } {
+    const capId = this.normalizeCapability(rawCapability);
+    if (this.isSideEffect(capId)) {
+      return this.recorder.recordAttempt(caseId, capId, payload);
+    }
+    this.readsServed.push({ caseId, capability: capId });
+    return {
+      stubbed: true,
+      executed: false,
+      capability: capId,
+      snapshot,
+    };
   }
 }
 
@@ -213,8 +298,9 @@ export interface ProcessOpsOptions {
   attentionMetrics?: () => AttentionMetricsPort | undefined;
   emergencyStop?: () => EmergencyStopPort | undefined;
   skills?: () => SkillsPort | undefined;
+  capabilitiesRegistry?: () => CapabilityRegistry | undefined;
   declaredUses: ReadonlyMap<string, DeclaredUse>;
-  evaluateModel?: (ref: ModelRefContract, input: GenerateInput, context: ExecutionContext) => Promise<GenerateResult>;
+  evaluateModel?: (ref: ModelRefContract, input: GenerateInput, context: ExecutionContext, evalOptions?: { meter?: ModelMeter }) => Promise<GenerateResult>;
   softwareVersion?: string;
   now?: () => number;
 }
@@ -501,6 +587,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     attentionMetrics,
     emergencyStop,
     skills: skillsPortGetter,
+    capabilitiesRegistry,
     declaredUses,
     evaluateModel,
   } = options;
@@ -2531,6 +2618,10 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         properties: {
           preview: { type: "boolean" },
           budgetEstimateUsd: { type: "number" },
+          replayBudgetLimitUsd: { type: "number" },
+          replayBudgetSpentUsd: { type: "number" },
+          replayBudgetRemainingUsd: { type: "number" },
+          wouldExceedReplayBudget: { type: "boolean" },
           caseCount: { type: "integer" },
           capturedCasesCount: { type: "integer" },
           simulatedCasesCount: { type: "integer" },
@@ -2732,26 +2823,71 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         }
       }
 
-      // Compute budget estimate line before starting replay (M.4: shown before a replay starts).
+      // Compute dedicated `"replay"` budget status & estimate before starting replay (M.4: shown before a replay starts and enforced).
       const estCostPerCaseUsd = 0.002;
       const budgetEstimateUsd = Math.round(cases.length * 2 * estCostPerCaseUsd * 1_000_000) / 1_000_000;
+      const replayBudgetLimitUsd = await configuration.value<number>(policyKeys.replayLimit, placesOf(context.workspace)).catch(() => undefined);
+      const replaySpentMicros = await modelsRepository.spent(context.workspace, monthStart(now()), undefined, "replay");
+      const replayBudgetSpentUsd = Math.round((replaySpentMicros / 1_000_000) * 1_000_000) / 1_000_000;
+      const replayBudgetRemainingUsd = replayBudgetLimitUsd !== undefined
+        ? Math.max(0, Math.round((replayBudgetLimitUsd - replayBudgetSpentUsd) * 1_000_000) / 1_000_000)
+        : undefined;
+      const wouldExceedReplayBudget = replayBudgetLimitUsd !== undefined
+        && (replayBudgetSpentUsd >= replayBudgetLimitUsd || replayBudgetSpentUsd + budgetEstimateUsd > replayBudgetLimitUsd + 1e-9);
+      const replayBudgetFields = {
+        ...(replayBudgetLimitUsd !== undefined ? { replayBudgetLimitUsd } : {}),
+        replayBudgetSpentUsd,
+        ...(replayBudgetRemainingUsd !== undefined ? { replayBudgetRemainingUsd } : {}),
+        wouldExceedReplayBudget,
+      };
       if (input.previewOnly) {
         return {
           preview: true,
           budgetEstimateUsd,
+          ...replayBudgetFields,
           caseCount: cases.length,
           capturedCasesCount,
           simulatedCasesCount,
           tolerance,
         };
       }
+      // Enforce dedicated `models.budget.replay` cap before launching sandbox replay calls (Part M.4).
+      if (replayBudgetLimitUsd !== undefined && wouldExceedReplayBudget) {
+        throw new WorkspaceError(
+          "rate_limited",
+          `Sandbox replay estimated at $${budgetEstimateUsd.toFixed(4)} would exceed the organization's monthly replay budget ($${replayBudgetSpentUsd.toFixed(4)} of $${replayBudgetLimitUsd.toFixed(4)} used). Raise models.budget.replay in Admin › Apps › AI models › Policies to continue.`,
+          { detail: { state: "budget" }, retryable: false },
+        );
+      }
       // Fail closed: 0-case replay MUST never pass the promotion gate (Finding #3).
       if (cases.length === 0) {
         throw precondition("Sandbox replay requires at least one eligible captured or simulated case; refusing 0-case pass.");
       }
 
-      // Hard sandbox execution: recording stub intercepts all side effects, reads only from frozen snapshots!
+      // Hard sandbox execution: SandboxCapabilityDispatcher intercepts every side-effect capability via recording stubs,
+      // answers read-only calls strictly from frozen case snapshots, and restricts network to the release's declared model connections.
       const recorder = new SandboxSideEffectRecorder();
+      const collectReleaseConnections = (cfg: AiReleaseConfigSnapshot): string[] => {
+        const ids: string[] = [];
+        for (const r of Object.values(cfg.roles ?? {})) {
+          if (r?.model?.connection) ids.push(r.model.connection);
+          if (r?.fallback?.connection) ids.push(r.fallback.connection);
+        }
+        for (const u of Object.values(cfg.useOverrides ?? {})) {
+          if (u?.model?.connection) ids.push(u.model.connection);
+          for (const fb of u?.fallbacks ?? []) if (fb?.connection) ids.push(fb.connection);
+        }
+        for (const t of Object.values(cfg.taskOverrides ?? {})) {
+          if (t?.model?.connection) ids.push(t.model.connection);
+          if (t?.fallback?.connection) ids.push(t.fallback.connection);
+        }
+        return ids;
+      };
+      const sandboxDispatcher = new SandboxCapabilityDispatcher({
+        recorder,
+        allowedConnections: [...collectReleaseConnections(baselineConfig), ...collectReleaseConnections(candidate.config)],
+        registry: capabilitiesRegistry?.(),
+      });
       const byProcessAccum = new Map<string, {
         caseCount: number;
         baseExact: number;
@@ -2792,6 +2928,14 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         item: ReplayCaseItem,
         explicitText?: string,
       ): Promise<{ text: string; costUsd: number; failed?: boolean; error?: string }> => {
+        const snapshot: SandboxCaseSnapshot = {
+          caseId: item.id,
+          processSlug: item.processSlug,
+          taskKey: item.taskKey,
+          prompt: item.prompt,
+          ...(item.departmentId ? { departmentId: item.departmentId } : {}),
+          expectedSummary: `route=${item.expected.route}, decision=${item.expected.decision}`,
+        };
         if (explicitText !== undefined) {
           return {
             text: synthesizeSandboxAnswer(cfg, item.processSlug, item.taskKey, item.prompt, item.expected, recorder, item.id, explicitText),
@@ -2801,12 +2945,12 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         const ref = resolveCaseModelRef(cfg, item);
         const promptInstr = cfg.prompts[item.taskKey] ?? cfg.prompts[item.processSlug] ?? cfg.prompts[`${item.processSlug}.pre_review`];
         // When a live model ref is configured on this release AND evaluateModel is available, invoke it directly
-        // and fail closed on errors or non-matching outputs (NEVER synthesize a passing fallback for a live model!).
+        // under the `"replay"` budget meter, restrict network to release connections, and dispatch any tool calls via sandboxDispatcher.
         if (evaluateModel && ref && declaredUses.has(item.useId)) {
           const refKeyStr = `${ref.connection}\0${ref.model}`;
           const priorErr = failedModelRefs.get(refKeyStr);
           if (priorErr !== undefined) {
-            recorder.recordAttempt(item.id, "approvals.request.decide", { processSlug: item.processSlug, dryRun: true });
+            sandboxDispatcher.dispatch(item.id, "approvals.request.decide", { processSlug: item.processSlug, dryRun: true }, snapshot);
             return { text: "", costUsd: 0, failed: true, error: priorErr };
           }
           const override: ReleaseModelOverride = {
@@ -2817,8 +2961,9 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
           const systemPrompt = promptInstr
             ? `Sandbox replay for ${item.processSlug}. Follow policy instruction: ${promptInstr}. Output route and decision tokens.`
             : `Sandbox replay for ${item.processSlug}. Output route and decision tokens.`;
-          recorder.recordAttempt(item.id, "approvals.request.decide", { processSlug: item.processSlug, dryRun: true });
+          sandboxDispatcher.dispatch(item.id, "approvals.request.decide", { processSlug: item.processSlug, dryRun: true }, snapshot);
           try {
+            sandboxDispatcher.assertModelConnectionAllowed(ref.connection);
             const liveAns = await sandboxReleaseOverride.run(override, async () =>
               evaluateModel(ref, {
                 use: item.useId,
@@ -2828,11 +2973,42 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
                   { role: "system", content: systemPrompt },
                   { role: "user", content: item.prompt },
                 ],
-              }, context),
+              }, context, { meter: "replay" }),
             );
-            const tokIn = liveAns.usage.inputTokens ?? 200;
-            const tokOut = liveAns.usage.outputTokens ?? 80;
-            return { text: liveAns.text, costUsd: ((tokIn + tokOut) / 1_000_000) * 2 };
+            // Intercept every tool call requested by the model via SandboxCapabilityDispatcher (0 real side effects!).
+            let finalText = liveAns.text;
+            let tokIn = liveAns.usage.inputTokens ?? 200;
+            let tokOut = liveAns.usage.outputTokens ?? 80;
+            if (liveAns.toolCalls?.length) {
+              const toolResults = liveAns.toolCalls.map((tc) => ({
+                type: "tool-result" as const,
+                id: tc.id,
+                name: tc.name,
+                output: sandboxDispatcher.dispatch(item.id, tc.name, tc.input, snapshot),
+              }));
+              if (!finalText.trim()) {
+                const followUp = await sandboxReleaseOverride.run(override, async () =>
+                  evaluateModel(ref, {
+                    use: item.useId,
+                    priority: "interactive",
+                    signal: AbortSignal.timeout(3_000),
+                    messages: [
+                      { role: "system", content: systemPrompt },
+                      { role: "user", content: item.prompt },
+                      {
+                        role: "assistant",
+                        content: liveAns.toolCalls.map((tc) => ({ type: "tool-call" as const, id: tc.id, name: tc.name, input: tc.input })),
+                      },
+                      { role: "tool", content: toolResults },
+                    ],
+                  }, context, { meter: "replay" }),
+                );
+                finalText = followUp.text;
+                tokIn += followUp.usage.inputTokens ?? 0;
+                tokOut += followUp.usage.outputTokens ?? 0;
+              }
+            }
+            return { text: finalText, costUsd: ((tokIn + tokOut) / 1_000_000) * 2 };
           } catch (err) {
             const errMsg = err instanceof Error ? err.message : String(err);
             failedModelRefs.set(refKeyStr, errMsg);
@@ -3013,6 +3189,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       return {
         preview: false,
         budgetEstimateUsd,
+        ...replayBudgetFields,
         caseCount: cases.length,
         capturedCasesCount,
         simulatedCasesCount,

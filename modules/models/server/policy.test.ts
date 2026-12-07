@@ -11,6 +11,7 @@ import type { RegionPolicyService, ResidencyAction, ResidencyTarget } from "@ope
 import type { Calls } from "./calls.ts";
 import { memoryModels } from "./memory.ts";
 import { policyCapabilitiesOf } from "./policies.ts";
+import { SandboxCapabilityDispatcher, SandboxSideEffectRecorder } from "./process-ops.ts";
 import { budgetOf, monthStart, organizationPolicy, policyKeys, policySettings } from "./policy.ts";
 import type { ModelConnection, ModelEntry } from "./repository.ts";
 
@@ -127,7 +128,7 @@ test("the month's spend in models.policy.get is the sum of its lines, even when 
   const get = policyCapabilitiesOf({ configuration, repository: racing, calls: {} as Calls, uses: new Map(), policy, now: () => NOW })
     .find((entry) => entry.definition.id === "models.policy.get")!;
   const { budget } = await get.run({}, { ...context, role: "owner" }) as { budget: { spentMicros: number; meters: Record<string, number> } };
-  assert.deepEqual(budget.meters, { conversation: 2_500, onItsOwn: 0, meetingHost: 0, spaceAgent: 0, organizationAgent: 0, service: 5_000 });
+  assert.deepEqual(budget.meters, { conversation: 2_500, onItsOwn: 0, meetingHost: 0, spaceAgent: 0, organizationAgent: 0, service: 5_000, replay: 0 });
   assert.equal(budget.spentMicros, 7_500);
 });
 
@@ -157,6 +158,62 @@ test("meeting and space budgets limit each place on its own, and fall back to th
   await configuration.change(policyKeys.meetingLimit, "organization", { organization: "default" }, { expectedVersion: 1, actor: "admin" });
   await configuration.change(policyKeys.ownWorkMonthlyLimit, "organization", { organization: "default" }, { value: 0.02, expectedVersion: 0, actor: "admin" });
   assert.match(await policy.spent(use, context, "interactive", "meetingHost", callB) ?? "", /monthly agent budget/i);
+});
+
+test("Part M.4 dedicated replay budget (`models.budget.replay`) limits replay calls independently of interactive warn mode", async () => {
+  const { configuration, models, policy } = setUp();
+  const use = { id: "copilot.chat", kind: "chat" as const, label: "Copilot", description: "", sends: ["messages" as const] };
+  await configuration.change(policyKeys.replayLimit, "organization", { organization: "default" }, { value: 0.05, expectedVersion: 0, actor: "admin" });
+  await configuration.change(policyKeys.interactive, "organization", { organization: "default" }, { value: "warn", expectedVersion: 0, actor: "admin" });
+  assert.equal(await policy.spent(use, context, "interactive", "replay"), undefined);
+  await models.addUsage({
+    id: "rep1", workspace: "default", at: NOW, actor: context.actor, module: "copilot", use: "copilot.chat", connection: "c1", model: "big",
+    operation: "generate", costMicros: 50_000, durationMs: 1, outcome: "done", requestId: "r-rep", attempt: 0, meter: "replay",
+  });
+  assert.match(await policy.spent(use, context, "interactive", "replay") ?? "", /monthly sandbox replay budget/i);
+  // Regular conversation/service calls are untouched by the replay line.
+  assert.equal(await policy.spent(use, context, "interactive", "service"), undefined);
+});
+
+test("Part M.4 SandboxCapabilityDispatcher intercepts side effects, serves reads from frozen snapshot, and enforces connection allowlist", () => {
+  const recorder = new SandboxSideEffectRecorder();
+  const dispatcher = new SandboxCapabilityDispatcher({
+    recorder,
+    allowedConnections: ["conn-release-1"],
+    registry: {
+      definitions: () => [
+        { id: "drive.file.get", effect: "none" } as never,
+        { id: "mail.message.send", effect: "external" } as never,
+        { id: "approvals.request.decide", effect: "write" } as never,
+      ],
+    } as never,
+  });
+  const snapshot = { caseId: "case-1", processSlug: "expense-claim", taskKey: "expense-claim.pre_review", prompt: "Expense $420" };
+
+  // Side-effect capabilities (both dotted and underscore tool forms) & unknown capabilities fail closed into recorder
+  const mailStub = dispatcher.dispatch("case-1", "mail_message_send", { to: "cfo@example.com" }, snapshot);
+  assert.equal(mailStub.stubbed, true);
+  assert.equal(mailStub.executed, false);
+  assert.equal(mailStub.capability, "mail.message.send");
+
+  const approvalStub = dispatcher.dispatch("case-1", "approvals.request.decide", { decision: "approve" }, snapshot);
+  assert.equal(approvalStub.executed, false);
+
+  const unknownStub = dispatcher.dispatch("case-1", "custom.external.mutate", { x: 1 }, snapshot);
+  assert.equal(unknownStub.executed, false);
+  assert.equal(recorder.count, 3);
+
+  // Known read-only capability answers strictly from the frozen snapshot without touching live state
+  const readStub = dispatcher.dispatch("case-1", "drive.file.get", { id: "file-99" }, snapshot);
+  assert.equal(readStub.stubbed, true);
+  assert.equal(readStub.executed, false);
+  assert.equal(readStub.snapshot?.caseId, "case-1");
+  assert.equal(dispatcher.readsServed.length, 1);
+  assert.equal(recorder.count, 3);
+
+  // Network connection restriction allows only release's declared connections
+  assert.doesNotThrow(() => dispatcher.assertModelConnectionAllowed("conn-release-1"));
+  assert.throws(() => dispatcher.assertModelConnectionAllowed("conn-unrelated"), /blocked network access/);
 });
 
 test("unset meeting/space budgets share ownWorkMonthlyLimit with onItsOwn across budgetOf and concurrent reserveBudget (AGH-031, B3)", async () => {

@@ -201,6 +201,8 @@ interface Call {
   processId?: string;
   /** Optional step name for trace attribution (BP59 Part M.6/M.7). */
   stepName?: string;
+  /** Optional explicit usage meter override (e.g. `"replay"` for Part M.4 sandbox replay calls). */
+  meterOverride?: ModelMeter;
   selected?: (candidate: Candidate) => void;
   /** Text has reached the caller: the call can no longer fall back. */
   delivered: boolean;
@@ -286,8 +288,8 @@ export interface Calls {
   candidates(use: string, workspace: string): Promise<ModelRef[]>;
   /** The models a call of the use would try now for this caller, in order, their own model first where it applies, and why it does not where not. */
   serving(use: string, context: ExecutionContext): Promise<{ list: ModelRef[]; notice?: string }>;
-  /** Evaluates one explicitly chosen model ref through policy, residency, budget, metering, and error sanitization (BP54). */
-  evaluateModel(ref: ModelRef, input: GenerateInput, context: ExecutionContext): Promise<GenerateResult>;
+  /** Evaluates one explicitly chosen model ref through policy, residency, budget, metering, and error sanitization (BP54/M.4). */
+  evaluateModel(ref: ModelRef, input: GenerateInput, context: ExecutionContext, evalOptions?: { meter?: ModelMeter }): Promise<GenerateResult>;
   /** Until when this server leaves a model alone, if it does. */
   resting(model: ModelEntry): number | undefined;
 }
@@ -495,26 +497,26 @@ export function createCalls(options: CallsOptions): Calls {
   }
 
   /** A call the policy, budget or allowance refused, in the audit log beside the capability that asked: which use, and why. */
-  async function refusal(context: ExecutionContext, use: DeclaredUse, outcome: "forbidden" | "rate_limited", why: "policy" | "budget" | "allowance") {
+  async function refusal(context: ExecutionContext, use: DeclaredUse, outcome: "forbidden" | "rate_limited", why: "policy" | "budget" | "allowance", meterOverride?: ModelMeter) {
     if (!options.audit) return;
     const atPlace = appointmentPlace(context);
     await options.audit.add({
       id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: CALL_AUDIT, outcome,
       requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
       ...(context.delegation ? { delegation: context.delegation } : {}),
-      operation: { service: "models", use: use.declaration.id, ending: why, meter: meterOf(use, context), ...(atPlace ? { place: atPlace } : {}) },
+      operation: { service: "models", use: use.declaration.id, ending: why, meter: meterOverride ?? meterOf(use, context), ...(atPlace ? { place: atPlace } : {}) },
     // The call is refused either way; a record that cannot be written does not let it through.
     }).catch(() => undefined);
   }
 
-  async function record(call: Pick<Call, "context" | "use" | "operation" | "allowance" | "releaseId" | "taskId" | "processId" | "stepName" | "generate">, candidate: Candidate, attempt: number, started: number, outcome: UsageOutcome, detail?: string,
+  async function record(call: Pick<Call, "context" | "use" | "operation" | "allowance" | "releaseId" | "taskId" | "processId" | "stepName" | "meterOverride" | "generate">, candidate: Candidate, attempt: number, started: number, outcome: UsageOutcome, detail?: string,
     tokens: { inputTokens?: number; outputTokens?: number; audioSeconds?: number } = {}, budget?: AttemptBudget, unbilled = false, outputText?: string) {
     const { connection, model } = candidate;
     const atPlace = appointmentPlace(call.context);
     const entry: UsageRecord = {
       id: randomUUID(), workspace: call.context.workspace, at: started, actor: call.context.actor, module: call.use.module, use: call.use.declaration.id,
       connection: connection.id, model: model.model, operation: call.operation, durationMs: Math.max(0, now() - started), outcome, requestId: call.context.requestId, attempt,
-      meter: meterOf(call.use, call.context), ...(atPlace ? { place: atPlace } : {}), ...(call.context.delegation ? { app: { id: call.context.delegation.client, name: call.context.delegation.name } } : {}),
+      meter: call.meterOverride ?? meterOf(call.use, call.context), ...(atPlace ? { place: atPlace } : {}), ...(call.context.delegation ? { app: { id: call.context.delegation.client, name: call.context.delegation.name } } : {}),
       ...(call.allowance ? { allowance: call.allowance } : {}),
       ...(tokens.inputTokens !== undefined ? { inputTokens: tokens.inputTokens } : {}), ...(tokens.outputTokens !== undefined ? { outputTokens: tokens.outputTokens } : {}),
       ...(tokens.audioSeconds !== undefined ? { audioSeconds: Math.round(tokens.audioSeconds * 100) / 100 } : {}), ...(detail ? { detail: call.operation === "transcribe" || call.operation === "translate" ? outcome : detail } : {}),
@@ -556,8 +558,8 @@ export function createCalls(options: CallsOptions): Calls {
     }
   }
 
-  async function budgetFor(call: Pick<Call, "context" | "use" | "priority" | "allowance">, model: ModelEntry, at: number, onDispatch?: () => void) {
-    const meter = meterOf(call.use, call.context);
+  async function budgetFor(call: Pick<Call, "context" | "use" | "priority" | "allowance" | "meterOverride">, model: ModelEntry, at: number, onDispatch?: () => void) {
+    const meter = call.meterOverride ?? meterOf(call.use, call.context);
     const atPlace = appointmentPlace(call.context);
     const dollarLimits = await options.budgetLimits?.(call.context, meter, call.priority, atPlace);
     const allowanceLimit = call.allowance ? await options.allowanceLimit?.(call.context, call.allowance, at) : undefined;
@@ -1374,23 +1376,31 @@ export function createCalls(options: CallsOptions): Calls {
      * Evaluates one explicitly chosen connection/model under the full organization policy, region residency,
      * capability (`serves`), budget reservation, usage metering, rate-limit queue, and error sanitization pipeline (BP54).
      */
-    async evaluateModel(ref: ModelRef, input: GenerateInput, context: ExecutionContext): Promise<GenerateResult> {
+    async evaluateModel(ref: ModelRef, input: GenerateInput, context: ExecutionContext, evalOptions?: { meter?: ModelMeter }): Promise<GenerateResult> {
       const use = uses.get(input.use);
       if (!use) throw new WorkspaceError("not_found", `No module declares the use ${input.use}.`);
       const candidate = await candidateOf(ref, "chat", []);
       if (!candidate) {
         throw new WorkspaceError("invalid_input", `Model ${ref.connection}/${ref.model} is missing, disabled, or does not serve chat.`);
       }
+      const priority = input.priority ?? "batch";
+      const meter = evalOptions?.meter ?? meterOf(use, context);
       if (options.policy) {
         const refused = await options.policy.refuses(candidate, use.declaration, context, { check: true });
         if (refused) throw new WorkspaceError("forbidden", refused);
+        const spent = await options.policy.spent(use.declaration, context, priority, meter, appointmentPlace(context));
+        if (spent) {
+          await refusal(context, use, "rate_limited", "budget", meter);
+          throw budgetRefused(`${use.declaration.label} is not available: ${spent}`, false);
+        }
       }
       if (!input.messages.length) throw new WorkspaceError("invalid_input", "A call needs at least one message.");
       const current: Call = {
         operation: "generate",
         use,
         context,
-        priority: input.priority ?? "batch",
+        priority,
+        ...(evalOptions?.meter ? { meterOverride: evalOptions.meter } : {}),
         delivered: false,
         ...(input.signal ? { signal: input.signal } : {}),
         generate: input,

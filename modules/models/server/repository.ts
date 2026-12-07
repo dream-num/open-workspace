@@ -24,7 +24,7 @@ export type ModelCapability = (typeof modelCapabilities)[number];
  * service a person, a program or a flow called. Outside agents bring their own models and appear only by the
  * workspace services they call, under their app. Every line counts against the organization's budget.
  */
-export const modelMeters = [...agentMeters, "organizationAgent", "service"] as const;
+export const modelMeters = [...agentMeters, "organizationAgent", "service", "replay"] as const;
 export type ModelMeter = (typeof modelMeters)[number];
 
 export interface UsagePlace { type: "rtc.call" | "chat.conversation"; id: string }

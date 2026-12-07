@@ -6,6 +6,7 @@ import {
   Bell, Check, ChevronLeft, MessageSquare, RotateCcw, Send, Sparkles, UserPlus, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { ApprovalFormField, ApprovalRequestDetail } from "@open-workspace/core/approvals";
+import { containsAiLabel } from "@open-workspace/core/ai-disclosure";
 import { approvalsApi, type ApprovalSummaryResult } from "./api";
 import { FormFieldsInput } from "./FormFieldsInput";
 
@@ -450,6 +451,7 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
                 <h3 className="ap-btn-inline" style={{ margin: 0 }}>
                   <Sparkles size={16} />
                   {t("approvals.secretary.title")}
+                  <span className="ap-pill" data-testid="approvals-ai-badge">{t("approvals.aiDisclosure.badge")}</span>
                 </h3>
                 <button type="button" aria-label={t("approvals.action.close")} onClick={() => setSummary(null)}>
                   <X size={14} />
@@ -580,7 +582,12 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
               {detail.comments.map((c) => (
                 <div key={c.id} className="ap-comment">
                   <div className="ap-comment-head">
-                    <strong>{c.authorName}</strong>
+                    <strong>
+                      {c.authorName}
+                      {containsAiLabel(c.body) && (
+                        <> <span className="ap-pill" data-testid="approvals-comment-ai-badge">{t("approvals.aiDisclosure.badge")}</span></>
+                      )}
+                    </strong>
                     <span>{formatTime(c.createdAt, locale)}</span>
                   </div>
                   <p>{c.body}</p>
@@ -648,7 +655,7 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
                     <div className="ap-chip-row">
                       <span className={`ap-pill ap-pill-status-${d.decision}`}>{t(`approvals.status.${d.decision}`)}</span>
                       {d.decidedByAgent && (
-                        <span className="ap-pill ap-pill-delegate">
+                        <span className="ap-pill ap-pill-delegate" data-testid="approvals-agent-decision-badge">
                           {t("approvals.detail.decidedByAgent", { name: d.decidedByAgent.name })}
                         </span>
                       )}

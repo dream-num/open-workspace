@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { formatMeetingAnnouncement } from "@open-workspace/core/ai-disclosure";
 import { personInPerson, type AgentDelegation } from "@open-workspace/core/agent-delegation";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
 import { callAgentCapabilities, isAttendeeSpeechAllowed, type CallAnswerStatus, type CallSourceCitation } from "@open-workspace/core/call-agent";
@@ -8,6 +9,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { appointmentMark, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import { readableNow, type Audiences } from "@open-workspace/server-core/audiences";
+import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import type { CallAgents } from "@open-workspace/server-core/call-agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ModelService } from "@open-workspace/server-core/models";
@@ -50,6 +52,7 @@ export interface SpeechCapabilityOptions {
   models(): ModelService | undefined;
   audiences(): Audiences | undefined;
   delegations?(): AgentDelegations | undefined;
+  disclosure?(): AiDisclosurePort | undefined;
   inForce(workspace: string, call: string): Promise<{ row: AgentAppointmentRecord; delegation: AgentDelegation; meeting?: MeetingRecord } | undefined>;
   attendeeUpdate?(workspace: string, call: string, person: string): Promise<{ update?: string; personName?: string } | undefined>;
   onAttendeeSpoke?(workspace: string, call: string, person: string, spokenText: string): Promise<void>;
@@ -57,8 +60,16 @@ export interface SpeechCapabilityOptions {
   now?: () => number;
 }
 
-export function speechCapabilities(options: SpeechCapabilityOptions): { capabilities: Capability[] } {
+export function speechCapabilities(options: SpeechCapabilityOptions): { capabilities: Capability[]; forgetCall(workspace: string, call: string): void } {
   const now = options.now ?? Date.now;
+  // Tracks which (workspace, call, delegation) voice agent has already spoken its mandatory first-speech AI self-announcement (W.1).
+  const announced = new Set<string>();
+  const forgetCall = (workspace: string, call: string) => {
+    const prefix = `${workspace}:${call}:`;
+    for (const key of announced) {
+      if (key.startsWith(prefix)) announced.delete(key);
+    }
+  };
 
   async function availability(context: ExecutionContext): Promise<Availability> {
     const agents = options.agents();
@@ -74,7 +85,7 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
     context: ExecutionContext,
     input: SayCapabilityInput,
     signal?: AbortSignal,
-  ): Promise<{ utterance: string; answerId?: string; playedMs?: number; interrupted?: "voice" | "held" | "stopped" | "replaced" }> {
+  ): Promise<{ utterance: string; answerId?: string; playedMs?: number; announced?: boolean; spokenText?: string; interrupted?: "voice" | "held" | "stopped" | "replaced" }> {
     const agents = options.agents();
     if (!agents) throw new WorkspaceError("not_configured", "Calls are not installed, so an agent cannot speak into a call.");
     const models = options.models();
@@ -208,10 +219,21 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
     const voice = row?.settings.voice;
     const language = input.language ?? row?.settings.language ?? meeting?.languages?.caption ?? meeting?.languages?.transcription;
     const utteranceId = randomUUID();
+    const disclosurePort = options.disclosure?.();
+    const disclosurePolicy = await disclosurePort?.effectivePolicy(context.workspace).catch(() => undefined);
+    const interactionEnabled = disclosurePolicy?.interactionEnabled ?? true;
+    const announceKey = `${context.workspace}:${input.call}:${delegation.id}`;
+    const alreadyMentionsAi = /\bAI\s+assistant\b|AI\s*助手/i.test(input.text);
+    const shouldAnnounce = interactionEnabled && !announced.has(announceKey) && !alreadyMentionsAi;
+    const announcement = shouldAnnounce
+      ? formatMeetingAnnouncement(place.participant.user.name, language ?? context.localization?.uiLocale)
+      : undefined;
+    const spokenText = announcement ? `${announcement} ${input.text}` : input.text;
+
     const synthStart = performance.now();
     const synth = await models.speakStream({
       use: MEET_AGENT_SPEECH_USE,
-      text: input.text,
+      text: spokenText,
       ...(voice ? { voice } : {}),
       ...(language ? { language } : {}),
       formats: ["opus", "pcm"],
@@ -228,10 +250,23 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
       ...(synth.sampleRate !== undefined ? { sampleRate: synth.sampleRate } : {}),
       audio: synth.audio,
       interrupt: input.interrupt,
-      text: input.text,
+      text: spokenText,
       ...(language ? { language } : {}),
       synthMs,
     });
+    if (shouldAnnounce) {
+      if (announced.size > 10_000) announced.clear();
+      announced.add(announceKey);
+      await disclosurePort?.recordDisclosure({
+        workspace: context.workspace,
+        resourceType: "rtc.call",
+        resourceId: input.call,
+        contentKind: "interaction",
+        modelUse: MEET_AGENT_SPEECH_USE,
+        sourceOrigin: "generated",
+        explicitLabel: announcement,
+      }).catch(() => undefined);
+    }
 
     if (delegation.role === "attendee" && attendeeSpeechKind === "update" && options.onAttendeeSpoke) {
       await options.onAttendeeSpoke(context.workspace, input.call, delegation.appointedBy, input.text).catch(() => undefined);
@@ -267,15 +302,17 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
       utterance: utteranceId,
       ...(answerId ? { answerId } : {}),
       playedMs: spoken.playedMs,
+      ...(shouldAnnounce ? { announced: true } : {}),
+      spokenText,
       ...(spoken.interrupted ? { interrupted: spoken.interrupted } : {}),
     };
   }
 
-  const say: Capability<SayCapabilityInput, { utterance: string; answerId?: string; playedMs?: number; interrupted?: "voice" | "held" | "stopped" | "replaced" }> = {
+  const say: Capability<SayCapabilityInput, { utterance: string; answerId?: string; playedMs?: number; announced?: boolean; spokenText?: string; interrupted?: "voice" | "held" | "stopped" | "replaced" }> = {
     definition: callAgentCapabilities.say,
     availability,
     run: (input, context, signal) => executeSay(context, input, signal),
   };
 
-  return { capabilities: [say as unknown as Capability] };
+  return { capabilities: [say as unknown as Capability], forgetCall };
 }

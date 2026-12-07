@@ -56,7 +56,7 @@ type Fetch = typeof fetch;
 
 /** The properties a list shows, and the ones reading a message adds. */
 const SUMMARY = ["id", "threadId", "messageId", "from", "to", "subject", "receivedAt", "sentAt", "preview", "keywords", "hasAttachment", "mailboxIds"];
-const FULL = [...SUMMARY, "cc", "bcc", "replyTo", "inReplyTo", "references", "mailboxIds", "textBody", "htmlBody", "attachments", "bodyValues", "header:Content-Language"];
+const FULL = [...SUMMARY, "cc", "bcc", "replyTo", "inReplyTo", "references", "mailboxIds", "textBody", "htmlBody", "attachments", "bodyValues", "header:Content-Language", "header:X-Open-Workspace-AI-Generated"];
 interface JmapAddress { email: string; name?: string | null }
 interface JmapPart { partId?: string | null; blobId?: string | null; type?: string; name?: string | null; size?: number; cid?: string | null; disposition?: string | null; language?: string[] | null }
 interface JmapEmail {
@@ -64,6 +64,7 @@ interface JmapEmail {
   replyTo?: JmapAddress[] | null; subject?: string | null; receivedAt: string; sentAt?: string | null; preview?: string; keywords?: Record<string, boolean>; hasAttachment?: boolean;
   inReplyTo?: string[] | null; references?: string[] | null; mailboxIds?: Record<string, boolean>; textBody?: JmapPart[]; htmlBody?: JmapPart[]; attachments?: JmapPart[];
   "header:Content-Language"?: string | null;
+  "header:X-Open-Workspace-AI-Generated"?: string | null;
   bodyValues?: Record<string, { value: string }>;
 }
 const emails = (list: JmapAddress[] | null | undefined) => (list ?? []).map((entry) => entry.email.toLowerCase());
@@ -335,6 +336,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
         ...(part.cid ? { cid: part.cid.replace(/^<|>$/g, "") } : {}), ...(part.disposition === "inline" && part.cid ? { inline: true } : {}),
       })),
       ...(html ? { html } : {}), ...(language.length ? { language } : {}),
+      ...(email["header:X-Open-Workspace-AI-Generated"]?.trim().toLowerCase() === "true" ? { aiGenerated: true } : {}),
       inReplyTo: email.inReplyTo ?? [], references: email.references ?? [], draft: Boolean(email.keywords?.$draft),
       folders: Object.keys(email.mailboxIds ?? {}).map((id) => mapRole(roleOf(id))).filter((role): role is MailFolder => Boolean(role)),
     };
@@ -795,6 +797,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
           from: [{ email: message.from }], to: message.to.map((email) => ({ email })), ...(message.cc?.length ? { cc: message.cc.map((email) => ({ email })) } : {}),
           ...(message.bcc?.length ? { bcc: message.bcc.map((email) => ({ email })) } : {}),
           subject: message.subject, messageId: [bareId(message.messageId)],
+          ...(message.aiGenerated ? { "header:X-Open-Workspace-AI-Generated:asText": "true" } : {}),
           ...(message.inReplyTo ? { inReplyTo: [bareId(message.inReplyTo)] } : {}), ...(message.references?.length ? { references: message.references.map(bareId) } : {}),
           bodyValues: { body: { value: message.text }, ...(message.html ? { html: { value: message.html } } : {}) },
           textBody: [{ partId: "body", type: "text/plain" }],

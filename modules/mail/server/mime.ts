@@ -44,6 +44,7 @@ export function writeMessage(message: OutgoingDraft, files: { name: string; type
     `Message-ID: <${message.messageId.replace(/^<|>$/g, "")}>`,
     ...(message.inReplyTo ? [`In-Reply-To: <${message.inReplyTo.replace(/^<|>$/g, "")}>`] : []),
     ...(message.references?.length ? [`References: ${message.references.map((entry) => `<${entry.replace(/^<|>$/g, "")}>`).join(" ")}`] : []),
+    ...(message.aiGenerated ? ["X-Open-Workspace-AI-Generated: true"] : []),
     "MIME-Version: 1.0",
   ];
   const text = [`Content-Type: text/plain; charset=UTF-8`, "Content-Transfer-Encoding: base64", "", base64Lines(Buffer.from(message.text, "utf8"))].join(CRLF);

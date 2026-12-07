@@ -1,4 +1,5 @@
 import { setTimeout as wait } from "node:timers/promises";
+import { defaultAiBadgeLabel } from "@open-workspace/core/ai-disclosure";
 import { agentArtworkUrl } from "@open-workspace/core/agent-face";
 import type { InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
 import type { ChatPlatformConnector, PlatformMention, PlatformRequest, PlatformSent } from "@open-workspace/core/chat-platform";
@@ -74,7 +75,12 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
     const profile = current?.id === account?.id ? current : undefined;
     const name = profile?.name ?? (account?.active ? account.name : undefined);
     const image = profile?.face && agentArtworkUrl(workspaceUrl, profile.face, "state" in notice ? poses[notice.state] : "done");
-    const target = { conversation: mention.conversation, thread: mention.thread, ...(name && { personalAgent: { name, ...(image && { image }) } }) };
+    const target = {
+      conversation: mention.conversation,
+      thread: mention.thread,
+      ...(name && { personalAgent: { name, ...(image && { image }) } }),
+      aiDisclosure: { label: defaultAiBadgeLabel(locale), ...(name ? { agentName: name } : {}), locale },
+    };
     if ("answer" in notice) return platformAnswerRequest(connector, { ...target, text: notice.answer }, workspaceUrl);
     const params = { agent: name ?? catalog["identity.platformAgent.defaultName"], named: name ? "yes" : "no" };
     let url = "";

@@ -39,10 +39,10 @@ export function AuthorName({ author }: { author: ChatAuthor }) {
   // A person's agent says that it is one wherever it writes (WSA-031, AGH-210): the "AI" mark always, and whose it is
   // where its person is still known to the reader; a past message of one who left keeps the mark.
   if (author.kind === "app" && author.personalAgent) {
-    return <>{author.name}<span className="ch-app-label ch-agent-mark" title={t("chat.spaceAgent.markMeans")}>{t("chat.spaceAgent.mark")}</span>
+    return <>{author.name}<span className="ch-app-label ch-agent-mark" data-testid="chat-ai-badge" title={t("chat.spaceAgent.markMeans")}>{t("chat.spaceAgent.mark")}</span>
       {author.of && <span className="ch-agent-of">{t("chat.spaceAgent.of", { person: author.of })}</span>}</>;
   }
-  return <>{author.name}{author.kind === "app" && !author.platform && !author.personalAgent && <span className="ch-app-label">{t(author.organizationAgent ? "chat.organizationAgent" : "chat.appLabel")}</span>}</>;
+  return <>{author.name}{author.kind === "app" && !author.platform && !author.personalAgent && <span className="ch-app-label" data-testid={author.organizationAgent ? "chat-ai-badge" : undefined}>{t(author.organizationAgent ? "chat.organizationAgent" : "chat.appLabel")}</span>}</>;
 }
 
 export function External() {
@@ -98,6 +98,7 @@ export function Card({ card, message }: { card: FileCard; message: ChatMessage }
     <a className="ch-card-row" href={fileLink(message, card.id)}>
       {upload ? <Icon size={20} className="ch-card-icon"/> : <ProductIcon kind={card.kind ?? ""} size={20}/>}
       <span className="ch-card-name">{card.name}</span>
+      {card.aiDisclosure?.containsAiGenerated && <span className="ch-chip ch-ai-disclosure" data-testid="chat-attachment-ai-badge" title={t("chat.aiDisclosure.fileMeans")}>{t("chat.aiDisclosure.containsAi")}</span>}
       {card.shared && <span className="ch-chip ch-card-shared" title={t("chat.shared.means")}>{t(`chat.shared.${card.shared}`)}</span>}
       <span className="ch-card-open">{t("chat.open")}</span>
     </a>

@@ -45,6 +45,7 @@ export interface AiDisclosureRepository {
   putTextMark(workspace: string, mark: AiTextMark, timestamps: { createdAt: number; updatedAt: number }): Promise<void>;
   listTextMarks(workspace: string, fileId: string): Promise<AiTextMark[]>;
   markTextMarksHumanEdited(workspace: string, fileId: string, blockKey: string | undefined, editedAtIso: string, updatedAt: number): Promise<AiTextMark[]>;
+  atomically<T>(work: (repository: AiDisclosureRepository) => Promise<T>): Promise<T>;
 }
 
 export const AI_DISCLOSURE_REPOSITORY = token<AiDisclosureRepository>(
@@ -62,7 +63,7 @@ export function memoryAiDisclosure(): AiDisclosureRepository {
   const recKey = (workspace: string, id: string) => `${workspace}\0${id}`;
   const markKey = (workspace: string, id: string) => `${workspace}\0${id}`;
 
-  return {
+  const store: AiDisclosureRepository = {
     async getPolicy(workspace) {
       const found = policies.get(workspace);
       return found ? { ...found, styles: normalizeStyles(found.styles) } : undefined;
@@ -147,7 +148,11 @@ export function memoryAiDisclosure(): AiDisclosureRepository {
       }
       return updated.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt) || a.id.localeCompare(b.id));
     },
+    async atomically(work) {
+      return work(store);
+    },
   };
+  return store;
 }
 
 export { defaultDisclosurePolicy };

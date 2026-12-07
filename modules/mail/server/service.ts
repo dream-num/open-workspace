@@ -5,6 +5,9 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP, type LookupFunction } from "node:net";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
+import { agentCall } from "@open-workspace/server-core/agents";
+import { containsAiLabel, defaultExplicitLabel } from "@open-workspace/core/ai-disclosure";
 import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -250,6 +253,8 @@ export function createMail(deps: {
   regions?: MailRegions;
   /** BP42: injectable DNS resolver for deliverability verification; defaults to test fixture or Node DNS. */
   dnsResolver?: DnsResolver;
+  /** BP65: AI disclosure service for outgoing AI-authored mail tagging and incoming attachment inspection. */
+  aiDisclosure?: AiDisclosurePort;
 }) {
   const { settings, provider, repository } = deps;
   const now = deps.now ?? Date.now;
@@ -666,8 +671,39 @@ export function createMail(deps: {
     }
     const effectiveBcc = ruleEval.routeTo ? [...new Set([...(message.bcc ?? []), ruleEval.routeTo])] : message.bcc;
     // BP22: append mandatory organization legal signature (idempotent, cannot be removed by sender).
-    const effectiveText = policy.legalSignature.trim() ? appendLegalSignatureText(message.text, policy.legalSignature) : message.text;
-    const effectiveHtml = message.html && policy.legalSignature.trim() ? appendLegalSignatureHtml(message.html, policy.legalSignature) : message.html;
+    let effectiveText = policy.legalSignature.trim() ? appendLegalSignatureText(message.text, policy.legalSignature) : message.text;
+    let effectiveHtml = message.html && policy.legalSignature.trim() ? appendLegalSignatureHtml(message.html, policy.legalSignature) : message.html;
+    // BP65 (W.1): outgoing mail authored or sent by an AI assistant/agent is explicitly disclosed.
+    const isAiAuthoredMail = Boolean(message.aiGenerated || agentCall(context) || context.actor.kind === "service");
+    let aiGeneratedHeader = isAiAuthoredMail;
+    if (isAiAuthoredMail) {
+      const disclosurePolicy = deps.aiDisclosure
+        ? await deps.aiDisclosure.effectivePolicy(context.workspace).catch(() => undefined)
+        : undefined;
+      const interactionOn = disclosurePolicy ? disclosurePolicy.interactionEnabled : true;
+      if (interactionOn) {
+        const label = disclosurePolicy?.styles.interaction.label ?? defaultExplicitLabel("en");
+        if (!containsAiLabel(effectiveText)) {
+          effectiveText = `[${label} — Sent by AI assistant]\n\n${effectiveText}`;
+        }
+        if (effectiveHtml && !containsAiLabel(effectiveHtml)) {
+          effectiveHtml = `<p data-ai-disclosure="true"><strong>[${label} — Sent by AI assistant]</strong></p>${effectiveHtml}`;
+        }
+        await deps.aiDisclosure?.recordDisclosure({
+          workspace: context.workspace,
+          resourceType: "mail.message",
+          resourceId: id,
+          contentKind: "interaction",
+          modelUse: "mail.assistant",
+          standards: [],
+          humanEdited: false,
+          sourceOrigin: "generated",
+          explicitLabel: label,
+        }).catch(() => undefined);
+      } else {
+        aiGeneratedHeader = false;
+      }
+    }
     // BP25: preflight and expand workspace distribution-group addresses BEFORE any DB write or archiving.
     // Enforces guest refusal, postPolicy, moderation hold (excluding pending groups from outbound SMTP), loop stripping and recipient caps.
     let expandedTo = message.to;
@@ -751,6 +787,7 @@ export function createMail(deps: {
       ...(expandedCc ? { cc: expandedCc } : {}),
       ...(effectiveHtml ? { html: effectiveHtml } : {}),
       ...(expandedBcc ? { bcc: expandedBcc } : {}),
+      ...(aiGeneratedHeader ? { aiGenerated: true } : {}),
     };
     const fingerprint = createHash("sha256").update(JSON.stringify([kind, from, message.to, message.cc ?? [], message.bcc ?? [], message.subject, message.text, message.inReplyTo ?? "",
       (message.attachments ?? []).map((file) => "bytes" in file ? createHash("sha256").update(file.bytes).digest("hex") : file.blobId)])).digest("hex");
@@ -1148,7 +1185,12 @@ export function createMail(deps: {
     const cards: MailCard[] = [];
     for (const { file, link } of cardLinksOf(text, origin).slice(0, 10)) {
       const found = await deps.documents?.find(callerOf(context), file).catch(() => undefined);
-      cards.push(found ? { file, link, access: "open", name: found.name, kind: found.kind } : { file, link, access: "restricted" });
+      const summary = found && deps.aiDisclosure
+        ? (await deps.aiDisclosure.summariesFor(context.workspace, "drive.file", [file]).catch(() => new Map())).get(file)
+        : undefined;
+      cards.push(found
+        ? { file, link, access: "open", name: found.name, kind: found.kind, ...(summary?.containsAiGenerated ? { aiDisclosure: summary } : {}) }
+        : { file, link, access: "restricted" });
     }
     return cards;
   }
@@ -1158,18 +1200,62 @@ export function createMail(deps: {
     const cleaned = raw && raw.length <= HTML_LIMIT ? cleanHtml(raw) : undefined;
     const cards = await cardsOf(context, `${message.text}\n${raw ?? ""}`);
     let calendarInvite = parseCalendarInvite(message.text);
-    if (!calendarInvite && mailbox && access) {
-      const ics = message.attachments.find((file) => (file.type.toLowerCase().startsWith("text/calendar") || /\.ics$/i.test(file.name)) && file.size <= 512 * 1024);
-      if (ics) {
-        const bytes = await providerFor(mailbox.provider).download(context.workspace, access, ics).catch(() => undefined);
-        if (bytes) calendarInvite = parseCalendarInvite(Buffer.from(bytes).toString("utf8"));
+    let attachments = rest.attachments;
+    if (mailbox && access) {
+      if (!calendarInvite) {
+        const ics = rest.attachments.find((file) => (file.type.toLowerCase().startsWith("text/calendar") || /\.ics$/i.test(file.name)) && file.size <= 512 * 1024);
+        if (ics) {
+          const bytes = await providerFor(mailbox.provider).download(context.workspace, access, ics).catch(() => undefined);
+          if (bytes) calendarInvite = parseCalendarInvite(Buffer.from(bytes).toString("utf8"));
+        }
+      }
+      // BP65 (W.4): inspect incoming attachments (up to 10 MB, first 10 attachments) for C2PA / GB 45438 AI provenance.
+      if (deps.aiDisclosure && rest.attachments.length) {
+        const inspected: MailAttachment[] = [];
+        for (const [index, file] of rest.attachments.entries()) {
+          if (index >= 10 || file.size > 10 * 1024 * 1024) {
+            inspected.push(file);
+            continue;
+          }
+          const bytes = await providerFor(mailbox.provider).download(context.workspace, access, file).catch(() => undefined);
+          if (!bytes) {
+            inspected.push(file);
+            continue;
+          }
+          const result = await deps.aiDisclosure.inspectAndRecord({
+            workspace: context.workspace,
+            resourceType: "mail.attachment",
+            resourceId: `${message.id}:${file.blobId}`,
+            bytes,
+            mediaType: file.type,
+            filename: file.name,
+            sourceOrigin: "uploaded",
+          }).catch(() => undefined);
+          inspected.push(result?.containsAiGenerated
+            ? {
+                ...file,
+                aiDisclosure: {
+                  containsAiGenerated: true,
+                  standards: result.standards,
+                  ...(result.modelUse ? { modelUse: result.modelUse } : {}),
+                  ...(result.generatedAt ? { generatedAt: result.generatedAt } : {}),
+                  ...(result.humanEdited !== undefined ? { humanEdited: result.humanEdited } : {}),
+                  ...(result.serviceProviderCode ? { serviceProviderCode: result.serviceProviderCode } : {}),
+                },
+              }
+            : file);
+        }
+        attachments = inspected;
       }
     }
+    const aiGenerated = Boolean(rest.aiGenerated || containsAiLabel(rest.text));
     return {
       ...rest,
+      attachments,
       ...(cleaned?.html ? { html: cleaned.html, remote: cleaned.remote.length } : {}),
       ...(cards.length ? { cards } : {}),
       ...(calendarInvite ? { calendarInvite } : {}),
+      ...(aiGenerated ? { aiGenerated: true } : {}),
       protection: "ordinary",
     };
   }

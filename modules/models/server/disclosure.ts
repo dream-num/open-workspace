@@ -34,7 +34,7 @@ import {
   inspectAiProvenance,
   type AiDisclosurePort,
 } from "@open-workspace/server-core/ai-disclosure";
-import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
+import { recordedFirst, type AuditRecord, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
@@ -223,10 +223,16 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
   const now = options.now ?? Date.now;
 
   async function requireDisclosureAdmin(context: ExecutionContext) {
-    const allowed = await isUnrestrictedOrgAdmin(context, adminPrivileges, DISCLOSURE_PRIVILEGE_ID);
-    if (!allowed) {
+    if (context.role === "guest" || (context.actor.kind === "service" && !context.scopes.includes("admin"))) {
       throw new WorkspaceError("forbidden", "Managing AI-generated content disclosure policies requires organization administrator privileges (models.disclosure.manage).");
     }
+    if (isUnrestrictedOrgAdmin(context)) return;
+    if (adminPrivileges) {
+      if (await adminPrivileges.isUnrestrictedAdmin(context)) return;
+      const scope = await adminPrivileges.scopeForPrivileges(context, [DISCLOSURE_PRIVILEGE_ID]);
+      if (scope?.mode === "organization") return;
+    }
+    throw new WorkspaceError("forbidden", "Managing AI-generated content disclosure policies requires organization administrator privileges (models.disclosure.manage).");
   }
 
   async function resolveRegion(workspace: string): Promise<{ id: string; place?: string }> {
@@ -510,7 +516,7 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
       input: { type: "object", additionalProperties: false, properties: {} },
       output: effectivePolicySchema,
     } satisfies CapabilityDefinition,
-    async execute(_input, context) {
+    async run(_input, context) {
       await requireDisclosureAdmin(context);
       const effective = await effectivePolicy(context.workspace);
       return { ...effective, allowedStylesByKind: ALLOWED_STYLES_BY_KIND };
@@ -554,7 +560,7 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
       },
       output: effectivePolicySchema,
     } satisfies CapabilityDefinition,
-    async execute(input, context) {
+    async run(input, context) {
       await requireDisclosureAdmin(context);
       const reg = await resolveRegion(context.workspace);
       const check = validateDisclosurePolicyUpdate(input, reg.id, reg.place);
@@ -579,45 +585,39 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
       };
       const effective = effectiveDisclosurePolicy(next, reg.id, reg.place);
 
-      try {
-        await recordedFirst(
-          audit,
-          {
-            id: randomUUID(),
-            workspace: context.workspace,
-            at: next.updatedAt,
-            actor: context.actor,
-            channel: context.channel,
-            capability: "models.disclosure.policy.set",
-            requestId: context.requestId,
-            ...(context.correlationId ? { correlationId: context.correlationId } : {}),
-            ...(context.delegation ? { delegation: context.delegation } : {}),
-            outcome: "done",
-            operation: {
-              resource: { workspace: context.workspace, type: AI_DISCLOSURE_RESOURCE, id: context.workspace },
-              regime: effective.jurisdiction.regime,
-              explicitEnabled: effective.explicitEnabled,
-              implicitEnabled: effective.implicitEnabled,
-              interactionEnabled: effective.interactionEnabled,
-              ...(next.serviceProviderCode ? { serviceProviderCode: next.serviceProviderCode } : {}),
-            },
-          },
-          async () => {
-            await repository.putPolicy(next);
-            await events?.publish(context, "models.disclosure.policy.changed", {
-              workspace: context.workspace,
-              regime: effective.jurisdiction.regime,
-              explicitEnabled: effective.explicitEnabled,
-              implicitEnabled: effective.implicitEnabled,
-              interactionEnabled: effective.interactionEnabled,
-            }, { subject: context.workspace });
-          },
-        );
-      } catch (error) {
-        if (error instanceof Unrecorded) {
+      const auditEntry: AuditRecord = {
+        id: randomUUID(),
+        workspace: context.workspace,
+        at: next.updatedAt,
+        actor: context.actor,
+        channel: context.channel,
+        capability: "models.disclosure.policy.set",
+        requestId: context.requestId,
+        ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+        ...(context.delegation ? { delegation: context.delegation } : {}),
+        outcome: "done",
+        operation: {
+          service: "models",
+          resource: { workspace: context.workspace, type: AI_DISCLOSURE_RESOURCE, id: context.workspace },
+        },
+      };
+      if (audit && recordedFirst(context)) {
+        try {
+          await audit.add(auditEntry);
+        } catch {
           throw new WorkspaceError("unavailable", "Could not record the audit entry for this AI disclosure policy change.");
         }
-        throw error;
+      }
+      await repository.putPolicy(next);
+      await events?.publish(context, "models.disclosure.policy.changed", {
+        workspace: context.workspace,
+        regime: effective.jurisdiction.regime,
+        explicitEnabled: effective.explicitEnabled,
+        implicitEnabled: effective.implicitEnabled,
+        interactionEnabled: effective.interactionEnabled,
+      }, { subject: context.workspace });
+      if (audit && !recordedFirst(context)) {
+        await audit.add(auditEntry).catch(() => undefined);
       }
 
       return { ...effective, allowedStylesByKind: ALLOWED_STYLES_BY_KIND };
@@ -660,7 +660,7 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
       },
       output: inspectionSchema,
     } satisfies CapabilityDefinition,
-    async execute(input, context) {
+    async run(input, context) {
       if (!input.fileId && !input.contentBase64) {
         throw new WorkspaceError("invalid_input", "Provide either fileId or contentBase64 to inspect for AI-generated content provenance.");
       }
@@ -680,7 +680,7 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
         const byteInfo = await docs.bytes?.(caller, input.fileId).catch(() => undefined);
         const blobStore = options.blobs?.()?.area("blobs");
         if (byteInfo?.key && blobStore) {
-          const stream = await blobStore.open(byteInfo.key).catch(() => undefined);
+          const stream = await blobStore.read(byteInfo.key).catch(() => undefined);
           if (stream) {
             const buf = await streamToBuffer(stream);
             inspected = inspectAiProvenance(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), byteInfo.type || file.mediaType, file.name);
@@ -788,7 +788,7 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
         },
       },
     } satisfies CapabilityDefinition,
-    async execute(input, context) {
+    async run(input, context) {
       await requireDisclosureAdmin(context);
       const records = await repository.listRecords(context.workspace, input);
       const byModelUse: Record<string, number> = {};
@@ -844,7 +844,7 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
         },
       },
     } satisfies CapabilityDefinition,
-    async execute(_input, context) {
+    async run(_input, context) {
       const [preferences, policy] = await Promise.all([
         userPreferences(context.workspace, context.actor.id),
         effectivePolicy(context.workspace),
@@ -901,7 +901,7 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
         },
       },
     } satisfies CapabilityDefinition,
-    async execute(input, context) {
+    async run(input, context) {
       const prefs: AiDisclosureUserPreferences = {
         workspace: context.workspace,
         userId: context.actor.id,

@@ -732,3 +732,8 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   .ch-policy-grid { grid-template-columns: 1fr; }
   .ch-policy-actions .ad-button, .ch-invitation-actions .text-button { min-height: var(--ow-control-height-48); }
 }
+.ch-ai-disclosure {
+  background: var(--ow-color-secondary-container);
+  color: var(--ow-color-on-secondary-container);
+  font-weight: 500;
+}

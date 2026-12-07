@@ -223,7 +223,7 @@ export function speechCapabilities(options: SpeechCapabilityOptions): { capabili
     const disclosurePolicy = await disclosurePort?.effectivePolicy(context.workspace).catch(() => undefined);
     const interactionEnabled = disclosurePolicy?.interactionEnabled ?? true;
     const announceKey = `${context.workspace}:${input.call}:${delegation.id}`;
-    const alreadyMentionsAi = /\bAI\s+assistant\b|AI\s*助手/i.test(input.text);
+    const alreadyMentionsAi = /^\s*(?:(?:hello|hi)[,!]?\s+i(?:'m|\s+am)\b[^.!?\n]*\bai\s+assistant\b|你好[，,!]?\s*我是[^。！？\n]*ai\s*助手)/i.test(input.text);
     const shouldAnnounce = interactionEnabled && !announced.has(announceKey) && !alreadyMentionsAi;
     const announcement = shouldAnnounce
       ? formatMeetingAnnouncement(place.participant.user.name, language ?? context.localization?.uiLocale)

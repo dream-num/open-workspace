@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { buffer as streamToBuffer } from "node:stream/consumers";
 import {
   AI_DISCLOSURE_RESOURCE,
   ALLOWED_STYLES_BY_KIND,
@@ -29,9 +28,11 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import { agentCall } from "@open-workspace/server-core/agents";
 import {
   embedAiProvenance,
   inspectAiProvenance,
+  MAX_AI_INSPECT_BYTES,
   type AiDisclosurePort,
 } from "@open-workspace/server-core/ai-disclosure";
 import { recordedFirst, type AuditRecord, type AuditRepository } from "@open-workspace/server-core/audit";
@@ -54,8 +55,25 @@ import type { AiDisclosureRepository } from "./disclosure-repository.ts";
  * - Exposes NO mark-removal capability anywhere.
  */
 
-const MAX_INSPECT_BYTES = 25 * 1024 * 1024;
+const MAX_INSPECT_BYTES = MAX_AI_INSPECT_BYTES;
 const MAX_INSPECT_BASE64 = Math.ceil((MAX_INSPECT_BYTES * 4) / 3) + 64;
+
+async function readStreamBounded(stream: AsyncIterable<Uint8Array | Buffer>, maxBytes: number): Promise<Uint8Array | undefined> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of stream) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.byteLength;
+    if (total > maxBytes) {
+      const destroyable = stream as { destroy?: () => void };
+      if (typeof destroyable.destroy === "function") destroyable.destroy();
+      return undefined;
+    }
+    chunks.push(buf);
+  }
+  const merged = Buffer.concat(chunks, total);
+  return new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength);
+}
 
 export const DISCLOSURE_PRIVILEGE_ID = "models.disclosure.manage";
 
@@ -296,26 +314,24 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
     let bytes = input.bytes;
     let standards: AiProvenanceStandard[] = [];
     if (shouldEmbedImplicit || shouldStampVisible) {
-      if (shouldEmbedImplicit) {
-        bytes = embedAiProvenance(input.bytes, {
-          modelUse: input.modelUse,
-          generatedAt: new Date(now()).toISOString(),
-          humanEdited: Boolean(input.humanEdited),
-          contentKind: input.contentKind,
-          mediaType: input.mediaType,
-          serviceProviderCode: policy.serviceProviderCode,
-        }, {
-          mediaType: input.mediaType,
-          filename: input.filename,
-          stampVisibleLabel: shouldStampVisible,
-          explicitLabel,
-          explicitPlacement: kindStyle?.placement,
-        });
-        standards = ["c2pa", "gb45438", "iptc_xmp"];
-      } else if (shouldStampVisible) {
-        // Explicit visible badge even if implicit metadata was turned off in a permissive region.
-        const { stampVisibleLabelOnPng } = await import("@open-workspace/server-core/ai-disclosure");
-        bytes = stampVisibleLabelOnPng(input.bytes, explicitLabel, { placement: kindStyle?.placement });
+      bytes = embedAiProvenance(input.bytes, {
+        modelUse: input.modelUse,
+        generatedAt: new Date(now()).toISOString(),
+        humanEdited: Boolean(input.humanEdited),
+        contentKind: input.contentKind,
+        mediaType: input.mediaType,
+        serviceProviderCode: policy.serviceProviderCode,
+      }, {
+        mediaType: input.mediaType,
+        filename: input.filename,
+        implicitMetadata: shouldEmbedImplicit,
+        stampVisibleLabel: shouldStampVisible,
+        explicitLabel,
+        explicitPlacement: kindStyle?.placement,
+      });
+      if (bytes !== input.bytes && shouldEmbedImplicit) {
+        const verified = inspectAiProvenance(bytes, input.mediaType, input.filename);
+        standards = [...verified.standards];
       }
     }
 
@@ -335,7 +351,7 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
           ...(input.filename ? { filename: input.filename } : {}),
           explicitApplied: shouldStampVisible,
         },
-      });
+      }).catch(() => undefined);
     }
 
     return {
@@ -467,9 +483,12 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
           containsAiGenerated: true,
           standards: [...row.standards],
           sourceOrigin: row.sourceOrigin,
+          contentKind: row.contentKind,
           modelUse: row.modelUse,
           label: row.explicitLabel ?? (row.sourceOrigin === "uploaded" ? containsAiLabel() : defaultExplicitLabel()),
           humanEdited: row.humanEdited,
+          createdAt: row.createdAt,
+          generatedAt: new Date(row.createdAt).toISOString(),
         });
       } else {
         for (const std of row.standards) {
@@ -653,7 +672,7 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
         additionalProperties: false,
         properties: {
           fileId: { type: "string", minLength: 1, maxLength: 128, description: "Drive file identifier to inspect (caller must have read access)." },
-          contentBase64: { type: "string", minLength: 1, description: "Base64-encoded raw bytes to inspect directly (PNG, JPEG, WebP, WAV, MP3, MP4, WebM/OGG, PDF, PPTX/DOCX/XLSX, or HTML)." },
+          contentBase64: { type: "string", minLength: 1, maxLength: MAX_INSPECT_BASE64 * 2, description: "Base64-encoded raw bytes to inspect directly (PNG, JPEG, WebP, WAV, MP3, MP4, WebM/OGG, PDF, PPTX/DOCX/XLSX, or HTML)." },
           mediaType: { type: "string", maxLength: 128, description: "Optional MIME media type hint when passing contentBase64." },
           filename: { type: "string", maxLength: 256, description: "Optional filename hint when passing contentBase64." },
         },
@@ -679,11 +698,13 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
         let inspected = inspectAiProvenance(new Uint8Array(0));
         const byteInfo = await docs.bytes?.(caller, input.fileId).catch(() => undefined);
         const blobStore = options.blobs?.()?.area("blobs");
-        if (byteInfo?.key && blobStore) {
+        if (byteInfo?.key && blobStore && (byteInfo.size === undefined || byteInfo.size <= MAX_INSPECT_BYTES)) {
           const stream = await blobStore.read(byteInfo.key).catch(() => undefined);
           if (stream) {
-            const buf = await streamToBuffer(stream);
-            inspected = inspectAiProvenance(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), byteInfo.type || file.mediaType, file.name);
+            const bytes = await readStreamBounded(stream, MAX_INSPECT_BYTES).catch(() => undefined);
+            if (bytes) {
+              inspected = inspectAiProvenance(bytes, byteInfo.type || file.mediaType, file.name);
+            }
           }
         }
         const [records, textMarks] = await Promise.all([
@@ -723,6 +744,9 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
         };
       }
 
+      if (input.contentBase64!.length > MAX_INSPECT_BASE64 * 2) {
+        throw new WorkspaceError("invalid_input", "contentBase64 must be valid base64 up to 25 MB.");
+      }
       const compact = input.contentBase64!.replace(/\s+/g, "");
       if (compact.length > MAX_INSPECT_BASE64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(compact) || compact.length % 4 === 1) {
         throw new WorkspaceError("invalid_input", "contentBase64 must be valid base64 up to 25 MB.");
@@ -845,6 +869,9 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
       },
     } satisfies CapabilityDefinition,
     async run(_input, context) {
+      if (context.role === "guest" || context.actor.kind !== "person") {
+        throw new WorkspaceError("forbidden", "AI disclosure preferences are available only to signed-in organization members.");
+      }
       const [preferences, policy] = await Promise.all([
         userPreferences(context.workspace, context.actor.id),
         effectivePolicy(context.workspace),
@@ -902,6 +929,9 @@ export function createAiDisclosureService(options: AiDisclosureServiceOptions): 
       },
     } satisfies CapabilityDefinition,
     async run(input, context) {
+      if (context.role === "guest" || context.actor.kind !== "person" || agentCall(context)) {
+        throw new WorkspaceError("forbidden", "Only the signed-in person may change their own-view AI disclosure badge preference.");
+      }
       const prefs: AiDisclosureUserPreferences = {
         workspace: context.workspace,
         userId: context.actor.id,

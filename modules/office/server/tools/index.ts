@@ -459,10 +459,6 @@ export const office: ServerModule = {
             await disclosure.recordTextMark(context.workspace, {
               fileId: file.id, blockKey: beforeParagraph ?? "summary", excerpt: content.slice(0, 200), modelUse: "office.doc.summary", generatedAt: new Date().toISOString(), revision: summaryRevision,
             }).catch(() => undefined);
-            await disclosure.recordDisclosure({
-              workspace: context.workspace, resourceType: "drive.file", resourceId: file.id, contentKind: "text",
-              modelUse: "office.doc.summary", standards: ["c2pa", "gb45438"], humanEdited: false, sourceOrigin: "generated",
-            }).catch(() => undefined);
           }
           return result;
         }
@@ -502,10 +498,6 @@ export const office: ServerModule = {
                 await disclosure.recordTextMark(context.workspace, {
                   fileId: file.id, blockKey: `rev:${afterRevision}`, excerpt: written.slice(0, 200), modelUse: "copilot.doc.write", generatedAt: new Date().toISOString(), revision: afterRevision,
                 }).catch(() => undefined);
-                await disclosure.recordDisclosure({
-                  workspace: context.workspace, resourceType: "drive.file", resourceId: file.id, contentKind: "text",
-                  modelUse: "copilot.doc.write", standards: ["c2pa", "gb45438"], humanEdited: false, sourceOrigin: "generated",
-                }).catch(() => undefined);
               } else {
                 await disclosure.markTextEdited(context.workspace, file.id).catch(() => undefined);
               }
@@ -539,10 +531,6 @@ export const office: ServerModule = {
             if (agentCall(context) || context.actor.kind === "service") {
               await disclosure.recordTextMark(context.workspace, {
                 fileId: file.id, blockKey: `rev:${contentRevision(saved)}`, excerpt: written.slice(0, 200), modelUse: "copilot.doc.write", generatedAt: new Date().toISOString(), revision: contentRevision(saved),
-              }).catch(() => undefined);
-              await disclosure.recordDisclosure({
-                workspace: context.workspace, resourceType: "drive.file", resourceId: file.id, contentKind: "text",
-                modelUse: "copilot.doc.write", standards: ["c2pa", "gb45438"], humanEdited: false, sourceOrigin: "generated",
               }).catch(() => undefined);
             } else {
               await disclosure.markTextEdited(context.workspace, file.id).catch(() => undefined);
@@ -581,10 +569,6 @@ export const office: ServerModule = {
           const excerpt = checked.map((b) => b.text).join(" ").slice(0, 200);
           await disclosure.recordTextMark(context.workspace, {
             fileId: file.id, blockKey: beforeParagraph ?? `place:${expectedRevision}`, excerpt, modelUse: "office.doc.draft", generatedAt: new Date().toISOString(), revision: expectedRevision,
-          }).catch(() => undefined);
-          await disclosure.recordDisclosure({
-            workspace: context.workspace, resourceType: "drive.file", resourceId: file.id, contentKind: "text",
-            modelUse: "office.doc.draft", standards: ["c2pa", "gb45438"], humanEdited: false, sourceOrigin: "generated",
           }).catch(() => undefined);
         }
         return placed;

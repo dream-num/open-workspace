@@ -4,7 +4,6 @@ import { addPassage, officePassages } from "./knowledge.ts";
 import { officeCanonicalPassages } from "./knowledge-canonical.ts";
 import { mkdir } from "node:fs/promises";
 import { Readable } from "node:stream";
-import { buffer as streamToBuffer } from "node:stream/consumers";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { resolve } from "node:path";
@@ -24,13 +23,14 @@ import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node"
 import { configureExchange, ExchangeFormat, exportToBuffer, getExportQuota, importBuffer } from "@univerjs-pro/exchange-node";
 // Registers PDF conversion; without it PDF tasks fail with UNSUPPORTED_FORMAT.
 import "@univerjs-pro/exchange-node/pdf";
+import type { FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
 import { routes, type ModuleStatus } from "@open-workspace/core/api";
 import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
-import { AI_DISCLOSURE_PORT, inspectAiProvenance } from "@open-workspace/server-core/ai-disclosure";
+import { AI_DISCLOSURE_PORT, inspectAiProvenance, MAX_AI_INSPECT_BYTES } from "@open-workspace/server-core/ai-disclosure";
 import { BUS } from "@open-workspace/server-core/bus";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
@@ -448,17 +448,35 @@ export const exchange: ServerModule = {
         if (!["pdf", "pptx", "docx", "xlsx"].includes(format)) return result;
         const as = { userID: callerContext.actor.id, customData: { context: callerContext } };
         const [summaries, marks] = await Promise.all([
-          disclosure.summariesFor(callerContext.workspace, "drive.file", [input.unitID]).catch(() => new Map()),
+          disclosure.summariesFor(callerContext.workspace, "drive.file", [input.unitID]).catch(() => new Map<string, FileAiDisclosureSummary>()),
           disclosure.listTextMarks(callerContext.workspace, input.unitID).catch(() => []),
         ]);
         const summary = summaries.get(input.unitID);
-        let downloaded: Buffer;
+        let rawBytes: Uint8Array | undefined;
         try {
-          downloaded = await streamToBuffer((await fileService.openDownload({ fileID: result.fileID }, as)).content);
+          const downloadStream = (await fileService.openDownload({ fileID: result.fileID }, as)).content;
+          const chunks: Buffer[] = [];
+          let total = 0;
+          let exceeded = false;
+          for await (const chunk of downloadStream) {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            total += buf.byteLength;
+            if (total > MAX_AI_INSPECT_BYTES) {
+              exceeded = true;
+              const destroyable = downloadStream as { destroy?: () => void };
+              if (typeof destroyable.destroy === "function") destroyable.destroy();
+              break;
+            }
+            chunks.push(buf);
+          }
+          if (!exceeded) {
+            const merged = Buffer.concat(chunks, total);
+            rawBytes = new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength);
+          }
         } catch {
           return result;
         }
-        const rawBytes = new Uint8Array(downloaded.buffer, downloaded.byteOffset, downloaded.byteLength);
+        if (!rawBytes) return result;
         const contentType = (mediaTypes as Record<string, string>)[format] ?? (format === "pdf" ? "application/pdf" : "application/octet-stream");
         const filename = `${input.unitID}.${format}`;
         const inspected = inspectAiProvenance(rawBytes, contentType, filename);
@@ -477,6 +495,8 @@ export const exchange: ServerModule = {
           modelUse,
           humanEdited,
           locale: callerContext.localization?.uiLocale,
+          resourceType: "drive.file",
+          resourceId: input.unitID,
           sourceOrigin: "exported",
         }).catch(() => undefined);
         if (!stamped || stamped.bytes === rawBytes) return result;

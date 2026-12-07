@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import {
   buildGb45438Payload,
   crc32,
   embedHtmlAiDisclosure,
   embedPngAiMetadata,
+  hasExplicitAiDisclosureText,
   inspectHtmlAiDisclosure,
   resolveJurisdictionRegime,
   type EffectiveAiDisclosurePolicy,
@@ -16,6 +21,7 @@ import {
   inspectAiProvenance,
   stampVisibleLabelOnPng,
 } from "@open-workspace/server-core/ai-disclosure";
+import { memoryAiDisclosure } from "@open-workspace/models-server/disclosure-repository";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { feishuConnector } from "@open-workspace/connector-feishu";
 import { slackConnector } from "@open-workspace/connector-slack";
@@ -375,10 +381,11 @@ for (const engine of engines) {
     }, agentApp.headers);
     assert.equal(agentWrite.status, 200, JSON.stringify(agentWrite.body));
 
-    // Inspect via HTTP & MCP -> active unedited AI text mark exists!
+    // Inspect via HTTP & MCP -> active unedited AI text mark exists, and ONLY ONE initial drive.file disclosure row!
     const inspectActiveHttp = await ws.capability("models.disclosure.inspect", { fileId: docId }, ada);
     assert.equal(inspectActiveHttp.status, 200);
     assert.equal(inspectActiveHttp.body.containsAiGenerated, true);
+    assert.equal(inspectActiveHttp.body.records.length, 1, "recordTextMark must not create duplicate drive.file disclosure rows");
     assert.ok(Array.isArray(inspectActiveHttp.body.textMarks) && inspectActiveHttp.body.textMarks.length >= 1);
     assert.equal(inspectActiveHttp.body.textMarks[0].humanEdited, false);
 
@@ -482,10 +489,56 @@ for (const engine of engines) {
     assert.equal(adaGet.status, 200);
     assert.equal(adaGet.body.preferences.hideBadgesOwnView, false);
 
-    // MCP preference round-trip
+    // MCP preference read round-trip succeeds for delegated person app, while delegated agent CANNOT mutate preferences!
     const mcpPref = await mcpCall("models.disclosure.preferences.get", {}, agentApp.headers);
     assert.equal(mcpPref.isError, false);
     assert.equal(mcpPref.body.preferences.hideBadgesOwnView, false);
+
+    const agentSetHttp = await ws.capability("models.disclosure.preferences.set", { hideBadgesOwnView: true }, agentApp.headers);
+    assert.equal(agentSetHttp.status, 403, "Delegated agent must be refused from mutating a person's own-view badge preference");
+    const agentSetMcp = await mcpCall("models.disclosure.preferences.set", { hideBadgesOwnView: true }, agentApp.headers);
+    assert.equal(agentSetMcp.isError, true, "MCP delegated agent must be refused from mutating own-view preference");
+
+    // Guest is refused on BOTH preferences.get and preferences.set!
+    const gus = await ws.person("gus", "guest", "default");
+    const guestGet = await ws.capability("models.disclosure.preferences.get", {}, gus);
+    assert.equal(guestGet.status, 403, "Guest must be refused from models.disclosure.preferences.get");
+    const guestSet = await ws.capability("models.disclosure.preferences.set", { hideBadgesOwnView: true }, gus);
+    assert.equal(guestSet.status, 403, "Guest must be refused from models.disclosure.preferences.set");
+
+    // Approvals comments: ordinary human comment is NOT marked as AI; delegated agent comment IS marked!
+    const tplRes = await ws.capability("approvals.template.create", {
+      name: "Disclosure Check",
+      category: "general",
+      formSchema: { fields: [{ id: "note", label: "Note", type: "short_text", required: false }] },
+      chainSpec: {
+        nodes: [{ id: "step-1", kind: "step", label: "Member review", mode: "any_one", target: { kind: "users", userIds: ["bob"] } }],
+      },
+      publish: true,
+    }, ada);
+    assert.equal(tplRes.status, 200, JSON.stringify(tplRes.body));
+    const reqRes = await ws.capability("approvals.request.create", {
+      templateId: tplRes.body.id,
+      title: "Check comment disclosure",
+      formValues: { note: "Ready" },
+    }, ada);
+    assert.equal(reqRes.status, 200, JSON.stringify(reqRes.body));
+
+    const humanComment = await ws.capability("approvals.request.comment", {
+      id: reqRes.body.id,
+      body: "Looks good to me.",
+    }, ada);
+    assert.equal(humanComment.status, 200, JSON.stringify(humanComment.body));
+    assert.equal(humanComment.body.body, "Looks good to me.");
+    assert.equal(hasExplicitAiDisclosureText(humanComment.body.body), false);
+
+    const agentComment = await ws.capability("approvals.request.comment", {
+      id: reqRes.body.id,
+      body: "Automated check passed.",
+    }, agentApp.headers);
+    assert.equal(agentComment.status, 200, JSON.stringify(agentComment.body));
+    assert.equal(agentComment.body.body, "[AI-generated] Automated check passed.");
+    assert.equal(hasExplicitAiDisclosureText(agentComment.body.body), true);
   });
 }
 
@@ -516,21 +569,21 @@ test("BP65 Scenario 3: all 7 chat platform connectors emit explicit AI badges on
   assert.match(slackBody.text, /\[AI/);
   assert.ok(slackBody.blocks.some((b) => b.type === "context" && JSON.stringify(b).includes("AI")));
 
-  // 3. DingTalk
+  // 3. DingTalk (must preserve both label and agentName!)
   const dingtalk = dingtalkConnector("ding-robot-1");
   const dingBody = bodyOf(dingtalk.answer({
     conversation: "cid1", aiDisclosure,
     text: "Summary ready.",
   }));
-  assert.match(JSON.stringify(dingBody), /AI/);
+  assert.match(JSON.stringify(dingBody), /AI · Ada Secretary/);
 
-  // 4. WeCom
+  // 4. WeCom (must preserve both label and agentName!)
   const wecom = wecomConnector("1000001");
   const wecomBody = bodyOf(wecom.answer({
     conversation: "chat1", aiDisclosure,
     text: "Summary ready.",
   }));
-  assert.match(JSON.stringify(wecomBody), /AI/);
+  assert.match(JSON.stringify(wecomBody), /AI · Ada Secretary/);
 
   // 5. Discord (embed author includes [AI])
   const discord = discordConnector("bot-discord-1");
@@ -567,4 +620,90 @@ test("BP65 Scenario 3: all 7 chat platform connectors emit explicit AI badges on
   assert.equal(gb.Label, "1");
   assert.equal(gb.ContentProducer, "OW-CN-001");
   assert.equal("userId" in gb, false);
+});
+
+test("Round 1 regression: Mail disclosure distinguishes human vs AI emails, HTML-escapes custom labels, and memory repository matches SQL sort", async (t) => {
+  // 1. memoryAiDisclosure().markTextMarksHumanEdited returns ALL marks for the file sorted by createdAt DESC, id ASC.
+  const mem = memoryAiDisclosure();
+  await mem.putTextMark("ws-1", { id: "m-1", fileId: "f-1", blockKey: "b1", modelUse: "office.doc.draft", generatedAt: "2026-12-07T01:00:00.000Z", humanEdited: false }, { createdAt: 100, updatedAt: 100 });
+  await mem.putTextMark("ws-1", { id: "m-2", fileId: "f-1", blockKey: "b2", modelUse: "office.doc.draft", generatedAt: "2026-12-07T02:00:00.000Z", humanEdited: false }, { createdAt: 200, updatedAt: 200 });
+  const afterBlock1Edit = await mem.markTextMarksHumanEdited("ws-1", "f-1", "b1", "2026-12-07T03:00:00.000Z", 300);
+  assert.equal(afterBlock1Edit.length, 2, "must return all marks for the file like SQLite/Postgres");
+  assert.deepEqual(afterBlock1Edit.map((m) => m.id), ["m-2", "m-1"], "must sort by createdAt DESC, id ASC");
+  assert.equal(afterBlock1Edit.find((m) => m.id === "m-1")?.humanEdited, true);
+  assert.equal(afterBlock1Edit.find((m) => m.id === "m-2")?.humanEdited, false);
+
+  // 2. Mail positive + negative disclosure + HTML label XSS escaping via local JMAP stand-in
+  const jmapScript = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
+  const secret = "bp65-mail-disclosure-secret";
+  const child = spawn(process.execPath, [jmapScript], {
+    env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${secret}` },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(async () => {
+    const closed = once(child, "exit");
+    child.kill();
+    await closed;
+  });
+  const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
+  const jmapUrl = /(http:\/\/\S+)/.exec(line)![1];
+
+  const ws = await accountsServer(t, {
+    WORKSPACE_MODULES: "organization,admin,models,mail",
+    WORKSPACE_REGION_ID: "jp-tokyo",
+  });
+  const ada = await ws.person("ada", "owner", "default");
+  await ws.capability("admin.setting.change", { key: "mail.stalwart.mode", value: "test", expectedVersion: 0 }, ada);
+  await ws.capability("admin.setting.change", { key: "mail.stalwart.url", value: jmapUrl, expectedVersion: 0 }, ada);
+  await ws.capability("admin.setting.change", { key: "mail.stalwart.secret", value: secret, expectedVersion: 0 }, ada);
+  await ws.capability("mail.admin.binding.set", { user: "ada", address: "alice@openworkspace.test", bound: true }, ada);
+
+  // Configure an adversarial interaction label with HTML metacharacters to verify escaping!
+  const setLabel = await ws.capability("models.disclosure.policy.set", {
+    styles: { interaction: { style: "badge", label: 'AI <img src=x onerror="alert(1)">' } },
+  }, ada);
+  assert.equal(setLabel.status, 200, JSON.stringify(setLabel.body));
+
+  // Send ordinary human email -> MUST NOT carry AI disclosure prefix or aiGenerated=true!
+  const humanSend = await ws.capability("mail.message.send", {
+    mailbox: "alice@openworkspace.test",
+    to: ["bob@openworkspace.test"],
+    subject: "Human Q4 Notes",
+    text: "Please review the attached slides.",
+  }, ada);
+  assert.equal(humanSend.status, 200, JSON.stringify(humanSend.body));
+
+  // Send AI-authored email via delegated agent -> MUST carry prefix in text and aiGenerated=true!
+  const mailAgent = await ws.app("Mail Assistant", ada);
+  const aiPayload = {
+    mailbox: "alice@openworkspace.test",
+    to: ["bob@openworkspace.test"],
+    subject: "AI Q4 Summary",
+    text: "Summary of today's call.",
+  };
+  let aiSend = await ws.capability("mail.message.send", aiPayload, mailAgent.headers);
+  if (aiSend.status === 403 && await ws.confirm(aiSend.body, ada)) {
+    aiSend = await ws.capability("mail.message.send", aiPayload, mailAgent.headers);
+  }
+  assert.equal(aiSend.status, 200, JSON.stringify(aiSend.body));
+
+  const searchRes = await ws.capability("mail.message.search", { mailbox: "bob@openworkspace.test", folder: "inbox" }, ada);
+  assert.equal(searchRes.status, 200, JSON.stringify(searchRes.body));
+  const messages = searchRes.body.messages as { id: string; subject: string }[];
+  const humanRow = messages.find((m) => m.subject === "Human Q4 Notes");
+  const aiRow = messages.find((m) => m.subject === "AI Q4 Summary");
+  assert.ok(humanRow, "Human email delivered");
+  assert.ok(aiRow, "AI email delivered");
+
+  const humanThread = await ws.capability("mail.thread.get", { mailbox: "bob@openworkspace.test", message: humanRow.id }, ada);
+  assert.equal(humanThread.status, 200, JSON.stringify(humanThread.body));
+  const humanMsg = (humanThread.body.messages as { aiGenerated?: boolean; text: string }[])[0];
+  assert.equal(humanMsg.aiGenerated, undefined, "Ordinary human email must NOT be marked aiGenerated");
+  assert.equal(hasExplicitAiDisclosureText(humanMsg.text), false);
+
+  const aiThread = await ws.capability("mail.thread.get", { mailbox: "bob@openworkspace.test", message: aiRow.id }, ada);
+  assert.equal(aiThread.status, 200, JSON.stringify(aiThread.body));
+  const aiMsg = (aiThread.body.messages as { aiGenerated?: boolean; text: string }[])[0];
+  assert.equal(aiMsg.aiGenerated, true, "AI email MUST be marked aiGenerated");
+  assert.match(String(aiMsg.text), /^\[AI <img src=x onerror="alert\(1\)"> — Sent by AI assistant\]/);
 });

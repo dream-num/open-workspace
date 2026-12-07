@@ -141,12 +141,22 @@ test("BP65 Scenario 2: Meet voice agent self-announces as AI on first speech onl
   assert.equal(second.spokenText, "Next item is Q4 budget.");
   assert.equal(spokenInputs[1], "Next item is Q4 budget.");
 
-  // After call ends (`forgetCall`), a new turn announces again.
+  // After call ends (`forgetCall`), a new turn announces again — even when the utterance discusses "AI assistant" in passing!
   forgetCall("default", "call-1");
-  const third = (await say.run({ call: "call-1", text: "Welcome back." }, ctx)) as {
+  const third = (await say.run({ call: "call-1", text: "Let's discuss our AI assistant roadmap for Q3." }, ctx)) as {
     announced?: boolean;
     spokenText?: string;
   };
   assert.equal(third.announced, true);
-  assert.match(third.spokenText ?? "", /AI assistant/i);
+  assert.match(third.spokenText ?? "", /^Hello, I am Ada's Assistant, an AI assistant in this meeting\./);
+  assert.match(third.spokenText ?? "", /AI assistant roadmap for Q3/);
+
+  // Explicit self-introduction prefix at the start of turn 1 does not double-announce.
+  forgetCall("default", "call-1");
+  const fourth = (await say.run({ call: "call-1", text: "Hello, I am Ada's Assistant, an AI assistant in this meeting. Ready to begin." }, ctx)) as {
+    announced?: boolean;
+    spokenText?: string;
+  };
+  assert.equal(fourth.announced, undefined);
+  assert.equal(fourth.spokenText, "Hello, I am Ada's Assistant, an AI assistant in this meeting. Ready to begin.");
 });

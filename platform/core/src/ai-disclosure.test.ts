@@ -18,6 +18,7 @@ import {
   embedWebpAiMetadata,
   formatChatPlatformDisclosure,
   formatMeetingAnnouncement,
+  hasExplicitAiDisclosureText,
   inspectCoreAiProvenance,
   inspectHtmlAiDisclosure,
   inspectJpegAiMetadata,
@@ -279,7 +280,186 @@ test("meeting announcement and chat platform disclosure formatters produce EN an
   assert.match(formatMeetingAnnouncement("Mochi", "en-US"), /Mochi.*AI assistant/);
   assert.match(formatMeetingAnnouncement("Mochi", "zh-CN"), /AI 助手.*Mochi/);
   assert.equal(formatChatPlatformDisclosure("Summary ready", { agentName: "Mochi", locale: "en-US" }), "[AI · Mochi] Summary ready");
+  assert.equal(formatChatPlatformDisclosure("Summary ready", { label: "AI", agentName: "Mochi", locale: "en-US" }), "[AI · Mochi] Summary ready");
   assert.equal(formatChatPlatformDisclosure("总结已完成", { agentName: "小助手", locale: "zh-CN" }), "[AI 秘书 · 小助手] 总结已完成");
+  assert.equal(formatChatPlatformDisclosure("总结已完成", { label: "AI 助手", agentName: "小助手", locale: "zh-CN" }), "[AI 助手 · 小助手] 总结已完成");
   // Idempotent when already badged
   assert.equal(formatChatPlatformDisclosure("[AI] Already badged", { locale: "en-US" }), "[AI] Already badged");
+});
+
+test("Round 1 regression: parseC2paJumbfBox resists 1 MB adversarial jumb flood in < 50ms", () => {
+  // Repeating 00 00 00 08 6a 75 6d 62 (131,072 fake jumb headers across 1 MB)
+  const flood = new Uint8Array(1024 * 1024);
+  for (let i = 0; i + 8 <= flood.byteLength; i += 8) {
+    flood[i + 3] = 8;
+    flood[i + 4] = 0x6a; // j
+    flood[i + 5] = 0x75; // u
+    flood[i + 6] = 0x6d; // m
+    flood[i + 7] = 0x62; // b
+  }
+  const t0 = performance.now();
+  const res = parseC2paJumbfBox(flood);
+  const elapsedMs = performance.now() - t0;
+  assert.equal(res.validC2pa, false);
+  assert.ok(elapsedMs < 50, `Expected < 50ms on 1 MB adversarial jumb flood, took ${elapsedMs.toFixed(1)}ms`);
+
+  // Even when a real C2PA JUMBF superbox is appended after 1 MB of fake jumb headers, fast path finds it in < 50ms.
+  const realBox = buildC2paJumbfBox(sampleInput);
+  const combined = new Uint8Array(flood.byteLength + realBox.byteLength);
+  combined.set(flood, 0);
+  combined.set(realBox, flood.byteLength);
+  const t1 = performance.now();
+  const found = parseC2paJumbfBox(combined);
+  const elapsed2 = performance.now() - t1;
+  assert.equal(found.validC2pa, true);
+  assert.equal(found.manifest?.claim_generator, "Open Workspace");
+  assert.ok(elapsed2 < 50, `Expected < 50ms with appended C2PA box, took ${elapsed2.toFixed(1)}ms`);
+});
+
+test("Round 1 regression: hasExplicitAiDisclosureText distinguishes AI disclosures from human prose", () => {
+  // Positive cases
+  assert.equal(hasExplicitAiDisclosureText("[AI-generated] Budget summary"), true);
+  assert.equal(hasExplicitAiDisclosureText("[AI 生成] 预算总结"), true);
+  assert.equal(hasExplicitAiDisclosureText("[AI-generated — Sent by AI assistant]\n\nHello"), true);
+  assert.equal(hasExplicitAiDisclosureText("[Custom Label — Sent by AI assistant]\n\nHello"), true);
+  assert.equal(hasExplicitAiDisclosureText("[AI · Mochi] Update posted"), true);
+  assert.equal(hasExplicitAiDisclosureText('<p data-ai-disclosure="true"><strong>[AI]</strong></p><p>Hi</p>'), true);
+
+  // Negative cases (ordinary human messages & comments MUST NOT match!)
+  assert.equal(hasExplicitAiDisclosureText("Hello team, please review Q4 numbers."), false);
+  assert.equal(hasExplicitAiDisclosureText("We discussed our AI assistant strategy today."), false);
+  assert.equal(hasExplicitAiDisclosureText("[Airlines] Flight itinerary attached"), false);
+  assert.equal(hasExplicitAiDisclosureText("[Aide] Notes from standup"), false);
+  assert.equal(hasExplicitAiDisclosureText(""), false);
+  assert.equal(hasExplicitAiDisclosureText(undefined), false);
+});
+
+test("Round 1 regression: embedHtmlAiDisclosure prevents $'/& XSS, ignores comment bypass, and respects implicitMetadata=false", () => {
+  const htmlWithCommentBypass =
+    '<!doctype html><html><head><title>Site</title></head><body><!-- data-open-workspace-ai-banner="true" --><h1>Content</h1></body></html>';
+  const out = embedHtmlAiDisclosure(htmlWithCommentBypass, {
+    ...sampleInput,
+    serviceProviderCode: "ACME$'</head><script>alert(1)</script>$&",
+    modelUse: "sites.$'agent",
+    explicitBanner: true,
+    explicitLabel: 'AI <script>"quoted"</script>',
+  });
+  // Exactly one </head> and zero injected <script>alert(1)</script>
+  assert.equal((out.match(/<\/head>/gi) ?? []).length, 1);
+  assert.equal(out.includes("<script>alert(1)</script>"), false);
+  // Comment did NOT suppress banner injection, and label HTML was escaped
+  assert.match(out, /<div data-open-workspace-ai-banner="true" data-testid="published-ai-disclosure-banner"/);
+  assert.equal(out.includes("AI &lt;script&gt;&quot;quoted&quot;&lt;/script&gt;"), true);
+
+  // Re-running is idempotent (exactly 1 server banner)
+  const twice = embedHtmlAiDisclosure(out, {
+    ...sampleInput,
+    explicitBanner: true,
+    explicitLabel: "AI-generated",
+  });
+  assert.equal((twice.match(/data-testid="published-ai-disclosure-banner"/g) ?? []).length, 1);
+
+  // implicitMetadata=false omits <meta name="aigc"> and JSON-LD while still emitting visible banner
+  const bannerOnly = embedHtmlAiDisclosure(htmlWithCommentBypass, {
+    ...sampleInput,
+    implicitMetadata: false,
+    explicitBanner: true,
+    explicitLabel: "AI-generated",
+  });
+  assert.equal(bannerOnly.includes('name="aigc"'), false);
+  assert.equal(bannerOnly.includes('data-open-workspace-ai-disclosure="c2pa"'), false);
+  assert.match(bannerOnly, /data-testid="published-ai-disclosure-banner"/);
+});
+
+test("Round 1 regression: PDF classic xref entries are strictly 20 bytes and EU region move locks explicitEnabled", () => {
+  const pdfOut = embedPdfAiMetadata(minimalPdf(), sampleInput);
+  const latin = new TextDecoder("latin1").decode(pdfOut);
+  const lastXref = latin.lastIndexOf("\nxref\n");
+  assert.ok(lastXref > 0);
+  const trailerIdx = latin.indexOf("\ntrailer\n", lastXref);
+  assert.ok(trailerIdx > lastXref);
+  const xrefBlock = latin.slice(lastXref + 1, trailerIdx);
+  const lines = xrefBlock.split("\n").slice(2); // skip "xref" and "<obj> 2"
+  assert.equal(lines.length, 2);
+  for (const line of lines) {
+    // Each classic xref line + "\n" MUST be strictly 20 bytes per ISO 32000-1 §7.5.4
+    assert.equal(line.length + 1, 20, `Expected 20-byte PDF xref entry, got ${line.length + 1}: ${JSON.stringify(line)}`);
+    assert.match(line, /^\d{10} 00000 n $/);
+  }
+
+  // EU region move: stored explicitEnabled=false from JP becomes effective true under eu-central!
+  const jpStored = { ...defaultDisclosurePolicy("ws-1"), explicitEnabled: false, implicitEnabled: false, interactionEnabled: false };
+  const afterMoveToEu = effectiveDisclosurePolicy(jpStored, "eu-central");
+  assert.equal(afterMoveToEu.locks.publishedExplicitLocked, true);
+  assert.equal(afterMoveToEu.explicitEnabled, true);
+  assert.equal(afterMoveToEu.implicitEnabled, true);
+  assert.equal(afterMoveToEu.interactionEnabled, true);
+});
+
+test("Round 1 regression: JPEG invalid APP0 guard, MP3 ID3v2.4 synchsafe frames, and MP4 64-bit / moov>udta nesting", () => {
+  // 1. JPEG with malformed APP0 length < 2 still embeds cleanly after SOI
+  const badApp0Jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01, 0xff, 0xd9]);
+  const jpegStamped = embedJpegAiMetadata(badApp0Jpeg, sampleInput);
+  assert.equal(jpegStamped[0], 0xff);
+  assert.equal(jpegStamped[1], 0xd8);
+  const jpegInsp = inspectJpegAiMetadata(jpegStamped);
+  assert.equal(jpegInsp.containsAiGenerated, true);
+  assert.ok(jpegInsp.standards.includes("c2pa"));
+
+  // 2. MP3 with existing ID3v2.4 tag (synchsafe frame size + trailing NUL padding)
+  const tit2Body = new TextEncoder().encode("\x03Track Title");
+  const tit2Frame = new Uint8Array(10 + tit2Body.byteLength);
+  tit2Frame.set(new TextEncoder().encode("TIT2"), 0);
+  tit2Frame[7] = tit2Body.byteLength; // synchsafe (< 128)
+  tit2Frame.set(tit2Body, 10);
+  const padding = new Uint8Array(16); // trailing NUL padding
+  const id3v24Len = tit2Frame.byteLength + padding.byteLength;
+  const mp3v24 = new Uint8Array(10 + id3v24Len + 4);
+  mp3v24.set(new TextEncoder().encode("ID3"), 0);
+  mp3v24[3] = 4; // ID3v2.4
+  mp3v24[9] = id3v24Len;
+  mp3v24.set(tit2Frame, 10);
+  mp3v24.set(padding, 10 + tit2Frame.byteLength);
+  mp3v24.set([0xff, 0xfb, 0x90, 0x00], 10 + id3v24Len);
+
+  const mp3Out = embedMp3AiMetadata(mp3v24, { ...sampleInput, contentKind: "audio", modelUse: "office.speech" });
+  assert.equal(mp3Out[3], 4, "ID3v2.4 version must be preserved");
+  const mp3Insp = inspectMp3AiMetadata(mp3Out);
+  assert.equal(mp3Insp.containsAiGenerated, true);
+  assert.ok(mp3Insp.standards.includes("c2pa"));
+  assert.ok(mp3Insp.standards.includes("gb45438"));
+
+  // 3. MP4 with 64-bit extended box size (`size=1`) for ftyp and nested `moov > udta > aigc` + EOF box (`size=0`)
+  const gbJson = new TextEncoder().encode(JSON.stringify(buildGb45438Payload(sampleInput)));
+  const aigcBox = new Uint8Array(8 + gbJson.byteLength);
+  new DataView(aigcBox.buffer).setUint32(0, aigcBox.byteLength, false);
+  aigcBox.set(new TextEncoder().encode("aigc"), 4);
+  aigcBox.set(gbJson, 8);
+
+  const udtaBox = new Uint8Array(8 + aigcBox.byteLength);
+  new DataView(udtaBox.buffer).setUint32(0, udtaBox.byteLength, false);
+  udtaBox.set(new TextEncoder().encode("udta"), 4);
+  udtaBox.set(aigcBox, 8);
+
+  // moov with size=0 (extends to EOF!)
+  const moovBox = new Uint8Array(8 + udtaBox.byteLength);
+  new DataView(moovBox.buffer).setUint32(0, 0, false); // EOF box
+  moovBox.set(new TextEncoder().encode("moov"), 4);
+  moovBox.set(udtaBox, 8);
+
+  // ftyp with 64-bit extended size (size=1, 8-byte BE size = 24)
+  const ftypExt = new Uint8Array(24);
+  const fv = new DataView(ftypExt.buffer);
+  fv.setUint32(0, 1, false);
+  ftypExt.set(new TextEncoder().encode("ftyp"), 4);
+  fv.setUint32(8, 0, false);
+  fv.setUint32(12, 24, false);
+  ftypExt.set(new TextEncoder().encode("isom\x00\x00\x02\x00"), 16);
+
+  const mp4Nested = new Uint8Array(ftypExt.byteLength + moovBox.byteLength);
+  mp4Nested.set(ftypExt, 0);
+  mp4Nested.set(moovBox, ftypExt.byteLength);
+  const mp4Insp = inspectMp4AiMetadata(mp4Nested);
+  assert.equal(mp4Insp.containsAiGenerated, true);
+  assert.ok(mp4Insp.standards.includes("gb45438"));
 });

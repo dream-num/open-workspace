@@ -7,7 +7,7 @@ import type { Availability } from "@open-workspace/core/capability";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import { agentCall } from "@open-workspace/server-core/agents";
-import { containsAiLabel, defaultExplicitLabel } from "@open-workspace/core/ai-disclosure";
+import { defaultExplicitLabel, hasExplicitAiDisclosureText, type FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
 import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -683,11 +683,17 @@ export function createMail(deps: {
       const interactionOn = disclosurePolicy ? disclosurePolicy.interactionEnabled : true;
       if (interactionOn) {
         const label = disclosurePolicy?.styles.interaction.label ?? defaultExplicitLabel("en");
-        if (!containsAiLabel(effectiveText)) {
+        if (!hasExplicitAiDisclosureText(effectiveText)) {
           effectiveText = `[${label} — Sent by AI assistant]\n\n${effectiveText}`;
         }
-        if (effectiveHtml && !containsAiLabel(effectiveHtml)) {
-          effectiveHtml = `<p data-ai-disclosure="true"><strong>[${label} — Sent by AI assistant]</strong></p>${effectiveHtml}`;
+        if (effectiveHtml && !hasExplicitAiDisclosureText(effectiveHtml)) {
+          const escapedLabel = label
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+          effectiveHtml = `<p data-ai-disclosure="true"><strong>[${escapedLabel} — Sent by AI assistant]</strong></p>${effectiveHtml}`;
         }
         await deps.aiDisclosure?.recordDisclosure({
           workspace: context.workspace,
@@ -1186,7 +1192,7 @@ export function createMail(deps: {
     for (const { file, link } of cardLinksOf(text, origin).slice(0, 10)) {
       const found = await deps.documents?.find(callerOf(context), file).catch(() => undefined);
       const summary = found && deps.aiDisclosure
-        ? (await deps.aiDisclosure.summariesFor(context.workspace, "drive.file", [file]).catch(() => new Map())).get(file)
+        ? (await deps.aiDisclosure.summariesFor(context.workspace, "drive.file", [file]).catch(() => new Map<string, FileAiDisclosureSummary>())).get(file)
         : undefined;
       cards.push(found
         ? { file, link, access: "open", name: found.name, kind: found.kind, ...(summary?.containsAiGenerated ? { aiDisclosure: summary } : {}) }
@@ -1248,7 +1254,7 @@ export function createMail(deps: {
         attachments = inspected;
       }
     }
-    const aiGenerated = Boolean(rest.aiGenerated || containsAiLabel(rest.text));
+    const aiGenerated = Boolean(rest.aiGenerated || hasExplicitAiDisclosureText(rest.text) || hasExplicitAiDisclosureText(raw));
     return {
       ...rest,
       attachments,

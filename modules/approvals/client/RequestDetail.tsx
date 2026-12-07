@@ -6,7 +6,7 @@ import {
   Bell, Check, ChevronLeft, MessageSquare, RotateCcw, Send, Sparkles, UserPlus, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { ApprovalFormField, ApprovalRequestDetail } from "@open-workspace/core/approvals";
-import { containsAiLabel } from "@open-workspace/core/ai-disclosure";
+import { hasExplicitAiDisclosureText } from "@open-workspace/core/ai-disclosure";
 import { approvalsApi, type ApprovalSummaryResult } from "./api";
 import { FormFieldsInput } from "./FormFieldsInput";
 
@@ -584,7 +584,7 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
                   <div className="ap-comment-head">
                     <strong>
                       {c.authorName}
-                      {containsAiLabel(c.body) && (
+                      {hasExplicitAiDisclosureText(c.body) && (
                         <> <span className="ap-pill" data-testid="approvals-comment-ai-badge">{t("approvals.aiDisclosure.badge")}</span></>
                       )}
                     </strong>

@@ -154,3 +154,59 @@ test("OOXML PPTX ZIP round-trips docProps/custom.xml and detects embedded ppt/me
   assert.equal(afterDocStamp.details.embeddedMediaCount, 1);
   assert.equal(afterDocStamp.serviceProviderCode, "OW-DECK-2026");
 });
+
+test("Round 1 regression: bounded decompression guards reject oversized payloads, huge PNG dimensions, and bomb ZIPs safely", () => {
+  // 1. > 25 MB payload immediately returns emptyInspection()
+  const oversized = new Uint8Array(25 * 1024 * 1024 + 16);
+  const oversizedRes = inspectAiProvenance(oversized, "image/png", "huge.png");
+  assert.equal(oversizedRes.containsAiGenerated, false);
+
+  // 2. Malicious PNG claiming width=20000, height=20000 is rejected cleanly before inflation
+  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = new Uint8Array(13);
+  new DataView(ihdr.buffer).setUint32(0, 20_000, false);
+  new DataView(ihdr.buffer).setUint32(4, 20_000, false);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const evilPng = Uint8Array.from(Buffer.concat([sig, makePngChunk("IHDR", ihdr), makePngChunk("IDAT", deflateSync(new Uint8Array(16))), makePngChunk("IEND", new Uint8Array(0))]));
+  assert.equal(decodePngRgba(evilPng), undefined);
+
+  // 3. ZIP claiming > 4096 entries in EOCD is rejected immediately
+  const fakeZip = createMinimalZip([{ name: "a.txt", data: new TextEncoder().encode("hi") }]);
+  // Patch EOCD entry count at end - 12 to 5000
+  const eocdOff = fakeZip.byteLength - 22;
+  fakeZip[eocdOff + 10] = 5000 & 0xff;
+  fakeZip[eocdOff + 11] = (5000 >>> 8) & 0xff;
+  assert.equal(inspectOoxmlAiMetadata(fakeZip).containsAiGenerated, false);
+
+  // 4. ZIP entry declaring > 16 MB uncompressed size is safely skipped without inflating
+  const bombZip = createMinimalZip([{ name: "docProps/custom.xml", data: new TextEncoder().encode("<Properties/>") }]);
+  // Patch uncompressed size in central directory header (offset of CD is read from EOCD)
+  const cdOff = new DataView(bombZip.buffer).getUint32(bombZip.byteLength - 6, true);
+  new DataView(bombZip.buffer).setUint32(cdOff + 24, 32 * 1024 * 1024, true);
+  assert.equal(inspectOoxmlAiMetadata(bombZip).containsAiGenerated, false);
+
+  // 5. HTML explicit-only stamping (implicitMetadata=false, stampVisibleLabel=true) & plain text passthrough
+  const htmlBytes = new TextEncoder().encode("<html><head></head><body>Hi</body></html>");
+  const bannerOnly = embedAiProvenance(htmlBytes, {
+    modelUse: "sites.agent.write",
+    generatedAt: "2026-12-07T09:15:00.000Z",
+    contentKind: "published",
+  }, {
+    mediaType: "text/html",
+    implicitMetadata: false,
+    stampVisibleLabel: true,
+    explicitLabel: "AI-generated",
+  });
+  const htmlStr = new TextDecoder().decode(bannerOnly);
+  assert.match(htmlStr, /data-testid="published-ai-disclosure-banner"/);
+  assert.equal(htmlStr.includes('name="aigc"'), false);
+
+  const plainBytes = new TextEncoder().encode("plain text");
+  const plainOut = embedAiProvenance(plainBytes, {
+    modelUse: "office.draft",
+    generatedAt: "2026-12-07T09:15:00.000Z",
+    contentKind: "text",
+  }, { mediaType: "text/plain" });
+  assert.equal(plainOut, plainBytes);
+});

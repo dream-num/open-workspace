@@ -255,10 +255,6 @@ export function generationTools(options: GenerationOptions): Capability[] {
         await disclosure.recordTextMark(context.workspace, {
           fileId: target.id, blockKey: `slides:rev:${revision}`, excerpt, modelUse: DRAFT_USE, generatedAt: new Date().toISOString(), revision,
         }).catch(() => undefined);
-        await disclosure.recordDisclosure({
-          workspace: context.workspace, resourceType: "drive.file", resourceId: target.id, contentKind: "text",
-          modelUse: DRAFT_USE, standards: ["c2pa", "gb45438"], humanEdited: false, sourceOrigin: "generated",
-        }).catch(() => undefined);
       }
       return { file: await documents.find(owner, target.id) ?? target, revision, slides, ...told };
     }
@@ -272,10 +268,6 @@ export function generationTools(options: GenerationOptions): Capability[] {
       const excerpt = slides.map((s) => s.title).join("; ").slice(0, 200);
       await disclosure.recordTextMark(context.workspace, {
         fileId: made.id, blockKey: `slides:rev:${revision}`, excerpt, modelUse: DRAFT_USE, generatedAt: new Date().toISOString(), revision,
-      }).catch(() => undefined);
-      await disclosure.recordDisclosure({
-        workspace: context.workspace, resourceType: "drive.file", resourceId: made.id, contentKind: "text",
-        modelUse: DRAFT_USE, standards: ["c2pa", "gb45438"], humanEdited: false, sourceOrigin: "generated",
       }).catch(() => undefined);
     }
     return { file: made, revision, slides, ...told };

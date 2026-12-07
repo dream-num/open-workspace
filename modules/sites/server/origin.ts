@@ -4,7 +4,7 @@ import { API } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { defaultTheme, directionOfTag, FRAME_WATCH, HOME_PAGE, isPage, originPaths, RESERVED_FOLDER, sitesAddresses, type BindingWatch, type SiteFile, type SiteInfo, type SiteLanguages } from "@open-workspace/sites-contracts";
-import { defaultExplicitLabel, embedHtmlAiDisclosure } from "@open-workspace/core/ai-disclosure";
+import { defaultExplicitLabel, embedHtmlAiDisclosure, type FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import { contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -142,15 +142,19 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     if (!disclosure) return html;
     const driveIds = versionFiles.map((f) => f.driveFile).filter((d): d is string => typeof d === "string");
     const [siteSummaries, driveSummaries] = await Promise.all([
-      disclosure.summariesFor(workspace, "sites.site", [siteId]).catch(() => new Map()),
-      driveIds.length ? disclosure.summariesFor(workspace, "drive.file", driveIds).catch(() => new Map()) : Promise.resolve(new Map()),
+      disclosure.summariesFor(workspace, "sites.site", [siteId]).catch(() => new Map<string, FileAiDisclosureSummary>()),
+      driveIds.length
+        ? disclosure.summariesFor(workspace, "drive.file", driveIds).catch(() => new Map<string, FileAiDisclosureSummary>())
+        : Promise.resolve(new Map<string, FileAiDisclosureSummary>()),
     ]);
     const siteSummary = siteSummaries.get(siteId);
     const driveSummary = [...driveSummaries.values()].find((s) => s.containsAiGenerated);
     const active = siteSummary?.containsAiGenerated ? siteSummary : driveSummary;
     if (!active) return html;
     const policy = await disclosure.effectivePolicy(workspace).catch(() => undefined);
+    const implicitMetadata = policy ? policy.implicitEnabled : true;
     const explicitBanner = policy ? (policy.explicitEnabled || policy.jurisdiction.publishedTextAndMediaExplicitMandatory) : true;
+    if (!implicitMetadata && !explicitBanner) return html;
     const explicitLabel = policy?.styles.published.label ?? defaultExplicitLabel(locale);
     return embedHtmlAiDisclosure(html, {
       modelUse: active.modelUse ?? "sites.agent.write",
@@ -158,6 +162,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       contentKind: "published",
       humanEdited: active.humanEdited ?? false,
       ...(policy?.serviceProviderCode ? { serviceProviderCode: policy.serviceProviderCode } : {}),
+      implicitMetadata,
       explicitBanner,
       explicitLabel,
     });

@@ -136,7 +136,6 @@ export function memoryAiDisclosure(): AiDisclosureRepository {
         .map((entry) => ({ ...entry.mark }));
     },
     async markTextMarksHumanEdited(workspace, fileId, blockKey, editedAtIso, updatedAt) {
-      const updated: AiTextMark[] = [];
       for (const entry of textMarks.values()) {
         if (entry.workspace !== workspace || entry.mark.fileId !== fileId) continue;
         if (blockKey !== undefined && entry.mark.blockKey !== blockKey) continue;
@@ -144,9 +143,8 @@ export function memoryAiDisclosure(): AiDisclosureRepository {
           entry.mark = { ...entry.mark, humanEdited: true, humanEditedAt: editedAtIso };
           entry.updatedAt = updatedAt;
         }
-        updated.push({ ...entry.mark });
       }
-      return updated.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt) || a.id.localeCompare(b.id));
+      return store.listTextMarks(workspace, fileId);
     },
     async atomically(work) {
       return work(store);

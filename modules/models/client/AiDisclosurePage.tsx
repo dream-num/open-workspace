@@ -263,12 +263,12 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
                 type="checkbox"
                 data-testid="ai-disclosure-toggle-explicit"
                 checked={explicitEnabled}
-                disabled={busy || Boolean(locks?.explicitLocked)}
+                disabled={busy || Boolean(locks?.explicitLocked || locks?.publishedExplicitLocked)}
                 onChange={(e) => setExplicitEnabled(e.target.checked)}
               />
               <span>
                 <strong>{t("models.disclosure.explicitLabel")}</strong>
-                {locks?.explicitLocked && (
+                {(locks?.explicitLocked || locks?.publishedExplicitLocked) && (
                   <span className="md-lock-pill" data-testid="ai-disclosure-lock-explicit">
                     <Lock size={12} aria-hidden="true" /> {t("models.disclosure.lockedByLaw")}
                   </span>
@@ -386,7 +386,7 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
                           data-testid={`ai-disclosure-label-${kind}`}
                           value={cfg.label ?? ""}
                           placeholder={t("models.disclosure.defaultLabelPlaceholder")}
-                          maxLength={80}
+                          maxLength={64}
                           disabled={busy}
                           onChange={(e) => updateKindStyle(kind, { label: e.target.value || undefined })}
                         />

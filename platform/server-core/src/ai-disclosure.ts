@@ -207,6 +207,16 @@ export interface DecodedPng {
   preservedChunks: { type: string; data: Uint8Array }[];
 }
 
+/** Hard safety caps against decompression bombs and abusive archives/images. */
+export const MAX_AI_INSPECT_BYTES = 25 * 1024 * 1024;
+const MAX_PNG_DIM = 16_384;
+const MAX_PNG_PIXELS = 36_000_000;
+const MAX_PNG_IDAT_BYTES = 25 * 1024 * 1024;
+const MAX_ZIP_ENTRIES = 4096;
+const MAX_ZIP_ENTRY_UNCOMPRESSED = 16 * 1024 * 1024;
+const MAX_OOXML_MEDIA_ENTRIES = 64;
+const MAX_OOXML_TOTAL_INFLATED = 32 * 1024 * 1024;
+
 /** Decodes an 8-bit non-interlaced PNG (RGB, RGBA, Grayscale, or Grayscale+Alpha) into RGBA pixels. */
 export function decodePngRgba(bytes: Uint8Array): DecodedPng | undefined {
   if (!isPngBytes(bytes)) return undefined;
@@ -215,6 +225,7 @@ export function decodePngRgba(bytes: Uint8Array): DecodedPng | undefined {
   let bitDepth = 0;
   let colorType = 0;
   let interlace = 0;
+  let totalIdatBytes = 0;
   const idats: Uint8Array[] = [];
   const preservedChunks: { type: string; data: Uint8Array }[] = [];
 
@@ -231,6 +242,8 @@ export function decodePngRgba(bytes: Uint8Array): DecodedPng | undefined {
       colorType = data[9];
       interlace = data[12];
     } else if (type === "IDAT") {
+      totalIdatBytes += len;
+      if (totalIdatBytes > MAX_PNG_IDAT_BYTES) return undefined;
       idats.push(data);
     } else if (type !== "IEND") {
       preservedChunks.push({ type, data: Uint8Array.from(data) });
@@ -239,19 +252,21 @@ export function decodePngRgba(bytes: Uint8Array): DecodedPng | undefined {
     if (type === "IEND") break;
   }
 
-  if (!width || !height || bitDepth !== 8 || interlace !== 0 || idats.length === 0) return undefined;
+  if (!width || !height || width > MAX_PNG_DIM || height > MAX_PNG_DIM || width * height > MAX_PNG_PIXELS) return undefined;
+  if (bitDepth !== 8 || interlace !== 0 || idats.length === 0) return undefined;
   const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : colorType === 0 ? 1 : 0;
   if (bpp === 0) return undefined;
 
+  const stride = width * bpp;
+  const expectedInflated = height * (stride + 1);
   let inflated: Buffer;
   try {
-    inflated = inflateSync(concatBytes(...idats));
+    inflated = inflateSync(concatBytes(...idats), { maxOutputLength: expectedInflated });
   } catch {
     return undefined;
   }
 
-  const stride = width * bpp;
-  if (inflated.byteLength < height * (stride + 1)) return undefined;
+  if (inflated.byteLength < expectedInflated) return undefined;
 
   const raw = new Uint8Array(height * stride);
   for (let y = 0; y < height; y++) {
@@ -483,6 +498,7 @@ function readZipEntries(bytes: Uint8Array): ZipEntry[] | undefined {
   const entryCount = readU16le(bytes, eocdOffset + 10);
   const cdSize = readU32le(bytes, eocdOffset + 12);
   const cdOffset = readU32le(bytes, eocdOffset + 16);
+  if (entryCount > MAX_ZIP_ENTRIES) return undefined;
   if (cdOffset + cdSize > bytes.byteLength) return undefined;
 
   const entries: ZipEntry[] = [];
@@ -499,6 +515,7 @@ function readZipEntries(bytes: Uint8Array): ZipEntry[] | undefined {
     const extraLen = readU16le(bytes, cursor + 30);
     const commentLen = readU16le(bytes, cursor + 32);
     const localHeaderOff = readU32le(bytes, cursor + 42);
+    if (cursor + 46 + nameLen + extraLen + commentLen > cdOffset + cdSize) return undefined;
     const name = textDecoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLen));
     cursor += 46 + nameLen + extraLen + commentLen;
 
@@ -511,7 +528,7 @@ function readZipEntries(bytes: Uint8Array): ZipEntry[] | undefined {
       name,
       method,
       crc,
-      compressed: bytes.slice(dataStart, dataStart + compSize),
+      compressed: bytes.subarray(dataStart, dataStart + compSize),
       uncompressedSize: uncompSize,
       modTime,
       modDate,
@@ -520,11 +537,14 @@ function readZipEntries(bytes: Uint8Array): ZipEntry[] | undefined {
   return entries;
 }
 
-function inflateZipEntry(entry: ZipEntry): Uint8Array | undefined {
-  if (entry.method === 0) return entry.compressed;
+function inflateZipEntry(entry: ZipEntry, maxBytes = MAX_ZIP_ENTRY_UNCOMPRESSED): Uint8Array | undefined {
+  if (entry.uncompressedSize > maxBytes) return undefined;
+  if (entry.method === 0) {
+    return entry.compressed.byteLength <= maxBytes ? entry.compressed : undefined;
+  }
   if (entry.method === 8) {
     try {
-      return Uint8Array.from(inflateRawSync(entry.compressed));
+      return Uint8Array.from(inflateRawSync(entry.compressed, { maxOutputLength: maxBytes }));
     } catch {
       return undefined;
     }
@@ -711,15 +731,22 @@ export function inspectOoxmlAiMetadata(bytes: Uint8Array): AiProvenanceInspectio
   if (!entries) return result;
 
   let embeddedMediaCount = 0;
+  let inspectedMediaEntries = 0;
+  let totalInflatedBytes = 0;
   // Inspect document-level custom properties first so document-level serviceProviderCode/metadata takes precedence over embedded media defaults.
   const ordered = [
     ...entries.filter((e) => e.name === "docProps/custom.xml"),
     ...entries.filter((e) => e.name !== "docProps/custom.xml"),
   ];
   for (const entry of ordered) {
+    const remainingBudget = MAX_OOXML_TOTAL_INFLATED - totalInflatedBytes;
+    if (remainingBudget <= 0) break;
+    const entryBudget = Math.min(MAX_ZIP_ENTRY_UNCOMPRESSED, remainingBudget);
+
     if (entry.name === "docProps/custom.xml") {
-      const raw = inflateZipEntry(entry);
+      const raw = inflateZipEntry(entry, entryBudget);
       if (!raw) continue;
+      totalInflatedBytes += raw.byteLength;
       const xml = textDecoder.decode(raw);
       const propRegex = /<property\b[^>]*\bname="([^"]+)"[^>]*>[\s\S]*?<vt:lpwstr>([\s\S]*?)<\/vt:lpwstr>[\s\S]*?<\/property>/gi;
       for (const m of xml.matchAll(propRegex)) {
@@ -748,8 +775,11 @@ export function inspectOoxmlAiMetadata(bytes: Uint8Array): AiProvenanceInspectio
         }
       }
     } else if (/^(?:ppt|word|xl)\/media\/.+/i.test(entry.name) || /^media\/.+/i.test(entry.name)) {
-      const raw = inflateZipEntry(entry);
+      if (inspectedMediaEntries >= MAX_OOXML_MEDIA_ENTRIES) continue;
+      inspectedMediaEntries++;
+      const raw = inflateZipEntry(entry, entryBudget);
       if (!raw) continue;
+      totalInflatedBytes += raw.byteLength;
       const child = inspectCoreAiProvenance(raw, undefined, entry.name);
       if (child.containsAiGenerated) {
         embeddedMediaCount++;
@@ -781,7 +811,9 @@ export function computeDisclosureDigest(input: AiProvenanceMetadataInput, secret
 export interface EmbedAiProvenanceOptions {
   mediaType?: string;
   filename?: string;
-  /** When true on PNG images, composites the visible corner badge onto the pixel buffer (W.2). */
+  /** When false, skips implicit metadata embedding while still applying explicit visible stamps/banners when requested. */
+  implicitMetadata?: boolean;
+  /** When true on PNG images or HTML, composites the visible corner badge or published banner (W.2). */
   stampVisibleLabel?: boolean;
   explicitLabel?: string;
   explicitPlacement?: AiExplicitPlacement;
@@ -790,13 +822,14 @@ export interface EmbedAiProvenanceOptions {
 
 /**
  * Stamps implicit C2PA + China GB 45438-2025 + IPTC/XMP provenance metadata (and optional visible PNG
- * corner label) into supported media, document, audio, and HTML formats.
+ * corner label / HTML banner) into supported media, document, audio, and HTML formats.
  */
 export function embedAiProvenance(
   bytes: Uint8Array,
   input: AiProvenanceMetadataInput,
   options: EmbedAiProvenanceOptions = {},
 ): Uint8Array {
+  const includeImplicit = options.implicitMetadata !== false;
   const enriched: AiProvenanceMetadataInput = {
     ...input,
     produceId: input.produceId ?? randomUUID(),
@@ -809,8 +842,23 @@ export function embedAiProvenance(
     const visuallyStamped = options.stampVisibleLabel
       ? stampVisibleLabelOnPng(bytes, options.explicitLabel ?? defaultExplicitLabel(), { placement: options.explicitPlacement })
       : bytes;
-    return embedPngAiMetadata(visuallyStamped, enriched);
+    return includeImplicit ? embedPngAiMetadata(visuallyStamped, enriched) : visuallyStamped;
   }
+
+  const lowerMime = (options.mediaType ?? input.mediaType ?? "").toLowerCase();
+  const lowerName = (options.filename ?? "").toLowerCase();
+  if (lowerMime.includes("html") || lowerName.endsWith(".html") || lowerName.endsWith(".htm")) {
+    if (!includeImplicit && !options.stampVisibleLabel) return bytes;
+    const html = embedHtmlAiDisclosure(textDecoder.decode(bytes), {
+      ...enriched,
+      implicitMetadata: includeImplicit,
+      explicitBanner: options.stampVisibleLabel,
+      explicitLabel: options.explicitLabel,
+    });
+    return textEncoder.encode(html);
+  }
+
+  if (!includeImplicit) return bytes;
   if (isJpegBytes(bytes)) return embedJpegAiMetadata(bytes, enriched);
   if (isWebpBytes(bytes)) return embedWebpAiMetadata(bytes, enriched);
   if (isWavBytes(bytes)) return embedWavAiMetadata(bytes, enriched);
@@ -819,17 +867,6 @@ export function embedAiProvenance(
   if (isZipBytes(bytes)) return embedOoxmlAiMetadata(bytes, enriched);
   if (isWebmOrOggBytes(bytes)) return embedWebmOrOggAiMetadata(bytes, enriched);
   if (isMp3Bytes(bytes)) return embedMp3AiMetadata(bytes, enriched);
-
-  const lowerMime = (options.mediaType ?? input.mediaType ?? "").toLowerCase();
-  const lowerName = (options.filename ?? "").toLowerCase();
-  if (lowerMime.includes("html") || lowerName.endsWith(".html") || lowerName.endsWith(".htm")) {
-    const html = embedHtmlAiDisclosure(textDecoder.decode(bytes), {
-      ...enriched,
-      explicitBanner: options.stampVisibleLabel,
-      explicitLabel: options.explicitLabel,
-    });
-    return textEncoder.encode(html);
-  }
   return bytes;
 }
 
@@ -838,7 +875,7 @@ export function embedAiProvenance(
  * for incoming C2PA, China GB 45438-2025, or IPTC/XMP AI provenance metadata (W.4).
  */
 export function inspectAiProvenance(bytes: Uint8Array, mediaType?: string, filename?: string): AiProvenanceInspection {
-  if (!bytes || bytes.byteLength === 0) return emptyInspection();
+  if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_AI_INSPECT_BYTES) return emptyInspection();
   if (isZipBytes(bytes)) return inspectOoxmlAiMetadata(bytes);
   return inspectCoreAiProvenance(bytes, mediaType, filename);
 }

@@ -2,6 +2,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IndexCandidate, IndexQuery, KnowledgeRepository, PassageVector, StoredNotebook, StoredNotebookNote, StoredNotebookSource } from "@open-workspace/knowledge-server/repository";
 import { addFacts, dropFactsIn, dropFactsOf, entityFilters, forgetExtractions, graphRepository, type Engine } from "./knowledge-graph.ts";
+import { archivePreviousPassages, bitemporalRepository, closeFactsOfDeletedResource } from "./knowledge-bitemporal.ts";
 import { currentPassage, resourceJoin } from "./knowledge-passage.ts";
 import { sourceTermCounts } from "./knowledge-terms.ts";
 export { currentPassage, resourceJoin } from "./knowledge-passage.ts";
@@ -63,9 +64,21 @@ async function allowed(sql: IndexSql, workspace: string, module: string, places:
 
 type MappingTransaction = <T>(workspace: string, write: (store: IndexSql) => Promise<T>) => Promise<T>;
 
-export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine: Engine, mappingTransaction: MappingTransaction): KnowledgeRepository {
-  return {
+export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, engine: Engine, mappingTransaction: MappingTransaction): KnowledgeRepository {
+  let has685: boolean | undefined;
+  let has686: boolean | undefined;
+  async function checkBitemporalSchema(tx: IndexSql) {
+    if (has685 && has686) return { facts: true, versions: true };
+    const rows = await tx.rows("SELECT id FROM schema_migrations WHERE id IN (685, 686)", []);
+    const ids = new Set(rows.map(row => Number(row.id)));
+    if (ids.has(685)) has685 = true;
+    if (ids.has(686)) has686 = true;
+    return { facts: ids.has(685), versions: ids.has(686) };
+  }
+  const make = (sql: IndexSql): KnowledgeRepository => ({
     ...graphRepository(sql, engine),
+    ...bitemporalRepository(sql, engine),
+    bitemporalAtomically: work => sql.atomically(tx => work(make(tx))),
     async searchCheckpoint(workspace, target) {
       const [row] = await sql.rows("SELECT version,resource_key FROM knowledge_search_checkpoints WHERE workspace_id=$1 AND target=$2", [workspace, target]);
       return row ? { version: Number(row.version), key: String(row.resource_key) } : { version: 0, key: "" };
@@ -170,10 +183,18 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       // Serialize a publication with changes to the workspace's indexing switches, including a disable/re-enable round trip.
       // Publication must also advance the epoch: a search can run between begin() and replace().
       const published = await tick(tx, resource.workspace);
-      const [owner] = await tx.rows(`SELECT generation,extraction_revision,extraction_generation,extracted_revision,source_checkpoint,term_counts
+      const [owner] = await tx.rows(`SELECT generation,extraction_revision,extraction_generation,extracted_revision,source_checkpoint,term_counts,passage_updated_at
         FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2`, coordinates);
       const removedWords: string[] = [];
       if (Number(owner?.generation) !== generation || (index && !await allowed(tx, resource.workspace, index.module, index.places, generation))) return false;
+      const schema = await checkBitemporalSchema(tx);
+      const docVersion = index ? (index.documentVersion ?? index.revision ?? index.passages[0]?.passage.revision ?? null) : null;
+      const versionValidFrom = index ? (index.updatedAt ?? index.passages[0]?.passage.updatedAt ?? Date.now()) : Date.now();
+      const recordedAt = index?.recordedAt ?? Date.now();
+      if (index && schema.versions) {
+        const prevUpdatedAt = owner?.passage_updated_at != null ? Number(owner.passage_updated_at) : versionValidFrom;
+        await archivePreviousPassages(tx, resource.workspace, coordinates[1], docVersion, versionValidFrom, prevUpdatedAt);
+      }
       if (index?.delta) {
         if (owner.source_checkpoint !== index.delta.previous) return false;
         for (let i = 0; i < index.delta.ids.length; i += 200) {
@@ -181,12 +202,22 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
           const removed = await tx.rows(`DELETE FROM knowledge_passages WHERE workspace_id=$1 AND resource_key=$2 AND id IN (${ids.map((_, j) => "$" + (j + 3)).join(",")}) RETURNING words`, [...coordinates, ...ids]);
           for (const row of removed) removedWords.push(String(row.words));
         }
+        if (schema.versions) {
+          await tx.write(
+            `UPDATE knowledge_passages SET document_version=$3, version_valid_from=$4, version_valid_to=NULL, recorded_at=$5
+             WHERE workspace_id=$1 AND resource_key=$2`,
+            [...coordinates, docVersion, versionValidFrom, recordedAt],
+          );
+        }
       } else {
         await tx.write("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND resource_key=$2", coordinates);
         await tx.write("DELETE FROM knowledge_places WHERE workspace_id=$1 AND resource_key=$2", coordinates);
       }
       // A resource that left the index takes the facts it was the source of with it; one indexed again keeps them.
-      if (!index) await dropFactsOf(tx, resource);
+      if (!index) {
+        await dropFactsOf(tx, resource);
+        if (schema.facts) await closeFactsOfDeletedResource(tx, resource, recordedAt);
+      }
       const revision = index?.extractionRevision ?? null;
       const sameRevision = revision !== null && owner.extraction_revision === revision;
       const reservation = sameRevision ? Number(owner.extraction_generation) : generation;
@@ -210,10 +241,12 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
           const embedding = usableVector(vector) ? vector : undefined;
           for (const person of new Set(passage.people?.map(personKey))) people.push([resource.workspace, person, passage.id]);
           const row = [...coordinates, passage.id, index.module, resource.type, JSON.stringify(passage), words.join(" "), embedding?.connection ?? null,
-            embedding?.model ?? null, embedding?.values.length ?? null, embedding ? JSON.stringify(embedding.values) : null, passage.field ?? "body"];
+            embedding?.model ?? null, embedding?.values.length ?? null, embedding ? JSON.stringify(embedding.values) : null, passage.field ?? "body",
+            ...(schema.versions ? [docVersion, versionValidFrom, null, recordedAt] : [])];
           return "(" + row.map(value => "$" + args.push(value)).join(",") + ")";
         });
-        await tx.write(`INSERT INTO knowledge_passages(workspace_id,resource_key,id,module,resource_type,passage,words,connection,model,dimensions,embedding,field)
+        const versionCols = schema.versions ? ",document_version,version_valid_from,version_valid_to,recorded_at" : "";
+        await tx.write(`INSERT INTO knowledge_passages(workspace_id,resource_key,id,module,resource_type,passage,words,connection,model,dimensions,embedding,field${versionCols})
           VALUES ${rows.join(",")}`, args);
         for (let i = 0; i < people.length; i += 200) {
           const values: Argument[] = [];
@@ -221,8 +254,8 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
           await tx.write("INSERT INTO knowledge_passage_people(workspace_id,person,passage_id) VALUES " + marks.join(","), values);
         }
       }
-      if (index.facts?.length) await addFacts(tx, resource, index.facts);
-      if (index.citedFacts?.length) await addFacts(tx, resource, index.citedFacts);
+      if (index.facts?.length) await addFacts(tx, resource, index.facts, recordedAt, schema.facts);
+      if (index.citedFacts?.length) await addFacts(tx, resource, index.citedFacts, recordedAt, schema.facts);
       return true;
     }),
     forgetExtractions: (workspace, module) => sql.atomically(async tx => {
@@ -266,8 +299,10 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       await tx.write(`INSERT INTO knowledge_scopes(workspace_id,module,place,enabled,generation) VALUES($1,$2,$3,$4,$5)
         ON CONFLICT(workspace_id,module,place) DO UPDATE SET enabled=excluded.enabled,generation=excluded.generation`, [...args, Number(enabled), generation]);
       if (!enabled) {
+        const schema = await checkBitemporalSchema(tx);
         const placeFilter = place ? " AND resource_key IN (SELECT resource_key FROM knowledge_places WHERE workspace_id=$1 AND place=$3)" : "";
         await tx.write("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
+        if (schema.versions) await tx.write("DELETE FROM knowledge_passage_versions WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
         await dropFactsIn(tx, workspace, module, place);
         const scopeArgs = place ? args : args.slice(0, 2);
         await tx.write(`UPDATE knowledge_resources SET term_counts=NULL,source_checkpoint=NULL,passage_revision=NULL,passage_updated_at=NULL,extraction_revision=NULL, extracted_revision=NULL, search_version=$${scopeArgs.length + 1} WHERE workspace_id=$1 AND module=$2` + placeFilter, [...scopeArgs, generation]);
@@ -390,7 +425,8 @@ export function knowledgeRepository(sql: IndexSql, search: SearchDialect, engine
       await onWrite?.();
       return true;
     }),
-  };
+  });
+  return make(rootSql);
 }
 
 export function passageFilters(query: IndexQuery, bind: (value: Argument) => string, workspace: string, engine: Engine) {

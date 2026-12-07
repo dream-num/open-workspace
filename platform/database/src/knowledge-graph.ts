@@ -21,7 +21,7 @@ const marks = (values: Argument[], items: readonly Argument[]) => items.map(item
 const entityOf = (row: Record<string, unknown>): GraphEntity => ({ ...JSON.parse(String(row.entity)) as Omit<GraphEntity, "id" | "type">, id: String(row.id), type: String(row.type) });
 
 /** Adds facts taken from one resource. An entity or a relation that is already there stays as it is. */
-export async function addFacts(tx: IndexSql, resource: ResourceRef, facts: readonly GraphFact[]) {
+export async function addFacts(tx: IndexSql, resource: ResourceRef, facts: readonly GraphFact[], defaultRecordedAt = Date.now(), bitemporal = true) {
   const source = keyOf(resource);
   for (const fact of facts) {
     for (const end of [fact.from, fact.to]) {
@@ -32,8 +32,43 @@ export async function addFacts(tx: IndexSql, resource: ResourceRef, facts: reado
     }
     await tx.write(`INSERT INTO knowledge_relations(workspace_id,id,type,from_id,to_id) VALUES($1,$2,$3,$4,$5)
       ON CONFLICT(workspace_id,id) DO NOTHING`, [resource.workspace, fact.id, fact.type, fact.from.id, fact.to.id]);
-    await tx.write(`INSERT INTO knowledge_provenance(workspace_id,relation_id,resource_key,module,origin,evidence) VALUES($1,$2,$3,$4,$5,$6)
-      ON CONFLICT(workspace_id,relation_id,resource_key,module,origin) DO NOTHING`, [resource.workspace, fact.id, source, fact.module, fact.origin, fact.evidence ? JSON.stringify(fact.evidence) : null]);
+    if (!bitemporal) {
+      await tx.write(`INSERT INTO knowledge_provenance(workspace_id,relation_id,resource_key,module,origin,evidence) VALUES($1,$2,$3,$4,$5,$6)
+        ON CONFLICT(workspace_id,relation_id,resource_key,module,origin) DO NOTHING`, [
+        resource.workspace, fact.id, source, fact.module, fact.origin, fact.evidence ? JSON.stringify(fact.evidence) : null,
+      ]);
+      continue;
+    }
+    const recordedAt = fact.recordedAt ?? defaultRecordedAt;
+    const validFrom = fact.validFrom ?? fact.sourceTime ?? recordedAt;
+    const validTo = fact.validTo ?? null;
+    const sourceTime = fact.sourceTime ?? validFrom;
+    const factKey = fact.factKey ?? `${fact.from.id}:${fact.type}:${fact.to.id}`;
+    const extracted = fact.extracted ?? (fact.origin === "model") ? 1 : 0;
+    const confidence = fact.confidence ?? (fact.origin === "model" ? fact.evidence.confidence : null);
+    await tx.write(`INSERT INTO knowledge_provenance(
+        workspace_id,relation_id,resource_key,module,origin,evidence,
+        valid_from,valid_to,recorded_at,superseded_at,fact_key,source_time,extracted,confidence,conflict_group_id,in_conflict
+      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+      ON CONFLICT(workspace_id,relation_id,resource_key,module,origin) DO NOTHING`, [
+      resource.workspace, fact.id, source, fact.module, fact.origin, fact.evidence ? JSON.stringify(fact.evidence) : null,
+      validFrom, validTo, recordedAt, fact.supersededAt ?? null, factKey, sourceTime, extracted, confidence,
+      fact.conflictGroupId ?? null, fact.inConflict ? 1 : 0,
+    ]);
+    const factId = `rel:${fact.id}:${fact.module}:${fact.origin}:${source}`;
+    const principalId = fact.from.principal ?? fact.to.principal ?? null;
+    await tx.write(`INSERT INTO knowledge_facts(
+        workspace_id,id,fact_key,subject_id,subject_type,predicate,object_id,object_type,
+        value_text,value_json,relation_id,source_resource_key,source_module,origin,evidence_json,
+        source_time,valid_from,valid_to,recorded_at,superseded_at,extracted,confidence,
+        conflict_group_id,in_conflict,principal_id,created_by
+      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+      ON CONFLICT(workspace_id,id) DO NOTHING`, [
+      resource.workspace, factId, factKey, fact.from.id, fact.from.type, fact.type, fact.to.id, fact.to.type,
+      fact.to.quote ?? null, null, fact.id, source, fact.module, fact.origin, fact.evidence ? JSON.stringify(fact.evidence) : null,
+      sourceTime, validFrom, validTo, recordedAt, fact.supersededAt ?? null, extracted, confidence,
+      fact.conflictGroupId ?? null, fact.inConflict ? 1 : 0, principalId, principalId,
+    ]);
   }
 }
 
@@ -124,7 +159,7 @@ export function graphRepository(sql: IndexSql, engine: Engine): Pick<KnowledgeRe
       const values: Argument[] = [workspace];
       return (await sql.rows(`SELECT id,type,entity FROM knowledge_entities WHERE workspace_id=$1 AND resource_key IN (${marks(values, keys)}) ORDER BY id`, values)).map(entityOf);
     },
-    async relationsOf(workspace, entities, { types, after, limit }) {
+    async relationsOf(workspace, entities, { types, after, limit, validAt, knownAt }) {
       if (!entities.length || limit <= 0 || types?.length === 0) return [];
       const values: Argument[] = [workspace];
       const ends = marks(values, [...new Set(entities)]);
@@ -135,17 +170,41 @@ export function graphRepository(sql: IndexSql, engine: Engine): Pick<KnowledgeRe
       const rows = await sql.rows(`SELECT id,type,from_id,to_id FROM knowledge_relations WHERE ${filters.join(" AND ")} ORDER BY id LIMIT $${values.push(limit)}`, values);
       if (!rows.length) return [];
       const found: Argument[] = [workspace];
-      const sources = await sql.rows(`SELECT relation_id,resource_key,module,origin,evidence FROM knowledge_provenance
-        WHERE workspace_id=$1 AND relation_id IN (${marks(found, rows.map(row => String(row.id)))}) ORDER BY relation_id,resource_key,module`, found);
+      const provFilters = [`workspace_id=$1`, `relation_id IN (${marks(found, rows.map(row => String(row.id)))})`];
+      if (validAt !== undefined) {
+        const vParam = "$" + found.push(validAt);
+        provFilters.push(`valid_from <= ${vParam} AND (valid_to IS NULL OR ${vParam} < valid_to)`);
+      }
+      if (knownAt !== undefined) {
+        const kParam = "$" + found.push(knownAt);
+        provFilters.push(`recorded_at <= ${kParam} AND (superseded_at IS NULL OR ${kParam} < superseded_at)`);
+      } else {
+        provFilters.push("superseded_at IS NULL");
+      }
+      const sources = await sql.rows(`SELECT relation_id,resource_key,module,origin,evidence,valid_from,valid_to,recorded_at,superseded_at,source_time,extracted,confidence,fact_key,conflict_group_id,in_conflict FROM knowledge_provenance
+        WHERE ${provFilters.join(" AND ")} ORDER BY relation_id,resource_key,module`, found);
       const relations = new Map<string, GraphRelation>(rows.map(row =>
         [String(row.id), { id: String(row.id), type: String(row.type), from: String(row.from_id), to: String(row.to_id), sources: [] }]));
+      const includeTemporal = validAt !== undefined || knownAt !== undefined;
       for (const row of sources) {
-        const source = { resource: refOf(workspace, String(row.resource_key)), module: String(row.module) };
+        const temporal = includeTemporal ? {
+          validFrom: Number(row.valid_from ?? 0),
+          validTo: row.valid_to == null ? null : Number(row.valid_to),
+          recordedAt: Number(row.recorded_at ?? 0),
+          supersededAt: row.superseded_at == null ? null : Number(row.superseded_at),
+          ...(row.source_time != null ? { sourceTime: Number(row.source_time) } : {}),
+          extracted: Number(row.extracted ?? 0) === 1,
+          ...(row.confidence != null ? { confidence: Number(row.confidence) } : {}),
+          ...(row.fact_key ? { factKey: String(row.fact_key) } : {}),
+          ...(row.conflict_group_id != null ? { conflictGroupId: String(row.conflict_group_id) } : {}),
+          inConflict: Number(row.in_conflict ?? 0) === 1,
+        } : {};
+        const source = { resource: refOf(workspace, String(row.resource_key)), module: String(row.module), ...temporal };
         const relation = relations.get(String(row.relation_id));
         if (row.origin === "module") relation?.sources.push({ ...source, origin: "module", ...(row.evidence ? { evidence: JSON.parse(String(row.evidence)) } : {}) });
         else if (row.origin === "model" && row.evidence) relation?.sources.push({ ...source, origin: "model", evidence: JSON.parse(String(row.evidence)) });
       }
-      return [...relations.values()];
+      return [...relations.values()].filter(relation => validAt === undefined && knownAt === undefined ? true : relation.sources.length > 0);
     },
     async titles(workspace, resources) {
       const keys = [...new Set(resources.filter(ref => ref.workspace === workspace).map(keyOf))];

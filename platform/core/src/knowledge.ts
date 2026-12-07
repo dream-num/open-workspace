@@ -62,7 +62,16 @@ export interface KnowledgePassage extends Omit<SourcePassage, "key"> {
   resource: ResourceRef;
   revision: string;
   updatedAt: number;
+  /** Document version identifier when serving bitemporal historical passages (BP68 U.1). */
+  documentVersion?: string;
+  /** Valid-time start of this document version in epoch ms. */
+  versionValidFrom?: number;
+  /** Valid-time exclusive end of this document version in epoch ms, or null if open-ended. */
+  versionValidTo?: number | null;
 }
+
+/** ISO-8601 date/timestamp string or epoch milliseconds for bitemporal valid-time (`asOf`) or record-time (`knownAt`) queries. */
+export type TemporalPoint = string | number;
 
 export interface KnowledgeFilters {
   /** Keyword search can display sources without waiting for a model connection. */
@@ -77,6 +86,162 @@ export interface KnowledgeFilters {
   /** Source time, in epoch milliseconds: inclusive start and exclusive end. */
   from?: number;
   to?: number;
+  /** Valid-time query point (ISO-8601 string or epoch ms): what was true at this time (BP68 U.3). */
+  asOf?: TemporalPoint;
+  /** Record-time query point (ISO-8601 string or epoch ms): what the workspace knew at this time (BP68 U.3). */
+  knownAt?: TemporalPoint;
+}
+
+export interface MissingHistoricalVersion {
+  resource: ResourceRef;
+  asOf: number;
+  reason: string;
+}
+
+export interface BitemporalFactSource {
+  resource: ResourceRef;
+  module: string;
+  origin: "module" | "model";
+  confidence?: number;
+  quote?: string;
+  passage?: { id: string; anchor: PassageAnchor; revision?: string };
+}
+
+export interface BitemporalFact {
+  id: string;
+  factKey: string;
+  subjectId: string;
+  subjectType: string;
+  predicate: string;
+  objectId?: string;
+  objectType?: string;
+  value?: string;
+  valueJson?: unknown;
+  relationId?: string;
+  validFrom: number;
+  validTo: number | null;
+  recordedAt: number;
+  supersededAt: number | null;
+  sourceTime?: number;
+  extracted: boolean;
+  confidence?: number;
+  conflictGroupId?: string;
+  inConflict: boolean;
+  sources: BitemporalFactSource[];
+}
+
+export interface KnowledgeConflict {
+  id: string;
+  factKey: string;
+  entityId: string;
+  entityType: string;
+  predicate: string;
+  status: "open" | "resolved";
+  factIds: string[];
+  facts: BitemporalFact[];
+  overlapStart: number;
+  overlapEnd: number | null;
+  assignedToOwnerId?: string;
+  resolvedWinningFactId?: string;
+  resolvedBy?: string;
+  resolvedAt?: number;
+  resolutionNote?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface FactRecordInput {
+  factKey?: string;
+  subject: { id?: string; type: string; name?: string; resource?: ResourceRef; principal?: string };
+  predicate: string;
+  value?: string;
+  valueJson?: unknown;
+  object?: { id?: string; type: string; name?: string; resource?: ResourceRef; principal?: string };
+  source: ResourceRef;
+  sourceModule?: string;
+  mode?: "assert" | "supersede_valid" | "correct" | "retract";
+  supersedesFactId?: string;
+  validFrom?: TemporalPoint;
+  validTo?: TemporalPoint | null;
+  sourceTime?: TemporalPoint;
+  extracted?: boolean;
+  confidence?: number;
+  quote?: string;
+  text?: string;
+  principalId?: string;
+}
+
+export interface FactRecordResult {
+  fact: BitemporalFact;
+  conflict?: KnowledgeConflict;
+}
+
+export interface FactsListInput {
+  factKey?: string;
+  subjectId?: string;
+  subjectType?: string;
+  predicate?: string;
+  query?: string;
+  asOf?: TemporalPoint;
+  knownAt?: TemporalPoint;
+  inConflictOnly?: boolean;
+  limit?: number;
+}
+
+export interface FactsListResult {
+  facts: BitemporalFact[];
+  conflicts: KnowledgeConflict[];
+}
+
+export interface FactHistoryInput {
+  factKey?: string;
+  factId?: string;
+  subjectId?: string;
+  predicate?: string;
+}
+
+export interface FactHistoryResult {
+  factKey: string;
+  versions: BitemporalFact[];
+}
+
+export interface ConflictListInput {
+  status?: "open" | "resolved" | "all";
+  entityType?: string;
+  assignedToMe?: boolean;
+  limit?: number;
+}
+
+export interface ConflictListResult {
+  conflicts: KnowledgeConflict[];
+}
+
+export interface ConflictResolveInput {
+  id: string;
+  winningFactId?: string;
+  resolvedValue?: string;
+  validFrom?: TemporalPoint;
+  validTo?: TemporalPoint | null;
+  note?: string;
+}
+
+export interface ConflictResolveResult {
+  conflict: KnowledgeConflict;
+  winningFact?: BitemporalFact;
+}
+
+export interface KnowledgePersonEraseInput {
+  userId?: string;
+  reason?: string;
+}
+
+export interface KnowledgePersonEraseResult {
+  userId: string;
+  factsDeleted: number;
+  relationsDeleted: number;
+  conflictsCleaned: number;
+  exclusionsDeleted: number;
+  erasedAt: number;
 }
 
 export interface KnowledgeSearchInput extends KnowledgeFilters {
@@ -90,6 +255,12 @@ export interface KnowledgeSearchPage {
   nextCursor?: string;
   /** A transiently unavailable installed product can be retried. Private or unconfigured sources are never listed. */
   unavailableModules?: string[];
+  /** Matching readable bitemporal facts when querying bitemporally or when conflicts exist. */
+  facts?: BitemporalFact[];
+  /** Readable open conflicts matching the query results. */
+  conflicts?: KnowledgeConflict[];
+  /** Readable documents whose historical version covering `asOf` is no longer retained. */
+  missingHistoricalVersions?: MissingHistoricalVersion[];
 }
 export interface PassageGetInput { id: string }
 
@@ -117,10 +288,48 @@ export const passageAnchorSchema: JsonSchema = { oneOf: [
   object({ kind: { const: "minutes" }, item: offset, revision: offset, segmentId: nonempty, startMs: offset, endMs: offset, href: { type: "string", pattern: "^#/meet/minutes/" } }),
 ] };
 
+const temporalPoint: JsonSchema = {
+  oneOf: [
+    { type: "string", minLength: 4, maxLength: 64 },
+    { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+  ],
+};
+const nullableOffset: JsonSchema = { oneOf: [offset, { type: "null" }] };
+const nullableTemporalPoint: JsonSchema = { oneOf: [{ type: "string", minLength: 4, maxLength: 64 }, offset, { type: "null" }] };
+
 export const knowledgePassageSchema = object({
   id: nonempty, resource, anchor: passageAnchorSchema, revision: nonempty, language: nonempty, text: nonempty, updatedAt: offset,
   field: { enum: passageFields }, people: { type: "array", items: nonempty },
+  documentVersion: nonempty, versionValidFrom: offset, versionValidTo: nullableOffset,
 }, ["id", "resource", "anchor", "revision", "language", "text", "updatedAt"]);
+
+const missingHistoricalVersionSchema = object({
+  resource, asOf: offset, reason: nonempty,
+});
+
+const bitemporalFactSourceSchema = object({
+  resource, module: nonempty, origin: { type: "string", enum: ["module", "model"] },
+  confidence: { type: "number", minimum: 0, maximum: 1 },
+  quote: { type: "string" },
+  passage: object({ id: nonempty, anchor: passageAnchorSchema, revision: nonempty }, ["id", "anchor"]),
+}, ["resource", "module", "origin"]);
+
+export const bitemporalFactSchema = object({
+  id: nonempty, factKey: nonempty, subjectId: nonempty, subjectType: nonempty, predicate: nonempty,
+  objectId: nonempty, objectType: nonempty, value: { type: "string" }, valueJson: { description: "Optional structured JSON fact value." },
+  relationId: nonempty, validFrom: offset, validTo: nullableOffset, recordedAt: offset, supersededAt: nullableOffset,
+  sourceTime: offset, extracted: { type: "boolean" }, confidence: { type: "number", minimum: 0, maximum: 1 },
+  conflictGroupId: nonempty, inConflict: { type: "boolean" },
+  sources: { type: "array", items: bitemporalFactSourceSchema },
+}, ["id", "factKey", "subjectId", "subjectType", "predicate", "validFrom", "validTo", "recordedAt", "supersededAt", "extracted", "inConflict", "sources"]);
+
+export const knowledgeConflictSchema = object({
+  id: nonempty, factKey: nonempty, entityId: nonempty, entityType: nonempty, predicate: nonempty,
+  status: { enum: ["open", "resolved"] }, factIds: { type: "array", items: nonempty },
+  facts: { type: "array", items: bitemporalFactSchema }, overlapStart: offset, overlapEnd: nullableOffset,
+  assignedToOwnerId: nonempty, resolvedWinningFactId: nonempty, resolvedBy: nonempty, resolvedAt: offset,
+  resolutionNote: { type: "string" }, createdAt: offset, updatedAt: offset,
+}, ["id", "factKey", "entityId", "entityType", "predicate", "status", "factIds", "facts", "overlapStart", "overlapEnd", "createdAt", "updatedAt"]);
 
 const query = {
   version: 1, module: "knowledge", kind: "query", effect: "none", execution: "inline", idempotent: true,
@@ -131,6 +340,8 @@ const filters = {
   module: nonempty, type: nonempty, place: resource, field: { enum: passageFields }, ranking: { enum: ["keyword", "hybrid"] },
   person: { ...nonempty, description: "Source-confirmed user ID or email address." }, from: offset, to: offset,
   entity: { ...nonempty, description: "An entity ID from knowledge.entity.get. Limits results to its resource and supporting sources." },
+  asOf: { ...temporalPoint, description: "Optional valid-time query point (ISO-8601 date/time or epoch ms): return passages and facts true at this time." },
+  knownAt: { ...temporalPoint, description: "Optional record-time query point (ISO-8601 date/time or epoch ms): return only facts and passages known to the workspace at this time." },
 };
 const answerEvidence = { type: "array", minItems: 1, maxItems: 20, items: object({ id: nonempty, revision: nonempty }) } as const;
 
@@ -146,11 +357,14 @@ export const knowledgeCapabilities = {
       { act: "search", resource: "knowledge.source", reaches: ["outside"] },
       { act: "spend", resource: "models.use" },
     ],
-    description: "Searches the caller’s organization for currently readable passages and returns their source revisions and locations. An allowed embedding model can contribute to ranking.",
+    description: "Searches the caller’s organization for currently readable passages (optionally at a valid-time `asOf` and record-time `knownAt`) and returns their source revisions, locations, and any conflicting facts.",
     input: object({ query: { ...nonempty, maxLength: 2000 }, ...filters,
       limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: nonempty }, ["query"]),
     output: object({ passages: { type: "array", items: knowledgePassageSchema }, nextCursor: nonempty,
-      unavailableModules: { type: "array", items: nonempty } }, ["passages"]),
+      unavailableModules: { type: "array", items: nonempty },
+      facts: { type: "array", items: bitemporalFactSchema },
+      conflicts: { type: "array", items: knowledgeConflictSchema },
+      missingHistoricalVersions: { type: "array", items: missingHistoricalVersionSchema } }, ["passages"]),
   },
   get: {
     ...query, id: "knowledge.passage.get", openWorld: false,
@@ -213,8 +427,8 @@ export interface KnowledgeRelation {
 }
 
 /** An entity by its id, or by what it is: its type with the resource or the principal. */
-export interface EntityReference { id?: string; type?: string; resource?: ResourceRef; principal?: string }
-export interface EntitySearchInput { query: string; type?: string; limit?: number }
+export interface EntityReference { id?: string; type?: string; resource?: ResourceRef; principal?: string; asOf?: TemporalPoint; knownAt?: TemporalPoint }
+export interface EntitySearchInput { query: string; type?: string; limit?: number; asOf?: TemporalPoint; knownAt?: TemporalPoint }
 export interface EntitySearchResult { entities: KnowledgeEntity[] }
 export interface EntityRelatedInput extends EntityReference { relations?: string[]; depth?: number; limit?: number; cursor?: string }
 export interface EntityNeighbourhood {
@@ -258,6 +472,8 @@ export interface OntologyMapping {
   fields?: { name: string; source: typeof mappedKnowledgeFields[number] }[];
   /** An optional exact source topic for a narrow organization type. */
   topic?: string;
+  /** Optional user ID of the entity type's owner/manager who reviews conflicting facts (KG3 / BP68 U.5). */
+  ownerId?: string;
 }
 export const ontologySuggestionSetting = "knowledge.suggestOntologyTypes";
 export interface TopicSuggestion { label: string; count: number; evidence: KnowledgeSource[] }
@@ -339,6 +555,16 @@ export interface KnowledgeAnswer {
   answer?: string;
   /** The passages the answer was built from, each at its source. */
   sources: KnowledgePassage[];
+  /** True when currently readable sources assert conflicting values for a relevant fact over overlapping valid time. */
+  inConflict?: boolean;
+  /** Readable conflicting facts with their respective sources when `inConflict` is true. */
+  conflictingFacts?: BitemporalFact[];
+  /** Readable documents whose historical version covering `asOf` is no longer retained. */
+  missingHistoricalVersions?: MissingHistoricalVersion[];
+  /** Resolved valid-time query point in epoch ms when bitemporal filtering was requested. */
+  asOf?: number;
+  /** Resolved record-time query point in epoch ms when bitemporal filtering was requested. */
+  knownAt?: number;
 }
 
 const sourceSchema = object({
@@ -362,6 +588,8 @@ const entityReference = {
   type: { ...nonempty, description: "The entity's type, as knowledge.ontology.describe lists it: needed with resource or principal." },
   resource: { ...resource, description: "The resource the entity is, such as a file or a message." },
   principal: { ...nonempty, description: "The id of the member, group or agent the entity is." },
+  asOf: { ...temporalPoint, description: "Optional valid-time query point (ISO-8601 string or epoch ms) for bitemporal graph queries." },
+  knownAt: { ...temporalPoint, description: "Optional record-time query point (ISO-8601 string or epoch ms) for bitemporal graph queries." },
 };
 const words = { type: "array", items: nonempty };
 const displaySchema = object({ name: nonempty, translations: { type: "object", additionalProperties: { type: "string" } } }, ["name"]);
@@ -377,6 +605,7 @@ const mappingField = object({ name: { ...nonempty, pattern: "^[a-z][a-zA-Z0-9]{0
 const mappingSchema = object({
   id: { ...nonempty, pattern: "^org\\.[A-Za-z][A-Za-z0-9]{0,47}$" }, kind: { enum: ["type", "relation"] }, source: { ...nonempty, maxLength: 120 },
   description: { ...nonempty, maxLength: 400 }, topic: { ...nonempty, maxLength: 120 }, fields: { type: "array", maxItems: 16, items: mappingField },
+  ownerId: { ...nonempty, maxLength: 128, description: "Optional user ID of the entity type's owner who reviews knowledge conflicts." },
 }, ["id", "kind", "source", "description"]);
 const mappings = { type: "array", maxItems: 100, items: mappingSchema };
 const mappingState = object({ revision: offset, published: offset, mappings, versions: { type: "array", items: offset } });
@@ -463,8 +692,10 @@ export const knowledgeGraphCapabilities = {
   search: {
     ...query, id: "knowledge.entity.search", openWorld: false, audited: true,
     acts: [{ act: "search", resource: "knowledge.entity" }],
-    description: "Finds entities of the knowledge graph by the words of the resources they are, such as a file's name or a message's text, among what the caller may currently read, best match first, optionally of one type. People are found with the organization's directory and read here by knowledge.entity.get with type Person and their id.",
-    input: object({ query: { ...nonempty, maxLength: 2000 }, type: nonempty, limit: { type: "integer", minimum: 1, maximum: 50 } }, ["query"]),
+    description: "Finds entities of the knowledge graph by the words of the resources they are, such as a file's name or a message's text, among what the caller may currently read, best match first, optionally of one type and at a bitemporal point (`asOf`/`knownAt`). People are found with the organization's directory and read here by knowledge.entity.get with type Person and their id.",
+    input: object({ query: { ...nonempty, maxLength: 2000 }, type: nonempty, limit: { type: "integer", minimum: 1, maximum: 50 },
+      asOf: { ...temporalPoint, description: "Optional valid-time query point (ISO-8601 string or epoch ms)." },
+      knownAt: { ...temporalPoint, description: "Optional record-time query point (ISO-8601 string or epoch ms)." } }, ["query"]),
     output: object({ entities: { type: "array", items: knowledgeEntitySchema } }),
   },
   related: {
@@ -482,10 +713,116 @@ export const knowledgeGraphCapabilities = {
       { act: "read", resource: "knowledge.summary", reaches: ["outside"] },
       { act: "spend", resource: "models.use" },
     ],
-    description: "Answers a question from the passages the caller may currently read, with the model the organization chose for knowledge answers, and returns the answer with the passages it was built from, each at its source. It says found false, with no answer, when nothing the caller may read answers the question.",
+    description: "Answers a question from the passages the caller may currently read (optionally at valid-time `asOf` and record-time `knownAt`), citing both conflicting values and sources when unresolved conflicts exist, and explicitly reporting unretained historical document versions instead of silently substituting the current version.",
     input: object({ question: { ...nonempty, maxLength: 2000 }, ...filters, evidence: answerEvidence,
       limit: { type: "integer", minimum: 1, maximum: 20, description: "The most passages handed to the model. Default 8." } }, ["question"]),
-    output: object({ found: { type: "boolean" }, answer: { type: "string" }, sources: { type: "array", items: knowledgePassageSchema } }, ["found", "sources"]),
+    output: object({
+      found: { type: "boolean" }, answer: { type: "string" }, sources: { type: "array", items: knowledgePassageSchema },
+      inConflict: { type: "boolean" }, conflictingFacts: { type: "array", items: bitemporalFactSchema },
+      missingHistoricalVersions: { type: "array", items: missingHistoricalVersionSchema },
+      asOf: offset, knownAt: offset,
+    }, ["found", "sources"]),
+  },
+} satisfies Record<string, CapabilityDefinition>;
+
+const factSubjectSchema = object({
+  id: nonempty, type: nonempty, name: { type: "string" }, resource, principal: nonempty,
+}, ["type"]);
+
+export const knowledgeBitemporalCapabilities = {
+  recordFact: {
+    version: 1, module: "knowledge", kind: "command", effect: "write", execution: "inline", idempotent: false, openWorld: false, audited: true,
+    requires: { scopes: ["read", "write"] }, channels: ["http", "mcp", "cli", "automation"],
+    acts: [{ act: "edit", resource: "knowledge.entity" }],
+    description: "Records, updates valid time for, corrects without overwriting, or retracts a bitemporal knowledge fact backed by a readable workspace source. Detects overlapping valid-time conflicts between distinct sources without dropping either value.",
+    input: object({
+      factKey: { ...nonempty, maxLength: 256, description: "Optional canonical key for the logical fact (defaults to subjectType:subjectId:predicate)." },
+      subject: factSubjectSchema,
+      predicate: { ...nonempty, maxLength: 120, description: "Attribute or relation predicate asserted about the subject." },
+      value: { type: "string", maxLength: 4000, description: "Human-readable value asserted for the fact." },
+      valueJson: { description: "Optional structured JSON value for the fact." },
+      object: factSubjectSchema,
+      source: { ...resource, description: "Workspace source resource backing this assertion; caller must currently have read access." },
+      sourceModule: { ...nonempty, maxLength: 80, description: "Optional module declaring the source resource." },
+      mode: { enum: ["assert", "supersede_valid", "correct", "retract"], description: "Assertion mode: assert (conflict-checking), supersede_valid (policy change), correct (closes prior record time), or retract (closes valid time)." },
+      supersedesFactId: { ...nonempty, description: "Optional specific fact version ID to supersede when correcting." },
+      validFrom: { ...temporalPoint, description: "Optional valid-time start (ISO-8601 string or epoch ms); derived from text/source time when omitted." },
+      validTo: { ...nullableTemporalPoint, description: "Optional valid-time exclusive end (ISO-8601 string, epoch ms, or null for open-ended)." },
+      sourceTime: { ...temporalPoint, description: "Optional source timestamp in ISO-8601 or epoch ms." },
+      extracted: { type: "boolean", description: "True when extracted by a model rather than declared directly by a module." },
+      confidence: { type: "number", minimum: 0, maximum: 1, description: "Optional extraction confidence between 0 and 1." },
+      quote: { type: "string", maxLength: 2000, description: "Optional verbatim excerpt from the backing source." },
+      text: { type: "string", maxLength: 8000, description: "Optional source passage text used to derive explicit temporal expressions when validFrom is omitted." },
+      principalId: { ...nonempty, maxLength: 128, description: "Optional principal user ID associated with this fact for erasure compliance." },
+    }, ["subject", "predicate", "source"]),
+    output: object({ fact: bitemporalFactSchema, conflict: knowledgeConflictSchema }, ["fact"]),
+  },
+  listFacts: {
+    ...query, id: "knowledge.facts.list", openWorld: false, audited: true,
+    acts: [{ act: "read", resource: "knowledge.entity" }],
+    description: "Lists bitemporal knowledge facts matching optional subject, predicate, factKey, or query filters at valid-time `asOf` and record-time `knownAt`, strictly filtered by the caller's current access to each fact's source.",
+    input: object({
+      factKey: nonempty, subjectId: nonempty, subjectType: nonempty, predicate: nonempty,
+      query: { type: "string", maxLength: 500 },
+      asOf: { ...temporalPoint, description: "Optional valid-time query point (ISO-8601 string or epoch ms)." },
+      knownAt: { ...temporalPoint, description: "Optional record-time query point (ISO-8601 string or epoch ms)." },
+      inConflictOnly: { type: "boolean" },
+      limit: { type: "integer", minimum: 1, maximum: 200 },
+    }, []),
+    output: object({ facts: { type: "array", items: bitemporalFactSchema }, conflicts: { type: "array", items: knowledgeConflictSchema } }),
+  },
+  factHistory: {
+    ...query, id: "knowledge.fact.history", openWorld: false, audited: true,
+    acts: [{ act: "read", resource: "knowledge.entity" }],
+    description: "Returns every bitemporal version of a knowledge fact with valid-time and record-time intervals, values, extraction provenance, and conflict flags, strictly filtered by the caller's current access to each version's sources.",
+    input: object({
+      factKey: { ...nonempty, maxLength: 256, description: "Canonical fact key identifying the logical fact." },
+      factId: { ...nonempty, description: "Optional specific fact version ID whose logical fact history to retrieve." },
+      subjectId: { ...nonempty, description: "Optional subject entity ID paired with predicate." },
+      predicate: { ...nonempty, description: "Optional predicate paired with subjectId." },
+    }, []),
+    output: object({ factKey: { type: "string" }, versions: { type: "array", items: bitemporalFactSchema } }),
+  },
+  listConflicts: {
+    ...query, id: "knowledge.conflict.list", openWorld: false,
+    acts: [{ act: "read", resource: "knowledge.conflict" }],
+    description: "Lists detected knowledge conflicts where multiple sources assert differing values over overlapping valid time, showing only candidate facts whose backing sources the caller may currently read.",
+    input: object({
+      status: { enum: ["open", "resolved", "all"] },
+      entityType: nonempty,
+      assignedToMe: { type: "boolean" },
+      limit: { type: "integer", minimum: 1, maximum: 200 },
+    }, []),
+    output: object({ conflicts: { type: "array", items: knowledgeConflictSchema } }),
+  },
+  resolveConflict: {
+    version: 1, module: "knowledge", kind: "command", effect: "write", execution: "inline", idempotent: false, openWorld: false, audited: true,
+    requires: { scopes: ["read", "write"] }, channels: ["http", "mcp", "cli"],
+    leftOut: { automation: "Resolving conflicting knowledge facts requires a human entity type owner or knowledge administrator decision." },
+    acts: [{ act: "edit", resource: "knowledge.conflict" }],
+    description: "Resolves an open knowledge conflict as the entity type's owner or a knowledge administrator by selecting the winning fact or recording a reconciled value, closing superseded record intervals without overwriting history.",
+    input: object({
+      id: { ...nonempty, description: "Identifier of the open knowledge conflict to resolve." },
+      winningFactId: { ...nonempty, description: "Optional fact version ID to accept as authoritative, closing conflicting alternatives in record time." },
+      resolvedValue: { type: "string", maxLength: 4000, description: "Optional replacement value recorded as a new fact version superseding all conflicting candidates." },
+      validFrom: { ...temporalPoint, description: "Optional valid-time start for a replacement value." },
+      validTo: { ...nullableTemporalPoint, description: "Optional valid-time exclusive end for a replacement value." },
+      note: { type: "string", maxLength: 1000, description: "Optional resolution rationale stored on the resolved conflict." },
+    }, ["id"]),
+    output: object({ conflict: knowledgeConflictSchema, winningFact: bitemporalFactSchema }, ["conflict"]),
+  },
+  erasePerson: {
+    version: 1, module: "knowledge", kind: "command", effect: "destructive", execution: "inline", idempotent: true, openWorld: false, audited: true,
+    administrative: true, requires: { scopes: ["write"] }, channels: ["http", "cli"], leftOut: administrationLeftOut,
+    acts: [{ act: "delete", resource: "knowledge.entity" }],
+    description: "Physically deletes every bitemporal version of knowledge facts, relations, exclusions, and orphaned conflicts about or attributed to a person (erasure wins over history) and records a content-free erasure audit entry.",
+    input: object({
+      userId: { ...nonempty, maxLength: 128, description: "Optional user ID to erase; defaults to the caller, or any member when called by a knowledge or organization administrator." },
+      reason: { type: "string", maxLength: 500, description: "Optional compliance erasure reason recorded in the audit log." },
+    }, []),
+    output: object({
+      userId: nonempty, factsDeleted: offset, relationsDeleted: offset, conflictsCleaned: offset, exclusionsDeleted: offset, erasedAt: offset,
+    }),
   },
 } satisfies Record<string, CapabilityDefinition>;
 

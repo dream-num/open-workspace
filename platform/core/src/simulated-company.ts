@@ -98,12 +98,44 @@ export type SimulatedReplayTaskKind =
   | "receipt_extraction"
   | "triage";
 
+export interface SimulatedBitemporalFact {
+  id: string;
+  factKey: string;
+  subjectId: string;
+  subjectType: string;
+  predicate: string;
+  value: LocalizedText;
+  sourceDocumentId: string;
+  validFrom: string;
+  validTo: string | null;
+  recordedAt: string;
+  supersededAt: string | null;
+  extracted: boolean;
+  confidence?: number;
+  inConflict?: boolean;
+}
+
+export interface SimulatedKnowledgeConflict {
+  id: string;
+  factKey: string;
+  entityId: string;
+  entityType: string;
+  predicate: string;
+  ownerId: string;
+  overlapStart: string;
+  overlapEnd: string | null;
+  competingFactIds: readonly [string, string];
+  summary: LocalizedText;
+}
+
 export interface SimulatedReplayCase {
   id: string;
   processSlug: string;
   taskKind: SimulatedReplayTaskKind;
   useId: string;
   departmentId: string;
+  /** Historical workspace clock timestamp passed as `knownAt` during M.4 sandbox replay (BP68 U.8). */
+  caseTimestamp?: string;
   title: LocalizedText;
   /** Frozen read-only snapshot provided to the sandbox replay runner (zero live reads). */
   snapshot: {
@@ -137,6 +169,9 @@ export interface SimulatedCompanyDataset {
   forms: readonly SimulatedForm[];
   flows: readonly SimulatedFlow[];
   replayCases: readonly SimulatedReplayCase[];
+  /** Bitemporal facts (time-varying price policy & corrected fact) and one realistic renewal conflict (BP68 U.8 / M.9). */
+  bitemporalFacts: readonly SimulatedBitemporalFact[];
+  knowledgeConflicts: readonly SimulatedKnowledgeConflict[];
 }
 
 export const SIMULATED_COMPANY: SimulatedCompanyDataset = {
@@ -258,6 +293,42 @@ export const SIMULATED_COMPANY: SimulatedCompanyDataset = {
       },
       ownerId: "sim-u-hr-head",
     },
+    {
+      id: "sim-doc-pricing-policy",
+      departmentId: "sim-dept-finance",
+      kind: "doc",
+      title: { en: "Enterprise Seat Price Policy", "zh-CN": "企业席位定价政策", ja: "エンタープライズ席価格規程" },
+      summary: {
+        en: "Enterprise pricing was $40/seat/month through 30 September 2026 and changed to $55/seat/month effective 1 October 2026.",
+        "zh-CN": "2026年9月30日前企业版单价为40美元/席/月，自2026年10月1日起调整为55美元/席/月。",
+        ja: "2026年9月30日までは1席月額40ドル、2026年10月1日より1席月額55ドルへ改定。",
+      },
+      ownerId: "sim-u-fin-head",
+    },
+    {
+      id: "sim-doc-contract-globex-a",
+      departmentId: "sim-dept-sales",
+      kind: "doc",
+      title: { en: "Globex Renewal Order Form (Sales Draft)", "zh-CN": "Globex 续约订单（销售版本）", ja: "Globex更新注文書（営業版）" },
+      summary: {
+        en: "Globex annual renewal effective 1 October 2026 for 250 enterprise seats.",
+        "zh-CN": "Globex 年度续约自2026年10月1日起生效，共250个企业席位。",
+        ja: "Globex年間更新は2026年10月1日発効、250席。",
+      },
+      ownerId: "sim-u-sales-head",
+    },
+    {
+      id: "sim-doc-contract-globex-b",
+      departmentId: "sim-dept-hr",
+      kind: "doc",
+      title: { en: "Globex Renewal Addendum (Legal Signed)", "zh-CN": "Globex 续约补充协议（法务签署版）", ja: "Globex更新覚書（法務署名版）" },
+      summary: {
+        en: "Globex annual renewal effective 1 November 2026 pending quarterly billing alignment.",
+        "zh-CN": "Globex 年度续约自2026年11月1日起生效，配合季度账期调整。",
+        ja: "Globex年間更新は四半期請求調整に伴い2026年11月1日発効。",
+      },
+      ownerId: "sim-u-hr-head",
+    },
   ],
   chats: [
     {
@@ -372,6 +443,7 @@ export const SIMULATED_COMPANY: SimulatedCompanyDataset = {
       taskKind: "expense_pre_review",
       useId: "copilot.chat",
       departmentId: "sim-dept-sales",
+      caseTimestamp: "2026-09-25T10:00:00Z",
       title: {
         en: "Standard client dinner within policy ($145)",
         "zh-CN": "合规客户招待餐费（145美元）",
@@ -462,6 +534,7 @@ export const SIMULATED_COMPANY: SimulatedCompanyDataset = {
       taskKind: "contract_routing",
       useId: "copilot.chat",
       departmentId: "sim-dept-sales",
+      caseTimestamp: "2026-10-15T10:00:00Z",
       title: {
         en: "Enterprise MSA ($120,000) with custom indemnification clause",
         "zh-CN": "含定制赔偿条款的企业主服务协议（120,000美元）",
@@ -576,6 +649,102 @@ export const SIMULATED_COMPANY: SimulatedCompanyDataset = {
       },
     },
   ],
+  bitemporalFacts: [
+    {
+      id: "sim-fact-price-v1",
+      factKey: "org.PricePolicy:enterprise-seat-rate:monthlyRateUsd",
+      subjectId: "enterprise-seat-rate",
+      subjectType: "org.PricePolicy",
+      predicate: "monthlyRateUsd",
+      value: {
+        en: "$40 per seat per month (effective 1 January 2026 through 30 September 2026)",
+        "zh-CN": "每席每月40美元（2026年1月1日至2026年9月30日有效）",
+        ja: "1席あたり月額40ドル（2026年1月1日〜2026年9月30日有効）",
+      },
+      sourceDocumentId: "sim-doc-pricing-policy",
+      validFrom: "2026-01-01T00:00:00Z",
+      validTo: "2026-10-01T00:00:00Z",
+      recordedAt: "2026-01-01T09:00:00Z",
+      supersededAt: null,
+      extracted: false,
+    },
+    {
+      id: "sim-fact-price-v2",
+      factKey: "org.PricePolicy:enterprise-seat-rate:monthlyRateUsd",
+      subjectId: "enterprise-seat-rate",
+      subjectType: "org.PricePolicy",
+      predicate: "monthlyRateUsd",
+      value: {
+        en: "$55 per seat per month (effective 1 October 2026)",
+        "zh-CN": "每席每月55美元（自2026年10月1日起生效）",
+        ja: "1席あたり月額55ドル（2026年10月1日発効）",
+      },
+      sourceDocumentId: "sim-doc-pricing-policy",
+      validFrom: "2026-10-01T00:00:00Z",
+      validTo: null,
+      recordedAt: "2026-10-01T09:00:00Z",
+      supersededAt: null,
+      extracted: false,
+    },
+    {
+      id: "sim-fact-globex-renewal-a",
+      factKey: "org.Contract:globex-annual-renewal:effectiveDate",
+      subjectId: "globex-annual-renewal",
+      subjectType: "org.Contract",
+      predicate: "effectiveDate",
+      value: {
+        en: "2026-10-01 (per Sales Renewal Order Form)",
+        "zh-CN": "2026-10-01（依据销售续约订单）",
+        ja: "2026-10-01（営業更新注文書による）",
+      },
+      sourceDocumentId: "sim-doc-contract-globex-a",
+      validFrom: "2026-10-01T00:00:00Z",
+      validTo: "2027-10-01T00:00:00Z",
+      recordedAt: "2026-09-20T10:00:00Z",
+      supersededAt: null,
+      extracted: true,
+      confidence: 0.94,
+      inConflict: true,
+    },
+    {
+      id: "sim-fact-globex-renewal-b",
+      factKey: "org.Contract:globex-annual-renewal:effectiveDate",
+      subjectId: "globex-annual-renewal",
+      subjectType: "org.Contract",
+      predicate: "effectiveDate",
+      value: {
+        en: "2026-11-01 (per Legal Renewal Addendum)",
+        "zh-CN": "2026-11-01（依据法务续约补充协议）",
+        ja: "2026-11-01（法務更新覚書による）",
+      },
+      sourceDocumentId: "sim-doc-contract-globex-b",
+      validFrom: "2026-10-01T00:00:00Z",
+      validTo: "2027-11-01T00:00:00Z",
+      recordedAt: "2026-09-22T14:00:00Z",
+      supersededAt: null,
+      extracted: true,
+      confidence: 0.96,
+      inConflict: true,
+    },
+  ],
+  knowledgeConflicts: [
+    {
+      id: "sim-conflict-globex-renewal",
+      factKey: "org.Contract:globex-annual-renewal:effectiveDate",
+      entityId: "globex-annual-renewal",
+      entityType: "org.Contract",
+      predicate: "effectiveDate",
+      ownerId: "sim-u-hr-head",
+      overlapStart: "2026-10-01T00:00:00Z",
+      overlapEnd: "2027-10-01T00:00:00Z",
+      competingFactIds: ["sim-fact-globex-renewal-a", "sim-fact-globex-renewal-b"],
+      summary: {
+        en: "Two contracts disagree on Globex annual renewal effective date: 2026-10-01 (Sales Order Form) vs 2026-11-01 (Legal Addendum).",
+        "zh-CN": "两份合同对 Globex 年度续约生效日期存在冲突：2026-10-01（销售订单）与 2026-11-01（法务补充协议）。",
+        ja: "Globex年間更新の発効日について2件の契約が矛盾：2026-10-01（営業注文書）と2026-11-01（法務覚書）。",
+      },
+    },
+  ],
 };
 
 /** Returns a localized projection of the simulated company dataset in `en`, `zh-CN`, or `ja`. */
@@ -654,6 +823,7 @@ export function getSimulatedCompany(locale: SimulatedLocale = "en") {
       taskKind: c.taskKind,
       useId: c.useId,
       departmentId: c.departmentId,
+      ...(c.caseTimestamp ? { caseTimestamp: c.caseTimestamp } : {}),
       title: pick(c.title),
       snapshot: {
         prompt: pick(c.snapshot.prompt),
@@ -661,6 +831,34 @@ export function getSimulatedCompany(locale: SimulatedLocale = "en") {
         structuredInput: structuredClone(c.snapshot.structuredInput),
       },
       expected: structuredClone(c.expected),
+    })),
+    bitemporalFacts: SIMULATED_COMPANY.bitemporalFacts.map((f) => ({
+      id: f.id,
+      factKey: f.factKey,
+      subjectId: f.subjectId,
+      subjectType: f.subjectType,
+      predicate: f.predicate,
+      value: pick(f.value),
+      sourceDocumentId: f.sourceDocumentId,
+      validFrom: f.validFrom,
+      validTo: f.validTo,
+      recordedAt: f.recordedAt,
+      supersededAt: f.supersededAt,
+      extracted: f.extracted,
+      ...(f.confidence !== undefined ? { confidence: f.confidence } : {}),
+      ...(f.inConflict ? { inConflict: true } : {}),
+    })),
+    knowledgeConflicts: SIMULATED_COMPANY.knowledgeConflicts.map((c) => ({
+      id: c.id,
+      factKey: c.factKey,
+      entityId: c.entityId,
+      entityType: c.entityType,
+      predicate: c.predicate,
+      ownerId: c.ownerId,
+      overlapStart: c.overlapStart,
+      overlapEnd: c.overlapEnd,
+      competingFactIds: [...c.competingFactIds],
+      summary: pick(c.summary),
     })),
   };
 }

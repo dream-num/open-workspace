@@ -115,6 +115,8 @@ export interface PendingChangeDecisionLabel {
   detailOpened?: boolean;
   changesRequestedCount?: number;
   recordedAt: number;
+  /** Workspace clock when the decision's knowledge state was evaluated (Part N.6 / U.8). */
+  knownAt?: number;
 }
 
 export interface PendingChangeShownSnapshot {
@@ -127,6 +129,8 @@ export interface PendingChangeShownSnapshot {
   sensitivityLabels?: string[];
   targetLabel?: string;
   capturedAt: number;
+  /** Workspace clock when the proposal was evaluated against workspace knowledge (Part N.6 / U.8). */
+  knownAt?: number;
 }
 
 export interface PendingChangeView {
@@ -165,6 +169,8 @@ export interface PendingChangeView {
   conflictMessage?: string;
   modelId?: string;
   provider?: string;
+  /** Workspace clock when this decision/proposal's knowledge state was evaluated (Part N.6 / U.8). */
+  knownAt?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -272,6 +278,7 @@ export const pendingChangeDecisionLabelSchema: JsonSchema = {
     detailOpened: { type: "boolean", description: "True when the person opened the details view before deciding." },
     changesRequestedCount: { type: "integer", minimum: 0, description: "How many revision turns occurred before confirmation." },
     recordedAt: { type: "number", description: "Timestamp in milliseconds when the decision label was recorded." },
+    knownAt: { type: "number", description: "Workspace clock timestamp in milliseconds representing what the workspace knew when the decision was evaluated." },
   },
 };
 
@@ -289,6 +296,7 @@ export const pendingChangeShownSnapshotSchema: JsonSchema = {
     sensitivityLabels: { type: "array", items: { type: "string" } },
     targetLabel: { type: "string" },
     capturedAt: { type: "number" },
+    knownAt: { type: "number" },
   },
 };
 
@@ -337,6 +345,7 @@ export const pendingChangeViewSchema: JsonSchema = {
     conflictMessage: { type: "string" },
     modelId: { type: "string" },
     provider: { type: "string" },
+    knownAt: { type: "number" },
     createdAt: { type: "number" },
     updatedAt: { type: "number" },
   },

@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 674,
-  "migrationCount": 265,
+  "lastMigrationId": 687,
+  "migrationCount": 268,
   "migrations": {
     "1": {
       "name": "files",
@@ -1062,9 +1062,21 @@
     "674": {
       "name": "BP59: trained specialist model asset registry (Part L.7)",
       "sha256": "824a5ce14b0751a549debd67627bc9afc6864cb62ed1d53e90118ae0a0a8427d"
+    },
+    "685": {
+      "name": "knowledge: bitemporal fact intervals, provenance columns and lossless backfill (BP68 U.1/U.7)",
+      "sha256": "38eefac262e456a7dbcbea3942d687bd2e8f3dc0ca4573354fed26d80567cd36"
+    },
+    "686": {
+      "name": "knowledge: passage version intervals, historical version archive and conflicts queue (BP68 U.1/U.5)",
+      "sha256": "48e28321f93131f4353d73e777f804b56a2063fa9d2872e8a542ba61e5e73c31"
+    },
+    "687": {
+      "name": "copilot: capture bitemporal known_at on pending-change decision records (BP68 U.8/N.6)",
+      "sha256": "b0aa6f3d38d8eb59e684e65815052a16f6483e079d10bea3065dc5dd3e059288"
     }
   },
-  "migrationsHash": "53dc9a1b0cfcd3dc2cc65d16d7f3758bd9ddca29804d7b365fda1605522a8753",
+  "migrationsHash": "983b36a2b53c6ae33968ae8429d87bd2a11cd3364989ba037d26300c3be26df2",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -17611,6 +17623,161 @@
         ]
       ]
     },
+    "knowledge_conflicts": {
+      "columns": {
+        "assigned_to_owner_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "entity_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "entity_type": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "fact_ids_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "fact_key": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "overlap_end": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "overlap_start": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "predicate": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "resolution_note": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "resolved_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "resolved_by": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "resolved_winning_fact_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "status": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "knowledge_conflicts_fact_key": {
+          "definition": "CREATE INDEX knowledge_conflicts_fact_key ON knowledge_conflicts (workspace_id, fact_key, status)",
+          "unique": false
+        },
+        "knowledge_conflicts_owner": {
+          "definition": "CREATE INDEX knowledge_conflicts_owner ON knowledge_conflicts (workspace_id, assigned_to_owner_id, status)",
+          "unique": false
+        },
+        "knowledge_conflicts_status": {
+          "definition": "CREATE INDEX knowledge_conflicts_status ON knowledge_conflicts (workspace_id, status, updated_at DESC)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
     "knowledge_entities": {
       "columns": {
         "entity": {
@@ -17752,6 +17919,240 @@
         "workspace_id",
         "relation_id",
         "person"
+      ],
+      "uniqueConstraints": []
+    },
+    "knowledge_facts": {
+      "columns": {
+        "confidence": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "REAL"
+        },
+        "conflict_group_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "created_by": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "evidence_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "extracted": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "fact_key": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "in_conflict": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "object_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "object_type": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "origin": {
+          "default": "'module'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "predicate": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "principal_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "recorded_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "relation_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "source_module": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "source_resource_key": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "source_time": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "subject_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "subject_type": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "superseded_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "valid_from": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "valid_to": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "value_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "value_text": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "knowledge_facts_conflict": {
+          "definition": "CREATE INDEX knowledge_facts_conflict ON knowledge_facts (workspace_id, conflict_group_id)",
+          "unique": false
+        },
+        "knowledge_facts_key_recorded": {
+          "definition": "CREATE INDEX knowledge_facts_key_recorded ON knowledge_facts (workspace_id, fact_key, recorded_at)",
+          "unique": false
+        },
+        "knowledge_facts_known_at": {
+          "definition": "CREATE INDEX knowledge_facts_known_at ON knowledge_facts (workspace_id, recorded_at, superseded_at)",
+          "unique": false
+        },
+        "knowledge_facts_principal": {
+          "definition": "CREATE INDEX knowledge_facts_principal ON knowledge_facts (workspace_id, principal_id)",
+          "unique": false
+        },
+        "knowledge_facts_source": {
+          "definition": "CREATE INDEX knowledge_facts_source ON knowledge_facts (workspace_id, source_resource_key)",
+          "unique": false
+        },
+        "knowledge_facts_subject": {
+          "definition": "CREATE INDEX knowledge_facts_subject ON knowledge_facts (workspace_id, subject_id, predicate, recorded_at)",
+          "unique": false
+        },
+        "knowledge_facts_valid_at": {
+          "definition": "CREATE INDEX knowledge_facts_valid_at ON knowledge_facts (workspace_id, valid_from, valid_to)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
       ],
       "uniqueConstraints": []
     },
@@ -18232,6 +18633,143 @@
       ],
       "uniqueConstraints": []
     },
+    "knowledge_passage_versions": {
+      "columns": {
+        "document_version": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "field": {
+          "default": "'body'",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "module": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "passage": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "passage_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "purged_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "recorded_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "resource_key": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "resource_type": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "retained": {
+          "default": "1",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "version_valid_from": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "version_valid_to": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "words": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "knowledge_passage_versions_resource": {
+          "definition": "CREATE INDEX knowledge_passage_versions_resource ON knowledge_passage_versions (workspace_id, resource_key, version_valid_from)",
+          "unique": false
+        },
+        "knowledge_passage_versions_valid": {
+          "definition": "CREATE INDEX knowledge_passage_versions_valid ON knowledge_passage_versions (workspace_id, version_valid_from, version_valid_to)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
     "knowledge_passages": {
       "columns": {
         "connection": {
@@ -18247,6 +18785,13 @@
           "notNull": false,
           "primaryKey": 0,
           "type": "INTEGER"
+        },
+        "document_version": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
         },
         "embedding": {
           "default": null,
@@ -18290,6 +18835,13 @@
           "primaryKey": 0,
           "type": "TEXT"
         },
+        "recorded_at": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
         "resource_key": {
           "default": null,
           "generated": false,
@@ -18303,6 +18855,20 @@
           "notNull": true,
           "primaryKey": 0,
           "type": "TEXT"
+        },
+        "version_valid_from": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "version_valid_to": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
         },
         "words": {
           "default": null,
@@ -18345,6 +18911,10 @@
         },
         "knowledge_passages_vectors": {
           "definition": "CREATE INDEX knowledge_passages_vectors ON knowledge_passages(workspace_id,connection,model,dimensions)",
+          "unique": false
+        },
+        "knowledge_passages_version_valid": {
+          "definition": "CREATE INDEX knowledge_passages_version_valid ON knowledge_passages (workspace_id, version_valid_from, version_valid_to)",
           "unique": false
         }
       },
@@ -18408,12 +18978,47 @@
     },
     "knowledge_provenance": {
       "columns": {
+        "confidence": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "REAL"
+        },
+        "conflict_group_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
         "evidence": {
           "default": null,
           "generated": false,
           "notNull": false,
           "primaryKey": 0,
           "type": "TEXT"
+        },
+        "extracted": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "fact_key": {
+          "default": "''",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "in_conflict": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
         },
         "module": {
           "default": null,
@@ -18429,6 +19034,13 @@
           "primaryKey": 5,
           "type": "TEXT"
         },
+        "recorded_at": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
         "relation_id": {
           "default": null,
           "generated": false,
@@ -18442,6 +19054,34 @@
           "notNull": true,
           "primaryKey": 3,
           "type": "TEXT"
+        },
+        "source_time": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "superseded_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "valid_from": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "valid_to": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
         },
         "workspace_id": {
           "default": null,
@@ -18480,8 +19120,20 @@
         }
       ],
       "indexes": {
+        "knowledge_provenance_fact_key": {
+          "definition": "CREATE INDEX knowledge_provenance_fact_key ON knowledge_provenance (workspace_id, fact_key, recorded_at)",
+          "unique": false
+        },
+        "knowledge_provenance_known_at": {
+          "definition": "CREATE INDEX knowledge_provenance_known_at ON knowledge_provenance (workspace_id, recorded_at, superseded_at)",
+          "unique": false
+        },
         "knowledge_provenance_resource": {
           "definition": "CREATE INDEX knowledge_provenance_resource ON knowledge_provenance(workspace_id,resource_key)",
+          "unique": false
+        },
+        "knowledge_provenance_valid_at": {
+          "definition": "CREATE INDEX knowledge_provenance_valid_at ON knowledge_provenance (workspace_id, valid_from, valid_to)",
           "unique": false
         }
       },
@@ -29698,6 +30350,13 @@
           "primaryKey": 2,
           "type": "TEXT"
         },
+        "known_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
         "last_synced_at": {
           "default": null,
           "generated": false,
@@ -29853,6 +30512,10 @@
         }
       ],
       "indexes": {
+        "pending_changes_known_at": {
+          "definition": "CREATE INDEX pending_changes_known_at ON pending_changes (workspace_id, known_at)",
+          "unique": false
+        },
         "pending_changes_owner_status": {
           "definition": "CREATE INDEX pending_changes_owner_status ON pending_changes (workspace_id, owner_user_id, status, updated_at DESC)",
           "unique": false

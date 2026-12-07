@@ -131,6 +131,7 @@ const resourceKindFlags = {
   "knowledge.summary": true, // A Knowledge answer or summary derived from authorized passages.
   "knowledge.entity": true, // A Knowledge graph entity and its visible relations.
   "knowledge.ontology": true, // The types of entity and relation declared to Knowledge.
+  "knowledge.conflict": true, // A detected conflict between two sources asserting different values for a knowledge fact over overlapping valid time.
   "mail.mailbox": true, // A personal or shared mailbox, its folders, membership and sending identity.
   "mail.account": true, // A connection between the workspace and a mail account.
   "mail.import": true, // One migration chosen by ID in the organization.

@@ -54,6 +54,7 @@ export interface PendingChangeRecord {
   changesRequestedCount: number;
   editedBeforeConfirm: boolean;
   conflictMessage?: string;
+  knownAt?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -325,6 +326,7 @@ export function pendingChangeViewFromRecord(
     ...(record.conflictMessage ? { conflictMessage: record.conflictMessage } : {}),
     ...(provenance.modelId ? { modelId: provenance.modelId } : {}),
     ...(provenance.provider ? { provider: provenance.provider } : {}),
+    ...(record.knownAt !== undefined ? { knownAt: record.knownAt } : {}),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };

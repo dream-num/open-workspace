@@ -112,6 +112,11 @@ export interface AiFeedbackPort {
   registerOutput(input: RegisterAiOutputInput): Promise<RegisteredAiOutput>;
   recordImplicitSignal(context: ExecutionContext, input: RecordImplicitSignalInput): Promise<FeedbackRecord>;
   submitFeedback(context: ExecutionContext, input: SubmitFeedbackInput): Promise<FeedbackRecord>;
+  /** Server-internal path invoked ONLY after chat-platform signature, AGP-060 speaker link, and message link verification. */
+  submitVerifiedPlatformFeedback(
+    context: ExecutionContext,
+    input: SubmitFeedbackInput & { channel: FeedbackChannel },
+  ): Promise<FeedbackRecord>;
   linkChatPlatformMessage(input: LinkChatPlatformMessageInput): Promise<ChatPlatformOutputLink>;
   resolveChatPlatformMessage(
     workspace: string,

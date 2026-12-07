@@ -113,7 +113,7 @@ const WEEK_MS = 7 * DAY_MS;
 const ALL_CHANNELS = ["http", "mcp", "cli", "automation"] as const;
 const NO_MODEL_REASON = "No AI model is configured for this organization. Configure a model and enable an AI feature before using AI output feedback.";
 
-const FEEDBACK_ADMIN_PRIVILEGES = ["models.learning.manage", "models.policy.manage"] as const;
+const FEEDBACK_ADMIN_PRIVILEGES = ["models.learning.manage"] as const;
 
 const PERSONAL_OUTPUT_KINDS = new Set<FeedbackOutputKind>([
   "copilot_answer",
@@ -126,16 +126,6 @@ const PERSONAL_OUTPUT_KINDS = new Set<FeedbackOutputKind>([
   "caption",
   "live_translation",
   "search_result",
-]);
-
-const EXTERNAL_CHAT_CHANNELS = new Set<FeedbackChannel>([
-  "slack",
-  "feishu",
-  "dingtalk",
-  "wecom",
-  "teams",
-  "google_chat",
-  "discord",
 ]);
 
 const memberBase = {
@@ -430,7 +420,7 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
         return {
           workspace,
           outputId: run.id,
-          outputKind: fallbackKind ?? "copilot_answer",
+          outputKind: fallbackKind && PERSONAL_OUTPUT_KINDS.has(fallbackKind) ? fallbackKind : "copilot_answer",
           app: "copilot",
           useId: run.use,
           ...(run.skills?.[0]?.id ? { skillId: run.skills[0].id } : {}),
@@ -448,7 +438,7 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
     context: ExecutionContext,
     outputId: string,
     registered: RegisteredAiOutput | undefined,
-    channel: FeedbackChannel,
+    verifiedPlatform = false,
   ): Promise<void> {
     if (!registered) return;
     if (registered.recipientUserId === context.actor.id) return;
@@ -496,8 +486,10 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
     }
 
     if (registered.outputKind === "chat_platform_reply") {
-      // Cross-user feedback on a chat-platform reply is allowed only through a verified external chat platform channel.
-      if (!EXTERNAL_CHAT_CHANNELS.has(channel) && registered.recipientUserId && registered.recipientUserId !== context.actor.id) {
+      // Cross-user feedback on a chat-platform reply is allowed ONLY via the unforgeable server-internal
+      // `submitVerifiedPlatformFeedback` path after webhook signature + AGP-060 speaker link + message link verification.
+      // Untrusted caller-supplied `input.channel` over HTTP/MCP/CLI can NEVER bypass this check!
+      if (!verifiedPlatform) {
         throw new WorkspaceError("forbidden", "You may not access another person's chat platform AI reply.");
       }
       return;
@@ -752,7 +744,11 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
     return output;
   }
 
-  async function submitFeedback(context: ExecutionContext, input: SubmitFeedbackInput): Promise<FeedbackRecord> {
+  async function submitFeedbackInternal(
+    context: ExecutionContext,
+    input: SubmitFeedbackInput,
+    verifiedPlatform: boolean,
+  ): Promise<FeedbackRecord> {
     await requireModelConfigured(context);
     requireActivePerson(context);
 
@@ -786,7 +782,7 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
       : (input.requestId ? 3 : 2);
 
     const registered = await resolveOutputMetadata(context.workspace, outputId, input.outputKind);
-    await assertCanAccessOutput(context, outputId, registered, channel);
+    await assertCanAccessOutput(context, outputId, registered, verifiedPlatform);
 
     const outputKind: FeedbackOutputKind = input.outputKind && isFeedbackOutputKind(input.outputKind)
       ? input.outputKind
@@ -795,15 +791,18 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
     const departmentId = await resolvePrimaryDepartment(context.workspace, context.actor.id);
 
     // Enforce SR-D / BP54 content capture gate: outputSnapshot stays NULL unless content capture is ON for
-    // caller's dept & app AND (for shared outputs) the output owner's dept & app without opt-out or erasure!
+    // caller's dept & app AND NEVER persists another user's output snapshot onto the caller's feedback row!
+    const isCrossUserOutput = Boolean(
+      registered && (
+        (registered.recipientUserId && registered.recipientUserId !== context.actor.id)
+        || (registered.outputKind === "chat_platform_reply" && registered.recipientUserId !== context.actor.id)
+      ),
+    );
     let outputSnapshot: FeedbackOutputSnapshot | undefined;
     const capturePort = learningCapture?.();
-    if (registered?.outputTextRedacted && capturePort?.canStoreContent) {
+    if (!isCrossUserOutput && registered?.outputTextRedacted && capturePort?.canStoreContent) {
       const callerAllowed = await capturePort.canStoreContent(context.workspace, context.actor.id, app).catch(() => false);
-      const ownerAllowed = !registered.recipientUserId || registered.recipientUserId === context.actor.id
-        ? true
-        : await capturePort.canStoreContent(context.workspace, registered.recipientUserId, app).catch(() => false);
-      if (callerAllowed && ownerAllowed) {
+      if (callerAllowed) {
         const safeText = await redactOutputText(context.workspace, registered.outputTextRedacted);
         outputSnapshot = { text: safeText, redacted: true, app };
       }
@@ -933,11 +932,22 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
     }, { subject: record.id }).catch(() => undefined);
 
     // Never return another user's outputSnapshot text in the submit response.
-    if (registered?.recipientUserId && registered.recipientUserId !== context.actor.id && record.outputSnapshot) {
+    if (isCrossUserOutput && record.outputSnapshot) {
       const { outputSnapshot: _omitted, ...safeRecord } = record;
       return safeRecord;
     }
     return record;
+  }
+
+  async function submitFeedback(context: ExecutionContext, input: SubmitFeedbackInput): Promise<FeedbackRecord> {
+    return submitFeedbackInternal(context, input, false);
+  }
+
+  async function submitVerifiedPlatformFeedback(
+    context: ExecutionContext,
+    input: SubmitFeedbackInput & { channel: FeedbackChannel },
+  ): Promise<FeedbackRecord> {
+    return submitFeedbackInternal(context, input, true);
   }
 
   async function recordImplicitSignal(context: ExecutionContext, input: RecordImplicitSignalInput): Promise<FeedbackRecord> {
@@ -955,7 +965,7 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
       ? input.channel
       : channelFromContext(context.channel);
     const registered = await resolveOutputMetadata(context.workspace, outputId, input.outputKind);
-    await assertCanAccessOutput(context, outputId, registered, channel);
+    await assertCanAccessOutput(context, outputId, registered, false);
 
     const outputKind: FeedbackOutputKind = input.outputKind && isFeedbackOutputKind(input.outputKind)
       ? input.outputKind
@@ -1303,6 +1313,7 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
     registerOutput,
     recordImplicitSignal,
     submitFeedback,
+    submitVerifiedPlatformFeedback,
     linkChatPlatformMessage,
     resolveChatPlatformMessage: (workspace, installationId, conversation, platformMessageId) =>
       repository.getChatPlatformLink(workspace, installationId, conversation, platformMessageId),
@@ -1407,11 +1418,27 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
       },
     }, async (input, context) => {
       requireActivePerson(context);
-      const items = await repository.listFeedback(context.workspace, {
+      const rawItems = await repository.listFeedback(context.workspace, {
         userId: context.actor.id,
         explicitOnly: input.includeImplicit !== true,
         limit: input.limit ?? 100,
       });
+      // Defense-in-depth: never expose an outputSnapshot belonging to a different recipient user in self-list!
+      const items: FeedbackRecord[] = [];
+      for (const item of rawItems) {
+        if (item.outputSnapshot) {
+          const reg = await repository.getOutput(context.workspace, item.outputId);
+          if (reg && (
+            (reg.recipientUserId && reg.recipientUserId !== context.actor.id)
+            || (reg.outputKind === "chat_platform_reply" && reg.recipientUserId !== context.actor.id)
+          )) {
+            const { outputSnapshot: _omitted, ...safeItem } = item;
+            items.push(safeItem);
+            continue;
+          }
+        }
+        items.push(item);
+      }
       return { items };
     }),
 

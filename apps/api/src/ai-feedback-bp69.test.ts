@@ -1673,5 +1673,112 @@ for (const engine of engines) {
         404,
         "Finding #9: dismiss with nonexistent requestId must return 404",
       );
+
+      // Round 2 Critical Regression: Caller-spoofed `channel: "slack"` over HTTP/MCP/signal MUST NOT bypass
+      // `chat_platform_reply` ownership, and verified Slack reaction by another member MUST NEVER persist or leak
+      // the original recipient's `outputSnapshot` via `copilot.feedback.list`!
+      const carolSlackReplyId = "carol-slack-reply-secret";
+      await ws.database.aiFeedback.putOutput({
+        workspace: "default",
+        outputId: carolSlackReplyId,
+        outputKind: "chat_platform_reply",
+        app: "copilot",
+        useId: "copilot.chat",
+        knowledgeSources: [],
+        recipientUserId: "carol",
+        outputTextRedacted: "Carol secret Slack answer",
+        createdAt: currentNow,
+      });
+      await ws.database.aiFeedback.putChatPlatformLink({
+        workspace: "default",
+        installationId: slackInst.id,
+        conversation: mention.event.channel,
+        platformMessageId: "1800000099.0001",
+        outputId: carolSlackReplyId,
+        outputKind: "chat_platform_reply",
+        createdAt: currentNow,
+      });
+
+      const daveMcp = (await ws.app("Dave BP69 MCP", dave, "read write")).headers;
+      assert.equal(
+        (await ws.capability("copilot.feedback.submit", {
+          outputId: carolSlackReplyId,
+          verdict: "bad",
+          reasons: ["inaccurate"],
+          channel: "slack",
+        }, dave)).status,
+        403,
+        "Round 2: spoofed channel='slack' over HTTP must NOT bypass chat_platform_reply ownership (403)",
+      );
+      const spoofedMcp = await ws.mcp("tools/call", {
+        name: "copilot_feedback_submit",
+        arguments: { outputId: carolSlackReplyId, verdict: "bad", reasons: ["inaccurate"], channel: "slack" },
+      }, daveMcp);
+      assert.equal(spoofedMcp.status, 200);
+      assert.equal(
+        Boolean(spoofedMcp.body.result?.isError),
+        true,
+        "Round 2: spoofed channel='slack' over MCP must be refused (isError=true)",
+      );
+      assert.equal(
+        (await ws.capability("copilot.feedback.signal", {
+          outputId: carolSlackReplyId,
+          signal: "copied",
+          channel: "slack",
+        }, dave)).status,
+        403,
+        "Round 2: spoofed channel='slack' on implicit signal must NOT bypass chat_platform_reply ownership (403)",
+      );
+
+      // Link sa2 (in Sales, where BP54 content capture IS ON) as Slack speaker "sa2-slack" and react to Carol's thread reply:
+      // Verified Slack webhook succeeds, AND `outputSnapshot` is NEVER persisted or returned in `copilot.feedback.list`!
+      const linkSa2Mention = JSON.stringify({
+        ...mention,
+        event_id: "EvBP69LinkSa2",
+        event: { ...mention.event, user: "sa2-slack", text: "<@U0BP69BOT> link me" },
+      });
+      const linkSa2Res = await ws.call("POST", slackPath, linkSa2Mention, {
+        "content-type": "application/json",
+        ...(signed(linkSa2Mention, slackTs()).headers as Headers),
+      });
+      assert.equal(linkSa2Res.status, 200);
+      const sa2Token = await until(async () => slackInvitations.get("sa2-slack"), "Slack private link invitation for sa2");
+      const sa2Preview = await ws.call("POST", routes.platformLinkRequest, { token: sa2Token }, sa2);
+      assert.equal(sa2Preview.status, 200);
+      const sa2Confirmed = await ws.call("POST", routes.platformLinkConfirm, {
+        token: sa2Token,
+        selected: [{ index: 0, duration: "P7D" }],
+      }, { ...sa2, "if-match": String(sa2Preview.headers.etag) });
+      assert.equal(sa2Confirmed.status, 204);
+
+      const sa2ReactBody = JSON.stringify({
+        type: "event_callback",
+        team_id: mention.team_id,
+        event_id: "EvBP69Sa2ReactCarolReply",
+        is_ext_shared_channel: false,
+        event: {
+          type: "reaction_added",
+          user: "sa2-slack",
+          reaction: "-1",
+          item: { type: "message", channel: mention.event.channel, ts: "1800000099.0001" },
+          event_ts: "1800000099.0002",
+        },
+      });
+      const sa2ReactRes = await ws.call("POST", slackPath, sa2ReactBody, {
+        "content-type": "application/json",
+        ...(signed(sa2ReactBody, slackTs()).headers as Headers),
+      });
+      assert.equal(sa2ReactRes.status, 200);
+
+      const sa2DbRows = await ws.database.aiFeedback.listFeedback("default", { userId: "sa2", outputId: carolSlackReplyId, explicitOnly: true });
+      assert.equal(sa2DbRows.length, 1, "Verified Slack reaction from linked sa2 must record feedback");
+      assert.equal(sa2DbRows[0]!.channel, "slack");
+      assert.equal(sa2DbRows[0]!.outputSnapshot, undefined, "Round 2: cross-user verified Slack feedback must NEVER persist owner's outputSnapshot");
+
+      const sa2List = await ok<{ items: FeedbackRecord[] }>("copilot.feedback.list", { limit: 100 }, sa2);
+      const sa2CrossItem = sa2List.items.find((it) => it.outputId === carolSlackReplyId);
+      assert.ok(sa2CrossItem, "sa2's own feedback must appear in copilot.feedback.list");
+      assert.equal(sa2CrossItem.outputSnapshot, undefined, "Round 2: copilot.feedback.list must NEVER expose another member's outputSnapshot");
+      assert.ok(!JSON.stringify(sa2List).includes("Carol secret Slack answer"), "Round 2: owner's reply text must never leak in another user's feedback list");
     });
 }

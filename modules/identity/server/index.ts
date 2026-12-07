@@ -335,8 +335,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
           inbox: () => services.find(CHAT_PRIVATE_INBOX),
           async onFeedback({ row, feedback, account, requestId }: { row: { id: string; workspace: string; platform: string; installation: string }; feedback: { conversation: string; platformMessageId: string; verdict: "good" | "bad" }; account: string; requestId: string }) {
             const feedbackPort = services.find(AI_FEEDBACK_PORT);
-            const registry = services.find(CAPABILITIES);
-            if (!feedbackPort || !registry) return;
+            if (!feedbackPort) return;
             const linked = (await feedbackPort.resolveChatPlatformMessage(row.workspace, row.id, feedback.conversation, feedback.platformMessageId))
               ?? (await feedbackPort.resolveChatPlatformMessage(row.workspace, row.installation, feedback.conversation, feedback.platformMessageId));
             if (!linked) return;
@@ -357,13 +356,13 @@ export function accountModule(installation?: InstallationSessions): ServerModule
               channel: "http",
               requestId,
             };
-            await registry.execute("copilot.feedback.submit", {
+            await feedbackPort.submitVerifiedPlatformFeedback(as, {
               outputId: linked.outputId,
               verdict: feedback.verdict,
               channel,
               outputKind: linked.outputKind,
               level: 2,
-            }, as);
+            });
           },
         };
         const refreshPrivatePosts = privateRevisionWorker(chat, tasks, sender, reach.inbox);

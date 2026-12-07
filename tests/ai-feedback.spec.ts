@@ -103,6 +103,7 @@ test("BP69: quiet Level 2 controls, targeted Level 3 requests, Admin Learning & 
   const accounts = await prepareAccounts(browser);
   const [hedy] = accounts;
   const extraContexts: BrowserContext[] = [];
+  const extraUserIds: string[] = [];
   let connectionId: string | undefined;
   let activeOrgId = "default";
   let noModelOrgId: string | undefined;
@@ -125,10 +126,14 @@ test("BP69: quiet Level 2 controls, targeted Level 3 requests, Admin Learning & 
     activeOrgId = activeOrg.id;
     await workIn(hedy, activeOrgId);
 
-    const salesMember = await inviteSignedInMember(browser, hedy, `ada-fb-${stamp}@example.com`, "Ada Lovelace");
+    const salesMemberName = `Feedback Sales ${stamp}`;
+    const otherMemberName = `Feedback Other ${stamp}`;
+    const salesMember = await inviteSignedInMember(browser, hedy, `sales-fb-${stamp}@example.com`, salesMemberName);
     extraContexts.push(salesMember.context);
-    const otherMember = await inviteSignedInMember(browser, hedy, `grace-fb-${stamp}@example.com`, "Grace Hopper");
+    extraUserIds.push(salesMember.userId);
+    const otherMember = await inviteSignedInMember(browser, hedy, `other-fb-${stamp}@example.com`, otherMemberName);
     extraContexts.push(otherMember.context);
+    extraUserIds.push(otherMember.userId);
     const ada = salesMember.page;
     const grace = otherMember.page;
 
@@ -268,12 +273,13 @@ test("BP69: quiet Level 2 controls, targeted Level 3 requests, Admin Learning & 
     await expect(fbStatsCard.getByTestId("learning-feedback-by-department")).toHaveCount(0);
     await expect(fbStatsCard.getByTestId("learning-feedback-by-task")).toHaveCount(0);
 
-    // Candidate Evaluation Cases section shows Ada's "Bad" + note WITHOUT exposing reporter identity ("Ada Lovelace")!
+    // Candidate Evaluation Cases section shows the member's "Bad" + note WITHOUT exposing reporter identity!
     const candidatesCard = learningRegion.getByTestId("learning-feedback-candidates");
     await expect(candidatesCard).toBeVisible();
     const candItem = candidatesCard.locator(".md-fb-candidate", { hasText: badNote });
     await expect(candItem).toBeVisible();
-    await expect(candItem).not.toContainText("Ada Lovelace");
+    await expect(candItem).not.toContainText(salesMemberName);
+    await expect(candItem).not.toContainText(`sales-fb-${stamp}@example.com`);
 
     // Admin creates a targeted Level 3 feedback request naming "IT" for Sales on feature "copilot"!
     // Submit button stays disabled until at least one target department or group is selected.
@@ -501,6 +507,9 @@ test("BP69: quiet Level 2 controls, targeted Level 3 requests, Admin Learning & 
       await accountsCall(hedy, "models.connection.remove", { id: connectionId }).catch(() => undefined);
     }
     await workIn(hedy, "default").catch(() => undefined);
+    for (const userId of extraUserIds) {
+      await accountsCall(hedy, "organization.member.remove", { userId }).catch(() => undefined);
+    }
     await Promise.all(extraContexts.map((ctx) => ctx.close().catch(() => undefined)));
     await closeAccounts(accounts);
     await stub.close();

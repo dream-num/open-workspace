@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
+import { composing } from "@open-workspace/client-core/text";
 import { Copy, Link, Lock, X } from "@open-workspace/client-core/ui/icons";
 import {
   evaluateSignInRequirement,
@@ -40,10 +41,20 @@ export function PublishDialog({ form, onUpdated, onClose }: PublishDialogProps) 
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const backdropDown = useRef(false);
+
   useEffect(() => {
     void formsApi.policy().then(setPolicy).catch(() => undefined);
     void formsApi.listDepartments().then(setDepartments).catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !composing(e)) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   const selectedTokens = idList.split(",").map((s) => s.trim()).filter(Boolean);
   const addTargetId = (id: string, label?: string) => {
@@ -115,7 +126,20 @@ export function PublishDialog({ form, onUpdated, onClose }: PublishDialogProps) 
     : `${window.location.origin}/#/forms/${form.id}/respond`;
 
   return (
-    <div className="fm-dialog-backdrop" role="dialog" aria-modal="true" aria-label={t("forms.publish.title")}>
+    <div
+      className="fm-dialog-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("forms.publish.title")}
+      onMouseDown={(e) => {
+        backdropDown.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        const shouldClose = backdropDown.current && e.target === e.currentTarget;
+        backdropDown.current = false;
+        if (shouldClose) onClose();
+      }}
+    >
       <div className="fm-dialog">
         <div className="fm-dialog-head">
           <h2>{t("forms.publish.title")}</h2>

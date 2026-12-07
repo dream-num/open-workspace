@@ -83,9 +83,9 @@ export function ForwardPolicy({ conversations, onBind, onConflict }: {
   const guests = data?.settings.find(item => item.key === forwardPolicySettings.guests);
   const destinations = data?.settings.find(item => item.key === forwardPolicySettings.destinations);
   const selectedSource = source || conversations[0]?.id;
-  return <section aria-label={t("chat.forward.policy")}>
+  return <section className="ch-forward-policy" aria-label={t("chat.forward.policy")}>
     <h2>{t("chat.forward.policy")}</h2>
-    {error && <p role="alert">{error}</p>}
+    {error && <p className="ad-error" role="alert">{error}</p>}
     {scope && guests && destinations && data && <fieldset disabled={busy}>
       <legend>{t("chat.rules.outsidePolicy")}</legend>
       <label>{t("chat.rules.eligibleSources")}<select value={String(scope.effective.value)} disabled={Boolean(scope.effective.locked)} onChange={event => void save(scope, event.target.value)}>

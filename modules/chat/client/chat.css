@@ -395,6 +395,15 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-admin-facts dd { margin: 0; }
 .ch-admin-members { margin: 0; padding: 0; list-style: none; }
 .ch-admin-members li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 2px 0; }
+.ch-forward-policy { max-width: 1040px; margin-block: 24px; display: grid; gap: 16px; }
+.ch-forward-policy > h2 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ch-forward-policy fieldset { margin: 0; padding: 18px 20px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); display: grid; gap: 12px; }
+.ch-forward-policy fieldset fieldset { background: var(--ow-color-surface-container-low); padding: 14px 16px; border-radius: var(--ow-radius-8); }
+.ch-forward-policy legend { padding-inline: 6px; font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ch-forward-policy label:not(.ch-check) { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
+.ch-forward-policy .ch-check { display: inline-flex; align-items: center; gap: 10px; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); cursor: pointer; }
+.ch-forward-policy .text-button { justify-self: start; }
+.ch-forward-policy .ad-form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 20px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
 
 /* Space and thread headers measured in the desktop Google Chat reference (#272). */
 @media (min-width: 900px) {

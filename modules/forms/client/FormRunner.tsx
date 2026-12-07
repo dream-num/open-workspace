@@ -238,7 +238,7 @@ export function FormRunner({
               <Check size={16} /> {submitted.confirmationMessage}
             </div>
             {showGrade && (
-              <div className="fm-card" style={{ background: "#f8f9fa" }}>
+              <div className="fm-card" style={{ background: "var(--ow-color-surface-tonal)" }}>
                 <strong>
                   {t("forms.runner.scoreSummary", {
                     earned: String(resp.scoreEarned),

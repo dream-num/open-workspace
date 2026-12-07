@@ -29,7 +29,7 @@ function ScopeSwitch({ workspace, source, place, name, generation = 0, onChanged
     } catch (error) { setFailure(errorText(error)); refresh(value => value + 1); }
     finally { setPending(undefined); }
   }
-  return <div className="ad-card">
+  return <div className="ad-card ad-indexing-card">
     <label className="ad-switch"><input type="checkbox" checked={pending ?? state?.enabled ?? false} disabled={!state || pending !== undefined} onChange={() => void change()}/>{name}</label>
     {state?.enabled && !state.effective && <p role="status">{t("admin.indexing.inherited")}</p>}
     {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
@@ -78,8 +78,8 @@ function Places({ load, field, find, none, choose }: { load(words: string, after
     finally { setBusy(false); }
   }
   return <>
-    <form className="ad-filters" onSubmit={event => { event.preventDefault(); void search(false); }}>
-      <label>{t(field)} <input className="ad-input" value={query} onChange={event => setQuery(event.target.value)}/></label>
+    <form className="ad-filters ad-indexing-search" onSubmit={event => { event.preventDefault(); void search(false); }}>
+      <label className="ad-indexing-label"><span>{t(field)}</span><input className="ad-input" value={query} onChange={event => setQuery(event.target.value)}/></label>
       <button type="submit" disabled={busy} className="ad-button">{t(find)}</button>
     </form>
     {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
@@ -110,10 +110,10 @@ export default function Indexing({ workspace }: { workspace: string }) {
     const display = modules.find((item) => item.module === id)?.display;
     return pickLocalized(display?.name ?? id, display?.translations, locale, `admin.module.${id}`);
   };
-  return <section aria-label={t("admin.indexing.title")}>
+  return <section className="ad-section" aria-label={t("admin.indexing.title")}>
     <h2>{t("admin.indexing.title")}</h2>
     {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
-    {modules.length > 1 && <label>{t("admin.indexing.source")} <select className="ad-input" value={source} onChange={event => { setFolder(undefined); setSource(event.target.value); }}>
+    {modules.length > 1 && <label className="ad-indexing-source"><span>{t("admin.indexing.source")}</span><select className="ad-input" value={source} onChange={event => { setFolder(undefined); setSource(event.target.value); }}>
       {modules.map(item => <option key={item.module} value={item.module}>{name(item.module)}</option>)}
     </select></label>}
     {source && <ScopeSwitch key={source} workspace={workspace} source={source} onChanged={() => setGeneration(value => value + 1)} name={t("admin.indexing.whole", { source: name(source) })}/>}

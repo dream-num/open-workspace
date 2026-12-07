@@ -189,7 +189,7 @@ export default function OntologyGraph({
     }
   }
 
-  function edgePath(edge: OntologyGraphEdge): { d: string; midX: number; midY: number } | undefined {
+  function edgePath(edge: OntologyGraphEdge, sameColSlot = 0): { d: string; midX: number; midY: number } | undefined {
     const from = layout.nodes.get(edge.from);
     const to = layout.nodes.get(edge.to);
     if (!from || !to) return undefined;
@@ -211,11 +211,11 @@ export default function OntologyGraph({
       const sy = from.y + from.h / 2;
       const ex = to.x + to.w;
       const ey = to.y + to.h / 2;
-      const bulge = 34 + Math.min(48, Math.abs(ey - sy) * 0.18);
+      const bulge = 34 + Math.min(48, Math.abs(ey - sy) * 0.18) + (sameColSlot % 4) * 18;
       return {
         d: `M ${sx} ${sy} C ${sx + bulge} ${sy}, ${ex + bulge} ${ey}, ${ex} ${ey}`,
         midX: sx + bulge * 0.78,
-        midY: (sy + ey) / 2,
+        midY: (sy + ey) / 2 + (sameColSlot % 2 === 0 ? -7 : 9),
       };
     }
     const sx = leftToRight ? from.x + from.w : from.x;
@@ -228,7 +228,7 @@ export default function OntologyGraph({
     return {
       d: `M ${sx} ${sy} C ${c1x} ${sy}, ${c2x} ${ey}, ${ex} ${ey}`,
       midX: (sx + ex) / 2,
-      midY: (sy + ey) / 2 - 8,
+      midY: (sy + ey) / 2 - 8 + (sameColSlot % 3) * 14,
     };
   }
 
@@ -308,28 +308,42 @@ export default function OntologyGraph({
           ))}
 
           {/* Relation edges */}
-          {graph.edges.map((edge) => {
-            const geom = edgePath(edge);
-            if (!geom) return null;
-            const isSelected = selectedEdgeKey === edge.edgeKey || selectedId === edge.id || selectedId === edge.from || selectedId === edge.to;
-            const isDraft = edge.status === "draft";
-            return (
-              <g
-                key={edge.edgeKey}
-                className={`ad-onto-edge ad-onto-edge-${edge.sourceKind}${isDraft ? " is-draft" : ""}${isSelected ? " is-selected" : ""}`}
-                data-graph-interactive="true"
-                data-edge-id={edge.id}
-                role="button"
-                tabIndex={0}
-                aria-label={`${edge.label}: ${edge.from} -> ${edge.to}`}
-                onClick={() => clickEdge(edge)}
-                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); clickEdge(edge); } }}
-              >
-                <path d={geom.d} markerEnd="url(#onto-arrow)"/>
-                <text x={geom.midX} y={geom.midY} textAnchor="middle" className="ad-onto-edge-label">{edge.label}</text>
-              </g>
-            );
-          })}
+          {(() => {
+            const laneSlots = new Map<string, number>();
+            return graph.edges.map((edge) => {
+              const isSelfLoop = edge.from === edge.to;
+              const fromPos = layout.nodes.get(edge.from);
+              const toPos = layout.nodes.get(edge.to);
+              let slot = 0;
+              if (!isSelfLoop) {
+                const bucket = fromPos && toPos
+                  ? `${Math.min(fromPos.colIndex, toPos.colIndex)}-${Math.max(fromPos.colIndex, toPos.colIndex)}`
+                  : "other";
+                slot = laneSlots.get(bucket) ?? 0;
+                laneSlots.set(bucket, slot + 1);
+              }
+              const geom = edgePath(edge, slot);
+              if (!geom) return null;
+              const isSelected = selectedEdgeKey === edge.edgeKey || selectedId === edge.id || selectedId === edge.from || selectedId === edge.to;
+              const isDraft = edge.status === "draft";
+              return (
+                <g
+                  key={edge.edgeKey}
+                  className={`ad-onto-edge ad-onto-edge-${edge.sourceKind}${isDraft ? " is-draft" : ""}${isSelected ? " is-selected" : ""}`}
+                  data-graph-interactive="true"
+                  data-edge-id={edge.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${edge.label}: ${edge.from} -> ${edge.to}`}
+                  onClick={() => clickEdge(edge)}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); clickEdge(edge); } }}
+                >
+                  <path d={geom.d} markerEnd="url(#onto-arrow)"/>
+                  <text x={geom.midX} y={geom.midY} textAnchor="middle" className="ad-onto-edge-label">{edge.label}</text>
+                </g>
+              );
+            });
+          })()}
 
           {/* Entity type nodes */}
           {[...layout.nodes.values()].map(({ node, x, y, w, h }) => {

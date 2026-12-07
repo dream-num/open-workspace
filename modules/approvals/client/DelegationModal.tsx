@@ -145,7 +145,7 @@ export function DelegationModal({ templates, onClose }: DelegationModalProps) {
     <Modal onClose={onClose} className="ap-modal" labelledBy={titleId}>
       <div className="ap-panel-head" style={{ marginBottom: 12 }}>
         <h2 id={titleId}>{t("approvals.delegation.title")}</h2>
-        <button type="button" aria-label={t("approvals.action.close")} onClick={onClose}>
+        <button type="button" className="ap-icon-btn" aria-label={t("approvals.action.close")} onClick={onClose}>
           <X size={18} />
         </button>
       </div>

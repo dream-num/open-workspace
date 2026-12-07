@@ -1,0 +1,363 @@
+/*
+ * Quiet AI output feedback controls, Level 0 "Report a problem" popover, and Level 3 inline
+ * non-modal feedback request bar (BP69, Requirement X, decision 0082).
+ * Uses strictly semantic GM3 --ow-* tokens for full light & dark mode parity.
+ */
+
+/* Level 2 quiet Good / Bad controls: visually muted until hovered, focused, or actively rated. */
+.ow-fb-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.ow-fb-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  opacity: 0.68;
+  transition: opacity var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+
+.ow-fb-controls:hover .ow-fb-row,
+.ow-fb-controls:focus-within .ow-fb-row,
+.ow-fb-controls.ow-fb-active .ow-fb-row {
+  opacity: 1;
+}
+
+.ow-fb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--ow-control-height-28);
+  padding: 2px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--ow-radius-pill);
+  background: transparent;
+  color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--ow-motion-duration-short) var(--ow-motion-easing),
+    border-color var(--ow-motion-duration-short) var(--ow-motion-easing),
+    color var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+
+.ow-fb-btn:hover:not(:disabled):not([aria-pressed="true"]) {
+  background: var(--ow-color-state-hover);
+  border-color: var(--ow-color-outline-variant);
+  color: var(--ow-color-on-surface);
+}
+
+.ow-fb-btn:focus-visible {
+  outline: 2px solid var(--ow-color-focus-ring);
+  outline-offset: 2px;
+  color: var(--ow-color-on-surface);
+}
+
+.ow-fb-btn[aria-pressed="true"] {
+  background: var(--ow-color-primary-container);
+  border-color: var(--ow-color-primary);
+  color: var(--ow-color-on-primary-container);
+}
+
+.ow-fb-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ow-fb-ack {
+  color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+}
+
+.ow-fb-error {
+  margin: 0;
+  color: var(--ow-color-error);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+}
+
+/* Inline Bad / Problem reason chips + optional note strip. */
+.ow-fb-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 560px;
+  padding: 10px 12px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface-container-low);
+  color: var(--ow-color-on-surface);
+}
+
+.ow-fb-panel-title {
+  margin: 0;
+  color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+}
+
+.ow-fb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ow-fb-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--ow-control-height-28);
+  padding: 2px 10px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  cursor: pointer;
+}
+
+.ow-fb-chip:hover:not(:disabled):not([aria-pressed="true"]) {
+  background: var(--ow-color-state-hover);
+  border-color: var(--ow-color-outline);
+}
+
+.ow-fb-chip:focus-visible {
+  outline: 2px solid var(--ow-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.ow-fb-chip[aria-pressed="true"] {
+  background: var(--ow-color-primary-container);
+  border-color: var(--ow-color-primary);
+  color: var(--ow-color-on-primary-container);
+  font-weight: var(--ow-font-weight-medium);
+}
+
+.ow-fb-note-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ow-fb-note {
+  box-sizing: border-box;
+  flex: 1 1 200px;
+  min-width: 0;
+  height: var(--ow-control-height-36);
+  padding: 4px 10px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  transition: border-color var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+
+.ow-fb-note:focus-visible {
+  outline: 2px solid var(--ow-color-focus-ring);
+  outline-offset: 1px;
+  border-color: var(--ow-color-primary);
+}
+
+.ow-fb-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--ow-control-height-32);
+  padding: 0 12px;
+  border: 1px solid var(--ow-color-primary);
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-primary);
+  color: var(--ow-color-on-primary);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ow-fb-submit:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ow-fb-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--ow-control-height-32);
+  padding: 0 10px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-pill);
+  background: transparent;
+  color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ow-fb-dismiss:hover:not(:disabled) {
+  background: var(--ow-color-state-hover);
+  color: var(--ow-color-on-surface);
+}
+
+/* Level 3 inline non-modal feedback request strip. */
+.ow-fb-req-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface-container-low);
+  color: var(--ow-color-on-surface);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+}
+
+.ow-fb-req-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.ow-fb-req-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--ow-color-on-surface);
+}
+
+.ow-fb-req-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ow-fb-req-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--ow-control-height-28);
+  padding: 2px 10px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ow-fb-req-btn:hover:not(:disabled) {
+  background: var(--ow-color-primary-hover);
+  border-color: var(--ow-color-primary);
+  color: var(--ow-color-primary);
+}
+
+.ow-fb-req-btn:focus-visible {
+  outline: 2px solid var(--ow-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.ow-fb-req-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ow-control-height-28);
+  height: var(--ow-control-height-28);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ow-radius-pill);
+  background: transparent;
+  color: var(--ow-color-on-surface-variant);
+  cursor: pointer;
+}
+
+.ow-fb-req-close:hover:not(:disabled) {
+  background: var(--ow-color-state-hover);
+  color: var(--ow-color-on-surface);
+}
+
+.ow-fb-req-close:focus-visible {
+  outline: 2px solid var(--ow-color-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Level 0 "Report a problem" inside "More" menus. */
+.ow-fb-more {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ow-fb-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ow-control-height-28);
+  height: var(--ow-control-height-28);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ow-radius-pill);
+  background: transparent;
+  color: var(--ow-color-on-surface-variant);
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity var(--ow-motion-duration-short) var(--ow-motion-easing),
+    background var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+
+.ow-fb-more-btn:hover,
+.ow-fb-more-btn:focus-visible,
+.ow-fb-more-btn[aria-expanded="true"] {
+  opacity: 1;
+  background: var(--ow-color-state-hover);
+  color: var(--ow-color-on-surface);
+}
+
+.ow-fb-more-btn:focus-visible {
+  outline: 2px solid var(--ow-color-focus-ring);
+  outline-offset: 2px;
+}
+
+.ow-fb-more-menu {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  min-width: 240px;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 6px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  box-shadow: var(--ow-elevation-menu);
+}
+
+.ow-fb-report-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--ow-control-height-36);
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--ow-radius-8);
+  background: transparent;
+  color: var(--ow-color-on-surface);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  text-align: start;
+  cursor: pointer;
+}
+
+.ow-fb-report-item:hover:not(:disabled) {
+  background: var(--ow-color-state-hover);
+}
+
+.ow-fb-report-item:focus-visible {
+  outline: 2px solid var(--ow-color-focus-ring);
+  outline-offset: -2px;
+}

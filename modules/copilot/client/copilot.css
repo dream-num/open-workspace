@@ -73,6 +73,8 @@
 .cp-read .cp-read-button[aria-disabled="true"] { color: var(--ow-color-on-surface-disabled); cursor: default; }
 .cp-read .cp-read-button[aria-disabled="true"]:hover { background: transparent; }
 .cp-read-status { min-width: 0; overflow-wrap: anywhere; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+.cp-turn-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.cp-copy-answer { width: 32px; height: 32px; }
 /* A tidied transcript waiting to be sent (V5): the words as said above the composer, and the way back to them. */
 .cp-tidy { display: flex; align-items: center; gap: 8px; margin: 0 16px 4px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--ow-color-surface-container);
   color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }

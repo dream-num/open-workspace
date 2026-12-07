@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
+import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { capability, useOffered } from "./availability";
@@ -123,6 +125,8 @@ export function DeckCreator() {
     {created?.applied && created.file && <div className="cp-bp-card" role="status">
       <p>{t("copilot.bp29.decks.created", { name: created.file.name, count: created.slides?.length ?? outline?.slides.length ?? 0 })}</p>
       <a className="cp-link" href={`#/d/${created.file.id}`}>{t("copilot.bp29.decks.openDeck")}</a>
+      <AiFeedbackControls outputId={created.file.id} outputKind="generated_slide"/>
+      <AiFeedbackRequestBar outputId={created.file.id} outputKind="generated_slide" featureId="office"/>
     </div>}
   </section>;
 }

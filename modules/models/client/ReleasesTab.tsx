@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useFeedbackCapabilityReady } from "@open-workspace/client-core/ai-feedback";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -52,7 +53,14 @@ export default function ReleasesTab() {
   const [guardrailMinCardConfirm, setGuardrailMinCardConfirm] = useState("");
   const [guardrailMaxEscalation, setGuardrailMaxEscalation] = useState("");
   const [guardrailMinDetailOpen, setGuardrailMinDetailOpen] = useState("");
+  const [guardrailMaxBadFeedbackPct, setGuardrailMaxBadFeedbackPct] = useState("");
   const [abEvalNote, setAbEvalNote] = useState("");
+  const feedbackRequestReady = useFeedbackCapabilityReady(["copilot", "feedbackRequest", "create"].join("."));
+  const [rolloutFeedbackOffer, setRolloutFeedbackOffer] = useState<{
+    releaseId: string;
+    releaseName: string;
+    departmentIds: string[];
+  } | null>(null);
 
   // Trained asset form
   const [assetName, setAssetName] = useState("");
@@ -190,7 +198,11 @@ export default function ReleasesTab() {
     if (!rolloutReleaseId) return;
     setBusy(true); setFailure(""); setStatusNote("");
     try {
-      await capability("models.release.rollout", {
+      const res = await capability<{
+        rollout: ReleaseRolloutRecord;
+        release: AiReleaseRecord;
+        feedbackRequestOffer?: { eligible: boolean; targetKind: string; targetId: string; targetDepartments: string[] };
+      }>("models.release.rollout", {
         releaseId: rolloutReleaseId,
         mode: rolloutMode,
         ...(rolloutMode === "department" && rolloutDeptId ? { departmentIds: [rolloutDeptId] } : {}),
@@ -208,10 +220,38 @@ export default function ReleasesTab() {
           ...(guardrailMinCardConfirm.trim() ? { minCardConfirmRate: Number(guardrailMinCardConfirm) } : {}),
           ...(guardrailMaxEscalation.trim() ? { maxEscalationRate: Number(guardrailMaxEscalation) } : {}),
           ...(guardrailMinDetailOpen.trim() ? { minDetailOpenRate: Number(guardrailMinDetailOpen) } : {}),
+          ...(guardrailMaxBadFeedbackPct.trim()
+            ? { maxBadFeedbackRate: Math.min(1, Math.max(0, Number(guardrailMaxBadFeedbackPct) / 100)) }
+            : {}),
         },
       });
+      if (res.feedbackRequestOffer?.eligible) {
+        setRolloutFeedbackOffer({
+          releaseId: res.release.id,
+          releaseName: res.release.name,
+          departmentIds: res.feedbackRequestOffer.targetDepartments ?? res.rollout.departmentIds,
+        });
+      }
       setStatusNote(t("models.releases.rolloutStarted"));
       await loadAll();
+    } catch (err) { setFailure(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function startRolloutFeedbackRequest(releaseId: string, releaseName: string, departmentIds: string[]) {
+    setBusy(true); setFailure(""); setStatusNote("");
+    try {
+      await capability("copilot.feedbackRequest.create", {
+        askerLabel: t("models.releases.feedbackDefaultAsker"),
+        targetKind: "release_rollout",
+        targetId: releaseId,
+        targetLabel: releaseName,
+        ...(departmentIds.length > 0 ? { targetDepartments: departmentIds } : {}),
+        endsAt: Date.now() + 7 * 86_400_000,
+        maxPerPerson: 3,
+      });
+      setRolloutFeedbackOffer(null);
+      setStatusNote(t("models.releases.feedbackRequestStarted"));
     } catch (err) { setFailure(errorText(err)); }
     finally { setBusy(false); }
   }
@@ -504,6 +544,19 @@ export default function ReleasesTab() {
             <span>{t("models.releases.minDetailOpenRate")}</span>
             <input type="number" step="0.01" min="0" max="1" value={guardrailMinDetailOpen} onChange={(e) => setGuardrailMinDetailOpen(e.target.value)}/>
           </label>
+          <label className="md-field">
+            <span>{t("models.releases.maxBadFeedbackRate")}</span>
+            <input
+              type="number"
+              step="1"
+              min="0"
+              max="100"
+              value={guardrailMaxBadFeedbackPct}
+              placeholder={t("models.releases.maxBadFeedbackPlaceholder")}
+              data-testid="rollout-max-bad-feedback-rate"
+              onChange={(e) => setGuardrailMaxBadFeedbackPct(e.target.value)}
+            />
+          </label>
         </div>
         <div className="ad-actions">
           <button type="submit" className="ad-button primary" disabled={busy || !rolloutReleaseId || (rolloutMode === "department" && !rolloutDeptId)}>
@@ -511,6 +564,24 @@ export default function ReleasesTab() {
           </button>
         </div>
       </form>
+      {rolloutFeedbackOffer && feedbackRequestReady && (
+        <div className="md-notice md-offer" role="region" aria-label={t("models.releases.feedbackOfferTitle")} data-testid="rollout-feedback-offer">
+          <p>{t("models.releases.feedbackOfferLead", { release: rolloutFeedbackOffer.releaseName })}</p>
+          <button
+            type="button"
+            className="ad-button primary"
+            disabled={busy}
+            data-testid="rollout-start-feedback-request"
+            onClick={() => void startRolloutFeedbackRequest(
+              rolloutFeedbackOffer.releaseId,
+              rolloutFeedbackOffer.releaseName,
+              rolloutFeedbackOffer.departmentIds,
+            )}
+          >
+            {t("models.releases.startFeedbackRequest")}
+          </button>
+        </div>
+      )}
       {rollouts.length > 0 && <table className="ad-table md-table">
         <thead><tr>
           <th>{t("models.releases.mode")}</th><th>{t("models.releases.status")}</th><th>{t("models.learning.department")}</th><th>{t("models.actions")}</th>
@@ -521,6 +592,20 @@ export default function ReleasesTab() {
           <td>{r.departmentIds.join(", ") || (r.abConfig ? t("models.releases.abMinSamplePerArm", { count: r.abConfig.minSampleSizePerArm }) : "—")}</td>
           <td className="md-row-actions">
             {r.mode === "ab" && <button type="button" className="ad-button" disabled={busy} onClick={() => void evaluateAb(r.id)}>{t("models.releases.evaluateAb")}</button>}
+            {r.status === "active" && feedbackRequestReady && (
+              <button
+                type="button"
+                className="ad-button"
+                disabled={busy}
+                data-testid="rollout-row-feedback-request"
+                onClick={() => {
+                  const rel = releases.find((item) => item.id === r.releaseId);
+                  void startRolloutFeedbackRequest(r.releaseId, rel?.name ?? r.releaseId, r.departmentIds);
+                }}
+              >
+                {t("models.releases.startFeedbackRequest")}
+              </button>
+            )}
             {r.status === "active" && <button type="button" className="ad-button" disabled={busy} onClick={() => void rollbackRelease(r.releaseId)}>{t("models.releases.rollback")}</button>}
           </td>
         </tr>)}</tbody>

@@ -173,3 +173,10 @@ div.md-row-actions { display: flex; justify-content: flex-end; gap: 8px; white-s
 .md-disclosure-dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 8px 0 0; font-size: var(--ow-font-size-13); }
 .md-disclosure-dl dt { color: var(--ow-color-on-surface-variant); font-weight: 500; }
 .md-disclosure-dl dd { margin: 0; color: var(--ow-color-on-surface); }
+/* BP69 AI output feedback dashboard & personal feedback list (GM3 tokens). */
+.md-fb-breakdown { display: flex; flex-direction: column; gap: 8px; }
+.md-fb-inline-filter { margin: 0; min-width: 180px; }
+.md-fb-candidate { display: flex; flex-direction: column; gap: 10px; }
+.md-fb-note-text { margin: 0; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.md-fb-candidate-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.md-fb-guidance-input { flex: 1 1 240px; min-width: 0; height: var(--ow-control-height-36); padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); }

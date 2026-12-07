@@ -211,8 +211,8 @@ export default function AiModels({ route }: AdminPageProps) {
   const t = useT();
   const reader = useReader();
   const [first, second] = route.split("/");
-  // The Uses tab became Features (decision 0054), and Roles is the default first tab (Part R, decision 0078).
-  const tab: Tab = first === "uses" ? "features" : (tabs as readonly string[]).includes(first) ? first as Tab : "roles";
+  // The Uses tab became Features (decision 0054), Roles is default (Part R), and feedback spike links route into Learning (BP69).
+  const tab: Tab = first === "uses" ? "features" : first === "feedback" ? "learning" : (tabs as readonly string[]).includes(first) ? first as Tab : "roles";
   const setUp = (tab === "roles" || tab === "features") && second === "setup";
   const openSetUp = (open: boolean) => { location.hash = `#/admin/p/models.ai/${tab}${open ? "/setup" : ""}`; };
   return <>

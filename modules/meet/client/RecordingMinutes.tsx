@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
+import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
+import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
@@ -109,6 +112,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
     setPending(true); setProblem(undefined);
     try {
       await callCapability(minutesDocumentCommand.id, { summary: minutes.id, expectedRevision: minutes.revision });
+      void recordImplicitFeedbackSignal(minutes.id, "inserted", "meeting_minutes");
     } catch (error) { if (mounted.current) setProblem(errorText(error)); }
     finally { if (mounted.current) { setPending(false); read.refresh(); } }
   }
@@ -117,6 +121,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
     setPending(true); setProblem(undefined);
     try {
       const file = await callCapability<{ markdown: string }>("minutes.summary.export", { summary: id });
+      void recordImplicitFeedbackSignal(id, "copied", "meeting_minutes");
       if (mounted.current) download(new Blob([file.markdown], { type: "text/markdown;charset=utf-8" }), "meeting-minutes.md");
     } catch (error) { if (mounted.current) setProblem(errorText(error)); }
     finally { if (mounted.current) setPending(false); }
@@ -180,6 +185,10 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
       {minutes.you?.proposeTodos && <button type="button" disabled={pending} onClick={() => void propose()}>{t("meet.minutes.proposeTasks")}</button>}
       {minutes.you?.shareEvidence && <EvidenceAccess key={minutes.id} minutes={minutes}/>}
       {proposed !== undefined && <p role="status">{t("meet.minutes.tasksProposed", { count: proposed })}</p>}
+      {minutes.state === "ready" && <>
+        <AiFeedbackControls outputId={minutes.id} outputKind="meeting_minutes"/>
+        <AiFeedbackRequestBar outputId={minutes.id} outputKind="meeting_minutes" featureId="minutes"/>
+      </>}
     </>}
   </section>;
 }

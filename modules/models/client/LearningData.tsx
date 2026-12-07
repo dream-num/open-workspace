@@ -12,6 +12,7 @@ import {
 import type {
   AiReleaseRecord, LearningConsentAckRecord, LearningProposalRecord, ReleaseReplayRecord, TaskReadinessCard,
 } from "@open-workspace/core/process-ops";
+import { FeedbackDashboard } from "./FeedbackDashboard";
 
 interface DeptSummary { id: string; name: string; displayPath?: string }
 interface ConnectionEntry { id: string; name: string; preset: string; enabled: boolean }
@@ -424,6 +425,9 @@ export default function LearningDataTab() {
         </table>
       )}
     </section>
+
+    {/* 0b. AI Output Feedback Quality, Level 3 Requests & Candidate Evaluation Cases (BP69, Requirement X) */}
+    <FeedbackDashboard departments={departments} />
 
     {/* 1. Capture Policy Section (with L.6 Regional Duty Confirmation Gate) */}
     <section className="ad-card md-learning-card" aria-label={t("models.learning.policyTitle")}>

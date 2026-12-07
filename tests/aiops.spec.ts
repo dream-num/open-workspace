@@ -75,7 +75,7 @@ test("correlated incidents appear on Admin Home and Alert Center with diagnosis,
     // Owner Decision A4: executing mail remediation on an unconfigured SMTP server runs real capability & live probe,
     // honestly reporting post-verification failure rather than faking success.
     await dialog.getByRole("button", { name: "Confirm & execute" }).first().click();
-    await expect(section).toContainText("Remediation executed, but post-action verification failed.");
+    await expect(section).toContainText("Remediation ran, but post-action verification did not confirm recovery.");
     await dialog.getByRole("button", { name: "Cancel" }).click();
 
     // Queue incident where live probe confirms healthy queues passes verification genuinely!
@@ -84,6 +84,7 @@ test("correlated incidents appear on Admin Home and Alert Center with diagnosis,
     });
     expect(q1.status).toBe(200);
     await page.goto("/#/admin/p/console.alerts");
+    await page.reload();
     const qRow = section.locator(`tr[data-incident-id="${q1.body.incident.id}"]`);
     await expect(qRow).toBeVisible();
     await qRow.getByRole("button", { name: "Inspect & diagnose" }).click();

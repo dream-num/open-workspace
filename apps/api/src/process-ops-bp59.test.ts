@@ -2036,4 +2036,144 @@ for (const engine of engines) {
       assert.match(k9Check.rollbacks[0]!.reason, /detail open rate/i);
       assert.ok(k9Check.rollbacks[0]!.p0Notified.includes("ada"));
     });
+
+  test(`${engine}: Part L.2 real skill/flow creation, timezone-aware rhythm detection & Part L.5 eval set hygiene`,
+    { skip: needsPostgres(engine), timeout: 90_000 }, async (context) => {
+      const ws = await setupWorkspace(context, engine);
+      const { ada, bob, carol, ok, database, sales, eng } = ws;
+
+      // 1. Timezone-aware rhythm detection: configure Bob's timezone as Asia/Tokyo (UTC+9), then record 4 runs at
+      //    Sunday 23:00 UTC (which is Monday 08:00 JST!) -> must detect Monday rhythm, NOT Sunday!
+      await ok("localization.preferences.update", {
+        changes: { timeZone: { value: "Asia/Tokyo", expectedVersion: 0 } },
+      }, bob);
+      // 4 consecutive Sundays at 23:00 UTC -> Mondays 08:00 Asia/Tokyo
+      const firstSun23Utc = Date.UTC(2026, 9, 4, 23, 0, 0); // 2026-10-04 Sun 23:00 UTC = 2026-10-05 Mon 08:00 JST
+      for (let w = 0; w < 4; w++) {
+        await database.learning.addCapture({
+          id: `jst-mon-${w}`,
+          workspace: "default",
+          userId: "bob",
+          departmentId: sales.id,
+          kind: "trajectory",
+          app: "drive",
+          captureMode: "structure_only",
+          outcome: "accepted",
+          capabilityIds: ["drive.file.list"],
+          objectTypes: ["Tokyo Monday Briefing"],
+          approvals: [],
+          timings: { startedAt: firstSun23Utc + w * 7 * 86_400_000, endedAt: firstSun23Utc + w * 7 * 86_400_000 + 1000, durationMs: 1000 },
+          audience: "private",
+          sensitivityLabels: [],
+          deletedSinceCapture: false,
+          createdAt: firstSun23Utc + w * 7 * 86_400_000,
+        });
+      }
+      const scanBob = await ok<{ created: LearningProposalRecord[] }>("models.learning.proposals.scan", { targetScope: "personal" }, bob);
+      const jstFlowProp = scanBob.created.find((p) => p.kind === "flow" && p.title.includes("Tokyo Monday Briefing"));
+      assert.ok(jstFlowProp, `Expected flow proposal for Tokyo Monday Briefing: ${JSON.stringify(scanBob.created)}`);
+      assert.match(jstFlowProp!.title, /Monday/, "Sunday 23:00 UTC in Asia/Tokyo must be detected as Monday");
+      assert.equal(jstFlowProp!.draftPayload.weekday, "Monday");
+      assert.equal(jstFlowProp!.draftPayload.timeZone, "Asia/Tokyo");
+      assert.equal(jstFlowProp!.draftPayload.schedule, "FREQ=WEEKLY;BYDAY=MO");
+
+      // 2. Accepting flow proposal persists a real DISABLED draft flow via automation.flow.create & returns flowId + flowUrl!
+      const decidedFlow = await ok<{
+        flowId?: string;
+        flowUrl?: string;
+        draftedFlow?: { id?: string; enabled?: boolean; flowUrl?: string };
+      }>("models.learning.proposals.decide", { id: jstFlowProp!.id, decision: "accept" }, bob);
+      assert.ok(decidedFlow.flowId, `Accepting flow proposal must create a real flowId: ${JSON.stringify(decidedFlow)}`);
+      assert.equal(decidedFlow.flowUrl, `#/flows/f/${encodeURIComponent(decidedFlow.flowId!)}`);
+      const persistedFlow = await ok<{ id: string; enabled: boolean }>("automation.flow.get", { id: decidedFlow.flowId! }, bob);
+      assert.equal(persistedFlow.id, decidedFlow.flowId);
+      assert.equal(persistedFlow.enabled, false, "Accepted flow proposal must be saved disabled (enabled: false)");
+
+      // 3. Accepting personal & organization skill proposals creates (and publishes for org) real Copilot skills!
+      const bobSkillProp = scanBob.created.find((p) => p.kind === "skill" && p.title.includes("Tokyo Monday Briefing"));
+      assert.ok(bobSkillProp, "Expected personal skill proposal from 4 repeated confirmed trajectories");
+      const decidedPersonalSkill = await ok<{ createdSkillId?: string }>(
+        "models.learning.proposals.decide", { id: bobSkillProp!.id, decision: "accept" }, bob,
+      );
+      assert.ok(decidedPersonalSkill.createdSkillId, "Accepting personal skill proposal must create a real skill via copilot.skill.create");
+      const personalSkillGot = await ok<{ id: string; scope: string }>("copilot.skill.get", { id: decidedPersonalSkill.createdSkillId! }, bob);
+      assert.equal(personalSkillGot.scope, "personal");
+
+      // Org skill proposal (>=2 distinct users) -> accepting creates & publishes an organization skill!
+      const tNow = Date.now();
+      for (const [idx, uid, deptId] of [[0, "bob", sales.id], [1, "bob", sales.id], [2, "bob", sales.id], [3, "carol", eng.id], [4, "carol", eng.id]] as const) {
+        await database.learning.addCapture({
+          id: `org-skill-cap-${idx}-${tNow}`,
+          workspace: "default",
+          userId: uid,
+          departmentId: deptId,
+          kind: "trajectory",
+          app: "drive",
+          captureMode: "structure_only",
+          outcome: "accepted",
+          capabilityIds: ["drive.file.list"],
+          objectTypes: ["Org Quarterly Close"],
+          approvals: [],
+          timings: { startedAt: tNow, endedAt: tNow + 100, durationMs: 100 },
+          audience: "org_wide",
+          sensitivityLabels: [],
+          deletedSinceCapture: false,
+          createdAt: tNow,
+        });
+      }
+      const orgScan = await ok<{ created: LearningProposalRecord[] }>("models.learning.proposals.scan", { targetScope: "organization" }, ada);
+      const orgSkillProp = orgScan.created.find((p) => p.kind === "skill" && p.title.includes("Org Quarterly Close"));
+      assert.ok(orgSkillProp, "Expected org skill proposal across bob & carol");
+      const decidedOrgSkill = await ok<{ createdSkillId?: string; publishedSkillId?: string }>(
+        "models.learning.proposals.decide", { id: orgSkillProp!.id, decision: "accept" }, ada,
+      );
+      assert.ok(decidedOrgSkill.publishedSkillId, "Accepting org skill proposal must publish via copilot.skill.publish");
+      const orgSkillGot = await ok<{ id: string; scope: string }>("copilot.skill.get", { id: decidedOrgSkill.publishedSkillId! }, ada);
+      assert.equal(orgSkillGot.scope, "organization");
+
+      // 4. Part L.5 Eval Set Hygiene: eval_set requires human-curated / human-edited / human-approved items and
+      //    NEVER auto-draws uncurated raw model outputs (`outcome: "accepted"` or `"rejected"`).
+      await ok("models.learning.policy.set", {
+        scopeType: "department",
+        scopeId: sales.id,
+        app: "*",
+        structureCapture: true,
+        contentCapture: true,
+        regionalDutiesConfirmed: true,
+      }, ada);
+      const rawAccepted = await ok<{ id: string }>("models.learning.capture.record", {
+        kind: "ai_outcome",
+        app: "copilot",
+        outcome: "accepted",
+        audience: "org_wide",
+        content: { prompt: "Summarize raw uncurated output", answer: "UNCURATED_RAW_MODEL_OUTPUT" },
+      }, bob);
+      const rawRejected = await ok<{ id: string }>("models.learning.capture.record", {
+        kind: "ai_outcome",
+        app: "copilot",
+        outcome: "rejected",
+        audience: "org_wide",
+        content: { prompt: "Bad draft", answer: "REJECTED_RAW_MODEL_OUTPUT" },
+      }, bob);
+      const humanEdited = await ok<{ id: string }>("models.learning.capture.record", {
+        kind: "ai_outcome",
+        app: "copilot",
+        outcome: "edited",
+        audience: "org_wide",
+        content: { prompt: "Draft customer reply", draft: "Initial draft", edited: "HUMAN_CURATED_GOLD_REPLY" },
+      }, bob);
+
+      const evalDef = await ok<{ id: string }>("models.learning.dataset.create", {
+        name: "Strict L.5 Eval Set",
+        kinds: ["eval_set"],
+        departments: [sales.id],
+      }, ada);
+      const evalBuilt = await ok<{ id: string }>("models.learning.release.build", { datasetId: evalDef.id }, ada);
+      const evalSamples = (await ok<{ samples: Array<{ captureId?: string; payload: { expected?: string } }> }>(
+        "models.learning.sample.list", { releaseId: evalBuilt.id }, ada,
+      )).samples;
+      assert.ok(evalSamples.some((s) => s.captureId === humanEdited.id), "Human-edited curated item must be admitted to eval_set");
+      assert.ok(!evalSamples.some((s) => s.captureId === rawAccepted.id), "Part L.5: uncurated raw 'accepted' model output must NEVER enter eval_set");
+      assert.ok(!evalSamples.some((s) => s.captureId === rawRejected.id), "Part L.5: raw 'rejected' model output must NEVER enter eval_set");
+    });
 }

@@ -436,8 +436,10 @@ function buildSampleFromCapture(capture: LearningCapture, targetKind: LearningDa
   }
 
   if (targetKind === "eval_set") {
-    // Evaluation sets can be drawn from any capture kind.
-    if (hasContent && content?.edited) {
+    // Part L.5 evaluation-set hygiene: require human-curated (admin cited_qa / org_style),
+    // human-edited (`outcome === "edited"` with curated `edited` text), or explicitly human-approved items.
+    // Never auto-draw uncurated raw model outputs (`accepted`/`rejected`/`retried`/`declined`/`undone`).
+    if (capture.outcome === "edited" && hasContent && content?.edited) {
       const promptText = content.prompt?.trim() || `Improve draft for ${objSummary} in ${capture.app}.`;
       return {
         format: "trl_sft",
@@ -446,32 +448,64 @@ function buildSampleFromCapture(capture: LearningCapture, targetKind: LearningDa
           { role: "assistant", content: content.edited },
         ],
         expected: content.edited,
-        metadata: { captureId: capture.id, sourceKind: capture.kind },
+        metadata: { captureId: capture.id, sourceKind: capture.kind, curatedBy: "human_edit" },
       };
     }
-    if (hasContent && content?.answer) {
-      const promptText = content.prompt ?? content.question ?? `Answer request in ${capture.app}.`;
+    if (capture.kind === "cited_qa" && hasContent && content?.question && content?.answer) {
+      return {
+        format: "trl_sft",
+        messages: [
+          { role: "user", content: content.question },
+          { role: "assistant", content: content.answer },
+        ],
+        expected: content.answer,
+        metadata: { captureId: capture.id, sourceKind: capture.kind, curatedBy: "admin_curated_qa" },
+      };
+    }
+    if (capture.kind === "org_style" && hasContent && content?.documentText) {
+      const title = content.templateTitle?.trim() || `Organization ${capture.app} template`;
+      return {
+        format: "trl_sft",
+        messages: [
+          { role: "user", content: `Draft in organization style: ${title}` },
+          { role: "assistant", content: content.documentText },
+        ],
+        expected: content.documentText,
+        metadata: { captureId: capture.id, sourceKind: capture.kind, curatedBy: "admin_curated_style" },
+      };
+    }
+    const explicitlyHumanApproved = capture.outcome === "approved" && (
+      capture.approvals.some((a) => a.decision === "approved")
+      || Boolean(content?.approvedCapability)
+    );
+    if (explicitlyHumanApproved) {
+      if (hasContent && content?.answer) {
+        const promptText = content.prompt ?? content.question ?? `Answer request in ${capture.app}.`;
+        return {
+          format: "trl_sft",
+          messages: [
+            { role: "user", content: promptText },
+            { role: "assistant", content: content.answer },
+          ],
+          expected: content.answer,
+          metadata: { captureId: capture.id, sourceKind: capture.kind, curatedBy: "human_approval" },
+        };
+      }
+      const promptText = `Select approved capabilities for ${capture.app} on ${objSummary}.`;
+      const expected = content?.approvedCapability
+        ? `Execute approved capability: ${content.approvedCapability}`
+        : `Capabilities: ${capSummary} (approved)`;
       return {
         format: "trl_sft",
         messages: [
           { role: "user", content: promptText },
-          { role: "assistant", content: content.answer },
+          { role: "assistant", content: expected },
         ],
-        expected: content.answer,
-        metadata: { captureId: capture.id, sourceKind: capture.kind },
+        expected,
+        metadata: { captureId: capture.id, sourceKind: capture.kind, capabilityIds: capture.capabilityIds, curatedBy: "human_approval" },
       };
     }
-    const promptText = `Select capabilities for ${capture.app} on ${objSummary}.`;
-    const expected = `Capabilities: ${capSummary} (${capture.outcome})`;
-    return {
-      format: "trl_sft",
-      messages: [
-        { role: "user", content: promptText },
-        { role: "assistant", content: expected },
-      ],
-      expected,
-      metadata: { captureId: capture.id, sourceKind: capture.kind, capabilityIds: capture.capabilityIds },
-    };
+    return undefined;
   }
 
   return undefined;
@@ -2010,11 +2044,11 @@ export function createLearningService(options: LearningServiceOptions): Learning
         }
       }
 
-      // 2. Pull live cited Q&A candidates from Knowledge Graph if `cited_qa` or `eval_set` requested
-      //    and dataset.apps allows knowledge/drive (or is unfiltered). Respects period bounds and contributor erasure/opt-out.
+      // 2. Pull live cited Q&A candidates from Knowledge Graph ONLY when `cited_qa` is requested
+      //    (Part L.5: `eval_set` requires human-curated / human-approved items and never auto-draws uncurated Knowledge Graph items).
       const ontologyPort = ontology?.();
       const allowKnowledgeSource = !dataset.apps.length || dataset.apps.includes("knowledge") || dataset.apps.includes("drive");
-      if (allowKnowledgeSource && (dataset.kinds.includes("cited_qa") || dataset.kinds.includes("eval_set")) && ontologyPort?.citedQaCandidates) {
+      if (allowKnowledgeSource && dataset.kinds.includes("cited_qa") && ontologyPort?.citedQaCandidates) {
         const candidates = await ontologyPort.citedQaCandidates(context, { departments: [...allowedDepartmentIds], limit: 100 });
         for (const qa of candidates) {
           if (dataset.periodStart !== undefined && qa.createdAt < dataset.periodStart) continue;
@@ -2037,7 +2071,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
           if (qaCitBlocked === "hold_or_deleted") { stats.excludedByHoldOrDeletion++; continue; }
           if (qaCitBlocked === "sensitivity") { stats.excludedBySensitivity++; continue; }
 
-          const targetKind: LearningDatasetKind = dataset.kinds.includes("cited_qa") ? "cited_qa" : "eval_set";
+          const targetKind: LearningDatasetKind = "cited_qa";
           const rawPayload: LearningSamplePayload = {
             format: "trl_sft",
             messages: [

@@ -23,6 +23,7 @@ import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { LearningCapturePort } from "@open-workspace/server-core/learning";
+import type { LocalizationService } from "@open-workspace/server-core/localization";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { getMinimumGroupSize, smallGroupMessage, type MinimumGroupSizeService } from "@open-workspace/server-core/privacy";
@@ -47,6 +48,48 @@ import type { ModelsRepository } from "./repository.ts";
 
 const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
 const WEEKDAY_RRULE = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"] as const;
+const WEEKDAY_SHORT_INDEX: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+/** Computes the local weekday (0=Sun..6=Sat) and calendar day key (`YYYY-MM-DD`) in an IANA time zone (Part L.2). */
+function localDayAndWeekday(timestampMs: number, timeZone: string): { weekday: number; dayKey: string } {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      weekday: "short",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date(timestampMs));
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+    const weekday = WEEKDAY_SHORT_INDEX[get("weekday")];
+    const year = get("year");
+    const month = get("month");
+    const day = get("day");
+    if (weekday !== undefined && year && month && day) {
+      return { weekday, dayKey: `${year}-${month}-${day}` };
+    }
+  } catch {
+    // Invalid time zone string: fall through cleanly to UTC.
+  }
+  const dt = new Date(timestampMs);
+  return {
+    weekday: dt.getUTCDay(),
+    dayKey: `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`,
+  };
+}
+
+function cronDayFromProposal(draftPayload: Record<string, unknown>): number {
+  const weekday = typeof draftPayload.weekday === "string" ? draftPayload.weekday : "";
+  const byName = WEEKDAY_NAMES.findIndex((name) => name.toLowerCase() === weekday.toLowerCase());
+  if (byName >= 0) return byName;
+  const schedule = typeof draftPayload.schedule === "string" ? draftPayload.schedule : "";
+  const match = /BYDAY=(SU|MO|TU|WE|TH|FR|SA)/i.exec(schedule);
+  if (match) {
+    const idx = WEEKDAY_RRULE.findIndex((code) => code === match[1]!.toUpperCase());
+    if (idx >= 0) return idx;
+  }
+  return 1; // Monday default
+}
 
 const adminBase = {
   version: 1,
@@ -105,6 +148,7 @@ export interface LearningLoopOptions {
   capabilitiesRegistry?: () => CapabilityRegistry | undefined;
   capturePort?: LearningCapturePort;
   emergencyStop?: () => EmergencyStopPort | undefined;
+  localization?: LocalizationService;
   now?: () => number;
 }
 
@@ -126,6 +170,7 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
     capabilitiesRegistry,
     capturePort,
     emergencyStop,
+    localization,
   } = options;
   const now = options.now ?? Date.now;
 
@@ -425,15 +470,17 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       }
 
       // 2. Detect repeated rhythmic weekly sequences (e.g. same report assembled 4 Mondays running!) -> P2 Flow proposal
+      //    Uses the person's configured IANA time zone (fallback UTC) rather than hardcoded UTC day boundaries (Part L.2).
       if (scope === "personal" && targetUserId) {
+        const resolvedLoc = localization
+          ? await localization.resolve({ workspace: context.workspace, user: targetUserId }).catch(() => undefined)
+          : undefined;
+        const userTimeZone = resolvedLoc?.timeZone ?? context.localization?.timeZone ?? "UTC";
         const flowThreshold = 4 + declinesByKind.flow * 2;
         const rhythmGroups = new Map<string, { weekday: number; app: string; label: string; capabilityIds: string[]; weeks: Set<string>; count: number }>();
         for (const c of confirmed) {
           const caps = c.capabilityIds.length > 0 ? c.capabilityIds : [`${c.app}.run`];
-          const dt = new Date(c.createdAt);
-          const weekday = dt.getUTCDay();
-          // Distinct calendar date (YYYY-MM-DD) ensures 4 separate weekly runs on the same weekday!
-          const dayKey = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+          const { weekday, dayKey } = localDayAndWeekday(c.createdAt, userTimeZone);
           const label = c.objectTypes[0] ?? `${c.app} report`;
           const key = `flow:wd${weekday}:${c.app}:${caps.join("->")}:${label}`;
           const g = rhythmGroups.get(key) ?? { weekday, app: c.app, label, capabilityIds: caps, weeks: new Set<string>(), count: 0 };
@@ -459,6 +506,7 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
             draftPayload: {
               priority: "P2",
               weekday: weekdayName,
+              timeZone: userTimeZone,
               schedule: `FREQ=WEEKLY;BYDAY=${rruleDay}`,
               app: group.app,
               label: group.label,
@@ -585,7 +633,7 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
         { act: "approve", resource: "models.learning", target: "id" },
         { act: "decline", resource: "models.learning", target: "id" },
       ],
-      description: "Accepts or declines a fast-loop skill or flow proposal (L.2). Accepting a skill proposal drafts it via copilot.skill.draft; accepting a flow proposal drafts it via automation.flow.draft for the person to save and enable; declining reduces future frequency for that kind.",
+      description: "Accepts or declines a fast-loop skill or flow proposal (L.2). Accepting a skill proposal creates (and for organization scope, publishes) the skill via copilot.skill.create / copilot.skill.publish; accepting a flow proposal saves a disabled draft flow via automation.flow.create and returns its flowId and Flows editor link; declining reduces future frequency for that kind.",
       input: {
         type: "object",
         additionalProperties: false,
@@ -601,7 +649,11 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
         required: ["proposal"],
         properties: {
           proposal: { type: "object" },
+          createdSkillId: { type: "string" },
+          publishedSkillId: { type: "string" },
           draftedSkill: { type: "object" },
+          flowId: { type: "string" },
+          flowUrl: { type: "string" },
           draftedFlow: { type: "object" },
         },
       },
@@ -632,50 +684,135 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       };
       await processOpsRepository.putProposal(updated);
 
+      let createdSkillId: string | undefined;
+      let publishedSkillId: string | undefined;
       let draftedSkill: Record<string, unknown> | undefined;
+      let flowId: string | undefined;
+      let flowUrl: string | undefined;
       let draftedFlow: Record<string, unknown> | undefined;
 
       if (input.decision === "accept") {
         const registry = capabilitiesRegistry?.();
+        const defs = registry?.definitions() ?? [];
+        const hasCap = (id: string) => defs.some((d) => d.id === id);
         const promptDesc = String(existing.draftPayload.description ?? existing.description ?? existing.title);
+        const caps = Array.isArray(existing.draftPayload.capabilityIds) ? existing.draftPayload.capabilityIds as string[] : [];
+
         if (existing.kind === "skill") {
-          let viaCap: unknown;
-          if (registry?.definitions().some((d) => d.id === "copilot.skill.draft")) {
-            viaCap = await registry.execute("copilot.skill.draft", { description: promptDesc }, context).catch(() => undefined);
+          let skillName = existing.title.replace(/^Turn repeated "/i, "").replace(/" workflow into a skill$/i, "").trim().slice(0, 80) || "Learned skill";
+          let skillDesc = promptDesc.slice(0, 200);
+          let skillInstructions = `# ${existing.title}\n\nFollow the confirmed steps:\n${caps.map((c, i) => `${i + 1}. Call \`${c}\`.`).join("\n") || "1. Complete the workflow consistently."}\n`;
+
+          if (hasCap("copilot.skill.draft")) {
+            const viaDraft = await registry!.execute("copilot.skill.draft", { description: promptDesc }, context).catch(() => undefined);
+            if (viaDraft && typeof viaDraft === "object") {
+              const d = viaDraft as Record<string, unknown>;
+              if (typeof d.name === "string" && d.name.trim()) skillName = d.name.trim().slice(0, 80);
+              if (typeof d.description === "string" && d.description.trim()) skillDesc = d.description.trim().slice(0, 200);
+              if (typeof d.instructions === "string" && d.instructions.trim()) skillInstructions = d.instructions.trim();
+            }
           }
-          if (viaCap && typeof viaCap === "object") {
-            draftedSkill = viaCap as Record<string, unknown>;
-          } else {
+
+          if (hasCap("copilot.skill.create")) {
+            const created = await registry!.execute(
+              "copilot.skill.create",
+              { name: skillName, description: skillDesc, instructions: skillInstructions },
+              context,
+            ).catch(() => undefined) as Record<string, unknown> | undefined;
+            if (created && typeof created.id === "string") {
+              createdSkillId = created.id;
+              let finalSkill: Record<string, unknown> = created;
+              if (existing.targetScope === "organization" && hasCap("copilot.skill.publish")) {
+                const published = await registry!.execute("copilot.skill.publish", { id: created.id }, context).catch(() => undefined) as Record<string, unknown> | undefined;
+                if (published && typeof published.id === "string") {
+                  publishedSkillId = published.id;
+                  createdSkillId = published.id;
+                  finalSkill = published;
+                }
+              }
+              draftedSkill = {
+                ...finalSkill,
+                id: createdSkillId,
+                scope: existing.targetScope,
+                source: publishedSkillId ? "copilot.skill.publish" : "copilot.skill.create",
+                ...(publishedSkillId ? { published: true } : {}),
+              };
+            }
+          }
+
+          if (!draftedSkill) {
             const slug = existing.patternKey.replace(/[^a-z0-9-]+/gi, "-").replace(/^-|-$/g, "").toLowerCase().slice(0, 48) || "learned-skill";
-            const caps = Array.isArray(existing.draftPayload.capabilityIds) ? existing.draftPayload.capabilityIds as string[] : [];
             draftedSkill = {
               source: "copilot.skill.draft",
               name: slug,
-              title: existing.title,
-              description: promptDesc,
-              instructions: `# ${existing.title}\n\nFollow the confirmed steps:\n${caps.map((c, i) => `${i + 1}. Call \`${c}\`.`).join("\n") || "1. Complete the workflow consistently."}\n`,
+              title: skillName,
+              description: skillDesc,
+              instructions: skillInstructions,
               scope: existing.targetScope,
             };
           }
         } else {
-          let viaCap: unknown;
-          if (registry?.definitions().some((d) => d.id === "automation.flow.draft")) {
-            viaCap = await registry.execute("automation.flow.draft", { description: promptDesc }, context).catch(() => undefined);
+          const cronDay = cronDayFromProposal(existing.draftPayload);
+          const flowSlug = existing.patternKey.replace(/[^a-z0-9-]+/gi, "-").replace(/^-|-$/g, "").toLowerCase().slice(0, 48) || "learned-flow";
+          const flowTitle = existing.title.slice(0, 120);
+          const validSteps = caps
+            .map((capId) => defs.find((d) => d.id === capId && d.channels.includes("automation")))
+            .filter((d): d is CapabilityDefinition => Boolean(d))
+            .map((def, idx) => ({
+              [`step_${idx + 1}`]: {
+                call: `${def.id}:${def.version}@default`,
+                with: {},
+              },
+            }));
+
+          let definition: Record<string, unknown> = {
+            document: {
+              dsl: "1.0.0",
+              namespace: context.workspace,
+              name: flowSlug,
+              version: "1.0.0",
+              title: flowTitle,
+              summary: promptDesc.slice(0, 500),
+            },
+            schedule: { cron: `0 9 * * ${cronDay}` },
+            do: validSteps,
+          };
+
+          if (hasCap("automation.flow.draft")) {
+            const viaDraft = await registry!.execute("automation.flow.draft", { description: promptDesc }, context).catch(() => undefined);
+            if (viaDraft && typeof viaDraft === "object") {
+              const maybeDef = (viaDraft as Record<string, unknown>).definition;
+              if (maybeDef && typeof maybeDef === "object" && "document" in maybeDef && "do" in maybeDef) {
+                definition = maybeDef as Record<string, unknown>;
+              }
+            }
           }
-          if (viaCap && typeof viaCap === "object") {
-            draftedFlow = viaCap as Record<string, unknown>;
-          } else {
-            const caps = Array.isArray(existing.draftPayload.capabilityIds) ? existing.draftPayload.capabilityIds as string[] : ["drive.file.list"];
-            const schedule = typeof existing.draftPayload.schedule === "string" ? existing.draftPayload.schedule : "FREQ=WEEKLY;BYDAY=MO";
+
+          if (hasCap("automation.flow.create")) {
+            const created = await registry!.execute(
+              "automation.flow.create",
+              { name: flowTitle, definition },
+              context,
+            ).catch(() => undefined) as Record<string, unknown> | undefined;
+            if (created && typeof created.id === "string") {
+              flowId = created.id;
+              flowUrl = `#/flows/f/${encodeURIComponent(flowId)}`;
+              draftedFlow = {
+                id: flowId,
+                flowUrl,
+                name: typeof created.name === "string" ? created.name : flowTitle,
+                enabled: false,
+                source: "automation.flow.create",
+                definition: created.definition ?? definition,
+              };
+            }
+          }
+
+          if (!draftedFlow) {
             draftedFlow = {
               source: "automation.flow.draft",
               enabled: false,
-              definition: {
-                name: existing.title,
-                description: promptDesc,
-                starter: { kind: "schedule", recurrence: schedule },
-                steps: caps.map((capability, idx) => ({ id: `step-${idx + 1}`, capability })),
-              },
+              definition,
             };
           }
         }
@@ -704,7 +841,11 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
 
       return {
         proposal: updated,
+        ...(createdSkillId ? { createdSkillId } : {}),
+        ...(publishedSkillId ? { publishedSkillId } : {}),
         ...(draftedSkill ? { draftedSkill } : {}),
+        ...(flowId ? { flowId } : {}),
+        ...(flowUrl ? { flowUrl } : {}),
         ...(draftedFlow ? { draftedFlow } : {}),
       };
     }, proposalAvailability),

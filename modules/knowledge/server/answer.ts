@@ -159,7 +159,7 @@ export function knowledgeAnswers(
         }
       }
 
-      if (!requested && !facts.length && options?.bitemporal?.()) {
+      if (!shared && !requested && !facts.length && options?.bitemporal?.()) {
         const factData = await options.bitemporal()!.factsForQuery(question, context, window, passages.map(p => p.resource));
         facts = factData.facts;
         if (factData.conflicts.length) {

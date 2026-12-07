@@ -126,23 +126,37 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       for (const ref of resources) {
         if (!current(ref, context.workspace)) continue;
         const versions = await store.fileVersions(context.workspace, ref.id);
-        if (!versions.length) {
-          result.set(ref.id, "all");
-        } else {
-          const retained = new Set<string>();
-          for (const v of versions) {
-            retained.add(v.id);
-            retained.add(String(v.versionNumber));
-            retained.add(String(v.contentRevision));
-            retained.add(String(v.createdAt));
-          }
-          // Current revision is always retained alongside explicit file versions.
-          const saved = await metadata(ref);
-          if (saved) retained.add(saved.revision);
-          result.set(ref.id, retained);
+        const retained = new Set<string>();
+        for (const v of versions) {
+          retained.add(v.id);
+          retained.add(String(v.versionNumber));
+          retained.add(String(v.contentRevision));
         }
+        // Fail closed when file_versions is empty: only the current revision is considered retained.
+        const saved = await metadata(ref);
+        if (saved) {
+          retained.add(saved.revision);
+          retained.add(String(contentRevision(saved.file)));
+        }
+        result.set(ref.id, retained);
       }
       return result;
+    },
+    async editableResources(context, resources) {
+      const ids = resources.filter(ref => current(ref, context.workspace)).map(ref => ref.id);
+      if (!ids.length) return new Set<string>();
+      const catalog = await store.catalog(context.workspace, ids);
+      const visible = await access.reach(callerOf(context), catalog);
+      const entries = new Map(catalog.map(file => [file.id, file]));
+      const shielded = await access.protectedIds(context.workspace, catalog);
+      const editable = new Set<string>();
+      for (const id of new Set(ids)) {
+        const file = entries.get(id);
+        const reach = visible.get(id);
+        if (!file || !reach || isTrashed(catalog, file) || shielded.has(id)) continue;
+        if (reach.capabilities.canEdit) editable.add(id);
+      }
+      return editable;
     },
     async readableRevisions(context, resources, mode) {
       // Reach uses the listing's live grants and shared-drive rules. Every candidate's real ancestors

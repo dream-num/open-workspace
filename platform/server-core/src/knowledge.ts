@@ -35,6 +35,11 @@ export interface IndexedSource extends PassageSource {
    * Returns a map from resource key (`resource.id`) to either `"all"` or the set of currently retained version IDs.
    */
   retainedVersions?(context: ExecutionContext, resources: readonly ResourceRef[]): Promise<ReadonlyMap<string, ReadonlySet<string> | "all">>;
+  /**
+   * Optional current write/edit check for asserting or modifying facts backed by a resource (BP68 U.1/U.4).
+   * Returns the set of resource IDs the caller currently holds edit permission on (excluding trashed or protected resources).
+   */
+  editableResources?(context: ExecutionContext, resources: readonly ResourceRef[]): Promise<ReadonlySet<string>>;
   events: readonly string[];
   /** Supported containers and their containing places. Checks only identifiers, never opening their content. */
   indexingPlace?: { type: string; ancestors(place: ResourceRef): Promise<ResourceRef[] | undefined> };

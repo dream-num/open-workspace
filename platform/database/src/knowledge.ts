@@ -191,9 +191,15 @@ export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, en
       const docVersion = index ? (index.documentVersion ?? index.revision ?? index.passages[0]?.passage.revision ?? null) : null;
       const versionValidFrom = index ? (index.updatedAt ?? index.passages[0]?.passage.updatedAt ?? Date.now()) : Date.now();
       const recordedAt = index?.recordedAt ?? Date.now();
+      const isProtected = Boolean(index?.revision?.endsWith(":protected"));
       if (index && schema.versions) {
-        const prevUpdatedAt = owner?.passage_updated_at != null ? Number(owner.passage_updated_at) : versionValidFrom;
-        await archivePreviousPassages(tx, resource.workspace, coordinates[1], docVersion, versionValidFrom, prevUpdatedAt);
+        if (isProtected) {
+          // Purge all historical body passages when a file becomes protected/shielded (Finding #5).
+          await tx.write("DELETE FROM knowledge_passage_versions WHERE workspace_id=$1 AND resource_key=$2", coordinates);
+        } else {
+          const prevUpdatedAt = owner?.passage_updated_at != null ? Number(owner.passage_updated_at) : versionValidFrom;
+          await archivePreviousPassages(tx, resource.workspace, coordinates[1], docVersion, versionValidFrom, prevUpdatedAt);
+        }
       }
       if (index?.delta) {
         if (owner.source_checkpoint !== index.delta.previous) return false;
@@ -221,8 +227,8 @@ export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, en
       const revision = index?.extractionRevision ?? null;
       const sameRevision = revision !== null && owner.extraction_revision === revision;
       const reservation = sameRevision ? Number(owner.extraction_generation) : generation;
-      if (index && owner.extracted_revision != null && !sameRevision) await dropFactsOf(tx, resource, "model");
-      if (index?.citedFacts) await dropFactsOf(tx, resource, "citedModule");
+      if (index && owner.extracted_revision != null && !sameRevision) await dropFactsOf(tx, resource, "model", schema.facts);
+      if (index?.citedFacts) await dropFactsOf(tx, resource, "citedModule", schema.facts);
       await tx.write(`UPDATE knowledge_resources SET module=$3, extraction_revision=$4, extraction_generation=$5,
         extracted_revision=$6, search_version=$7, projection_version=$7, passage_revision=$8, passage_updated_at=$9, source_checkpoint=$10, term_counts=$11
         WHERE workspace_id=$1 AND resource_key=$2`, [...coordinates, index?.module ?? null, revision, revision === null ? null : reservation,
@@ -260,7 +266,8 @@ export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, en
     }),
     forgetExtractions: (workspace, module) => sql.atomically(async tx => {
       const generation = await tick(tx, workspace);
-      await forgetExtractions(tx, workspace, module, generation);
+      const schema = await checkBitemporalSchema(tx);
+      await forgetExtractions(tx, workspace, module, generation, schema.facts);
     }),
     async extractionGeneration(resource, revision) {
       const [row] = await sql.rows(`SELECT extraction_generation FROM knowledge_resources WHERE workspace_id=$1 AND resource_key=$2
@@ -269,13 +276,14 @@ export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, en
     },
     replaceExtraction: (resource, generation, revision, facts) => sql.atomically(async tx => {
       const coordinates = [resource.workspace, resourceKey(resource), generation, revision];
+      const schema = await checkBitemporalSchema(tx);
       await tx.write("UPDATE knowledge_epochs SET generation=generation+1 WHERE workspace_id=$1", [resource.workspace]);
       const claimed = await tx.rows(`UPDATE knowledge_resources SET extracted_revision=$4 WHERE workspace_id=$1 AND resource_key=$2
         AND extraction_generation=$3 AND extraction_revision=$4 AND extracted_revision IS NULL
         AND EXISTS (SELECT 1 FROM knowledge_passages p WHERE p.workspace_id=$1 AND p.resource_key=$2) RETURNING module`, coordinates);
       if (!claimed.length) return;
-      await dropFactsOf(tx, resource, "model");
-      await addFacts(tx, resource, facts);
+      await dropFactsOf(tx, resource, "model", schema.facts);
+      await addFacts(tx, resource, facts, Date.now(), schema.facts);
     }),
     async passage(workspace, id) {
       const [row] = await sql.rows(`SELECT p.passage,m.passage_revision,m.passage_updated_at FROM knowledge_passages p ${resourceJoin} WHERE p.workspace_id=$1 AND p.id=$2`, [workspace, id]);
@@ -303,7 +311,7 @@ export function knowledgeRepository(rootSql: IndexSql, search: SearchDialect, en
         const placeFilter = place ? " AND resource_key IN (SELECT resource_key FROM knowledge_places WHERE workspace_id=$1 AND place=$3)" : "";
         await tx.write("DELETE FROM knowledge_passages WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
         if (schema.versions) await tx.write("DELETE FROM knowledge_passage_versions WHERE workspace_id=$1 AND module=$2" + placeFilter, place ? args : args.slice(0, 2));
-        await dropFactsIn(tx, workspace, module, place);
+        await dropFactsIn(tx, workspace, module, place, schema.facts);
         const scopeArgs = place ? args : args.slice(0, 2);
         await tx.write(`UPDATE knowledge_resources SET term_counts=NULL,source_checkpoint=NULL,passage_revision=NULL,passage_updated_at=NULL,extraction_revision=NULL, extracted_revision=NULL, search_version=$${scopeArgs.length + 1} WHERE workspace_id=$1 AND module=$2` + placeFilter, [...scopeArgs, generation]);
       }

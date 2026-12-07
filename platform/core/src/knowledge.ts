@@ -816,7 +816,11 @@ export const knowledgeBitemporalCapabilities = {
   erasePerson: {
     id: "knowledge.person.erase",
     version: 1, module: "knowledge", kind: "command", effect: "destructive", execution: "inline", idempotent: true, openWorld: false, audited: true,
-    administrative: true, requires: { scopes: ["write"] }, channels: ["http", "cli"], leftOut: administrationLeftOut,
+    requires: { scopes: ["write"] }, channels: ["http", "cli"],
+    leftOut: {
+      mcp: "Personal knowledge erasure is an explicit compliance request made by the person or an administrator over HTTP or CLI.",
+      automation: "Personal knowledge erasure is an explicit compliance request rather than an automated flow step.",
+    },
     acts: [{ act: "delete", resource: "knowledge.entity" }],
     description: "Physically deletes every bitemporal version of knowledge facts, relations, exclusions, and orphaned conflicts about or attributed to a person (erasure wins over history) and records a content-free erasure audit entry.",
     input: object({

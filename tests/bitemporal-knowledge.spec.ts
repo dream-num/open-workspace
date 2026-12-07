@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { api, call as accountCall, closeAccounts, prepareAccounts } from "./support/accounts";
+import { api, call as accountCall, closeAccounts, prepareAccounts, visit } from "./support/accounts";
 import { SERVER, startEmpty } from "./support/workspace";
 
 test.describe("BP68 Bitemporal Knowledge (U.1–U.8, ADR 0081)", () => {
@@ -270,6 +270,72 @@ test.describe("BP68 Bitemporal Knowledge (U.1–U.8, ADR 0081)", () => {
         asOf: "2026-09-30",
       });
       expect(adaStillSees.facts).toHaveLength(1);
+    } finally {
+      await closeAccounts(accounts);
+    }
+  });
+
+  test("U.5 (Finding #9): non-admin KG3 entity type owner opens #/admin/knowledge and resolves assigned conflict", async ({ browser }) => {
+    test.setTimeout(120_000);
+    const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+    const [hedy, ada, grace] = accounts;
+    try {
+      const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
+      const stamp = Date.now();
+
+      // Admin (Hedy) defines org.Contract owned by non-admin member Grace.
+      const currentState = await accountCall<{ revision: number; mappings: unknown[] }>(hedy, "knowledge.ontology.settings", {});
+      const draft = await accountCall<{ revision: number }>(hedy, "knowledge.ontology.change", {
+        action: "draft",
+        expectedWorkspace: "default",
+        expectedRevision: currentState.revision,
+        mappings: [
+          ...currentState.mappings,
+          { id: `org.Contract${stamp}`, kind: "type", source: "Document", description: "Customer contract", ownerId: graceId },
+        ],
+      });
+      await accountCall(hedy, "knowledge.ontology.change", {
+        action: "publish",
+        expectedWorkspace: "default",
+        expectedRevision: draft.revision,
+      });
+
+      const docA = await accountCall<{ id: string }>(ada, "office.document.create", { kind: "doc", name: `OwnerContractA-${stamp}`, text: "Effective 2026-11-01" });
+      const docB = await accountCall<{ id: string }>(ada, "office.document.create", { kind: "doc", name: `OwnerContractB-${stamp}`, text: "Effective 2026-12-01" });
+      await accountCall(ada, "drive.access.grant", { id: docA.id, subject: { kind: "user", id: graceId }, role: "viewer" });
+      await accountCall(ada, "drive.access.grant", { id: docB.id, subject: { kind: "user", id: graceId }, role: "viewer" });
+
+      const factKey = `org.Contract${stamp}:acme:effectiveDate`;
+      await accountCall(ada, "knowledge.fact.record", {
+        factKey,
+        subject: { type: `org.Contract${stamp}`, id: `acme-${stamp}`, name: "Acme Contract" },
+        predicate: "effectiveDate",
+        value: "2026-11-01",
+        source: { workspace: "default", type: "drive.file", id: docA.id },
+        validFrom: "2026-10-01",
+      });
+      const raised = await accountCall<{ fact: { id: string }; conflict?: { id: string } }>(ada, "knowledge.fact.record", {
+        factKey,
+        subject: { type: `org.Contract${stamp}`, id: `acme-${stamp}`, name: "Acme Contract" },
+        predicate: "effectiveDate",
+        value: "2026-12-01",
+        source: { workspace: "default", type: "drive.file", id: docB.id },
+        validFrom: "2026-10-15",
+      });
+      const conflictId = raised.conflict!.id;
+
+      // Non-admin Grace visits #/admin/knowledge directly -> Conflicts UI loads despite admin.setting.list 403!
+      await visit(grace, "#/admin/knowledge");
+      const conflictsSection = grace.getByRole("region", { name: "Conflicts", exact: true });
+      await expect(conflictsSection).toBeVisible();
+      const card = conflictsSection.locator(`[data-conflict-id="${conflictId}"]`);
+      await expect(card).toBeVisible();
+      await expect(card).toContainText("2026-11-01");
+      await expect(card).toContainText("2026-12-01");
+
+      await card.locator(`[data-fact-id="${raised.fact.id}"]`).getByRole("button", { name: "Accept this value" }).click();
+      await expect(conflictsSection.getByRole("status").first()).toContainText("Resolved conflict for effectiveDate");
+      await expect(conflictsSection.locator(`[data-conflict-id="${conflictId}"]`)).toHaveCount(0);
     } finally {
       await closeAccounts(accounts);
     }

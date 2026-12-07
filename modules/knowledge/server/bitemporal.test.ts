@@ -13,6 +13,9 @@ test("parseTemporalPoint accepts ISO-8601 dates, timestamps, and epoch ms while 
   assert.equal(parseTemporalPoint("2026-09-30T12:30:00Z", "query"), Date.UTC(2026, 8, 30, 12, 30, 0));
   assert.equal(parseTemporalPoint(1790812800000, "start"), 1790812800000);
   assert.throws(() => parseTemporalPoint("not-a-date", "query"), /Invalid ISO-8601 timestamp/);
+  assert.throws(() => parseTemporalPoint("Oct 1 2026", "query"), /Invalid ISO-8601 timestamp/);
+  assert.throws(() => parseTemporalPoint("2026", "query"), /Invalid ISO-8601 timestamp/);
+  assert.throws(() => parseTemporalPoint("2026-02-31T00:00:00Z", "query"), /Invalid ISO-8601 timestamp/);
   assert.throws(() => parseTemporalPoint(-1, "query"), /non-negative finite/);
 });
 
@@ -66,6 +69,17 @@ test("extractTemporalValidity parses English, ISO, and Chinese effective/until e
   assert.equal(none.explicitValidTo, false);
   assert.equal(none.validFrom, fallback);
   assert.equal(none.validTo, null);
+
+  // Word-boundary regressions (Finding #11): words containing "ending" must NOT trigger validTo.
+  for (const text of [
+    "Pending 31 December 2026 approval from finance.",
+    "Sending 1 October 2026 renewal invoice to customer.",
+    "Blending 15 November 2026 targets with Q4 forecast.",
+  ]) {
+    const res = extractTemporalValidity(text, fallback);
+    assert.equal(res.explicitValidTo, false, `Unexpected validTo for: "${text}"`);
+    assert.equal(res.validTo, null, `Unexpected validTo for: "${text}"`);
+  }
 });
 
 test("validIntervalsOverlap detects half-open overlaps accurately (BP68 U.5)", () => {

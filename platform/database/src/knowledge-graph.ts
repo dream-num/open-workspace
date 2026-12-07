@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { currentPassage, resourceJoin } from "./knowledge-passage.ts";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { GraphEntity, GraphFact, GraphRelation, KnowledgeRepository } from "@open-workspace/knowledge-server/repository";
@@ -55,20 +56,30 @@ export async function addFacts(tx: IndexSql, resource: ResourceRef, facts: reado
       validFrom, validTo, recordedAt, fact.supersededAt ?? null, factKey, sourceTime, extracted, confidence,
       fact.conflictGroupId ?? null, fact.inConflict ? 1 : 0,
     ]);
-    const factId = `rel:${fact.id}:${fact.module}:${fact.origin}:${source}`;
-    const principalId = fact.from.principal ?? fact.to.principal ?? null;
-    await tx.write(`INSERT INTO knowledge_facts(
-        workspace_id,id,fact_key,subject_id,subject_type,predicate,object_id,object_type,
-        value_text,value_json,relation_id,source_resource_key,source_module,origin,evidence_json,
-        source_time,valid_from,valid_to,recorded_at,superseded_at,extracted,confidence,
-        conflict_group_id,in_conflict,principal_id,created_by
-      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
-      ON CONFLICT(workspace_id,id) DO NOTHING`, [
-      resource.workspace, factId, factKey, fact.from.id, fact.from.type, fact.type, fact.to.id, fact.to.type,
-      fact.to.quote ?? null, null, fact.id, source, fact.module, fact.origin, fact.evidence ? JSON.stringify(fact.evidence) : null,
-      sourceTime, validFrom, validTo, recordedAt, fact.supersededAt ?? null, extracted, confidence,
-      fact.conflictGroupId ?? null, fact.inConflict ? 1 : 0, principalId, principalId,
-    ]);
+    const deterministicId = `rel:${fact.id}:${fact.module}:${fact.origin}:${source}`;
+    const existingFacts = await tx.rows(
+      `SELECT id, superseded_at FROM knowledge_facts
+       WHERE workspace_id=$1 AND relation_id=$2 AND source_resource_key=$3 AND source_module=$4 AND origin=$5`,
+      [resource.workspace, fact.id, source, fact.module, fact.origin],
+    );
+    // Keep live facts idempotent while allowing a restored/re-indexed file to re-assert after prior supersession (Finding #10).
+    if (!existingFacts.some(row => row.superseded_at === null)) {
+      const hasDeterministic = existingFacts.some(row => String(row.id) === deterministicId);
+      const factId = hasDeterministic ? randomUUID() : deterministicId;
+      const principalId = fact.from.principal ?? fact.to.principal ?? null;
+      await tx.write(`INSERT INTO knowledge_facts(
+          workspace_id,id,fact_key,subject_id,subject_type,predicate,object_id,object_type,
+          value_text,value_json,relation_id,source_resource_key,source_module,origin,evidence_json,
+          source_time,valid_from,valid_to,recorded_at,superseded_at,extracted,confidence,
+          conflict_group_id,in_conflict,principal_id,created_by
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+        ON CONFLICT(workspace_id,id) DO NOTHING`, [
+        resource.workspace, factId, factKey, fact.from.id, fact.from.type, fact.type, fact.to.id, fact.to.type,
+        fact.to.quote ?? null, null, fact.id, source, fact.module, fact.origin, fact.evidence ? JSON.stringify(fact.evidence) : null,
+        sourceTime, validFrom, validTo, recordedAt, fact.supersededAt ?? null, extracted, confidence,
+        fact.conflictGroupId ?? null, fact.inConflict ? 1 : 0, principalId, principalId,
+      ]);
+    }
   }
 }
 
@@ -76,10 +87,35 @@ const UNSTATED = `NOT EXISTS (SELECT 1 FROM knowledge_provenance s WHERE s.works
 const UNNAMED = `NOT EXISTS (SELECT 1 FROM knowledge_relations r WHERE r.workspace_id=knowledge_entities.workspace_id
   AND (r.from_id=knowledge_entities.id OR r.to_id=knowledge_entities.id))`;
 
+/** Cleans or deletes conflicts orphaned after bitemporal facts are removed by scope/extraction withdrawal (Finding #10). */
+async function cleanConflictsForRemovedFacts(tx: IndexSql, workspace: string, removedIds: ReadonlySet<string>) {
+  if (!removedIds.size) return;
+  const conflicts = await tx.rows("SELECT id, fact_ids_json FROM knowledge_conflicts WHERE workspace_id=$1", [workspace]);
+  for (const row of conflicts) {
+    const conflictId = String(row.id);
+    const factIds = JSON.parse(String(row.fact_ids_json)) as string[];
+    const remaining = factIds.filter(fid => !removedIds.has(fid));
+    if (remaining.length === factIds.length) continue;
+    if (remaining.length < 2) {
+      await tx.write("DELETE FROM knowledge_conflicts WHERE workspace_id=$1 AND id=$2", [workspace, conflictId]);
+      if (remaining.length === 1) {
+        await tx.write("UPDATE knowledge_facts SET conflict_group_id=NULL, in_conflict=0 WHERE workspace_id=$1 AND id=$2", [workspace, remaining[0]]);
+      }
+    } else {
+      await tx.write("UPDATE knowledge_conflicts SET fact_ids_json=$3 WHERE workspace_id=$1 AND id=$2", [workspace, conflictId, JSON.stringify(remaining)]);
+    }
+  }
+}
+
 /** Removes every fact one resource is the source of, then the relations nothing states and the entities nothing names. */
-export async function dropFactsOf(tx: IndexSql, resource: ResourceRef, kind?: "model" | "citedModule") {
+export async function dropFactsOf(tx: IndexSql, resource: ResourceRef, kind?: "model" | "citedModule", bitemporal = false) {
   const filter = (alias: string) => kind === "model" ? ` AND ${alias}origin='model'` : kind === "citedModule" ? ` AND ${alias}origin='module' AND ${alias}evidence IS NOT NULL` : "";
   const coordinates = [resource.workspace, keyOf(resource)];
+  if (bitemporal && kind) {
+    const factFilter = kind === "model" ? " AND origin='model'" : " AND origin='module' AND evidence_json IS NOT NULL";
+    const removed = await tx.rows(`DELETE FROM knowledge_facts WHERE workspace_id=$1 AND source_resource_key=$2${factFilter} RETURNING id`, coordinates);
+    if (removed.length) await cleanConflictsForRemovedFacts(tx, resource.workspace, new Set(removed.map(r => String(r.id))));
+  }
   const stated = await tx.rows(`SELECT DISTINCT r.id,r.from_id,r.to_id FROM knowledge_provenance s
     JOIN knowledge_relations r ON r.workspace_id=s.workspace_id AND r.id=s.relation_id
     WHERE s.workspace_id=$1 AND s.resource_key=$2${filter("s.")}`, coordinates);
@@ -97,19 +133,34 @@ export async function dropFactsOf(tx: IndexSql, resource: ResourceRef, kind?: "m
 }
 
 /** Disabling a model use withdraws model observations while retaining module declarations and the lexical index. */
-export async function forgetExtractions(tx: IndexSql, workspace: string, module: string, generation: number) {
+export async function forgetExtractions(tx: IndexSql, workspace: string, module: string, generation: number, bitemporal = false) {
   await tx.write("DELETE FROM knowledge_provenance WHERE workspace_id=$1 AND module=$2 AND origin='model'", [workspace, module]);
+  if (bitemporal) {
+    const removed = await tx.rows("DELETE FROM knowledge_facts WHERE workspace_id=$1 AND source_module=$2 AND origin='model' RETURNING id", [workspace, module]);
+    if (removed.length) await cleanConflictsForRemovedFacts(tx, workspace, new Set(removed.map(r => String(r.id))));
+  }
   await tx.write(`DELETE FROM knowledge_relations WHERE workspace_id=$1 AND ${UNSTATED}`, [workspace]);
   await tx.write(`DELETE FROM knowledge_entities WHERE workspace_id=$1 AND ${UNNAMED}`, [workspace]);
   await tx.write("UPDATE knowledge_resources SET extraction_revision=NULL, extracted_revision=NULL, generation=$3 WHERE workspace_id=$1 AND module=$2", [workspace, module, generation]);
 }
 
 /** Removes the facts taken from a module's resources, or from those in one of its places, when its indexing is switched off. */
-export async function dropFactsIn(tx: IndexSql, workspace: string, module: string, place: string) {
+export async function dropFactsIn(tx: IndexSql, workspace: string, module: string, place: string, bitemporal = false) {
   const values: Argument[] = [workspace, module];
   const inPlace = place ? ` AND resource_key IN (SELECT resource_key FROM knowledge_places WHERE workspace_id=$1 AND place=$${values.push(place)})` : "";
   await tx.write(`DELETE FROM knowledge_provenance WHERE workspace_id=$1
     AND resource_key IN (SELECT resource_key FROM knowledge_resources WHERE workspace_id=$1 AND module=$2)${inPlace}`, values);
+  if (bitemporal) {
+    const factValues: Argument[] = [workspace, module];
+    const inPlaceFacts = place ? ` AND source_resource_key IN (SELECT resource_key FROM knowledge_places WHERE workspace_id=$1 AND place=$${factValues.push(place)})` : "";
+    const removed = await tx.rows(
+      `DELETE FROM knowledge_facts WHERE workspace_id=$1
+       AND (source_module=$2 OR source_resource_key IN (SELECT resource_key FROM knowledge_resources WHERE workspace_id=$1 AND module=$2))${inPlaceFacts}
+       RETURNING id`,
+      factValues,
+    );
+    if (removed.length) await cleanConflictsForRemovedFacts(tx, workspace, new Set(removed.map(r => String(r.id))));
+  }
   // A switch is rare and may cover most of an organization: what is left without a source is found in one pass.
   await tx.write(`DELETE FROM knowledge_relations WHERE workspace_id=$1 AND ${UNSTATED}`, [workspace]);
   await tx.write(`DELETE FROM knowledge_entities WHERE workspace_id=$1 AND ${UNNAMED}`, [workspace]);
@@ -167,6 +218,21 @@ export function graphRepository(sql: IndexSql, engine: Engine): Pick<KnowledgeRe
       const filters = [`workspace_id=$1`, `(from_id IN (${ends}) OR to_id IN (${ends}))`];
       if (types) filters.push(`type IN (${marks(values, [...new Set(types)])})`);
       if (after !== undefined) filters.push(`id > $${values.push(after)}`);
+      // Push bitemporal provenance filtering into SQL before LIMIT so out-of-window relations never starve results (Finding #11).
+      if (validAt !== undefined || knownAt !== undefined) {
+        const subFilters = ["s.workspace_id=knowledge_relations.workspace_id", "s.relation_id=knowledge_relations.id"];
+        if (validAt !== undefined) {
+          const vParam = "$" + values.push(validAt);
+          subFilters.push(`s.valid_from <= ${vParam} AND (s.valid_to IS NULL OR ${vParam} < s.valid_to)`);
+        }
+        if (knownAt !== undefined) {
+          const kParam = "$" + values.push(knownAt);
+          subFilters.push(`s.recorded_at <= ${kParam} AND (s.superseded_at IS NULL OR ${kParam} < s.superseded_at)`);
+        } else {
+          subFilters.push("s.superseded_at IS NULL");
+        }
+        filters.push(`EXISTS (SELECT 1 FROM knowledge_provenance s WHERE ${subFilters.join(" AND ")})`);
+      }
       const rows = await sql.rows(`SELECT id,type,from_id,to_id FROM knowledge_relations WHERE ${filters.join(" AND ")} ORDER BY id LIMIT $${values.push(limit)}`, values);
       if (!rows.length) return [];
       const found: Argument[] = [workspace];

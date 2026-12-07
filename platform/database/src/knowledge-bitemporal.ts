@@ -9,7 +9,7 @@ import type {
   StoredKnowledgeConflict,
   StoredPassageVersion,
 } from "@open-workspace/knowledge-server/repository";
-import { currentPassage, postgresWordsQuery, resourceJoin, resourceKey, type Argument, type IndexSql, type Row } from "./knowledge.ts";
+import { currentPassage, personKey, postgresWordsQuery, resourceJoin, resourceKey, type Argument, type IndexSql, type Row } from "./knowledge.ts";
 import type { Engine } from "./knowledge-graph.ts";
 
 /*
@@ -423,21 +423,76 @@ export function bitemporalRepository(
         return matches;
       };
 
+      const appendCommonFilters = (
+        alias: "p" | "v",
+        filters: string[],
+        bind: (value: Argument) => string,
+        options: { includePerson?: boolean; includeDate?: boolean },
+      ) => {
+        if (query.module) filters.push(`${alias}.module=${bind(query.module)}`);
+        if (query.type) filters.push(`${alias}.resource_type=${bind(query.type)}`);
+        if (query.resources) {
+          const keys = bind(JSON.stringify(query.resources.map(resourceKey)));
+          const rows = engine === "sqlite"
+            ? `SELECT value FROM json_each(${keys})`
+            : `SELECT jsonb_array_elements_text(${keys}::jsonb)`;
+          const sharedPred = `${alias}.resource_key IN (${rows})`;
+          const additional = query.includePlace;
+          if (additional && additional.place.workspace === query.workspace) {
+            filters.push(
+              `(${sharedPred} OR (${alias}.resource_type=${bind(additional.type)} AND EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=${alias}.workspace_id AND l.resource_key=${alias}.resource_key AND l.place=${bind(resourceKey(additional.place))})))`,
+            );
+          } else {
+            filters.push(sharedPred);
+          }
+        }
+        if (query.place) {
+          filters.push(`EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=${alias}.workspace_id AND l.resource_key=${alias}.resource_key AND l.place=${bind(resourceKey(query.place))})`);
+        }
+        if (query.entities) {
+          const typePred = query.entities.type ? ` AND e.type=${bind(query.entities.type)}` : "";
+          filters.push(`EXISTS (SELECT 1 FROM knowledge_entities e WHERE e.workspace_id=${alias}.workspace_id AND e.resource_key=${alias}.resource_key${typePred})`);
+        }
+        if (query.about) {
+          const entity = bind(query.about);
+          filters.push(
+            `(EXISTS (SELECT 1 FROM knowledge_entities e WHERE e.workspace_id=${alias}.workspace_id AND e.id=${entity} AND e.resource_key=${alias}.resource_key)
+              OR EXISTS (SELECT 1 FROM knowledge_provenance s JOIN knowledge_relations r ON r.workspace_id=s.workspace_id AND r.id=s.relation_id
+                WHERE s.workspace_id=${alias}.workspace_id AND s.resource_key=${alias}.resource_key AND (r.from_id=${entity} OR r.to_id=${entity})))`,
+          );
+        }
+        if (options.includePerson && query.person) {
+          const pk = bind(personKey(query.person));
+          if (alias === "p") {
+            filters.push(`EXISTS (SELECT 1 FROM knowledge_passage_people person WHERE person.workspace_id=p.workspace_id AND person.passage_id=p.id AND person.person=${pk})`);
+          } else {
+            const peopleMatch = engine === "sqlite"
+              ? `EXISTS (SELECT 1 FROM json_each(v.passage, '$.people') je WHERE lower(CAST(je.value AS TEXT))=lower(${pk}))`
+              : `EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(v.passage::jsonb->'people', '[]'::jsonb)) je(val) WHERE lower(je.val)=lower(${pk}))`;
+            filters.push(peopleMatch);
+          }
+        }
+        if (options.includeDate && (query.from !== undefined || query.to !== undefined)) {
+          const dateExpr = alias === "p"
+            ? "COALESCE(p.version_valid_from, m.passage_updated_at, 0)"
+            : "v.version_valid_from";
+          if (query.from !== undefined) filters.push(`${dateExpr} >= ${bind(query.from)}`);
+          if (query.to !== undefined) filters.push(`${dateExpr} < ${bind(query.to)}`);
+        }
+      };
+
       // 1. Live passages in `knowledge_passages` covering (validAt, knownAt).
+      // Use recorded_at for knownAt so backdated documents indexed later do not leak into earlier knownAt / M.4 replay queries (Finding #7).
       const liveArgs: Argument[] = [query.workspace, query.validAt, query.knownAt];
       const liveBind = (value: Argument) => "$" + liveArgs.push(value);
       const liveFilters = [
         "p.workspace_id=$1",
         "COALESCE(p.version_valid_from, m.passage_updated_at, 0) <= $2",
         "(p.version_valid_to IS NULL OR $2 < p.version_valid_to)",
-        "COALESCE(p.version_valid_from, m.passage_updated_at, 0) <= $3",
+        "COALESCE(NULLIF(p.recorded_at, 0), p.version_valid_from, m.passage_updated_at, 0) <= $3",
         query.field ? `p.field=${liveBind(query.field)}` : "p.field<>'formula'",
       ];
-      if (query.module) liveFilters.push(`p.module=${liveBind(query.module)}`);
-      if (query.type) liveFilters.push(`p.resource_type=${liveBind(query.type)}`);
-      if (query.place) {
-        liveFilters.push(`EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=p.workspace_id AND l.resource_key=p.resource_key AND l.place=${liveBind(resourceKey(query.place))})`);
-      }
+      appendCommonFilters("p", liveFilters, liveBind, { includePerson: true, includeDate: true });
       if (engine === "postgres") {
         const tsQuery = postgresWordsQuery(liveBind(JSON.stringify(words)));
         liveFilters.push(`knowledge_words_vector(p.words) @@ ${tsQuery}`);
@@ -477,11 +532,7 @@ export function bitemporalRepository(
         "v.recorded_at <= $3",
         query.field ? `v.field=${histBind(query.field)}` : "v.field<>'formula'",
       ];
-      if (query.module) histFilters.push(`v.module=${histBind(query.module)}`);
-      if (query.type) histFilters.push(`v.resource_type=${histBind(query.type)}`);
-      if (query.place) {
-        histFilters.push(`EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=v.workspace_id AND l.resource_key=v.resource_key AND l.place=${histBind(resourceKey(query.place))})`);
-      }
+      appendCommonFilters("v", histFilters, histBind, { includePerson: true, includeDate: true });
       if (engine === "postgres") {
         const tsQuery = postgresWordsQuery(histBind(JSON.stringify(words)));
         histFilters.push(`knowledge_words_vector(v.words) @@ ${tsQuery}`);
@@ -506,7 +557,7 @@ export function bitemporalRepository(
         }
       }
 
-      // 3. Purged historical version windows covering validAt (so caller is told explicitly rather than served current version).
+      // 3. Purged historical version windows covering validAt, scoped to resources matching query filters & live title/text (Finding #8).
       const purgedArgs: Argument[] = [query.workspace, query.validAt, query.knownAt];
       const purgedBind = (value: Argument) => "$" + purgedArgs.push(value);
       const purgedFilters = [
@@ -516,10 +567,17 @@ export function bitemporalRepository(
         "(v.version_valid_to IS NULL OR $2 < v.version_valid_to)",
         "v.recorded_at <= $3",
       ];
-      if (query.module) purgedFilters.push(`v.module=${purgedBind(query.module)}`);
-      if (query.type) purgedFilters.push(`v.resource_type=${purgedBind(query.type)}`);
-      if (query.place) {
-        purgedFilters.push(`EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=v.workspace_id AND l.resource_key=v.resource_key AND l.place=${purgedBind(resourceKey(query.place))})`);
+      appendCommonFilters("v", purgedFilters, purgedBind, { includePerson: false, includeDate: true });
+      if (engine === "postgres") {
+        const tsQuery = postgresWordsQuery(purgedBind(JSON.stringify(words)));
+        purgedFilters.push(
+          `EXISTS (SELECT 1 FROM knowledge_passages lp WHERE lp.workspace_id=v.workspace_id AND lp.resource_key=v.resource_key AND knowledge_words_vector(lp.words) @@ ${tsQuery})`,
+        );
+      } else {
+        const wordPreds = words.map((word) => `(' ' || lp.words || ' ') LIKE ${purgedBind(`% ${escapeLike(word)} %`)} ESCAPE '\\'`);
+        purgedFilters.push(
+          `EXISTS (SELECT 1 FROM knowledge_passages lp WHERE lp.workspace_id=v.workspace_id AND lp.resource_key=v.resource_key AND (${wordPreds.join(" OR ")}))`,
+        );
       }
       const purgedRows = await sql.rows(
         `SELECT v.resource_key FROM knowledge_passage_versions v
@@ -572,10 +630,10 @@ export function bitemporalRepository(
 
     async erasePersonFacts(workspace, userId, personEntityId, extraPersonKeys = []) {
       return sql.atomically(async (tx) => {
-        // 1. Find & physically delete EVERY bitemporal version of facts about or attributed to this person.
+        // 1. Find & physically delete EVERY bitemporal version of facts about or attributed to this person (both raw userId and hashed personEntityId).
         const matchingFacts = await tx.rows(
           `SELECT id FROM knowledge_facts
-           WHERE workspace_id=$1 AND (principal_id=$2 OR created_by=$2 OR subject_id=$3 OR object_id=$3)`,
+           WHERE workspace_id=$1 AND (principal_id=$2 OR created_by=$2 OR subject_id IN ($2,$3) OR object_id IN ($2,$3))`,
           [workspace, userId, personEntityId],
         );
         const erasedFactIds = new Set(matchingFacts.map((row) => String(row.id)));
@@ -583,7 +641,7 @@ export function bitemporalRepository(
         if (factsDeleted > 0) {
           await tx.write(
             `DELETE FROM knowledge_facts
-             WHERE workspace_id=$1 AND (principal_id=$2 OR created_by=$2 OR subject_id=$3 OR object_id=$3)`,
+             WHERE workspace_id=$1 AND (principal_id=$2 OR created_by=$2 OR subject_id IN ($2,$3) OR object_id IN ($2,$3))`,
             [workspace, userId, personEntityId],
           );
         }
@@ -607,32 +665,46 @@ export function bitemporalRepository(
           [workspace],
         );
 
-        // 3. Remove expertise exclusions and passage-people links for this person.
+        // 3. Remove expertise exclusions, passage-people links, and historical passage versions attributing passages to this person.
         const exclusions = await tx.rows(
           "DELETE FROM knowledge_expertise_exclusions WHERE workspace_id=$1 AND person=$2 RETURNING relation_id",
           [workspace, userId],
         );
         const exclusionsDeleted = exclusions.length;
-        const personKeys = [...new Set([userId, ...extraPersonKeys].filter(Boolean))];
+        const personKeys = [...new Set([userId, ...extraPersonKeys].map((k) => k.trim()).filter(Boolean))];
+        const personKeySet = new Set(personKeys.map((k) => k.toLowerCase()));
         if (personKeys.length) {
           const personArgs: Argument[] = [workspace];
           const personMarks = marks(personArgs, personKeys);
           await tx.write(`DELETE FROM knowledge_passage_people WHERE workspace_id=$1 AND person IN (${personMarks})`, personArgs);
+
+          const histRows = await tx.rows(
+            "SELECT id, passage FROM knowledge_passage_versions WHERE workspace_id=$1",
+            [workspace],
+          );
+          for (const hRow of histRows) {
+            try {
+              const parsed = JSON.parse(String(hRow.passage)) as KnowledgePassage;
+              if (parsed.people?.some((p) => personKeySet.has(p.trim().toLowerCase()))) {
+                await tx.write("DELETE FROM knowledge_passage_versions WHERE workspace_id=$1 AND id=$2", [workspace, String(hRow.id)]);
+              }
+            } catch { /* Ignore malformed archive JSON. */ }
+          }
         }
 
-        // 4. Clean conflicts referencing erased facts or the erased person entity.
+        // 4. Clean conflicts referencing erased facts, the erased person entity (hashed or raw userId), owner, or resolver.
         let conflictsCleaned = 0;
         const conflicts = await tx.rows("SELECT * FROM knowledge_conflicts WHERE workspace_id=$1", [workspace]);
         for (const row of conflicts) {
           const conflictId = String(row.id);
           const factIds = JSON.parse(String(row.fact_ids_json)) as string[];
           const remaining = factIds.filter((fid) => !erasedFactIds.has(fid));
-          const mentionsErased =
-            String(row.entity_id) === personEntityId ||
-            remaining.length !== factIds.length ||
-            (row.assigned_to_owner_id != null && String(row.assigned_to_owner_id) === userId);
+          const isTargetEntity = String(row.entity_id) === personEntityId || String(row.entity_id) === userId;
+          const isOwner = row.assigned_to_owner_id != null && String(row.assigned_to_owner_id) === userId;
+          const isResolver = row.resolved_by != null && String(row.resolved_by) === userId;
+          const mentionsErased = isTargetEntity || remaining.length !== factIds.length || isOwner || isResolver;
           if (!mentionsErased) continue;
-          if (String(row.entity_id) === personEntityId || remaining.length < 2) {
+          if (isTargetEntity || remaining.length < 2) {
             await tx.write("DELETE FROM knowledge_conflicts WHERE workspace_id=$1 AND id=$2", [workspace, conflictId]);
             if (remaining.length === 1) {
               await tx.write(
@@ -642,10 +714,11 @@ export function bitemporalRepository(
             }
             conflictsCleaned += 1;
           } else {
-            const nextOwner = row.assigned_to_owner_id === userId ? null : (row.assigned_to_owner_id != null ? String(row.assigned_to_owner_id) : null);
+            const nextOwner = isOwner ? null : (row.assigned_to_owner_id != null ? String(row.assigned_to_owner_id) : null);
+            const nextResolver = isResolver ? null : (row.resolved_by != null ? String(row.resolved_by) : null);
             await tx.write(
-              "UPDATE knowledge_conflicts SET fact_ids_json=$3, assigned_to_owner_id=$4 WHERE workspace_id=$1 AND id=$2",
-              [workspace, conflictId, JSON.stringify(remaining), nextOwner],
+              "UPDATE knowledge_conflicts SET fact_ids_json=$3, assigned_to_owner_id=$4, resolved_by=$5 WHERE workspace_id=$1 AND id=$2",
+              [workspace, conflictId, JSON.stringify(remaining), nextOwner, nextResolver],
             );
             conflictsCleaned += 1;
           }

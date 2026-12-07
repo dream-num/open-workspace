@@ -65,6 +65,21 @@ const MONTHS: Readonly<Record<string, number>> = {
 };
 
 const DAY_MS = 86_400_000;
+const STRICT_ISO_DATETIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
+
+const DATE_TOKEN = "(?:\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}\\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\\s+\\d{4}|(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\\s+\\d{1,2},?\\s+\\d{4}|\\d{4}\\s*年\\s*\\d{1,2}\\s*月\\s*\\d{1,2}\\s*日)";
+
+// Word-bounded module-scope RegExps so words like "Pending" or "Sending" never falsely match "ending" (Finding #11).
+const START_PATTERNS: readonly RegExp[] = [
+  new RegExp(`\\b(?:effective|starting|beginning|from|as\\s+of)\\s+(?:on\\s+|from\\s+)?(${DATE_TOKEN})`, "i"),
+  new RegExp(`(?:自|从|生效日期[：:]?)\\s*(${DATE_TOKEN})\\s*(?:起|生效|开始)?`),
+  new RegExp(`(${DATE_TOKEN})\\s*起\\s*(?:生效|执行|实施)`),
+];
+const INCLUSIVE_END_PATTERNS: readonly RegExp[] = [
+  new RegExp(`\\b(?:until|through|ending|expires?\\s+on)\\s+(?:on\\s+)?(${DATE_TOKEN})`, "i"),
+  new RegExp(`(?:有效期至|截至|至)\\s*(${DATE_TOKEN})`),
+];
+const BEFORE_END_PATTERN = new RegExp(`\\b(?:before|prior\\s+to)\\s+(${DATE_TOKEN})`, "i");
 
 function utcDay(year: number, month: number, day: number): number | undefined {
   if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return undefined;
@@ -75,7 +90,7 @@ function utcDay(year: number, month: number, day: number): number | undefined {
   return ms;
 }
 
-/** Parses an ISO-8601 date/timestamp string or epoch ms into UTC epoch milliseconds. */
+/** Parses a strict ISO-8601 date/timestamp string or epoch ms into UTC epoch milliseconds (Finding #12). */
 export function parseTemporalPoint(value: TemporalPoint, mode: "start" | "query"): number {
   if (typeof value === "number") {
     if (!Number.isFinite(value) || value < 0) {
@@ -89,6 +104,10 @@ export function parseTemporalPoint(value: TemporalPoint, mode: "start" | "query"
     const start = utcDay(Number(dateOnly[1]), Number(dateOnly[2]), Number(dateOnly[3]));
     if (start === undefined) throw new WorkspaceError("invalid_input", `Invalid calendar date "${value}".`);
     return mode === "query" ? start + DAY_MS - 1 : start;
+  }
+  const isoMatch = STRICT_ISO_DATETIME.exec(trimmed);
+  if (!isoMatch || utcDay(Number(isoMatch[1]), Number(isoMatch[2]), Number(isoMatch[3])) === undefined) {
+    throw new WorkspaceError("invalid_input", `Invalid ISO-8601 timestamp "${value}".`);
   }
   const parsed = Date.parse(trimmed);
   if (!Number.isFinite(parsed) || parsed < 0) {
@@ -156,16 +175,8 @@ export function extractTemporalValidity(
   text: string,
   fallbackValidFrom: number,
 ): { validFrom: number; validTo: number | null; explicitValidFrom: boolean; explicitValidTo: boolean } {
-  const dateToken = "(?:\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}\\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\\s+\\d{4}|(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\\s+\\d{1,2},?\\s+\\d{4}|\\d{4}\\s*年\\s*\\d{1,2}\\s*月\\s*\\d{1,2}\\s*日)";
-
-  const startPatterns = [
-    new RegExp(`(?:effective|starting|beginning|from|as\\s+of)\\s+(?:on\\s+|from\\s+)?(${dateToken})`, "i"),
-    new RegExp(`(?:自|从|生效日期[：:]?)\\s*(${dateToken})\\s*(?:起|生效|开始)?`),
-    new RegExp(`(${dateToken})\\s*起\\s*(?:生效|执行|实施)`),
-  ];
-
   let validFrom: number | undefined;
-  for (const pattern of startPatterns) {
+  for (const pattern of START_PATTERNS) {
     const match = pattern.exec(text);
     if (match?.[1]) {
       const parsed = parseNamedDate(match[1]);
@@ -177,11 +188,7 @@ export function extractTemporalValidity(
   }
 
   let validTo: number | null = null;
-  const inclusiveEndPatterns = [
-    new RegExp(`(?:until|through|ending|expires?\\s+on)\\s+(?:on\\s+)?(${dateToken})`, "i"),
-    new RegExp(`(?:有效期至|截至|至)\\s*(${dateToken})`),
-  ];
-  for (const pattern of inclusiveEndPatterns) {
+  for (const pattern of INCLUSIVE_END_PATTERNS) {
     const match = pattern.exec(text);
     if (match?.[1]) {
       const parsed = parseNamedDate(match[1]);
@@ -193,7 +200,7 @@ export function extractTemporalValidity(
     }
   }
   if (validTo === null) {
-    const beforeMatch = new RegExp(`(?:before|prior\\s+to)\\s+(${dateToken})`, "i").exec(text);
+    const beforeMatch = BEFORE_END_PATTERN.exec(text);
     if (beforeMatch?.[1]) {
       const parsed = parseNamedDate(beforeMatch[1]);
       if (parsed !== undefined) validTo = parsed;
@@ -290,7 +297,10 @@ export function createBitemporalKnowledge({
   adminPrivileges,
   now,
 }: BitemporalOptions) {
-  /** Checks caller's CURRENT read access for each resource against its owning source module (U.4 / ADR 0081). */
+  /**
+   * Checks caller's CURRENT read access for each resource against its owning source module (U.4 / ADR 0081).
+   * Explicitly excludes shielded/protected (`:protected`) files so body-derived facts never leak (Finding #5).
+   */
   async function readableResourceKeys(context: ExecutionContext, resources: readonly ResourceRef[]): Promise<Set<string>> {
     const workspace = context.workspace;
     const turnedOff = await off(workspace);
@@ -313,10 +323,37 @@ export function createBitemporalKnowledge({
         throw new Error("A knowledge source returned an incomplete access check.");
       }
       refs.forEach((ref, i) => {
-        if (revisions[i] !== undefined) readable.add(resourceKeyOf(ref));
+        const rev = revisions[i];
+        if (rev !== undefined && !rev.endsWith(":protected")) readable.add(resourceKeyOf(ref));
       });
     }
     return readable;
+  }
+
+  /** Checks caller's CURRENT edit access to each resource via its owning source module (Finding #1). */
+  async function editableResourceKeys(context: ExecutionContext, resources: readonly ResourceRef[]): Promise<Set<string>> {
+    const workspace = context.workspace;
+    const turnedOff = await off(workspace);
+    const groups = new Map<string, ResourceRef[]>();
+    const seen = new Set<string>();
+    for (const ref of resources) {
+      if (ref.workspace !== workspace) continue;
+      const key = resourceKeyOf(ref);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const source = sources.get(ref.type);
+      if (!source || turnedOff.has(source.module) || !source.editableResources) continue;
+      groups.set(ref.type, [...(groups.get(ref.type) ?? []), ref]);
+    }
+    const editable = new Set<string>();
+    for (const [type, refs] of groups) {
+      const source = sources.get(type)!;
+      const allowedIds = await source.editableResources!(context, refs);
+      for (const ref of refs) {
+        if (allowedIds.has(ref.id)) editable.add(resourceKeyOf(ref));
+      }
+    }
+    return editable;
   }
 
   /** Filters stored facts strictly to those whose backing source the caller may CURRENTLY read (U.4). */
@@ -328,6 +365,9 @@ export function createBitemporalKnowledge({
 
   async function isKnowledgeAdmin(context: ExecutionContext): Promise<boolean> {
     if (context.actor.kind === "system") return true;
+    if (context.role === "guest") return false;
+    // Delegated apps without explicit administration permission must NEVER escalate to knowledge admin (Finding #2).
+    if (context.delegation && !context.delegation.administer) return false;
     if (context.scopes.includes("admin") || administers(context.role)) return true;
     if (memberships) {
       const places = await memberships.of(context.actor.id);
@@ -341,6 +381,24 @@ export function createBitemporalKnowledge({
       if (scope?.mode === "organization") return true;
     }
     return false;
+  }
+
+  /** Checks whether the caller is an active non-guest member designated as KG3 owner of `entityType`. */
+  async function isEntityTypeOwner(context: ExecutionContext, entityType: string): Promise<boolean> {
+    if (context.actor.kind === "system") return true;
+    if (context.role === "guest") return false;
+    if (context.delegation && !context.delegation.administer) return false;
+    const published = await store.publishedMappings(context.workspace);
+    const mappings = published?.mappings ?? [];
+    const match = mappings.find((m) => m.kind === "type" && m.id === entityType && m.ownerId)
+      ?? mappings.find((m) => m.kind === "type" && m.source === entityType && m.ownerId);
+    if (!match?.ownerId || match.ownerId !== context.actor.id) return false;
+    if (memberships) {
+      const places = await memberships.of(context.actor.id);
+      const membership = places.find((p) => p.id === context.workspace);
+      if (!membership || membership.role === "guest") return false;
+    }
+    return true;
   }
 
   /** Resolves the KG3 entity-type owner if declared, otherwise the organization's knowledge administrators. */
@@ -366,13 +424,46 @@ export function createBitemporalKnowledge({
     return { ...(list[0] ? { assignedToOwnerId: list[0] } : {}), recipients: list };
   }
 
-  async function hydrateConflict(context: ExecutionContext, stored: StoredKnowledgeConflict): Promise<KnowledgeConflict> {
+  /**
+   * Computes caller-safe overlap bounds strictly from the facts this caller can currently read,
+   * so unreadable competing facts never leak their valid-time boundaries (Finding #2).
+   */
+  function callerOverlapOf(facts: readonly BitemporalFact[], fallbackStart: number, fallbackEnd: number | null): { overlapStart: number; overlapEnd: number | null } {
+    if (!facts.length) return { overlapStart: fallbackStart, overlapEnd: fallbackEnd };
+    let start = facts[0].validFrom;
+    let end: number | null = facts[0].validTo;
+    for (let i = 1; i < facts.length; i++) {
+      const ov = validIntervalsOverlap(start, end, facts[i].validFrom, facts[i].validTo);
+      if (ov) {
+        start = ov.overlapStart;
+        end = ov.overlapEnd;
+      }
+    }
+    return { overlapStart: start, overlapEnd: end };
+  }
+
+  /**
+   * Hydrates a conflict strictly for `context` with zero disclosure of unreadable sources (Findings #1 & #2):
+   * - Open conflict: visible ONLY when caller can currently read at least 2 competing facts.
+   * - Resolved conflict: visible ONLY when caller can currently read the winning fact (or >= 1 readable fact if no winning id).
+   */
+  async function hydrateConflictForCaller(context: ExecutionContext, stored: StoredKnowledgeConflict): Promise<KnowledgeConflict | undefined> {
+    const idsToLoad = [...new Set([...stored.factIds, ...(stored.resolvedWinningFactId ? [stored.resolvedWinningFactId] : [])])];
     const rawFacts: StoredBitemporalFact[] = [];
-    for (const factId of stored.factIds) {
+    for (const factId of idsToLoad) {
       const found = await store.getFact?.(context.workspace, factId);
       if (found) rawFacts.push(found);
     }
     const readableFacts = await filterReadableFacts(context, rawFacts);
+    if (stored.status === "open") {
+      if (readableFacts.length < 2) return undefined;
+    } else {
+      if (readableFacts.length === 0) return undefined;
+      if (stored.resolvedWinningFactId && !readableFacts.some((f) => f.id === stored.resolvedWinningFactId)) {
+        return undefined;
+      }
+    }
+    const { overlapStart, overlapEnd } = callerOverlapOf(readableFacts, stored.overlapStart, stored.overlapEnd);
     return {
       id: stored.id,
       factKey: stored.factKey,
@@ -382,8 +473,8 @@ export function createBitemporalKnowledge({
       status: stored.status,
       factIds: readableFacts.map((f) => f.id),
       facts: readableFacts,
-      overlapStart: stored.overlapStart,
-      overlapEnd: stored.overlapEnd,
+      overlapStart,
+      overlapEnd,
       ...(stored.assignedToOwnerId ? { assignedToOwnerId: stored.assignedToOwnerId } : {}),
       ...(stored.resolvedWinningFactId ? { resolvedWinningFactId: stored.resolvedWinningFactId } : {}),
       ...(stored.resolvedBy ? { resolvedBy: stored.resolvedBy } : {}),
@@ -392,6 +483,33 @@ export function createBitemporalKnowledge({
       createdAt: stored.createdAt,
       updatedAt: stored.updatedAt,
     };
+  }
+
+  /**
+   * Strips `inConflict` / `conflictGroupId` from any fact whose conflict group does NOT have at least 2
+   * competing facts readable by `context`, eliminating single-fact conflict existence oracles (Findings #1 & #2).
+   */
+  async function maskUnreadableConflicts(
+    context: ExecutionContext,
+    facts: BitemporalFact[],
+    knownVisibleConflictIds?: ReadonlySet<string>,
+  ): Promise<BitemporalFact[]> {
+    const flaggedGroupIds = [...new Set(facts.filter((f) => f.inConflict && f.conflictGroupId).map((f) => f.conflictGroupId!))];
+    if (!flaggedGroupIds.length) return facts;
+    const visibleIds = new Set<string>(knownVisibleConflictIds ?? []);
+    for (const cid of flaggedGroupIds) {
+      if (visibleIds.has(cid)) continue;
+      const stored = await store.getConflict?.(context.workspace, cid);
+      if (stored && stored.status === "open") {
+        const hydrated = await hydrateConflictForCaller(context, stored);
+        if (hydrated) visibleIds.add(cid);
+      }
+    }
+    return facts.map((fact) => {
+      if (!fact.inConflict || !fact.conflictGroupId || visibleIds.has(fact.conflictGroupId)) return fact;
+      const { conflictGroupId: _hidden, ...rest } = fact;
+      return { ...rest, inConflict: false };
+    });
   }
 
   function resolveSubjectId(workspace: string, subject: FactRecordInput["subject"]): string {
@@ -408,13 +526,31 @@ export function createBitemporalKnowledge({
     if (!store.insertFact || !store.listFacts || !store.supersedeFacts || !store.bitemporalAtomically) {
       throw new WorkspaceError("not_configured", "Bitemporal knowledge storage is not available.");
     }
+    if (context.role === "guest") {
+      throw new WorkspaceError("forbidden", "Guests cannot record or modify workspace knowledge facts.");
+    }
     if (input.source.workspace !== context.workspace) {
       throw new WorkspaceError("invalid_input", "The fact's source resource must belong to this organization.");
     }
-    // Caller MUST currently have read access to the backing source resource (Decision 0031 / U.4).
+    // Caller MUST currently have unprotected read access to the backing source resource (Decision 0031 / U.4 / Finding #5).
     const readable = await readableResourceKeys(context, [input.source]);
-    if (!readable.has(resourceKeyOf(input.source))) {
+    const newSourceKey = resourceKeyOf(input.source);
+    if (!readable.has(newSourceKey)) {
       throw new WorkspaceError("forbidden", "You do not have current read access to the backing source resource.");
+    }
+
+    // Caller MUST hold edit permission on the backing source, KG3 entity type ownership, or knowledge admin standing (Finding #1).
+    const admin = await isKnowledgeAdmin(context);
+    const typeOwner = await isEntityTypeOwner(context, input.subject.type);
+    const editableInput = await editableResourceKeys(context, [input.source]);
+    const canEditSource = editableInput.has(newSourceKey);
+    if (!admin && !typeOwner && !canEditSource) {
+      throw new WorkspaceError("forbidden", "Recording knowledge facts requires edit permission on the backing source, entity type ownership, or knowledge administrator access.");
+    }
+
+    const explicitPrincipal = input.principalId?.trim();
+    if (explicitPrincipal && explicitPrincipal !== context.actor.id && !admin && !typeOwner) {
+      throw new WorkspaceError("forbidden", "Only a knowledge administrator or entity type owner may attribute a fact to another principal.");
     }
 
     const sourceProvider = sources.get(input.source.type);
@@ -440,19 +576,36 @@ export function createBitemporalKnowledge({
       throw new WorkspaceError("invalid_input", "validTo must be strictly after validFrom.");
     }
 
-    const principalId = input.principalId ?? input.subject.principal ?? input.object?.principal;
+    const principalId = explicitPrincipal || input.subject.principal || input.object?.principal;
     const createdBy = context.actor.kind === "person" ? context.actor.id : undefined;
     const origin: "module" | "model" = input.extracted ? "model" : "module";
     const newFactId = randomUUID();
     const ownerInfo = await resolveConflictOwnerAndRecipients(context.workspace, input.subject.type);
 
+    // Pre-check current read & edit access for existing facts on this factKey so retract/correct/supersede_valid
+    // can NEVER modify or return unreadable confidential facts (Finding #1).
+    const preActive = await store.listFacts(context.workspace, { factKey, activeOnly: true, limit: 200 });
+    const preSources = preActive.map((f) => f.sourceResource);
+    const readablePriorKeys = preSources.length ? await readableResourceKeys(context, preSources) : new Set<string>();
+    const editablePriorKeys = preSources.length ? await editableResourceKeys(context, preSources) : new Set<string>();
+    const modifiablePriorIds = new Set<string>();
+    for (const prior of preActive) {
+      const priorKey = resourceKeyOf(prior.sourceResource);
+      if (priorKey === newSourceKey) {
+        modifiablePriorIds.add(prior.id);
+      } else if (readablePriorKeys.has(priorKey) && (admin || typeOwner || editablePriorKeys.has(priorKey))) {
+        modifiablePriorIds.add(prior.id);
+      }
+    }
+
     const txResult = await store.bitemporalAtomically(async (tx) => {
       const activeForKey = await tx.listFacts!(context.workspace, { factKey, activeOnly: true, limit: 200 });
-      const newSourceKey = resourceKeyOf(input.source);
+      const modifiable = activeForKey.filter((f) => resourceKeyOf(f.sourceResource) === newSourceKey || modifiablePriorIds.has(f.id));
 
       if (mode === "retract") {
         const closeAt = validTo ?? sourceTime ?? recordedAt;
-        const targets = activeForKey.filter((f) => resourceKeyOf(f.sourceResource) === newSourceKey || activeForKey.length === 1);
+        const sameSource = modifiable.filter((f) => resourceKeyOf(f.sourceResource) === newSourceKey);
+        const targets = sameSource.length ? sameSource : (admin || typeOwner ? modifiable : []);
         if (!targets.length) throw new WorkspaceError("not_found", "No active fact found to retract for this factKey.");
         await tx.supersedeFacts!(context.workspace, targets.map((t) => t.id), recordedAt);
         let closedFact: StoredBitemporalFact | undefined;
@@ -469,18 +622,18 @@ export function createBitemporalKnowledge({
           await tx.insertFact!(closed);
           closedFact ??= closed;
         }
-        return { fact: closedFact!, conflict: undefined as StoredKnowledgeConflict | undefined, raised: false };
+        return { fact: closedFact!, conflict: undefined as StoredKnowledgeConflict | undefined, raised: false, attentionFacts: [] as StoredBitemporalFact[] };
       }
 
       if (mode === "correct") {
         let targets: StoredBitemporalFact[];
         if (input.supersedesFactId) {
-          const explicit = activeForKey.find((f) => f.id === input.supersedesFactId);
+          const explicit = modifiable.find((f) => f.id === input.supersedesFactId);
           if (!explicit) throw new WorkspaceError("not_found", "The fact version to correct was not found or is already superseded.");
           targets = [explicit];
         } else {
-          const sameSource = activeForKey.filter((f) => resourceKeyOf(f.sourceResource) === newSourceKey);
-          targets = sameSource.length ? sameSource : activeForKey;
+          const sameSource = modifiable.filter((f) => resourceKeyOf(f.sourceResource) === newSourceKey);
+          targets = sameSource.length ? sameSource : (admin || typeOwner ? modifiable : []);
         }
         const effectiveValidFrom = input.validFrom !== undefined ? validFrom : (targets[0]?.validFrom ?? validFrom);
         if (targets.length) {
@@ -512,12 +665,12 @@ export function createBitemporalKnowledge({
           ...(createdBy ? { createdBy } : {}),
         };
         await tx.insertFact!(corrected);
-        return { fact: corrected, conflict: undefined as StoredKnowledgeConflict | undefined, raised: false };
+        return { fact: corrected, conflict: undefined as StoredKnowledgeConflict | undefined, raised: false, attentionFacts: [] as StoredBitemporalFact[] };
       }
 
       if (mode === "supersede_valid") {
-        // Close prior active facts' valid time at `validFrom` by superseding old belief and inserting closed valid-time slice.
-        for (const prior of activeForKey) {
+        // Close ONLY modifiable prior active facts' valid time at `validFrom` without touching unreadable facts (Finding #1).
+        for (const prior of modifiable) {
           if (prior.validFrom < validFrom && (prior.validTo === null || prior.validTo > validFrom)) {
             await tx.supersedeFacts!(context.workspace, [prior.id], recordedAt);
             const closedSlice: StoredBitemporalFact = {
@@ -556,7 +709,7 @@ export function createBitemporalKnowledge({
           ...(createdBy ? { createdBy } : {}),
         };
         await tx.insertFact!(nextFact);
-        return { fact: nextFact, conflict: undefined as StoredKnowledgeConflict | undefined, raised: false };
+        return { fact: nextFact, conflict: undefined as StoredKnowledgeConflict | undefined, raised: false, attentionFacts: [] as StoredBitemporalFact[] };
       }
 
       // Default mode = "assert": same-source updates supersede their own earlier version;
@@ -592,11 +745,14 @@ export function createBitemporalKnowledge({
         if (resourceKeyOf(other.sourceResource) !== newSourceKey) return false;
         return Boolean(validIntervalsOverlap(other.validFrom, other.validTo, validFrom, validTo)) && normalizeFactValue(other) !== newNorm;
       });
+      const supersededIds = new Set(sameSourceOverlapping.map((o) => o.id));
       if (sameSourceOverlapping.length) {
-        await tx.supersedeFacts!(context.workspace, sameSourceOverlapping.map((o) => o.id), recordedAt);
+        await tx.supersedeFacts!(context.workspace, [...supersededIds], recordedAt);
+        await tx.updateFactConflict!(context.workspace, [...supersededIds], null, false);
       }
 
-      const conflictingOthers = activeForKey.filter((other) => {
+      const remainingActive = activeForKey.filter((other) => !supersededIds.has(other.id));
+      const conflictingOthers = remainingActive.filter((other) => {
         if (resourceKeyOf(other.sourceResource) === newSourceKey) return false;
         if (normalizeFactValue(other) === newNorm) return false;
         return Boolean(validIntervalsOverlap(other.validFrom, other.validTo, validFrom, validTo));
@@ -604,7 +760,39 @@ export function createBitemporalKnowledge({
 
       if (!conflictingOthers.length) {
         await tx.insertFact!(candidate);
-        return { fact: candidate, conflict: undefined as StoredKnowledgeConflict | undefined, raised: false };
+        // If a same-source update resolved all overlapping disagreement on an open conflict, close it cleanly (Finding #11).
+        if (sameSourceOverlapping.length) {
+          const openConflict = await tx.findOpenConflict!(context.workspace, factKey);
+          if (openConflict) {
+            const activeAfter = [...remainingActive, candidate];
+            let stillDisagrees = false;
+            for (let i = 0; i < activeAfter.length && !stillDisagrees; i++) {
+              for (let j = i + 1; j < activeAfter.length; j++) {
+                if (
+                  resourceKeyOf(activeAfter[i].sourceResource) !== resourceKeyOf(activeAfter[j].sourceResource) &&
+                  normalizeFactValue(activeAfter[i]) !== normalizeFactValue(activeAfter[j]) &&
+                  validIntervalsOverlap(activeAfter[i].validFrom, activeAfter[i].validTo, activeAfter[j].validFrom, activeAfter[j].validTo)
+                ) {
+                  stillDisagrees = true;
+                  break;
+                }
+              }
+            }
+            if (!stillDisagrees) {
+              await tx.updateFactConflict!(context.workspace, [...openConflict.factIds, candidate.id], openConflict.id, false);
+              await tx.saveConflict!({
+                ...openConflict,
+                status: "resolved",
+                resolvedWinningFactId: candidate.id,
+                resolvedBy: context.actor.id,
+                resolvedAt: recordedAt,
+                resolutionNote: "Source updated to eliminate disagreement.",
+                updatedAt: recordedAt,
+              });
+            }
+          }
+        }
+        return { fact: candidate, conflict: undefined as StoredKnowledgeConflict | undefined, raised: false, attentionFacts: [] as StoredBitemporalFact[] };
       }
 
       // Overlapping conflict detected between distinct sources: keep BOTH and raise/update one review-queue conflict!
@@ -619,7 +807,7 @@ export function createBitemporalKnowledge({
       }
       const existingConflict = await tx.findOpenConflict!(context.workspace, factKey);
       const conflictId = existingConflict?.id ?? randomUUID();
-      const allFactIds = [...new Set([...(existingConflict?.factIds ?? []), ...conflictingOthers.map((o) => o.id), candidate.id])];
+      const allFactIds = [...new Set([...(existingConflict?.factIds ?? []).filter((id) => !supersededIds.has(id)), ...conflictingOthers.map((o) => o.id), candidate.id])];
       const inserted: StoredBitemporalFact = { ...candidate, conflictGroupId: conflictId, inConflict: true };
       await tx.insertFact!(inserted);
       await tx.updateFactConflict!(context.workspace, allFactIds, conflictId, true);
@@ -640,13 +828,17 @@ export function createBitemporalKnowledge({
         updatedAt: recordedAt,
       };
       await tx.saveConflict!(conflict);
-      return { fact: inserted, conflict, raised: true };
+      return { fact: inserted, conflict, raised: true, attentionFacts: [...conflictingOthers, inserted] };
     });
 
-    const projectedFact = projectFact(txResult.fact);
+    const readableReturned = await filterReadableFacts(context, [txResult.fact]);
+    let projectedFact = readableReturned[0];
+    if (!projectedFact) {
+      throw new WorkspaceError("forbidden", "You do not have current read access to the recorded fact.");
+    }
+
     let projectedConflict: KnowledgeConflict | undefined;
     if (txResult.conflict) {
-      projectedConflict = await hydrateConflict(context, txResult.conflict);
       if (txResult.raised) {
         await events.publish(context, "knowledge.conflict.raised", {
           conflictId: txResult.conflict.id,
@@ -659,6 +851,19 @@ export function createBitemporalKnowledge({
         }, { subject: txResult.conflict.id }).catch(() => undefined);
 
         if (notifications && ownerInfo.recipients.length > 0) {
+          // Candidate-specific actions carrying valid `{ id, winningFactId }` inputs (Finding #9).
+          const actions = txResult.attentionFacts.slice(0, 3).map((fact, idx) => {
+            const labelVal = fact.valueText ?? (fact.valueJson !== undefined ? JSON.stringify(fact.valueJson) : fact.objectId ?? "value");
+            return {
+              id: `accept_${fact.id.slice(0, 12)}`,
+              label: `Accept: ${labelVal.slice(0, 48)}`,
+              capability: knowledgeBitemporalCapabilities.resolveConflict.id,
+              input: { id: txResult.conflict!.id, winningFactId: fact.id },
+              fingerprint: `knowledge.conflict.resolve:${txResult.conflict!.id}:${fact.id}:${txResult.conflict!.updatedAt}`,
+              primary: idx === 0,
+              style: (idx === 0 ? "primary" : "outlined") as "primary" | "outlined",
+            };
+          });
           await notifications.notify(context, {
             recipients: ownerInfo.recipients,
             includeActor: true,
@@ -675,21 +880,18 @@ export function createBitemporalKnowledge({
               level: "P2",
               decision: true,
               account: `Conflicting knowledge values for ${txResult.conflict.entityType} (${txResult.conflict.predicate})`,
-              actions: [
-                {
-                  id: "resolve",
-                  label: "Review and resolve conflict",
-                  capability: knowledgeBitemporalCapabilities.resolveConflict.id,
-                  input: { id: txResult.conflict.id },
-                  fingerprint: `knowledge.conflict.resolve:${txResult.conflict.id}:${txResult.conflict.updatedAt}`,
-                  primary: true,
-                  style: "primary",
-                },
-              ],
+              actions,
               secondLevelLinks: [{ kind: "other", label: "Open Knowledge Conflicts", href: "/#/admin/knowledge" }],
             },
           }).catch(() => undefined);
         }
+      }
+
+      // Only expose the conflict (and `inConflict: true`) to callers who can currently read >= 2 competing facts (Findings #1 & #2).
+      projectedConflict = await hydrateConflictForCaller(context, txResult.conflict);
+      if (!projectedConflict && projectedFact.inConflict) {
+        const { conflictGroupId: _hidden, ...rest } = projectedFact;
+        projectedFact = { ...rest, inConflict: false };
       }
     }
     return { fact: projectedFact, ...(projectedConflict ? { conflict: projectedConflict } : {}) };
@@ -698,6 +900,8 @@ export function createBitemporalKnowledge({
   async function listFacts(input: FactsListInput, context: ExecutionContext): Promise<FactsListResult> {
     if (!store.listFacts) return { facts: [], conflicts: [] };
     const window = resolveBitemporalWindow(input, now());
+    const requestedLimit = Math.max(1, Math.min(200, input.limit ?? 100));
+    // Over-fetch before ACL filtering so unreadable rows do not starve caller-readable results (Finding #11).
     const stored = await store.listFacts(context.workspace, {
       ...(input.factKey ? { factKey: input.factKey } : {}),
       ...(input.subjectId ? { subjectId: input.subjectId } : {}),
@@ -707,19 +911,24 @@ export function createBitemporalKnowledge({
       ...(input.inConflictOnly ? { inConflictOnly: true } : {}),
       validAt: window.validAt,
       knownAt: window.knownAt,
-      limit: input.limit ?? 100,
+      limit: Math.min(500, Math.max(requestedLimit * 4, 100)),
     });
-    const facts = await filterReadableFacts(context, stored);
-    const conflictIds = [...new Set(facts.map((f) => f.conflictGroupId).filter((id): id is string => Boolean(id)))];
+    const readable = (await filterReadableFacts(context, stored)).slice(0, requestedLimit);
+    const conflictIds = [...new Set(readable.map((f) => f.conflictGroupId).filter((id): id is string => Boolean(id)))];
     const conflicts: KnowledgeConflict[] = [];
+    const visibleConflictIds = new Set<string>();
     for (const conflictId of conflictIds) {
       const c = await store.getConflict?.(context.workspace, conflictId);
       if (c && c.status === "open") {
-        const hydrated = await hydrateConflict(context, c);
-        if (hydrated.facts.length > 0) conflicts.push(hydrated);
+        const hydrated = await hydrateConflictForCaller(context, c);
+        if (hydrated) {
+          conflicts.push(hydrated);
+          visibleConflictIds.add(hydrated.id);
+        }
       }
     }
-    return { facts, conflicts };
+    const facts = await maskUnreadableConflicts(context, readable, visibleConflictIds);
+    return { facts: input.inConflictOnly ? facts.filter((f) => f.inConflict) : facts, conflicts };
   }
 
   async function factHistory(input: FactHistoryInput, context: ExecutionContext): Promise<FactHistoryResult> {
@@ -728,6 +937,9 @@ export function createBitemporalKnowledge({
     if (!factKey && input.factId) {
       const target = await store.getFact?.(context.workspace, input.factId);
       if (!target) return { factKey: "", versions: [] };
+      // Uniform hiding: never reveal `factKey` or existence of an unreadable factId (Finding #3).
+      const allowed = await readableResourceKeys(context, [target.sourceResource]);
+      if (!allowed.has(resourceKeyOf(target.sourceResource))) return { factKey: "", versions: [] };
       factKey = target.factKey;
     }
     if (!factKey && input.subjectId && input.predicate) {
@@ -737,14 +949,15 @@ export function createBitemporalKnowledge({
         includeHistory: true,
         limit: 500,
       });
-      const readable = await filterReadableFacts(context, rows);
-      return { factKey: readable[0]?.factKey ?? `${input.subjectId}:${input.predicate}`, versions: readable };
+      const readable = await maskUnreadableConflicts(context, await filterReadableFacts(context, rows));
+      if (!readable.length) return { factKey: "", versions: [] };
+      return { factKey: readable[0].factKey, versions: readable };
     }
     if (!factKey) {
       throw new WorkspaceError("invalid_input", "Specify factKey, factId, or subjectId with predicate.");
     }
     const allVersions = await store.listFacts(context.workspace, { factKey, includeHistory: true, limit: 500 });
-    const versions = await filterReadableFacts(context, allVersions);
+    const versions = await maskUnreadableConflicts(context, await filterReadableFacts(context, allVersions));
     return { factKey, versions };
   }
 
@@ -752,17 +965,19 @@ export function createBitemporalKnowledge({
     if (!store.listConflicts) return { conflicts: [] };
     const admin = await isKnowledgeAdmin(context);
     const assignedFilter = input.assignedToMe || !admin ? context.actor.id : undefined;
+    const requestedLimit = Math.max(1, Math.min(200, input.limit ?? 100));
     const raw = await store.listConflicts(context.workspace, {
       status: input.status ?? "open",
       ...(input.entityType ? { entityType: input.entityType } : {}),
       ...(assignedFilter ? { assignedToOwnerId: assignedFilter } : {}),
-      limit: input.limit ?? 100,
+      limit: Math.min(500, Math.max(requestedLimit * 4, 100)),
     });
     const conflicts: KnowledgeConflict[] = [];
     for (const item of raw) {
-      const hydrated = await hydrateConflict(context, item);
-      // Only expose conflicts where caller can read at least one backing source or is an admin managing the queue.
-      if (hydrated.facts.length > 0 || admin) conflicts.push(hydrated);
+      if (conflicts.length >= requestedLimit) break;
+      // Strictly filter by caller's CURRENT access (KNO-003 / ADR 0081 / Finding #2 — never `|| admin`!).
+      const hydrated = await hydrateConflictForCaller(context, item);
+      if (hydrated) conflicts.push(hydrated);
     }
     return { conflicts };
   }
@@ -770,6 +985,12 @@ export function createBitemporalKnowledge({
   async function resolveConflict(input: ConflictResolveInput, context: ExecutionContext): Promise<ConflictResolveResult> {
     if (!store.getConflict || !store.bitemporalAtomically) {
       throw new WorkspaceError("not_configured", "Bitemporal knowledge storage is not available.");
+    }
+    if (context.role === "guest") {
+      throw new WorkspaceError("forbidden", "Guests cannot resolve workspace knowledge conflicts.");
+    }
+    if (context.delegation && !context.delegation.administer) {
+      throw new WorkspaceError("forbidden", "Delegated apps without administration access cannot resolve knowledge conflicts.");
     }
     const existing = await store.getConflict(context.workspace, input.id);
     if (!existing) throw new WorkspaceError("not_found", "This knowledge conflict does not exist.");
@@ -788,10 +1009,35 @@ export function createBitemporalKnowledge({
       throw new WorkspaceError("invalid_input", "winningFactId must be one of the facts in this conflict.");
     }
 
+    // Verify caller currently has read access to the competing active facts (Finding #2).
+    const rawConflictFacts: StoredBitemporalFact[] = [];
+    for (const fid of existing.factIds) {
+      const f = await store.getFact?.(context.workspace, fid);
+      if (f) rawConflictFacts.push(f);
+    }
+    const readableKeys = await readableResourceKeys(context, rawConflictFacts.map((f) => f.sourceResource));
+    const readableActive = rawConflictFacts.filter((f) => f.supersededAt === null && readableKeys.has(resourceKeyOf(f.sourceResource)));
+    if (readableActive.length < 2) {
+      throw new WorkspaceError("forbidden", "Resolving a knowledge conflict requires current read access to the competing sources.");
+    }
+    if (input.winningFactId) {
+      const chosen = rawConflictFacts.find((f) => f.id === input.winningFactId);
+      if (!chosen || !readableKeys.has(resourceKeyOf(chosen.sourceResource))) {
+        throw new WorkspaceError("forbidden", "You do not have current read access to the selected winning fact's source.");
+      }
+      if (chosen.supersededAt !== null) {
+        throw new WorkspaceError("conflict", "The selected winning fact version has already been superseded.");
+      }
+    }
+
     const resolvedAt = now();
     const result = await store.bitemporalAtomically(async (tx) => {
       let winningFact: StoredBitemporalFact | undefined;
       if (input.winningFactId) {
+        const currentChosen = await tx.getFact!(context.workspace, input.winningFactId);
+        if (!currentChosen || currentChosen.supersededAt !== null) {
+          throw new WorkspaceError("conflict", "The selected winning fact version has already been superseded.");
+        }
         const losers = existing.factIds.filter((id) => id !== input.winningFactId);
         if (losers.length) {
           await tx.supersedeFacts!(context.workspace, losers, resolvedAt);
@@ -802,23 +1048,36 @@ export function createBitemporalKnowledge({
       } else {
         await tx.supersedeFacts!(context.workspace, existing.factIds, resolvedAt);
         await tx.updateFactConflict!(context.workspace, existing.factIds, existing.id, false);
-        const first = await tx.getFact!(context.workspace, existing.factIds[0]);
-        if (!first) throw new WorkspaceError("not_found", "No underlying fact found for this conflict.");
+        const base = readableActive[0];
         const validFrom = input.validFrom !== undefined ? parseTemporalPoint(input.validFrom, "start") : existing.overlapStart;
         const validTo = input.validTo === undefined
           ? existing.overlapEnd
           : (input.validTo === null ? null : parseTemporalPoint(input.validTo, "start"));
+        if (validTo !== null && validTo <= validFrom) {
+          throw new WorkspaceError("invalid_input", "validTo must be strictly after validFrom.");
+        }
+        // Create clean reconciled fact without copying stale contradicting evidence or quotes (Finding #2).
         winningFact = {
-          ...first,
           id: randomUUID(),
+          workspace: context.workspace,
+          factKey: base.factKey,
+          subjectId: base.subjectId,
+          subjectType: base.subjectType,
+          predicate: base.predicate,
+          ...(base.objectId ? { objectId: base.objectId, objectType: base.objectType } : {}),
           valueText: input.resolvedValue!.trim(),
-          valueJson: undefined,
+          sourceResource: base.sourceResource,
+          sourceModule: base.sourceModule,
+          origin: "module",
+          sourceTime: resolvedAt,
           validFrom,
           validTo,
           recordedAt: resolvedAt,
           supersededAt: null,
+          extracted: false,
           conflictGroupId: existing.id,
           inConflict: false,
+          ...(base.principalId ? { principalId: base.principalId } : {}),
           createdBy: context.actor.id,
         };
         await tx.insertFact!(winningFact);
@@ -862,9 +1121,27 @@ export function createBitemporalKnowledge({
       resolvedBy: context.actor.id,
     }, { subject: result.conflict.id }).catch(() => undefined);
 
-    const hydrated = await hydrateConflict(context, result.conflict);
+    const hydrated = await hydrateConflictForCaller(context, result.conflict);
     const winningProjected = result.winningFact ? (await filterReadableFacts(context, [result.winningFact]))[0] : undefined;
-    return { conflict: hydrated, ...(winningProjected ? { winningFact: winningProjected } : {}) };
+    return {
+      conflict: hydrated ?? {
+        id: result.conflict.id,
+        factKey: result.conflict.factKey,
+        entityId: result.conflict.entityId,
+        entityType: result.conflict.entityType,
+        predicate: result.conflict.predicate,
+        status: "resolved",
+        factIds: winningProjected ? [winningProjected.id] : [],
+        facts: winningProjected ? [winningProjected] : [],
+        overlapStart: winningProjected?.validFrom ?? result.conflict.overlapStart,
+        overlapEnd: winningProjected?.validTo ?? result.conflict.overlapEnd,
+        resolvedBy: result.conflict.resolvedBy,
+        resolvedAt: result.conflict.resolvedAt,
+        createdAt: result.conflict.createdAt,
+        updatedAt: result.conflict.updatedAt,
+      },
+      ...(winningProjected ? { winningFact: winningProjected } : {}),
+    };
   }
 
   /** Physically deletes EVERY bitemporal version of facts about/attributed to a person and writes a content-free audit record (U.6). */
@@ -875,8 +1152,16 @@ export function createBitemporalKnowledge({
   ): Promise<Awaited<ReturnType<KnowledgeErasurePort["erasePerson"]>>> {
     const targetUser = userId.trim();
     if (!targetUser) throw new WorkspaceError("invalid_input", "userId must be non-empty.");
-    if (!options?.trusted && context.actor.kind !== "system" && targetUser !== context.actor.id && !await isKnowledgeAdmin(context)) {
-      throw new WorkspaceError("forbidden", "Only the person themselves or a knowledge administrator may erase their knowledge history.");
+    if (!options?.trusted && context.actor.kind !== "system") {
+      if (context.role === "guest") {
+        throw new WorkspaceError("forbidden", "Guests cannot erase workspace knowledge history.");
+      }
+      if (context.delegation && !context.delegation.administer) {
+        throw new WorkspaceError("forbidden", "Delegated apps without administration access cannot erase knowledge history.");
+      }
+      if (targetUser !== context.actor.id && !await isKnowledgeAdmin(context)) {
+        throw new WorkspaceError("forbidden", "Only the person themselves or a knowledge administrator may erase their knowledge history.");
+      }
     }
     const personEntityId = entityOf(context.workspace, "Person", { principal: targetUser }).id;
     const extraKeys: string[] = [];
@@ -928,7 +1213,7 @@ export function createBitemporalKnowledge({
       ...counts,
       erasedAt,
     };
-  };
+  }
 
   /** Finds readable facts and open conflicts relevant to a search/answer query at `(validAt, knownAt)`. */
   async function factsForQuery(
@@ -939,11 +1224,12 @@ export function createBitemporalKnowledge({
   ): Promise<{ facts: BitemporalFact[]; conflicts: KnowledgeConflict[] }> {
     if (!store.listFacts) return { facts: [], conflicts: [] };
     const foundById = new Map<string, StoredBitemporalFact>();
+    // Over-fetch before ACL filtering so hidden rows do not starve caller-readable matches (Finding #11).
     const byQuery = await store.listFacts(context.workspace, {
       query,
       validAt: window.validAt,
       knownAt: window.knownAt,
-      limit: 50,
+      limit: 200,
     });
     for (const fact of byQuery) foundById.set(fact.id, fact);
 
@@ -957,34 +1243,56 @@ export function createBitemporalKnowledge({
           sourceResource: ref,
           validAt: window.validAt,
           knownAt: window.knownAt,
-          limit: 50,
+          limit: 100,
         });
         for (const fact of bySource) foundById.set(fact.id, fact);
       }
     }
 
-    // If any matched fact belongs to an open conflict, pull ALL sibling facts in that conflict so BOTH sides are always cited!
+    // Pull conflict siblings active at BOTH `window.validAt` AND `window.knownAt`, and only expose conflicts
+    // with >= 2 caller-readable competing facts (Findings #2 & #11).
     const conflictIds = new Set<string>();
     for (const fact of foundById.values()) {
       if (fact.inConflict && fact.conflictGroupId) conflictIds.add(fact.conflictGroupId);
     }
     const conflicts: KnowledgeConflict[] = [];
+    const visibleConflictIds = new Set<string>();
     for (const conflictId of conflictIds) {
       const storedConflict = await store.getConflict?.(context.workspace, conflictId);
       if (!storedConflict || storedConflict.status !== "open") continue;
       for (const fid of storedConflict.factIds) {
         if (!foundById.has(fid)) {
           const sibling = await store.getFact?.(context.workspace, fid);
-          if (sibling && sibling.recordedAt <= window.knownAt && (sibling.supersededAt === null || window.knownAt < sibling.supersededAt)) {
+          if (
+            sibling &&
+            sibling.validFrom <= window.validAt &&
+            (sibling.validTo === null || window.validAt < sibling.validTo) &&
+            sibling.recordedAt <= window.knownAt &&
+            (sibling.supersededAt === null || window.knownAt < sibling.supersededAt)
+          ) {
             foundById.set(sibling.id, sibling);
           }
         }
       }
-      const hydrated = await hydrateConflict(context, storedConflict);
-      if (hydrated.facts.length > 0) conflicts.push(hydrated);
+      const hydrated = await hydrateConflictForCaller(context, storedConflict);
+      if (hydrated) {
+        // Keep only siblings valid & known within the query window.
+        const windowFacts = hydrated.facts.filter(
+          (f) =>
+            f.validFrom <= window.validAt &&
+            (f.validTo === null || window.validAt < f.validTo) &&
+            f.recordedAt <= window.knownAt &&
+            (f.supersededAt === null || window.knownAt < f.supersededAt),
+        );
+        if (windowFacts.length >= 2) {
+          conflicts.push({ ...hydrated, facts: windowFacts, factIds: windowFacts.map((f) => f.id) });
+          visibleConflictIds.add(hydrated.id);
+        }
+      }
     }
 
-    const facts = await filterReadableFacts(context, [...foundById.values()]);
+    const readable = await filterReadableFacts(context, [...foundById.values()]);
+    const facts = await maskUnreadableConflicts(context, readable, visibleConflictIds);
     return { facts, conflicts };
   }
 

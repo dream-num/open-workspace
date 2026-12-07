@@ -152,9 +152,11 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
     return allowed;
   }
 
+  const passageVersionKey = (p: KnowledgePassage) => `${p.id}:${p.documentVersion ?? p.revision}`;
+
   /**
    * Checks caller's CURRENT access (Decision 0031 / ADR 0081) for historical passages at an earlier revision,
-   * and honors Drive version retention so unretained versions are never served silently.
+   * enforces shielded/protected file isolation (Finding #5), and honors Drive version retention (Finding #8).
    */
   async function visibleHistorical(
     context: ExecutionContext,
@@ -180,22 +182,27 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       const revisions = await source.readableRevisions(reader, refs, mode);
       if (revisions.length !== refs.length) throw new Error("A knowledge source returned an incomplete access check.");
       const readableByKey = new Map<string, string | undefined>([...unique.keys()].map((key, i) => [key, revisions[i]]));
-      const readableRefs = refs.filter((_, i) => revisions[i] !== undefined);
-      const retainedByFileId = source.retainedVersions && readableRefs.length
-        ? await source.retainedVersions(reader, readableRefs)
+      const readableUnprotectedRefs = refs.filter((_, i) => revisions[i] !== undefined && !revisions[i]!.endsWith(":protected"));
+      const retainedByFileId = source.retainedVersions && readableUnprotectedRefs.length
+        ? await source.retainedVersions(reader, readableUnprotectedRefs)
         : undefined;
       for (const p of entries) {
         const refKey = JSON.stringify(identityOf(p.resource));
         const currentRev = readableByKey.get(refKey);
         if (currentRev === undefined) continue; // Caller does not currently have read access (U.4).
+        // Protected (shielded) files may ONLY expose their current name-only protected projection — NEVER historical body passages (Finding #5).
+        if (currentRev.endsWith(":protected")) {
+          if (p.revision === currentRev) allowed.add(passageVersionKey(p));
+          continue;
+        }
         if (p.revision === currentRev) {
-          allowed.add(p.id);
+          allowed.add(passageVersionKey(p));
           continue;
         }
         const retained = retainedByFileId?.get(p.resource.id);
         const docVer = p.documentVersion ?? p.revision;
-        if (retained === undefined || retained === "all" || retained.has(docVer) || retained.has(String(p.updatedAt))) {
-          allowed.add(p.id);
+        if (retained === undefined || retained === "all" || retained.has(docVer)) {
+          allowed.add(passageVersionKey(p));
         } else {
           unretainedMap.set(refKey, p.resource);
         }
@@ -271,7 +278,7 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
         knownAt: window.knownAt,
       });
       const checked = await visibleHistorical(context, versionResult.passages, shared?.passages, mode);
-      let passages = versionResult.passages.filter(p => checked.allowed.has(p.id));
+      let passages = versionResult.passages.filter(p => checked.allowed.has(passageVersionKey(p)));
       if (shared) {
         const filtered: KnowledgePassage[] = [];
         for (const p of passages) if (await shared.readable(p.resource)) filtered.push(p);
@@ -280,15 +287,21 @@ export function knowledgeService(store: KnowledgeRepository, sources: ReadonlyMa
       passages = passages.slice(0, limit);
       if (mode && passages.length) {
         const admitted = await visibleHistorical(context, passages, shared?.passages);
-        passages = passages.filter(p => admitted.allowed.has(p.id));
+        passages = passages.filter(p => admitted.allowed.has(passageVersionKey(p)));
       }
-      const readablePurged = await readableResources(context, [...versionResult.purgedResources, ...checked.unretained]);
+      let readablePurged = await readableResources(context, [...versionResult.purgedResources, ...checked.unretained]);
+      if (shared) {
+        const sharedPurged: ResourceRef[] = [];
+        for (const ref of readablePurged) if (await shared.readable(ref)) sharedPurged.push(ref);
+        readablePurged = sharedPurged;
+      }
       const missingHistoricalVersions: MissingHistoricalVersion[] = readablePurged.map(resource => ({
         resource,
         asOf: window.validAt,
         reason: MISSING_HISTORICAL_VERSION_REASON,
       }));
-      const factData = bitemporal?.()
+      // Shared-space audience safety (AX2 / Finding #4): never pull unshared bitemporal facts/conflicts into shared answers.
+      const factData = !shared && bitemporal?.()
         ? await bitemporal()!.factsForQuery(input.query, context, window, passages.map(p => p.resource))
         : { facts: [], conflicts: [] };
       return {

@@ -117,6 +117,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(res.status, 200, `${id} failed (${res.status}): ${JSON.stringify(res.body)}`);
       return res.body as T;
     };
+    const replaceCommitted = async (
+      ref: { workspace: string; type: string; id: string },
+      payload: Parameters<typeof database.knowledge.replace>[2],
+    ) => {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        if (await database.knowledge.replace(ref, await database.knowledge.begin(ref), payload)) return;
+        await wait(50);
+      }
+      assert.fail(`replaceCommitted failed after retries for ${ref.id}`);
+    };
 
     const mcpCall = async <T = Record<string, unknown>>(name: string, args: object, actor: Headers = adaMcp): Promise<T> => {
       const res = await mcp("tools/call", { name, arguments: args }, actor);
@@ -327,7 +337,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const purgedCount = await database.knowledge.purgePassageVersion!("default", handbookRef, v1Id, currentNow);
     assert.ok(purgedCount >= 1);
     const purgedSearch = await call<KnowledgeSearchPage>("knowledge.search", {
-      query: "LegacyDiscount40",
+      query: "CobaltHandbook",
       asOf: "2026-09-20",
     }, bob);
     assert.equal(purgedSearch.passages.length, 0);
@@ -336,9 +346,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
       `Expected missingHistoricalVersions notice, got: ${JSON.stringify(purgedSearch)}`,
     );
 
+    // Unrelated query at the same `asOf` date must NOT be hijacked by the purged handbook (Finding #8).
+    const unrelatedAsOf = await call<KnowledgeSearchPage>("knowledge.search", {
+      query: "CompletelyUnrelatedQueryWord999",
+      asOf: "2026-09-20",
+    }, bob);
+    assert.equal(unrelatedAsOf.missingHistoricalVersions, undefined);
+
     // knowledge.answer must explicitly report the version is no longer retained — NEVER silently substitute v2!
     const purgedAnswer = await call<KnowledgeAnswer>("knowledge.answer", {
-      question: "What did LegacyDiscount40 say?",
+      question: "What did CobaltHandbook say?",
       asOf: "2026-09-20",
     }, bob);
     assert.equal(purgedAnswer.found, false);
@@ -480,10 +497,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(globexConflict.assignedToOwnerId, "carol");
     assert.deepEqual(globexConflict.facts.map((f) => f.value).sort(), ["2026-11-01", "2026-12-01"]);
 
-    const carolAttention = await call<{ items: { kind: string; level: string }[] }>("notifications.attention.list", {}, carol);
+    const carolAttention = await call<{ items: { kind: string; level: string; actions?: { capability: string; input?: Record<string, unknown> }[] }[] }>("notifications.attention.list", {}, carol);
+    const conflictAttention = carolAttention.items.find((item) => item.kind === "knowledge.conflict" && item.level === "P2");
+    assert.ok(conflictAttention, `Expected P2 knowledge.conflict attention item for Carol, got: ${JSON.stringify(carolAttention.items)}`);
     assert.ok(
-      carolAttention.items.some((item) => item.kind === "knowledge.conflict" && item.level === "P2"),
-      `Expected P2 knowledge.conflict attention item for Carol, got: ${JSON.stringify(carolAttention.items)}`,
+      conflictAttention.actions?.length && conflictAttention.actions.every((a) => a.capability === "knowledge.conflict.resolve" && typeof a.input?.winningFactId === "string"),
+      `Expected valid candidate-specific winningFactId actions, got: ${JSON.stringify(conflictAttention.actions)}`,
     );
 
     // Answer & search cite BOTH conflicting values and sources until resolved!
@@ -687,6 +706,385 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(knownBeforeCorrection.facts[0]?.value, "$120,000");
 
     void server;
+  });
+
+  test(`${engine}: BP68 Round 1 security, anti-oracle, protected-file, erasure & filter regressions`, async (t) => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    if (pg) t.after(() => pg.stop());
+
+    let currentNow = Date.UTC(2026, 9, 10, 12, 0, 0);
+    const dbUrl = pg ? await pg.database() : undefined;
+
+    const { database, person, capability, app } = await accountsServer(
+      t,
+      {
+        WORKSPACE_MODULES:
+          "organization,authorization,admin,files,drive,office,exchange,models,knowledge,contacts,notifications,copilot",
+        WORKSPACE_WORKER: "embedded",
+        WORKSPACE_WORKER_INTERVAL: "50",
+        WORKSPACE_TESTING: "1",
+        ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: dbUrl! } : {}),
+      },
+      undefined,
+      { clock: () => currentNow },
+    );
+
+    const ada = await person("ada", "owner");
+    const hedy = await person("hedy", "admin"); // Org admin WITHOUT file access (KNO-003 / ADR 0081).
+    const bob = await person("bob", "member");
+    const guest = await person("guest1", "guest");
+    const dave = await person("dave", "member");
+    await database.accounts.addAdministrator("ada@example.com", currentNow);
+    await database.accounts.claimAdministrator("ada@example.com", "ada");
+
+    // Delegated app WITHOUT administer permission (Finding #2).
+    const adaNonAdminApp = (await app("Ada NonAdmin App", ada, "read write")).headers;
+
+    const call = async <T = Record<string, unknown>>(id: string, input: object, actor: Headers = ada): Promise<T> => {
+      const res = await capability(id, input, actor);
+      assert.equal(res.status, 200, `${id} failed (${res.status}): ${JSON.stringify(res.body)}`);
+      return res.body as T;
+    };
+    const replaceCommitted = async (
+      ref: { workspace: string; type: string; id: string },
+      payload: Parameters<typeof database.knowledge.replace>[2],
+    ) => {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        if (await database.knowledge.replace(ref, await database.knowledge.begin(ref), payload)) return;
+        await wait(50);
+      }
+      assert.fail(`replaceCommitted failed after retries for ${ref.id}`);
+    };
+
+    // --- Finding #1: Guest blocked, read-only viewer blocked, cross-principal tagging blocked, unreadable fact sabotage/exfil blocked ---
+    const adaSecret = await call<{ id: string }>("office.document.create", { kind: "doc", name: "AdaConfidential", text: "Ada secret valuation $999M" });
+    const sharedViewOnly = await call<{ id: string }>("office.document.create", { kind: "doc", name: "ViewOnlyDoc", text: "Public note" });
+    await call("drive.access.grant", { id: sharedViewOnly.id, subject: { kind: "user", id: "bob" }, role: "viewer" });
+    await call("drive.access.grant", { id: sharedViewOnly.id, subject: { kind: "user", id: "guest1" }, role: "viewer" });
+    const bobOwned = await call<{ id: string }>("office.document.create", { kind: "doc", name: "BobOwned", text: "Bob own file" }, bob);
+
+    // Guest cannot record facts even on a readable doc.
+    const guestRecord = await capability("knowledge.fact.record", {
+      subject: { type: "Topic", id: "t-guest" },
+      predicate: "note",
+      value: "guest value",
+      source: { workspace: "default", type: "drive.file", id: sharedViewOnly.id },
+    }, guest);
+    assert.equal(guestRecord.status, 403);
+
+    // Read-only viewer Bob cannot record facts backed by a doc he cannot edit.
+    const viewerRecord = await capability("knowledge.fact.record", {
+      subject: { type: "Topic", id: "t-viewer" },
+      predicate: "note",
+      value: "viewer value",
+      source: { workspace: "default", type: "drive.file", id: sharedViewOnly.id },
+    }, bob);
+    assert.equal(viewerRecord.status, 403);
+
+    // Editor Bob cannot tag another user via principalId.
+    const spoofPrincipal = await capability("knowledge.fact.record", {
+      subject: { type: "Topic", id: "t-bob" },
+      predicate: "note",
+      value: "spoofed",
+      principalId: "ada",
+      source: { workspace: "default", type: "drive.file", id: bobOwned.id },
+    }, bob);
+    assert.equal(spoofPrincipal.status, 403);
+
+    // Ada records a confidential fact backed by adaSecret.
+    const secretKey = "Project:topsecret:dealPrice";
+    const adaSecretFact = await call<{ fact: BitemporalFact }>("knowledge.fact.record", {
+      factKey: secretKey,
+      subject: { type: "Project", id: "proj-topsecret", name: "TopSecret" },
+      predicate: "dealPrice",
+      value: "$999M_CONFIDENTIAL",
+      source: { workspace: "default", type: "drive.file", id: adaSecret.id },
+      validFrom: "2026-09-01",
+      mode: "assert",
+    }, ada);
+
+    // Bob CANNOT retract Ada's unreadable confidential fact using Bob's own doc!
+    const bobRetract = await capability("knowledge.fact.record", {
+      factKey: secretKey,
+      subject: { type: "Project", id: "proj-topsecret" },
+      predicate: "dealPrice",
+      source: { workspace: "default", type: "drive.file", id: bobOwned.id },
+      mode: "retract",
+    }, bob);
+    assert.equal(bobRetract.status, 404);
+
+    // Bob CANNOT correct Ada's unreadable confidential fact by factId or factKey!
+    const bobCorrectById = await capability("knowledge.fact.record", {
+      factKey: secretKey,
+      subject: { type: "Project", id: "proj-topsecret" },
+      predicate: "dealPrice",
+      value: "sabotaged",
+      supersedesFactId: adaSecretFact.fact.id,
+      source: { workspace: "default", type: "drive.file", id: bobOwned.id },
+      mode: "correct",
+    }, bob);
+    assert.equal(bobCorrectById.status, 404);
+
+    // Bob asserting a conflicting value on secretKey must NOT receive `conflict` or `inConflict: true` (anti-oracle)!
+    const bobAssert = await call<{ fact: BitemporalFact; conflict?: KnowledgeConflict }>("knowledge.fact.record", {
+      factKey: secretKey,
+      subject: { type: "Project", id: "proj-topsecret" },
+      predicate: "dealPrice",
+      value: "$10M_GUESS",
+      source: { workspace: "default", type: "drive.file", id: bobOwned.id },
+      validFrom: "2026-09-15",
+      mode: "assert",
+    }, bob);
+    assert.equal(bobAssert.conflict, undefined, "Caller who cannot read competing confidential source must NOT see conflict");
+    assert.equal(bobAssert.fact.inConflict, false, "Single-fact conflict oracle must be masked");
+    assert.equal(bobAssert.fact.conflictGroupId, undefined);
+
+    // Bob listing facts on secretKey also sees inConflict === false and conflicts: []!
+    const bobList = await call<FactsListResult>("knowledge.facts.list", { factKey: secretKey }, bob);
+    assert.equal(bobList.facts.length, 1);
+    assert.equal(bobList.facts[0].inConflict, false);
+    assert.equal(bobList.facts[0].conflictGroupId, undefined);
+    assert.equal(bobList.conflicts.length, 0);
+
+    // --- Finding #2: Admin without source access sees ZERO hidden conflicts; delegated app without administer cannot resolve ---
+    // Hedy (admin) has NO read access to adaSecret or bobOwned -> sees ZERO conflicts in queue!
+    const hedyConflicts = await call<ConflictListResult>("knowledge.conflict.list", { status: "open" }, hedy);
+    assert.equal(hedyConflicts.conflicts.some((c) => c.factKey === secretKey), false);
+
+    // Grant Ada read access to bobOwned so Ada sees the open conflict, then verify delegated non-admin app cannot resolve it!
+    await call("drive.access.grant", { id: bobOwned.id, subject: { kind: "user", id: "ada" }, role: "viewer" }, bob);
+    const adaConflicts = await call<ConflictListResult>("knowledge.conflict.list", { status: "open" }, ada);
+    const secretConflict = adaConflicts.conflicts.find((c) => c.factKey === secretKey);
+    assert.ok(secretConflict, "Ada who can read both sources sees the open conflict");
+
+    // Hedy (admin without read access to sources) is forbidden from resolving!
+    const hedyResolve = await capability("knowledge.conflict.resolve", { id: secretConflict.id, winningFactId: adaSecretFact.fact.id }, hedy);
+    assert.equal(hedyResolve.status, 403);
+
+    // Delegated app WITHOUT administer permission cannot resolve!
+    const delegatedResolve = await capability("knowledge.conflict.resolve", { id: secretConflict.id, winningFactId: adaSecretFact.fact.id }, adaNonAdminApp);
+    assert.equal(delegatedResolve.status, 403);
+
+    // Same-source update eliminating disagreement auto-resolves open conflict (Finding #11)!
+    await call("knowledge.fact.record", {
+      factKey: secretKey,
+      subject: { type: "Project", id: "proj-topsecret" },
+      predicate: "dealPrice",
+      value: "$999M_CONFIDENTIAL",
+      source: { workspace: "default", type: "drive.file", id: bobOwned.id },
+      validFrom: "2026-09-15",
+      mode: "assert",
+    }, bob);
+    const afterAgree = await call<ConflictListResult>("knowledge.conflict.list", { status: "open" }, ada);
+    assert.equal(afterAgree.conflicts.some((c) => c.id === secretConflict.id), false);
+
+    // --- Finding #3: Uniform hiding on knowledge.fact.history({ factId }) for unreadable fact ---
+    const bobProbe = await call<FactHistoryResult>("knowledge.fact.history", { factId: adaSecretFact.fact.id }, bob);
+    assert.deepEqual(bobProbe, { factKey: "", versions: [] });
+
+    // --- Finding #5: Protected (shielded) file purges historical body passages & blocks facts ---
+    const vaultFolder = await call<{ id: string }>("drive.folder.create", { name: "ShieldedVault" }, ada);
+    const vaultDoc = await call<{ id: string }>("office.document.create", {
+      kind: "doc",
+      name: "VaultDoc",
+      folder: vaultFolder.id,
+      text: "ShieldedSecretBodyToken42 is inside vault.",
+    }, ada);
+    const vaultRef = { workspace: "default", type: "drive.file", id: vaultDoc.id };
+    await database.files.putFileVersion("default", {
+      id: `vault-v1-${vaultDoc.id}`,
+      fileId: vaultDoc.id,
+      versionNumber: 1,
+      contentRevision: 1,
+      createdBy: "ada",
+      createdAt: Date.UTC(2026, 8, 1),
+    });
+    await replaceCommitted(vaultRef, {
+      resource: vaultRef,
+      module: "drive",
+      places: [{ workspace: "default", type: "drive.file", id: vaultFolder.id }],
+      passages: [{
+        passage: {
+          id: `vault-p1-${vaultDoc.id}`,
+          resource: vaultRef,
+          anchor: { kind: "paragraph", start: 0 },
+          revision: `vault-v1-${vaultDoc.id}`,
+          language: "en",
+          updatedAt: Date.UTC(2026, 8, 1),
+          text: "ShieldedSecretBodyToken42 v1 body.",
+        },
+        words: ["shieldedsecretbodytoken42", "v1", "body"],
+      }],
+      documentVersion: `vault-v1-${vaultDoc.id}`,
+      recordedAt: Date.UTC(2026, 8, 1),
+    });
+    await replaceCommitted(vaultRef, {
+      resource: vaultRef,
+      module: "drive",
+      places: [{ workspace: "default", type: "drive.file", id: vaultFolder.id }],
+      passages: [{
+        passage: {
+          id: `vault-p2-${vaultDoc.id}`,
+          resource: vaultRef,
+          anchor: { kind: "paragraph", start: 0 },
+          revision: `vault-v2-${vaultDoc.id}`,
+          language: "en",
+          updatedAt: Date.UTC(2026, 9, 1),
+          text: "ShieldedSecretBodyToken42 v2 body.",
+        },
+        words: ["shieldedsecretbodytoken42", "v2", "body"],
+      }],
+      documentVersion: `vault-v2-${vaultDoc.id}`,
+      recordedAt: Date.UTC(2026, 9, 1),
+    });
+    const vaultFactKey = "Document:vault:secret";
+    await call("knowledge.fact.record", {
+      factKey: vaultFactKey,
+      subject: { type: "Document", id: vaultDoc.id },
+      predicate: "secret",
+      value: "VAULT_BODY_FACT",
+      source: vaultRef,
+      validFrom: "2026-09-01",
+    }, ada);
+    assert.equal((await call<FactsListResult>("knowledge.facts.list", { factKey: vaultFactKey }, ada)).facts.length, 1);
+
+    // Protect the folder -> worker re-indexes vaultDoc as `:protected`, purging historical body versions & blocking body facts!
+    await call("authorization.protection.set", {
+      resource: { type: "drive.file", id: vaultFolder.id },
+      reverifyHours: 1,
+      approvers: "administrators",
+    }, ada);
+    const waitShielded = Date.now() + 20_000;
+    while ((await database.knowledge.listPassageVersions?.("default", vaultRef) ?? []).length > 0) {
+      assert.ok(Date.now() < waitShielded, "Timed out waiting for protected file historical versions to purge");
+      await wait(75);
+    }
+    const histAfterProtect = await call<KnowledgeSearchPage>("knowledge.search", { query: "ShieldedSecretBodyToken42", asOf: "2026-09-15" }, ada);
+    assert.equal(histAfterProtect.passages.length, 0);
+    const factsAfterProtect = await call<FactsListResult>("knowledge.facts.list", { factKey: vaultFactKey }, ada);
+    assert.equal(factsAfterProtect.facts.length, 0);
+    const recordOnProtected = await capability("knowledge.fact.record", {
+      factKey: vaultFactKey,
+      subject: { type: "Document", id: vaultDoc.id },
+      predicate: "secret",
+      value: "blocked",
+      source: vaultRef,
+    }, ada);
+    assert.equal(recordOnProtected.status, 403);
+
+    // --- Finding #6: Member self-erasure via HTTP + complete erasure (raw subject_id, passage_versions.people, resolved_by) ---
+    const daveDoc = await call<{ id: string }>("office.document.create", { kind: "doc", name: "DaveSelfDoc", text: "Dave notes" }, dave);
+    const daveRef = { workspace: "default", type: "drive.file", id: daveDoc.id };
+    const daveSelfKey = "Person:dave:selfFact";
+    await call("knowledge.fact.record", {
+      factKey: daveSelfKey,
+      subject: { type: "Person", id: "dave", name: "Dave" }, // raw userId as subject_id!
+      predicate: "selfFact",
+      value: "DAVE_PRIVATE_INFO",
+      source: daveRef,
+      validFrom: "2026-09-01",
+    }, dave);
+    // Archive a historical passage attributing `people: ["dave"]`.
+    await replaceCommitted(daveRef, {
+      resource: daveRef,
+      module: "drive",
+      places: [],
+      passages: [{
+        passage: {
+          id: `dave-v1-${daveDoc.id}`,
+          resource: daveRef,
+          anchor: { kind: "paragraph", start: 0 },
+          revision: "dv1",
+          language: "en",
+          updatedAt: Date.UTC(2026, 8, 1),
+          text: "DaveAttributedPassageV1",
+          people: ["dave"],
+        },
+        words: ["daveattributedpassagev1"],
+      }],
+      documentVersion: "dv1",
+      recordedAt: Date.UTC(2026, 8, 1),
+    });
+    await replaceCommitted(daveRef, {
+      resource: daveRef,
+      module: "drive",
+      places: [],
+      passages: [{
+        passage: {
+          id: `dave-v2-${daveDoc.id}`,
+          resource: daveRef,
+          anchor: { kind: "paragraph", start: 0 },
+          revision: "dv2",
+          language: "en",
+          updatedAt: Date.UTC(2026, 9, 1),
+          text: "NeutralPassageV2",
+        },
+        words: ["neutralpassagev2"],
+      }],
+      documentVersion: "dv2",
+      recordedAt: Date.UTC(2026, 9, 1),
+    });
+    const daveVersionsBefore = await database.knowledge.listPassageVersions?.("default", daveRef) ?? [];
+    assert.equal(daveVersionsBefore.some((v) => v.passage.people?.includes("dave")), true);
+
+    // Dave CANNOT erase Ada, and Guest/NonAdmin delegated app CANNOT erase!
+    assert.equal((await capability("knowledge.person.erase", { userId: "ada" }, dave)).status, 403);
+    assert.equal((await capability("knowledge.person.erase", { userId: "guest1" }, guest)).status, 403);
+    assert.equal((await capability("knowledge.person.erase", { userId: "ada" }, adaNonAdminApp)).status, 403);
+
+    // Regular member Dave CAN directly erase his OWN knowledge history via HTTP!
+    const selfErased = await call<{ factsDeleted: number }>("knowledge.person.erase", { reason: "Self erasure" }, dave);
+    assert.ok(selfErased.factsDeleted >= 1);
+    assert.deepEqual((await call<FactHistoryResult>("knowledge.fact.history", { factKey: daveSelfKey }, dave)).versions, []);
+    const daveVersionsAfter = await database.knowledge.listPassageVersions?.("default", daveRef) ?? [];
+    assert.equal(daveVersionsAfter.some((v) => v.passage.people?.includes("dave")), false, "Historical passage versions attributing dave must be erased");
+
+    // --- Finding #7: Backdated live passage (validFrom < knownAt < recordedAt) does NOT leak into earlier knownAt ---
+    const backdatedDoc = await call<{ id: string }>("office.document.create", { kind: "doc", name: "BackdatedReport", text: "BackdatedReportText" }, ada);
+    const backdatedRef = { workspace: "default", type: "drive.file", id: backdatedDoc.id };
+    await replaceCommitted(backdatedRef, {
+      resource: backdatedRef,
+      module: "drive",
+      places: [],
+      passages: [{
+        passage: {
+          id: `bd-p1-${backdatedDoc.id}`,
+          resource: backdatedRef,
+          anchor: { kind: "paragraph", start: 0 },
+          revision: "bd-v1",
+          language: "en",
+          updatedAt: Date.UTC(2026, 8, 1), // validFrom = Sep 1
+          text: "BackdatedUniqueToken777",
+        },
+        words: ["backdateduniquetoken777"],
+      }],
+      documentVersion: "bd-v1",
+      updatedAt: Date.UTC(2026, 8, 1),
+      recordedAt: Date.UTC(2026, 9, 20), // indexed/recorded Oct 20!
+    });
+    const replayBeforeRecorded = await call<KnowledgeSearchPage>("knowledge.search", {
+      query: "BackdatedUniqueToken777",
+      asOf: "2026-09-15",
+      knownAt: "2026-10-01",
+    }, ada);
+    assert.equal(replayBeforeRecorded.passages.length, 0, "Backdated document recorded Oct 20 must not appear in Oct 1 knownAt query");
+
+    // --- Finding #12: Ontology ownerId validation rejects relation ownerId and guest/non-existent ownerId ---
+    const badRelationOwner = await capability("knowledge.ontology.change", {
+      action: "draft",
+      expectedWorkspace: "default",
+      expectedRevision: 0,
+      mappings: [{ id: "org.relOwned", kind: "relation", source: "authorOf", description: "Bad owner on relation", ownerId: "bob" }],
+    }, ada);
+    assert.equal(badRelationOwner.status, 400);
+
+    const badGuestOwner = await capability("knowledge.ontology.change", {
+      action: "draft",
+      expectedWorkspace: "default",
+      expectedRevision: 0,
+      mappings: [{ id: "org.GuestOwned", kind: "type", source: "Document", description: "Bad guest owner", ownerId: "guest1" }],
+    }, ada);
+    assert.equal(badGuestOwner.status, 400);
   });
 }
 

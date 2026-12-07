@@ -123,7 +123,7 @@ export default function KnowledgeConflicts({ workspace }: { workspace: string })
         </div>
       </div>
 
-      {failure && <p role="alert" className="ad-error">{t(failure)}</p>}
+      {failure && <p role="alert" className="ad-error">{failure}</p>}
       {notice && <p role="status" className="ad-conflicts-notice">{notice}</p>}
 
       {loading ? (

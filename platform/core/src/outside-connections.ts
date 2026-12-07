@@ -220,7 +220,8 @@ export interface ConnectionUsageSummary {
   connectionId: string;
   connectionName: string;
   month: string;
-  totalCalls: number;
+  totalCalls?: number;
+  totalSuppressed?: boolean;
   monthlyCallLimit?: number;
   departments: {
     departmentId: string;

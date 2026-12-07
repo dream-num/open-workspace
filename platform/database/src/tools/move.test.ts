@@ -279,7 +279,12 @@ async function seeded() {
   // Ada let an app act for her, which the organization trusts.
   const apps = sqliteApps(database);
   await apps.putClient({ id: "app", name: "Notes app", redirectUris: ["http://127.0.0.1/callback"], createdAt: now });
-  await apps.setPolicy("default", "app", "trusted", "u-ada", now);
+  await apps.setPolicy("default", "app", "trusted", "u-ada", now, {
+    audience: { everyone: false, users: ["u-ada"], groups: ["g-eng"], departments: ["dept-eng"] },
+    allowedToolsets: ["drive", "office"],
+    readOnly: true,
+    blockedSensitivityLabels: ["Confidential"],
+  });
   await apps.putGrant({ id: "grant", workspace: "default", userId: "u-ada", clientId: "app", scopes: ["read"], createdAt: now });
   await apps.putGrantItem({ id: "item", grant: "grant", acts: ["read"], resource: { kind: "drive.file", id: "sheet" },
     confirm: false, source: "consent", grantedBy: "u-ada", createdAt: now }, true);
@@ -1374,6 +1379,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.equal(await appsMoved.touchGrantItem("item", now + 1), true);
   assert.equal(await appsMoved.touchGrantItem("item", now + 2), false);
   assert.equal(await appsMoved.policy("default", "app"), "trusted");
+  assert.deepEqual(await appsMoved.policyRules("default", "app"), await sqliteApps(source).policyRules("default", "app"));
   // The service account moves with its credential's hash, and a token still knows the credential it was made with.
   assert.deepEqual(await appsMoved.serviceAccount("sa"), await sqliteApps(source).serviceAccount("sa"));
   assert.deepEqual(await appsMoved.serviceCredentials("sa"), await sqliteApps(source).serviceCredentials("sa"));

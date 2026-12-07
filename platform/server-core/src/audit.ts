@@ -242,9 +242,9 @@ export function auditAgentOf(record: Pick<AuditRecord, "actor" | "delegation">):
 export function auditActedByOf(record: Pick<AuditRecord, "actor" | "delegation" | "actedBy" | "operation">): "person" | "agent" | "system" {
   const explicit = record.actedBy ?? record.operation?.actedBy;
   if (explicit === "agent") return "agent";
-  if (explicit === "person") return record.actor.kind === "system" ? "system" : "person";
+  if (explicit === "person") return record.actor.kind === "person" ? "person" : (record.actor.kind === "system" ? "system" : "agent");
   if (auditAgentOf(record) !== undefined) return "agent";
-  return record.actor.kind === "system" ? "system" : "person";
+  return record.actor.kind === "person" ? "person" : (record.actor.kind === "system" ? "system" : "agent");
 }
 
 const notes = Symbol("what a capability adds to its own audit record");

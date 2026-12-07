@@ -450,7 +450,7 @@ export const copilot: ServerModule = {
       tasks, audit: services.find(AUDIT_LOG), ...(requests ? { requests } : {}), pendingChanges: pendingChanges.port, taskModel: (context) => models.available(CHAT_USE, context),
       work, backgroundProvider: piProvider(work.budgeted), skills, serverSkills: services.find(SERVER_SKILLS), adminPrivileges: services.find(ADMIN_PRIVILEGES), time,
       // A run that answers where others hear or read it reads through the audience of its place (AX2) and that place's memory (AX3).
-      audiences: () => services.find(AUDIENCES), audienceAnswers: () => services.find(AUDIENCE_ANSWERS), documents: services.find(DOCUMENTS), placeMemory: placeMemory.port, dataNodes: () => services.find(DATA_NODES_PORT),
+      audiences: () => services.find(AUDIENCES), audienceAnswers: () => services.find(AUDIENCE_ANSWERS), documents: services.find(DOCUMENTS), fileLabels, placeMemory: placeMemory.port, dataNodes: () => services.find(DATA_NODES_PORT),
       // A business calendar and a document's own settings are other modules': read as the caller, through the catalog (G8).
       async calendar(id, version, context) {
         const found = await registry.execute("calendar.businesscalendar.get", { id, ...(version !== undefined ? { version } : {}) }, context).catch(() => undefined) as

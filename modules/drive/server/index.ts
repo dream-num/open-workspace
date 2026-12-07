@@ -605,7 +605,15 @@ export const files: ServerModule = {
         async (request, reply) => {
           const caller = me(request);
           const labeled = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
-          const views = await approvals.enrichViews(caller.workspace, labeled);
+          const blockedLabels = request.principal?.via?.rules?.blockedSensitivityLabels;
+          const blockedSet = blockedLabels?.length
+            ? new Set(blockedLabels.map((entry) => entry.trim().toLowerCase()).filter(Boolean))
+            : undefined;
+          const allowedViews = blockedSet?.size
+            ? labeled.filter((view) => !(view.labels ?? []).some((lbl) =>
+                blockedSet.has(lbl.labelId.toLowerCase()) || blockedSet.has(lbl.labelName.toLowerCase())))
+            : labeled;
+          const views = await approvals.enrichViews(caller.workspace, allowedViews);
           return reply.header("Cache-Control", PRIVATE).send(views);
         });
 

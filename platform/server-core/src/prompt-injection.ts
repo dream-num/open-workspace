@@ -427,6 +427,30 @@ export function scanToolDescription(tool: ToolDescriptionInput): ToolDescription
   inspectString("description", tool.description);
 
   const visited = new Set<object>();
+  const walkValue = (val: unknown, path: string, depth: number) => {
+    if (val == null || depth > MAX_SCHEMA_DEPTH || visitedNodes >= MAX_SCHEMA_NODES || remainingChars <= 0 || findings.length >= MAX_TOOL_FINDINGS) {
+      return;
+    }
+    if (typeof val === "string") {
+      inspectString(path, val);
+      return;
+    }
+    if (typeof val !== "object") return;
+    if (visited.has(val)) return;
+    visited.add(val);
+    visitedNodes += 1;
+    if (Array.isArray(val)) {
+      for (let i = 0; i < val.length && i < 50 && visitedNodes < MAX_SCHEMA_NODES; i += 1) {
+        walkValue(val[i], `${path}[${i}]`, depth + 1);
+      }
+      return;
+    }
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (visitedNodes >= MAX_SCHEMA_NODES || remainingChars <= 0 || findings.length >= MAX_TOOL_FINDINGS) break;
+      inspectString(`${path}.${k}#key`, k);
+      walkValue(v, `${path}.${k}`, depth + 1);
+    }
+  };
   const walkSchema = (node: unknown, path: string, depth: number) => {
     if (!node || typeof node !== "object" || depth > MAX_SCHEMA_DEPTH || visitedNodes >= MAX_SCHEMA_NODES || remainingChars <= 0 || findings.length >= MAX_TOOL_FINDINGS) {
       return;
@@ -445,29 +469,23 @@ export function scanToolDescription(tool: ToolDescriptionInput): ToolDescription
     const record = node as Record<string, unknown>;
     inspectString(`${path}.title`, record.title);
     inspectString(`${path}.description`, record.description);
-    if (typeof record.default === "string") {
-      inspectString(`${path}.default`, record.default);
-    }
-    if (typeof record.examples === "string") {
-      inspectString(`${path}.examples`, record.examples);
-    } else if (Array.isArray(record.examples)) {
-      for (let i = 0; i < record.examples.length && i < 25; i += 1) {
-        if (typeof record.examples[i] === "string") {
-          inspectString(`${path}.examples[${i}]`, record.examples[i]);
-        }
-      }
-    }
+    if (record.default !== undefined) walkValue(record.default, `${path}.default`, depth + 1);
+    if (record.examples !== undefined) walkValue(record.examples, `${path}.examples`, depth + 1);
+    if (record.enum !== undefined) walkValue(record.enum, `${path}.enum`, depth + 1);
+    if (record.const !== undefined) walkValue(record.const, `${path}.const`, depth + 1);
 
-    // Recurse into JSON Schema structural keywords.
+    // Recurse into JSON Schema structural keywords (also scanning property & definition names).
     if (record.properties && typeof record.properties === "object" && !Array.isArray(record.properties)) {
       for (const [propName, propSchema] of Object.entries(record.properties as Record<string, unknown>)) {
         if (visitedNodes >= MAX_SCHEMA_NODES) break;
+        inspectString(`${path}.properties.${propName}#name`, propName);
         walkSchema(propSchema, `${path}.properties.${propName}`, depth + 1);
       }
     }
     if (record.patternProperties && typeof record.patternProperties === "object" && !Array.isArray(record.patternProperties)) {
       for (const [pattern, propSchema] of Object.entries(record.patternProperties as Record<string, unknown>)) {
         if (visitedNodes >= MAX_SCHEMA_NODES) break;
+        inspectString(`${path}.patternProperties.${pattern}#name`, pattern);
         walkSchema(propSchema, `${path}.patternProperties.${pattern}`, depth + 1);
       }
     }
@@ -486,6 +504,7 @@ export function scanToolDescription(tool: ToolDescriptionInput): ToolDescription
       if (record[defsKey] && typeof record[defsKey] === "object" && !Array.isArray(record[defsKey])) {
         for (const [defName, defSchema] of Object.entries(record[defsKey] as Record<string, unknown>)) {
           if (visitedNodes >= MAX_SCHEMA_NODES) break;
+          inspectString(`${path}.${defsKey}.${defName}#name`, defName);
           walkSchema(defSchema, `${path}.${defsKey}.${defName}`, depth + 1);
         }
       }

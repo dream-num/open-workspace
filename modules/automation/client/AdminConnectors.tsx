@@ -296,7 +296,7 @@ function ConnectorList() {
               {usage.value.connections.map((entry) => (
                 <tr key={entry.connectionId}>
                   <td><strong>{entry.connectionName}</strong></td>
-                  <td>{entry.totalCalls}</td>
+                  <td>{entry.totalSuppressed || entry.totalCalls === undefined ? t("flows.connectors.suppressed") : entry.totalCalls}</td>
                   <td>{entry.monthlyCallLimit ?? t("flows.connectors.noCap")}</td>
                   <td>
                     {!entry.departments.length
@@ -336,6 +336,11 @@ function ConnectorForm({ connector, preset, onClose, onDone }: { connector?: Con
   const [name, setName] = useState(connector?.name ?? preset?.name ?? "");
   const [address, setAddress] = useState(connector?.address ?? preset?.address ?? "");
   const [kind, setKind] = useState(connector?.signIn.kind ?? (preset ? preset.authKind : "oauth"));
+  const [keyHeader, setKeyHeader] = useState(
+    connector?.signIn.kind === "key"
+      ? connector.signIn.header ?? ""
+      : preset?.authHeader ?? "",
+  );
   const [clientId, setClientId] = useState(connector?.signIn.kind === "oauth" ? connector.signIn.clientId : "");
   const [scope, setScope] = useState(connector?.signIn.kind === "oauth" ? connector.signIn.scope ?? "" : "");
   const [clientSecret, setClientSecret] = useState("");
@@ -371,14 +376,15 @@ function ConnectorForm({ connector, preset, onClose, onDone }: { connector?: Con
       return;
     }
     const parsedCap = monthlyCallLimitText.trim() ? Number(monthlyCallLimitText.trim()) : undefined;
+    const trimmedHeader = keyHeader.trim();
     const signIn = kind === "oauth"
       ? { kind, clientId: clientId.trim(), ...(scope.trim() ? { scope: scope.trim() } : {}) }
-      : kind === "key" && preset?.authHeader
-        ? { kind, header: preset.authHeader }
+      : kind === "key" && trimmedHeader
+        ? { kind, header: trimmedHeader }
         : { kind };
     const fields = {
       kind: protocol,
-      ...(preset ? { presetId: preset.id } : {}),
+      ...(connector?.presetId ? { presetId: connector.presetId } : preset ? { presetId: preset.id } : {}),
       name: name.trim(),
       address: address.trim(),
       signIn,
@@ -417,9 +423,10 @@ function ConnectorForm({ connector, preset, onClose, onDone }: { connector?: Con
       <select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
         {(["oauth", "key", "none"] as const).map((each) => <option key={each} value={each}>{t(`flows.connectors.signInKind.${each}`)}</option>)}
       </select></label>
-    {kind === "key" && (
+    {kind === "key" && <div className="fl-conn-fields">
+      <label className="fl-conn-field">{t("flows.connectors.keyHeader")}<input value={keyHeader} placeholder={t("flows.connectors.keyHeaderPlaceholder")} onChange={(event) => setKeyHeader(event.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.connectors.orgApiKey")}<input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)}/></label>
-    )}
+    </div>}
     {kind === "oauth" && <div className="fl-conn-fields">
       <label className="fl-conn-field">{t("flows.connections.clientId")}<input value={clientId} onChange={(event) => setClientId(event.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.connections.scope")}<input value={scope} onChange={(event) => setScope(event.target.value)}/></label>

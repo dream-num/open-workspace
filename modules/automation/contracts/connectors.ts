@@ -575,12 +575,12 @@ const presetViewSchema = shape({
 }, ["id", "name", "provider", "protocol", "address", "authKind", "dataRegions", "regionNote", "docsUrl", "defaultOutboundWorkspaceContent", "operations", "description", "residency"]);
 
 const usageSummarySchema = shape({
-  connectionId: id, connectionName: text, month: text, totalCalls: { type: "integer", minimum: 0 },
+  connectionId: id, connectionName: text, month: text, totalCalls: { type: "integer", minimum: 0 }, totalSuppressed: { type: "boolean" },
   monthlyCallLimit: { type: "integer", minimum: 1 },
   departments: list(shape({
     departmentId: text, departmentName: text, callCount: { type: "integer", minimum: 0 }, suppressed: { type: "boolean" },
   }, ["departmentId", "departmentName"])),
-}, ["connectionId", "connectionName", "month", "totalCalls", "departments"]);
+}, ["connectionId", "connectionName", "month", "departments"]);
 
 /** The ids and the wire schemas of the capabilities of connectors and connections. */
 export const connectorOperations = {

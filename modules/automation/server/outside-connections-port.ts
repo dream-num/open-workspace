@@ -296,7 +296,7 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps): 
     link: ConnectorLink | undefined,
     operation: string,
     sentArguments: Record<string, unknown>,
-    outcome: "done" | "forbidden" | "rate_limited" | "unavailable",
+    outcome: "done" | "forbidden" | "rate_limited" | "invalid_input" | "unavailable",
     injectionFlagged?: boolean,
   ) {
     const attribution = auditActorAttribution(context);
@@ -332,7 +332,7 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps): 
     connector: Connector,
     link: ConnectorLink | undefined,
     url: string,
-    init: { method: "GET" | "POST"; headers?: Record<string, string>; body?: string },
+    init: { method: "GET" | "POST"; headers?: Record<string, string>; body?: string; authHeaderOverride?: string },
   ): Promise<unknown> {
     const rules = await deps.rules();
     const safeUrl = await checkAddress(url, rules);
@@ -342,7 +342,10 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps): 
       ...outboundAgentHeaders(context),
       ...(init.headers ?? {}),
     };
-    if (shown) headers[shown.header] = shown.value;
+    if (shown) {
+      const authHeader = init.authHeaderOverride?.trim() || shown.header;
+      headers[authHeader] = shown.value;
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS);
     try {
@@ -524,21 +527,30 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps): 
     let payload: unknown;
     try {
       const base = (connector.crm?.baseUrl || connector.address).replace(/\/+$/, "");
+      const isRest = (connector.crm?.protocol ?? "rest") === "rest";
       const lookupPath = connector.crm?.protocol === "webhook"
         ? ""
         : (connector.crm?.lookupPath ?? "/context/lookup");
-      const url = lookupPath ? `${base}${lookupPath.startsWith("/") ? lookupPath : `/${lookupPath}`}` : base;
-      const customAuth = connector.crm?.authHeader;
-      const shown = await deps.presented(connector, link, context);
-      const extraHeaders: Record<string, string> = { "Content-Type": "application/json" };
-      if (customAuth && shown && customAuth.toLowerCase() !== shown.header.toLowerCase()) {
-        extraHeaders[customAuth] = shown.value;
+      const rawUrl = lookupPath ? `${base}${lookupPath.startsWith("/") ? lookupPath : `/${lookupPath}`}` : base;
+      const authHeaderOverride = connector.crm?.authHeader?.trim() || undefined;
+      if (isRest) {
+        const target = new URL(rawUrl);
+        if (typeof sentArguments.email === "string") target.searchParams.set("email", sentArguments.email);
+        if (typeof sentArguments.domain === "string") target.searchParams.set("domain", sentArguments.domain);
+        if (typeof sentArguments.query === "string") target.searchParams.set("query", sentArguments.query);
+        if (typeof sentArguments.limit === "number") target.searchParams.set("limit", String(sentArguments.limit));
+        payload = await httpJsonRequest(context, connector, link, target.toString(), {
+          method: "GET",
+          ...(authHeaderOverride ? { authHeaderOverride } : {}),
+        });
+      } else {
+        payload = await httpJsonRequest(context, connector, link, rawUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(sentArguments),
+          ...(authHeaderOverride ? { authHeaderOverride } : {}),
+        });
       }
-      payload = await httpJsonRequest(context, connector, link, url, {
-        method: "POST",
-        headers: extraHeaders,
-        body: JSON.stringify(sentArguments),
-      });
     } catch (error) {
       const code = isWorkspaceError(error) && (error.code === "forbidden" || error.code === "rate_limited") ? error.code : "unavailable";
       await recordOutsideAudit(context, connector, link, readOp.name, sentArguments, code);
@@ -620,14 +632,37 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps): 
     await deps.checkSending(connector, context, ["workspace"], sentArguments);
     await deps.checkAndRecordUsage(connector, context);
 
+    const normalizeCodePath = (raw: string): string => {
+      const cleaned = raw.replace(/\\/g, "/").trim().replace(/^\/+/, "").replace(/\/+$/, "");
+      if (!cleaned) throw new WorkspaceError("invalid_input", "Code path must not be empty.");
+      const normalized: string[] = [];
+      for (const segment of cleaned.split("/")) {
+        if (!segment || segment === ".") continue;
+        if (segment === ".." || segment.includes("\0")) {
+          throw new WorkspaceError("invalid_input", "Code path must not contain traversal segments ('..') or null bytes.");
+        }
+        normalized.push(segment);
+      }
+      if (!normalized.length) throw new WorkspaceError("invalid_input", "Code path must not be empty.");
+      return normalized.join("/");
+    };
+
     const apiBase = (connector.code?.baseUrl || connector.address || "https://api.github.com").replace(/\/+$/, "");
     const repo = connector.code?.repository ?? "";
     const branch = connector.code?.branch ?? "main";
     let payload: unknown;
     const files: CodeFileMatch[] = [];
     try {
-      if (input.path && repo) {
-        const url = `${apiBase}/repos/${repo}/contents/${input.path.replace(/^\/+/, "")}?ref=${encodeURIComponent(branch)}`;
+      const requestedPath = typeof sentArguments.path === "string" ? sentArguments.path : undefined;
+      if (requestedPath && repo) {
+        const safePath = normalizeCodePath(requestedPath);
+        const repoSegments = repo.split("/").filter(Boolean);
+        if (repoSegments.length !== 2 || repoSegments.some((seg) => seg === "." || seg === ".." || !/^[A-Za-z0-9._-]+$/.test(seg))) {
+          throw new WorkspaceError("invalid_input", "GitHub repository must be in 'owner/repo' format.");
+        }
+        const encodedRepo = repoSegments.map(encodeURIComponent).join("/");
+        const encodedPath = safePath.split("/").map(encodeURIComponent).join("/");
+        const url = `${apiBase}/repos/${encodedRepo}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`;
         payload = await httpJsonRequest(context, connector, link, url, { method: "GET" });
         const rec = asRecord(payload);
         if (rec) {
@@ -635,7 +670,7 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps): 
             ? Buffer.from(rec.content.replace(/\s+/g, ""), "base64").toString("utf8")
             : str(rec.content) ?? "";
           files.push({
-            path: str(rec.path) ?? input.path,
+            path: str(rec.path) ?? safePath,
             excerpt: decoded.slice(0, 2000),
             line: 1,
             size: typeof rec.size === "number" ? rec.size : Buffer.byteLength(decoded, "utf8"),
@@ -659,7 +694,7 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps): 
         }
       }
     } catch (error) {
-      const code = isWorkspaceError(error) && (error.code === "forbidden" || error.code === "rate_limited") ? error.code : "unavailable";
+      const code = isWorkspaceError(error) && (error.code === "forbidden" || error.code === "rate_limited" || error.code === "invalid_input") ? error.code : "unavailable";
       await recordOutsideAudit(context, connector, link, operation, sentArguments, code);
       throw error;
     }

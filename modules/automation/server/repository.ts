@@ -547,6 +547,18 @@ export interface AutomationRepository {
   removeConnectorLink(workspace: string, id: string): Promise<void>;
   /** Records one call against an outside connection for (department, YYYY-MM) and returns the new monthly total across departments (V.6). */
   recordConnectionUsage(workspace: string, connectionId: string, departmentId: string, month: string, at: number): Promise<number>;
+  /**
+   * Atomically checks whether the connection's monthly call total is strictly below `limit` (when positive) and,
+   * if allowed, increments `(workspace, connectionId, departmentId, month)` in one transaction (V.6).
+   */
+  claimConnectionUsage(
+    workspace: string,
+    connectionId: string,
+    departmentId: string,
+    month: string,
+    limit: number | undefined,
+    at: number,
+  ): Promise<{ allowed: boolean; used: number }>;
   /** Total calls recorded for one outside connection in a given YYYY-MM month across all departments (V.6). */
   connectionMonthlyCalls(workspace: string, connectionId: string, month: string): Promise<number>;
   /** Aggregated usage rows for one month, optionally filtered to one connection (V.6, S.1). */

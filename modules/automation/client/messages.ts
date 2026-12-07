@@ -964,6 +964,8 @@ export default {
   "flows.connectors.usageZero": "0 calls",
   "flows.connectors.noCap": "Unlimited",
   "flows.connectors.suppressed": "Suppressed (< cohort min)",
+  "flows.connectors.keyHeader": "API key header (optional)",
+  "flows.connectors.keyHeaderPlaceholder": "Authorization (Bearer) if empty",
   "flows.connectors.orgApiKey": "Organization API key (sealed)",
   "flows.connectors.outboundWorkspaceContent": "Workspace content in outbound arguments",
   "flows.connectors.outboundWorkspaceContent.none": "None (user-typed query only)",

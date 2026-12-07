@@ -161,6 +161,14 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
       recordConnectionUsage.run(workspace, connectionId, departmentId, month, at);
       return Number((connectionMonthlyCalls.get(workspace, connectionId, month) as { total: number | string } | undefined)?.total ?? 0);
     },
+    claimConnectionUsage: (workspace, connectionId, departmentId, month, limit, at) => {
+      const used = Number((connectionMonthlyCalls.get(workspace, connectionId, month) as { total: number | string } | undefined)?.total ?? 0);
+      if (limit !== undefined && limit > 0 && used >= limit) {
+        return { allowed: false, used };
+      }
+      recordConnectionUsage.run(workspace, connectionId, departmentId, month, at);
+      return { allowed: true, used: used + 1 };
+    },
     connectionMonthlyCalls: (workspace, connectionId, month) =>
       Number((connectionMonthlyCalls.get(workspace, connectionId, month) as { total: number | string } | undefined)?.total ?? 0),
     connectionUsage: (workspace, filter) => (filter.connectionId
@@ -423,5 +431,10 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
       return sql("DELETE FROM automation_incoming_webhook_replays WHERE expires_at <= ?").run(cutoffAt).changes;
     },
   }, { readJoins: ["documentFlow", "documentRun"] });
-  return { ...store, withTransactionReads: read => withTransactionReads(database, read) };
+  return {
+    ...store,
+    claimConnectionUsage: (workspace, connectionId, departmentId, month, limit, at) =>
+      store.atomically((tx) => tx.claimConnectionUsage(workspace, connectionId, departmentId, month, limit, at)),
+    withTransactionReads: read => withTransactionReads(database, read),
+  };
 }

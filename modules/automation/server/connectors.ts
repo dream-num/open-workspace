@@ -286,7 +286,7 @@ export interface ConnectorsOptions {
   notifications?: Notifications;
   fileLabels?: FileLabelsPort;
   configuration?: ConfigurationService;
-  memberships?: Pick<Memberships, "groupsOf" | "departmentChain" | "listDepartments" | "departmentMemberUserIds">;
+  memberships?: Pick<Memberships, "groupsOf" | "departmentChain" | "listDepartments" | "departmentMemberUserIds" | "listMembersForReview">;
   region?: RegionPolicyService;
   settings: {
     /** Whether the organization lets people add MCP servers of their own (AGF-025). */
@@ -399,43 +399,42 @@ export function startConnectors(options: ConnectorsOptions) {
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && ("key" in parsed || "access" in parsed)) {
         if (link.rawSecret) {
           delete link.rawSecret;
-          await changeLink(link, {}, ["rawSecret"]).catch(() => undefined);
+          const saved = await changeLink(link, {}, ["rawSecret"]).catch(() => undefined);
+          if (saved) link.version = saved.version;
         }
         return parsed as Kept;
       }
     } catch { /* Fall through to migrated raw key check below. */ }
-    // Migrated BP29 `copilot_connectors` links carry a Decision 0012 sealed raw API key string.
-    // Re-seal transparently into `{ key }` format on first read without exposing plaintext.
+    // Migrated BP29 `copilot_connectors` links explicitly carry `rawSecret: true` with a Decision 0012 sealed raw API key.
+    // Guard on `link.rawSecret` so non-JSON OAuth secrets are never overwritten, and update `link.version` in memory.
+    if (!link.rawSecret) return undefined;
     const trimmed = text.trim();
     if (!trimmed) return undefined;
     const migrated: Kept = { key: trimmed };
     await secrets.write(JSON.stringify(migrated), link.secretRef).catch(() => undefined);
-    if (link.rawSecret) {
-      delete link.rawSecret;
-      await changeLink(link, {}, ["rawSecret"]).catch(() => undefined);
-    }
+    delete link.rawSecret;
+    const saved = await changeLink(link, {}, ["rawSecret"]).catch(() => undefined);
+    if (saved) link.version = saved.version;
     return migrated;
   }
 
-  /** Enforces optional monthly call cap (`429 rate_limited`) and records aggregated `(connection, department, month)` usage (V.6). */
+  /** Atomically enforces optional monthly call cap (`429 rate_limited`) and records aggregated `(connection, department, month)` usage (V.6). */
   async function checkAndRecordUsage(connector: Connector, context: ExecutionContext): Promise<void> {
     const month = currentMonth();
-    if (connector.monthlyCallLimit !== undefined && connector.monthlyCallLimit > 0) {
-      const usedCalls = await repository.connectionMonthlyCalls(context.workspace, connector.id, month);
-      if (usedCalls >= connector.monthlyCallLimit) {
-        throw new WorkspaceError(
-          "rate_limited",
-          `Monthly call cap reached for connection ${connector.name} (${usedCalls}/${connector.monthlyCallLimit} calls in ${month}).`,
-          { detail: { connectionId: connector.id, month, used: usedCalls, limit: connector.monthlyCallLimit }, hint: ADMIN_HINT },
-        );
-      }
-    }
     let departmentId = "";
     try {
       const chain = await options.memberships?.departmentChain?.(context.workspace, { user: context.actor.id });
       if (chain?.length) departmentId = chain[chain.length - 1] ?? "";
     } catch { /* fall back to organization-level unassigned bucket "" */ }
-    await repository.recordConnectionUsage(context.workspace, connector.id, departmentId, month, now());
+    const limit = connector.monthlyCallLimit !== undefined && connector.monthlyCallLimit > 0 ? connector.monthlyCallLimit : undefined;
+    const claimed = await repository.claimConnectionUsage(context.workspace, connector.id, departmentId, month, limit, now());
+    if (!claimed.allowed) {
+      throw new WorkspaceError(
+        "rate_limited",
+        `Monthly call cap reached for connection ${connector.name} (${claimed.used}/${limit} calls in ${month}).`,
+        { detail: { connectionId: connector.id, month, used: claimed.used, ...(limit !== undefined ? { limit } : {}) }, hint: ADMIN_HINT },
+      );
+    }
   }
   async function clientOf(connector: Connector) {
     if (connector.signIn.kind !== "oauth") throw new Error("Not an OAuth connector.");
@@ -469,7 +468,12 @@ export function startConnectors(options: ConnectorsOptions) {
     const kept = await opened(link);
     if (!kept) throw new Lapsed(`The sign-in to ${connector.name} cannot be opened: the server's key changed since it was sealed, or it was forgotten.`, link);
     if (kept.resource && kept.resource !== connector.address) throw new Lapsed("The service address changed; sign in again.", link);
-    if ("key" in kept) return { header: connector.signIn.kind === "key" && connector.signIn.header ? connector.signIn.header : "authorization", value: connector.signIn.kind === "key" && connector.signIn.header ? kept.key : `Bearer ${kept.key}` };
+    if ("key" in kept) {
+      const customHeader = connector.signIn.kind === "key" ? connector.signIn.header : undefined;
+      if (customHeader) return { header: customHeader, value: kept.key };
+      const value = /^(?:Bearer|Basic|Token)\s+/i.test(kept.key) ? kept.key : `Bearer ${kept.key}`;
+      return { header: "authorization", value };
+    }
     if (kept.expiresAt !== undefined && kept.expiresAt <= now() + 30_000) {
       if (!kept.refresh) throw new Lapsed(`The sign-in to ${connector.name} ended.`, link);
       const { refreshAuthorization } = await oauthSdk();
@@ -1893,11 +1897,18 @@ export function startConnectors(options: ConnectorsOptions) {
       const month = input.month ?? currentMonth();
       const configuredMin = await options.configuration?.value<number>("organization.privacy.minimumGroupSize", { organization: context.workspace }).catch(() => undefined);
       const minimumGroupSize = Math.max(5, typeof configuredMin === "number" && Number.isFinite(configuredMin) ? Math.floor(configuredMin) : 10);
-      const [rows, allConnectors, departments] = await Promise.all([
+      const [rows, allConnectors, departments, reviewMembers] = await Promise.all([
         repository.connectionUsage(context.workspace, { month, ...(input.connectionId ? { connectionId: input.connectionId } : {}) }),
         repository.connectors(context.workspace),
         options.memberships?.listDepartments?.(context.workspace).catch(() => []) ?? Promise.resolve([]),
+        options.memberships?.listMembersForReview?.(context.workspace).catch(() => undefined) ?? Promise.resolve(undefined),
       ]);
+      const activeMembers = reviewMembers?.filter((member) => member.state === "active");
+      // Fail closed (0) when organization or department membership sizes cannot be fetched.
+      const orgActiveCount = activeMembers ? activeMembers.length : 0;
+      const unassignedActiveCount = activeMembers
+        ? activeMembers.filter((member) => !member.primaryDepartmentId && !(member.secondaryDepartmentIds?.length)).length
+        : 0;
       const deptName = new Map(departments.map((d) => [d.id, d.name]));
       const deptSizes = new Map<string, number>();
       if (options.memberships?.departmentMemberUserIds) {
@@ -1918,24 +1929,44 @@ export function startConnectors(options: ConnectorsOptions) {
       const connections: ConnectionUsageSummary[] = connectorList.map((conn) => {
         const entries = byConn.get(conn.id) ?? [];
         const totalCalls = entries.reduce((sum, entry) => sum + entry.callCount, 0);
+        // S.1 primary suppression: suppress any cohort (including Unassigned) with < minimumGroupSize active members,
+        // failing closed to 0 when cohort size is unknown.
+        const evaluated = entries.map((entry) => {
+          const size = entry.departmentId ? (deptSizes.get(entry.departmentId) ?? 0) : unassignedActiveCount;
+          const suppressed = orgActiveCount < minimumGroupSize || size < minimumGroupSize;
+          return {
+            entry,
+            size,
+            suppressed,
+            departmentName: entry.departmentId ? (deptName.get(entry.departmentId) ?? entry.departmentId) : "Unassigned",
+          };
+        });
+        let totalSuppressed = orgActiveCount < minimumGroupSize && entries.length > 0;
+        const suppressedItems = evaluated.filter((item) => item.suppressed);
+        const visibleItems = evaluated.filter((item) => !item.suppressed);
+        const suppressedCombinedSize = suppressedItems.reduce((sum, item) => sum + item.size, 0);
+        // S.1 complementary suppression: prevent recovering a suppressed cohort by subtracting visible rows from totalCalls.
+        if (!totalSuppressed && suppressedItems.length > 0 && (suppressedItems.length === 1 || suppressedCombinedSize < minimumGroupSize)) {
+          if (visibleItems.length >= 2) {
+            // Suppress the smallest visible cohort so >= 2 cohorts (and >= minimumGroupSize combined members) are suppressed.
+            const victim = [...visibleItems].sort((a, b) => a.size - b.size || a.entry.callCount - b.entry.callCount)[0]!;
+            victim.suppressed = true;
+          } else {
+            // Only 0 or 1 visible row remains; suppress totalCalls so the suppressed row cannot be recovered by subtraction.
+            totalSuppressed = true;
+          }
+        }
         return {
           connectionId: conn.id,
           connectionName: conn.name,
           month,
-          totalCalls,
+          ...(totalSuppressed ? { totalSuppressed: true } : { totalCalls }),
           ...(conn.monthlyCallLimit !== undefined ? { monthlyCallLimit: conn.monthlyCallLimit } : {}),
-          departments: entries.map((entry) => {
-            if (!entry.departmentId) {
-              return { departmentId: "", departmentName: "Unassigned", callCount: entry.callCount };
-            }
-            const size = deptSizes.get(entry.departmentId);
-            const suppressed = size !== undefined && size < minimumGroupSize;
-            return {
-              departmentId: entry.departmentId,
-              departmentName: deptName.get(entry.departmentId) ?? entry.departmentId,
-              ...(suppressed ? { suppressed: true } : { callCount: entry.callCount }),
-            };
-          }),
+          departments: evaluated.map((item) => ({
+            departmentId: item.entry.departmentId,
+            departmentName: item.departmentName,
+            ...(item.suppressed ? { suppressed: true } : { callCount: item.entry.callCount }),
+          })),
         };
       });
       return { month, minimumGroupSize, connections };

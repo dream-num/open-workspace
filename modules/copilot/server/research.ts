@@ -171,8 +171,16 @@ export function createResearch(options: ResearchOptions): { capabilities: Capabi
     const nextCiteId = () => `c${citations.length + 1}`;
 
     async function inspectFileSensitivity(fileId: string, title: string, excerpt: string) {
-      const labels = fileLabels?.fileLabels ? await fileLabels.fileLabels(context.workspace, fileId).catch(() => []) : [];
-      if (labels.length > 0) {
+      let hasLabel = false;
+      if (fileLabels?.fileLabels) {
+        try {
+          hasLabel = (await fileLabels.fileLabels(context.workspace, fileId)).length > 0;
+        } catch {
+          // Fail closed: unverifiable label status treats file content as labeled so it cannot leak outside.
+          hasLabel = true;
+        }
+      }
+      if (hasLabel) {
         labeledContentSnippets.push(title, excerpt);
       } else {
         workspaceTitles.push(title);

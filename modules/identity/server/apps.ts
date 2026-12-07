@@ -283,15 +283,21 @@ export function appsServer(options: AppsOptions) {
     const users = audience.users ?? [];
     const groups = audience.groups ?? [];
     const departments = audience.departments ?? [];
-    if (!users.length && !groups.length && !departments.length) return true;
     if (users.includes(userId)) return true;
     if (groups.length) {
       const mine = new Set(await memberships.groupsOf(workspace, userId).catch(() => []));
       if (groups.some((group) => mine.has(group))) return true;
     }
-    if (departments.length && memberships.departmentChain) {
-      const chain = new Set(await memberships.departmentChain(workspace, { user: userId }).catch(() => []));
-      if (departments.some((dept) => chain.has(dept))) return true;
+    if (departments.length) {
+      if (memberships.departmentMemberUserIds) {
+        for (const deptId of departments) {
+          const members: string[] = await memberships.departmentMemberUserIds(workspace, deptId, true).catch(() => [] as string[]);
+          if (members.includes(userId)) return true;
+        }
+      } else if (memberships.departmentChain) {
+        const chain = new Set(await memberships.departmentChain(workspace, { user: userId }).catch(() => []));
+        if (departments.some((dept) => chain.has(dept))) return true;
+      }
     }
     return false;
   }
@@ -410,6 +416,8 @@ export function appsServer(options: AppsOptions) {
     const client = await repository.client(grant.clientId);
     const refusal = client && await lifetimes.appRefusal({ signedInAt, grant }, factsOf(grant, client), now);
     if (!client || refusal) throw new OAuthError("invalid_grant", refusal ?? "There is no app with this id.");
+    const admission = await admittedForUser(grant.workspace, grant.clientId, grant.userId);
+    if (!admission.ok) throw new OAuthError("invalid_grant", admission.reason);
   }
 
   /**
@@ -427,9 +435,13 @@ export function appsServer(options: AppsOptions) {
     await repository.putToken(hash(access), grant.id, "access", now, now + ACCESS_LIFE, undefined, carried, signedInAt);
     await repository.putToken(hash(refresh), grant.id, "refresh", now, now + REFRESH_LIFE, undefined, carried, signedInAt);
     // The connection says which organization it is for, so that a client connected twice can show which is which (AGF-030).
-    const organization = (await memberships.of(grant.userId)).find((entry) => entry.id === grant.workspace);
+    const [organization, rules] = await Promise.all([
+      memberships.of(grant.userId).then((list) => list.find((entry) => entry.id === grant.workspace)),
+      repository.policyRules(grant.workspace, grant.clientId),
+    ]);
+    const effectiveScopes = rules?.readOnly ? grant.scopes.filter((scope) => scope === "read") : grant.scopes;
     return {
-      access_token: access, token_type: "Bearer", expires_in: ACCESS_LIFE / 1000, refresh_token: refresh, scope: grant.scopes.join(" "),
+      access_token: access, token_type: "Bearer", expires_in: ACCESS_LIFE / 1000, refresh_token: refresh, scope: effectiveScopes.join(" "),
       organization_id: grant.workspace, ...(organization ? { organization_name: organization.name } : {}),
     };
   }
@@ -754,9 +766,10 @@ export function appsServer(options: AppsOptions) {
       if (isWorkspaceError(error)) await auditRefreshFailure("encrypted_required");
       throw error;
     }
-    if (!(await admitted(held.grant.workspace, held.client.id)).ok) {
+    const userAdmission = await admittedForUser(held.grant.workspace, held.client.id, held.grant.userId);
+    if (!userAdmission.ok) {
       await auditRefreshFailure("app_blocked");
-      throw new OAuthError("invalid_grant", "The organization no longer allows this app.");
+      throw new OAuthError("invalid_grant", userAdmission.reason);
     }
     // The organization asks for a new sign-in after so many hours: a refresh does not stand in for one (ADP-002).
     const refusal = await lifetimes.appRefusal(held, factsOf(held.grant, held.client), now);
@@ -1373,17 +1386,14 @@ export function appCapabilities(repository: AppsRepository, events?: Events, cat
     }, async (_input, context) => {
       person(context);
       const grants = await repository.grantsOf(context.actor.id);
-      const auditByWorkspace = new Map<string, AuditRecord[]>();
-      if (audit) {
-        for (const workspace of new Set(grants.map(({ grant }) => grant.workspace))) {
-          const rows = await audit.list({ workspace, actor: context.actor.id, limit: 100 }).catch(() => []);
-          auditByWorkspace.set(workspace, rows);
-        }
-      }
       return Promise.all(grants.map(async ({ grant, client, workspaceName }) => {
-        const rules = await repository.policyRules(grant.workspace, client.id);
-        const acts = (auditByWorkspace.get(grant.workspace) ?? [])
-          .filter((entry) => entry.delegation?.client === client.id)
+        const [rules, grantRows] = await Promise.all([
+          repository.policyRules(grant.workspace, client.id),
+          audit
+            ? audit.list({ workspace: grant.workspace, actor: context.actor.id, grant: grant.id, actedBy: "agent", limit: 10 }).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+        const acts = grantRows
           .slice(0, 10)
           .map((entry) => ({
             at: entry.at,

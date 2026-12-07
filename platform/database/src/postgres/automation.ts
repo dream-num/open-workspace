@@ -107,6 +107,22 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
       )).rows[0];
       return Number(row?.total ?? 0);
     },
+    async claimConnectionUsage(on, workspace, connectionId, departmentId, month, limit, at) {
+      await on.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`${workspace}:${connectionId}:${month}`]);
+      const current = (await on.query<{ total: number | string }>(
+        "SELECT COALESCE(SUM(call_count), 0)::integer AS total FROM automation_connection_usage WHERE workspace_id = $1 AND connection_id = $2 AND month = $3",
+        [workspace, connectionId, month],
+      )).rows[0];
+      const used = Number(current?.total ?? 0);
+      if (limit !== undefined && limit > 0 && used >= limit) {
+        return { allowed: false, used };
+      }
+      await on.query(`INSERT INTO automation_connection_usage (workspace_id, connection_id, department_id, month, call_count, updated_at)
+        VALUES ($1, $2, $3, $4, 1, $5)
+        ON CONFLICT (workspace_id, connection_id, department_id, month) DO UPDATE SET call_count = automation_connection_usage.call_count + 1, updated_at = excluded.updated_at`,
+        [workspace, connectionId, departmentId, month, at]);
+      return { allowed: true, used: used + 1 };
+    },
     async connectionMonthlyCalls(on, workspace, connectionId, month) {
       const row = (await on.query<{ total: number | string }>(
         "SELECT COALESCE(SUM(call_count), 0)::integer AS total FROM automation_connection_usage WHERE workspace_id = $1 AND connection_id = $2 AND month = $3",
@@ -463,5 +479,10 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
       return (await on.query("DELETE FROM automation_incoming_webhook_replays WHERE expires_at <= $1", [cutoffAt])).rowCount ?? 0;
     },
   }, { lock: "automation", readJoins: ["documentFlow", "documentRun"] });
-  return { ...store, withTransactionReads: read => withTransactionReads(database, read) };
+  return {
+    ...store,
+    claimConnectionUsage: (workspace, connectionId, departmentId, month, limit, at) =>
+      store.atomically((tx) => tx.claimConnectionUsage(workspace, connectionId, departmentId, month, limit, at)),
+    withTransactionReads: read => withTransactionReads(database, read),
+  };
 }

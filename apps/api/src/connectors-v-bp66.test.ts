@@ -69,7 +69,7 @@ let fakeSearch: {
 let fakeCrm: {
   server: Server;
   url: string;
-  requests: { auth?: string; url: string }[];
+  requests: { method: string; auth?: string; url: string }[];
 };
 let pgServer: TestPostgres | undefined;
 
@@ -122,10 +122,10 @@ async function startFakeSearch() {
 }
 
 async function startFakeCrm() {
-  const requests: { auth?: string; url: string }[] = [];
+  const requests: { method: string; auth?: string; url: string }[] = [];
   const server = createServer((req, res) => {
     const auth = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
-    requests.push({ auth, url: req.url ?? "/" });
+    requests.push({ method: req.method ?? "GET", auth, url: req.url ?? "/" });
     if (auth !== `Bearer ${MIGRATED_CRM_KEY}`) {
       res.writeHead(401, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "unauthorized" }));
@@ -348,6 +348,60 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(fakeSearch.requests.length, reqCountBeforeDlp, "Blocked DLP calls must never hit the external network");
 
+    // 2d. GitHub code connector refuses `../../` path traversal with `invalid_input` before any network call!
+    const ghConn = await ok<{ id: string }>("automation.admin.connector.create", {
+      kind: "http",
+      category: "code",
+      name: "Traversal Guard GitHub",
+      address: fakeSearch.url,
+      code: { sourceType: "github", baseUrl: fakeSearch.url, repository: "acme/platform", branch: "main" },
+      audience: { everyone: true },
+      apiKey: SEARCH_API_KEY,
+    });
+    const reqCountBeforeTraversal = fakeSearch.requests.length;
+    await assert.rejects(
+      () => outsidePort!.queryCode({
+        workspace: "default", actor: { kind: "person", id: "ada", name: "Ada" }, scopes: ["read"], channel: "http", requestId: "gh-traversal",
+      }, { connectionId: ghConn.id, path: "../../other-org/private-repo/contents/secrets.env", userPrompt: "inspect code" }),
+      (err: unknown) => (err as { code?: string })?.code === "invalid_input",
+    );
+    assert.equal(fakeSearch.requests.length, reqCountBeforeTraversal, "Blocked GitHub traversal must never hit the network");
+
+    // 2e. Mid-run Drive read of Confidential file (NOT attached at run start!) blocks outside connector call on Turn 2!
+    const reqCountBeforeMidRun = fakeSearch.requests.length;
+    await fetch(`${model.base}/stub/reset`, { method: "POST" });
+    await fetch(`${model.base}/stub/script`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "gpt-4.1",
+        responses: [
+          { toolCalls: [{ name: "drive_file_read", arguments: { id: confidentialDoc.id } }] },
+          { toolCalls: [{ name: "tavily_market_search__tavily_search", arguments: { query: "harmless follow up" } }] },
+          { text: "Could not send outside due to sensitivity label." },
+        ],
+      }),
+    });
+    const midRunStart = await server.capability("copilot.run.start", {
+      prompt: "Read my Drive file and search online.",
+    }, ada);
+    assert.equal(midRunStart.status, 200, JSON.stringify(midRunStart.body));
+    const midRunId = (midRunStart.body as { id: string }).id;
+    let lastState: unknown;
+    let midRunSteps: { capability: string; outcome: string }[] = [];
+    for (let i = 0; i < 120; i++) {
+      const state = await ok<{ run: { state: string; steps: { capability: string; outcome: string }[] } }>("copilot.run.read", { id: midRunId }, ada);
+      lastState = state.run;
+      if (["done", "failed", "stopped", "cancelled"].includes(state.run.state)) {
+        midRunSteps = state.run.steps;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.ok(midRunSteps.some((s) => s.capability === "drive.file.read" && s.outcome === "done"), `Turn 1 drive.file.read must succeed: ${JSON.stringify(lastState)}`);
+    assert.ok(midRunSteps.some((s) => s.capability === "automation.connection.read" && s.outcome !== "done"), `Turn 2 outside call must be blocked: ${JSON.stringify(lastState)}`);
+    assert.equal(fakeSearch.requests.length, reqCountBeforeMidRun, `Mid-run Confidential file read must block Turn 2 outside search: ${JSON.stringify(lastState)}`);
+
     // --- (3) V.5: Part N.5 Outside-Content Containment ---
     fakeSearch.mode = "poisoned";
     const poisonedSearch = await outsidePort.search({
@@ -389,13 +443,40 @@ for (const engine of ["sqlite", "postgres"] as const) {
       (err: unknown) => (err as { code?: string })?.code === "rate_limited",
     );
 
+    // Concurrent race regression (Finding 3): cap=2 under 8 simultaneous Promise.all calls NEVER allows 3!
+    const raceConn = await ok<{ id: string }>("automation.admin.connector.create", {
+      presetId: "tavily",
+      kind: "http",
+      name: "Race Guard Search",
+      address: `${fakeSearch.url}/search`,
+      audience: { everyone: true },
+      apiKey: SEARCH_API_KEY,
+      monthlyCallLimit: 2,
+    });
+    const raceOutcomes = await Promise.allSettled(
+      Array.from({ length: 8 }, (_, idx) =>
+        outsidePort!.search(
+          { workspace: "default", actor: { kind: "person", id: "ada", name: "Ada" }, scopes: ["read"], channel: "http", requestId: `race-${idx}` },
+          { connectionId: raceConn.id, query: `race query ${idx}`, userPrompt: `race query ${idx}` },
+        ),
+      ),
+    );
+    const raceSucceeded = raceOutcomes.filter((r) => r.status === "fulfilled").length;
+    const raceRateLimited = raceOutcomes.filter((r) => r.status === "rejected" && (r.reason as { code?: string })?.code === "rate_limited").length;
+    assert.equal(raceSucceeded, 2, `Concurrent cap=2 must allow exactly 2 calls, got ${raceSucceeded}`);
+    assert.equal(raceRateLimited, 6, `Concurrent cap=2 must rate-limit remaining 6 calls, got ${raceRateLimited}`);
+
+    // S.1 primary + complementary suppression (Finding 6):
+    // 1 large dept (5 members, 1 call) + 1 small dept (1 member, 1 call) -> smallDept suppressed AND totalCalls suppressed
+    // so smallDept cannot be recovered via subtraction (`totalCalls - largeDept`)!
     const usage = await ok<{
       minimumGroupSize: number;
-      connections: { connectionId: string; totalCalls: number; monthlyCallLimit?: number; departments: { departmentId: string; callCount?: number; suppressed?: boolean }[] }[];
+      connections: { connectionId: string; totalCalls?: number; totalSuppressed?: boolean; monthlyCallLimit?: number; departments: { departmentId: string; callCount?: number; suppressed?: boolean }[] }[];
     }>("automation.admin.connector.usage", { connectionId: cappedConn.id });
     assert.equal(usage.minimumGroupSize, 5);
     const cappedUsage = usage.connections.find((c) => c.connectionId === cappedConn.id)!;
-    assert.equal(cappedUsage.totalCalls, 2);
+    assert.equal(cappedUsage.totalSuppressed, true, "Single suppressed row must trigger totalSuppressed to prevent subtraction recovery");
+    assert.equal(cappedUsage.totalCalls, undefined);
     assert.equal(cappedUsage.monthlyCallLimit, 2);
     const largeRow = cappedUsage.departments.find((d) => d.departmentId === largeDept.id)!;
     assert.equal(largeRow.callCount, 1);
@@ -403,6 +484,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const smallRow = cappedUsage.departments.find((d) => d.departmentId === smallDept.id)!;
     assert.equal(smallRow.suppressed, true);
     assert.equal(smallRow.callCount, undefined, "Small department count must be suppressed under S.1 minimumGroupSize");
+
+    // Unassigned bucket with < minimumGroupSize unassigned active members must also be suppressed!
+    await server.person("soloUnassigned", "member");
+    await outsidePort.search({ workspace: "default", actor: { kind: "person", id: "soloUnassigned", name: "Solo" }, scopes: ["read"], channel: "http", requestId: "unassigned-1" }, { connectionId: searchConn.id, query: "unassigned check", userPrompt: "unassigned check" });
+    const unassignedUsage = await ok<{
+      connections: { connectionId: string; departments: { departmentId: string; callCount?: number; suppressed?: boolean }[] }[];
+    }>("automation.admin.connector.usage", { connectionId: searchConn.id });
+    const unassignedRow = unassignedUsage.connections.find((c) => c.connectionId === searchConn.id)?.departments.find((d) => d.departmentId === "");
+    assert.ok(unassignedRow, "Expected Unassigned department bucket");
+    assert.equal(unassignedRow.suppressed, true, "Unassigned cohort with < 5 unassigned active members must be suppressed");
+    assert.equal(unassignedRow.callCount, undefined);
 
     // --- (6) V.8: Outside Agents Coming In ---
     const engGroup = await ok<{ id: string }>("organization.group.save", { name: "Allowed Agents Group" });
@@ -440,9 +532,37 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(policyRes.rules?.allowedToolsets, ["drive"]);
     assert.deepEqual(policyRes.rules?.blockedSensitivityLabels, ["Confidential"]);
 
-    // 6a. Out-of-group user (Bob) is refused with 403!
+    // 6a. Out-of-group user (Bob) is refused with 403 on BOTH capability AND MCP skills/list!
     const bobAttempt = await server.capability("drive.file.list", {}, bobAgentHeaders);
     assert.equal(bobAttempt.status, 403, JSON.stringify(bobAttempt.body));
+    const bobSkillsRes = await server.call("POST", "/workspace-api/mcp", {
+      jsonrpc: "2.0", id: 1, method: "skills/list", params: {},
+    }, { ...bobAgentHeaders, accept: "application/json, text/event-stream" });
+    assert.equal(bobSkillsRes.status, 403, `Out-of-audience MCP skills/list must return 403: ${JSON.stringify(bobSkillsRes.body)}`);
+
+    // 6a-2. Out-of-audience refresh token is rejected, while in-audience readOnly refresh reports effective `scope: "read"`!
+    const bobRefreshRaw = `bob-refresh-${Date.now()}`;
+    await server.database.apps.putToken(createHash("sha256").update(bobRefreshRaw).digest("hex"), bobGrantId, "refresh", Date.now(), Date.now() + 3600_000, undefined, undefined, Date.now());
+    const bobRefreshRes = await server.call(
+      "POST",
+      "/workspace-api/oauth/token",
+      new URLSearchParams({ grant_type: "refresh_token", client_id: adaAgent.client, refresh_token: bobRefreshRaw }).toString(),
+      { "content-type": "application/x-www-form-urlencoded" },
+    );
+    assert.equal(bobRefreshRes.status, 400, `Out-of-audience refresh must be rejected: ${JSON.stringify(bobRefreshRes.body)}`);
+
+    const adaGrants = await server.database.apps.grantsOf("ada");
+    const adaGrant = adaGrants.find((g) => g.client.id === adaAgent.client)!;
+    const adaRefreshRaw = `ada-refresh-${Date.now()}`;
+    await server.database.apps.putToken(createHash("sha256").update(adaRefreshRaw).digest("hex"), adaGrant.grant.id, "refresh", Date.now(), Date.now() + 3600_000, undefined, undefined, Date.now());
+    const adaRefreshRes = await server.call(
+      "POST",
+      "/workspace-api/oauth/token",
+      new URLSearchParams({ grant_type: "refresh_token", client_id: adaAgent.client, refresh_token: adaRefreshRaw }).toString(),
+      { "content-type": "application/x-www-form-urlencoded" },
+    );
+    assert.equal(adaRefreshRes.status, 200, JSON.stringify(adaRefreshRes.body));
+    assert.equal((adaRefreshRes.body as { scope?: string }).scope, "read", "readOnly client refresh must advertise effective scope 'read'");
 
     // 6b. In-group user (Ada) MCP `tools/list` ONLY exposes read-only Drive tools!
     const listedTools = await server.mcp("tools/list", {}, adaAgent.headers);
@@ -459,12 +579,32 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const nonDriveAttempt = await server.capability("organization.organization.get", {}, adaAgent.headers);
     assert.equal(nonDriveAttempt.status, 403, JSON.stringify(nonDriveAttempt.body));
 
-    // 6e. Confidential-labeled file refused with 403 on direct read AND omitted from drive.file.list!
+    // 6e. Confidential-labeled file refused with 403 on direct read AND omitted from BOTH drive.file.list AND GET /workspace-api/files!
     const confidentialRead = await server.capability("drive.file.read", { id: confidentialDoc.id }, adaAgent.headers);
     assert.equal(confidentialRead.status, 403, JSON.stringify(confidentialRead.body));
     const driveList = await ok<{ id: string }[]>("drive.file.list", {}, adaAgent.headers);
     assert.ok(driveList.some((f) => f.id === publicDoc.id), "Unlabeled file should remain visible");
     assert.ok(!driveList.some((f) => f.id === confidentialDoc.id), "Confidential-labeled file must be filtered out for outside agent");
+    const restFiles = await server.call("GET", "/workspace-api/files", undefined, adaAgent.headers);
+    assert.equal(restFiles.status, 200, JSON.stringify(restFiles.body));
+    const restList = restFiles.body as { id: string }[];
+    assert.ok(restList.some((f) => f.id === publicDoc.id), "Unlabeled file should remain visible on GET /workspace-api/files");
+    assert.ok(!restList.some((f) => f.id === confidentialDoc.id), "Confidential-labeled file must be filtered out on GET /workspace-api/files");
+
+    // 6e-2. Empty restricted audience (`{ everyone: false }` with no users/groups/departments) fails closed!
+    await ok("identity.client.policy", {
+      id: adaAgent.client,
+      policy: "trusted",
+      rules: { audience: { everyone: false }, allowedToolsets: ["drive"], readOnly: true, blockedSensitivityLabels: ["Confidential"] },
+    });
+    const emptyAudienceAttempt = await server.capability("drive.file.list", {}, adaAgent.headers);
+    assert.equal(emptyAudienceAttempt.status, 403, "Empty restricted audience must fail closed");
+    // Restore group audience for remaining checks.
+    await ok("identity.client.policy", {
+      id: adaAgent.client,
+      policy: "trusted",
+      rules: { audience: { everyone: false, groups: [engGroup.id] }, allowedToolsets: ["drive"], readOnly: true, blockedSensitivityLabels: ["Confidential"] },
+    });
 
     // 6f. User sees the connected outside agent, its org rules, and audited acts in `identity.app.list`, then revokes in 1 click!
     const myApps = await ok<{ grant: string; app: string; name: string; rules?: { readOnly?: boolean }; recentActs?: { capability: string; outcome: string }[] }[]>(
@@ -561,7 +701,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }, { connectionId: "legacy-crm-680", email: "dana@acme.example", userPrompt: "dana@acme.example" });
       assert.equal(results.length, 1);
       assert.equal(results[0].contacts[0].name, "Migrated Dana");
-      assert.equal(fakeCrm.requests[fakeCrm.requests.length - 1]?.auth, `Bearer ${MIGRATED_CRM_KEY}`);
+      const lastCrmReq = fakeCrm.requests[fakeCrm.requests.length - 1];
+      assert.equal(lastCrmReq?.method, "GET", "REST CRM must use GET with query parameters");
+      assert.ok(lastCrmReq?.url.includes("email=dana%40acme.example"), `Expected email query param in ${lastCrmReq?.url}`);
+      assert.equal(lastCrmReq?.auth, `Bearer ${MIGRATED_CRM_KEY}`);
     } else {
       const dbUrl = await pgServer!.database();
       const dbBefore = await openPostgres(dbUrl, pre680);
@@ -627,7 +770,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }, { connectionId: "legacy-crm-680", email: "dana@acme.example", userPrompt: "dana@acme.example" });
       assert.equal(results.length, 1);
       assert.equal(results[0].contacts[0].name, "Migrated Dana");
-      assert.equal(fakeCrm.requests[fakeCrm.requests.length - 1]?.auth, `Bearer ${MIGRATED_CRM_KEY}`);
+      const lastCrmReq = fakeCrm.requests[fakeCrm.requests.length - 1];
+      assert.equal(lastCrmReq?.method, "GET", "REST CRM must use GET with query parameters");
+      assert.ok(lastCrmReq?.url.includes("email=dana%40acme.example"), `Expected email query param in ${lastCrmReq?.url}`);
+      assert.equal(lastCrmReq?.auth, `Bearer ${MIGRATED_CRM_KEY}`);
     }
   });
 }

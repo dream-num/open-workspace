@@ -1044,6 +1044,8 @@ export default {
   "flows.connectors.usageZero": "0 次",
   "flows.connectors.noCap": "不限",
   "flows.connectors.suppressed": "已隐藏（低于最小分组阈值）",
+  "flows.connectors.keyHeader": "API 密钥请求头（可选）",
+  "flows.connectors.keyHeaderPlaceholder": "留空则使用 Authorization (Bearer)",
   "flows.connectors.orgApiKey": "组织 API 密钥（服务端加密密封）",
   "flows.connectors.outboundWorkspaceContent": "出站参数允许携带的工作区内容",
   "flows.connectors.outboundWorkspaceContent.none": "无（仅限用户手动输入内容）",

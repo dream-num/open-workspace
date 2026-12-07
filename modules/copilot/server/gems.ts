@@ -470,8 +470,16 @@ export function createGems(options: GemsOptions): { capabilities: Capability[]; 
           sourcesUsed.push(`drive:${file.id}`);
           citations.push({ source: "drive", title: file.name, excerpt: file.excerpt.slice(0, 240) || file.name });
           contextBlocks.push(`Drive source "${file.name}" (${file.id}):\n${file.excerpt || "(no text preview)"}`);
-          const labels = fileLabels?.fileLabels ? await fileLabels.fileLabels(context.workspace, file.id).catch(() => []) : [];
-          if (labels.length > 0) labeledContentSnippets.push(file.name, file.excerpt);
+          let hasLabel = false;
+          if (fileLabels?.fileLabels) {
+            try {
+              hasLabel = (await fileLabels.fileLabels(context.workspace, file.id)).length > 0;
+            } catch {
+              // Fail closed: unverifiable label status treats file content as labeled so it cannot leak outside.
+              hasLabel = true;
+            }
+          }
+          if (hasLabel) labeledContentSnippets.push(file.name, file.excerpt);
           else {
             workspaceTitles.push(file.name);
             if (file.excerpt) workspaceExcerpts.push(file.excerpt);

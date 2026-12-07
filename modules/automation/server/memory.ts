@@ -250,6 +250,22 @@ export function memoryAutomation(): AutomationRepository {
       state.connectionUsage.set(key, next);
       return await store.connectionMonthlyCalls(workspace, connectionId, month);
     },
+    async claimConnectionUsage(workspace, connectionId, departmentId, month, limit, at) {
+      let used = 0;
+      for (const row of state.connectionUsage.values()) {
+        if (row.workspace === workspace && row.connectionId === connectionId && row.month === month) used += row.callCount;
+      }
+      if (limit !== undefined && limit > 0 && used >= limit) {
+        return { allowed: false, used };
+      }
+      const key = `${workspace}:${connectionId}:${departmentId}:${month}`;
+      const existing = state.connectionUsage.get(key);
+      const next: ConnectionUsageRow = existing
+        ? { ...existing, callCount: existing.callCount + 1, updatedAt: at }
+        : { workspace, connectionId, departmentId, month, callCount: 1, updatedAt: at };
+      state.connectionUsage.set(key, next);
+      return { allowed: true, used: used + 1 };
+    },
     async connectionMonthlyCalls(workspace, connectionId, month) {
       let total = 0;
       for (const row of state.connectionUsage.values()) {

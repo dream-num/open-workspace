@@ -593,7 +593,15 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (!fileLabels?.fileLabels || !blocked.length) return [];
     const want = new Set(blocked.map((entry) => entry.trim().toLowerCase()).filter(Boolean));
     if (!want.size) return [];
-    const attached = await fileLabels.fileLabels(workspace, fileId).catch(() => []);
+    let attached: Awaited<ReturnType<NonNullable<FileLabelsPort["fileLabels"]>>>;
+    try {
+      attached = await fileLabels.fileLabels(workspace, fileId);
+    } catch (error) {
+      if (error instanceof WorkspaceError) throw error;
+      throw new WorkspaceError("unavailable", "Unable to verify file sensitivity labels for outside app access.", {
+        detail: { reason: "sensitivity_label_check_failed", fileId },
+      });
+    }
     const matched: string[] = [];
     for (const entry of attached) {
       if (want.has(entry.labelId.toLowerCase()) || want.has(entry.labelName.toLowerCase())) {
@@ -610,9 +618,13 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       for (const item of items) {
         if (!item || typeof item !== "object" || Array.isArray(item)) { kept.push(item); continue; }
         const rec = item as Record<string, unknown>;
+        const resource = rec.resource && typeof rec.resource === "object" && !Array.isArray(rec.resource)
+          ? rec.resource as { type?: unknown; id?: unknown }
+          : undefined;
         const fileId = typeof rec.fileId === "string" ? rec.fileId
           : typeof rec.documentId === "string" ? rec.documentId
           : typeof rec.sourceId === "string" && rec.sourceType === "drive" ? rec.sourceId
+          : (resource && (resource.type === "drive.file" || resource.type === "drive.folder") && typeof resource.id === "string") ? resource.id
           : (definition.module === "drive" && typeof rec.id === "string") ? rec.id
           : undefined;
         if (fileId) {
@@ -625,12 +637,14 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     };
     if (Array.isArray(output)) return filterList(output);
     const rec = output as Record<string, unknown>;
+    let next: Record<string, unknown> | undefined;
     for (const key of ["files", "items", "results", "passages"]) {
       if (Array.isArray(rec[key])) {
-        return { ...rec, [key]: await filterList(rec[key] as unknown[]) };
+        next ??= { ...rec };
+        next[key] = await filterList(rec[key] as unknown[]);
       }
     }
-    return output;
+    return next ?? output;
   }
 
   /** The refusal of an act an appointment forbids, or that no appointment in force covers (AGH-103, HAT-02, HAT-28). */
@@ -690,6 +704,17 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const { asks, context: checkedContext } = checked;
       if (asks) throw new WorkspaceError("forbidden", asks.because, { detail: asks.decision === "forbidden" ? { resolution: "forbidden_by_policy", rule: asks.rule.key, level: asks.rule.level } : { resolution: checkedContext.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
       await checkAccess(checkedContext, entry.definition, reach.uses);
+      if (checkedContext.delegation?.rules?.blockedSensitivityLabels?.length && fileLabels?.fileLabels) {
+        const blocked = checkedContext.delegation.rules.blockedSensitivityLabels;
+        for (const fileId of candidateFileIds(entry.definition, {}, reach.targets, reach.uses)) {
+          const matched = await blockedLabelsOnFile(checkedContext.workspace, fileId, blocked);
+          if (matched.length) {
+            throw new WorkspaceError("forbidden", `This file carries a sensitivity label (${matched.join(", ")}) blocked for this outside app or agent.`, {
+              detail: { resolution: "ask_admin", reason: "blocked_sensitivity_label", labels: matched },
+            });
+          }
+        }
+      }
       if (checkedContext.delegation && checkedContext.actor.kind !== "service") {
         // Old tasks and newly introduced conditions have no recorded choice. Require the act in that case.
         // A capability that chooses its acts by the resource's state (`acts`) is held to the ones it chose when admitted.

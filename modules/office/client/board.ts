@@ -38,6 +38,7 @@ import "@univerjs-pro/docs-latex/facade";
 import "@univerjs-pro/engine-chart/facade";
 import { commandBridge, packLanguage } from "./commands";
 import { createProUniver } from "./pro";
+import { syncEditorTheme } from "./theme";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import { commandEntry, commandRun, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo } from "./shared";
 import { translate } from "@open-workspace/client-core/i18n";
@@ -163,6 +164,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
   const joined = together && await together.collaborationPlugins("board", container, false, file.protected, file.id, options.view);
   const phone = await phoneFor(formFactor, () => import("./phone.board"));
   const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), phone, Boolean(together));
+  let stopTheme: (() => void) | undefined;
   try {
     // The Board keeps its own layout: the canvas tool strip and settings menu are the SDK's interface.
     univer.registerPlugin(UniverUIPlugin, { container, ribbonType: "grid", header: false, toolbar: false, footer: false });
@@ -186,6 +188,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
     if (joined) together!.register(univer, joined.plugins);
 
     const api = newAPI();
+    stopTheme = syncEditorTheme(api);
     type Data = NonNullable<Parameters<typeof api.createBoard>[0]>;
     if (together) await together.prepare(univer, "board", options, file, container);
     const loaded = together && await together.loadUnit(univer, "board", file.id, !options.view) ? api.getBoard(file.id) : null;
@@ -201,7 +204,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
         univer.__getInjector().get(IBoardElementStateService).selectElements({ unitId: file.id, subUnitId: pageId }, [anchor.elementId], anchor.elementId);
         return true;
       },
-      save: () => board.save(), dispose: () => univer.dispose(),
+      save: () => board.save(), dispose: () => { stopTheme?.(); univer.dispose(); },
       // The Server SDK's Exchange Service rejects boards, so the workspace server converts this one with exchange-node.
       exchange: { imports: [], exports: { pptx: async () => {
         const response = await fetch(window.location.origin + routes.boardExport, {
@@ -221,6 +224,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
       },
     };
   } catch (error) {
+    stopTheme?.();
     univer.dispose();
     throw error;
   }

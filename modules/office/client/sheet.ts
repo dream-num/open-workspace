@@ -4,7 +4,7 @@ import { createUniver } from "@univerjs/presets";
 import { localTemplate, templateStyles } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { editorLocale, markContentLanguage } from "./locale";
-import { editorTheme } from "./theme";
+import { editorTheme, syncEditorTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 import { capability, providerId } from "@open-workspace/client-core/surface";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
@@ -42,6 +42,8 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
     plugins: phone ? pluginsForPhone(phone, [...sheetPlugins, ...joined?.plugins ?? []]) : [...sheetPlugins, ...joined?.plugins ?? []],
     ...(together ? { collaboration: true as const } : {}),
   });
+
+  const stopTheme = syncEditorTheme(univerAPI);
 
   try {
     if (together) await together.prepare(univer, "sheet", options, file, container);
@@ -112,7 +114,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
           return false;
         }
       },
-      save: () => workbook.save(), dispose: () => { aiFormula.dispose(); univer.dispose(); },
+      save: () => workbook.save(), dispose: () => { stopTheme(); aiFormula.dispose(); univer.dispose(); },
       exchange: {
         imports: ["xlsx", "xls", "csv", "tsv"],
         importFile: (source) => univerAPI.importSheetToSnapshotAsync(source),
@@ -160,6 +162,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
       },
     };
   } catch (error) {
+    stopTheme();
     univer.dispose();
     throw error;
   }

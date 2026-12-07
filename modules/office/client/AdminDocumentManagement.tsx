@@ -264,7 +264,7 @@ export default function AdminDocumentManagement() {
         </div>
       </form>
 
-      {templates.length === 0 ? <p className="ad-message">{t("office.admin.docMgmt.noTemplates")}</p> : <table className="ad-table" aria-label={t("office.admin.docMgmt.templatesTitle")}>
+      {templates.length === 0 ? <p className="ad-message">{t("office.admin.docMgmt.noTemplates")}</p> : <div className="ad-scroll"><table className="ad-table" aria-label={t("office.admin.docMgmt.templatesTitle")}>
         <thead>
           <tr>
             <th>{t("office.admin.docMgmt.templateTitle")}</th>
@@ -282,7 +282,7 @@ export default function AdminDocumentManagement() {
             </td>
             <td>{describe(tpl.kind, locale).label}</td>
             <td><UserText>{tpl.category}</UserText></td>
-            <td>{t(`office.admin.docMgmt.status.${tpl.status}`)}</td>
+            <td><span className={`ad-status${tpl.status === "archived" ? " not_loaded" : ""}`}>{t(`office.admin.docMgmt.status.${tpl.status}`)}</span></td>
             <td>
               <div className="odm-inline">
                 <button type="button" className="ad-button" disabled={tplBusy} onClick={() => void toggleTemplateStatus(tpl)}>
@@ -295,7 +295,7 @@ export default function AdminDocumentManagement() {
             </td>
           </tr>)}
         </tbody>
-      </table>}
+      </table></div>}
     </section>
   </>;
 }

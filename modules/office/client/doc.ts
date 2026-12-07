@@ -9,7 +9,7 @@ import { localTemplate } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { editorLocale, markContentLanguage } from "./locale";
 import { docLocales, docPlugins, docPresets } from "./doc.plugins";
-import { editorTheme } from "./theme";
+import { editorTheme, syncEditorTheme } from "./theme";
 import { documentSurface } from "./doc-surface";
 import type { EditorSession, MountEditor } from "./session";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
@@ -55,6 +55,8 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     plugins: phone ? pluginsForPhone(phone, [...docPlugins, ...joined?.plugins ?? []]) : [...docPlugins, ...joined?.plugins ?? []],
     ...(together ? { collaboration: true as const } : {}),
   });
+
+  const stopTheme = syncEditorTheme(univerAPI);
 
   try {
     if (together) await together.prepare(univer, kind, options, file, container);
@@ -135,7 +137,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
           paragraphStyle: paragraph?.namedStyleType ?? NamedStyleType.NORMAL_TEXT,
         };
       },
-      save: () => document.save(), dispose: () => univer.dispose(),
+      save: () => document.save(), dispose: () => { stopTheme(); univer.dispose(); },
       // Typing reaches the document's changes a moment after it is shown; what was typed last goes before a save.
       prepareSave: () => univer.__getInjector().get(DocStateChangeManagerService).flushPendingChanges(file.id),
       exchange: {
@@ -156,6 +158,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
       belongsTo: pageless() === (flavor === DocumentFlavor.MODERN) ? undefined : pageless() ? "smartdoc" : "doc",
     };
   } catch (error) {
+    stopTheme();
     univer.dispose();
     throw error;
   }

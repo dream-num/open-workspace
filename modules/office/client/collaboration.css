@@ -5,4 +5,4 @@
 /* The line over a browser agent's page (AGP-053), centred at the editor's top edge in the interface pack's colours of
    a notice, and out of the way of the pointer. */
 .office-agent-banner { position: absolute; inset-block-start: 8px; inset-inline: 0; z-index: 20; display: flex; justify-content: center; pointer-events: none; }
-.office-agent-banner span { max-inline-size: min(640px, calc(100% - 32px)); padding-block: 6px; padding-inline: 16px; border-radius: var(--ow-radius-16); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.office-agent-banner span { max-inline-size: min(640px, calc(100% - 32px)); padding-block: 6px; padding-inline: 16px; border-radius: var(--ow-radius-16); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); box-shadow: var(--ow-elevation-menu); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }

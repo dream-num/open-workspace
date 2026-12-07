@@ -1,6 +1,7 @@
 import { Redo2, Undo2 } from "@open-workspace/client-core/ui/icons";
 import { localeNames, locales, translateText } from "@open-workspace/client-core/i18n";
 import { fileKinds } from "@open-workspace/client-core/apps";
+import { can } from "@open-workspace/client-core/model";
 import type { MenuAction, MenuEntry, MenuGroup, UnavailableReason } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import type { EditorContext, EditorSession } from "./session";
@@ -91,7 +92,9 @@ export function fileMenu<S extends EditorSession>({ downloads = [], extras = [],
       { id: "file.copy", label: "Make a copy", run: ({ app }) => app.makeCopy() },
       "separator",
       { id: "file.share", label: "Share", children: [
-        unavailable("file.share.people", "Share with others", "server"),
+        { id: "file.share.people", label: "Share with others",
+          blocked: ({ session, app }) => session.agent ? "agent" : app.share ? false : "offline",
+          run: ({ app }) => app.share?.() },
         // On a browser agent's page the person's own actions are left to the person (AGP-053).
         { id: "file.share.link", label: "Copy link", run: ({ app }) => app.copyLink(), blocked: ({ session }) => session.agent ? "agent" : false },
       ] },
@@ -106,7 +109,9 @@ export function fileMenu<S extends EditorSession>({ downloads = [], extras = [],
       { id: "file.move", label: "Move", run: ({ app }) => app.move() },
       { id: "file.trash", label: "Move to trash", run: ({ app }) => app.trash() },
       "separator",
-      unavailable("file.history", "Version history", "server"),
+      { id: "file.history", label: "Version history",
+        blocked: ({ session, file }) => session.agent ? "agent" : !session.collaboration?.history ? "offline" : can(file, "canReadHistory") ? false : "access",
+        run: ({ session }) => session.collaboration?.history?.() },
       // A local workspace is always available offline; the entry stays where the reference product has it.
       { id: "file.offline", label: "Make available offline", checked: () => true, reason: "local" },
       "separator",

@@ -20,6 +20,10 @@ const migrated = [
   "platform/client-core/src/base.css",
   "platform/client-core/src/setup/setup.css",
   "platform/client-core/src/export-import/import-wizard.css",
+  "modules/office/client/collaboration.css",
+  "modules/office/client/settings.css",
+  "modules/office/client/translation.css",
+  "modules/office/client/admin-doc-mgmt.css",
   "modules/drive/client/drive.css",
 ];
 

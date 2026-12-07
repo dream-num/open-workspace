@@ -47,7 +47,7 @@ import { license } from "./license";
 import { registerExchangeClient } from "./pro";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { editorLocale, markContentLanguage } from "./locale";
-import { editorTheme } from "./theme";
+import { editorTheme, syncEditorTheme } from "./theme";
 import { capability, providerId } from "@open-workspace/client-core/surface";
 import type { EditorSession, MountEditor } from "./session";
 import { phoneFor, registerForPhone } from "./phone";
@@ -222,6 +222,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
   });
   if (phone) registerForPhone(univer, phone);
 
+  let stopTheme: (() => void) | undefined;
   try {
     // The license goes first: Pro plugins that depend on it would otherwise register it without a key.
     univer.registerPlugin(UniverLicensePlugin, { license });
@@ -247,6 +248,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     if (joined) together!.register(univer, joined.plugins);
 
     const api = FUniver.newAPI(univer);
+    stopTheme = syncEditorTheme(api);
     if (together) await together.prepare(univer, "slide", options, file, container);
     const loaded = together && await together.loadUnit(univer, "slide", file.id, !options.view) ? api.getPresentation(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this presentation.");
@@ -384,7 +386,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
           ],
         };
       },
-      save: () => deck.save(), dispose: () => univer.dispose(), prepareSave,
+      save: () => deck.save(), dispose: () => { stopTheme?.(); univer.dispose(); }, prepareSave,
       exchange: {
         imports: ["pptx", "ppt"],
         importFile: (source) => api.importSlideToSnapshotAsync(source),
@@ -575,6 +577,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
       },
     };
   } catch (error) {
+    stopTheme?.();
     univer.dispose();
     throw error;
   }

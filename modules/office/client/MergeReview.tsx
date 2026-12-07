@@ -156,14 +156,14 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
           <ul>{pendingChange.computedFacts.summaryLines.map((line) => <li key={line}>{line}</li>)}</ul>
           {pendingChange.requireDetailReasons.length > 0 && <p className="office-settings-limit">{pendingChange.requireDetailReasons.join(" · ")}</p>}
         </div>}
-        {phase.at === "loading" && !error && <p role="status">{t("office.review.reviewLoading")}</p>}
-        {phase.at === "shown" && <p role="status">{t(phase.behind ? "office.review.reviewBehind" : "office.review.reviewFits")}</p>}
-        {phase.at === "conflict" && <p role="status">{t("office.review.reviewConflict")}{phase.message ? ` (${phase.message})` : ""}</p>}
-        {phase.at === "merged" && <p role="status">{t("office.review.reviewMerged")}</p>}
+        {phase.at === "loading" && !error && <p className="office-review-status" role="status">{t("office.review.reviewLoading")}</p>}
+        {phase.at === "shown" && <p className="office-review-status" role="status">{t(phase.behind ? "office.review.reviewBehind" : "office.review.reviewFits")}</p>}
+        {phase.at === "conflict" && <p className="office-review-status office-review-status-warn" role="status">{t("office.review.reviewConflict")}{phase.message ? ` (${phase.message})` : ""}</p>}
+        {phase.at === "merged" && <p className="office-review-status" role="status">{t("office.review.reviewMerged")}</p>}
         <h3 id={`${id}-changes`}>{t("office.review.reviewChanges")}</h3>
         {phase.at === "shown" && !phase.differences && <p className="office-settings-help">{t("office.review.reviewUncompared")}</p>}
         {phase.at === "shown" && phase.differences?.length === 0 && <p className="office-settings-help">{t("office.review.reviewSame")}</p>}
-        {phase.at === "shown" && Boolean(phase.differences?.length) && <table className="office-review-list" aria-labelledby={`${id}-changes`}>
+        {phase.at === "shown" && Boolean(phase.differences?.length) && <div className="office-review-table-wrap"><table className="office-review-list" aria-labelledby={`${id}-changes`}>
           <thead><tr>
             <th scope="col">{t("office.review.reviewPlace")}</th>
             <th scope="col">{t("office.review.reviewNow")}</th>
@@ -175,11 +175,11 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
             return <tr key={difference.place} data-change-decision={rejected ? "reject" : "accept"}>
               <th scope="row">{difference.place}</th>
               <td>{difference.theirs || t("office.review.none")}</td>
-              <td style={rejected ? { textDecoration: "line-through", opacity: 0.6 } : undefined}>{difference.mine || t("office.review.none")}</td>
+              <td className={rejected ? "office-review-rejected" : undefined}>{difference.mine || t("office.review.none")}</td>
               {pendingChange && worktree.canMerge && <td>
                 <button
                   type="button"
-                  className="text-button"
+                  className={`office-review-decision${rejected ? " rejected" : " accepted"}`}
                   disabled={busy}
                   aria-pressed={!rejected}
                   aria-label={rejected ? t("office.review.acceptChangeFor", { place: difference.place }) : t("office.review.rejectChangeFor", { place: difference.place })}
@@ -191,12 +191,12 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
             </tr>;
           })}</tbody>
           {phase.differences!.length > SHOWN && <tfoot><tr><td colSpan={pendingChange && worktree.canMerge ? 4 : 3}>{t("office.review.reviewMore")}</td></tr></tfoot>}
-        </table>}
+        </table></div>}
         {worktree.canMerge && <label className="office-settings-field">
           <span className="office-settings-help">{t("office.review.revisionNote")}</span>
           <input type="text" value={note} onChange={(event) => setNote(event.target.value)} placeholder={t("office.review.revisionNotePlaceholder")} disabled={busy}/>
         </label>}
-        {error && <p role="alert">{error}</p>}
+        {error && <p className="error" role="alert">{error}</p>}
       </section>
     </div>
     <div className="dialog-actions">

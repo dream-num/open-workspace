@@ -630,6 +630,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     rename: () => { nameInput.current?.focus(); nameInput.current?.select(); },
     move: () => run(async () => setPanel({ type: "move", files: await listFiles() })),
     details: () => run(async () => setPanel({ type: "details", files: await listFiles() })),
+    ...(sharingHere() ? { share: () => run(async () => setPanel({ type: "share", files: await listFiles() })) } : {}),
     copyLink: async () => { await navigator.clipboard.writeText(window.location.href); setNote("workspace.linkCopied"); },
     trash: () => leave(async () => { await updateFile(file.id, { trashedAt: Date.now() }); return back; }),
     download: exportFile,

@@ -1,25 +1,113 @@
-/* File › Settings (DocumentSettingsDialog.tsx). Sizes come from the dialog of the interface pack; sides are logical. */
+/* File › Settings (DocumentSettingsDialog.tsx), Agent changes (AgentReviewDialog.tsx), MergeReview and PhoneFeaturesDialog.
+   Sizes and colors come from the active interface pack's tokens; sides are logical for RTL parity. */
 .app-dialog.office-settings { box-sizing: border-box; inline-size: min(528px, calc(100vw - 32px)); }
 .office-settings form { display: grid; gap: 16px; inline-size: 100%; min-inline-size: 0; }
-.office-settings-field { display: grid; gap: 4px; }
-.office-settings-check { grid-template-columns: auto 1fr; align-items: center; column-gap: 8px; }
+.office-settings-field { display: grid; gap: 6px; }
+.office-settings-label { font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.office-settings-check {
+  grid-template-columns: auto 1fr; align-items: start; column-gap: 10px; row-gap: 4px;
+  padding-block: 12px; padding-inline: 14px;
+  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface-container-low);
+}
+.office-settings-check input { margin-block-start: 2px; }
+.office-settings-check label { font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
 .office-settings-check .office-settings-limit { grid-column: 1 / -1; }
-.office-settings-help, .office-settings-limit { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: 16px; }
+.office-settings-help, .office-settings-limit { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .office-settings output { font-variant-numeric: tabular-nums; }
+.office-settings-output {
+  display: inline-flex; align-items: center; justify-self: start;
+  padding-block: 4px; padding-inline: 10px;
+  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface);
+  font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium);
+}
 .office-settings .dialog-actions { margin-block-start: 4px; }
 
+/* Phone feature limits (PhoneFeaturesDialog.tsx). */
+.app-dialog.office-phone-features { box-sizing: border-box; inline-size: min(440px, calc(100vw - 32px)); }
+.office-phone-list {
+  list-style: none; margin-block: 12px 0; margin-inline: 0; padding: 0;
+  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface-container-low); overflow: hidden;
+}
+.office-phone-list li {
+  padding-block: 10px; padding-inline: 14px;
+  border-block-end: 1px solid var(--ow-color-divider-soft);
+  color: var(--ow-color-on-surface-variant);
+  font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20);
+}
+.office-phone-list li:last-child { border-block-end: 0; }
+
 /* File › Agent changes (AgentReviewDialog.tsx): the same dialog, with the document's worktrees below the switch. */
-.app-dialog.office-review { box-sizing: border-box; inline-size: min(608px, calc(100vw - 32px)); }
+.app-dialog.office-review { box-sizing: border-box; inline-size: min(680px, calc(100vw - 32px)); }
 .office-review { display: grid; gap: 16px; inline-size: 100%; min-inline-size: 0; }
-.office-review h3 { font-size: var(--ow-font-size-14); font-weight: 500; margin-block: 0 8px; }
-.office-review-list { border-collapse: collapse; inline-size: 100%; font-size: var(--ow-font-size-12); line-height: 16px; }
-.office-review-list th, .office-review-list td { padding-block: 6px; padding-inline: 0 12px; text-align: start; vertical-align: top; }
-.office-review-list th { color: var(--ow-color-on-surface-variant); font-weight: 500; }
-.office-review-list td:last-child { display: flex; flex-wrap: wrap; gap: 8px; padding-inline-end: 0; }
-.office-review-meta { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); margin-block-start: 2px; }
-.office-review-badge { display: inline-block; margin-block-start: 4px; padding-block: 2px; padding-inline: 8px; border-radius: var(--ow-radius-8); font-size: var(--ow-font-size-12); font-weight: 500; }
+.office-review h3 { font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); margin-block: 0 8px; }
+.office-review-table-wrap {
+  inline-size: 100%; max-inline-size: 100%; overflow-x: auto;
+  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface);
+}
+.office-review-list { border-collapse: collapse; inline-size: 100%; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.office-review-list th, .office-review-list td {
+  padding-block: 10px; padding-inline: 12px;
+  border-block-end: 1px solid var(--ow-color-divider-soft);
+  text-align: start; vertical-align: top;
+}
+.office-review-list thead th {
+  background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant);
+  font-weight: var(--ow-font-weight-medium); white-space: nowrap;
+}
+.office-review-list tbody tr:hover td, .office-review-list tbody tr:hover th { background: var(--ow-color-state-hover); }
+.office-review-list tbody tr:last-child td, .office-review-list tbody tr:last-child th { border-block-end: 0; }
+.office-review-list tfoot td { background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant); border-block-end: 0; }
+.office-review-list td:last-child { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.office-review-list td:last-child button { min-block-size: var(--ow-control-height-32); padding-block: 0; padding-inline: 12px; font-size: var(--ow-font-size-12); }
+.office-review-state {
+  display: inline-flex; align-items: center;
+  padding-block: 2px; padding-inline: 8px; border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface-container); color: var(--ow-color-on-surface);
+  font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); white-space: nowrap;
+}
+.office-review-state-submitted { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.office-review-state-merged { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
+.office-review-state-discarded { background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-variant); }
+.office-review-meta { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); margin-block-start: 4px; }
+.office-review-badge {
+  display: inline-block; margin-block-start: 4px; padding-block: 2px; padding-inline: 8px;
+  border-radius: var(--ow-radius-8); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium);
+}
 .office-review-badge-warn { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
-.office-review-facts ul { margin-block: 4px 0; padding-inline-start: 18px; font-size: var(--ow-font-size-12); line-height: 18px; }
+.office-review-status {
+  margin: 0; padding-block: 8px; padding-inline: 12px;
+  border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal);
+  color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18);
+}
+.office-review-status-warn { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.office-review-facts {
+  padding-block: 12px; padding-inline: 14px;
+  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface-container-low);
+}
+.office-review-facts ul { margin-block: 6px 0; padding-inline-start: 18px; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-18); color: var(--ow-color-on-surface); }
+.office-review-rejected { text-decoration: line-through; color: var(--ow-color-on-surface-muted); }
+.office-review-decision {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-block-size: var(--ow-control-height-28); padding-block: 0; padding-inline: 10px;
+  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-pill);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display);
+  cursor: pointer; white-space: nowrap;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+.office-review-decision.accepted {
+  border-color: transparent; background: var(--ow-color-success-container); color: var(--ow-color-on-success-container);
+}
+.office-review-decision.rejected {
+  border-color: var(--ow-color-outline-variant); background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant);
+}
+.office-review-decision:hover:not(:disabled) { box-shadow: var(--ow-elevation-control); }
+.office-review-decision:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
+.office-review-decision:disabled { opacity: 0.45; cursor: default; }
 
 /* A worktree's review (MergeReview.tsx): the document as merging would leave it, beside what merging changes. It takes
    most of the window, as Google Docs' review of suggested edits keeps the document in view beside its list; the
@@ -30,14 +118,17 @@
 .app-dialog.office-merge { box-sizing: border-box; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; inline-size: min(1200px, calc(100vw - 32px)); block-size: min(840px, calc(100vh - 32px)); overflow: hidden; }
 .office-merge-body { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px; min-block-size: 0; }
 .office-merge-result { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; min-block-size: 0; }
-.office-merge h3 { font-size: var(--ow-font-size-14); font-weight: 500; margin-block: 0; }
-.office-merge-editor { position: relative; min-block-size: 280px; overflow: hidden; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
+.office-merge h3 { font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium); margin-block: 0; }
+.office-merge-editor { position: relative; min-block-size: 280px; overflow: hidden; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); }
 .office-merge-side { display: grid; align-content: start; gap: 12px; min-block-size: 0; overflow: auto; }
-.office-merge-side .office-review-list th[scope="row"] { color: var(--ow-color-on-surface); font-weight: 500; white-space: nowrap; }
-.office-merge .dialog-actions { margin-block-start: 16px; }
+.office-merge-side .office-review-list th[scope="row"] { color: var(--ow-color-on-surface); font-weight: var(--ow-font-weight-medium); white-space: nowrap; }
+.office-merge .dialog-actions { margin-block-start: 16px; padding-block-start: 12px; border-block-start: 1px solid var(--ow-color-divider-soft); }
 /* On a phone the result stands above the list, and the dialog takes the window. */
 @media (max-width: 599px) {
   .app-dialog.office-merge { inline-size: calc(100vw - 16px); block-size: calc(100dvh - 16px); padding: 16px; }
   .office-merge-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(280px, 1fr) auto; gap: 16px; overflow: auto; }
   .office-merge-side { overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .office-review-decision { transition: none; }
 }

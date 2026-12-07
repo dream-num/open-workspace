@@ -6,7 +6,7 @@ import type { DailyBriefingHighlight, DailyBriefingView } from "@open-workspace/
 import { COPILOT_SPEECH_USE } from "@open-workspace/copilot-contracts";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
-import type { ModelService } from "@open-workspace/server-core/models";
+import { assertModelConfigured, requireConfiguredModelAvailability, type ModelService } from "@open-workspace/server-core/models";
 import type { OutsideConnectionsService } from "@open-workspace/server-core/outside-connections";
 import type { CopilotRepository } from "./repository.ts";
 import { CHAT_USE } from "./runs.ts";
@@ -179,7 +179,14 @@ export function createBriefings(options: BriefingsOptions): { capabilities: Capa
     return { highlights, appsIncluded: [...apps] };
   }
 
-  const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"]) => ({ definition, run }) as Capability;
+  const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
+    definition,
+    availability: (context) => requireConfiguredModelAvailability(models, context),
+    run: async (input: Input, context, signal) => {
+      await assertModelConfigured(models, context);
+      return run(input, context, signal);
+    },
+  }) as Capability;
 
   const capabilities: Capability[] = [
     define<{ day?: string; voice?: string; refresh?: boolean }>({

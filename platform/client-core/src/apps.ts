@@ -186,6 +186,8 @@ export interface AppManifest {
   count?: () => Promise<number>;
   /** Opened from the account menu when available, in place of a tile in the launcher. */
   account?: (workspace?: { role?: string }) => boolean;
+  /** Hidden from the account menu and launcher when the organization has no configured AI model (BP70 / Part P.3). */
+  requiresModel?: boolean;
   /**
    * A control the app keeps in every product's header, before the launcher, as the bell of notifications is. It is
    * shown with the first page, so the app wraps it in `lazy` and it draws nothing until it knows it has something.

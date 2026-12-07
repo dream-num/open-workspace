@@ -11,10 +11,10 @@ registerMessages("copilot", { "en-US": () => import("./messages"), "zh-CN": () =
  * group's administrators see for their group. Admin › Apps › Skills lists the skills the organization published (WA6).
  */
 export const copilotPages: AdminPage[] = [
-  { id: "copilot.agents", section: "apps", name: "Workspace Agent", messages: "copilot", order: 45, Page: lazy(() => import("./AdminAgents")),
+  { id: "copilot.agents", section: "apps", name: "Workspace Agent", messages: "copilot", order: 45, requiresModel: true, Page: lazy(() => import("./AdminAgents")),
     setup: [{ step: platformSteps.agent, Step: lazy(() => import("./SetupAgent")) }],
   },
-  { id: "copilot.setup", section: "apps", name: "Setup help", messages: "copilot", order: 47, setupHelp: true, Page: lazy(() => import("./SetupHelp")) },
+  { id: "copilot.setup", section: "apps", name: "Setup help", messages: "copilot", order: 47, requiresModel: true, setupHelp: true, Page: lazy(() => import("./SetupHelp")) },
   // The organization's published skills (WA6), each taken away from here.
-  { id: "copilot.skills", section: "apps", name: "Skills", messages: "copilot", order: 46, Page: lazy(() => import("./AdminSkills")) },
+  { id: "copilot.skills", section: "apps", name: "Skills", messages: "copilot", order: 46, requiresModel: true, Page: lazy(() => import("./AdminSkills")) },
 ];

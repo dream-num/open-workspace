@@ -31,7 +31,7 @@ import type {
   RecordAiOutcomeInput, RecordCaptureResult, RecordTrajectoryInput,
 } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import type { GenerateInput, GenerateResult } from "@open-workspace/server-core/models";
+import { NO_MODEL_CONFIGURED_REASON, type GenerateInput, type GenerateResult } from "@open-workspace/server-core/models";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { applyComplementarySuppression, getMinimumGroupSize, smallGroupMessage, suppressSmallGroup, type MinimumGroupSizeService } from "@open-workspace/server-core/privacy";
@@ -39,7 +39,7 @@ import type { RetentionPort } from "@open-workspace/server-core/retention";
 import type { BlobStores } from "@open-workspace/server-core/storage";
 import { checkAddress, guardedLookup } from "@open-workspace/server-core/subscriptions/webhooks";
 import type { Tasks } from "@open-workspace/server-core/tasks";
-import type { DeclaredUse } from "./calls.ts";
+import { hasConfiguredModel, type DeclaredUse } from "./calls.ts";
 import { deidentifySamplePayload, type DeidentificationContext } from "./learning-deidentify.ts";
 import { buildLearningExportPackage } from "./learning-export-format.ts";
 import type { LearningRepository } from "./learning-repository.ts";
@@ -650,6 +650,9 @@ export function createLearningService(options: LearningServiceOptions): Learning
     if (context.actor.kind !== "person" || context.role === "guest") {
       return { captured: false, reason: "disabled" };
     }
+    if (!(await hasConfiguredModel(modelsRepository, workspace))) {
+      return { captured: false, reason: "disabled" };
+    }
     const app = input.app.trim();
     if (!app) throw invalid("Capture app identifier is required.");
 
@@ -1186,11 +1189,27 @@ export function createLearningService(options: LearningServiceOptions): Learning
   const memberBase = { version: 1, module: "models", execution: "inline", channels: ["http", "mcp", "cli", "automation"], openWorld: false } as const;
   const adminBase = { version: 1, module: "models", execution: "inline", channels: ["http", "cli", "automation"], leftOut: { mcp: administrationLeftOut.mcp }, openWorld: false, administrative: true } as const;
 
+  const modelConfigured = (workspace: string) => hasConfiguredModel(modelsRepository, workspace);
+
   const cap = <Input,>(
     definition: CapabilityDefinition,
     run: (input: Input, context: ExecutionContext) => unknown,
     availability?: Capability["availability"],
-  ): Capability => ({ definition, run: run as Capability["run"], ...(availability ? { availability } : {}) });
+  ): Capability => ({
+    definition,
+    availability: async (context) => {
+      if (!(await modelConfigured(context.workspace))) {
+        return { state: "not_configured", reason: NO_MODEL_CONFIGURED_REASON };
+      }
+      return availability ? availability(context) : { state: "ready" };
+    },
+    run: (async (input: Input, context: ExecutionContext) => {
+      if (!(await modelConfigured(context.workspace))) {
+        throw new WorkspaceError("not_configured", NO_MODEL_CONFIGURED_REASON);
+      }
+      return run(input, context);
+    }) as Capability["run"],
+  });
 
   const approvalStepSchema: JsonSchema = {
     type: "object", additionalProperties: false, required: ["capability", "decision", "at"],

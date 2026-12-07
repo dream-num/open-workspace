@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
@@ -42,6 +43,8 @@ const safeFlowHref = (raw?: string) => (raw && /^#\/flows(?:\/|$)/.test(raw) ? r
 
 export default function MyLearningPage({ app }: AppPageProps) {
   const t = useT();
+  const who = useSession();
+  const modelsConfigured = Boolean(who?.modelsConfigured);
   const [data, setData] = useState<MineResponse>();
   const [structureOptOut, setStructureOptOut] = useState(false);
   const [contentOptOut, setContentOptOut] = useState(false);
@@ -52,21 +55,25 @@ export default function MyLearningPage({ app }: AppPageProps) {
   const [acceptedOutcome, setAcceptedOutcome] = useState<DecideResponse | null>(null);
   const [hideBadgesOwnView, setHideBadgesOwnView] = useState(false);
 
+  const loadPreferences = useCallback(async () => {
+    const prefRes = await capability<{ preferences?: { hideBadgesOwnView?: boolean } }>("models.disclosure.preferences.get", {}).catch(() => undefined);
+    if (prefRes?.preferences) setHideBadgesOwnView(Boolean(prefRes.preferences.hideBadgesOwnView));
+  }, []);
+
   const load = useCallback(async () => {
     try {
-      const [res, prefRes] = await Promise.all([
+      const [res] = await Promise.all([
         capability<MineResponse>("models.learning.mine", {}),
-        capability<{ preferences?: { hideBadgesOwnView?: boolean } }>("models.disclosure.preferences.get", {}).catch(() => undefined),
+        loadPreferences(),
       ]);
       setData(res);
       setStructureOptOut(Boolean(res.optOut?.structureOptOut));
       setContentOptOut(Boolean(res.optOut?.contentOptOut));
-      if (prefRes?.preferences) setHideBadgesOwnView(Boolean(prefRes.preferences.hideBadgesOwnView));
       setFailure("");
     } catch (err) {
       setFailure(errorText(err));
     }
-  }, []);
+  }, [loadPreferences]);
 
   async function toggleOwnViewBadges(next: boolean) {
     setHideBadgesOwnView(next);
@@ -83,7 +90,11 @@ export default function MyLearningPage({ app }: AppPageProps) {
     } finally { setBusy(false); }
   }
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (who === undefined) return;
+    if (modelsConfigured) void load();
+    else void loadPreferences();
+  }, [who, modelsConfigured, load, loadPreferences]);
 
   async function saveOptOut(event: FormEvent) {
     event.preventDefault();
@@ -139,10 +150,16 @@ export default function MyLearningPage({ app }: AppPageProps) {
     <main className="md-mine-page" aria-label={t("models.mine.title")}>
       <h1>{t("models.mine.title")}</h1>
       <p className="ad-lead">{t("models.mine.lead")}</p>
+      {who !== undefined && !modelsConfigured && (
+        <section className="ad-card md-learning-card" data-testid="my-learning-no-model">
+          <h2>{t("models.mine.noModelTitle")}</h2>
+          <p className="md-hint" role="status">{t("models.mine.noModelBody")}</p>
+        </section>
+      )}
       {failure && <p className="ad-error" role="alert">{failure}</p>}
       {statusNote && <p className="md-notice" role="status">{statusNote}</p>}
 
-      {data && <>
+      {modelsConfigured && data && <>
         <section className="ad-card md-learning-card" aria-label={t("models.mine.switchesTitle")}>
           <h2>{t("models.mine.switchesTitle")}</h2>
           <p className="md-hint">{data.notice}</p>
@@ -284,8 +301,9 @@ export default function MyLearningPage({ app }: AppPageProps) {
             </div>
           )}
         </section>
+      </>}
 
-        <section className="ad-card md-learning-card" aria-label={t("models.disclosure.ownViewTitle")} data-testid="ai-disclosure-own-view-card">
+      {who !== undefined && <section className="ad-card md-learning-card" aria-label={t("models.disclosure.ownViewTitle")} data-testid="ai-disclosure-own-view-card">
           <h2>{t("models.disclosure.ownViewTitle")}</h2>
           <p className="md-sub">{t("models.disclosure.ownViewLead")}</p>
           <label className="md-disclosure-toggle">
@@ -301,8 +319,7 @@ export default function MyLearningPage({ app }: AppPageProps) {
               <small>{t("models.disclosure.ownViewBoundary")}</small>
             </span>
           </label>
-        </section>
-      </>}
+        </section>}
     </main>
   </>;
 }

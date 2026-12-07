@@ -6,25 +6,34 @@ import { SERVER, startEmpty } from "./support/workspace";
 test.beforeEach(startEmpty);
 
 test("Employee reads AI learning data notice and saves self-service opt-out in Settings", async ({ page, request }) => {
-  await request.post(`${SERVER}/workspace-api/capabilities/models.learning.optout.set`, {
-    data: { contentOptOut: false, structureOptOut: false },
+  const stubConnRes = await request.post(`${SERVER}/workspace-api/capabilities/models.connection.create`, {
+    data: { preset: "self-hosted", name: "Learning Notice Stub", address: "http://127.0.0.1:1/v1", models: ["stub-chat"], private: true },
   });
-  await page.goto("/#/settings");
-  const learning = page.getByRole("region", { name: "AI learning data notice" });
-  await expect(learning).toBeVisible();
-  await expect(learning).toContainText(/structure-only/i);
-  await expect(learning).toContainText("Content capture is off for your department");
+  expect(stubConnRes.ok(), await stubConnRes.text()).toBe(true);
+  const stubConnId = ((await stubConnRes.json()) as { id: string }).id;
+  try {
+    await request.post(`${SERVER}/workspace-api/capabilities/models.learning.optout.set`, {
+      data: { contentOptOut: false, structureOptOut: false },
+    });
+    await page.goto("/#/settings");
+    const learning = page.getByRole("region", { name: "AI learning data notice" });
+    await expect(learning).toBeVisible();
+    await expect(learning).toContainText(/structure-only/i);
+    await expect(learning).toContainText("Content capture is off for your department");
 
-  const contentOptOut = learning.getByLabel("Opt out of content capture for model training");
-  await expect(contentOptOut).not.toBeChecked();
-  await contentOptOut.check();
-  await expect(learning.getByRole("status")).toContainText("Learning data privacy preference saved.");
+    const contentOptOut = learning.getByLabel("Opt out of content capture for model training");
+    await expect(contentOptOut).not.toBeChecked();
+    await contentOptOut.check();
+    await expect(learning.getByRole("status")).toContainText("Learning data privacy preference saved.");
 
-  await page.reload();
-  const learningAfter = page.getByRole("region", { name: "AI learning data notice" });
-  await expect(learningAfter.getByLabel("Opt out of content capture for model training")).toBeChecked();
-  await learningAfter.getByLabel("Opt out of content capture for model training").uncheck();
-  await expect(learningAfter.getByRole("status")).toContainText("Learning data privacy preference saved.");
+    await page.reload();
+    const learningAfter = page.getByRole("region", { name: "AI learning data notice" });
+    await expect(learningAfter.getByLabel("Opt out of content capture for model training")).toBeChecked();
+    await learningAfter.getByLabel("Opt out of content capture for model training").uncheck();
+    await expect(learningAfter.getByRole("status")).toContainText("Learning data privacy preference saved.");
+  } finally {
+    await request.post(`${SERVER}/workspace-api/capabilities/models.connection.remove`, { data: { id: stubConnId } }).catch(() => undefined);
+  }
 });
 
 test("Admin manages learning capture policy, de-identified release review, TRL export, side-by-side eval, rollout, and rollback", async ({ page, request }) => {

@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useSession } from "@open-workspace/client-core/account";
+import { refreshSession, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { CapabilityRefusal, callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -90,6 +90,7 @@ const MODELS_PRIVILEGES = [
 
 const tabs = ["roles", "connections", "models", "features", "policies", "usage", "learning", "releases"] as const;
 type Tab = (typeof tabs)[number];
+const modelRequiredTabs: ReadonlySet<Tab> = new Set(["roles", "learning", "releases"]);
 const FOLLOW_ROLE = "__role__";
 const capabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "speech", "translation", "image"];
 const kindNeeds: Record<string, string[]> = { chat: ["chat"], fast: ["chat"], vision: ["chat", "images-in"], embedding: ["embedding"], speech: ["speech"], transcription: ["transcription"], translation: ["translation"], image: ["image"] };
@@ -210,28 +211,38 @@ function FormDialog({ title, action, onClose, onSubmit, onReload, disabled, chil
 export default function AiModels({ route }: AdminPageProps) {
   const t = useT();
   const reader = useReader();
+  const modelsConfigured = useModelsConfigured();
+  useEffect(() => { void refreshSession(); }, []);
   const [first, second] = route.split("/");
-  // The Uses tab became Features (decision 0054), and Roles is the default first tab (Part R, decision 0078).
-  const tab: Tab = first === "uses" ? "features" : (tabs as readonly string[]).includes(first) ? first as Tab : "roles";
-  const setUp = (tab === "roles" || tab === "features") && second === "setup";
+  const visibleTabs = modelsConfigured ? tabs : tabs.filter((each) => !modelRequiredTabs.has(each));
+  // The Uses tab became Features (decision 0054), Roles is default when a model is configured (Connections otherwise; BP70 / Part P.3),
+  // and feedback spike links route into Learning (BP69).
+  const defaultTab: Tab = modelsConfigured ? "roles" : "connections";
+  const tab: Tab = first === "uses" ? "features" : first === "feedback" ? "learning" : (tabs as readonly string[]).includes(first) ? first as Tab : defaultTab;
+  const blockedByNoModel = !modelsConfigured && modelRequiredTabs.has(tab);
+  const setUp = modelsConfigured && (tab === "roles" || tab === "features") && second === "setup";
   const openSetUp = (open: boolean) => { location.hash = `#/admin/p/models.ai/${tab}${open ? "/setup" : ""}`; };
   return <>
     <h1>{t("models.title")}</h1>
     <p className="ad-lead">{t("models.lead")}</p>
     <div className="md-tabs" role="tablist" aria-label={t("models.title")}>
-      {tabs.map((each) => <a key={each} role="tab" aria-selected={tab === each} className="md-tab" href={`#/admin/p/models.ai/${each}`}>{t(`models.tab.${each}`)}</a>)}
+      {visibleTabs.map((each) => <a key={each} role="tab" aria-selected={tab === each} className="md-tab" href={`#/admin/p/models.ai/${each}`}>{t(`models.tab.${each}`)}</a>)}
     </div>
     {reader.administers && reader.canManageFeatures && <NewFeatures/>}
     {reader.loading && <p className="ad-message" role="status">{t("models.loading")}</p>}
     {!reader.loading && !reader.administers && <p className="ad-message">{t("models.notAdministrator")}</p>}
-    {reader.administers && tab === "roles" && <RolesTab setUp={setUp} onSetUp={openSetUp} canEdit={reader.canManageBudget} canReplay={reader.canManageReleases}/>}
+    {reader.administers && blockedByNoModel && <section className="ad-section" data-testid="models-tab-no-model">
+      <p className="ad-message" role="status">{t("models.noModelTab.body")}</p>
+      <p><a className="ad-button primary" href="#/admin/p/models.ai/connections">{t("models.noModelTab.action")}</a></p>
+    </section>}
+    {reader.administers && !blockedByNoModel && tab === "roles" && <RolesTab setUp={setUp} onSetUp={openSetUp} canEdit={reader.canManageBudget} canReplay={reader.canManageReleases}/>}
     {reader.administers && tab === "connections" && <ConnectionsTab deployment={reader.deployment || reader.canManageConnections}/>}
     {reader.administers && tab === "models" && <ModelsTab deployment={reader.deployment || reader.canManageConnections}/>}
-    {reader.administers && tab === "features" && <FeaturesTab setUp={setUp} onSetUp={openSetUp}/>}
+    {reader.administers && tab === "features" && <FeaturesTab setUp={setUp} onSetUp={openSetUp} modelsConfigured={modelsConfigured}/>}
     {reader.administers && tab === "policies" && <PoliciesTab canEdit={reader.canManageBudget}/>}
     {reader.administers && tab === "usage" && <UsageTab/>}
-    {reader.administers && tab === "learning" && <LearningDataTab/>}
-    {reader.administers && tab === "releases" && <Suspense fallback={<p className="ad-message" role="status">{t("models.loading")}</p>}><ReleasesTab/></Suspense>}
+    {reader.administers && !blockedByNoModel && tab === "learning" && <LearningDataTab canManageLearning={reader.canManageLearning}/>}
+    {reader.administers && !blockedByNoModel && tab === "releases" && <Suspense fallback={<p className="ad-message" role="status">{t("models.loading")}</p>}><ReleasesTab canManageLearning={reader.canManageLearning}/></Suspense>}
   </>;
 }
 
@@ -526,12 +537,13 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
   const [failure, setFailure] = useState("");
   const presetName = (id: string) => presets.answer?.find((preset) => preset.id === id)?.name ?? id;
   const when = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
+  const reloadConnections = () => { connections.reload(); void refreshSession(); };
   async function test(connection: Connection) {
     setTesting(connection.id);
     setFailure("");
     try { await capability("models.connection.test", { id: connection.id }); } catch (error) { setFailure(refusal(error)); }
     setTesting(undefined);
-    connections.reload();
+    reloadConnections();
   }
   return <section aria-labelledby="md-connections">
     <div className="md-heading">
@@ -572,10 +584,10 @@ function ConnectionsTab({ deployment }: { deployment: boolean }) {
           </td>
         </tr>)}</tbody>
       </table>)}
-    {deployment && adding && presets.answer && <AddConnection presets={presets.answer} onClose={() => setAdding(false)} onDone={connections.reload}/>}
-    {deployment && editing && <EditConnection key={editing.id + ":" + editing.version} connection={editing} preset={presets.answer?.find((preset) => preset.id === editing.preset)} onClose={() => setEditing(undefined)} onDone={connections.reload}/>}
+    {deployment && adding && presets.answer && <AddConnection presets={presets.answer} onClose={() => setAdding(false)} onDone={reloadConnections}/>}
+    {deployment && editing && <EditConnection key={editing.id + ":" + editing.version} connection={editing} preset={presets.answer?.find((preset) => preset.id === editing.preset)} onClose={() => setEditing(undefined)} onDone={reloadConnections}/>}
     {deployment && removing && <FormDialog title={t("models.connections.removeTitle", { name: removing.name })} action={t("models.remove")} onClose={() => setRemoving(undefined)}
-      onSubmit={() => capability("models.connection.remove", { id: removing.id }).then(connections.reload)}>
+      onSubmit={() => capability("models.connection.remove", { id: removing.id }).then(reloadConnections)}>
       <p>{t("models.connections.removeLead")}</p>
     </FormDialog>}
   </section>;
@@ -670,7 +682,7 @@ function ModelsTab({ deployment }: { deployment: boolean }) {
   const turn = (model: Model, enabled: boolean) => {
     setFailure("");
     setTurning((current) => ({ ...current, [keyOf(model)]: enabled }));
-    capability("models.model.update", { connection: model.connection, model: model.model, enabled }).then(models.reload).catch((error: unknown) => setFailure(refusal(error)));
+    capability("models.model.update", { connection: model.connection, model: model.model, enabled }).then(() => { models.reload(); void refreshSession(); }).catch((error: unknown) => setFailure(refusal(error)));
   };
   const time = (at: number) => new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(at);
   return <section>
@@ -754,7 +766,7 @@ function useFeatureText() {
  * module, off until an administrator turns it on. Each enabled use dynamically follows its model role unless
  * overridden with an optional reason; Details lets an administrator switch between following the role and overriding it.
  */
-function FeaturesTab({ setUp, onSetUp }: { setUp: boolean; onSetUp: (open: boolean) => void }) {
+function FeaturesTab({ setUp, onSetUp, modelsConfigured }: { setUp: boolean; onSetUp: (open: boolean) => void; modelsConfigured: boolean }) {
   const t = useT();
   const refusal = useRefusal();
   const text = useFeatureText();
@@ -784,12 +796,12 @@ function FeaturesTab({ setUp, onSetUp }: { setUp: boolean; onSetUp: (open: boole
     {features.answer && <>
       <div className="md-heading">
         <p className="ad-message">{t("models.features.lead")}</p>
-        <button type="button" className="ad-button primary" onClick={() => onSetUp(true)}>{t("models.setup.open")}</button>
+        {modelsConfigured && <button type="button" className="ad-button primary" onClick={() => onSetUp(true)}>{t("models.setup.open")}</button>}
       </div>
-      <div className="md-notice md-offer">
+      {modelsConfigured && <div className="md-notice md-offer">
         <p>{t("models.features.rolesNotice")}</p>
         <a className="ad-button" href="#/admin/p/models.ai/roles">{t("models.features.manageRoles")}</a>
-      </div>
+      </div>}
       {modules.length === 0 && <p className="ad-message">{t("models.features.none")}</p>}
       {modules.map((module) => <div key={module} className="ad-section">
         <h2>{t("models.uses.module", { module })}</h2>
@@ -925,7 +937,7 @@ function FeaturesTab({ setUp, onSetUp }: { setUp: boolean; onSetUp: (open: boole
         </table>
       </div>)}
       {opening && <TurnOn feature={opening} usable={usable} label={label} onClose={() => setOpening(undefined)} onDone={features.reload}/>}
-      {setUp && <QuickSetUp onClose={() => onSetUp(false)} onDone={features.reload}/>}
+      {modelsConfigured && setUp && <QuickSetUp onClose={() => onSetUp(false)} onDone={features.reload}/>}
     </>}
   </section>;
 }

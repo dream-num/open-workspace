@@ -170,6 +170,12 @@ export interface IncidentDiagnosisResult {
   readOnlyChecks: DiagnosisCheckResult[];
   likelyCauses: string[];
   proposedPlan: RemediationStepProposal[];
+  /** Whether the organization has at least one configured AI model (BP70 / Part P.3). */
+  modelConfigured?: boolean;
+  /** Whether AI secretary-assisted diagnosis is available for this incident. */
+  secretaryDiagnosisAvailable?: boolean;
+  /** Deterministic notice shown when secretary diagnosis is absent because no model is configured. */
+  secretaryDiagnosisNote?: string;
   runbookStats?: RunbookEffectivenessStat;
 }
 
@@ -735,6 +741,9 @@ export const aiopsCapabilities = {
         readOnlyChecks: { type: "array", items: diagnosisCheckSchema },
         likelyCauses: { type: "array", items: { type: "string" } },
         proposedPlan: { type: "array", items: remediationProposalSchema },
+        modelConfigured: { type: "boolean" },
+        secretaryDiagnosisAvailable: { type: "boolean" },
+        secretaryDiagnosisNote: { type: "string" },
         runbookStats: runbookStatsSchema,
       },
     },

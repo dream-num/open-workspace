@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
+import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
+import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { ResearchReportView } from "@open-workspace/core/outside-connections";
@@ -40,6 +43,9 @@ export function ResearchPanel() {
         exportToDoc,
       });
       setActive(res.report);
+      if (res.report.exportedFileId) {
+        void recordImplicitFeedbackSignal(res.report.id, "inserted", "research_report");
+      }
       setQuery("");
       await load();
     } catch (failure) {
@@ -82,7 +88,20 @@ export function ResearchPanel() {
     {active && <article className="cp-bp-card" aria-label={active.title}>
       <div className="cp-bp-card-head">
         <h3>{active.title}</h3>
-        {active.exportedFileId && <a className="cp-link" href={`#/d/${active.exportedFileId}`}>{t("copilot.bp29.research.openDoc")}</a>}
+        <div className="cp-plan-actions">
+          <button
+            type="button"
+            className="cp-chip"
+            onClick={() => {
+              const body = [active.title, active.summary, ...active.sections.map((sec) => `${sec.heading}\n${sec.body}`)].join("\n\n");
+              void navigator.clipboard?.writeText(body).catch(() => undefined);
+              void recordImplicitFeedbackSignal(active.id, "copied", "research_report");
+            }}
+          >
+            {t("copilot.answer.copy")}
+          </button>
+          {active.exportedFileId && <a className="cp-link" href={`#/d/${active.exportedFileId}`}>{t("copilot.bp29.research.openDoc")}</a>}
+        </div>
       </div>
       <p>{active.summary}</p>
       {active.sections.map((sec, idx) => <div key={idx} className="cp-bp-section">
@@ -99,6 +118,8 @@ export function ResearchPanel() {
           </li>)}
         </ul>
       </div>}
+      <AiFeedbackControls outputId={active.id} outputKind="research_report"/>
+      <AiFeedbackRequestBar outputId={active.id} outputKind="research_report" featureId="copilot"/>
     </article>}
 
     {reports.length > 1 && <div className="cp-bp-card">

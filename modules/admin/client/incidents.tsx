@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { notifyEmergencyStopChanged } from "@open-workspace/client-core/EmergencyStopBanner";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
@@ -46,6 +47,7 @@ function checkStatusKey(status: "ok" | "pass" | "warn" | "warning" | "fail" | "c
  */
 export function IncidentsSummary() {
   const t = useT();
+  const modelsConfigured = useModelsConfigured();
   const [incidents, setIncidents] = useState<Incident[]>();
   const [stopState, setStopState] = useState<EmergencyStopState>();
 
@@ -92,7 +94,7 @@ export function IncidentsSummary() {
               </span>
             </div>
             <div className="aiops-card-actions">
-              <button
+              {modelsConfigured && <button
                 type="button"
                 className="ad-button"
                 onClick={() => askSecretary({
@@ -102,7 +104,7 @@ export function IncidentsSummary() {
                 })}
               >
                 <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
-              </button>
+              </button>}
               <a className="ad-button" href={`#/admin/p/console.alerts?incident=${encodeURIComponent(incident.id)}`}>{t("admin.aiops.inspect")}</a>
             </div>
           </li>)}
@@ -116,6 +118,7 @@ export function IncidentsSummary() {
 export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (incidentId?: string) => void }) {
   const t = useT();
   const locale = useLocale();
+  const modelsConfigured = useModelsConfigured();
   const [standing, setStanding] = useState<AdminMeResult>();
   const [stopState, setStopState] = useState<EmergencyStopState>();
   const [incidents, setIncidents] = useState<Incident[]>();
@@ -372,6 +375,9 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
     {/* 2. Correlated Incidents */}
     <h2>{t("admin.aiops.sectionTitle")}</h2>
     <p className="ad-lead">{t("admin.aiops.sectionLead")}</p>
+    {!modelsConfigured && (
+      <p className="ad-message" role="status" data-testid="aiops-no-model-notice">{t("admin.aiops.noModelNotice")}</p>
+    )}
 
     <div className="al-toolbar">
       <label className="ad-field">
@@ -444,7 +450,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
                         {t("admin.aiops.resolve")}
                       </button>
                     )}
-                    <button
+                    {modelsConfigured && <button
                       type="button"
                       className="ad-button"
                       onClick={() => askSecretary({
@@ -454,7 +460,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
                       })}
                     >
                       <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
-                    </button>
+                    </button>}
                   </div>
                 </td>
               </tr>
@@ -566,6 +572,11 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
         {diagnosis && <>
           <h3 className="aiops-subhead">{t("admin.aiops.diagnosisHeading")}</h3>
           {diagnosis.incident.diagnosisSummary && <p className="al-summary">{diagnosis.incident.diagnosisSummary}</p>}
+          {(!modelsConfigured || diagnosis.modelConfigured === false || diagnosis.secretaryDiagnosisAvailable === false) && (
+            <p className="ad-message" role="status" data-testid="aiops-diagnosis-no-model-notice">
+              {t("admin.aiops.noModelNotice")}
+            </p>
+          )}
           <ul className="aiops-checks">
             {diagnosis.readOnlyChecks.map((check) => (
               <li key={check.id} className="aiops-check-row">
@@ -601,7 +612,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
         </>}
 
         <div className="al-dialog-actions">
-          <button
+          {modelsConfigured && <button
             type="button"
             className="ad-button"
             onClick={() => {
@@ -613,7 +624,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
             }}
           >
             <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
-          </button>
+          </button>}
           <button type="button" className="ad-button" onClick={() => { setDetail(undefined); setDiagnosis(undefined); }}>{t("admin.cancel")}</button>
         </div>
       </Dialog>

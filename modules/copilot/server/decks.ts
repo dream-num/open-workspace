@@ -5,6 +5,7 @@ import type { CodeContextResult, CrmContextResult } from "@open-workspace/core/o
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { OutsideConnectionsService } from "@open-workspace/server-core/outside-connections";
+import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 
 /*
  * Creating presentations from Copilot (BP29; COP-BP-006).
@@ -42,8 +43,9 @@ export function createCopilotDecks(options: {
   registry: CapabilityRegistry;
   models: ModelService;
   connectors?: () => OutsideConnectionsService | undefined;
+  aiFeedback?: Pick<AiFeedbackPort, "registerOutput">;
 }): Capability[] {
-  const { registry, models, connectors } = options;
+  const { registry, models, connectors, aiFeedback } = options;
 
   async function officeAvailability(context: ExecutionContext): Promise<Availability> {
     const definitions = registry.definitions();
@@ -158,6 +160,19 @@ export function createCopilotDecks(options: {
           ...(input.sources?.length ? { sources: input.sources } : {}),
         }, context) as { file: { id: string; name: string; kind: string }; slides: unknown[]; notices?: string[] };
         if (generated.notices?.length) notices.push(...generated.notices);
+        if (generated.file?.id) {
+          await aiFeedback?.registerOutput({
+            workspace: context.workspace,
+            outputId: generated.file.id,
+            outputKind: "generated_slide",
+            app: "office",
+            useId: "office.draft",
+            ...(input.sources?.length ? { knowledgeSources: input.sources.map((s) => `drive.file:${s}`) } : {}),
+            ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+            recipientUserId: context.actor.id,
+            outputText: outline.title,
+          }).catch(() => undefined);
+        }
 
         return {
           applied: true,

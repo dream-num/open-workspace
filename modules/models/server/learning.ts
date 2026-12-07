@@ -26,12 +26,13 @@ import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import { createZipArchive } from "@open-workspace/server-core/data-export";
 import type { Events } from "@open-workspace/server-core/events";
 import type { KnowledgeErasurePort } from "@open-workspace/server-core/knowledge";
+import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type {
   LearningCapturePort, LearningGovernancePort, LearningS3Uploader, OntologyInfoPort,
   RecordAiOutcomeInput, RecordCaptureResult, RecordTrajectoryInput,
 } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import type { GenerateInput, GenerateResult } from "@open-workspace/server-core/models";
+import { NO_MODEL_CONFIGURED_REASON, type GenerateInput, type GenerateResult } from "@open-workspace/server-core/models";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { applyComplementarySuppression, getMinimumGroupSize, smallGroupMessage, suppressSmallGroup, type MinimumGroupSizeService } from "@open-workspace/server-core/privacy";
@@ -39,8 +40,8 @@ import type { RetentionPort } from "@open-workspace/server-core/retention";
 import type { BlobStores } from "@open-workspace/server-core/storage";
 import { checkAddress, guardedLookup } from "@open-workspace/server-core/subscriptions/webhooks";
 import type { Tasks } from "@open-workspace/server-core/tasks";
-import type { DeclaredUse } from "./calls.ts";
-import { deidentifySamplePayload, type DeidentificationContext } from "./learning-deidentify.ts";
+import { hasConfiguredModel, type DeclaredUse } from "./calls.ts";
+import { deidentifySamplePayload, deidentifyText, type DeidentificationContext } from "./learning-deidentify.ts";
 import { buildLearningExportPackage } from "./learning-export-format.ts";
 import type { LearningRepository } from "./learning-repository.ts";
 import { presetOf } from "./presets.ts";
@@ -90,6 +91,7 @@ export interface LearningServiceOptions {
   ontology?: () => OntologyInfoPort | undefined;
   governance?: LearningGovernancePort;
   knowledgeErasure?: () => KnowledgeErasurePort | undefined;
+  aiFeedback?: () => AiFeedbackPort | undefined;
   blobs?: BlobStores;
   s3Uploader?: LearningS3Uploader;
   declaredUses?: ReadonlyMap<string, DeclaredUse>;
@@ -650,6 +652,9 @@ export function createLearningService(options: LearningServiceOptions): Learning
     if (context.actor.kind !== "person" || context.role === "guest") {
       return { captured: false, reason: "disabled" };
     }
+    if (!(await hasConfiguredModel(modelsRepository, workspace))) {
+      return { captured: false, reason: "disabled" };
+    }
     const app = input.app.trim();
     if (!app) throw invalid("Capture app identifier is required.");
 
@@ -792,6 +797,41 @@ export function createLearningService(options: LearningServiceOptions): Learning
     recordAiOutcome: (context, input: RecordAiOutcomeInput) => recordCaptureInternal(context, "ai_outcome", input),
     recordTrajectory: (context, input: RecordTrajectoryInput) => recordCaptureInternal(context, "trajectory", input),
     markSourceDeleted: (workspace, resourceType, resourceId) => repository.markSourceDeleted(workspace, resourceType, resourceId),
+    deleteCapture: (workspace, captureId) => repository.atomically(async (store) => {
+      const samplesRemoved = await store.deleteSamplesByCapture?.(workspace, captureId) ?? 0;
+      const captureDeleted = await store.deleteCapture?.(workspace, captureId) ?? false;
+      return { captureDeleted, samplesRemoved };
+    }),
+    canStoreContent: async (workspace, userId, app) => {
+      const [effective, optOut, erased] = await Promise.all([
+        resolveEffectivePolicy(workspace, userId, app),
+        repository.getOptOut(workspace, userId),
+        repository.isUserErased(workspace, userId),
+      ]);
+      if (erased || optOut?.structureOptOut || optOut?.contentOptOut) return false;
+      return effective.contentCapture;
+    },
+    hasSignalForSource: async (workspace, userId, sourceResourceId) =>
+      await repository.hasCaptureForSource?.(workspace, userId, sourceResourceId) ?? false,
+    redactText: async (workspace, text) => {
+      const ontoPort = ontology?.();
+      const [profiles, onto] = await Promise.all([
+        memberships?.memberProfiles ? memberships.memberProfiles(workspace).catch(() => undefined) : Promise.resolve(undefined),
+        ontoPort ? ontoPort.activeVersion(workspace).catch(() => ({ version: 0, types: [] as string[] })) : Promise.resolve({ version: 0, types: [] as string[] }),
+      ]);
+      const knownPeople: { name?: string; email?: string }[] = [];
+      if (profiles) {
+        for (const p of profiles.values()) {
+          if (p.name || p.email) knownPeople.push({ ...(p.name ? { name: p.name } : {}), ...(p.email ? { email: p.email } : {}) });
+        }
+      }
+      const deidCtx: DeidentificationContext = {
+        rules: DEFAULT_DEIDENTIFICATION_RULES,
+        knownPeople,
+        ontologyTypes: onto.types,
+      };
+      return deidentifyText(text, deidCtx).value;
+    },
   };
 
   async function buildEmployeeNotice(context: ExecutionContext): Promise<LearningEmployeeNotice> {
@@ -1186,11 +1226,27 @@ export function createLearningService(options: LearningServiceOptions): Learning
   const memberBase = { version: 1, module: "models", execution: "inline", channels: ["http", "mcp", "cli", "automation"], openWorld: false } as const;
   const adminBase = { version: 1, module: "models", execution: "inline", channels: ["http", "cli", "automation"], leftOut: { mcp: administrationLeftOut.mcp }, openWorld: false, administrative: true } as const;
 
+  const modelConfigured = (workspace: string) => hasConfiguredModel(modelsRepository, workspace);
+
   const cap = <Input,>(
     definition: CapabilityDefinition,
     run: (input: Input, context: ExecutionContext) => unknown,
     availability?: Capability["availability"],
-  ): Capability => ({ definition, run: run as Capability["run"], ...(availability ? { availability } : {}) });
+  ): Capability => ({
+    definition,
+    availability: async (context) => {
+      if (!(await modelConfigured(context.workspace))) {
+        return { state: "not_configured", reason: NO_MODEL_CONFIGURED_REASON };
+      }
+      return availability ? availability(context) : { state: "ready" };
+    },
+    run: (async (input: Input, context: ExecutionContext) => {
+      if (!(await modelConfigured(context.workspace))) {
+        throw new WorkspaceError("not_configured", NO_MODEL_CONFIGURED_REASON);
+      }
+      return run(input, context);
+    }) as Capability["run"],
+  });
 
   const approvalStepSchema: JsonSchema = {
     type: "object", additionalProperties: false, required: ["capability", "decision", "at"],
@@ -1398,6 +1454,8 @@ export function createLearningService(options: LearningServiceOptions): Learning
           }
         }
 
+        // Remove ALL derived release samples referencing this contributor's captures via SQL subquery (NO 5,000 cap — BP69 X.6).
+        await store.deleteSamplesByUser(context.workspace, targetUser);
         const capturesPurged = await store.deleteCapturesByUser(context.workspace, targetUser);
         await store.putOptOut({
           workspace: context.workspace,
@@ -1432,6 +1490,9 @@ export function createLearningService(options: LearningServiceOptions): Learning
       await options.knowledgeErasure?.()?.erasePerson(context, targetUser, {
         ...(input.reason ? { reason: input.reason } : { reason: "Learning data erasure" }),
       });
+
+      // BP69 X.6: Erasure removes ALL AI output feedback records, prompts, and candidate eval cases for this person across every dataset.
+      await options.aiFeedback?.()?.purgeUserFeedback(context.workspace, targetUser);
 
       if (record.exportedReleases.length > 0 && notifications && memberships?.administrators) {
         const admins = await memberships.administrators(context.workspace).catch(() => []);

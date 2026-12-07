@@ -115,7 +115,14 @@ dualDb("Wave 3 seams: AIOps->Attention kind, Emergency Stop across BP62/BP59, an
     updatedAt: Date.now() - 45 * 60_000,
   });
 
-  // Prepare a replay-passed AI release candidate for BP59 rollout testing.
+  // Prepare a replay-passed AI release candidate for BP59 rollout testing (requires a configured model connection, BP70 / Part P.3).
+  await ok("models.connection.create", {
+    preset: "self-hosted",
+    name: "Seam Stub",
+    address: "http://127.0.0.1:1/v1",
+    models: ["stub-chat"],
+    private: true,
+  }, ada);
   const dept = await ok<{ id: string }>(departmentCapabilities.create.id, { name: "PilotOps" }, ada);
   const relRes = await ok<{ release: AiReleaseRecord }>("models.release.propose", {
     name: "Seam Release v1",

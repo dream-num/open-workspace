@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
+import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { CopilotGemView } from "@open-workspace/core/outside-connections";
@@ -11,6 +13,7 @@ interface OfferedConnectorOption {
 }
 
 interface GemRunAnswer {
+  outputId?: string;
   gemId: string;
   gemName: string;
   prompt: string;
@@ -213,6 +216,13 @@ export function GemsPanel() {
                 <strong>{cite.title}</strong> ({cite.source}): {cite.excerpt}
               </li>)}
             </ul>}
+            <AiFeedbackControls outputId={answer.outputId ?? `${answer.gemId}:${answer.prompt.slice(0, 40)}`} outputKind="gem"/>
+            <AiFeedbackRequestBar
+              outputId={answer.outputId ?? `${answer.gemId}:${answer.prompt.slice(0, 40)}`}
+              outputKind="gem"
+              featureId="copilot"
+              skillId={answer.gemId}
+            />
           </article>}
         </div>}
       </div>}

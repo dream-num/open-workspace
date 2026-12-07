@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
+import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { capability, useOffered } from "./availability";
@@ -6,6 +8,7 @@ import { capability, useOffered } from "./availability";
 type Shape = "square" | "landscape" | "portrait";
 
 interface ImageResult {
+  outputId?: string;
   mode: "generate" | "edit";
   mediaType: string;
   data: string;
@@ -49,6 +52,7 @@ export function ImageStudio() {
 
   async function edit() {
     if (!editInstructions.trim()) return;
+    const previousId = result?.outputId;
     setBusy("edit");
     setError(undefined);
     try {
@@ -59,6 +63,7 @@ export function ImageStudio() {
         ...(style.trim() ? { style: style.trim() } : {}),
         shape,
       });
+      if (previousId) void recordImplicitFeedbackSignal(previousId, "regenerated", "generated_image");
       setResult(res);
       setEditInstructions("");
     } catch (failure) {
@@ -119,6 +124,7 @@ export function ImageStudio() {
           {t(busy === "edit" ? "copilot.bp29.images.editing" : "copilot.bp29.images.edit")}
         </button>
       </div>
+      <AiFeedbackControls outputId={result.outputId ?? `copilot-image:${result.mode}`} outputKind="generated_image"/>
     </article>}
   </section>;
 }

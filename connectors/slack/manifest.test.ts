@@ -8,8 +8,8 @@ test("the Slack manifest keeps the full supplied URL and requests only the bot s
   assert.deepEqual(manifest({ appName: "Workspace", requestUrl }), {
     display_information: { name: "Workspace" },
     features: { bot_user: { display_name: "Workspace" } },
-    oauth_config: { scopes: { bot: ["app_mentions:read", "chat:write", "channels:read", "groups:read", "files:write"] } },
-    settings: { event_subscriptions: { request_url: requestUrl, bot_events: ["app_mention"] } },
+    oauth_config: { scopes: { bot: ["app_mentions:read", "chat:write", "channels:read", "groups:read", "files:write", "reactions:read"] } },
+    settings: { event_subscriptions: { request_url: requestUrl, bot_events: ["app_mention", "reaction_added"] } },
   });
   for (const url of ["http://example.test", "https://user@example.test", "https://example.test/events#fragment"]) {
     assert.throws(() => manifest({ appName: "Workspace", requestUrl: url }), /Slack events URL/);
@@ -19,6 +19,6 @@ test("the Slack manifest keeps the full supplied URL and requests only the bot s
 
 test("only a separately selected private-channel installation asks for ordinary text and author names (BRG-052)", () => {
   const manifest = slackConnector().manifest({ appName: "Workspace", requestUrl: "https://example.test/events", privateChannelMessages: true });
-  assert.deepEqual(manifest.oauth_config, { scopes: { bot: ["app_mentions:read", "chat:write", "channels:read", "groups:read", "files:write", "groups:history", "users:read"] } });
-  assert.deepEqual(manifest.settings, { event_subscriptions: { request_url: "https://example.test/events", bot_events: ["app_mention", "message.groups"] } });
+  assert.deepEqual(manifest.oauth_config, { scopes: { bot: ["app_mentions:read", "chat:write", "channels:read", "groups:read", "files:write", "reactions:read", "groups:history", "users:read"] } });
+  assert.deepEqual(manifest.settings, { event_subscriptions: { request_url: "https://example.test/events", bot_events: ["app_mention", "reaction_added", "message.groups"] } });
 });

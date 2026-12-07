@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useModelsConfigured } from "@open-workspace/client-core/account";
 import type { SidePanelProps } from "@open-workspace/client-core/apps";
 import { useT } from "@open-workspace/client-core/i18n";
 import { ArrowLeft, History as HistoryIcon, Plus, SlidersHorizontal, X } from "@open-workspace/client-core/ui/icons";
@@ -27,8 +28,12 @@ type PanelView = "conversation" | "history" | "profile" | "agent" | "gems" | "re
  */
 export default function Panel({ close }: SidePanelProps) {
   const t = useT();
+  const modelsConfigured = useModelsConfigured();
   const { agent } = useAgent();
   const [view, setView] = useState<PanelView>("conversation");
+  useEffect(() => {
+    if (!modelsConfigured && view === "briefing") setView("conversation");
+  }, [modelsConfigured, view]);
   const titles: Record<PanelView, string> = {
     conversation: "copilot.panelTitle",
     history: "copilot.conversations",
@@ -58,7 +63,7 @@ export default function Panel({ close }: SidePanelProps) {
       <div className="cp-bp-quickbar" aria-label={t("copilot.bp29.modes.label")}>
         <button type="button" className="cp-bp-quick" onClick={() => setView("gems")}>{t("copilot.bp29.mode.gems")}</button>
         <button type="button" className="cp-bp-quick" onClick={() => setView("research")}>{t("copilot.bp29.mode.research")}</button>
-        <button type="button" className="cp-bp-quick" onClick={() => setView("briefing")}>{t("copilot.bp29.mode.briefing")}</button>
+        {modelsConfigured && <button type="button" className="cp-bp-quick" onClick={() => setView("briefing")}>{t("copilot.bp29.mode.briefing")}</button>}
         <button type="button" className="cp-bp-quick" onClick={() => setView("images")}>{t("copilot.bp29.mode.images")}</button>
         <button type="button" className="cp-bp-quick" onClick={() => setView("decks")}>{t("copilot.bp29.mode.decks")}</button>
         <button type="button" className="cp-bp-quick" onClick={() => setView("connectors")}>{t("copilot.bp29.mode.connectors")}</button>
@@ -71,7 +76,7 @@ export default function Panel({ close }: SidePanelProps) {
     {view === "agent" && <div className="cp-pane"><AgentSettings/></div>}
     {view === "gems" && <div className="cp-pane"><GemsPanel/></div>}
     {view === "research" && <div className="cp-pane"><ResearchPanel/></div>}
-    {view === "briefing" && <div className="cp-pane"><BriefingPanel/></div>}
+    {view === "briefing" && modelsConfigured && <div className="cp-pane"><BriefingPanel/></div>}
     {view === "images" && <div className="cp-pane"><ImageStudio/></div>}
     {view === "decks" && <div className="cp-pane"><DeckCreator/></div>}
     {view === "connectors" && <div className="cp-pane"><ConnectionsOverview/></div>}

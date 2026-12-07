@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AiReportProblemMenu } from "@open-workspace/client-core/AiReportProblemItem";
 import { CapabilityRefusal, callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -434,6 +435,7 @@ export function CaptionBand({ captions, names, targetLanguage, interpretation, i
           <span className="mc-caption-name">
             {name}
             {caption.byAgent && <span className="mc-caption-ai">{t("meet.captions.ai")}</span>}
+            {caption.final && <AiReportProblemMenu outputId={caption.id} outputKind={translated ? "live_translation" : "caption"} placement="top"/>}
           </span>
           {translated ? <>
             <p className="mc-caption-text" lang={translated.language}>{translated.text}</p>

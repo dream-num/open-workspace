@@ -6,8 +6,9 @@ import type { DailyBriefingHighlight, DailyBriefingView } from "@open-workspace/
 import { COPILOT_SPEECH_USE } from "@open-workspace/copilot-contracts";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
-import type { ModelService } from "@open-workspace/server-core/models";
+import { assertModelConfigured, requireConfiguredModelAvailability, type ModelService } from "@open-workspace/server-core/models";
 import type { OutsideConnectionsService } from "@open-workspace/server-core/outside-connections";
+import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { CopilotRepository } from "./repository.ts";
 import { CHAT_USE } from "./runs.ts";
 
@@ -91,10 +92,11 @@ export interface BriefingsOptions {
   models: ModelService;
   connectors?: () => OutsideConnectionsService | undefined;
   events?: Events;
+  aiFeedback?: Pick<AiFeedbackPort, "registerOutput">;
 }
 
 export function createBriefings(options: BriefingsOptions): { capabilities: Capability[]; events: EventDefinition[] } {
-  const { repository, registry, models, connectors, events } = options;
+  const { repository, registry, models, connectors, events, aiFeedback } = options;
 
   async function collectHighlights(context: ExecutionContext, day: string): Promise<{ highlights: DailyBriefingHighlight[]; appsIncluded: string[] }> {
     const highlights: DailyBriefingHighlight[] = [];
@@ -179,7 +181,14 @@ export function createBriefings(options: BriefingsOptions): { capabilities: Capa
     return { highlights, appsIncluded: [...apps] };
   }
 
-  const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"]) => ({ definition, run }) as Capability;
+  const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
+    definition,
+    availability: (context) => requireConfiguredModelAvailability(models, context),
+    run: async (input: Input, context, signal) => {
+      await assertModelConfigured(models, context);
+      return run(input, context, signal);
+    },
+  }) as Capability;
 
   const capabilities: Capability[] = [
     define<{ day?: string; voice?: string; refresh?: boolean }>({
@@ -286,6 +295,16 @@ export function createBriefings(options: BriefingsOptions): { capabilities: Capa
           createdAt: Date.now(),
         };
         await repository.putDailyBriefing(briefing);
+        await aiFeedback?.registerOutput({
+          workspace: context.workspace,
+          outputId: briefing.id,
+          outputKind: "proactive_message",
+          app: "copilot",
+          useId: CHAT_USE,
+          ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+          recipientUserId: context.actor.id,
+          outputText: briefing.summary,
+        }).catch(() => undefined);
         await events?.publish(context, "copilot.briefing.created", {
           briefingId: briefing.id,
           day: briefing.day,

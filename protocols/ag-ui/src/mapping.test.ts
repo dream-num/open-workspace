@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EventSchema, RunAgentInputSchema } from "@ag-ui/core/schemas";
 import type { RunEvent } from "@open-workspace/copilot-contracts";
-import { AG_UI_PROTOCOL, CONTEXT_DESCRIPTION, fromAgUi, parseInterrupt, toAgUi, type MappingState } from "./mapping.ts";
+import { AG_UI_FEEDBACK_EVENT, AG_UI_PROTOCOL, CONTEXT_DESCRIPTION, fromAgUi, parseInterrupt, toAgUi, toAgUiFeedbackEvent, type MappingState } from "./mapping.ts";
 
 /* The mapping against AG-UI's own schemas, of the version this adapter states (STD-02). */
 
@@ -70,4 +70,35 @@ test("an AG-UI input gives Copilot the last user message and the context the pag
   assert.deepEqual(fromAgUi({ ...input, messages: [] }), { kind: "refused", message: "The input has no message of the user's to answer." });
   assert.equal(fromAgUi({ ...input, context: [{ description: CONTEXT_DESCRIPTION, value: "{" }] }).kind, "refused");
   assert.equal(fromAgUi({ ...input, resume: [{ interruptId: "someone-else", status: "resolved" }] }).kind, "refused");
+});
+
+test("feedback.submitted maps to a schema-valid AG-UI CUSTOM open_workspace.feedback event (BP69 X.3)", () => {
+  const mapping = state();
+  const mapped = toAgUi(
+    event({
+      type: "feedback.submitted",
+      feedbackId: "fb-1",
+      outputId: "out-1",
+      verdict: "bad",
+      reasons: ["inaccurate"],
+      channel: "ag_ui",
+    }),
+    mapping,
+  );
+  assert.equal(mapped.length, 1);
+  assert.equal(mapped[0].type, "CUSTOM");
+  assert.equal(mapped[0].name, AG_UI_FEEDBACK_EVENT);
+  assert.deepEqual(mapped[0].value, {
+    feedbackId: "fb-1",
+    outputId: "out-1",
+    verdict: "bad",
+    reasons: ["inaccurate"],
+    channel: "ag_ui",
+  });
+  const checked = EventSchema.safeParse(mapped[0]);
+  assert.ok(checked.success, checked.success ? "" : JSON.stringify(checked.error.issues));
+
+  const direct = toAgUiFeedbackEvent({ feedbackId: "fb-2", outputId: "out-2", verdict: "good", channel: "ag_ui" }, 1_700_000_000_500);
+  assert.ok(EventSchema.safeParse(direct).success);
+  assert.equal(direct.name, "open_workspace.feedback");
 });

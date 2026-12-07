@@ -12,6 +12,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { RegionPolicyService } from "@open-workspace/server-core/region";
 import type { TaskRun, Tasks } from "@open-workspace/server-core/tasks";
+import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import { meetingDay, suggestedDeadline } from "./deadline.ts";
 import { anchorActions, retainOwners, suggestedOwner, type QuotedName } from "./action-todos.ts";
 import { summaryMarkdown } from "./markdown.ts";
@@ -58,7 +59,8 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
   events: Events, models: ModelService, region?: RegionPolicyService, memberships?: Memberships,
   ownerSearch?: (context: ExecutionContext) => Promise<((context: ExecutionContext, name: string) => Promise<PeopleSearchResult>) | undefined>,
   agendaNotes?: () => CallAgendaNotes | undefined,
-  openQuestions?: () => CallOpenQuestions | undefined) {
+  openQuestions?: () => CallOpenQuestions | undefined,
+  aiFeedback?: () => Pick<AiFeedbackPort, "registerOutput"> | undefined) {
   const time = createTimeService();
   permissions.register("minutes.summary", { async get(workspace, id) {
     const row = await store.get(workspace, id);
@@ -270,6 +272,18 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       await publish(context, next, transcript.recordingRef?.id);
       if (items.some(point => point.kind === "action")) await events.publish(context, "minutes.actions.available", { summary: id, revision: next.revision }, { subject: id });
     });
+    await aiFeedback?.()?.registerOutput({
+      workspace: context.workspace,
+      outputId: id,
+      outputKind: "meeting_minutes",
+      app: "minutes",
+      useId: use,
+      taskId: "minutes.summary",
+      knowledgeSources: [`transcription.transcript:${resource.id}`],
+      ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+      recipientUserId: row.owner,
+      outputText: items.map((point) => point.text).join("\n").slice(0, 4_000),
+    }).catch(() => undefined);
     return { summary: id };
   }
   return { get, find, generate, authorizeGeneration, edit, exportText, process, enrich };

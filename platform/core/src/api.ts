@@ -270,6 +270,8 @@ export interface Session {
   servicesOff?: string[];
   /** Enabled deployment extensions for the signed-in organization. */
   extensions?: ExtensionManifest[];
+  /** Whether the signed-in organization has at least one enabled AI model connection with an enabled model (BP70 / Part P.3). */
+  modelsConfigured?: boolean;
 }
 
 /**

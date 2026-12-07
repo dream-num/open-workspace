@@ -51,9 +51,28 @@ export interface PlatformMention {
 export const platformIgnoreReasons = ["unreadable", "not_a_mention", "from_a_bot", "edited", "incomplete", "outside_installation", "not_linked", "not_a_member"] as const;
 export type PlatformIgnoreReason = (typeof platformIgnoreReasons)[number];
 
+/** Explicit Good/Bad feedback received from a chat platform reaction or interactive action button (BP69 X.3). */
+export interface PlatformFeedback {
+  /** Platform installation identifier (e.g. Slack team_id). */
+  installation: string;
+  /** Platform delivery / deduplication identifier. */
+  deliveryId: string;
+  /** Platform conversation/channel identifier. */
+  conversation: string;
+  /** Platform message timestamp or message ID of the AI output being rated. */
+  platformMessageId: string;
+  /** Platform statement of who reacted or clicked — resolved strictly via confirmed PlatformLink (AGP-060). */
+  speaker: PlatformSpeaker;
+  /** Explicit verdict mapped from reaction or button click. */
+  verdict: "good" | "bad";
+  /** Optional raw reaction name or action ID for diagnostics. */
+  rawReaction?: string;
+}
+
 export type PlatformEvent =
   | { kind: "challenge"; challenge: string }
   | { kind: "mention"; mention: PlatformMention }
+  | { kind: "feedback"; feedback: PlatformFeedback }
   | { kind: "ignored"; reason: PlatformIgnoreReason };
 
 export interface PlatformSupport {

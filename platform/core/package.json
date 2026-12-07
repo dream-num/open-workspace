@@ -11,6 +11,7 @@
     "./admin-reports": "./src/admin-reports.ts",
     "./admin-roles": "./src/admin-roles.ts",
     "./ai-disclosure": "./src/ai-disclosure.ts",
+    "./ai-feedback": "./src/ai-feedback.ts",
     "./aiops": "./src/aiops.ts",
     "./approvals": "./src/approvals.ts",
     "./attention": "./src/attention.ts",

@@ -2,7 +2,7 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import type { EventDefinition } from "@open-workspace/core/event";
 import { agentSkillRoles, roleSkillSummarySchema, SKILL_LIMITS, skillCapabilities as ids, skillEvents, skillViewSchema, type AgentSkillRole, type SkillText } from "@open-workspace/core/skills";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import type { ModelService } from "@open-workspace/server-core/models";
+import { assertModelConfigured, requireConfiguredModelAvailability, type ModelService } from "@open-workspace/server-core/models";
 import type { Skills } from "./skills.ts";
 
 /*
@@ -75,8 +75,20 @@ export const skillEventDefinitions: EventDefinition[] = [
   },
 ];
 
-export function skillCapabilityList(skills: Skills, models: Pick<ModelService, "available">, draftUse: string): Capability[] {
-  const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"], extra: Partial<Capability<Input>> = {}) => ({ definition, run, ...extra }) as Capability;
+export function skillCapabilityList(skills: Skills, models: Pick<ModelService, "available" | "configured">, draftUse: string): Capability[] {
+  const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"], extra: Partial<Capability<Input>> = {}): Capability => ({
+    definition,
+    ...extra,
+    availability: async (context) => {
+      const configured = await requireConfiguredModelAvailability(models, context);
+      if (configured.state !== "ready") return configured;
+      return extra.availability ? extra.availability(context) : { state: "ready" };
+    },
+    run: async (input: Input, context, signal) => {
+      await assertModelConfigured(models, context);
+      return run(input, context, signal);
+    },
+  }) as Capability;
   return [
     define({
       ...query, id: ids.list, acts: [{ act: "read", resource: "copilot.skill" }],

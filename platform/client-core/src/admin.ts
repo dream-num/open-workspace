@@ -55,6 +55,8 @@ export interface AdminPage {
   order: number;
   /** For the deployment's administrators alone: the console does not offer it to an organization's. */
   deployment?: boolean;
+  /** Hidden from Admin navigation when the organization has no configured AI model (BP70 / Part P.3). */
+  requiresModel?: boolean;
   /** Setting keys this page draws itself, omitted from its automatically generated module form. */
   managedSettings?: readonly string[];
   /** For routes with their own task bar. The title is a message id; backRoute is relative to this Admin page. */

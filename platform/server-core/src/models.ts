@@ -1,6 +1,7 @@
 import type { PassageEvidence } from "@open-workspace/core/call-artifacts";
 import type { Availability, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { DataKind } from "./data-policy.ts";
 import { token } from "./module.ts";
@@ -508,9 +509,48 @@ export interface ModelService {
    * worker still checks the use and its current policy when it actually makes the call.
    */
   available(use: string, context: ExecutionContext, execution?: "durable-task"): Promise<Availability>;
+  /**
+   * Whether the workspace has at least one enabled model connection with an enabled model configured
+   * (Decision 0054; BP70 / Part P.3 and BP69 X.7). Makes no provider calls and never throws when nothing is configured.
+   */
+  configured?(workspace: string): Promise<boolean>;
 }
 
 export const MODELS = token<ModelService>("workspace.models", "the models, called by use");
+
+/** Shared user-facing reason returned when a model-dependent capability is checked or invoked without any configured model (BP70 / Part P.3). */
+export const NO_MODEL_CONFIGURED_REASON = "Configure a model connection in Admin › Apps › AI models first.";
+
+/** Whether the workspace has at least one configured, usable model (BP70 / Part P.3). */
+export async function isModelConfigured(
+  models: Pick<ModelService, "configured"> | undefined,
+  workspace: string,
+): Promise<boolean> {
+  if (!models?.configured) return false;
+  return models.configured(workspace);
+}
+
+/** Standard capability availability check for capabilities requiring any configured model (BP70 / Part P.3). */
+export async function requireConfiguredModelAvailability(
+  models: Pick<ModelService, "configured"> | undefined,
+  context: Pick<ExecutionContext, "workspace">,
+  reason = NO_MODEL_CONFIGURED_REASON,
+): Promise<Availability> {
+  return (await isModelConfigured(models, context.workspace))
+    ? { state: "ready" }
+    : { state: "not_configured", reason };
+}
+
+/** Guard for direct `run` calls on capabilities requiring any configured model (BP70 / Part P.3). */
+export async function assertModelConfigured(
+  models: Pick<ModelService, "configured"> | undefined,
+  context: Pick<ExecutionContext, "workspace">,
+  reason = NO_MODEL_CONFIGURED_REASON,
+): Promise<void> {
+  if (!(await isModelConfigured(models, context.workspace))) {
+    throw new WorkspaceError("not_configured", reason);
+  }
+}
 
 /** Reference to one provider model on a configured connection. */
 export interface ModelReference {

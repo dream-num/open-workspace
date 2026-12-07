@@ -225,3 +225,6 @@ export { CirclePause } from "./CirclePause";
 export { FlaskConical } from "./FlaskConical";
 export { Compass } from "./Compass";
 export { Bolt } from "./Bolt";
+export { ThumbUp } from "./ThumbUp";
+export { ThumbDown } from "./ThumbDown";
+export { Flag } from "./Flag";

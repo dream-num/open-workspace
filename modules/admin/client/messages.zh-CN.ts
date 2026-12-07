@@ -1528,4 +1528,7 @@ export default {
   "admin.aiops.explainSource": "当前生效层级：{source}",
   "admin.aiops.explainLocked": "已由 {layer} 锁定：{reason}",
   "admin.aiops.noReason": "未说明原因",
+  "admin.aiops.noModelNotice": "当前未配置 AI 模型。告警仍会聚合为运维事件且确定性巡检手册检查照常运行；在“AI 模型”中配置模型连接前，助手诊断不可用。",
+  "admin.noModelPage.body": "此页面需要已配置的 AI 模型连接。请先在“AI 模型”中添加连接以启用。",
+  "admin.noModelPage.action": "前往 AI 模型",
 } satisfies Record<string, string>;

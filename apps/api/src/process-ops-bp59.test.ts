@@ -1816,6 +1816,16 @@ for (const engine of engines) {
       await srv.database.accounts.claimAdministrator("ada@example.com", "ada");
       // Only 2 members (< 10)!
       await srv.person("bob", "member");
+      // Seed a configured stub model connection so model-gated readiness/process discovery capabilities are ready (BP70 / Part P.3).
+      await srv.database.models.putConnection({
+        id: "stub-conn", name: "Stub", preset: "self-hosted", address: "http://127.0.0.1:1/v1",
+        private: true, limits: { concurrency: 2, timeoutMs: 30_000 }, enabled: true, version: 1,
+        createdAt: Date.now(), changedAt: Date.now(), changedBy: "ada",
+      });
+      await srv.database.models.putModel({
+        connection: "stub-conn", model: "stub-chat", name: "Stub Chat",
+        capabilities: ["chat", "tools", "structured-output"], corrected: true, enabled: true,
+      });
 
       // Finding #10: readiness.list MUST suppress exact confirmedSamples/preferencePairs counts when headcount < 10!
       const smallReadiness = await srv.capability("models.learning.readiness.list", {}, ada);

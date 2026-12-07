@@ -4,6 +4,7 @@ import { isWorkspaceError } from "@open-workspace/core/errors";
 import { PROACTIVE_RULE } from "@open-workspace/copilot-contracts";
 import { epochMilliseconds, type ITimeService } from "@open-workspace/intl/time";
 import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
+import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { CallMeetingInfo } from "@open-workspace/server-core/call-agents";
 import type { MeetingMinutesSource } from "@open-workspace/server-core/call-permissions";
 import type { Calls } from "@open-workspace/server-core/calls";
@@ -66,8 +67,9 @@ export function absentMeetingRecaps(options: {
   emergencyStop?: EmergencyStopPort;
   minutes(): MeetingMinutesSource | undefined;
   meetingInfo(): CallMeetingInfo | undefined;
+  aiFeedback?: Pick<AiFeedbackPort, "registerOutput">;
 }) {
-  const { work, repository, configuration, agents, time, events, tasks, notifications, memberships, calls, documents } = options;
+  const { work, repository, configuration, agents, time, events, tasks, notifications, memberships, calls, documents, aiFeedback } = options;
 
   async function attendedSet(workspace: string, call: string): Promise<Set<string>> {
     const attended = new Set<string>();
@@ -167,6 +169,16 @@ export function absentMeetingRecaps(options: {
           },
         }, "work");
       });
+      await aiFeedback?.registerOutput({
+        workspace,
+        outputId: `recap:${summary}:${person}`,
+        outputKind: "proactive_message",
+        app: "copilot",
+        useId: "minutes.summary",
+        knowledgeSources: [`minutes.summary:${summary}`],
+        recipientUserId: person,
+        ...(info.title ? { outputText: info.title } : {}),
+      }).catch(() => undefined);
       return;
     }
 

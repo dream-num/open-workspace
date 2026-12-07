@@ -1332,6 +1332,204 @@ export function createBitemporalKnowledge({
     return { facts, conflicts };
   }
 
+  /**
+   * "Knowledge before models" review triggered when user feedback reports `out_of_date` or `missing_sources` (BP69 X.4).
+   * Inspects Part U valid-time staleness and open conflicts for cited sources, resolves the KG3 entity type owner or
+   * knowledge administrators, enforces U.4 / ADR 0081 current-access ACL checks per recipient so unreadable source details
+   * never leak, and raises ONE deduplicated P2 `knowledge.source.review` attention item per source-set & week window.
+   */
+  async function flagSourceReview(
+    workspace: string,
+    input: {
+      sourceKeys: string[];
+      reason: "out_of_date" | "missing_sources";
+      skillId?: string;
+      taskId?: string;
+      feedbackId: string;
+    },
+  ): Promise<{ checked: number; conflictsFound: number; notified: number }> {
+    const cleanedKeys = [...new Set(input.sourceKeys.map((k) => k.trim()).filter(Boolean))];
+    if (!cleanedKeys.length) return { checked: 0, conflictsFound: 0, notified: 0 };
+
+    const timestamp = now();
+    const keySet = new Set(cleanedKeys);
+    const idTokens = new Set<string>();
+    const parsedRefs: ResourceRef[] = [];
+    let hasUnresolvedExplicitSource = false;
+    for (const raw of cleanedKeys) {
+      idTokens.add(raw);
+      const colonIdx = raw.indexOf(":");
+      if (colonIdx > 0 && colonIdx < raw.length - 1) {
+        const type = raw.slice(0, colonIdx);
+        const id = raw.slice(colonIdx + 1);
+        idTokens.add(id);
+        if (type === "knowledge.passage") {
+          const passage = await store.passage(workspace, id).catch(() => undefined);
+          if (passage?.resource) {
+            parsedRefs.push(passage.resource);
+            keySet.add(`${passage.resource.type}:${passage.resource.id}`);
+            idTokens.add(passage.resource.id);
+          } else {
+            hasUnresolvedExplicitSource = true;
+          }
+        } else if (sources.has(type)) {
+          parsedRefs.push({ workspace, type, id });
+        }
+      }
+    }
+
+    const allFacts = store.listFacts ? await store.listFacts(workspace, { limit: 500 }) : [];
+    const matchedFacts = allFacts.filter((fact) => {
+      if (fact.supersededAt !== null) return false;
+      const typedKey = `${fact.sourceResource.type}:${fact.sourceResource.id}`;
+      return (
+        keySet.has(typedKey)
+        || keySet.has(fact.sourceResource.id)
+        || keySet.has(fact.factKey)
+        || keySet.has(fact.subjectId)
+        || idTokens.has(fact.sourceResource.id)
+      );
+    });
+
+    const staleFacts = matchedFacts.filter((f) => f.validTo !== null && f.validTo <= timestamp);
+    const openConflicts = store.listConflicts ? await store.listConflicts(workspace, { status: "open", limit: 200 }) : [];
+    const matchedFactIdSet = new Set(matchedFacts.map((f) => f.id));
+    const matchedConflicts = openConflicts.filter(
+      (c) => c.factIds.some((fid) => matchedFactIdSet.has(fid)) || keySet.has(c.factKey) || keySet.has(c.entityId),
+    );
+    const conflictsFound = matchedConflicts.length + staleFacts.length;
+
+    // Load ALL competing facts for EVERY matched conflict so U.4 ACL checks never create single-fact conflict oracles.
+    const conflictFactsById = new Map<string, StoredBitemporalFact[]>();
+    const resourceMap = new Map<string, ResourceRef>();
+    for (const fact of matchedFacts) {
+      resourceMap.set(resourceKeyOf(fact.sourceResource), fact.sourceResource);
+    }
+    for (const ref of parsedRefs) {
+      resourceMap.set(resourceKeyOf(ref), ref);
+    }
+    for (const conflict of matchedConflicts) {
+      const cFacts: StoredBitemporalFact[] = [];
+      for (const fid of conflict.factIds) {
+        const f = await store.getFact?.(workspace, fid);
+        if (f) {
+          cFacts.push(f);
+          resourceMap.set(resourceKeyOf(f.sourceResource), f.sourceResource);
+        }
+      }
+      conflictFactsById.set(conflict.id, cFacts);
+    }
+    const allCandidateSources = [...resourceMap.values()];
+    const requiredDirectKeys = [...new Set(parsedRefs.map(resourceKeyOf))];
+
+    // Resolve recipients: KG3 type owners of matched entity types first, plus knowledge admins fallback.
+    const entityTypes = [...new Set([...matchedFacts.map((f) => f.subjectType), ...matchedConflicts.map((c) => c.entityType)])];
+    const candidateRecipientIds = new Set<string>();
+    if (entityTypes.length > 0) {
+      for (const et of entityTypes) {
+        const info = await resolveConflictOwnerAndRecipients(workspace, et);
+        for (const r of info.recipients) candidateRecipientIds.add(r);
+      }
+    } else {
+      const fallback = await resolveConflictOwnerAndRecipients(workspace, "__knowledge_source__");
+      for (const r of fallback.recipients) candidateRecipientIds.add(r);
+    }
+
+    // Fail closed if an explicit `knowledge.passage:<id>` could not be resolved to its backing source resource.
+    let notified = 0;
+    if (notifications && !hasUnresolvedExplicitSource && candidateRecipientIds.size > 0) {
+      const weekBucket = Math.floor(timestamp / (7 * DAY_MS));
+      const dedupHash = createHash("sha256")
+        .update(`${workspace}:${[...cleanedKeys].sort().join(",")}:${input.reason}:${weekBucket}`)
+        .digest("hex")
+        .slice(0, 24);
+      const sysContext: ExecutionContext = {
+        workspace,
+        actor: { id: "system", name: "System", kind: "system" },
+        scopes: ["write"],
+        channel: "automation",
+        requestId: `feedback-review:${input.feedbackId}`,
+      };
+
+      // Strictly enforce U.4 / ADR 0081 current-access ACL per recipient before notifying,
+      // and omit any conflict ID or count where the recipient cannot read >= 2 competing facts!
+      for (const recipientId of candidateRecipientIds) {
+        let role: WorkspaceRole = "member";
+        if (memberships) {
+          const places = await memberships.of(recipientId).catch(() => []);
+          const found = places.find((p) => p.id === workspace);
+          if (!found || found.role === "guest") continue;
+          role = found.role;
+        }
+        const recipientContext: ExecutionContext = {
+          workspace,
+          role,
+          actor: { id: recipientId, name: recipientId, kind: "person" },
+          scopes: ["read"],
+          channel: "http",
+          requestId: `feedback-review:${input.feedbackId}`,
+        };
+        const readableForRecipient = allCandidateSources.length > 0
+          ? await readableResourceKeys(recipientContext, allCandidateSources)
+          : new Set<string>();
+
+        // Recipient must be able to read every explicitly flagged backing source (or at least one matched fact source when no explicit source ref was parsed).
+        if (requiredDirectKeys.length > 0) {
+          if (!requiredDirectKeys.every((key) => readableForRecipient.has(key))) continue;
+        } else if (matchedFacts.length > 0) {
+          if (!matchedFacts.some((f) => readableForRecipient.has(resourceKeyOf(f.sourceResource)))) continue;
+        }
+
+        const visibleStaleCount = staleFacts.filter((f) => readableForRecipient.has(resourceKeyOf(f.sourceResource))).length;
+        const visibleConflicts = matchedConflicts.filter((conflict) => {
+          const cFacts = conflictFactsById.get(conflict.id) ?? [];
+          const readableCompeting = cFacts.filter((f) => readableForRecipient.has(resourceKeyOf(f.sourceResource)));
+          return readableCompeting.length >= 2;
+        });
+        const visibleIssueCount = visibleConflicts.length + visibleStaleCount;
+        const safeResourceId = visibleConflicts[0]?.id ?? dedupHash;
+
+        const sent = await notifications.notify(sysContext, {
+          recipients: [recipientId],
+          includeActor: false,
+          app: "knowledge",
+          category: "review",
+          key: `knowledge.source.review:${dedupHash}`,
+          title: {
+            id: "knowledge.notify.sourceReview.title",
+            params: { reason: input.reason === "out_of_date" ? "out of date" : "missing sources" },
+          },
+          body: {
+            id: "knowledge.notify.sourceReview.body",
+            params: {
+              count: cleanedKeys.length,
+              conflicts: visibleIssueCount,
+              reason: input.reason === "out_of_date" ? "out of date" : "missing sources",
+            },
+          },
+          link: "/#/admin/knowledge",
+          resource: { type: "knowledge.conflict", id: safeResourceId },
+          actor: "system",
+          urgency: "normal",
+          attention: {
+            kind: "knowledge.source.review",
+            level: "P2",
+            levelReason: `User feedback flagged ${cleanedKeys.length} knowledge source(s) as ${input.reason}; inspect knowledge validity before tuning models.`,
+            decision: false,
+            secondLevelLinks: [{ kind: "other", label: "Review Knowledge Sources & Conflicts", href: "/#/admin/knowledge" }],
+          },
+        }).catch(() => ({ told: [] as string[] }));
+        notified += sent.told.length;
+      }
+    }
+
+    return {
+      checked: Math.max(cleanedKeys.length, matchedFacts.length),
+      conflictsFound,
+      notified,
+    };
+  }
+
   const capabilities: Capability[] = [
     {
       definition: knowledgeBitemporalCapabilities.recordFact,
@@ -1370,6 +1568,7 @@ export function createBitemporalKnowledge({
     resolveConflict,
     erasePerson,
     factsForQuery,
+    flagSourceReview,
     readableResourceKeys,
     capabilities,
   };

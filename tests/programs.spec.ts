@@ -253,8 +253,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Starting one is listed once a recorder is configured, which this workspace has not.
     "recording_call_get", "recording_recording_stop", "recording_recording_get", "recording_recording_list", "recording_recording_export",
     "recording_recording_share", "recording_recording_delete", "transcription_transcript_get", "transcription_transcript_find", "transcription_transcript_export", "transcription_transcript_edit", "transcription_transcript_search", "transcription_transcript_file", "minutes_summary_get", "minutes_summary_find", "minutes_summary_edit", "minutes_summary_export", "minutes_summary_notify", "minutes_summary_propose", "models_voice_get", "models_voice_set", "models_speech_get",
-    // A person's own model (A2), current AI allowances (BP19, GEN-013), employee learning data notice/opt-out/capture/erasure (BP54), and personal learning view/proposals (BP59); the fixture's document summaries ask the model inside the call, with no availability of their own.
-    "models_allowances_get", "models_disclosure_inspect", "models_disclosure_preferences_get", "models_disclosure_preferences_set", "models_personal_get", "models_personal_set", "models_learning_notice_get", "models_learning_optout_set", "models_learning_capture_record", "models_learning_erasure_request", "models_learning_mine", "models_learning_proposals_scan", "models_learning_proposals_list", "models_learning_proposals_decide", "modelsfixture_document_summarize",
+    // A person's own model (A2), current AI allowances (BP19, GEN-013), and AI disclosure provenance/preferences (BP65); learning/release/role capabilities are absent without a configured model (BP70 / Part P.3); the fixture's document summaries ask the model inside the call, with no availability of their own.
+    "models_allowances_get", "models_disclosure_inspect", "models_disclosure_preferences_get", "models_disclosure_preferences_set", "models_personal_get", "models_personal_set", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     // The texts an organization published for its language, as its pages show them (G3.2); publishing them is administration.
     "localization_catalog_texts",
@@ -272,10 +272,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
     // Place-scoped memory per meeting series and per Chat space (AX3; AGH-015, AGH-016), strictly apart from personal memory.
     "copilot_place_memory_list", "copilot_place_memory_get", "copilot_place_memory_add", "copilot_place_memory_update", "copilot_place_memory_forget", "copilot_place_memory_clear",
-    // Gems, research report history, daily briefings, and connected apps overview (BP29; outside connectors consolidated onto X6/X8 in BP66/ADR 0080).
+    // Gems, research report history, and connected apps overview (BP29; daily briefings require a configured model under BP70 / Part P.3; outside connectors consolidated onto X6/X8 in BP66/ADR 0080).
     "copilot_gem_list", "copilot_gem_get", "copilot_gem_create", "copilot_gem_update", "copilot_gem_delete",
     "copilot_research_get", "copilot_research_list",
-    "copilot_briefing_daily", "copilot_briefing_list",
     "copilot_apps_status",
     // The agent at work on its own: its state, its wakes and stop (WA2). Its proposals are requests its person decides (AP3).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",
@@ -285,10 +284,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // My agents (AP4): the person's agents, what each did by task, and undoing an act by its capability's own undo.
     // Appointments (identity.delegation.*) are kept only with accounts, not in a local workspace.
     "identity_agent_list", "identity_agent_pause", "identity_agent_resume", "identity_activity_list", "identity_activity_undo",
-    // Skills a person writes (WA6) and role skills for hosting/managing (AX4): listed, read, written, copied and turned off
-    // by an assistant; turning on, sharing and publishing are the person's or an administrator's, and a draft needs the
-    // organization's chat model.
-    "copilot_skill_list", "copilot_skill_get", "copilot_skill_create", "copilot_skill_update", "copilot_skill_turnoff", "copilot_skill_copy", "copilot_skill_template_list", "copilot_skill_roles",
+    // Skills a person writes (WA6) and role skills for hosting/managing (AX4) are hidden without a configured model (BP70 / Part P.3).
     // The person's rule of which flows' approvals their agent gives; the agent's step is a step of flows alone (WA4).
     "copilot_approvals_get", "copilot_approvals_set",
     // Personal scheduled assistant actions backed by zoned flows (BP36).

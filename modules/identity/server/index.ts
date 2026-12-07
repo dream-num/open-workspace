@@ -9,6 +9,8 @@ import { platformSteps, type SetupStepDeclaration } from "@open-workspace/core/s
 import { grantCapabilities, grantNarrowed, grantCreated, grantRevoked, grantSettings } from "./grants.ts";
 import { organizationGrantRevoked } from "@open-workspace/core/developer";
 import { serviceAccountEvents } from "@open-workspace/core/service-account";
+import { isFeedbackChannel, type FeedbackChannel } from "@open-workspace/core/ai-feedback";
+import { AI_FEEDBACK_PORT } from "@open-workspace/server-core/ai-feedback";
 import { ADMIN_PRIVILEGES, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { AUDIT_LOG, type AuditRepository } from "@open-workspace/server-core/audit";
 import { SERVICE_ACCOUNTS, type ServiceAccounts } from "@open-workspace/server-core/service-accounts";
@@ -164,7 +166,7 @@ export const administratorStep: SetupStepDeclaration = {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, ADMIN_PRIVILEGES, { ...SCIM_DIRECTORY, lookup: "on-use" }, POSTURE_SIGNALS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, DELEGATION_POLICY],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, ADMIN_PRIVILEGES, { ...SCIM_DIRECTORY, lookup: "on-use" }, POSTURE_SIGNALS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, DELEGATION_POLICY],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES, ACCOUNT_PROVISIONING, AGENT_DELEGATIONS, HOST_ACTS],
       configuration: translateSettings([chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...passwordPolicySettings, ...transportSettings, ...browserSettings, ...scimSettings], { "zh-CN": settingsZhCN }),
       setup: [administratorStep],
@@ -326,7 +328,43 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         services.provide(CHAT_PRIVATE_SEND, sendPrivate);
         // Platforms that sign with keys they publish, or do not sign the speaker, are asked outside the transaction.
         let captureWrite: ReturnType<typeof chatTargets>["captureWrite"] | undefined;
-        const reach = { transport, member: sender.member, writeProof: (...args: Parameters<NonNullable<typeof captureWrite>>) => captureWrite?.(...args) ?? Promise.resolve(), inbox: () => services.find(CHAT_PRIVATE_INBOX) };
+        const reach = {
+          transport,
+          member: sender.member,
+          writeProof: (...args: Parameters<NonNullable<typeof captureWrite>>) => captureWrite?.(...args) ?? Promise.resolve(),
+          inbox: () => services.find(CHAT_PRIVATE_INBOX),
+          async onFeedback({ row, feedback, account, requestId }: { row: { id: string; workspace: string; platform: string; installation: string }; feedback: { conversation: string; platformMessageId: string; verdict: "good" | "bad" }; account: string; requestId: string }) {
+            const feedbackPort = services.find(AI_FEEDBACK_PORT);
+            if (!feedbackPort) return;
+            const linked = (await feedbackPort.resolveChatPlatformMessage(row.workspace, row.id, feedback.conversation, feedback.platformMessageId))
+              ?? (await feedbackPort.resolveChatPlatformMessage(row.workspace, row.installation, feedback.conversation, feedback.platformMessageId));
+            if (!linked) return;
+            const memberships = services.find(MEMBERSHIPS);
+            let role: ExecutionContext["role"] = "member";
+            if (memberships) {
+              const places = await memberships.of(account).catch(() => []);
+              const found = places.find((p) => p.id === row.workspace);
+              if (!found || found.role === "guest") return;
+              role = found.role;
+            }
+            const channel: FeedbackChannel = isFeedbackChannel(row.platform) ? row.platform : "slack";
+            const as: ExecutionContext = {
+              workspace: row.workspace,
+              role,
+              actor: { kind: "person", id: account, name: account },
+              scopes: ["read", "write"],
+              channel: "http",
+              requestId,
+            };
+            await feedbackPort.submitVerifiedPlatformFeedback(as, {
+              outputId: linked.outputId,
+              verdict: feedback.verdict,
+              channel,
+              outputKind: linked.outputKind,
+              level: 2,
+            });
+          },
+        };
         const refreshPrivatePosts = privateRevisionWorker(chat, tasks, sender, reach.inbox);
         events.subscribe({ name: "identity.privateChannelDelivery", types: [chatPlatformEvents.privateMessage.type], async handle(event) {
           const { installation, delivery } = event.data as { installation: string; delivery: string };

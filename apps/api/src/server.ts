@@ -38,6 +38,7 @@ import { MAIL_REPOSITORY } from "@open-workspace/mail-server/repository";
 import { REGION_REPOSITORY } from "@open-workspace/region-server/repository";
 import { CHAT_REPOSITORY } from "@open-workspace/chat-server/repository";
 import { COPILOT_REPOSITORY } from "@open-workspace/copilot-server/repository";
+import { AI_FEEDBACK_REPOSITORY } from "@open-workspace/copilot-server/feedback-repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { SETUP_PROBES, SETUP_REPOSITORY, setupProbes } from "@open-workspace/server-core/setup";
@@ -53,6 +54,7 @@ import { PENDING_CHANGES_REPOSITORY } from "@open-workspace/server-core/pending-
 import { createStorageQuotaService, STORAGE_QUOTA_PORT, STORAGE_QUOTA_REPOSITORY } from "@open-workspace/server-core/storage-quota";
 import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
+import { MODELS } from "@open-workspace/server-core/models";
 import { LEARNING_REPOSITORY } from "@open-workspace/models-server/learning-repository";
 import { PROCESS_OPS_REPOSITORY } from "@open-workspace/models-server/process-ops-repository";
 import { AI_DISCLOSURE_REPOSITORY } from "@open-workspace/models-server/disclosure-repository";
@@ -797,6 +799,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(MEETING_SUMMARIES, database.minutes)
     .bind(OFFICE_REPOSITORY, database.office)
     .bind(COPILOT_REPOSITORY, database.copilot)
+    .bind(AI_FEEDBACK_REPOSITORY, database.aiFeedback)
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(SECRETS, secrets)
     .bind(CONFIGURATION, configuration)
@@ -1163,7 +1166,15 @@ export async function compose(config: Config, available: ServerModule[] = instal
     const workspace = session.principal?.workspace?.id;
     const off = workspace ? [...await modulesOff(workspace)] : [];
     const visible = workspace ? extensions.filter(extension => !off.includes(extension.id) && loaded.some(module => module.manifest.id === extension.id)) : [];
-    return reply.header("Cache-Control", "no-store").send({ ...session, ...(off.length ? { servicesOff: off } : {}), ...(visible.length ? { extensions: visible } : {}) });
+    const modelsConfigured = workspace && !off.includes("models")
+      ? (await host.find(MODELS)?.configured?.(workspace).catch(() => false)) ?? false
+      : undefined;
+    return reply.header("Cache-Control", "no-store").send({
+      ...session,
+      ...(off.length ? { servicesOff: off } : {}),
+      ...(visible.length ? { extensions: visible } : {}),
+      ...(modelsConfigured !== undefined ? { modelsConfigured } : {}),
+    });
   });
   app.get(`${API}/openapi.json`, { schema: { hide: true } }, () => app.swagger());
 

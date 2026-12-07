@@ -7,10 +7,10 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import {
-  MODEL_ROLE_META, modelKinds, modelRoleOrder,
+  MODEL_ROLE_META, NO_MODEL_CONFIGURED_REASON, modelKinds, modelRoleOrder,
   type ModelKind, type ModelRolesPort, type ReleaseModelOverride, type ReleaseModelResolver, type ResolvedModelBinding,
 } from "@open-workspace/server-core/models";
-import type { DeclaredUse } from "./calls.ts";
+import { hasConfiguredModel, type DeclaredUse } from "./calls.ts";
 import { serves } from "./catalog.ts";
 import type { DeclaredFeature } from "./features.ts";
 import { policyKeys, refKey } from "./policy.ts";
@@ -724,10 +724,23 @@ export function createRoles(options: RolesOptions): RolesService {
     }
   }
 
+  const modelConfigured = (workspace: string) => hasConfiguredModel(repository, workspace);
+
   const capability = <Input,>(
     definition: CapabilityDefinition,
     run: (input: Input, context: ExecutionContext) => unknown,
-  ): Capability => ({ definition, run: run as Capability["run"] });
+  ): Capability => ({
+    definition,
+    availability: async (context) => (await modelConfigured(context.workspace))
+      ? { state: "ready" }
+      : { state: "not_configured", reason: NO_MODEL_CONFIGURED_REASON },
+    run: (async (input: Input, context: ExecutionContext) => {
+      if (!(await modelConfigured(context.workspace))) {
+        throw new WorkspaceError("not_configured", NO_MODEL_CONFIGURED_REASON);
+      }
+      return run(input, context);
+    }) as Capability["run"],
+  });
 
   const capabilities: Capability[] = [
     capability({

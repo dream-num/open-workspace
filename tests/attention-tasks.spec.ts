@@ -162,6 +162,13 @@ test("Part T: no separate Tasks app in launcher; Tasks side panel from Drive cre
 test("Part K.7: Admin Wake cadence tab previews monthly spend and queue load for 1-minute interval", async ({ browser }) => {
   test.setTimeout(120_000);
   const [hedy] = await prepareAccounts(browser);
+  const stubConn = await call<{ id: string }>(hedy, "models.connection.create", {
+    preset: "self-hosted",
+    name: "Attention Cadence Stub",
+    address: "http://127.0.0.1:1/v1",
+    models: ["stub-chat"],
+    private: true,
+  });
   try {
     await visit(hedy, "#/admin/p/copilot.agents/cadence");
     const preview = hedy.getByTestId("wake-preview");
@@ -169,6 +176,7 @@ test("Part K.7: Admin Wake cadence tab previews monthly spend and queue load for
     await expect(preview).toContainText("0 model calls");
     await expect(preview).toContainText("$");
   } finally {
+    await call(hedy, "models.connection.remove", { id: stubConn.id }).catch(() => undefined);
     await closeAccounts([hedy]);
   }
 });

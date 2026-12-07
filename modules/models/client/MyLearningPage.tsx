@@ -4,6 +4,7 @@ import { callCapability as capability } from "@open-workspace/client-core/capabi
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import type { LearningCapturePolicy, LearningErasureRecord } from "@open-workspace/core/learning";
 import type { LearningProposalRecord } from "@open-workspace/core/process-ops";
 import "./models.css";
 
@@ -14,6 +15,7 @@ interface MineResponse {
   structureCaptureEnabled: boolean;
   contentCaptureEnabled: boolean;
   contentEnabledApps: string[];
+  applicablePolicies: LearningCapturePolicy[];
   optOut: { structureOptOut: boolean; contentOptOut: boolean; reason?: string };
   erased: boolean;
   ownSummary: {
@@ -27,19 +29,27 @@ interface MineResponse {
 }
 
 interface DecideResponse {
-  draftedSkill?: Record<string, unknown>;
-  draftedFlow?: Record<string, unknown>;
+  proposal?: LearningProposalRecord;
+  createdSkillId?: string;
+  publishedSkillId?: string;
+  draftedSkill?: { id?: string; name?: string; description?: string; scope?: string; published?: boolean };
+  flowId?: string;
+  flowUrl?: string;
+  draftedFlow?: { id?: string; name?: string; description?: string; enabled?: boolean; flowUrl?: string };
 }
+
+const safeFlowHref = (raw?: string) => (raw && /^#\/flows(?:\/|$)/.test(raw) ? raw : "#/flows");
 
 export default function MyLearningPage({ app }: AppPageProps) {
   const t = useT();
   const [data, setData] = useState<MineResponse>();
   const [structureOptOut, setStructureOptOut] = useState(false);
   const [contentOptOut, setContentOptOut] = useState(false);
+  const [erasureReason, setErasureReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [statusNote, setStatusNote] = useState("");
-  const [draftPreview, setDraftPreview] = useState<Record<string, unknown> | null>(null);
+  const [acceptedOutcome, setAcceptedOutcome] = useState<DecideResponse | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -66,6 +76,23 @@ export default function MyLearningPage({ app }: AppPageProps) {
     finally { setBusy(false); }
   }
 
+  async function requestErasure(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true); setFailure(""); setStatusNote("");
+    try {
+      const res = await capability<LearningErasureRecord>("models.learning.erasure.request", {
+        ...(erasureReason.trim() ? { reason: erasureReason.trim() } : {}),
+      });
+      setErasureReason("");
+      setStatusNote(t("models.mine.erasureRequested", {
+        purged: res.capturesPurged,
+        affected: res.affectedReleases.length,
+      }));
+      await load();
+    } catch (err) { setFailure(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
   async function scanMine() {
     setBusy(true); setFailure(""); setStatusNote("");
     try {
@@ -80,7 +107,7 @@ export default function MyLearningPage({ app }: AppPageProps) {
     setBusy(true); setFailure(""); setStatusNote("");
     try {
       const res = await capability<DecideResponse>("models.learning.proposals.decide", { id, decision });
-      setDraftPreview(res.draftedFlow ?? res.draftedSkill ?? null);
+      setAcceptedOutcome(decision === "accept" ? res : null);
       setStatusNote(decision === "accept" ? t("models.learning.proposalAccepted") : t("models.learning.proposalDeclined"));
       await load();
     } catch (err) { setFailure(errorText(err)); }
@@ -103,7 +130,41 @@ export default function MyLearningPage({ app }: AppPageProps) {
           <div className="md-chips">
             <span className="md-chip">{t("models.mine.structureState", { state: data.structureCaptureEnabled ? t("models.learning.on") : t("models.learning.off") })}</span>
             <span className="md-chip">{t("models.mine.contentState", { state: data.contentCaptureEnabled ? t("models.learning.on") : t("models.learning.off") })}</span>
+            {data.erased && <span className="md-badge-override">{t("models.mine.erasedActive")}</span>}
           </div>
+          <div>
+            <h3>{t("models.mine.contentEnabledApps")}</h3>
+            {data.contentEnabledApps.length > 0 ? (
+              <div className="md-chips" data-content-apps="true">
+                {data.contentEnabledApps.map((appId) => (
+                  <span key={appId} className="md-chip"><code>{appId}</code></span>
+                ))}
+              </div>
+            ) : (
+              <p className="md-hint">{t("models.mine.noContentApps")}</p>
+            )}
+          </div>
+          {(data.applicablePolicies ?? []).length > 0 && (
+            <>
+              <h3>{t("models.mine.applicablePoliciesTitle")}</h3>
+              <table className="ad-table md-table" data-applicable-policies="true">
+                <thead><tr>
+                  <th>{t("models.learning.scope")}</th>
+                  <th>{t("models.learning.app")}</th>
+                  <th>{t("models.learning.structureCaptureShort")}</th>
+                  <th>{t("models.learning.contentCaptureShort")}</th>
+                </tr></thead>
+                <tbody>{(data.applicablePolicies ?? []).map((p) => (
+                  <tr key={`${p.scopeType}:${p.scopeId}:${p.app}`}>
+                    <td>{p.scopeType === "organization" ? t("models.learning.scopeOrg") : (data.departmentId === p.scopeId && data.departmentName ? data.departmentName : p.scopeId)}</td>
+                    <td><code>{p.app}</code></td>
+                    <td>{p.structureCapture ? t("models.learning.on") : t("models.learning.off")}</td>
+                    <td>{p.contentCapture ? t("models.learning.on") : t("models.learning.off")}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </>
+          )}
         </section>
 
         <section className="ad-card md-learning-card" aria-label={t("models.mine.optOutTitle")}>
@@ -123,6 +184,21 @@ export default function MyLearningPage({ app }: AppPageProps) {
           </form>
         </section>
 
+        <section className="ad-card md-learning-card" aria-label={t("models.mine.erasureTitle")}>
+          <h2>{t("models.mine.erasureTitle")}</h2>
+          <p className="md-hint">{t("models.mine.erasureLead")}</p>
+          {data.erased && <p className="md-notice" role="status">{t("models.mine.erasedActive")}</p>}
+          <form className="md-learning-form" onSubmit={(e) => void requestErasure(e)}>
+            <label className="md-field">
+              <span>{t("models.mine.erasureReason")}</span>
+              <input value={erasureReason} onChange={(e) => setErasureReason(e.target.value)} placeholder={t("models.mine.erasureReasonPlaceholder")}/>
+            </label>
+            <div className="ad-actions">
+              <button type="submit" className="ad-button" disabled={busy}>{t("models.mine.requestErasure")}</button>
+            </div>
+          </form>
+        </section>
+
         <section className="ad-card md-learning-card" aria-label={t("models.mine.summaryTitle")}>
           <h2>{t("models.mine.summaryTitle")}</h2>
           <p>{t("models.mine.summaryCounts", {
@@ -131,8 +207,8 @@ export default function MyLearningPage({ app }: AppPageProps) {
             content: data.ownSummary.contentCaptures,
           })}</p>
           <div className="md-chips">
-            {Object.entries(data.ownSummary.byApp).map(([app, count]) => (
-              <span key={app} className="md-chip">{app}: {count}</span>
+            {Object.entries(data.ownSummary.byApp).map(([appName, count]) => (
+              <span key={appName} className="md-chip">{appName}: {count}</span>
             ))}
           </div>
         </section>
@@ -158,7 +234,35 @@ export default function MyLearningPage({ app }: AppPageProps) {
               </li>
             ))}</ul>
           )}
-          {draftPreview && <pre className="md-sample-pre">{JSON.stringify(draftPreview, null, 2)}</pre>}
+          {acceptedOutcome && (acceptedOutcome.flowId || acceptedOutcome.draftedFlow || acceptedOutcome.createdSkillId || acceptedOutcome.draftedSkill) && (
+            <div className="md-impact" role="status" data-accepted-proposal="true">
+              {(acceptedOutcome.flowId || acceptedOutcome.draftedFlow) && (
+                <>
+                  <h3>{t("models.mine.flowDraftCreated")}</h3>
+                  <p>
+                    <strong>{acceptedOutcome.draftedFlow?.name ?? acceptedOutcome.proposal?.title ?? ""}</strong>
+                    {acceptedOutcome.flowId && <> · <code>{acceptedOutcome.flowId}</code></>}
+                  </p>
+                  <p>{t("models.mine.flowDisabledNote")}</p>
+                  <div className="ad-actions">
+                    <a className="ad-button primary" href={safeFlowHref(acceptedOutcome.flowUrl ?? acceptedOutcome.draftedFlow?.flowUrl)}>
+                      {t("models.mine.openFlowEditor")}
+                    </a>
+                  </div>
+                </>
+              )}
+              {(acceptedOutcome.createdSkillId || acceptedOutcome.draftedSkill) && (
+                <>
+                  <h3>{t("models.mine.skillCreated")}</h3>
+                  <p>
+                    <strong>{acceptedOutcome.draftedSkill?.name ?? acceptedOutcome.proposal?.title ?? ""}</strong>
+                    {acceptedOutcome.createdSkillId && <> · <code>{acceptedOutcome.createdSkillId}</code></>}
+                  </p>
+                  <p>{acceptedOutcome.publishedSkillId ? t("models.mine.skillPublishedNote") : t("models.mine.skillPersonalNote")}</p>
+                </>
+              )}
+            </div>
+          )}
         </section>
       </>}
     </main>

@@ -29,9 +29,13 @@ export function memoryModels(options: { pending?: string[]; pendingRoleMoves?: s
       state.receipts.set(id, usage.id);
     },
     async totals(hold) {
-      const totals = { organization: 0, person: 0, line: 0, place: 0 };
+      const totals = { organization: 0, person: 0, line: 0, place: 0, replay: 0 };
       const pool = linePoolMeters(hold.meter);
       const count = (actor: string, meter: UsageRecord["meter"], amount: number, place?: UsageRecord["place"]) => {
+        if (meter === "replay") {
+          totals.replay += amount;
+          return;
+        }
         totals.organization += amount;
         if (actor === hold.actor) {
           totals.person += amount;

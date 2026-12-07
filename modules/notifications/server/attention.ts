@@ -1868,11 +1868,29 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       const created = scoped.filter((ev) => ev.eventType === "created");
       const decided = scoped.filter((ev) => ev.eventType === "decided");
       const ignoredOrSnoozed = scoped.filter((ev) => ev.eventType === "snoozed" || ev.eventType === "dismissed" || ev.eventType === "expired");
+      const escalated = scoped.filter((ev) => ev.eventType === "escalated");
       const p0Created = created.filter((ev) => ev.level === "P0");
+      const decisionTimes = decided.map((ev) => ev.timeToDecisionMs).filter((t): t is number => typeof t === "number");
+      const avgTimeToDecisionMs = decisionTimes.length
+        ? Math.round(decisionTimes.reduce((s, v) => s + v, 0) / decisionTimes.length)
+        : null;
+      const cardConfirmRate = decided.length
+        ? Number((decided.filter((ev) => ev.decidedVia === "card").length / decided.length).toFixed(4))
+        : null;
+      const detailOpenRate = decided.length
+        ? Number((decided.filter((ev) => ev.openedBeforeDecide).length / decided.length).toFixed(4))
+        : null;
+      const escalationRate = p0Created.length > 0
+        ? Number(Math.min(1, escalated.length / p0Created.length).toFixed(4))
+        : 0;
       const totalOutcomes = Math.max(1, created.length || (decided.length + ignoredOrSnoozed.length));
       return {
         p0PerPersonPerDay: Number((p0Created.length / (distinctUsers.size * daySpan)).toFixed(4)),
         discardRate: Number(Math.min(1, ignoredOrSnoozed.length / totalOutcomes).toFixed(4)),
+        avgTimeToDecisionMs,
+        cardConfirmRate,
+        escalationRate,
+        detailOpenRate,
         sampleCount: created.length || scoped.length,
       };
     },

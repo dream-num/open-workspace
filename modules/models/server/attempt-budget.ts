@@ -19,7 +19,7 @@ export function createAttemptBudget(repository: ModelsRepository, context: Execu
   const date = new Date(month);
   // A lost acknowledgement can mean the provider billed the call. Keep its estimate against its originating month.
   const nextMonth = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
-  const dollarCapped = limits.organization !== undefined || limits.person !== undefined || limits.line !== undefined || limits.place !== undefined;
+  const dollarCapped = limits.organization !== undefined || limits.person !== undefined || limits.line !== undefined || limits.place !== undefined || limits.replay !== undefined;
   const expiresAt = !dollarCapped && limits.allowance ? limits.allowance.periodEnd : nextMonth;
   let estimateMicros: number | undefined;
   let reported: ModelUsage | undefined;
@@ -40,7 +40,8 @@ export function createAttemptBudget(repository: ModelsRepository, context: Execu
       throw allowanceRefused(limits.allowance.id, limits.allowance.limit, limits.allowance.limit, at, false);
     }
     if (limit) {
-      const name = limit === "organization" ? "your organization's AI budget" : limit === "person" ? "your AI quota"
+      const name = limit === "replay" ? "your organization's monthly sandbox replay budget"
+        : limit === "organization" ? "your organization's AI budget" : limit === "person" ? "your AI quota"
         : limit === "place" ? (meter === "meetingHost" ? "this meeting's agent budget" : "this space's monthly agent budget")
         : meter === "onItsOwn" ? "your autonomous work budget" : meter === "meetingHost" ? "your meeting hosting budget"
         : meter === "spaceAgent" ? "your space managing budget" : "your conversation budget";

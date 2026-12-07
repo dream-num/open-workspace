@@ -11,6 +11,9 @@ import type { RegionPolicyService, ResidencyAction, ResidencyTarget } from "@ope
 import type { Calls } from "./calls.ts";
 import { memoryModels } from "./memory.ts";
 import { policyCapabilitiesOf } from "./policies.ts";
+import { createProcessOpsService, SandboxCapabilityDispatcher, SandboxSideEffectRecorder } from "./process-ops.ts";
+import { memoryProcessOps } from "./process-ops-repository.ts";
+import { memoryLearning } from "./learning-repository.ts";
 import { budgetOf, monthStart, organizationPolicy, policyKeys, policySettings } from "./policy.ts";
 import type { ModelConnection, ModelEntry } from "./repository.ts";
 
@@ -127,7 +130,7 @@ test("the month's spend in models.policy.get is the sum of its lines, even when 
   const get = policyCapabilitiesOf({ configuration, repository: racing, calls: {} as Calls, uses: new Map(), policy, now: () => NOW })
     .find((entry) => entry.definition.id === "models.policy.get")!;
   const { budget } = await get.run({}, { ...context, role: "owner" }) as { budget: { spentMicros: number; meters: Record<string, number> } };
-  assert.deepEqual(budget.meters, { conversation: 2_500, onItsOwn: 0, meetingHost: 0, spaceAgent: 0, organizationAgent: 0, service: 5_000 });
+  assert.deepEqual(budget.meters, { conversation: 2_500, onItsOwn: 0, meetingHost: 0, spaceAgent: 0, organizationAgent: 0, service: 5_000, replay: 0 });
   assert.equal(budget.spentMicros, 7_500);
 });
 
@@ -157,6 +160,161 @@ test("meeting and space budgets limit each place on its own, and fall back to th
   await configuration.change(policyKeys.meetingLimit, "organization", { organization: "default" }, { expectedVersion: 1, actor: "admin" });
   await configuration.change(policyKeys.ownWorkMonthlyLimit, "organization", { organization: "default" }, { value: 0.02, expectedVersion: 0, actor: "admin" });
   assert.match(await policy.spent(use, context, "interactive", "meetingHost", callB) ?? "", /monthly agent budget/i);
+});
+
+test("Part M.4 dedicated replay budget (`models.budget.replay`) limits replay calls independently of interactive warn mode", async () => {
+  const { configuration, models, policy } = setUp();
+  const use = { id: "copilot.chat", kind: "chat" as const, label: "Copilot", description: "", sends: ["messages" as const] };
+  await configuration.change(policyKeys.replayLimit, "organization", { organization: "default" }, { value: 0.05, expectedVersion: 0, actor: "admin" });
+  await configuration.change(policyKeys.interactive, "organization", { organization: "default" }, { value: "warn", expectedVersion: 0, actor: "admin" });
+  assert.equal(await policy.spent(use, context, "interactive", "replay"), undefined);
+  await models.addUsage({
+    id: "rep1", workspace: "default", at: NOW, actor: context.actor, module: "copilot", use: "copilot.chat", connection: "c1", model: "big",
+    operation: "generate", costMicros: 50_000, durationMs: 1, outcome: "done", requestId: "r-rep", attempt: 0, meter: "replay",
+  });
+  assert.match(await policy.spent(use, context, "interactive", "replay") ?? "", /monthly sandbox replay budget/i);
+  // Regular conversation/service calls are untouched by the replay line, EVEN with a tiny org/person budget!
+  await configuration.change(policyKeys.monthlyLimit, "organization", { organization: "default" }, { value: 0.01, expectedVersion: 0, actor: "admin" });
+  await configuration.change(policyKeys.personMonthlyLimit, "organization", { organization: "default" }, { value: 0.01, expectedVersion: 0, actor: "admin" });
+  await configuration.change(policyKeys.interactive, "organization", { organization: "default" }, { value: "refuse", expectedVersion: 1, actor: "admin" });
+  assert.equal(await policy.spent(use, context, "interactive", "service"), undefined, "Replay spend must not count against interactive org/person budgets");
+  assert.equal(await policy.spent(use, context, "batch", "service"), undefined, "Replay spend must not count against batch org/person budgets");
+  // Atomic concurrent reservation on meter="replay" enforces { replay } hard cap cleanly and does not debit org/person totals!
+  const month = Date.UTC(2026, 10, 1);
+  assert.equal(await models.reserveBudget({
+    id: "rep-atomic-1", workspace: "default", month, actor: context.actor.id, meter: "replay",
+    at: NOW, expiresAt: NOW + 60_000, estimateMicros: 10_000,
+  }, { replay: 50_000 }), "replay", "Concurrent replay hold exceeding models.budget.replay must be refused atomically");
+  assert.equal(await models.reserveBudget({
+    id: "svc-atomic-1", workspace: "default", month, actor: context.actor.id, meter: "service",
+    at: NOW, expiresAt: NOW + 60_000, estimateMicros: 5_000,
+  }, { organization: 10_000, person: 10_000 }), undefined, "Replay usage must not block interactive org/person reservations");
+});
+
+test("Part M.4 SandboxCapabilityDispatcher intercepts side effects, serves reads from frozen snapshot, and enforces connection allowlist", () => {
+  const recorder = new SandboxSideEffectRecorder();
+  const dispatcher = new SandboxCapabilityDispatcher({
+    recorder,
+    allowedConnections: ["conn-release-1"],
+    registry: {
+      definitions: () => [
+        { id: "drive.file.get", effect: "none" } as never,
+        { id: "mail.message.send", effect: "external" } as never,
+        { id: "approvals.request.decide", effect: "write" } as never,
+      ],
+    } as never,
+  });
+  const snapshot = { caseId: "case-1", processSlug: "expense-claim", taskKey: "expense-claim.pre_review", prompt: "Expense $420" };
+
+  // Side-effect capabilities (both dotted and underscore tool forms) & unknown capabilities fail closed into recorder
+  const mailStub = dispatcher.dispatch("case-1", "mail_message_send", { to: "cfo@example.com" }, snapshot);
+  assert.equal(mailStub.stubbed, true);
+  assert.equal(mailStub.executed, false);
+  assert.equal(mailStub.capability, "mail.message.send");
+
+  const approvalStub = dispatcher.dispatch("case-1", "approvals.request.decide", { decision: "approve" }, snapshot);
+  assert.equal(approvalStub.executed, false);
+
+  const unknownStub = dispatcher.dispatch("case-1", "custom.external.mutate", { x: 1 }, snapshot);
+  assert.equal(unknownStub.executed, false);
+  assert.equal(recorder.count, 3);
+
+  // Known read-only capability answers strictly from the frozen snapshot without touching live state
+  const readStub = dispatcher.dispatch("case-1", "drive.file.get", { id: "file-99" }, snapshot);
+  assert.equal(readStub.stubbed, true);
+  assert.equal(readStub.executed, false);
+  assert.equal(readStub.snapshot?.caseId, "case-1");
+  assert.equal(dispatcher.readsServed.length, 1);
+  assert.equal(recorder.count, 3);
+
+  // Network connection restriction allows only release's declared connections
+  assert.doesNotThrow(() => dispatcher.assertModelConnectionAllowed("conn-release-1"));
+  assert.throws(() => dispatcher.assertModelConnectionAllowed("conn-unrelated"), /blocked network access/);
+});
+
+test("Part M.5 automated guardrail scheduler (`checkAllActiveRollouts`) respects Emergency Stop and rolls back on breach", async () => {
+  const { configuration, models } = setUp();
+  const repo = memoryProcessOps();
+  const learningRepo = memoryLearning();
+  let emergencyActive = true;
+  let emergencyThrows = false;
+  let nullDecisions = false;
+  const alerted: string[] = [];
+  const svc = createProcessOpsService({
+    repository: repo,
+    modelsRepository: models,
+    learningRepository: learningRepo,
+    rolesPort: {
+      registerReleaseResolver: () => () => {},
+      resolveBindingForCall: async () => ({ source: "none", roleKind: "chat", followsRole: true, fallbacks: [] }),
+      listRoles: async () => [],
+    },
+    configuration,
+    audit: { add: async () => {}, list: async () => [] } as never,
+    notifications: {
+      catalog: () => {},
+      notify: async (_ctx, req) => { alerted.push(...req.recipients); return { told: req.recipients }; },
+      withdraw: async () => {},
+    },
+    attentionMetrics: () => ({
+      guardrailSummary: async () => ({
+        p0PerPersonPerDay: 2.5,
+        discardRate: 0.6,
+        avgTimeToDecisionMs: nullDecisions ? null : 90_000,
+        cardConfirmRate: nullDecisions ? null : 0.2,
+        escalationRate: nullDecisions ? 0 : 0.5,
+        detailOpenRate: nullDecisions ? null : 0.1,
+        sampleCount: 20,
+      }),
+    }),
+    emergencyStop: () => ({
+      isActive: async () => {
+        if (emergencyThrows) throw new Error("emergency stop read failed");
+        return emergencyActive;
+      },
+      get: async () => ({ active: emergencyActive }) as never,
+    }),
+    declaredUses: new Map(),
+    now: () => NOW,
+  });
+
+  await repo.putAiRelease({
+    id: "rel-sched-1", workspace: "default", versionNumber: 1, name: "Sched Rel", description: "",
+    status: "rolling_out",
+    config: { roles: {}, useOverrides: {}, taskOverrides: {}, skills: {}, prompts: {}, secretaryRules: {}, pendingChangePolicy: {}, attentionPolicy: {}, softwareVersion: "0.1.0" },
+    createdBy: "ada", createdAt: NOW - 10_000,
+  });
+  await repo.putReleaseRollout({
+    id: "roll-sched-1", workspace: "default", releaseId: "rel-sched-1", mode: "department", departmentIds: ["dept-eng"],
+    guardrails: { maxEscalationRate: 0.2, minCardConfirmRate: 0.7, minDetailOpenRate: 0.3 }, status: "active", startedBy: "ada", startedAt: NOW - 5_000,
+  });
+
+  // Under Emergency Stop (and when Emergency Stop read fails -> fail closed!), scheduler tick skips the workspace cleanly
+  const paused = await svc.checkAllActiveRollouts();
+  assert.equal(paused.checked, 0);
+  assert.equal(paused.breached, 0);
+  emergencyActive = false;
+  emergencyThrows = true;
+  const failedClosed = await svc.checkAllActiveRollouts();
+  assert.equal(failedClosed.checked, 0, "Emergency Stop read failure must fail closed");
+  assert.equal((await repo.getReleaseRollout("default", "roll-sched-1"))?.status, "active");
+
+  // With 0 decided attention events (cardConfirmRate=null, detailOpenRate=null), minCardConfirmRate/minDetailOpenRate must NOT falsely roll back!
+  emergencyThrows = false;
+  nullDecisions = true;
+  const zeroDec = await svc.checkAllActiveRollouts();
+  assert.equal(zeroDec.checked, 1);
+  assert.equal(zeroDec.breached, 0, "Null cardConfirmRate/detailOpenRate at 0 decisions must never trigger false rollback");
+  assert.equal((await repo.getReleaseRollout("default", "roll-sched-1"))?.status, "active");
+
+  // Once live decisions show a real K.9 breach, scheduler tick rolls back and sends P0 alert to ada!
+  nullDecisions = false;
+  const ran = await svc.checkAllActiveRollouts();
+  assert.equal(ran.checked, 1);
+  assert.equal(ran.breached, 1);
+  assert.equal((await repo.getReleaseRollout("default", "roll-sched-1"))?.status, "rolled_back");
+  assert.equal((await repo.getAiRelease("default", "rel-sched-1"))?.status, "rolled_back");
+  assert.deepEqual(alerted, ["ada"]);
 });
 
 test("unset meeting/space budgets share ownWorkMonthlyLimit with onItsOwn across budgetOf and concurrent reserveBudget (AGH-031, B3)", async () => {

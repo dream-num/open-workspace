@@ -18,8 +18,7 @@ import {
   type LearningReleaseStats, type LearningSamplePayload, type LearningSensitivityTag, type ModelEvaluationItem,
   type ModelEvaluationMetrics, type ModelEvaluationRecord, type ModelRolloutRule, type TrlMessage,
 } from "@open-workspace/core/learning";
-import { administers } from "@open-workspace/core/organization";
-import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
 import { contextFor, type Capability } from "@open-workspace/server-core/capabilities";
@@ -118,12 +117,6 @@ export interface LearningService {
 const forbidden = (message: string) => new WorkspaceError("forbidden", message);
 const invalid = (message: string) => new WorkspaceError("invalid_input", message);
 const notFound = (message: string) => new WorkspaceError("not_found", message);
-
-const requireAdmin = (context: ExecutionContext) => {
-  if (!administers(context.role) && !context.scopes.includes("admin")) {
-    throw forbidden("Only an organization administrator can manage learning data policies, datasets, exports, evaluations, and model rollouts.");
-  }
-};
 
 const requireMemberPerson = (context: ExecutionContext) => {
   if (context.actor.kind !== "person" || context.role === "guest") {
@@ -436,8 +429,10 @@ function buildSampleFromCapture(capture: LearningCapture, targetKind: LearningDa
   }
 
   if (targetKind === "eval_set") {
-    // Evaluation sets can be drawn from any capture kind.
-    if (hasContent && content?.edited) {
+    // Part L.5 evaluation-set hygiene: require human-curated (admin cited_qa / org_style),
+    // human-edited (`outcome === "edited"` with curated `edited` text), or explicitly human-approved items.
+    // Never auto-draw uncurated raw model outputs (`accepted`/`rejected`/`retried`/`declined`/`undone`).
+    if (capture.outcome === "edited" && hasContent && content?.edited) {
       const promptText = content.prompt?.trim() || `Improve draft for ${objSummary} in ${capture.app}.`;
       return {
         format: "trl_sft",
@@ -446,32 +441,64 @@ function buildSampleFromCapture(capture: LearningCapture, targetKind: LearningDa
           { role: "assistant", content: content.edited },
         ],
         expected: content.edited,
-        metadata: { captureId: capture.id, sourceKind: capture.kind },
+        metadata: { captureId: capture.id, sourceKind: capture.kind, curatedBy: "human_edit" },
       };
     }
-    if (hasContent && content?.answer) {
-      const promptText = content.prompt ?? content.question ?? `Answer request in ${capture.app}.`;
+    if (capture.kind === "cited_qa" && hasContent && content?.question && content?.answer) {
+      return {
+        format: "trl_sft",
+        messages: [
+          { role: "user", content: content.question },
+          { role: "assistant", content: content.answer },
+        ],
+        expected: content.answer,
+        metadata: { captureId: capture.id, sourceKind: capture.kind, curatedBy: "admin_curated_qa" },
+      };
+    }
+    if (capture.kind === "org_style" && hasContent && content?.documentText) {
+      const title = content.templateTitle?.trim() || `Organization ${capture.app} template`;
+      return {
+        format: "trl_sft",
+        messages: [
+          { role: "user", content: `Draft in organization style: ${title}` },
+          { role: "assistant", content: content.documentText },
+        ],
+        expected: content.documentText,
+        metadata: { captureId: capture.id, sourceKind: capture.kind, curatedBy: "admin_curated_style" },
+      };
+    }
+    const explicitlyHumanApproved = capture.outcome === "approved" && (
+      capture.approvals.some((a) => a.decision === "approved")
+      || Boolean(content?.approvedCapability)
+    );
+    if (explicitlyHumanApproved) {
+      if (hasContent && content?.answer) {
+        const promptText = content.prompt ?? content.question ?? `Answer request in ${capture.app}.`;
+        return {
+          format: "trl_sft",
+          messages: [
+            { role: "user", content: promptText },
+            { role: "assistant", content: content.answer },
+          ],
+          expected: content.answer,
+          metadata: { captureId: capture.id, sourceKind: capture.kind, curatedBy: "human_approval" },
+        };
+      }
+      const promptText = `Select approved capabilities for ${capture.app} on ${objSummary}.`;
+      const expected = content?.approvedCapability
+        ? `Execute approved capability: ${content.approvedCapability}`
+        : `Capabilities: ${capSummary} (approved)`;
       return {
         format: "trl_sft",
         messages: [
           { role: "user", content: promptText },
-          { role: "assistant", content: content.answer },
+          { role: "assistant", content: expected },
         ],
-        expected: content.answer,
-        metadata: { captureId: capture.id, sourceKind: capture.kind },
+        expected,
+        metadata: { captureId: capture.id, sourceKind: capture.kind, capabilityIds: capture.capabilityIds, curatedBy: "human_approval" },
       };
     }
-    const promptText = `Select capabilities for ${capture.app} on ${objSummary}.`;
-    const expected = `Capabilities: ${capSummary} (${capture.outcome})`;
-    return {
-      format: "trl_sft",
-      messages: [
-        { role: "user", content: promptText },
-        { role: "assistant", content: expected },
-      ],
-      expected,
-      metadata: { captureId: capture.id, sourceKind: capture.kind, capabilityIds: capture.capabilityIds },
-    };
+    return undefined;
   }
 
   return undefined;
@@ -483,11 +510,20 @@ export function createLearningService(options: LearningServiceOptions): Learning
   const providerFor = options.providerFor ?? sdkProvider;
 
   const hasLearningAdmin = async (context: ExecutionContext): Promise<boolean> => {
-    if (administers(context.role) || context.scopes.includes("admin")) return true;
+    if (context.delegation && !context.delegation.administer) return false;
+    if (context.actor.kind === "service" && !context.scopes.includes("admin")) return false;
+    if (context.role === "guest") return false;
+    if (isUnrestrictedOrgAdmin(context)) return true;
     if (!adminPrivileges) return false;
     if (await adminPrivileges.isUnrestrictedAdmin(context)) return true;
     const scope = await adminPrivileges.scopeForPrivileges(context, ["models.learning.manage"]);
     return scope?.mode === "organization";
+  };
+
+  const requireLearningAdmin = async (context: ExecutionContext) => {
+    if (!(await hasLearningAdmin(context))) {
+      throw forbidden("Only the organization's administrators or delegated models.learning.manage holders manage learning data.");
+    }
   };
 
   const assertNoErasedContributors = async (workspace: string, releaseId: string) => {
@@ -1313,7 +1349,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       },
     }, async (input, context) => {
       requireMemberPerson(context);
-      if (input.kind === "cited_qa" || input.kind === "org_style") requireAdmin(context);
+      if (input.kind === "cited_qa" || input.kind === "org_style") await requireLearningAdmin(context);
       return recordCaptureInternal(context, input.kind, input);
     }, memberAvailability),
 
@@ -1439,7 +1475,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "object", required: ["policies", "defaultNotice"], properties: { policies: { type: "array", items: policySchema }, defaultNotice: { type: "string" } } },
     }, async (_input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       return { policies: await repository.listPolicies(context.workspace), defaultNotice: DEFAULT_LEARNING_EMPLOYEE_NOTICE };
     }),
 
@@ -1473,7 +1509,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       },
       output: policySchema,
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const scopeId = input.scopeType === "organization" ? "" : (input.scopeId?.trim() ?? "");
       if (input.scopeType === "department") {
         if (!scopeId) throw invalid("Department policy scope requires scopeId.");
@@ -1568,7 +1604,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       if ("userId" in raw || "personId" in raw || "actorId" in raw) {
         throw forbidden("Per-person capture queries are strictly prohibited under Part L.6 (decision 0077).");
       }
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const minSize = await getMinimumGroupSize(minimumGroupSize?.(), context.workspace);
       let visibleDepartmentIds: Set<string> | undefined;
       if (memberships) {
@@ -1653,7 +1689,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "object", required: ["datasets"], properties: { datasets: { type: "array", items: datasetSchema } } },
     }, async (_input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       return { datasets: await repository.listDatasets(context.workspace) };
     }),
 
@@ -1680,7 +1716,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       },
       output: datasetSchema,
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const name = input.name.trim();
       if (!name) throw invalid("Dataset name cannot be empty.");
       if (input.periodStart !== undefined && input.periodEnd !== undefined && input.periodStart > input.periodEnd) {
@@ -1739,7 +1775,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       },
       output: datasetSchema,
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const existing = await repository.getDataset(context.workspace, input.id);
       if (!existing) throw notFound(`There is no dataset definition ${input.id}.`);
       const nextName = input.name !== undefined ? input.name.trim() : existing.name;
@@ -1777,7 +1813,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", minLength: 1 } } },
       output: { type: "object", required: ["deleted"], properties: { deleted: { type: "boolean" } } },
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const deleted = await repository.deleteDataset(context.workspace, input.id);
       if (!deleted) throw notFound(`There is no dataset definition ${input.id}.`);
       await recordAudit(context, "models.learning.dataset.delete", "done", { datasetId: input.id });
@@ -1793,7 +1829,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       input: { type: "object", required: ["datasetId"], additionalProperties: false, properties: { datasetId: { type: "string", minLength: 1 } } },
       output: releaseSchema,
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const workspace = context.workspace;
       const dataset = await repository.getDataset(workspace, input.datasetId);
       if (!dataset) throw notFound(`There is no dataset definition ${input.datasetId}.`);
@@ -2010,11 +2046,11 @@ export function createLearningService(options: LearningServiceOptions): Learning
         }
       }
 
-      // 2. Pull live cited Q&A candidates from Knowledge Graph if `cited_qa` or `eval_set` requested
-      //    and dataset.apps allows knowledge/drive (or is unfiltered). Respects period bounds and contributor erasure/opt-out.
+      // 2. Pull live cited Q&A candidates from Knowledge Graph ONLY when `cited_qa` is requested
+      //    (Part L.5: `eval_set` requires human-curated / human-approved items and never auto-draws uncurated Knowledge Graph items).
       const ontologyPort = ontology?.();
       const allowKnowledgeSource = !dataset.apps.length || dataset.apps.includes("knowledge") || dataset.apps.includes("drive");
-      if (allowKnowledgeSource && (dataset.kinds.includes("cited_qa") || dataset.kinds.includes("eval_set")) && ontologyPort?.citedQaCandidates) {
+      if (allowKnowledgeSource && dataset.kinds.includes("cited_qa") && ontologyPort?.citedQaCandidates) {
         const candidates = await ontologyPort.citedQaCandidates(context, { departments: [...allowedDepartmentIds], limit: 100 });
         for (const qa of candidates) {
           if (dataset.periodStart !== undefined && qa.createdAt < dataset.periodStart) continue;
@@ -2037,7 +2073,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
           if (qaCitBlocked === "hold_or_deleted") { stats.excludedByHoldOrDeletion++; continue; }
           if (qaCitBlocked === "sensitivity") { stats.excludedBySensitivity++; continue; }
 
-          const targetKind: LearningDatasetKind = dataset.kinds.includes("cited_qa") ? "cited_qa" : "eval_set";
+          const targetKind: LearningDatasetKind = "cited_qa";
           const rawPayload: LearningSamplePayload = {
             format: "trl_sft",
             messages: [
@@ -2146,7 +2182,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       input: { type: "object", additionalProperties: false, properties: { datasetId: { type: "string" } } },
       output: { type: "object", required: ["releases"], properties: { releases: { type: "array", items: releaseSchema } } },
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       return { releases: await repository.listReleases(context.workspace, input.datasetId) };
     }),
 
@@ -2157,7 +2193,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", minLength: 1 } } },
       output: releaseSchema,
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const found = await repository.getRelease(context.workspace, input.id);
       if (!found) throw notFound(`There is no dataset release ${input.id}.`);
       return found;
@@ -2178,7 +2214,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       },
       output: { type: "object", required: ["samples"], properties: { samples: { type: "array", items: sampleSchema } } },
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const release = await repository.getRelease(context.workspace, input.releaseId);
       if (!release) throw notFound(`There is no dataset release ${input.releaseId}.`);
       return { samples: await repository.listSamples(context.workspace, input.releaseId, { reviewStatus: input.reviewStatus, sampleKind: input.sampleKind, limit: input.limit }) };
@@ -2199,7 +2235,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       },
       output: { type: "object", required: ["sample", "release"], properties: { sample: sampleSchema, release: releaseSchema } },
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const workspace = context.workspace;
       const reviewedAt = now();
       const { updatedSample, updatedRelease } = await repository.atomically(async (store) => {
@@ -2256,7 +2292,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", minLength: 1 } } },
       output: releaseSchema,
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const workspace = context.workspace;
       const { updated, approvedCount } = await repository.atomically(async (store) => {
         const release = await store.getRelease(workspace, input.id);
@@ -2329,7 +2365,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       },
       output: exportSchema,
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const workspace = context.workspace;
       const release = await repository.getRelease(workspace, input.releaseId);
       if (!release) throw notFound(`There is no dataset release ${input.releaseId}.`);
@@ -2426,7 +2462,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       input: { type: "object", additionalProperties: false, properties: { releaseId: { type: "string" } } },
       output: { type: "object", required: ["exports"], properties: { exports: { type: "array", items: exportSchema } } },
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       return { exports: (await repository.listExports(context.workspace, input.releaseId)).map(sanitizeExport) };
     }),
 
@@ -2437,7 +2473,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", minLength: 1 } } },
       output: exportSchema,
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const found = await repository.getExport(context.workspace, input.id);
       if (!found) throw notFound(`There is no learning export job ${input.id}.`);
       return sanitizeExport(found);
@@ -2451,7 +2487,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       input: { type: "object", additionalProperties: false, properties: { userId: { type: "string" } } },
       output: { type: "object", required: ["erasures"], properties: { erasures: { type: "array", items: erasureSchema } } },
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       return { erasures: await repository.listErasures(context.workspace, input.userId) };
     }),
 
@@ -2472,7 +2508,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       },
       output: evalSchema,
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const workspace = context.workspace;
       const release = await repository.getRelease(workspace, input.releaseId);
       if (!release) throw notFound(`There is no dataset release ${input.releaseId}.`);
@@ -2635,7 +2671,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       input: { type: "object", additionalProperties: false, properties: { useId: { type: "string" } } },
       output: { type: "object", required: ["evaluations"], properties: { evaluations: { type: "array", items: evalSchema } } },
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       return { evaluations: await repository.listEvaluations(context.workspace, input.useId) };
     }),
 
@@ -2646,7 +2682,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", minLength: 1 } } },
       output: evalSchema,
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const found = await repository.getEvaluation(context.workspace, input.id);
       if (!found) throw notFound(`There is no model evaluation ${input.id}.`);
       return found;
@@ -2670,7 +2706,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       },
       output: rolloutSchema,
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const workspace = context.workspace;
       if (declaredUses && !declaredUses.has(input.useId)) {
         throw notFound(`No module declares the AI use ${input.useId}.`);
@@ -2740,7 +2776,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       },
       output: rolloutSchema,
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const existing = await repository.getRollout(context.workspace, input.id);
       if (!existing) throw notFound(`There is no rollout rule ${input.id}.`);
       if (existing.status !== "active") throw new WorkspaceError("conflict", "Cannot adjust percentage of a rolled-back rollout.");
@@ -2766,7 +2802,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", minLength: 1 } } },
       output: rolloutSchema,
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       const existing = await repository.getRollout(context.workspace, input.id);
       if (!existing) throw notFound(`There is no rollout rule ${input.id}.`);
       const ts = now();
@@ -2800,7 +2836,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
       },
       output: { type: "object", required: ["rollouts"], properties: { rollouts: { type: "array", items: rolloutSchema } } },
     }, async (input, context) => {
-      requireAdmin(context);
+      await requireLearningAdmin(context);
       return { rollouts: await repository.listRollouts(context.workspace, input) };
     }),
 
@@ -2888,6 +2924,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
                 activeContributors: { type: "integer", minimum: 0 },
                 acceptanceRate: { type: "number", minimum: 0, maximum: 1 },
                 editRate: { type: "number", minimum: 0, maximum: 1 },
+                rejectionRate: { type: "number", minimum: 0, maximum: 1 },
               },
             },
           },
@@ -3025,6 +3062,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
           activeContributors?: number;
           acceptanceRate?: number;
           editRate?: number;
+          rejectionRate?: number;
         };
         const rawEntries: { row: DeptStatRow; userIds: Set<string>; suppress: () => DeptStatRow }[] = [];
         for (const dept of sortedDepts) {
@@ -3051,6 +3089,7 @@ export function createLearningService(options: LearningServiceOptions): Learning
             activeContributors: stats.activeContributors,
             acceptanceRate: stats.acceptanceRate,
             editRate: stats.editRate,
+            rejectionRate: stats.rejectionRate,
           });
           rawEntries.push({
             row: { departmentId: dept.id, departmentName: deptName, ...gated },

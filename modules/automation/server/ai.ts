@@ -148,6 +148,8 @@ export function startAi(options: AiOptions) {
     const persona = account?.active && account.workspace === context.workspace && account.agentProfile?.persona;
     const result = await models.generate({
       use, priority: "batch", authorize, output: transport(declared), ...(signal ? { signal } : {}),
+      ...(context.flowStep?.file ? { processId: context.flowStep.file } : {}),
+      stepName: what,
       messages: [{ role: "system", content: persona ? rules + "\nWriting style: " + agentPersonas[persona] : rules }, { role: "user", content: `<instruction>\n${instruction}\n</instruction>${materialBlock(material)}` }],
     }, context);
     let value: unknown = result.output;

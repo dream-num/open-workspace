@@ -63,6 +63,7 @@ export interface ReleaseTaskOverrideConfig {
   taskId: string;
   useId: string;
   departmentId?: string;
+  groupId?: string;
   model: ModelRefContract;
   fallback?: ModelRefContract;
   constraints?: TaskBindingConstraints;
@@ -177,11 +178,20 @@ export interface ReleaseReplayRecord {
 
 export interface RolloutGuardrails {
   processSlug?: string;
+  // All 6 M.2 process outcome metrics
   minFirstPassYield?: number;
   maxCycleTimeMs?: number;
   maxOverdueShare?: number;
+  maxCostPerCaseUsd?: number;
+  minSatisfactionScore?: number;
+  minCasesPerPersonPerWeek?: number;
+  // All 6 K.9 attention metrics
   maxAttentionP0PerPersonPerDay?: number;
   maxDiscardRate?: number;
+  maxTimeToDecisionMs?: number;
+  minCardConfirmRate?: number;
+  maxEscalationRate?: number;
+  minDetailOpenRate?: number;
 }
 
 export interface ReleaseAbConfig {

@@ -8,7 +8,7 @@ import type { ModelUseDeclaration } from "@open-workspace/server-core/models";
 import type { RegionPolicyService, ResidencyAction, ResidencyTarget } from "@open-workspace/server-core/region";
 import { allowanceSettingKeys, allowanceSettings } from "./allowances.ts";
 import { presetOf } from "./presets.ts";
-import { linePoolMeters } from "./repository.ts";
+import { linePoolMeters, modelMeters } from "./repository.ts";
 import type { ModelBudgetLimits, ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelsRepository, UsagePlace } from "./repository.ts";
 
 /*
@@ -73,6 +73,7 @@ export const policyKeys = {
   monthlyLimit: "models.budget.monthlyLimit", personMonthlyLimit: "models.budget.personMonthlyLimit", warnPercent: "models.budget.warnPercent",
   ownWorkMonthlyLimit: "models.budget.ownWorkMonthlyLimit", conversationMonthlyLimit: "models.budget.conversationMonthlyLimit",
   meetingLimit: "models.budget.meetingLimit", spaceMonthlyLimit: "models.budget.spaceMonthlyLimit",
+  replayLimit: "models.budget.replay", traceRetentionDays: "models.traces.retentionDays",
   interactive: "models.budget.interactive", personalModel: "models.personal.model",
 } as const;
 
@@ -80,7 +81,7 @@ export const policyKeys = {
 export const organizationPolicyKeys = [
   policyKeys.allowedModels, policyKeys.personalChoice, policyKeys.privateData, policyKeys.monthlyLimit, policyKeys.personMonthlyLimit,
   policyKeys.ownWorkMonthlyLimit, policyKeys.conversationMonthlyLimit, policyKeys.meetingLimit, policyKeys.spaceMonthlyLimit,
-  policyKeys.warnPercent, policyKeys.interactive,
+  policyKeys.replayLimit, policyKeys.traceRetentionDays, policyKeys.warnPercent, policyKeys.interactive,
   ...allowanceSettingKeys,
 ] as const;
 
@@ -145,6 +146,10 @@ export const policySettings: ServerConfigDefinition[] = [{
   description: "Hard monthly limit on what a managing agent may spend in one space. Unset, the appointer's agent budget applies.",
   scopes: ["organization"], narrows: true, effect: "live",
 }, {
+  key: policyKeys.replayLimit, version: 1, type: "number", minimum: 0, label: "AI models: monthly sandbox replay budget (US dollars)",
+  description: "Dedicated hard monthly spending cap for sandbox release replays (Part M.4). Shown in every replay cost preview and enforced before and during replay calls. Unset leaves the replay line unlimited.",
+  scopes: ["organization"], narrows: true, effect: "live",
+}, {
   key: policyKeys.warnPercent, version: 1, type: "integer", minimum: 1, maximum: 100, label: "AI models: warn at (per cent of the budget)",
   description: "The soft limit: from this share of a budget or quota on, calls go on and the people making them are told. 90 is the last threshold Google Cloud Billing proposes before a budget is reached.",
   default: 90, scopes: ["organization"], effect: "live",
@@ -172,12 +177,13 @@ async function monthlyLimits(configuration: ConfigurationService, workspace: str
     const usd = await configuration.value<number>(key, at);
     return usd === undefined ? undefined : Math.round(usd * 1e6);
   };
-  const [organization, person, ownWork, conversation, meeting, space, interactive] = await Promise.all([
+  const [organization, person, ownWork, conversation, meeting, space, replay, interactive] = await Promise.all([
     micros(policyKeys.monthlyLimit), micros(policyKeys.personMonthlyLimit),
     meter === "onItsOwn" || meter === "meetingHost" || meter === "spaceAgent" ? micros(policyKeys.ownWorkMonthlyLimit) : undefined,
     meter === "conversation" ? micros(policyKeys.conversationMonthlyLimit) : undefined,
     meter === "meetingHost" ? micros(policyKeys.meetingLimit) : undefined,
     meter === "spaceAgent" ? micros(policyKeys.spaceMonthlyLimit) : undefined,
+    meter === "replay" ? micros(policyKeys.replayLimit) : undefined,
     configuration.value<"refuse" | "warn">(policyKeys.interactive, at),
   ]);
   const placeLimit = meter === "meetingHost" && place?.type === "rtc.call" ? meeting
@@ -187,12 +193,17 @@ async function monthlyLimits(configuration: ConfigurationService, workspace: str
     : meter === "conversation" ? conversation
     : meter === "meetingHost" ? (placeLimit !== undefined ? undefined : ownWork)
     : meter === "spaceAgent" ? (placeLimit !== undefined ? undefined : ownWork) : undefined;
-  return { organization, person, line, place: placeLimit, interactive: interactive ?? "warn" };
+  return { organization, person, line, place: placeLimit, replay, interactive: interactive ?? "warn" };
 }
 
 /** A warning-only interactive call still reserves its share of the shared budget while batch work is running. */
+const nonReplayMeters = modelMeters.filter((m) => m !== "replay");
+
 export async function limitsForCall(configuration: ConfigurationService, context: ExecutionContext, meter: ModelMeter, priority: "interactive" | "batch", place?: UsagePlace): Promise<ModelBudgetLimits | undefined> {
-  const { organization, person, line, place: placeLimit, interactive } = await monthlyLimits(configuration, context.workspace, meter, place);
+  const { organization, person, line, place: placeLimit, replay, interactive } = await monthlyLimits(configuration, context.workspace, meter, place);
+  if (meter === "replay") {
+    return replay === undefined ? undefined : { replay };
+  }
   if (organization === undefined && person === undefined && line === undefined && placeLimit === undefined) return;
   return priority === "interactive" && interactive === "warn" ? { line, place: placeLimit } : { organization, person, line, place: placeLimit };
 }
@@ -202,7 +213,7 @@ export interface BudgetState {
   /** `ok`, past the soft limit, or reached. */
   state: "ok" | "warning" | "reached";
   /** Whose limit decided it. */
-  of?: "organization" | "person" | "onItsOwn" | "conversation" | "meetingHost" | "spaceAgent";
+  of?: "organization" | "person" | "onItsOwn" | "conversation" | "meetingHost" | "spaceAgent" | "replay";
   spentMicros: number;
   limitMicros?: number;
   personSpentMicros?: number;
@@ -211,27 +222,34 @@ export interface BudgetState {
   lineLimitMicros?: number;
   placeSpentMicros?: number;
   placeLimitMicros?: number;
+  replaySpentMicros?: number;
+  replayLimitMicros?: number;
   interactive: "refuse" | "warn";
   warnPercent: number;
 }
 
 export async function budgetOf(configuration: ConfigurationService, repository: ModelsRepository, context: Pick<ExecutionContext, "workspace" | "actor">, now: number, meter?: ModelMeter, place?: UsagePlace): Promise<BudgetState> {
-  const [{ organization, person, line, place: placeLimit, interactive }, warnPercent] = await Promise.all([
+  const [{ organization, person, line, place: placeLimit, replay, interactive }, warnPercent] = await Promise.all([
     monthlyLimits(configuration, context.workspace, meter, place), configuration.value<number>(policyKeys.warnPercent, placesOf(context.workspace)),
   ]);
   const since = monthStart(now);
-  const spentMicros = await repository.spent(context.workspace, since);
-  const personSpentMicros = person !== undefined ? await repository.spent(context.workspace, since, context.actor.id) : undefined;
+  const spentMicros = await repository.spent(context.workspace, since, undefined, nonReplayMeters);
+  const personSpentMicros = person !== undefined ? await repository.spent(context.workspace, since, context.actor.id, nonReplayMeters) : undefined;
   const lineSpentMicros = line !== undefined && meter ? await repository.spent(context.workspace, since, context.actor.id, linePoolMeters(meter)) : undefined;
   const placeSpentMicros = placeLimit !== undefined && place ? await repository.spent(context.workspace, since, undefined, meter, place) : undefined;
+  const replaySpentMicros = replay !== undefined ? await repository.spent(context.workspace, since, undefined, "replay") : undefined;
   const state: BudgetState = {
     state: "ok", spentMicros, interactive, warnPercent: warnPercent ?? 90,
     ...(organization !== undefined ? { limitMicros: organization } : {}),
     ...(person !== undefined ? { personSpentMicros, personLimitMicros: person } : {}),
     ...(line !== undefined ? { lineSpentMicros, lineLimitMicros: line } : {}),
     ...(placeLimit !== undefined ? { placeSpentMicros, placeLimitMicros: placeLimit } : {}),
+    ...(replay !== undefined ? { replaySpentMicros, replayLimitMicros: replay } : {}),
   };
-  const lines: [NonNullable<BudgetState["of"]>, number | undefined, number | undefined][] = [["organization", spentMicros, organization], ["person", personSpentMicros, person]];
+  // Dedicated replay calls are metered strictly against `models.budget.replay` and isolated from interactive org/person budgets (Part M.4).
+  const lines: [NonNullable<BudgetState["of"]>, number | undefined, number | undefined][] = meter === "replay"
+    ? (replay !== undefined ? [["replay", replaySpentMicros, replay]] : [])
+    : [["organization", spentMicros, organization], ["person", personSpentMicros, person]];
   if (meter === "onItsOwn" || meter === "conversation") lines.unshift([meter, lineSpentMicros, line]);
   else if (meter === "meetingHost" || meter === "spaceAgent") {
     if (placeLimit !== undefined) lines.unshift([meter, placeSpentMicros, placeLimit]);
@@ -247,6 +265,9 @@ export async function budgetOf(configuration: ConfigurationService, repository: 
 
 /** The sentence a caller is told about a budget, by whose it is. */
 function budgetWords(budget: BudgetState) {
+  if (budget.of === "replay") {
+    return { whose: "your organization's monthly sandbox replay budget", amounts: `${dollars(budget.replaySpentMicros ?? 0)} of ${dollars(budget.replayLimitMicros ?? 0)}` };
+  }
   if (budget.of === "meetingHost" || budget.of === "spaceAgent") {
     if (budget.placeLimitMicros !== undefined) {
       const whose = budget.of === "meetingHost" ? "this meeting's agent budget" : "this space's monthly agent budget";
@@ -316,6 +337,9 @@ export function organizationPolicy(options: {
     if (state.state === "ok") return {};
     const { whose, amounts } = budgetWords(state);
     if (state.state === "warning") return { warn: `${whose[0].toUpperCase()}${whose.slice(1)} is ${state.warnPercent}% used or more (${amounts}).` };
+    if (state.of === "replay") {
+      return { refuse: `${whose} is used up (${amounts}). Sandbox replays pause until next month or until an administrator raises models.budget.replay.` };
+    }
     if (state.of === "meetingHost" && state.placeLimitMicros !== undefined) return { refuse: `${whose} is used up (${amounts}). The agent stopped model calls for this meeting until an administrator raises the meeting budget.` };
     if (state.of === "spaceAgent" && state.placeLimitMicros !== undefined) return { refuse: `${whose} is used up (${amounts}). The agent paused model calls for this space until next month or until an administrator raises the space budget.` };
     if (state.of === "onItsOwn" || state.of === "conversation" || state.of === "meetingHost" || state.of === "spaceAgent") {

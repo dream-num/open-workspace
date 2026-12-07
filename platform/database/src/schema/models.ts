@@ -376,17 +376,18 @@ export const budgetOfRow = (row: BudgetRow): ModelBudgetReservation => ({
 export const budgetUsageColumns = "id, workspace_id, at, actor, module, use_id, connection_id, model, operation, input_tokens, output_tokens, cost_micros, duration_ms, outcome, detail, request_id, attempt, audio_seconds, meter, app, allowance, place_type, place_id";
 export type TotalsRow = { [K in keyof ModelBudgetTotals]: number | string };
 export const totalsOfRow = (row: TotalsRow): ModelBudgetTotals => ({
-  organization: Number(row.organization), person: Number(row.person), line: Number(row.line), place: Number(row.place),
+  organization: Number(row.organization), person: Number(row.person), line: Number(row.line), place: Number(row.place), replay: Number(row.replay),
 });
 
 /** The same period and ownership filters for paid usage and still-live estimates on both databases. */
 export function budgetTotalsSql(engine: "sqlite" | "postgres") {
   const actorId = engine === "sqlite" ? "json_extract(actor, '$.id')" : "actor::json->>'id'";
   let slot = 0;
-  const sql = `SELECT COALESCE(SUM(amount), 0) AS organization,
-      COALESCE(SUM(CASE WHEN actor_id = ? THEN amount ELSE 0 END), 0) AS person,
+  const sql = `SELECT COALESCE(SUM(CASE WHEN meter <> 'replay' THEN amount ELSE 0 END), 0) AS organization,
+      COALESCE(SUM(CASE WHEN actor_id = ? AND meter <> 'replay' THEN amount ELSE 0 END), 0) AS person,
       COALESCE(SUM(CASE WHEN actor_id = ? AND meter IN (?, ?, ?) THEN amount ELSE 0 END), 0) AS line,
-      COALESCE(SUM(CASE WHEN place_type = ? AND place_id = ? THEN amount ELSE 0 END), 0) AS place
+      COALESCE(SUM(CASE WHEN place_type = ? AND place_id = ? THEN amount ELSE 0 END), 0) AS place,
+      COALESCE(SUM(CASE WHEN meter = 'replay' THEN amount ELSE 0 END), 0) AS replay
     FROM (SELECT cost_micros AS amount, ${actorId} AS actor_id, meter, place_type, place_id FROM models_usage WHERE workspace_id = ? AND at >= ? AND at < ?
       UNION ALL SELECT estimate_micros AS amount, actor_id, meter, place_type, place_id FROM models_budget_reservations WHERE workspace_id = ? AND month_at = ? AND expires_at > ?) charges`;
   return engine === "sqlite" ? sql : sql.replaceAll("?", () => "$" + ++slot);

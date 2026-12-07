@@ -69,6 +69,7 @@ export interface ProcessOpsStore {
 
   // Release rollouts (667)
   listReleaseRollouts(workspace: string, filter?: { releaseId?: string; status?: ReleaseRolloutStatus }): Promise<ReleaseRolloutRecord[]>;
+  listAllActiveReleaseRollouts(): Promise<ReleaseRolloutRecord[]>;
   getReleaseRollout(workspace: string, id: string): Promise<ReleaseRolloutRecord | undefined>;
   putReleaseRollout(rollout: ReleaseRolloutRecord): Promise<void>;
 
@@ -181,6 +182,12 @@ export function memoryProcessOps(): ProcessOpsRepository {
         .filter((r) => r.workspace === workspace
           && (!filter.releaseId || r.releaseId === filter.releaseId)
           && (!filter.status || r.status === filter.status))
+        .sort((a, b) => b.startedAt - a.startedAt || a.id.localeCompare(b.id))
+        .map(clone);
+    },
+    async listAllActiveReleaseRollouts() {
+      return [...rollouts.values()]
+        .filter((r) => r.status === "active")
         .sort((a, b) => b.startedAt - a.startedAt || a.id.localeCompare(b.id))
         .map(clone);
     },

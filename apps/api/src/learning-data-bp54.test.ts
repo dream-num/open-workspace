@@ -364,6 +364,91 @@ for (const engine of engines) {
       assert.equal(daveNoticeAfter.contentCaptureEnabled, true, "Sub-department Enterprise Sales member inherits Sales content capture");
       assert.equal(carolNoticeAfter.contentCaptureEnabled, false, "Engineering member keeps content capture OFF");
 
+      // BP54 automatic Copilot content capture: when department content capture is ON (Sales) and Copilot run targets
+      // an org-wide Drive file, `runs.ts` resolves `isFileOrgWide` via `LEARNING_GOVERNANCE` and captures `audience: "org_wide"`
+      // with `captureMode: "content"`; targeting a private Drive file remains `audience: "private"` (`structure_only`).
+      const orgWideDoc = await ok<{ id: string }>("office.document.create", {
+        kind: "doc",
+        name: "Sales Org-Wide Playbook",
+        text: "Standard Acme Corp enterprise renewal playbook.",
+      }, bob);
+      await ok("drive.access.grant", {
+        id: orgWideDoc.id,
+        subject: { kind: "members" },
+        role: "viewer",
+      }, bob);
+      const privateDoc = await ok<{ id: string }>("office.document.create", {
+        kind: "doc",
+        name: "Bob Private Scratchpad",
+        text: "Private notes never shared org-wide.",
+      }, bob);
+      const waitCaptureForSource = async (sourceId: string) => {
+        for (let i = 0; i < 120; i++) {
+          const list = await ok<{ captures: { id: string; kind: string; captureMode: string; audience: string; sourceResourceId?: string; hasContent: boolean }[] }>(
+            "models.learning.capture.list", {}, ada);
+          const found = list.captures.find((c) => c.kind === "trajectory" && c.sourceResourceId === sourceId);
+          if (found) return found;
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        return undefined;
+      };
+      await ok<{ id: string }>("copilot.run.start", {
+        prompt: "Summarize this org-wide sales playbook.",
+        context: {
+          schemaVersion: 1,
+          contextId: `ctx-orgwide-${Date.now()}`,
+          workspaceId: "default",
+          moduleId: "office",
+          surfaceId: `doc:${orgWideDoc.id}`,
+          resources: [{ workspace: "default", type: "drive.file", id: orgWideDoc.id }],
+          capturedAt: Date.now(),
+          providerId: "office.doc",
+        },
+      }, bob);
+      const orgWideAutoCap = await waitCaptureForSource(orgWideDoc.id);
+      assert.ok(orgWideAutoCap, "Copilot run on org-wide Drive file must produce an automatic trajectory capture");
+      assert.equal(orgWideAutoCap.audience, "org_wide", "Org-wide Drive file target must resolve audience=org_wide");
+      assert.equal(orgWideAutoCap.captureMode, "content", "Sales dept with content capture ON must capture org-wide Copilot trajectory content");
+      assert.equal(orgWideAutoCap.hasContent, true);
+      // Part L.5 regression: an automatic read-only Copilot run without human confirmation MUST NOT be marked outcome="approved"
+      // and MUST NOT be auto-ingested into an `eval_set` dataset release!
+      const rawOrgCap = await database.learning.getCapture("default", orgWideAutoCap.id);
+      assert.ok(rawOrgCap, "Automatic org-wide Copilot capture must exist in repository");
+      assert.equal(rawOrgCap!.outcome, "accepted", "Unconfirmed automatic Copilot run must record outcome='accepted', never 'approved'");
+      assert.ok(rawOrgCap!.approvals.every((a) => a.decision === "auto"), "Unprompted read-only tool calls must record decision='auto'");
+      const autoEvalDef = await ok<{ id: string }>("models.learning.dataset.create", {
+        name: "Auto Copilot Eval Hygiene Check",
+        kinds: ["eval_set"],
+        departments: [sales.id],
+      }, ada);
+      const autoEvalRel = await ok<{ id: string }>("models.learning.release.build", { datasetId: autoEvalDef.id }, ada);
+      const autoEvalSamples = (await ok<{ samples: Array<{ captureId?: string }> }>(
+        "models.learning.sample.list", { releaseId: autoEvalRel.id }, ada,
+      )).samples;
+      assert.ok(
+        !autoEvalSamples.some((s) => s.captureId === orgWideAutoCap.id),
+        "Part L.5: automatic read-only Copilot run on an org-wide Drive file must NEVER auto-enter eval_set",
+      );
+
+      await ok<{ id: string }>("copilot.run.start", {
+        prompt: "Summarize my private scratchpad.",
+        context: {
+          schemaVersion: 1,
+          contextId: `ctx-private-${Date.now()}`,
+          workspaceId: "default",
+          moduleId: "office",
+          surfaceId: `doc:${privateDoc.id}`,
+          resources: [{ workspace: "default", type: "drive.file", id: privateDoc.id }],
+          capturedAt: Date.now(),
+          providerId: "office.doc",
+        },
+      }, bob);
+      const privateAutoCap = await waitCaptureForSource(privateDoc.id);
+      assert.ok(privateAutoCap, "Copilot run on private Drive file must still produce a structure-only trajectory capture");
+      assert.equal(privateAutoCap.audience, "private", "Private Drive file target must keep audience=private");
+      assert.equal(privateAutoCap.captureMode, "structure_only", "Private Drive file target must NEVER capture content even when dept content capture is ON");
+      assert.equal(privateAutoCap.hasContent, false);
+
       // Record edited drafts in Sales (bob & sub-department dave) -> captures content; Engineering (carol) -> structure_only!
       const salesEdit = await ok<{ captured: boolean; id: string; captureMode: string }>("models.learning.capture.record", {
         kind: "ai_outcome",
@@ -1107,5 +1192,77 @@ for (const engine of engines) {
       const mcpDatasetsRes = await mcp("tools/call", { name: "models_learning_dataset_list", arguments: {} }, adaAdminApp.headers);
       assert.equal(mcpDatasetsRes.status, 200);
       assert.notEqual(mcpDatasetsRes.body.result.isError, true);
+
+      // =========================================================================
+      // BP57: Delegated `models.learning.manage` admin privilege & non-admin delegation guards
+      // =========================================================================
+      // Round 1 Finding #1: a non-admin delegated OAuth/MCP app authorized by org admin `ada` (without administer:true)
+      // and a guest MUST be refused (403) on other-user erasure, cited_qa, org_style, and admin learning reads!
+      const adaNonAdminApp = await ws.app("Ada Non-Admin Delegated App", ada);
+      for (const [label, headers] of [["non-admin delegated app of org admin", adaNonAdminApp.headers], ["guest", gary]] as const) {
+        assert.equal(
+          (await capability("models.learning.erasure.request", { userId: "bob", reason: "bypass check" }, headers)).status,
+          403,
+          `${label} must be refused on models.learning.erasure.request for another user`,
+        );
+        assert.equal(
+          (await capability("models.learning.capture.record", {
+            kind: "cited_qa", app: "knowledge", outcome: "accepted", audience: "org_wide",
+            content: { question: "Q?", answer: "A" },
+          }, headers)).status,
+          403,
+          `${label} must be refused on cited_qa capture`,
+        );
+        assert.equal(
+          (await capability("models.learning.capture.record", {
+            kind: "org_style", app: "office", outcome: "accepted", audience: "org_wide",
+            content: { templateTitle: "Memo", documentText: "Body" },
+          }, headers)).status,
+          403,
+          `${label} must be refused on org_style capture`,
+        );
+        assert.equal(
+          (await capability("models.learning.policy.list", {}, headers)).status,
+          403,
+          `${label} must be refused on admin models.learning.policy.list`,
+        );
+      }
+
+      // Without `models.learning.manage`, carol is rejected from cited_qa / org_style & admin learning APIs.
+      assert.equal((await capability("models.learning.capture.record", {
+        kind: "cited_qa", app: "knowledge", outcome: "accepted", audience: "org_wide",
+        content: { question: "What is our SLA?", answer: "99.9% uptime." },
+      }, carol)).status, 403);
+      assert.equal((await capability("models.learning.policy.list", {}, carol)).status, 403);
+
+      // Grant carol a custom admin role with ONLY `models.learning.manage` (non-owner member).
+      const learningAdminRole = await ok<{ id: string }>("admin.role.create", {
+        name: "Delegated Learning Curator (BP57)",
+        description: "Delegated models.learning.manage holder (BP57)",
+        privileges: ["models.learning.manage"],
+      }, ada);
+      await ok("admin.role.assignment.assign", {
+        roleId: learningAdminRole.id,
+        principalKind: "user",
+        principalId: "carol",
+        scopeKind: "organization",
+      }, ada);
+
+      // Now carol CAN submit cited_qa & org_style captures and manage learning datasets & policies!
+      const carolCitedQa = await ok<{ captured: boolean; id: string }>("models.learning.capture.record", {
+        kind: "cited_qa", app: "knowledge", outcome: "accepted", audience: "org_wide",
+        content: { question: "What is our SLA?", answer: "99.9% uptime." },
+      }, carol);
+      assert.equal(carolCitedQa.captured, true, "models.learning.manage holder must be allowed to submit cited_qa");
+      const carolOrgStyle = await ok<{ captured: boolean; id: string }>("models.learning.capture.record", {
+        kind: "org_style", app: "office", outcome: "accepted", audience: "org_wide",
+        content: { templateTitle: "Quarterly Memo", documentText: "Concise executive summary." },
+      }, carol);
+      assert.equal(carolOrgStyle.captured, true, "models.learning.manage holder must be allowed to submit org_style");
+      const carolPolicies = await ok<{ policies: unknown[] }>("models.learning.policy.list", {}, carol);
+      assert.ok(Array.isArray(carolPolicies.policies), "models.learning.manage holder must be allowed to list policies");
+      const carolAdminMe = await ok<{ privileges: string[]; isUnrestrictedAdmin: boolean }>("admin.me", {}, carol);
+      assert.equal(carolAdminMe.isUnrestrictedAdmin, false);
+      assert.ok(carolAdminMe.privileges.includes("models.learning.manage"));
     });
 }

@@ -242,6 +242,14 @@ export interface GenerateInput {
   signal?: AbortSignal;
   /** Optional per-person allowance this call counts against (GEN-013). */
   allowance?: ModelAllowance;
+  /** Optional AI task card id for specialist override & constraints (BP59 Part M.7). */
+  taskId?: string;
+  /** Optional business process id or slug for trace attribution (BP59 Part M.6/M.7). */
+  processId?: string;
+  /** Optional workflow or process step name for trace attribution (BP59 Part M.6/M.7). */
+  stepName?: string;
+  /** Optional explicit model chosen on a flow step — highest precedence in the 4-layer binding stack (BP59 Part M.7). */
+  flowStepModel?: ModelReference;
 }
 
 export interface ToolCall { id: string; name: string; input: unknown }
@@ -274,6 +282,14 @@ export interface EmbedInput {
   signal?: AbortSignal;
   /** Optional per-person allowance this call counts against (GEN-013). */
   allowance?: ModelAllowance;
+  /** Optional AI task card id for specialist override & constraints (BP59 Part M.7). */
+  taskId?: string;
+  /** Optional business process id or slug for trace attribution (BP59 Part M.6/M.7). */
+  processId?: string;
+  /** Optional workflow or process step name for trace attribution (BP59 Part M.6/M.7). */
+  stepName?: string;
+  /** Optional explicit model chosen on a flow step — highest precedence in the 4-layer binding stack (BP59 Part M.7). */
+  flowStepModel?: ModelReference;
 }
 export interface Embeddings {
   embeddings: number[][];
@@ -326,6 +342,14 @@ export interface TranscribeInput {
   signal?: AbortSignal;
   /** Optional per-person allowance this call counts against (GEN-013). */
   allowance?: ModelAllowance;
+  /** Optional AI task card id for specialist override & constraints (BP59 Part M.7). */
+  taskId?: string;
+  /** Optional business process id or slug for trace attribution (BP59 Part M.6/M.7). */
+  processId?: string;
+  /** Optional workflow or process step name for trace attribution (BP59 Part M.6/M.7). */
+  stepName?: string;
+  /** Optional explicit model chosen on a flow step — highest precedence in the 4-layer binding stack (BP59 Part M.7). */
+  flowStepModel?: ModelReference;
 }
 export interface StreamTranscribeInput {
   use: string;
@@ -361,6 +385,14 @@ export interface SpeakInput {
   signal?: AbortSignal;
   /** Optional per-person allowance this call counts against (GEN-013). */
   allowance?: ModelAllowance;
+  /** Optional AI task card id for specialist override & constraints (BP59 Part M.7). */
+  taskId?: string;
+  /** Optional business process id or slug for trace attribution (BP59 Part M.6/M.7). */
+  processId?: string;
+  /** Optional workflow or process step name for trace attribution (BP59 Part M.6/M.7). */
+  stepName?: string;
+  /** Optional explicit model chosen on a flow step — highest precedence in the 4-layer binding stack (BP59 Part M.7). */
+  flowStepModel?: ModelReference;
 }
 /**
  * Speech as an engine made it: the audio in memory with its media type, kept nowhere. An organization limits how
@@ -404,6 +436,14 @@ export interface DrawInput {
   signal?: AbortSignal;
   /** Optional per-person allowance this call counts against (GEN-013). */
   allowance?: ModelAllowance;
+  /** Optional AI task card id for specialist override & constraints (BP59 Part M.7). */
+  taskId?: string;
+  /** Optional business process id or slug for trace attribution (BP59 Part M.6/M.7). */
+  processId?: string;
+  /** Optional workflow or process step name for trace attribution (BP59 Part M.6/M.7). */
+  stepName?: string;
+  /** Optional explicit model chosen on a flow step — highest precedence in the 4-layer binding stack (BP59 Part M.7). */
+  flowStepModel?: ModelReference;
 }
 /** A picture as an engine drew it: the file in memory with its media type, kept nowhere by the models module. */
 export interface DrawnImage {
@@ -511,13 +551,19 @@ export type ReleaseModelResolver = (input: {
 
 /** Effective binding resolved for one model call, including provenance. */
 export interface ResolvedModelBinding {
-  source: "personal" | "release_use" | "rollout" | "use_override" | "release_role" | "role" | "none";
+  source: "flow_step" | "task_override" | "personal" | "release_use" | "rollout" | "use_override" | "release_role" | "role" | "none";
   roleKind: ModelKind;
   followsRole: boolean;
   primary?: ModelReference;
   fallbacks: ModelReference[];
   releaseId?: string;
   arm?: string;
+  /** Resolved AI task card id when task-level override/constraints apply (BP59 Part M.7). */
+  taskId?: string;
+  /** Minimum structured-output confidence required before falling back to the role's main model (BP59 Part M.7/L.3). */
+  minConfidence?: number;
+  /** Constraint refusal reason when privateOnly/costCeilingUsd/latencyCeilingMs filtered out all candidates. */
+  constraintReason?: string;
 }
 
 /**

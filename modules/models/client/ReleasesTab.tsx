@@ -35,12 +35,23 @@ export default function ReleasesTab() {
   const [diffCandId, setDiffCandId] = useState("");
   const [diffEntries, setDiffEntries] = useState<ConfigDiffEntry[] | null>(null);
 
-  // Rollout form
+  // Rollout form — all 6 M.2 process metrics & all 6 K.9 attention guardrails
   const [rolloutReleaseId, setRolloutReleaseId] = useState("");
   const [rolloutMode, setRolloutMode] = useState<ReleaseRolloutMode>("department");
   const [rolloutDeptId, setRolloutDeptId] = useState("");
   const [guardrailSlug, setGuardrailSlug] = useState("expense-claim");
   const [guardrailMinYield, setGuardrailMinYield] = useState("0.85");
+  const [guardrailMaxCycleMs, setGuardrailMaxCycleMs] = useState("");
+  const [guardrailMaxOverdue, setGuardrailMaxOverdue] = useState("");
+  const [guardrailMaxCostUsd, setGuardrailMaxCostUsd] = useState("");
+  const [guardrailMinSat, setGuardrailMinSat] = useState("");
+  const [guardrailMinThroughput, setGuardrailMinThroughput] = useState("");
+  const [guardrailMaxP0, setGuardrailMaxP0] = useState("");
+  const [guardrailMaxDiscard, setGuardrailMaxDiscard] = useState("");
+  const [guardrailMaxDecisionMs, setGuardrailMaxDecisionMs] = useState("");
+  const [guardrailMinCardConfirm, setGuardrailMinCardConfirm] = useState("");
+  const [guardrailMaxEscalation, setGuardrailMaxEscalation] = useState("");
+  const [guardrailMinDetailOpen, setGuardrailMinDetailOpen] = useState("");
   const [abEvalNote, setAbEvalNote] = useState("");
 
   // Trained asset form
@@ -70,7 +81,18 @@ export default function ReleasesTab() {
     }
   }, []);
 
-  useEffect(() => { void loadAll(); }, [loadAll]);
+  useEffect(() => {
+    void loadAll();
+    try {
+      const pendingNotice = sessionStorage.getItem("ow.models.releasesNotice");
+      if (pendingNotice) {
+        sessionStorage.removeItem("ow.models.releasesNotice");
+        setStatusNote(pendingNotice);
+      }
+    } catch {
+      // Ignore storage read errors.
+    }
+  }, [loadAll]);
 
   const formatUsd = (amount: number) =>
     new Intl.NumberFormat(locale, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(amount);
@@ -105,16 +127,33 @@ export default function ReleasesTab() {
   async function previewReplay(releaseId: string) {
     setBusy(true); setFailure(""); setStatusNote("");
     try {
-      const res = await capability<{ budgetEstimateUsd: number; caseCount: number; capturedCasesCount: number; simulatedCasesCount: number }>(
+      const res = await capability<{
+        budgetEstimateUsd: number;
+        replayBudgetLimitUsd?: number;
+        replayBudgetSpentUsd?: number;
+        replayBudgetRemainingUsd?: number;
+        wouldExceedReplayBudget?: boolean;
+        caseCount: number;
+        capturedCasesCount: number;
+        simulatedCasesCount: number;
+      }>(
         "models.release.replay",
         { releaseId, previewOnly: true },
       );
-      setStatusNote(t("models.releases.budgetPreview", {
+      const baseNote = t("models.releases.budgetPreview", {
         cost: formatUsd(res.budgetEstimateUsd),
         total: res.caseCount,
         captured: res.capturedCasesCount,
         simulated: res.simulatedCasesCount,
-      }));
+      });
+      const capNote = res.replayBudgetLimitUsd !== undefined
+        ? ` ${t("models.releases.replayBudgetCapNote", {
+            spent: formatUsd(res.replayBudgetSpentUsd ?? 0),
+            limit: formatUsd(res.replayBudgetLimitUsd),
+            remaining: formatUsd(res.replayBudgetRemainingUsd ?? 0),
+          })}`
+        : "";
+      setStatusNote(`${baseNote}${capNote}`);
     } catch (err) { setFailure(errorText(err)); }
     finally { setBusy(false); }
   }
@@ -158,6 +197,17 @@ export default function ReleasesTab() {
         guardrails: {
           ...(guardrailSlug.trim() ? { processSlug: guardrailSlug.trim() } : {}),
           ...(guardrailMinYield.trim() ? { minFirstPassYield: Number(guardrailMinYield) } : {}),
+          ...(guardrailMaxCycleMs.trim() ? { maxCycleTimeMs: Math.round(Number(guardrailMaxCycleMs)) } : {}),
+          ...(guardrailMaxOverdue.trim() ? { maxOverdueShare: Number(guardrailMaxOverdue) } : {}),
+          ...(guardrailMaxCostUsd.trim() ? { maxCostPerCaseUsd: Number(guardrailMaxCostUsd) } : {}),
+          ...(guardrailMinSat.trim() ? { minSatisfactionScore: Number(guardrailMinSat) } : {}),
+          ...(guardrailMinThroughput.trim() ? { minCasesPerPersonPerWeek: Number(guardrailMinThroughput) } : {}),
+          ...(guardrailMaxP0.trim() ? { maxAttentionP0PerPersonPerDay: Number(guardrailMaxP0) } : {}),
+          ...(guardrailMaxDiscard.trim() ? { maxDiscardRate: Number(guardrailMaxDiscard) } : {}),
+          ...(guardrailMaxDecisionMs.trim() ? { maxTimeToDecisionMs: Math.round(Number(guardrailMaxDecisionMs)) } : {}),
+          ...(guardrailMinCardConfirm.trim() ? { minCardConfirmRate: Number(guardrailMinCardConfirm) } : {}),
+          ...(guardrailMaxEscalation.trim() ? { maxEscalationRate: Number(guardrailMaxEscalation) } : {}),
+          ...(guardrailMinDetailOpen.trim() ? { minDetailOpenRate: Number(guardrailMinDetailOpen) } : {}),
         },
       });
       setStatusNote(t("models.releases.rolloutStarted"));
@@ -405,6 +455,54 @@ export default function ReleasesTab() {
           <label className="md-field">
             <span>{t("models.releases.minYield")}</span>
             <input type="number" step="0.01" min="0" max="1" value={guardrailMinYield} onChange={(e) => setGuardrailMinYield(e.target.value)}/>
+          </label>
+          <label className="md-field">
+            <span>{t("models.releases.maxCycleMs")}</span>
+            <input type="number" step="100" min="1" value={guardrailMaxCycleMs} onChange={(e) => setGuardrailMaxCycleMs(e.target.value)}/>
+          </label>
+          <label className="md-field">
+            <span>{t("models.releases.maxOverdue")}</span>
+            <input type="number" step="0.01" min="0" max="1" value={guardrailMaxOverdue} onChange={(e) => setGuardrailMaxOverdue(e.target.value)}/>
+          </label>
+        </div>
+        <div className="md-fields">
+          <label className="md-field">
+            <span>{t("models.releases.maxCostPerCase")}</span>
+            <input type="number" step="0.001" min="0" value={guardrailMaxCostUsd} onChange={(e) => setGuardrailMaxCostUsd(e.target.value)}/>
+          </label>
+          <label className="md-field">
+            <span>{t("models.releases.minSatisfaction")}</span>
+            <input type="number" step="0.1" min="0" max="5" value={guardrailMinSat} onChange={(e) => setGuardrailMinSat(e.target.value)}/>
+          </label>
+          <label className="md-field">
+            <span>{t("models.releases.minCasesPerPersonWeek")}</span>
+            <input type="number" step="0.1" min="0" value={guardrailMinThroughput} onChange={(e) => setGuardrailMinThroughput(e.target.value)}/>
+          </label>
+          <label className="md-field">
+            <span>{t("models.releases.maxAttentionP0")}</span>
+            <input type="number" step="0.1" min="0" value={guardrailMaxP0} onChange={(e) => setGuardrailMaxP0(e.target.value)}/>
+          </label>
+        </div>
+        <div className="md-fields">
+          <label className="md-field">
+            <span>{t("models.releases.maxDiscardRate")}</span>
+            <input type="number" step="0.01" min="0" max="1" value={guardrailMaxDiscard} onChange={(e) => setGuardrailMaxDiscard(e.target.value)}/>
+          </label>
+          <label className="md-field">
+            <span>{t("models.releases.maxTimeToDecisionMs")}</span>
+            <input type="number" step="1000" min="1" value={guardrailMaxDecisionMs} onChange={(e) => setGuardrailMaxDecisionMs(e.target.value)}/>
+          </label>
+          <label className="md-field">
+            <span>{t("models.releases.minCardConfirmRate")}</span>
+            <input type="number" step="0.01" min="0" max="1" value={guardrailMinCardConfirm} onChange={(e) => setGuardrailMinCardConfirm(e.target.value)}/>
+          </label>
+          <label className="md-field">
+            <span>{t("models.releases.maxEscalationRate")}</span>
+            <input type="number" step="0.01" min="0" max="1" value={guardrailMaxEscalation} onChange={(e) => setGuardrailMaxEscalation(e.target.value)}/>
+          </label>
+          <label className="md-field">
+            <span>{t("models.releases.minDetailOpenRate")}</span>
+            <input type="number" step="0.01" min="0" max="1" value={guardrailMinDetailOpen} onChange={(e) => setGuardrailMinDetailOpen(e.target.value)}/>
           </label>
         </div>
         <div className="ad-actions">

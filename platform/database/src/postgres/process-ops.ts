@@ -75,6 +75,8 @@ export function postgresProcessOps(database: PostgresDatabase): ProcessOpsReposi
       if (filter.status) { values.push(filter.status); where.push(`status = $${values.length}`); }
       return (await on.query<ReleaseRolloutRow>(`SELECT * FROM models_release_rollouts WHERE ${where.join(" AND ")} ORDER BY started_at DESC, id COLLATE "C" ASC`, values)).rows.map(releaseRolloutFromRow);
     },
+    listAllActiveReleaseRollouts: async (on) =>
+      (await on.query<ReleaseRolloutRow>('SELECT * FROM models_release_rollouts WHERE status = \'active\' ORDER BY started_at DESC, id COLLATE "C" ASC')).rows.map(releaseRolloutFromRow),
     getReleaseRollout: async (on, workspace, id) => {
       const row = (await on.query<ReleaseRolloutRow>("SELECT * FROM models_release_rollouts WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
       return row ? releaseRolloutFromRow(row) : undefined;

@@ -15,6 +15,7 @@ import type {
   ApprovalFlowPort,
   ApprovalFlowRunSnapshot,
   FlowDecisionSummary,
+  InsertApprovalStepInput,
   StartApprovalRunInput,
   SyncTemplateFlowInput,
 } from "@open-workspace/server-core/approvals";
@@ -329,7 +330,7 @@ export function createApprovalFlowEngine(options: ApprovalFlowEngineOptions): {
   engineStep: EngineStep;
   port: ApprovalFlowPort;
 } {
-  const { repository, runner, documents, flows, durableCapabilities, waitDays, now } = options;
+  const { repository, runner, durableCapabilities, waitDays, now } = options;
 
   const stepDefinition: CapabilityDefinition = {
     id: APPROVAL_FLOW_STEP,
@@ -464,40 +465,11 @@ export function createApprovalFlowEngine(options: ApprovalFlowEngineOptions): {
       throw new WorkspaceError("invalid_input", `Compiled approval flow is invalid at ${schemaProblem.pointer}: ${schemaProblem.message}`);
     }
 
-    if (documents) {
-      if (input.existingFlowId) {
-        const existing = await repository.documentFlow(ctx.workspace, input.existingFlowId);
-        if (existing) {
-          try {
-            const revisions = await repository.revisions(ctx.workspace, existing.id);
-            const expectedRev = revisions[0]?.revision ?? existing.activeRevision ?? 1;
-            const updated = await flows.update(existing.id, definition, expectedRev, ctx);
-            return { flowId: updated.id, revision: updated.draftRevision };
-          } catch {
-            // Fall through to direct repository revision persistence below when caller isn't Drive file owner.
-            const nextRev = Math.max(now(), (await repository.revisions(ctx.workspace, existing.id))[0]?.revision ?? 0) + 1;
-            await repository.putRevision({
-              flow: existing.id,
-              workspace: ctx.workspace,
-              revision: nextRev,
-              definition,
-              savedAt: now(),
-              by: { id: ctx.actor.id, name: ctx.actor.name },
-              verified: true,
-            });
-            return { flowId: existing.id, revision: nextRev };
-          }
-        }
-      }
-      try {
-        const created = await flows.create(definition, `Approval: ${input.name}`, ctx);
-        return { flowId: created.id, revision: created.draftRevision };
-      } catch {
-        // Fall through to repository-backed flow when Drive is unavailable in isolated unit tests.
-      }
-    }
-
-    const flowId = input.existingFlowId || `approval-flow:${input.templateId}`;
+    // Always store compiled approval template flows as internal repository-backed flows (`approval-flow:<templateId>`),
+    // never as user-shareable Drive files, so Drive sharing/trashing cannot leak private approval runs or disrupt in-flight runs.
+    const flowId = input.existingFlowId && input.existingFlowId.startsWith("approval-flow:")
+      ? input.existingFlowId
+      : `approval-flow:${input.templateId}`;
     const existingFlow = await repository.documentFlow(ctx.workspace, flowId);
     const existingRevs = await repository.revisions(ctx.workspace, flowId);
     const nextRevision = (existingRevs[0]?.revision ?? 0) + 1;
@@ -553,7 +525,9 @@ export function createApprovalFlowEngine(options: ApprovalFlowEngineOptions): {
     },
 
     async startApprovalRun(ctx, input: StartApprovalRunInput) {
-      let flowId = input.flowId || `approval-flow:${input.templateId}`;
+      let flowId = input.flowId && input.flowId.startsWith("approval-flow:")
+        ? input.flowId
+        : `approval-flow:${input.templateId}`;
       let flow = await repository.documentFlow(ctx.workspace, flowId);
       let revisions = flow ? await repository.revisions(ctx.workspace, flowId) : [];
 
@@ -588,9 +562,10 @@ export function createApprovalFlowEngine(options: ApprovalFlowEngineOptions): {
       const initialStepOutcomes: ApprovalRunWorkflowInput["initialStepOutcomes"] = {};
 
       for (const step of input.steps) {
-        const list = stepsBySpecId[step.stepSpecId] ?? [];
+        const specKey = step.baseStepSpecId || step.stepSpecId;
+        const list = stepsBySpecId[specKey] ?? [];
         list.push(step.stepId);
-        stepsBySpecId[step.stepSpecId] = list;
+        stepsBySpecId[specKey] = list;
         stepMetaById[step.stepId] = {
           label: step.label,
           assignedUserIds: step.assignedUserIds,
@@ -680,6 +655,60 @@ export function createApprovalFlowEngine(options: ApprovalFlowEngineOptions): {
       }
       const after = await repository.documentRun(ctx.workspace, run.id);
       return { advanced: settled, ...(after ? { state: after.state } : {}) };
+    },
+
+    async insertApprovalStep(ctx, input: InsertApprovalStepInput) {
+      return repository.atomically(async (store) => {
+        const run = await store.documentRun(ctx.workspace, input.flowRunId);
+        if (!run || ["done", "failed", "cancelled"].includes(run.state)) {
+          return { inserted: false };
+        }
+        const wfInput = (run.input && typeof run.input === "object" ? run.input : {}) as Partial<ApprovalRunWorkflowInput>;
+        const nextStepsBySpecId: Record<string, string[]> = {};
+        for (const [k, list] of Object.entries(wfInput.stepsBySpecId ?? {})) {
+          nextStepsBySpecId[k] = [...list];
+        }
+        const nextStepMetaById: ApprovalRunWorkflowInput["stepMetaById"] = {
+          ...(wfInput.stepMetaById ?? {}),
+          [input.step.stepId]: {
+            label: input.step.label,
+            assignedUserIds: input.step.assignedUserIds,
+            ...(input.step.dueAt !== undefined ? { dueAt: input.step.dueAt } : {}),
+          },
+        };
+
+        // Insert right after `afterStepId` in its spec bucket so already-completed loop indices never shift.
+        let placed = false;
+        if (input.afterStepId) {
+          for (const [specKey, list] of Object.entries(nextStepsBySpecId)) {
+            const idx = list.indexOf(input.afterStepId);
+            if (idx !== -1) {
+              if (!list.includes(input.step.stepId)) {
+                list.splice(idx + 1, 0, input.step.stepId);
+              }
+              nextStepsBySpecId[specKey] = list;
+              placed = true;
+              break;
+            }
+          }
+        }
+        if (!placed) {
+          const fallbackKey = input.step.baseStepSpecId || "fallback-non-submitter";
+          const list = nextStepsBySpecId[fallbackKey] ?? [];
+          if (!list.includes(input.step.stepId)) list.push(input.step.stepId);
+          nextStepsBySpecId[fallbackKey] = list;
+        }
+
+        await store.putDocumentRun({
+          ...run,
+          input: {
+            ...wfInput,
+            stepsBySpecId: nextStepsBySpecId,
+            stepMetaById: nextStepMetaById,
+          },
+        });
+        return { inserted: true };
+      });
     },
 
     async getApprovalRun(ctx, flowRunId: string): Promise<ApprovalFlowRunSnapshot | undefined> {

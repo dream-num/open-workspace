@@ -387,6 +387,15 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
       error("function_name", `${node.function} is not a function of the workspace's catalog.`, "Choose a step from the list: each is a capability of an installed module.", `${node.pointer}/call`);
       continue;
     }
+    if (parsed.id === "automation.approvals.step" && (definition.document?.metadata as { kind?: unknown } | undefined)?.kind !== "approval_template") {
+      error(
+        "function_restricted",
+        "Approval workflow wait steps can only be used inside compiled approval templates.",
+        "Use a Flow decision step (Wait for decision) in user flows, or create an approval template in Approvals.",
+        `${node.pointer}/call`,
+      );
+      continue;
+    }
     const entry = byId.get(parsed.id);
     if (!entry) {
       error("function_missing", `There is no ${parsed.id} you may use in flows: its module is not installed, or it is not offered to flows.`, "Remove the step, or replace it with one from the list.", `${node.pointer}/call`);

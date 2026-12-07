@@ -315,3 +315,156 @@ test("compileApprovalCondition handles all operators, booleans, arrays, objects,
     true,
   );
 });
+
+test("real Flows engine executes expanded multi-level DoA steps via baseStepSpecId (waiting L1 -> waiting L2 -> done)", async () => {
+  const { engine, work } = createHarness();
+  const chainSpec: ApprovalChainSpec = {
+    nodes: [
+      {
+        id: "doa-chain",
+        kind: "step",
+        label: "Manager DoA Chain",
+        mode: "any_one",
+        target: {
+          kind: "manager_chain",
+          stopRule: { kind: "until_approval_limit", source: "manager_chain", maxLevels: 5, currency: "USD" },
+        },
+      },
+    ],
+  };
+
+  const started = await engine.port.startApprovalRun!(person(ada), {
+    templateId: "tpl-doa",
+    templateSlug: "purchase-doa",
+    templateName: "Purchase DoA",
+    templateVersion: 1,
+    requestId: "req-doa-1",
+    title: "Server Rack Purchase",
+    requesterId: ada.id,
+    requesterName: ada.name,
+    formValues: { totalAmount: 25000 },
+    contextData: { amount: 25000, currency: "USD" },
+    steps: [
+      {
+        stepId: "step-doa-lvl1",
+        stepSpecId: "doa-chain:doa:1",
+        baseStepSpecId: "doa-chain",
+        stepOrder: 0,
+        label: "Manager DoA Chain (Manager level 1)",
+        mode: "any_one",
+        status: "active",
+        assignedUserIds: [linus.id],
+      },
+      {
+        stepId: "step-doa-lvl2",
+        stepSpecId: "doa-chain:doa:2",
+        baseStepSpecId: "doa-chain",
+        stepOrder: 1,
+        label: "Manager DoA Chain (DoA authority met)",
+        mode: "any_one",
+        status: "waiting",
+        assignedUserIds: [carol.id],
+      },
+    ],
+    chainSpec,
+  });
+
+  await work();
+  const atLevel1 = await engine.port.getApprovalRun!(person(ada), started.flowRunId);
+  assert.equal(atLevel1?.state, "waiting", "Expanded DoA chain MUST pause at Level 1 instead of skipping suffixed stepSpecId");
+
+  await engine.port.advanceApprovalRun!(person(linus), {
+    flowRunId: started.flowRunId,
+    requestId: "req-doa-1",
+    stepId: "step-doa-lvl1",
+    outcome: "approved",
+    decidedBy: linus,
+  });
+  await work();
+
+  const atLevel2 = await engine.port.getApprovalRun!(person(ada), started.flowRunId);
+  assert.equal(atLevel2?.state, "waiting", "Expanded DoA chain MUST advance to Level 2 and pause in waiting");
+  assert.ok(
+    atLevel2?.steps.some((s) => s.state === "done" && (s.output as { stepId?: string } | undefined)?.stepId === "step-doa-lvl1"),
+    "Level 1 DoA step MUST be recorded as done",
+  );
+
+  await engine.port.advanceApprovalRun!(person(carol), {
+    flowRunId: started.flowRunId,
+    requestId: "req-doa-1",
+    stepId: "step-doa-lvl2",
+    outcome: "approved",
+    decidedBy: carol,
+  });
+  await work();
+
+  const done = await engine.port.getApprovalRun!(person(ada), started.flowRunId);
+  assert.equal(done?.state, "done", "Expanded DoA chain MUST complete after Level 2 approval");
+  assert.ok(
+    done?.steps.some((s) => s.state === "done" && (s.output as { stepId?: string } | undefined)?.stepId === "step-doa-lvl2"),
+    "Level 2 DoA step MUST be recorded as done",
+  );
+});
+
+test("real Flows engine waits for dynamically inserted step from insertApprovalStep (addApprover after_current)", async () => {
+  const { engine, work } = createHarness();
+  const chainSpec: ApprovalChainSpec = {
+    nodes: [
+      { id: "mgr", kind: "step", label: "Manager", mode: "any_one", target: { kind: "users", userIds: [linus.id] } },
+    ],
+  };
+
+  const started = await engine.port.startApprovalRun!(person(ada), {
+    templateId: "tpl-insert",
+    templateSlug: "dynamic-insert",
+    templateName: "Dynamic Insert",
+    templateVersion: 1,
+    requestId: "req-insert-1",
+    title: "Dynamic Review Request",
+    requesterId: ada.id,
+    requesterName: ada.name,
+    formValues: {},
+    contextData: {},
+    steps: [
+      { stepId: "step-mgr-1", stepSpecId: "mgr", baseStepSpecId: "mgr", stepOrder: 0, label: "Manager", mode: "any_one", status: "active", assignedUserIds: [linus.id] },
+    ],
+    chainSpec,
+  });
+  await work();
+  assert.equal((await engine.port.getApprovalRun!(person(ada), started.flowRunId))?.state, "waiting");
+
+  const ins = await engine.port.insertApprovalStep!(person(linus), {
+    flowRunId: started.flowRunId,
+    afterStepId: "step-mgr-1",
+    step: { stepId: "step-extra-2", label: "Security Sign-Off", assignedUserIds: [carol.id] },
+  });
+  assert.equal(ins.inserted, true);
+
+  await engine.port.advanceApprovalRun!(person(linus), {
+    flowRunId: started.flowRunId,
+    requestId: "req-insert-1",
+    stepId: "step-mgr-1",
+    outcome: "approved",
+    decidedBy: linus,
+  });
+  await work();
+
+  const waitingOnExtra = await engine.port.getApprovalRun!(person(ada), started.flowRunId);
+  assert.equal(waitingOnExtra?.state, "waiting", "Flow run MUST pause for dynamically inserted after_current step instead of finishing early");
+
+  await engine.port.advanceApprovalRun!(person(carol), {
+    flowRunId: started.flowRunId,
+    requestId: "req-insert-1",
+    stepId: "step-extra-2",
+    outcome: "approved",
+    decidedBy: carol,
+  });
+  await work();
+
+  const done = await engine.port.getApprovalRun!(person(ada), started.flowRunId);
+  assert.equal(done?.state, "done");
+  assert.ok(
+    done?.steps.some((s) => s.state === "done" && (s.output as { stepId?: string } | undefined)?.stepId === "step-extra-2"),
+    "Inserted after_current step MUST be completed in Flow run history",
+  );
+});

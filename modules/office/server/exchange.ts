@@ -58,7 +58,7 @@ import { COLLABORATION, setUpCollaboration } from "./collaboration.ts";
 import { EMBEDDED_FILES } from "./embedded-files.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
-import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS, mergeBaseRecordLocks } from "@open-workspace/server-core/office-tables";
+import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS } from "@open-workspace/server-core/office-tables";
 import { additionalExports } from "./additional-exports.ts";
 import { DOCUMENT_EXPORT, documentExporter, queuedConversions } from "./conversions.ts";
 import { COLLABORATION_STORAGE } from "./storage.ts";
@@ -265,7 +265,8 @@ export const exchange: ServerModule = {
       runtime, log: (error) => app.log.error(error),
       reviewHolds: holds, ...(pipeline ? { pipeline } : {}),
       presentations: () => services.find(CALL_PRESENTATIONS),
-      baseRecordLocks: () => mergeBaseRecordLocks(() => services.find(BASE_RECORD_LOCKS), () => services.find(APPROVAL_BASE_RECORD_LOCKS)),
+      baseRecordLocks: () => services.find(BASE_RECORD_LOCKS),
+      approvalRecordLocks: () => services.find(APPROVAL_BASE_RECORD_LOCKS),
       brandedBlank: async (workspace, kind, id, name) => {
         const defaults = await readBrandingDefaults(configuration, workspace);
         return brandedBlankSnapshot(kind, id, name, defaults.effective);

@@ -1091,6 +1091,54 @@ export function createFormsService(options: FormsServiceOptions) {
       if (!existing) throw new WorkspaceError("not_found", "Form not found.");
       await requireEditor(context, existing);
 
+      const allResponses: StoredFormResponse[] = [];
+      for (let offset = 0; ; offset += 500) {
+        const batch = await repository.listResponses(context.workspace, existing.id, { limit: 500, offset });
+        allResponses.push(...batch);
+        if (batch.length < 500) break;
+      }
+
+      if (allResponses.some((r) => r.recordLocked)) {
+        throw new WorkspaceError(
+          "forbidden",
+          "This form contains locked responses (graded quizzes or closed form records) and cannot be deleted while locked.",
+        );
+      }
+
+      const retentionPort = options.retention?.();
+      if (retentionPort) {
+        const asOf = now();
+        const formHold = await retentionPort.canDeleteByPolicy(context, {
+          app: "forms",
+          resourceId: existing.id,
+          containerId: existing.id,
+          createdAt: existing.createdAt,
+          asOf,
+        });
+        if (!formHold.allowed && formHold.blockedBy === "hold") {
+          throw new WorkspaceError(
+            "forbidden",
+            formHold.reason ?? "This form is preserved by an active legal hold and cannot be deleted.",
+          );
+        }
+        for (const r of allResponses) {
+          const respHold = await retentionPort.canDeleteByPolicy(context, {
+            app: "forms",
+            resourceId: r.id,
+            containerId: existing.id,
+            ...(r.respondentUserId ? { userIds: [r.respondentUserId] } : {}),
+            createdAt: r.createdAt,
+            asOf,
+          });
+          if (!respHold.allowed && respHold.blockedBy === "hold") {
+            throw new WorkspaceError(
+              "forbidden",
+              respHold.reason ?? "This form contains responses preserved by an active legal hold and cannot be deleted.",
+            );
+          }
+        }
+      }
+
       await repository.atomically(async (store) => {
         await store.deleteForm(context.workspace, formId);
         await events?.publish(context, formEvents.formDeleted.type, {
@@ -1771,7 +1819,12 @@ export function createFormsService(options: FormsServiceOptions) {
         const pol = await effectivePolicy(workspaceId, form.createdBy);
         const days = Math.max(1, pol.retentionDefaultDays.value);
         const cutoff = atMs - days * 86_400_000;
-        const responses = await repository.listResponses(workspaceId, form.id, { limit: 500 });
+        const responses: StoredFormResponse[] = [];
+        for (let offset = 0; ; offset += 500) {
+          const batch = await repository.listResponses(workspaceId, form.id, { limit: 500, offset });
+          responses.push(...batch);
+          if (batch.length < 500) break;
+        }
         const expired = responses.filter((r) => r.createdAt <= cutoff);
         if (!expired.length) continue;
 
@@ -1791,18 +1844,33 @@ export function createFormsService(options: FormsServiceOptions) {
             preserved += 1;
             continue;
           }
-          if (r.recordLocked) {
+          const wasLocked = r.recordLocked;
+          if (wasLocked) {
+            // Unlock in the authoritative Forms repository BEFORE deleting from the Base smart table so BASE_RECORD_LOCKS allows the purge.
+            await repository.markResponsesLocked(workspaceId, form.id, [r.id], false, atMs);
             const ownerCaller = callerOf(ownerContextOf(form.workspaceId, ownerId, sysContext));
             await officeForms.setRecordsReadOnly(ownerCaller, form.baseFileId, form.tableId, [r.baseRecordId], false).catch(() => undefined);
           }
-          await officeForms.deleteRecordScoped({
-            workspace: form.workspaceId,
-            baseFileId: form.baseFileId,
-            tableId: form.tableId,
-            ownerId,
-            recordId: r.baseRecordId,
-            context: sysContext,
-          }).catch(() => undefined);
+          try {
+            await officeForms.deleteRecordScoped({
+              workspace: form.workspaceId,
+              baseFileId: form.baseFileId,
+              tableId: form.tableId,
+              ownerId,
+              recordId: r.baseRecordId,
+              context: sysContext,
+            });
+          } catch {
+            // Never delete the DB row or record a policy deletion if the Base smart table record could not be removed
+            // (otherwise expired PII would remain orphaned in the smart table). Restore the lock state and retry on the next sweep.
+            if (wasLocked) {
+              await repository.markResponsesLocked(workspaceId, form.id, [r.id], true, atMs).catch(() => undefined);
+              const ownerCaller = callerOf(ownerContextOf(form.workspaceId, ownerId, sysContext));
+              await officeForms.setRecordsReadOnly(ownerCaller, form.baseFileId, form.tableId, [r.baseRecordId], true).catch(() => undefined);
+            }
+            preserved += 1;
+            continue;
+          }
 
           await repository.atomically(async (store) => {
             await store.deleteResponse(workspaceId, r.id);

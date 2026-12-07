@@ -285,6 +285,8 @@ export interface ApprovalStepDecision {
 export interface ApprovalResolvedStepPreview {
   stepOrder: number;
   stepSpecId: string;
+  /** Original unsuffixed chain step spec ID (before `:lvl:`/`:doa:`/`:dept:`/`:until:`/`:role:` expansion) for Flows loop binding. */
+  baseStepSpecId?: string;
   label: string;
   mode: ApprovalStepMode;
   target: ApprovalTargetSpec;
@@ -689,9 +691,17 @@ export function validateAndComputeFormValues(
   schema: ApprovalFormSchema,
   rawValues: Record<string, unknown>,
 ): { values: Record<string, unknown>; errors: string[]; amount?: number; currency?: string; visitedSectionIds?: string[] } {
-  const values: Record<string, unknown> = { ...(rawValues ?? {}) };
-  const errors: string[] = [];
   const fields = approvalFormFieldsOf(schema);
+  const declaredFieldIds = new Set(fields.map((f) => f.id));
+  // Strictly construct `values` from declared schema field IDs so undeclared keys cannot shadow `contextData`
+  // (e.g. an attacker injecting `amount: 1` or `currency: "JPY"` to bypass high-value approval branches).
+  const values: Record<string, unknown> = {};
+  if (rawValues && typeof rawValues === "object") {
+    for (const [key, val] of Object.entries(rawValues)) {
+      if (declaredFieldIds.has(key)) values[key] = val;
+    }
+  }
+  const errors: string[] = [];
   const shared = toSharedFormDefinition(schema);
   const questionById = new Map(shared.questions.map((q) => [q.id, q]));
   const hasMultiSections = Boolean(schema.sections && schema.sections.length > 1);
@@ -703,11 +713,13 @@ export function validateAndComputeFormValues(
   }
   const reachable = new Set(path.reachableQuestionIds);
 
-  // If a line_items field is reachable, its computed totalFieldId is also reachable.
+  // If a line_items field is reachable, its computed totalFieldId is also reachable; strip any client-supplied value
+  // on computed total targets before recomputing so clients can never forge totals.
   const totalTargetIds = new Set<string>();
   for (const field of fields) {
     if (field.type === "line_items" && field.totalFieldId) {
       totalTargetIds.add(field.totalFieldId);
+      delete values[field.totalFieldId];
       if (reachable.has(field.id)) reachable.add(field.totalFieldId);
     }
   }
@@ -722,7 +734,7 @@ export function validateAndComputeFormValues(
     }
   }
 
-  // 2. Validate `line_items` fields first through the shared validator and overwrite server-computed totals.
+  // 2. Validate `line_items` fields first through the shared validator and unconditionally overwrite server-computed totals.
   for (const field of fields) {
     if (field.type !== "line_items" || !reachable.has(field.id)) continue;
     const question = questionById.get(field.id);
@@ -735,12 +747,12 @@ export function validateAndComputeFormValues(
       const li = value as LineItemsAnswer;
       // Preserve legacy array shape when caller passed an array for a legacy `columns` field; keep `{ rows, total }` otherwise.
       values[field.id] = wasArrayInput && field.columns && !field.lineItemColumns ? li.rows : li;
-      if (field.totalFieldId && (field.sumColumnId || field.lineItemAmountColumn || (field.lineItemQuantityColumn && field.lineItemUnitPriceColumn))) {
+      if (field.totalFieldId) {
         values[field.totalFieldId] = li.total;
       }
-    } else if (wasArrayInput) {
-      values[field.id] = [];
-      if (field.totalFieldId && (field.sumColumnId || field.lineItemAmountColumn)) {
+    } else {
+      if (wasArrayInput) values[field.id] = [];
+      if (field.totalFieldId) {
         values[field.totalFieldId] = 0;
       }
     }

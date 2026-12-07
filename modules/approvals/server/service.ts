@@ -493,6 +493,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       request: StoredApprovalRequest;
       steps: StoredApprovalStep[];
       stepSpecIdsByStepId: Record<string, string>;
+      baseStepSpecIdsByStepId: Record<string, string>;
       deptChain: string[];
       amount: number | undefined;
       currency: string | undefined;
@@ -521,16 +522,20 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         requesterName: nameOf(people, params.request.requesterId),
         formValues: params.request.formValues,
         contextData,
-        steps: params.steps.map((s) => ({
-          stepId: s.id,
-          stepSpecId: params.stepSpecIdsByStepId[s.id] ?? `step-${s.stepOrder + 1}`,
-          stepOrder: s.stepOrder,
-          label: s.label,
-          mode: s.mode,
-          status: s.status,
-          assignedUserIds: s.assignedUserIds,
-          dueAt: s.dueAt,
-        })),
+        steps: params.steps.map((s) => {
+          const stepSpecId = params.stepSpecIdsByStepId[s.id] ?? `step-${s.stepOrder + 1}`;
+          return {
+            stepId: s.id,
+            stepSpecId,
+            baseStepSpecId: params.baseStepSpecIdsByStepId[s.id] ?? stepSpecId,
+            stepOrder: s.stepOrder,
+            label: s.label,
+            mode: s.mode,
+            status: s.status,
+            assignedUserIds: s.assignedUserIds,
+            dueAt: s.dueAt,
+          };
+        }),
         chainSpec: params.rules.chainSpec,
         formSchema: params.rules.formSchema,
         timeoutConfig: params.rules.specialCases.timeouts,
@@ -1477,6 +1482,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     // Build concrete step rows; first non-skipped step starts as "active", subsequent steps start as "waiting"!
     const steps: StoredApprovalStep[] = [];
     const stepSpecIdsByStepId: Record<string, string> = {};
+    const baseStepSpecIdsByStepId: Record<string, string> = {};
     let activatedIndex = -1;
     for (const s of preview.steps) {
       const skipped = Boolean(s.skippedReason || s.approvers.length === 0);
@@ -1490,6 +1496,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }));
       const concreteStepId = randomUUID();
       stepSpecIdsByStepId[concreteStepId] = s.stepSpecId;
+      baseStepSpecIdsByStepId[concreteStepId] = s.baseStepSpecId ?? s.stepSpecId;
       steps.push({
         id: concreteStepId,
         workspaceId: context.workspace,
@@ -1541,6 +1548,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         appliedOverrideDepartmentId: preview.appliedOverrideDepartmentId,
         warnings: preview.warnings,
         stepSpecIdsByStepId,
+        baseStepSpecIdsByStepId,
         ...(versionSnap?.flowId || template.flowId ? { flowId: versionSnap?.flowId ?? template.flowId } : {}),
       },
       resubmissionCount: 0,
@@ -1580,6 +1588,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       request,
       steps,
       stepSpecIdsByStepId,
+      baseStepSpecIdsByStepId,
       deptChain,
       amount: preview.amount,
       currency: preview.currency,
@@ -2141,6 +2150,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
 
     const newSteps: StoredApprovalStep[] = [];
     const resubmitSpecIds: Record<string, string> = {};
+    const resubmitBaseSpecIds: Record<string, string> = {};
     let activatedStep: StoredApprovalStep | undefined;
     let nextOrder = maxHistoricalOrder + 1;
     for (const s of preview.steps) {
@@ -2154,6 +2164,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }));
       const concreteStepId = randomUUID();
       resubmitSpecIds[concreteStepId] = s.stepSpecId;
+      resubmitBaseSpecIds[concreteStepId] = s.baseStepSpecId ?? s.stepSpecId;
       const step: StoredApprovalStep = {
         id: concreteStepId,
         workspaceId: context.workspace,
@@ -2205,6 +2216,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         currency: preview.currency,
         warnings: preview.warnings,
         stepSpecIdsByStepId: resubmitSpecIds,
+        baseStepSpecIdsByStepId: resubmitBaseSpecIds,
         ...(prevRunIds.length ? { previousFlowRunIds: prevRunIds } : {}),
       },
       resubmissionCount: nextResubCount,
@@ -2251,6 +2263,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       request: updatedRequest,
       steps: newSteps,
       stepSpecIdsByStepId: resubmitSpecIds,
+      baseStepSpecIdsByStepId: resubmitBaseSpecIds,
       deptChain: resubmitDeptChain,
       amount: preview.amount,
       currency: preview.currency,
@@ -2386,6 +2399,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     const at = now();
     const position = input.position ?? "current_step";
     let stepToNotify: StoredApprovalStep | undefined;
+    let insertedAfterStep: StoredApprovalStep | undefined;
     let notifyOnlyUsers: string[] | undefined;
 
     await repository.atomically(async (store) => {
@@ -2428,6 +2442,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
           ap3RequestId: null,
           notes: [`Inserted by ${context.actor.id}`],
         };
+        insertedAfterStep = inserted;
         if (!activeStep) stepToNotify = inserted;
         await store.putStep(inserted);
       }
@@ -2452,6 +2467,23 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         }, { subject: request.id });
       }
     });
+
+    if (insertedAfterStep) {
+      const flowPort = options.flowApprovals?.();
+      const flowRunId = typeof request.resolvedChain.flowRunId === "string" ? request.resolvedChain.flowRunId : undefined;
+      if (flowPort?.insertApprovalStep && flowRunId) {
+        await flowPort.insertApprovalStep(context, {
+          flowRunId,
+          afterStepId: activeStep?.id ?? null,
+          step: {
+            stepId: insertedAfterStep.id,
+            label: insertedAfterStep.label,
+            assignedUserIds: insertedAfterStep.assignedUserIds,
+            dueAt: insertedAfterStep.dueAt,
+          },
+        }).catch(() => undefined);
+      }
+    }
 
     if (stepToNotify) {
       await notifyStepAssigned(context, request, stepToNotify, template?.name, notifyOnlyUsers);

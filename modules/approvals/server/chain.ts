@@ -119,6 +119,7 @@ interface CandidateApprover {
 
 interface RawExpandedStep {
   stepSpecId: string;
+  baseStepSpecId: string;
   label: string;
   mode: ApprovalStepSpec["mode"];
   target: ApprovalTargetSpec;
@@ -265,6 +266,7 @@ export async function resolveApprovalChain(
       const valid = await activeNonGuest(target.userIds);
       rawSteps.push({
         stepSpecId: spec.id,
+        baseStepSpecId: spec.id,
         label: spec.label,
         mode: spec.mode,
         target,
@@ -278,6 +280,7 @@ export async function resolveApprovalChain(
       const valid = await activeNonGuest(members);
       rawSteps.push({
         stepSpecId: spec.id,
+        baseStepSpecId: spec.id,
         label: spec.label,
         mode: spec.mode,
         target,
@@ -296,6 +299,7 @@ export async function resolveApprovalChain(
       }
       rawSteps.push({
         stepSpecId: spec.id,
+        baseStepSpecId: spec.id,
         label: spec.label,
         mode: spec.mode,
         target,
@@ -311,6 +315,7 @@ export async function resolveApprovalChain(
           const heads = await activeNonGuest(await deptHeadsOf(deptId));
           rawSteps.push({
             stepSpecId: `${spec.id}:dept:${idx}`,
+            baseStepSpecId: spec.id,
             label: `${spec.label} (level ${idx + 1})`,
             mode: spec.mode,
             target: { kind: "department_head", departmentId: deptId },
@@ -322,6 +327,7 @@ export async function resolveApprovalChain(
         const heads = targetDeptId ? await activeNonGuest(await deptHeadsOf(targetDeptId)) : [];
         rawSteps.push({
           stepSpecId: spec.id,
+          baseStepSpecId: spec.id,
           label: spec.label,
           mode: spec.mode,
           target,
@@ -337,6 +343,7 @@ export async function resolveApprovalChain(
       );
       rawSteps.push({
         stepSpecId: spec.id,
+        baseStepSpecId: spec.id,
         label: spec.label,
         mode: spec.mode,
         target,
@@ -355,6 +362,7 @@ export async function resolveApprovalChain(
       } else if (!orgRoles) {
         rawSteps.push({
           stepSpecId: spec.id,
+          baseStepSpecId: spec.id,
           label: spec.label,
           mode: spec.mode,
           target,
@@ -366,6 +374,7 @@ export async function resolveApprovalChain(
         const holders = resolved ? await activeNonGuest(resolved.holders.map((h) => h.userId)) : [];
         rawSteps.push({
           stepSpecId: spec.id,
+          baseStepSpecId: spec.id,
           label: spec.label,
           mode: spec.mode,
           target,
@@ -393,6 +402,7 @@ export async function resolveApprovalChain(
           added++;
           rawSteps.push({
             stepSpecId: `${spec.id}:lvl:${lvl}`,
+            baseStepSpecId: spec.id,
             label: maxLevels === 1 ? spec.label : `${spec.label} (Level ${lvl})`,
             mode: spec.mode,
             target: { kind: "manager", level: lvl },
@@ -401,7 +411,7 @@ export async function resolveApprovalChain(
           });
         }
         if (added === 0) {
-          rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
+          rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
         }
       } else if (stop.kind === "until_title_or_role") {
         const maxLevels = Math.max(1, Math.min(stop.maxLevels ?? 10, 15));
@@ -425,6 +435,7 @@ export async function resolveApprovalChain(
           added++;
           rawSteps.push({
             stepSpecId: `${spec.id}:until:${lvl}`,
+            baseStepSpecId: spec.id,
             label: `${spec.label} (Level ${lvl})`,
             mode: spec.mode,
             target: { kind: "manager", level: lvl },
@@ -446,7 +457,7 @@ export async function resolveApprovalChain(
           }
         }
         if (added === 0) {
-          rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
+          rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
         } else if (!satisfied) {
           warnings.push(`Step "${spec.label}" reached top of reporting chain before matching stop criterion.`);
         }
@@ -460,6 +471,7 @@ export async function resolveApprovalChain(
           added++;
           rawSteps.push({
             stepSpecId: `${spec.id}:dept:${idx}`,
+            baseStepSpecId: spec.id,
             label: `${spec.label} (Dept depth ${idx})`,
             mode: spec.mode,
             target: { kind: "department_head", departmentId: deptId },
@@ -468,7 +480,7 @@ export async function resolveApprovalChain(
           });
         }
         if (added === 0) {
-          rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
+          rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
         }
       } else if (stop.kind === "until_approval_limit") {
         if (stop.source === "role_holders") {
@@ -480,7 +492,7 @@ export async function resolveApprovalChain(
           const evalCurrency = stop.currency ?? actualCurrency;
           if (amount !== undefined && amount < 0) {
             blockingErrors.push(`Step "${spec.label}": monetary amount must not be negative for DoA approval limit checks.`);
-            rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
+            rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
             continue;
           }
           let reqAmount = 0;
@@ -490,7 +502,7 @@ export async function resolveApprovalChain(
               blockingErrors.push(
                 `Step "${spec.label}": cannot convert request amount from ${actualCurrency} to DoA currency ${evalCurrency} without configured exchange rates.`,
               );
-              rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
+              rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
               continue;
             }
             reqAmount = converted;
@@ -511,6 +523,7 @@ export async function resolveApprovalChain(
             const covers = limitInfo !== undefined && limitInfo.converted >= reqAmount;
             rawSteps.push({
               stepSpecId: `${spec.id}:doa:${lvl}`,
+              baseStepSpecId: spec.id,
               label: covers
                 ? `${spec.label} (DoA authority met)`
                 : `${spec.label} (Manager level ${lvl})`,
@@ -542,6 +555,7 @@ export async function resolveApprovalChain(
                 authorityMet = true;
                 rawSteps.push({
                   stepSpecId: `${spec.id}:doa:role:${coveringRole.role.id}`,
+                  baseStepSpecId: spec.id,
                   label: `${coveringRole.role.name} (DoA authority)`,
                   mode: spec.mode,
                   target: { kind: "role", roleId: coveringRole.role.id, roleName: coveringRole.role.name },
@@ -564,7 +578,7 @@ export async function resolveApprovalChain(
           }
 
           if (added === 0) {
-            rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
+            rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target, candidates: [], notes: [] });
           } else if (!authorityMet && amount !== undefined) {
             warnings.push(`No approver in chain holds DoA approval limit >= ${reqAmount} ${evalCurrency}.`);
           }
@@ -610,7 +624,7 @@ export async function resolveApprovalChain(
     const evalCurrency = stop.currency ?? actualCurrency;
     if (amount !== undefined && amount < 0) {
       blockingErrors.push(`Step "${spec.label}": monetary amount must not be negative for DoA approval limit checks.`);
-      rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
+      rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
       return;
     }
     let reqAmount = 0;
@@ -620,13 +634,13 @@ export async function resolveApprovalChain(
         blockingErrors.push(
           `Step "${spec.label}": cannot convert request amount from ${actualCurrency} to DoA currency ${evalCurrency} without configured exchange rates.`,
         );
-        rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
+        rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
         return;
       }
       reqAmount = converted;
     }
     if (!orgRoles) {
-      rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
+      rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
       return;
     }
     const unconvertible = new Set<string>();
@@ -641,6 +655,7 @@ export async function resolveApprovalChain(
         added++;
         rawSteps.push({
           stepSpecId: `${spec.id}:role:${entry.role.id}`,
+          baseStepSpecId: spec.id,
           label: `${entry.role.name} (${entry.role.approvalLimit!.amount} ${entry.role.approvalLimit!.currency})`,
           mode: spec.mode,
           target: { kind: "role", roleId: entry.role.id, roleName: entry.role.name },
@@ -664,7 +679,7 @@ export async function resolveApprovalChain(
       );
     }
     if (added === 0) {
-      rawSteps.push({ stepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
+      rawSteps.push({ stepSpecId: spec.id, baseStepSpecId: spec.id, label: spec.label, mode: spec.mode, target: spec.target, candidates: [], notes: [] });
     } else if (!authorityMet && amount !== undefined) {
       warnings.push(`Role DoA escalation did not find an active holder with approval limit >= ${reqAmount} ${evalCurrency}.`);
     }
@@ -917,6 +932,7 @@ export async function resolveApprovalChain(
     resolvedSteps.push({
       stepOrder: stepOrder++,
       stepSpecId: raw.stepSpecId,
+      baseStepSpecId: raw.baseStepSpecId,
       label: raw.label,
       mode: raw.mode,
       target: raw.target,
@@ -950,6 +966,7 @@ export async function resolveApprovalChain(
       resolvedSteps.push({
         stepOrder: stepOrder++,
         stepSpecId: "fallback-non-submitter",
+        baseStepSpecId: "fallback-non-submitter",
         label: "Fallback approval",
         mode: "any_one",
         target: { kind: "template_admins" },

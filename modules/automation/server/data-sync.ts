@@ -1010,6 +1010,21 @@ export function startDataSync(options: DataSyncOptions) {
     // Offboarding check: stops immediately when owner leaves or is suspended!
     await assertPersonalOwnerActive(context.workspace, connection.ownerUserId);
 
+    // Organization / department policy check: stops immediately when personal connections are disallowed!
+    const personalPolicy = await checkPersonalPolicy(context);
+    if (!personalPolicy.allowed) {
+      throw new WorkspaceError(
+        "forbidden",
+        personalPolicy.reason ?? "Your organization or department policy does not allow personal data connections.",
+      );
+    }
+    if (input.mode === "write" && personalPolicy.outboundWritePolicy === "forbidden") {
+      throw new WorkspaceError(
+        "forbidden",
+        "Your organization policy forbids outbound writes through personal data connections.",
+      );
+    }
+
     if (!connection.enabled) {
       throw new WorkspaceError(
         "not_enabled",
@@ -1455,11 +1470,14 @@ export function startDataSync(options: DataSyncOptions) {
       }
       // Also surface the caller's own enabled personal connections (Layer 3, read-only by default, 0042 floor for writes).
       if (context.actor.kind === "person") {
-        let ownerActive = true;
-        try {
-          await assertPersonalOwnerActive(context.workspace, userId);
-        } catch {
-          ownerActive = false;
+        const personalPolicy = await checkPersonalPolicy(context);
+        let ownerActive = personalPolicy.allowed;
+        if (ownerActive) {
+          try {
+            await assertPersonalOwnerActive(context.workspace, userId);
+          } catch {
+            ownerActive = false;
+          }
         }
         if (ownerActive) {
           const ownPersonal = await repository.dataConnections(context.workspace, { layer: "personal", ownerUserId: userId });
@@ -1496,7 +1514,7 @@ export function startDataSync(options: DataSyncOptions) {
               version: conn.version,
               parameterSchema: readSchema,
             });
-            if (conn.accessMode === "read_write" || kind === "http_operation") {
+            if (personalPolicy.outboundWritePolicy !== "forbidden" && (conn.accessMode === "read_write" || kind === "http_operation")) {
               const writeSchema: JsonSchema = kind === "http_operation"
                 ? {
                     type: "object",

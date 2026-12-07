@@ -934,6 +934,9 @@ export function validateQuestionAnswer(
         const label = matched ? matched.label : text;
         if (!normalized.includes(label)) normalized.push(label);
       }
+      if (question.required && normalized.length === 0) {
+        issues.push({ questionId: question.id, message: `"${question.title}" is required.` });
+      }
       if (v.minSelected !== undefined && normalized.length < v.minSelected) {
         issues.push({ questionId: question.id, message: `"${question.title}" requires at least ${v.minSelected} selections.` });
       }

@@ -100,6 +100,8 @@ export interface FlowDecisionSummary {
 export interface ApprovalFlowStepSummary {
   stepId: string;
   stepSpecId: string;
+  /** Original unsuffixed template chain step spec ID (matches compiled Flows loop key). */
+  baseStepSpecId?: string;
   stepOrder: number;
   label: string;
   mode: ApprovalStepMode;
@@ -150,6 +152,18 @@ export interface AdvanceApprovalRunInput {
   comment?: string;
 }
 
+export interface InsertApprovalStepInput {
+  flowRunId: string;
+  afterStepId?: string | null;
+  step: {
+    stepId: string;
+    baseStepSpecId?: string;
+    label: string;
+    assignedUserIds: string[];
+    dueAt?: number | null;
+  };
+}
+
 export interface ApprovalFlowRunSnapshot {
   id: string;
   flow: string;
@@ -180,6 +194,10 @@ export interface ApprovalFlowPort {
     context: ExecutionContext,
     input: AdvanceApprovalRunInput,
   ): Promise<{ advanced: boolean; state?: string }>;
+  insertApprovalStep?(
+    context: ExecutionContext,
+    input: InsertApprovalStepInput,
+  ): Promise<{ inserted: boolean }>;
   getApprovalRun?(
     context: ExecutionContext,
     flowRunId: string,

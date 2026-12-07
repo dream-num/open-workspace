@@ -50,12 +50,38 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
     };
   }, [fields]);
 
+  const computedTotalIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const f of fields) {
+      if (f.type === "line_items" && f.totalFieldId) ids.add(f.totalFieldId);
+    }
+    return ids;
+  }, [fields]);
+
   const computed = useMemo(() => validateAndComputeFormValues(schema, values).values, [schema, values]);
 
   function setField(id: string, val: unknown) {
-    const draft = { ...values, [id]: val };
+    // Keep raw user text values intact while typing (spaces/newlines preserved until submit-time validation);
+    // copy ONLY server-computed numeric totals (`totalFieldId` / `line_items.total`).
+    const draft: Record<string, unknown> = { ...values, [id]: val };
     const recomputed = validateAndComputeFormValues(schema, draft).values;
-    onChange(recomputed);
+    for (const totalId of computedTotalIds) {
+      if (recomputed[totalId] !== undefined) draft[totalId] = recomputed[totalId];
+    }
+    const targetField = fields.find((f) => f.id === id);
+    if (
+      targetField?.type === "line_items" &&
+      recomputed[id] &&
+      typeof recomputed[id] === "object" &&
+      !Array.isArray(recomputed[id]) &&
+      "total" in recomputed[id] &&
+      draft[id] &&
+      typeof draft[id] === "object" &&
+      !Array.isArray(draft[id])
+    ) {
+      draft[id] = { ...(draft[id] as Record<string, unknown>), total: (recomputed[id] as LineItemsAnswer).total };
+    }
+    onChange(draft);
   }
 
   const currentIdx = sectionStack[sectionStack.length - 1] ?? 0;
@@ -82,7 +108,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
   }, [isMultiSection, sections, currentIdx, currentSection, currentSectionQuestions, computed]);
 
   function renderField(field: ApprovalFormField) {
-    const val = computed[field.id] ?? values[field.id];
+    const val = computedTotalIds.has(field.id) ? (computed[field.id] ?? values[field.id]) : values[field.id];
     const options = normalizeFieldOptions(field.options) ?? [];
 
     if (field.type === "line_items") {
@@ -97,7 +123,13 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
         : isObjectValue
           ? ((val as LineItemsAnswer).rows as Record<string, unknown>[])
           : [];
-      const lineTotal = isObjectValue ? (val as LineItemsAnswer).total : undefined;
+      const computedLi = computed[field.id];
+      const lineTotal =
+        computedLi && typeof computedLi === "object" && !Array.isArray(computedLi) && "total" in computedLi
+          ? (computedLi as LineItemsAnswer).total
+          : isObjectValue
+            ? (val as LineItemsAnswer).total
+            : undefined;
       const emitRows = (nextRows: Record<string, unknown>[]) => {
         if (isObjectValue || (field.lineItemColumns && !field.columns)) {
           setField(field.id, { rows: nextRows, total: 0, ...(field.lineItemCurrency ? { currency: field.lineItemCurrency } : {}) });

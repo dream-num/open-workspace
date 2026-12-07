@@ -976,6 +976,65 @@ for (const engine of ["sqlite", "postgres"] as const) {
       "Live collaboration apply-base-json1 MUST refuse raw cellData tamper on synced approval reporting table",
     );
 
+    // Round 1 Finding #3: Second `approvals.reporting.sync` after status transition (`pending` -> `approved`)
+    // MUST succeed cleanly (trusted server sync skips ONLY approval locks), update the row to `approved`, AND keep it locked
+    // against direct `office.base.write` AND WebSocket `apply-base-json1` (even if `reportingBaseFileId` is later cleared)!
+    await ok("approvals.request.decide", { id: eurExpReq.id, decision: "approved", comment: "Approved for second sync" }, linus.headers);
+    const secondSyncRes = await ok<{ fileId: string; tableId: string; tableName: string; syncedCount: number; readOnlyLocked: boolean; lockedRecordIds: string[] }>(
+      "approvals.reporting.sync",
+      { templateId: negExpTpl.id, baseFileId: existingBase.id, tableName: "Audit Synced Claims" },
+      ada,
+    );
+    assert.equal(secondSyncRes.readOnlyLocked, true);
+    assert.ok(secondSyncRes.syncedCount >= 1);
+    const tableAfterSecondSync = await ok<{ records: { id: string; values: Record<string, unknown> }[] }>(
+      "office.base.read",
+      { id: existingBase.id, table: secondSyncRes.tableName },
+      ada,
+    );
+    const syncedRowAfter = tableAfterSecondSync.records.find((r) => r.id === lockedRecId);
+    assert.ok(syncedRowAfter, "previously synced approval row must still exist after second sync");
+    assert.equal(syncedRowAfter.values.Status, "approved", "second reporting sync MUST update Status from pending to approved");
+    assert.equal(
+      (await capability("office.base.write", {
+        id: existingBase.id,
+        table: secondSyncRes.tableName,
+        records: [{ id: lockedRecId, values: { Status: "declined" } }],
+      }, ada)).status,
+      403,
+      "Synced approval row MUST remain locked against office.base.write after second sync",
+    );
+    const reopenedAfterSecondSync = await collaboration.open(adaCollabCaller, existingBase.id);
+    await assert.rejects(
+      () => collaboration.submit(
+        adaCollabCaller,
+        existingBase.id,
+        [{
+          id: "base.mutation.apply-base-json1",
+          params: {
+            unitId: existingBase.id,
+            op: ["tables", secondSyncRes.tableId, ["records", lockedRecId, "values", targetFieldId, { r: "old", i: "Tamper after 2nd sync" }]],
+          },
+        }],
+        reopenedAfterSecondSync.revision,
+      ),
+      /locked|permission/i,
+      "Synced approval row MUST remain locked against apply-base-json1 after second sync",
+    );
+    // Clearing reportingBaseFileId on template MUST NOT drop locks on previously synced Base rows!
+    const storedNegTpl = await database.approvals.getTemplate(orgId, negExpTpl.id);
+    assert.ok(storedNegTpl);
+    await database.approvals.putTemplate({ ...storedNegTpl, reportingBaseFileId: null });
+    assert.equal(
+      (await capability("office.base.write", {
+        id: existingBase.id,
+        table: secondSyncRes.tableName,
+        records: [{ id: lockedRecId, values: { Status: "tampered_after_unbind" } }],
+      }, ada)).status,
+      403,
+      "Clearing template.reportingBaseFileId MUST NOT release locks on previously synced reporting rows",
+    );
+
     // -------------------------------------------------------------------------
     // Finding #5: Resubmission auto-pass bypass MUST NOT carry Cycle 1 approvals into Cycle 2!
     const resubAutoPassTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
@@ -1542,8 +1601,21 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
 
     // 1. Flow run starts and pauses cleanly in `waiting` state at Step 1 (Manager Check)!
+    assert.ok(richReq.flowId?.startsWith("approval-flow:"), "Compiled approval template flow MUST be internal repository-backed, never a user-shareable Drive file");
     const runAtStep1 = await waitForFlowRun(richReq.flowRunId!, (r) => r.state === "waiting", "waiting at step 1");
     assert.equal(runAtStep1.flow, richReq.flowId);
+
+    // Round 1 Finding #1: Private approval Flow runs MUST NEVER leak or be cancellable/resumable via generic Flows APIs
+    // (for removed/current template admins, Drive readers, waiting Step 2 approvers, or outsiders)!
+    for (const caller of [ada, bob.headers, carol.headers, linus.headers, grace.headers]) {
+      assert.equal((await capability("automation.run.get", { id: richReq.flowRunId! }, caller)).status, 404, "automation.run.get MUST return 404 on approval Flow runs");
+      assert.equal((await capability("automation.run.cancel", { id: richReq.flowRunId! }, caller)).status, 404, "automation.run.cancel MUST return 404 on approval Flow runs");
+      assert.equal((await capability("automation.run.resume", { id: richReq.flowRunId! }, caller)).status, 404, "automation.run.resume MUST return 404 on approval Flow runs");
+      const listedRuns = await ok<{ id: string }[]>("automation.run.list", {}, caller);
+      assert.equal(listedRuns.some((r) => r.id === richReq.flowRunId), false, "automation.run.list MUST omit approval Flow runs");
+    }
+    const adminFlows = await ok<{ id: string }[]>("automation.admin.flow.list", {}, ada);
+    assert.equal(adminFlows.some((f) => f.id === richReq.flowId), false, "automation.admin.flow.list MUST exclude internal approval template flows");
     const stepsAt1 = await database.automation.steps(richReq.flowRunId!);
     assert.ok(
       stepsAt1.some((s) => s.state === "waiting" && s.name.startsWith("wait_step_mgr")),
@@ -1634,5 +1706,99 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const p0Item = linusUrgentAttn.items.find((item) => item.resource?.id === urgentReq.id && item.kind === "approvals.request.assigned");
     assert.ok(p0Item, "Due-today approval MUST emit Part K attention item");
     assert.equal(p0Item.level, "P0", "Approval step due today/overdue MUST automatically elevate to P0");
+
+    // -------------------------------------------------------------------------
+    // Round 1 Finding #2: Multi-level DoA (`until_approval_limit` expanding `:doa:1` + `:doa:2`) AND dynamic
+    // `approvals.request.add_approver(after_current)` execute end-to-end on the REAL Flows engine runner!
+    const doaFlowTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "purchase-doa-flows-runner",
+      name: "Purchase Request DoA on Flows",
+      formSchema: {
+        amountFieldId: "totalAmount",
+        currencyFieldId: "currency",
+        defaultCurrency: "USD",
+        fields: [
+          { id: "title", label: "Title", type: "short_text", required: true },
+          { id: "currency", label: "Currency", type: "dropdown", options: ["USD"], defaultValue: "USD" },
+          { id: "items", label: "Items", type: "line_items", totalFieldId: "totalAmount", required: true },
+          { id: "totalAmount", label: "Total", type: "currency" },
+        ],
+      },
+      chainSpec: {
+        nodes: [{
+          id: "doa-step",
+          kind: "step",
+          label: "DoA Manager Chain",
+          mode: "any_one",
+          target: { kind: "manager_chain", stopRule: { kind: "until_approval_limit", source: "manager_chain", maxLevels: 5, currency: "USD" } },
+        }],
+      },
+      publish: true,
+    }, ada);
+    // Grace submits $25,000 -> expands to Level 1 (Linus, limit 10k, `:doa:1`) -> Level 2 (Carol, limit 50k, `:doa:2`)!
+    const doaReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: doaFlowTpl.id,
+      title: "GPU Cluster Purchase",
+      formValues: {
+        title: "GPU Cluster Purchase",
+        currency: "USD",
+        items: [{ description: "GPU Nodes", quantity: 5, unitPrice: 5000 }],
+        totalAmount: 1, // Tampered client total MUST be overwritten to 25000!
+      },
+    }, grace.headers);
+    assert.equal(doaReq.formValues.totalAmount, 25000);
+    assert.equal(doaReq.steps.length, 2, "DoA chain MUST expand 2 levels (Linus -> Carol)");
+    assert.ok(doaReq.flowRunId, "DoA request MUST start a real Flows engine run");
+
+    // 1. Flow run pauses in `waiting` at expanded Level 1 (Linus)!
+    await waitForFlowRun(doaReq.flowRunId!, (r) => r.state === "waiting", "DoA waiting at level 1");
+
+    // 2. Linus dynamically inserts Frank `after_current` BEFORE approving Level 1!
+    const withAdded = await ok<ApprovalRequestDetail>("approvals.approver.add", {
+      id: doaReq.id,
+      userId: frank.id,
+      position: "after_current",
+      label: "Security Architecture Review",
+      note: "Needs security review before CFO sign-off",
+    }, linus.headers);
+    assert.equal(withAdded.steps.length, 3);
+    const insertedStepId = withAdded.steps[1].id;
+
+    // 3. Linus approves Level 1 -> Flow run MUST stay `waiting` on inserted step (Frank), NOT complete early!
+    await ok("approvals.request.decide", { id: doaReq.id, decision: "approved", comment: "Mgr ok" }, linus.headers);
+    await waitForFlowRun(
+      doaReq.flowRunId!,
+      async (r) => {
+        if (r.state !== "waiting") return false;
+        const st = await database.automation.steps(doaReq.flowRunId!);
+        return st.some((s) => s.state === "done" && (s.output as { stepId?: string } | undefined)?.stepId === doaReq.steps[0].id);
+      },
+      "DoA waiting on dynamically inserted after_current step (Frank)",
+    );
+
+    // 4. Frank approves inserted step -> Flow run MUST advance to Level 2 (Carol) and stay `waiting`!
+    await ok("approvals.request.decide", { id: doaReq.id, decision: "approved", comment: "Security ok" }, frank.headers);
+    await waitForFlowRun(
+      doaReq.flowRunId!,
+      async (r) => {
+        if (r.state !== "waiting") return false;
+        const st = await database.automation.steps(doaReq.flowRunId!);
+        return st.some((s) => s.state === "done" && (s.output as { stepId?: string } | undefined)?.stepId === insertedStepId);
+      },
+      "DoA waiting on Level 2 (Carol)",
+    );
+
+    // 5. Carol approves Level 2 -> Flow run completes (`state === "done"`) with all 3 steps persisted!
+    const doaFinal = await ok<ApprovalRequestDetail>("approvals.request.decide", { id: doaReq.id, decision: "approved", comment: "CFO ok" }, carol.headers);
+    assert.equal(doaFinal.status, "approved");
+    const doaRunDone = await waitForFlowRun(doaReq.flowRunId!, (r) => r.state === "done", "DoA + after_current completed");
+    assert.equal(doaRunDone.state, "done");
+    const doaFlowSteps = await database.automation.steps(doaReq.flowRunId!);
+    for (const expectedId of [doaReq.steps[0].id, insertedStepId, doaReq.steps[1].id]) {
+      assert.ok(
+        doaFlowSteps.some((s) => s.state === "done" && (s.output as { stepId?: string } | undefined)?.stepId === expectedId),
+        `Expected Flows run step history to record completion of step ${expectedId}`,
+      );
+    }
   });
 }

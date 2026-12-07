@@ -241,23 +241,21 @@ export const approvals: ServerModule = {
     services.provide(APPROVAL_CARD_ACTIONS, service.cardActionsPort);
     const lockedReportingRecordsByTable = async (workspace: string, baseFileId: string): Promise<Map<string, Set<string>>> => {
       const byTable = new Map<string, Set<string>>();
-      const templates = await repository.listTemplates(workspace);
-      const boundTemplates = templates.filter((t) => t.reportingBaseFileId === baseFileId);
-      for (const tmpl of boundTemplates) {
-        const reqs = await repository.listRequests(workspace, { templateId: tmpl.id, limit: 500 });
-        for (const req of reqs) {
-          const syncMap = req.resolvedChain?.reportingSync as
-            | Record<string, { tableId?: string; recordId?: string }>
-            | undefined;
-          const entry = syncMap?.[baseFileId];
-          if (!entry?.tableId || !entry.recordId) continue;
-          let set = byTable.get(entry.tableId);
-          if (!set) {
-            set = new Set<string>();
-            byTable.set(entry.tableId, set);
-          }
-          set.add(entry.recordId);
+      // Scan ALL requests in this workspace synced to `baseFileId` (no 500-row cap and independent of whether
+      // a template's `reportingBaseFileId` was later changed or cleared, so synced rows stay locked).
+      const reqs = await repository.listRequestsSyncedToBase(workspace, baseFileId);
+      for (const req of reqs) {
+        const syncMap = req.resolvedChain?.reportingSync as
+          | Record<string, { tableId?: string; recordId?: string }>
+          | undefined;
+        const entry = syncMap?.[baseFileId];
+        if (!entry?.tableId || !entry.recordId) continue;
+        let set = byTable.get(entry.tableId);
+        if (!set) {
+          set = new Set<string>();
+          byTable.set(entry.tableId, set);
         }
+        set.add(entry.recordId);
       }
       return byTable;
     };

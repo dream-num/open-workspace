@@ -19,7 +19,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { MALWARE_SCANNER } from "@open-workspace/server-core/malware";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
-import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { PLATFORM_API, token, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { BASE_RECORD_LOCKS, OFFICE_FORMS_PORT } from "@open-workspace/server-core/office-tables";
 import { ORGANIZATION_ROLES } from "@open-workspace/server-core/org-roles";
@@ -144,12 +144,16 @@ export const formsSettings: ServerConfigDefinition[] = [
   },
 ];
 
+export const FORMS_RETENTION_SWEEP = token<
+  (workspaceId: string, atMs?: number) => Promise<{ inspected: number; preserved: number; purged: number }>
+>("forms.retention-sweep", "runs a BP21 retention sweep for expired Forms responses");
+
 export const forms: ServerModule = {
   manifest: {
     id: "forms",
     version: "0.1.0",
     platform: PLATFORM_API,
-    provides: [BASE_RECORD_LOCKS],
+    provides: [BASE_RECORD_LOCKS, FORMS_RETENTION_SWEEP],
     requires: [FORMS_REPOSITORY, DOCUMENTS, OFFICE_FORMS_PORT, CONFIGURATION],
     optional: [
       AUTHORIZATION,
@@ -366,6 +370,8 @@ export const forms: ServerModule = {
       signingKey: formsSigningKey,
       now: context.now,
     });
+
+    services.provide(FORMS_RETENTION_SWEEP, (workspaceId, atMs) => service.sweepRetention(workspaceId, atMs));
 
     const RETENTION_SWEEP_MS = 60 * 60 * 1000;
     let retentionSweeper: NodeJS.Timeout | undefined;

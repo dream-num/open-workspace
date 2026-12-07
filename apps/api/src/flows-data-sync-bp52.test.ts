@@ -1094,6 +1094,43 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(personalOnlyRun.state, "done", `personal-only copilot run failed: ${JSON.stringify(personalOnlyRun)}`);
     assert.match(personalOnlyRun.answer ?? "", /Alpha/);
     assert.ok(personalOnlyRun.steps?.some((s) => s.capability === "automation.datanode.read"));
+
+    // Round 1 Finding #6: Org policy `automation.personalConnections.policy = "nobody"` MUST hide personal connections
+    // from Copilot AND refuse direct execution (403); `outboundWrite = "forbidden"` MUST omit & refuse `:write`!
+    await world.setOrgSetting("automation.personalConnections.policy", "nobody");
+    await fail("automation.datanode.read", {
+      connectionId: personalForCopilot.id,
+      http: { method: "GET", path: "/items" },
+    }, 403, eastUser);
+    await scriptModel([
+      { toolCalls: [{ name: "datanode__my_personal_feed", arguments: { path: "/items" } }] },
+      { text: "Personal feed was unavailable under org policy." },
+    ]);
+    const policyBlockedStart = await ok<{ id: string }>("copilot.run.start", {
+      prompt: "Try reading My Personal Feed while personal connections are forbidden.",
+    }, eastUser);
+    let policyBlockedRun!: { state: string; answer?: string; steps?: { capability: string; outcome?: string }[] };
+    const policyBlockedDeadline = Date.now() + 15_000;
+    while (Date.now() < policyBlockedDeadline) {
+      const readRes = await ok<{ run: typeof policyBlockedRun }>("copilot.run.read", { id: policyBlockedStart.id }, eastUser);
+      policyBlockedRun = readRes.run;
+      if (["done", "failed", "cancelled"].includes(policyBlockedRun.state)) break;
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    assert.ok(
+      !policyBlockedRun.steps?.some((s) => s.capability === "automation.datanode.read" && s.outcome === "done"),
+      `Copilot must NOT execute personal connection when automation.personalConnections.policy=nobody: ${JSON.stringify(policyBlockedRun)}`,
+    );
+
+    // Restore policy to "everyone", test `outboundWrite = "forbidden"` blocks personal outbound writes!
+    await world.setOrgSetting("automation.personalConnections.policy", "everyone");
+    await world.setOrgSetting("automation.personalConnections.outboundWrite", "forbidden");
+    await fail("automation.datanode.write", {
+      connectionId: personalForCopilot.id,
+      http: { method: "POST", path: "/items", bodyTemplate: { x: 1 } },
+    }, 403, eastUser);
+    await world.setOrgSetting("automation.personalConnections.outboundWrite", "ask_first");
+
     for (const node of previouslyEnabled) {
       await ok("automation.datanode.update", { id: node.id, enabled: true }, ada);
     }

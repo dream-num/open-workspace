@@ -20,7 +20,7 @@ import {
   type KnowledgePersonEraseResult,
   type TemporalPoint,
 } from "@open-workspace/core/knowledge";
-import { administers } from "@open-workspace/core/organization";
+import { administers, type WorkspaceRole } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { stripAdminPrivilege, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
@@ -549,7 +549,12 @@ export function createBitemporalKnowledge({
     }
 
     const explicitPrincipal = input.principalId?.trim();
-    if (explicitPrincipal && explicitPrincipal !== context.actor.id && !admin && !typeOwner) {
+    const subjectPrincipal = input.subject.principal?.trim();
+    const objectPrincipal = input.object?.principal?.trim();
+    const referencedPrincipals = [explicitPrincipal, subjectPrincipal, objectPrincipal].filter(
+      (principal): principal is string => Boolean(principal),
+    );
+    if (!admin && !typeOwner && referencedPrincipals.some((principal) => principal !== context.actor.id)) {
       throw new WorkspaceError("forbidden", "Only a knowledge administrator or entity type owner may attribute a fact to another principal.");
     }
 
@@ -576,7 +581,7 @@ export function createBitemporalKnowledge({
       throw new WorkspaceError("invalid_input", "validTo must be strictly after validFrom.");
     }
 
-    const principalId = explicitPrincipal || input.subject.principal || input.object?.principal;
+    const principalId = explicitPrincipal || subjectPrincipal || objectPrincipal;
     const createdBy = context.actor.kind === "person" ? context.actor.id : undefined;
     const origin: "module" | "model" = input.extracted ? "model" : "module";
     const newFactId = randomUUID();
@@ -850,40 +855,65 @@ export function createBitemporalKnowledge({
           ...(txResult.conflict.assignedToOwnerId ? { assignedToOwnerId: txResult.conflict.assignedToOwnerId } : {}),
         }, { subject: txResult.conflict.id }).catch(() => undefined);
 
-        if (notifications && ownerInfo.recipients.length > 0) {
-          // Candidate-specific actions carrying valid `{ id, winningFactId }` inputs (Finding #9).
-          const actions = txResult.attentionFacts.slice(0, 3).map((fact, idx) => {
-            const labelVal = fact.valueText ?? (fact.valueJson !== undefined ? JSON.stringify(fact.valueJson) : fact.objectId ?? "value");
-            return {
+        if (notifications && ownerInfo.recipients.length > 0 && txResult.attentionFacts.length >= 2) {
+          // Filter recipients to ONLY active non-guest members who currently hold unprotected read access
+          // to ALL competing sources so confidential conflicts never leak via attention notifications (Round 2).
+          const competingSources = txResult.attentionFacts.map((fact) => fact.sourceResource);
+          const requiredSourceKeys = [...new Set(competingSources.map(resourceKeyOf))];
+          const authorizedRecipients: string[] = [];
+          for (const recipientId of ownerInfo.recipients) {
+            let role: WorkspaceRole = "member";
+            if (memberships) {
+              const places = await memberships.of(recipientId).catch(() => []);
+              const found = places.find((p) => p.id === context.workspace);
+              if (!found || found.role === "guest") continue;
+              role = found.role;
+            }
+            const recipientContext: ExecutionContext = {
+              workspace: context.workspace,
+              role,
+              actor: { id: recipientId, name: recipientId, kind: "person" },
+              scopes: ["read"],
+              channel: "http",
+              requestId: context.requestId,
+            };
+            const readableForRecipient = await readableResourceKeys(recipientContext, competingSources);
+            if (requiredSourceKeys.every((key) => readableForRecipient.has(key))) {
+              authorizedRecipients.push(recipientId);
+            }
+          }
+          if (authorizedRecipients.length > 0) {
+            // Strictly content-free labels carrying valid `{ id, winningFactId }` inputs — NEVER embed fact values (Round 2).
+            const actions = txResult.attentionFacts.slice(0, 3).map((fact, idx) => ({
               id: `accept_${fact.id.slice(0, 12)}`,
-              label: `Accept: ${labelVal.slice(0, 48)}`,
+              label: `Accept option ${idx + 1}`,
               capability: knowledgeBitemporalCapabilities.resolveConflict.id,
               input: { id: txResult.conflict!.id, winningFactId: fact.id },
               fingerprint: `knowledge.conflict.resolve:${txResult.conflict!.id}:${fact.id}:${txResult.conflict!.updatedAt}`,
               primary: idx === 0,
               style: (idx === 0 ? "primary" : "outlined") as "primary" | "outlined",
-            };
-          });
-          await notifications.notify(context, {
-            recipients: ownerInfo.recipients,
-            includeActor: true,
-            app: "knowledge",
-            category: "review",
-            key: `knowledge.conflict:${txResult.conflict.id}`,
-            title: { id: "knowledge.notify.conflict.title", params: { predicate: txResult.conflict.predicate, entityType: txResult.conflict.entityType } },
-            body: { id: "knowledge.notify.conflict.body", params: { factKey: txResult.conflict.factKey, count: txResult.conflict.factIds.length } },
-            link: "/#/admin/knowledge",
-            resource: { type: "knowledge.conflict", id: txResult.conflict.id },
-            urgency: "normal",
-            attention: {
-              kind: "knowledge.conflict",
-              level: "P2",
-              decision: true,
-              account: `Conflicting knowledge values for ${txResult.conflict.entityType} (${txResult.conflict.predicate})`,
-              actions,
-              secondLevelLinks: [{ kind: "other", label: "Open Knowledge Conflicts", href: "/#/admin/knowledge" }],
-            },
-          }).catch(() => undefined);
+            }));
+            await notifications.notify(context, {
+              recipients: authorizedRecipients,
+              includeActor: authorizedRecipients.includes(context.actor.id),
+              app: "knowledge",
+              category: "review",
+              key: `knowledge.conflict:${txResult.conflict.id}`,
+              title: { id: "knowledge.notify.conflict.title", params: { predicate: txResult.conflict.predicate, entityType: txResult.conflict.entityType } },
+              body: { id: "knowledge.notify.conflict.body", params: { factKey: txResult.conflict.factKey, count: txResult.conflict.factIds.length } },
+              link: "/#/admin/knowledge",
+              resource: { type: "knowledge.conflict", id: txResult.conflict.id },
+              urgency: "normal",
+              attention: {
+                kind: "knowledge.conflict",
+                level: "P2",
+                decision: true,
+                account: `Conflicting knowledge values for ${txResult.conflict.entityType} (${txResult.conflict.predicate})`,
+                actions,
+                secondLevelLinks: [{ kind: "other", label: "Open Knowledge Conflicts", href: "/#/admin/knowledge" }],
+              },
+            }).catch(() => undefined);
+          }
         }
       }
 
@@ -995,30 +1025,36 @@ export function createBitemporalKnowledge({
     const existing = await store.getConflict(context.workspace, input.id);
     if (!existing) throw new WorkspaceError("not_found", "This knowledge conflict does not exist.");
     const admin = await isKnowledgeAdmin(context);
-    const isOwner = existing.assignedToOwnerId !== undefined && existing.assignedToOwnerId === context.actor.id;
+    const typeOwner = await isEntityTypeOwner(context, existing.entityType);
+    const isOwner = typeOwner || (existing.assignedToOwnerId !== undefined && existing.assignedToOwnerId === context.actor.id);
     if (!admin && !isOwner) {
       throw new WorkspaceError("forbidden", "Only the entity type owner or a knowledge administrator may resolve this conflict.");
     }
-    if (existing.status === "resolved") {
-      throw new WorkspaceError("conflict", "This knowledge conflict is already resolved.");
-    }
-    if (!input.winningFactId && !input.resolvedValue?.trim()) {
-      throw new WorkspaceError("invalid_input", "Choose winningFactId or supply resolvedValue to resolve this conflict.");
-    }
-    if (input.winningFactId && !existing.factIds.includes(input.winningFactId)) {
-      throw new WorkspaceError("invalid_input", "winningFactId must be one of the facts in this conflict.");
-    }
 
-    // Verify caller currently has read access to the competing active facts (Finding #2).
+    // Verify caller currently has read access to the competing sources BEFORE checking status or winningFactId
+    // so unauthorized callers never get a 400/409 state or existence oracle (Finding #2 / Round 2).
     const rawConflictFacts: StoredBitemporalFact[] = [];
     for (const fid of existing.factIds) {
       const f = await store.getFact?.(context.workspace, fid);
       if (f) rawConflictFacts.push(f);
     }
     const readableKeys = await readableResourceKeys(context, rawConflictFacts.map((f) => f.sourceResource));
-    const readableActive = rawConflictFacts.filter((f) => f.supersededAt === null && readableKeys.has(resourceKeyOf(f.sourceResource)));
+    const readableFacts = rawConflictFacts.filter((f) => readableKeys.has(resourceKeyOf(f.sourceResource)));
+    const readableActive = readableFacts.filter((f) => f.supersededAt === null);
+    if (readableFacts.length < 2) {
+      throw new WorkspaceError("forbidden", "Resolving a knowledge conflict requires current read access to the competing sources.");
+    }
+    if (existing.status === "resolved") {
+      throw new WorkspaceError("conflict", "This knowledge conflict is already resolved.");
+    }
     if (readableActive.length < 2) {
       throw new WorkspaceError("forbidden", "Resolving a knowledge conflict requires current read access to the competing sources.");
+    }
+    if (!input.winningFactId && !input.resolvedValue?.trim()) {
+      throw new WorkspaceError("invalid_input", "Choose winningFactId or supply resolvedValue to resolve this conflict.");
+    }
+    if (input.winningFactId && !existing.factIds.includes(input.winningFactId)) {
+      throw new WorkspaceError("invalid_input", "winningFactId must be one of the facts in this conflict.");
     }
     if (input.winningFactId) {
       const chosen = rawConflictFacts.find((f) => f.id === input.winningFactId);

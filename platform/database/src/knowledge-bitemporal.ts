@@ -467,8 +467,8 @@ export function bitemporalRepository(
             filters.push(`EXISTS (SELECT 1 FROM knowledge_passage_people person WHERE person.workspace_id=p.workspace_id AND person.passage_id=p.id AND person.person=${pk})`);
           } else {
             const peopleMatch = engine === "sqlite"
-              ? `EXISTS (SELECT 1 FROM json_each(v.passage, '$.people') je WHERE lower(CAST(je.value AS TEXT))=lower(${pk}))`
-              : `EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(v.passage::jsonb->'people', '[]'::jsonb)) je(val) WHERE lower(je.val)=lower(${pk}))`;
+              ? `json_type(v.passage, '$.people') = 'array' AND EXISTS (SELECT 1 FROM json_each(v.passage, '$.people') je WHERE lower(CAST(je.value AS TEXT))=lower(${pk}))`
+              : `EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(v.passage::jsonb->'people') = 'array' THEN v.passage::jsonb->'people' ELSE '[]'::jsonb END) je(val) WHERE lower(je.val)=lower(${pk}))`;
             filters.push(peopleMatch);
           }
         }
@@ -702,7 +702,8 @@ export function bitemporalRepository(
           const isTargetEntity = String(row.entity_id) === personEntityId || String(row.entity_id) === userId;
           const isOwner = row.assigned_to_owner_id != null && String(row.assigned_to_owner_id) === userId;
           const isResolver = row.resolved_by != null && String(row.resolved_by) === userId;
-          const mentionsErased = isTargetEntity || remaining.length !== factIds.length || isOwner || isResolver;
+          const isWinningErased = row.resolved_winning_fact_id != null && erasedFactIds.has(String(row.resolved_winning_fact_id));
+          const mentionsErased = isTargetEntity || remaining.length !== factIds.length || isOwner || isResolver || isWinningErased;
           if (!mentionsErased) continue;
           if (isTargetEntity || remaining.length < 2) {
             await tx.write("DELETE FROM knowledge_conflicts WHERE workspace_id=$1 AND id=$2", [workspace, conflictId]);
@@ -716,9 +717,12 @@ export function bitemporalRepository(
           } else {
             const nextOwner = isOwner ? null : (row.assigned_to_owner_id != null ? String(row.assigned_to_owner_id) : null);
             const nextResolver = isResolver ? null : (row.resolved_by != null ? String(row.resolved_by) : null);
+            const nextWinning = isWinningErased
+              ? null
+              : (row.resolved_winning_fact_id != null ? String(row.resolved_winning_fact_id) : null);
             await tx.write(
-              "UPDATE knowledge_conflicts SET fact_ids_json=$3, assigned_to_owner_id=$4, resolved_by=$5 WHERE workspace_id=$1 AND id=$2",
-              [workspace, conflictId, JSON.stringify(remaining), nextOwner, nextResolver],
+              "UPDATE knowledge_conflicts SET fact_ids_json=$3, assigned_to_owner_id=$4, resolved_by=$5, resolved_winning_fact_id=$6 WHERE workspace_id=$1 AND id=$2",
+              [workspace, conflictId, JSON.stringify(remaining), nextOwner, nextResolver, nextWinning],
             );
             conflictsCleaned += 1;
           }

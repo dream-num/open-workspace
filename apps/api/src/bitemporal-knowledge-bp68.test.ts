@@ -497,13 +497,20 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(globexConflict.assignedToOwnerId, "carol");
     assert.deepEqual(globexConflict.facts.map((f) => f.value).sort(), ["2026-11-01", "2026-12-01"]);
 
-    const carolAttention = await call<{ items: { kind: string; level: string; actions?: { capability: string; input?: Record<string, unknown> }[] }[] }>("notifications.attention.list", {}, carol);
+    const carolAttention = await call<{ items: { kind: string; level: string; title?: string; body?: string; actions?: { label?: string; capability: string; input?: Record<string, unknown> }[] }[] }>("notifications.attention.list", {}, carol);
     const conflictAttention = carolAttention.items.find((item) => item.kind === "knowledge.conflict" && item.level === "P2");
     assert.ok(conflictAttention, `Expected P2 knowledge.conflict attention item for Carol, got: ${JSON.stringify(carolAttention.items)}`);
     assert.ok(
       conflictAttention.actions?.length && conflictAttention.actions.every((a) => a.capability === "knowledge.conflict.resolve" && typeof a.input?.winningFactId === "string"),
       `Expected valid candidate-specific winningFactId actions, got: ${JSON.stringify(conflictAttention.actions)}`,
     );
+    assert.deepEqual(
+      conflictAttention.actions!.map((a) => a.label),
+      conflictAttention.actions!.map((_, idx) => `Accept option ${idx + 1}`),
+      "P2 conflict attention action labels must be strictly content-free",
+    );
+    assert.equal(JSON.stringify(conflictAttention).includes("2026-11-01"), false, "Attention item must never embed fact values");
+    assert.equal(JSON.stringify(conflictAttention).includes("2026-12-01"), false, "Attention item must never embed fact values");
 
     // Answer & search cite BOTH conflicting values and sources until resolved!
     await stub.says({
@@ -781,7 +788,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, bob);
     assert.equal(viewerRecord.status, 403);
 
-    // Editor Bob cannot tag another user via principalId.
+    // Editor Bob cannot tag another user via principalId, subject.principal, or object.principal.
     const spoofPrincipal = await capability("knowledge.fact.record", {
       subject: { type: "Topic", id: "t-bob" },
       predicate: "note",
@@ -790,6 +797,20 @@ for (const engine of ["sqlite", "postgres"] as const) {
       source: { workspace: "default", type: "drive.file", id: bobOwned.id },
     }, bob);
     assert.equal(spoofPrincipal.status, 403);
+    const spoofSubjectPrincipal = await capability("knowledge.fact.record", {
+      subject: { type: "Person", principal: "ada" },
+      predicate: "note",
+      value: "spoofed-subject",
+      source: { workspace: "default", type: "drive.file", id: bobOwned.id },
+    }, bob);
+    assert.equal(spoofSubjectPrincipal.status, 403);
+    const spoofObjectPrincipal = await capability("knowledge.fact.record", {
+      subject: { type: "Topic", id: "t-bob-obj" },
+      predicate: "assignedTo",
+      object: { type: "Person", principal: "ada" },
+      source: { workspace: "default", type: "drive.file", id: bobOwned.id },
+    }, bob);
+    assert.equal(spoofObjectPrincipal.status, 403);
 
     // Ada records a confidential fact backed by adaSecret.
     const secretKey = "Project:topsecret:dealPrice";
@@ -846,10 +867,22 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(bobList.facts[0].conflictGroupId, undefined);
     assert.equal(bobList.conflicts.length, 0);
 
-    // --- Finding #2: Admin without source access sees ZERO hidden conflicts; delegated app without administer cannot resolve ---
-    // Hedy (admin) has NO read access to adaSecret or bobOwned -> sees ZERO conflicts in queue!
+    // --- Finding #2 + Round 2: Admin without source access sees ZERO hidden conflicts & ZERO leaked attention notifications ---
+    // Hedy (admin) has NO read access to adaSecret or bobOwned -> sees ZERO conflicts in queue AND ZERO notifications/values!
     const hedyConflicts = await call<ConflictListResult>("knowledge.conflict.list", { status: "open" }, hedy);
     assert.equal(hedyConflicts.conflicts.some((c) => c.factKey === secretKey), false);
+    const hedyAttention = await call<{ items: Record<string, unknown>[] }>("notifications.attention.list", { status: "all" }, hedy);
+    assert.equal(hedyAttention.items.some((item) => item.kind === "knowledge.conflict"), false, "Admin without source access must not receive conflict attention notifications");
+    assert.equal(JSON.stringify(hedyAttention).includes("$999M_CONFIDENTIAL"), false, "Confidential fact value must NEVER leak into attention notifications");
+    assert.equal(JSON.stringify(hedyAttention).includes("$10M_GUESS"), false, "Confidential fact value must NEVER leak into attention notifications");
+
+    // Ada (who has NO read access to bobOwned yet) and Bob (who has NO read access to adaSecret) also receive ZERO leaked conflict notifications!
+    const adaAttentionBeforeShare = await call<{ items: Record<string, unknown>[] }>("notifications.attention.list", { status: "all" }, ada);
+    assert.equal(JSON.stringify(adaAttentionBeforeShare).includes("$10M_GUESS"), false);
+    assert.equal(JSON.stringify(adaAttentionBeforeShare).includes(secretKey), false);
+    const bobAttention = await call<{ items: Record<string, unknown>[] }>("notifications.attention.list", { status: "all" }, bob);
+    assert.equal(JSON.stringify(bobAttention).includes("$999M_CONFIDENTIAL"), false);
+    assert.equal(JSON.stringify(bobAttention).includes(secretKey), false);
 
     // Grant Ada read access to bobOwned so Ada sees the open conflict, then verify delegated non-admin app cannot resolve it!
     await call("drive.access.grant", { id: bobOwned.id, subject: { kind: "user", id: "ada" }, role: "viewer" }, bob);
@@ -857,9 +890,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const secretConflict = adaConflicts.conflicts.find((c) => c.factKey === secretKey);
     assert.ok(secretConflict, "Ada who can read both sources sees the open conflict");
 
-    // Hedy (admin without read access to sources) is forbidden from resolving!
+    // Hedy (admin without read access to sources) is forbidden from resolving — even with a bogus winningFactId (no 400 oracle)!
     const hedyResolve = await capability("knowledge.conflict.resolve", { id: secretConflict.id, winningFactId: adaSecretFact.fact.id }, hedy);
     assert.equal(hedyResolve.status, 403);
+    const hedyResolveBogus = await capability("knowledge.conflict.resolve", { id: secretConflict.id, winningFactId: "not-a-member-fact-id" }, hedy);
+    assert.equal(hedyResolveBogus.status, 403);
 
     // Delegated app WITHOUT administer permission cannot resolve!
     const delegatedResolve = await capability("knowledge.conflict.resolve", { id: secretConflict.id, winningFactId: adaSecretFact.fact.id }, adaNonAdminApp);
@@ -877,6 +912,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, bob);
     const afterAgree = await call<ConflictListResult>("knowledge.conflict.list", { status: "open" }, ada);
     assert.equal(afterAgree.conflicts.some((c) => c.id === secretConflict.id), false);
+
+    // Even after the conflict is resolved, Hedy (without source read access) still receives 403 (no 409 state oracle)!
+    const hedyResolveAfterClosed = await capability("knowledge.conflict.resolve", { id: secretConflict.id, winningFactId: adaSecretFact.fact.id }, hedy);
+    assert.equal(hedyResolveAfterClosed.status, 403);
 
     // --- Finding #3: Uniform hiding on knowledge.fact.history({ factId }) for unreadable fact ---
     const bobProbe = await call<FactHistoryResult>("knowledge.fact.history", { factId: adaSecretFact.fact.id }, bob);

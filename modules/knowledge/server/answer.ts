@@ -185,6 +185,14 @@ export function knowledgeAnswers(
         };
       }
 
+      // Prioritize passages backed by active bitemporal facts valid at `(validAt, knownAt)` so temporal policy answers cite the authoritative source first.
+      if (facts.length > 0 && passages.length > 1) {
+        const activeFactResources = new Set(facts.flatMap(f => f.sources.map(s => resourceKeyOf(s.resource))));
+        const preferred = passages.filter(p => activeFactResources.has(resourceKeyOf(p.resource)));
+        const rest = passages.filter(p => !activeFactResources.has(resourceKeyOf(p.resource)));
+        if (preferred.length > 0) passages = [...preferred, ...rest];
+      }
+
       // Ensure conflicting facts or bitemporal-only facts have grounded, access-checked passages for each readable source.
       const syntheticPassages: KnowledgePassage[] = [];
       if (conflictingFacts.length > 0) {

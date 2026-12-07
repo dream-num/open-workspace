@@ -84,13 +84,19 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
       const saved = await metadata(resource);
       if (!saved) return;
       const { file, places, shielded, provider, native, version, mediaType, stamp, revision } = saved;
+      const fileVersions = await store.fileVersions(resource.workspace, file.id);
+      const latestVersion = fileVersions.reduce<typeof fileVersions[number] | undefined>(
+        (best, cur) => (!best || cur.versionNumber > best.versionNumber ? cur : best),
+        undefined,
+      );
+      const documentVersion = latestVersion?.id ?? String(contentRevision(file));
       const scope = createHash("sha256").update(JSON.stringify([projectionVersion, file.kind, file.name, file.owner, places.map(place => place.id)])).digest("hex");
       const checkpoint = provider && native !== undefined ? JSON.stringify([scope, native]) : undefined;
       if (provider && native !== undefined && previousCheckpoint && checkpoint) {
         const from = previousRevision(previousCheckpoint, scope);
         if (from !== undefined) {
           const delta = from === native ? { keys: [], passages: [] } : await provider.changes?.(resource, from, native);
-          if (delta) return { resource, places, revision, updatedAt: file.modifiedAt, passages: delta.passages, checkpoint, changedKeys: delta.keys };
+          if (delta) return { resource, places, revision, documentVersion, updatedAt: file.modifiedAt, passages: delta.passages, checkpoint, changedKeys: delta.keys };
         }
       }
       // Only the snapshot fallback needs the potentially large Drive blob. Read it with its catalog revision.
@@ -113,7 +119,7 @@ export function drivePassages(store: FilesRepository, access: FilesAccess, sourc
         }));
       }
       passages.unshift({ key: "name", anchor: { kind: "file" }, language: "und", text: file.name });
-      return { resource, places, revision, documentVersion: revision, updatedAt: file.modifiedAt, passages, checkpoint };
+      return { resource, places, revision, documentVersion, updatedAt: file.modifiedAt, passages, checkpoint };
     },
     async retainedVersions(context, resources) {
       const result = new Map<string, ReadonlySet<string> | "all">();

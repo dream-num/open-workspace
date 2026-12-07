@@ -430,7 +430,7 @@ export function bitemporalRepository(
         "p.workspace_id=$1",
         "COALESCE(p.version_valid_from, m.passage_updated_at, 0) <= $2",
         "(p.version_valid_to IS NULL OR $2 < p.version_valid_to)",
-        "p.recorded_at <= $3",
+        "COALESCE(p.version_valid_from, m.passage_updated_at, 0) <= $3",
         query.field ? `p.field=${liveBind(query.field)}` : "p.field<>'formula'",
       ];
       if (query.module) liveFilters.push(`p.module=${liveBind(query.module)}`);
@@ -522,8 +522,9 @@ export function bitemporalRepository(
         purgedFilters.push(`EXISTS (SELECT 1 FROM knowledge_places l WHERE l.workspace_id=v.workspace_id AND l.resource_key=v.resource_key AND l.place=${purgedBind(resourceKey(query.place))})`);
       }
       const purgedRows = await sql.rows(
-        `SELECT DISTINCT v.resource_key FROM knowledge_passage_versions v
+        `SELECT v.resource_key FROM knowledge_passage_versions v
          WHERE ${purgedFilters.join(" AND ")}
+         GROUP BY v.resource_key
          ORDER BY ${cOrd("v.resource_key")} ASC LIMIT 100`,
         purgedArgs,
       );

@@ -34,6 +34,11 @@ import { IDENTITY } from "@open-workspace/server-core/identity";
 import { LEARNING_CAPTURE, LEARNING_GOVERNANCE } from "@open-workspace/server-core/learning";
 import { PENDING_CHANGES_PORT, PENDING_CHANGES_REPOSITORY, PENDING_CHANGE_WORKTREE_PORT } from "@open-workspace/server-core/pending-changes";
 import { pendingChangeEvents } from "@open-workspace/core/pending-changes";
+import { aiFeedbackEvents } from "@open-workspace/core/ai-feedback";
+import { AI_FEEDBACK_PORT } from "@open-workspace/server-core/ai-feedback";
+import { CALENDAR_OOO_PORT } from "@open-workspace/server-core/approvals";
+import { BITEMPORAL_KNOWLEDGE_PORT } from "@open-workspace/server-core/knowledge";
+import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
@@ -97,6 +102,8 @@ import { copilotImageEvents, copilotImageFeatureDeclaration, copilotImageUseDecl
 import { createCopilotDecks } from "./decks.ts";
 import { createAppsStatus } from "./apps-status.ts";
 import { createPendingChangesService, pendingChangeSettings } from "./pending-changes.ts";
+import { AI_FEEDBACK_REPOSITORY, memoryAiFeedback } from "./feedback-repository.ts";
+import { createAiFeedbackService } from "./feedback.ts";
 
 /*
  * Copilot, the workspace's own assistant beside every app (C1; docs/design/copilot.md). It takes what a person has
@@ -176,8 +183,8 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [SECRETS, ADMIN_PRIVILEGES, EMERGENCY_STOP_PORT, LEARNING_CAPTURE, { ...LEARNING_GOVERNANCE, lookup: "on-use" }, PENDING_CHANGES_REPOSITORY, { ...PENDING_CHANGE_WORKTREE_PORT, lookup: "on-use" }, { ...TRUSTED_DOMAINS, lookup: "on-use" }, PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...CALL_ATTENDEE_NOTES, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, FILE_LABELS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY, REGION_POLICY, { ...DATA_NODES_PORT, lookup: "on-use" }, { ...OUTSIDE_CONNECTIONS_PORT, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, ATTENDEE_NOTES_DELIVERY, PLACE_MEMORY, PENDING_CHANGES_PORT],
-    setup: [agentStep], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions, ...placeMemoryEvents, ...gemEvents, ...researchEvents, ...briefingEvents, ...copilotImageEvents, ...scheduledActionEvents, ...pendingChangeEvents],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [SECRETS, ADMIN_PRIVILEGES, EMERGENCY_STOP_PORT, LEARNING_CAPTURE, { ...LEARNING_GOVERNANCE, lookup: "on-use" }, PENDING_CHANGES_REPOSITORY, { ...PENDING_CHANGE_WORKTREE_PORT, lookup: "on-use" }, AI_FEEDBACK_REPOSITORY, { ...CALENDAR_OOO_PORT, lookup: "on-use" }, { ...BITEMPORAL_KNOWLEDGE_PORT, lookup: "on-use" }, { ...MINIMUM_GROUP_SIZE, lookup: "on-use" }, { ...TRUSTED_DOMAINS, lookup: "on-use" }, PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...CALL_ATTENDEE_NOTES, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, AUDIT_LOG, EVENTS, DOCUMENTS, FILE_LABELS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY, REGION_POLICY, { ...DATA_NODES_PORT, lookup: "on-use" }, { ...OUTSIDE_CONNECTIONS_PORT, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, ATTENDEE_NOTES_DELIVERY, PLACE_MEMORY, PENDING_CHANGES_PORT, AI_FEEDBACK_PORT],
+    setup: [agentStep], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions, ...placeMemoryEvents, ...gemEvents, ...researchEvents, ...briefingEvents, ...copilotImageEvents, ...scheduledActionEvents, ...pendingChangeEvents, ...aiFeedbackEvents],
     privileges: [
       {
         id: "copilot.agents.manage",
@@ -224,6 +231,23 @@ export const copilot: ServerModule = {
           { role: "manager", coreRole: "manager", description: "Review and resolve prompt-injection flags across the organization." },
         ],
       },
+      {
+        resourceKind: "copilot.feedback",
+        label: "AI output feedback",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "View own submitted AI feedback or aggregate organization feedback metrics." },
+          { role: "editor", coreRole: "editor", description: "Submit or delete own AI output feedback and preferences." },
+          { role: "manager", coreRole: "manager", description: "Curate feedback evaluation candidates and review aggregate organization feedback stats." },
+        ],
+      },
+      {
+        resourceKind: "copilot.feedback_request",
+        label: "AI feedback request",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "Receive or inspect targeted Level 3 AI feedback requests." },
+          { role: "manager", coreRole: "manager", description: "Create and stop time-boxed Level 3 AI feedback requests." },
+        ],
+      },
     ],
     attentionKinds: [
       {
@@ -256,6 +280,20 @@ export const copilot: ServerModule = {
         decision: false,
         p0Criteria: "Only P0 when blocking a critical scheduled operational routine.",
         description: "Notice that a background Workspace Agent routine failed or exhausted its budget.",
+      },
+      {
+        id: "copilot.feedback.spike",
+        defaultLevel: "P2",
+        decision: false,
+        p0Criteria: "Never P0; weekly quality spike notice routed to AI learning administrators when bad feedback doubles.",
+        description: "Notice that a task, skill, or knowledge source experienced a doubled bad feedback rate over the past week.",
+      },
+      {
+        id: "copilot.feedback.resolved",
+        defaultLevel: "P3",
+        decision: false,
+        p0Criteria: "Never P0; one-time aggregate resolution update when a promoted AI release addresses reported issues.",
+        description: "One-time aggregate update informing reporters that a promoted AI release fixed issues they reported.",
       },
     ],
     models: [{
@@ -308,7 +346,7 @@ export const copilot: ServerModule = {
       description: "Runs an appointed Workspace Agent in a live call so it takes turns, answers questions from shared sources and speaks through the call's voice.",
     }, copilotImageFeatureDeclaration], { "zh-CN": featuresZhCN }),
   },
-  async start({ app, allow, config, isOn }, services) {
+  async start({ app, allow, config, isOn, now: contextNow }, services) {
     registerFaceImages(app, config.trustedProxies ?? []);
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("copilot", new URL("../skills/", import.meta.url));
@@ -407,11 +445,29 @@ export const copilot: ServerModule = {
     // Unified X6/X8 outside connections (V.1-V.6), Gems, research reports, daily spoken briefings, image generation/editing, deck creation and connected apps overview.
     const outsideConnections = () => services.find(OUTSIDE_CONNECTIONS_PORT);
     const fileLabels = services.find(FILE_LABELS);
-    const gems = createGems({ repository, models, documents: services.find(DOCUMENTS), fileLabels, connectors: outsideConnections, events });
-    const research = createResearch({ repository, registry, models, documents: services.find(DOCUMENTS), fileLabels, connectors: outsideConnections, events });
-    const briefings = createBriefings({ repository, registry, models, connectors: outsideConnections, events });
-    const copilotImages = createCopilotImages({ models, events });
-    const copilotDecks = createCopilotDecks({ registry, models, connectors: outsideConnections });
+    const time = services.find(TIME) ?? createTimeService();
+    const feedbackClock = () => (contextNow ? contextNow() : epochMilliseconds(time.now()));
+    const aiFeedback = createAiFeedbackService({
+      repository: services.find(AI_FEEDBACK_REPOSITORY) ?? memoryAiFeedback(),
+      copilotRepository: repository,
+      models,
+      learningCapture: () => services.find(LEARNING_CAPTURE),
+      bitemporalKnowledge: () => services.find(BITEMPORAL_KNOWLEDGE_PORT),
+      calendarOoo: () => services.find(CALENDAR_OOO_PORT),
+      memberships,
+      minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE),
+      adminPrivileges: services.find(ADMIN_PRIVILEGES),
+      notifications,
+      events,
+      audit: services.find(AUDIT_LOG),
+      now: feedbackClock,
+    });
+    services.provide(AI_FEEDBACK_PORT, aiFeedback.port);
+    const gems = createGems({ repository, models, documents: services.find(DOCUMENTS), fileLabels, connectors: outsideConnections, events, aiFeedback: aiFeedback.port });
+    const research = createResearch({ repository, registry, models, documents: services.find(DOCUMENTS), fileLabels, connectors: outsideConnections, events, aiFeedback: aiFeedback.port });
+    const briefings = createBriefings({ repository, registry, models, connectors: outsideConnections, events, aiFeedback: aiFeedback.port });
+    const copilotImages = createCopilotImages({ models, events, aiFeedback: aiFeedback.port });
+    const copilotDecks = createCopilotDecks({ registry, models, connectors: outsideConnections, aiFeedback: aiFeedback.port });
     const appsStatus = createAppsStatus({ registry, models, configuration, connectors: outsideConnections });
     let runsRef: ReturnType<typeof createRuns> | undefined;
     const pendingChanges = createPendingChangesService({
@@ -431,7 +487,6 @@ export const copilot: ServerModule = {
     services.provide(PENDING_CHANGES_PORT, pendingChanges.port);
     const tasks = services.find(TASKS);
     // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
-    const time = services.find(TIME) ?? createTimeService();
     const work = createWork({ repository, registry, models, configuration, agents, ensureConversationAgent: agents.ensure, tasks, events, notifications, memberships, time, emergencyStop: services.find(EMERGENCY_STOP_PORT), pendingChanges: pendingChanges.port, documents: services.find(DOCUMENTS), minutes: () => services.find(MEETING_MINUTES_SOURCE), localize: services.find(LOCALIZATION)?.resolve, ...(requests ? { requests } : {}) });
     // The skills people write (WA6): files in Drive, chosen for each run, and applied by flows through SKILLS.
     const skills = createSkills({ repository, documents: services.find(DOCUMENTS), authorization, registry, configuration, models, events, draftUse: CHAT_USE });
@@ -447,7 +502,7 @@ export const copilot: ServerModule = {
     const runs = createRuns({
       voiceFiles: recordings,
       repository, registry, provider: piProvider(models), learningCapture: services.find(LEARNING_CAPTURE), learningGovernance: () => services.find(LEARNING_GOVERNANCE), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents,
-      tasks, audit: services.find(AUDIT_LOG), ...(requests ? { requests } : {}), pendingChanges: pendingChanges.port, taskModel: (context) => models.available(CHAT_USE, context),
+      tasks, audit: services.find(AUDIT_LOG), ...(requests ? { requests } : {}), pendingChanges: pendingChanges.port, aiFeedback: aiFeedback.port, taskModel: (context) => models.available(CHAT_USE, context),
       work, backgroundProvider: piProvider(work.budgeted), skills, serverSkills: services.find(SERVER_SKILLS), adminPrivileges: services.find(ADMIN_PRIVILEGES), time,
       // A run that answers where others hear or read it reads through the audience of its place (AX2) and that place's memory (AX3).
       audiences: () => services.find(AUDIENCES), audienceAnswers: () => services.find(AUDIENCE_ANSWERS), documents: services.find(DOCUMENTS), fileLabels, placeMemory: placeMemory.port, dataNodes: () => services.find(DATA_NODES_PORT),
@@ -552,6 +607,7 @@ export const copilot: ServerModule = {
       emergencyStop: services.find(EMERGENCY_STOP_PORT),
       minutes: () => services.find(MEETING_MINUTES_SOURCE),
       meetingInfo: () => services.find(CALL_MEETING_INFO),
+      aiFeedback: aiFeedback.port,
     });
     const daily = dailyReportCapabilities({ registry, repository, work, policy, time, memberships, documents: services.find(DOCUMENTS), chat: () => services.find(PERSONAL_REPORT_CHAT) });
     const scheduledActions = scheduledActionCapabilities({ registry, configuration, models, policy, agents, events });
@@ -666,7 +722,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...placeMemoryCapabilities(placeMemory), ...gems.capabilities, ...research.capabilities, ...briefings.capabilities, ...copilotImages.capabilities, ...copilotDecks, ...appsStatus, ...pendingChanges.capabilities, finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...secretary, ...daily, ...scheduledActions, ...meetingPrep, ...distribution, ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
+      capabilities: [...(recordings ? recordedMessageCapabilities(recordings, models, registry, runs) : []), mailHistory({ registry, models, authorization, use: CHAT_USE }), ...copilotCapabilities({ calls: services.find(CALLS), media: services.find(CALL_EXITS), runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...placeMemoryCapabilities(placeMemory), ...gems.capabilities, ...research.capabilities, ...briefings.capabilities, ...copilotImages.capabilities, ...copilotDecks, ...appsStatus, ...pendingChanges.capabilities, ...aiFeedback.capabilities, finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...secretary, ...daily, ...scheduledActions, ...meetingPrep, ...distribution, ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: async () => { if (sweeping) clearInterval(sweeping); await runs.close(); },
     };

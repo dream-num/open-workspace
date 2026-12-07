@@ -4,6 +4,7 @@ import { platformAgentRunTask, platformAgentRunTaskSchema, type PlatformAgentRun
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { AGENT_RUNS } from "@open-workspace/server-core/agent-runs";
+import { AI_FEEDBACK_PORT } from "@open-workspace/server-core/ai-feedback";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { askedInPerson, CAPABILITIES, contextFor, fingerprintOf } from "@open-workspace/server-core/capabilities";
@@ -24,7 +25,7 @@ import { stopWaitingRun } from "./chat-platform-task-page.ts";
 import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
 
-export const platformAgentRunServices = [AGENT_RUNS, AGENT_ACCOUNTS, INSIDE_AGENT_FEED, MEMBERSHIPS, CONFIGURATION];
+export const platformAgentRunServices = [AGENT_RUNS, AGENT_ACCOUNTS, INSIDE_AGENT_FEED, MEMBERSHIPS, CONFIGURATION, { ...AI_FEEDBACK_PORT, lookup: "on-use" as const }];
 const verifiedMention = Symbol("received platform mention");
 const signedOnly = "Only Identity's signed mention hand-over can start this task.";
 
@@ -113,7 +114,7 @@ export function registerPlatformAgentRuns(server: ServerContext, services: Servi
       const hours = await settings?.value<number>(platformTaskInputHours.key, { organization: context.workspace }) ?? platformTaskInputHours.default;
       try {
         await reportPlatformRun(runs, run, tasks, store, grants, now, original.row.id, connector, original.mention, server.config.url, hours * 3_600_000,
-          agents, services.find(INSIDE_AGENT_FEED)?.identity);
+          agents, services.find(INSIDE_AGENT_FEED)?.identity, () => services.find(AI_FEEDBACK_PORT));
       } catch (error) {
         if (error instanceof RetryLater || !sendPrivate || !connector.supports.privateReplies) throw error;
         // Only a still-linked speaker whose item ended during this run receives a private consent notice.

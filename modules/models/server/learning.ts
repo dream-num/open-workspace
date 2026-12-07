@@ -26,6 +26,7 @@ import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import { createZipArchive } from "@open-workspace/server-core/data-export";
 import type { Events } from "@open-workspace/server-core/events";
 import type { KnowledgeErasurePort } from "@open-workspace/server-core/knowledge";
+import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type {
   LearningCapturePort, LearningGovernancePort, LearningS3Uploader, OntologyInfoPort,
   RecordAiOutcomeInput, RecordCaptureResult, RecordTrajectoryInput,
@@ -90,6 +91,7 @@ export interface LearningServiceOptions {
   ontology?: () => OntologyInfoPort | undefined;
   governance?: LearningGovernancePort;
   knowledgeErasure?: () => KnowledgeErasurePort | undefined;
+  aiFeedback?: () => AiFeedbackPort | undefined;
   blobs?: BlobStores;
   s3Uploader?: LearningS3Uploader;
   declaredUses?: ReadonlyMap<string, DeclaredUse>;
@@ -792,6 +794,22 @@ export function createLearningService(options: LearningServiceOptions): Learning
     recordAiOutcome: (context, input: RecordAiOutcomeInput) => recordCaptureInternal(context, "ai_outcome", input),
     recordTrajectory: (context, input: RecordTrajectoryInput) => recordCaptureInternal(context, "trajectory", input),
     markSourceDeleted: (workspace, resourceType, resourceId) => repository.markSourceDeleted(workspace, resourceType, resourceId),
+    deleteCapture: (workspace, captureId) => repository.atomically(async (store) => {
+      const samplesRemoved = await store.deleteSamplesByCapture?.(workspace, captureId) ?? 0;
+      const captureDeleted = await store.deleteCapture?.(workspace, captureId) ?? false;
+      return { captureDeleted, samplesRemoved };
+    }),
+    canStoreContent: async (workspace, userId, app) => {
+      const [effective, optOut, erased] = await Promise.all([
+        resolveEffectivePolicy(workspace, userId, app),
+        repository.getOptOut(workspace, userId),
+        repository.isUserErased(workspace, userId),
+      ]);
+      if (erased || optOut?.structureOptOut || optOut?.contentOptOut) return false;
+      return effective.contentCapture;
+    },
+    hasSignalForSource: async (workspace, userId, sourceResourceId) =>
+      await repository.hasCaptureForSource?.(workspace, userId, sourceResourceId) ?? false,
   };
 
   async function buildEmployeeNotice(context: ExecutionContext): Promise<LearningEmployeeNotice> {
@@ -1398,6 +1416,11 @@ export function createLearningService(options: LearningServiceOptions): Learning
           }
         }
 
+        // Remove any unexported/derived release samples referencing this contributor's captures before purging raw captures (BP69 X.6).
+        const userCaptures = await store.listCaptures(context.workspace, { userId: targetUser, limit: 5000 });
+        if (userCaptures.length > 0) {
+          await store.deleteSamplesByCaptures?.(context.workspace, userCaptures.map((c) => c.id));
+        }
         const capturesPurged = await store.deleteCapturesByUser(context.workspace, targetUser);
         await store.putOptOut({
           workspace: context.workspace,
@@ -1432,6 +1455,9 @@ export function createLearningService(options: LearningServiceOptions): Learning
       await options.knowledgeErasure?.()?.erasePerson(context, targetUser, {
         ...(input.reason ? { reason: input.reason } : { reason: "Learning data erasure" }),
       });
+
+      // BP69 X.6: Erasure removes ALL AI output feedback records, prompts, and candidate eval cases for this person across every dataset.
+      await options.aiFeedback?.()?.purgeUserFeedback(context.workspace, targetUser);
 
       if (record.exportedReleases.length > 0 && notifications && memberships?.administrators) {
         const admins = await memberships.administrators(context.workspace).catch(() => []);

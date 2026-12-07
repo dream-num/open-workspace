@@ -57,6 +57,12 @@ export interface LearningCapturePort {
   recordAiOutcome(context: ExecutionContext, input: RecordAiOutcomeInput): Promise<RecordCaptureResult>;
   recordTrajectory(context: ExecutionContext, input: RecordTrajectoryInput): Promise<RecordCaptureResult>;
   markSourceDeleted(workspace: string, resourceType: string, resourceId: string): Promise<number>;
+  /** Deletes one linked capture row and any derived unexported release samples (BP69 X.6 feedback deletion). */
+  deleteCapture?(workspace: string, captureId: string): Promise<{ captureDeleted: boolean; samplesRemoved: number }>;
+  /** Checks whether BP54 layered content capture is currently enabled for `(workspace, userId, app)` without opt-out or erasure. */
+  canStoreContent?(workspace: string, userId: string, app: string): Promise<boolean>;
+  /** Returns true when `userId` already recorded a learning capture (e.g. edit/discard/accept) for `sourceResourceId` (BP69 X.1 Level 3 suppression). */
+  hasSignalForSource?(workspace: string, userId: string, sourceResourceId: string): Promise<boolean>;
 }
 
 export const LEARNING_CAPTURE = token<LearningCapturePort>(

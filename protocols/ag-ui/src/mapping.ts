@@ -17,6 +17,8 @@ import type { RunEvent } from "@open-workspace/copilot-contracts";
 
 /** The AG-UI version this adapter speaks, as its package declares it. */
 export const AG_UI_PROTOCOL = PROTOCOL_VERSION;
+/** Custom AG-UI event name carrying AI output feedback events (BP69 X.3). */
+export const AG_UI_FEEDBACK_EVENT = "open_workspace.feedback";
 
 /** What one stream of AG-UI events has said so far, so that each message is opened once and closed once. */
 export interface MappingState {
@@ -97,6 +99,14 @@ export function toAgUi(event: RunEvent, state: MappingState): Out[] {
           }],
         },
       }];
+    case "feedback.submitted":
+      return [toAgUiFeedbackEvent({
+        feedbackId: event.feedbackId,
+        outputId: event.outputId,
+        verdict: event.verdict,
+        ...(event.reasons?.length ? { reasons: event.reasons } : {}),
+        ...(event.channel ? { channel: event.channel } : {}),
+      }, at)];
     case "run.finished":
       if (event.state === "failed") return [...closeOpen(state, at), { type: EventType.RUN_ERROR, message: event.error ?? "The run failed.", timestamp: at }];
       return [...closeOpen(state, at), { type: EventType.RUN_FINISHED, threadId: state.threadId, runId: state.runId, outcome: { type: event.state === "cancelled" ? "cancelled" : "success" }, timestamp: at }];
@@ -104,6 +114,25 @@ export function toAgUi(event: RunEvent, state: MappingState): Out[] {
       // Answers, steering and Copilot's own states have no event of AG-UI's: the stream shows what follows from them.
       return [];
   }
+}
+
+/** Maps an AI output feedback submission to an AG-UI 1.0 `EventType.CUSTOM` (`open_workspace.feedback`) event (BP69 X.3). */
+export function toAgUiFeedbackEvent(
+  feedback: { feedbackId: string; outputId: string; verdict: "good" | "bad" | "problem"; reasons?: string[]; channel?: string },
+  timestamp: number,
+): Out {
+  return {
+    type: EventType.CUSTOM,
+    name: AG_UI_FEEDBACK_EVENT,
+    value: {
+      feedbackId: feedback.feedbackId,
+      outputId: feedback.outputId,
+      verdict: feedback.verdict,
+      ...(feedback.reasons?.length ? { reasons: feedback.reasons } : {}),
+      ...(feedback.channel ? { channel: feedback.channel } : {}),
+    },
+    timestamp,
+  };
 }
 
 /** Whether an AG-UI event ends the stream it is in. */

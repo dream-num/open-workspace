@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
@@ -5,6 +6,7 @@ import { MAX_IMAGE_PROMPT_CHARS } from "@open-workspace/core/outside-connections
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import { imageShapes, type ImageShape, type ModelFeatureDeclaration, type ModelService, type ModelUseDeclaration } from "@open-workspace/server-core/models";
+import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 
 /*
  * Standard image generation and editing in Copilot (BP29; COP-BP-007).
@@ -105,11 +107,11 @@ function validateSourceImageBase64(data: string | undefined): void {
   }
 }
 
-export function createCopilotImages(options: { models: ModelService; events?: Events }): {
+export function createCopilotImages(options: { models: ModelService; events?: Events; aiFeedback?: Pick<AiFeedbackPort, "registerOutput"> }): {
   capabilities: Capability[];
   events: EventDefinition[];
 } {
-  const { models, events } = options;
+  const { models, events, aiFeedback } = options;
   const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"], availability?: Capability<Input>["availability"]) =>
     ({ definition, run, ...(availability ? { availability } : {}) }) as Capability;
 
@@ -118,6 +120,7 @@ export function createCopilotImages(options: { models: ModelService; events?: Ev
     required: ["mode", "mediaType", "data", "width", "height", "shape", "alt", "prompt"],
     properties: {
       mode: { type: "string", enum: ["generate", "edit"] },
+      outputId: { type: "string", description: "Unique AI output identifier for submitting feedback." },
       mediaType: { type: "string" },
       data: { type: "string", description: "Base64-encoded image bytes." },
       width: { type: "integer" },
@@ -166,10 +169,22 @@ export function createCopilotImages(options: { models: ModelService; events?: Ev
         }, context);
         const { width, height } = parseImageDimensions(drawn.bytes, drawn.mediaType);
         const alt = prompt.slice(0, 160);
+        const outputId = randomUUID();
+        await aiFeedback?.registerOutput({
+          workspace: context.workspace,
+          outputId,
+          outputKind: "generated_image",
+          app: "copilot",
+          useId: COPILOT_IMAGE_USE,
+          ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+          recipientUserId: context.actor.id,
+          outputText: alt,
+        }).catch(() => undefined);
         await events?.publish(context, "copilot.image.generated", {
           mode: "generate", shape, mediaType: drawn.mediaType, width, height,
         });
         return {
+          outputId,
           mode: "generate" as const,
           mediaType: drawn.mediaType,
           data: Buffer.from(drawn.bytes).toString("base64"),
@@ -226,10 +241,22 @@ export function createCopilotImages(options: { models: ModelService; events?: Ev
         }, context);
         const { width, height } = parseImageDimensions(drawn.bytes, drawn.mediaType);
         const alt = instructions.slice(0, 160);
+        const outputId = randomUUID();
+        await aiFeedback?.registerOutput({
+          workspace: context.workspace,
+          outputId,
+          outputKind: "generated_image",
+          app: "copilot",
+          useId: COPILOT_IMAGE_USE,
+          ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+          recipientUserId: context.actor.id,
+          outputText: alt,
+        }).catch(() => undefined);
         await events?.publish(context, "copilot.image.generated", {
           mode: "edit", shape, mediaType: drawn.mediaType, width, height,
         });
         return {
+          outputId,
           mode: "edit" as const,
           mediaType: drawn.mediaType,
           data: Buffer.from(drawn.bytes).toString("base64"),

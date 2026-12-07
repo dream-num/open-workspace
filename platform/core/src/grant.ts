@@ -205,6 +205,8 @@ const resourceKindFlags = {
   "copilot.skill": true, // An assistant skill, its template and its publication state.
   "copilot.pending_change": true, // A unified pending change (document worktree or confirmation request) awaiting review.
   "copilot.injection_flag": true, // An untrusted content source flagged for prompt-injection review.
+  "copilot.feedback": true, // Explicit or implicit feedback on an AI output and its evaluation candidates (BP69 Requirement X).
+  "copilot.feedback_request": true, // A scoped, time-boxed Level 3 feedback request created by an administrator (BP69 Requirement X).
   "admin.setting": true, // A named deployment, organization or group setting and its history.
   "admin.setup": true, // The steps of the first set-up and what is left of them for an organization.
   "admin.brand": true, // The organization's brand, images and launcher settings.

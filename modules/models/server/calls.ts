@@ -1409,6 +1409,26 @@ export function createCalls(options: CallsOptions): Calls {
         return { state: "unsupported", reason: error instanceof Error ? error.message : String(error) };
       }
     },
+    async configured(workspace) {
+      const [connections, modelEntries, roleBindings, useSettings, featureSettings] = await Promise.all([
+        repository.connections(),
+        repository.models(),
+        repository.roles(workspace),
+        repository.uses(workspace),
+        repository.features(workspace),
+      ]);
+      const enabledConnections = new Set(connections.filter((c) => c.enabled).map((c) => c.id));
+      const enabledModels = new Set(
+        modelEntries
+          .filter((m) => m.enabled && enabledConnections.has(m.connection))
+          .map((m) => `${m.connection}\0${m.model}`),
+      );
+      if (enabledModels.size === 0) return false;
+      const hasRoleBinding = roleBindings.some((r) => Boolean(r.model && enabledModels.has(`${r.model.connection}\0${r.model.model}`)));
+      const hasEnabledUse = useSettings.some((u) => u.enabled && Boolean(u.model && enabledModels.has(`${u.model.connection}\0${u.model.model}`)));
+      const hasEnabledFeature = featureSettings.some((f) => f.enabled);
+      return hasRoleBinding || hasEnabledUse || hasEnabledFeature;
+    },
   };
 
   return {

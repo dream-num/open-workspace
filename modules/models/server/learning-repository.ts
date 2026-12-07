@@ -47,7 +47,9 @@ export interface LearningStore {
   getCapture(workspace: string, id: string): Promise<LearningCapture | undefined>;
   listCaptures(workspace: string, filter?: LearningCaptureFilter): Promise<LearningCapture[]>;
   markSourceDeleted(workspace: string, resourceType: string, resourceId: string): Promise<number>;
+  deleteCapture(workspace: string, id: string): Promise<boolean>;
   deleteCapturesByUser(workspace: string, userId: string): Promise<number>;
+  hasCaptureForSource(workspace: string, userId: string, sourceResourceId: string): Promise<boolean>;
 
   listDatasets(workspace: string): Promise<LearningDatasetDefinition[]>;
   getDataset(workspace: string, id: string): Promise<LearningDatasetDefinition | undefined>;
@@ -62,6 +64,8 @@ export interface LearningStore {
   putSample(sample: LearningReleaseSample): Promise<void>;
   getSample(workspace: string, releaseId: string, sampleId: string): Promise<LearningReleaseSample | undefined>;
   listSamples(workspace: string, releaseId: string, filter?: LearningSampleFilter): Promise<LearningReleaseSample[]>;
+  deleteSamplesByCapture(workspace: string, captureId: string): Promise<number>;
+  deleteSamplesByCaptures(workspace: string, captureIds: readonly string[]): Promise<number>;
 
   putContributor(contributor: LearningReleaseContributor): Promise<void>;
   listContributors(workspace: string, releaseId: string): Promise<LearningReleaseContributor[]>;
@@ -173,6 +177,9 @@ export function memoryLearning(): LearningRepository {
       }
       return count;
     },
+    async deleteCapture(workspace, id) {
+      return captures.delete(scopedKey(workspace, id));
+    },
     async deleteCapturesByUser(workspace, userId) {
       let count = 0;
       for (const [k, entry] of captures) {
@@ -182,6 +189,14 @@ export function memoryLearning(): LearningRepository {
         }
       }
       return count;
+    },
+    async hasCaptureForSource(workspace, userId, sourceResourceId) {
+      for (const entry of captures.values()) {
+        if (entry.workspace === workspace && entry.userId === userId && entry.sourceResourceId === sourceResourceId) {
+          return true;
+        }
+      }
+      return false;
     },
 
     async listDatasets(workspace) {
@@ -247,6 +262,29 @@ export function memoryLearning(): LearningRepository {
         .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
         .slice(0, limit)
         .map(clone);
+    },
+
+    async deleteSamplesByCapture(workspace, captureId) {
+      let count = 0;
+      for (const [k, sample] of samples) {
+        if (sample.workspace === workspace && sample.captureId === captureId) {
+          samples.delete(k);
+          count++;
+        }
+      }
+      return count;
+    },
+    async deleteSamplesByCaptures(workspace, captureIds) {
+      if (!captureIds.length) return 0;
+      const set = new Set(captureIds);
+      let count = 0;
+      for (const [k, sample] of samples) {
+        if (sample.workspace === workspace && sample.captureId && set.has(sample.captureId)) {
+          samples.delete(k);
+          count++;
+        }
+      }
+      return count;
     },
 
     async putContributor(contributor) {

@@ -8,19 +8,58 @@ function envelope(delivery: PlatformDelivery) {
     const value: unknown = JSON.parse(delivery.rawBody);
     if (record(value)) return value;
   } catch {
-    // A signed delivery may still have an unreadable body.
+    // Also support Slack Interactive `block_actions` delivered as `application/x-www-form-urlencoded` (`payload=<JSON>`).
+    if (delivery.rawBody.startsWith("payload=") || delivery.rawBody.includes("&payload=")) {
+      try {
+        const params = new URLSearchParams(delivery.rawBody);
+        const rawPayload = params.get("payload");
+        if (rawPayload) {
+          const parsed: unknown = JSON.parse(rawPayload);
+          if (record(parsed)) return parsed;
+        }
+      } catch {
+        // Unreadable form payload.
+      }
+    }
+  }
+  return undefined;
+}
+
+function blockActionFeedbackDeliveryId(value: Record<string, unknown>): string | undefined {
+  if (value.type !== "block_actions") return undefined;
+  if (id(value.trigger_id)) return `block_actions:${value.trigger_id}`;
+  const team = record(value.team) ? value.team.id : undefined;
+  const channel = record(value.channel) ? value.channel.id : undefined;
+  const msg = record(value.message) ? value.message.ts : undefined;
+  const user = record(value.user) ? value.user.id : undefined;
+  const action = Array.isArray(value.actions) && record(value.actions[0]) ? value.actions[0] : undefined;
+  const actionId = action?.action_id;
+  const actionTs = action?.action_ts;
+  if (id(team) && id(channel) && id(msg) && id(user) && id(actionId)) {
+    return `block_actions:${team}:${channel}:${msg}:${user}:${actionId}:${id(actionTs) ? actionTs : ""}`;
   }
   return undefined;
 }
 
 export function slackInstallation(delivery: PlatformDelivery): string | undefined {
   const value = envelope(delivery);
-  return value?.type === "event_callback" && id(value.team_id) ? value.team_id : undefined;
+  if (value?.type === "event_callback" && id(value.team_id)) return value.team_id;
+  if (value?.type === "block_actions" && record(value.team) && id(value.team.id)) return value.team.id;
+  return undefined;
 }
 
 export function slackDeliveryId(delivery: PlatformDelivery): string | undefined {
   const value = envelope(delivery);
-  return value?.type === "event_callback" && id(value.event_id) ? value.event_id : undefined;
+  if (value?.type === "event_callback" && id(value.event_id)) return value.event_id;
+  return value ? blockActionFeedbackDeliveryId(value) : undefined;
+}
+
+function reactionVerdict(reaction: unknown): "good" | "bad" | undefined {
+  if (typeof reaction !== "string") return undefined;
+  const normalized = reaction.trim().toLowerCase();
+  if (normalized === "+1" || normalized === "thumbsup" || normalized === "white_check_mark") return "good";
+  if (normalized === "-1" || normalized === "thumbsdown") return "bad";
+  return undefined;
 }
 
 function sentAt(ts: unknown): number | undefined {
@@ -37,10 +76,71 @@ export function readSlack(delivery: PlatformDelivery, botUserId?: string): Platf
   if (value.type === "url_verification") {
     return id(value.challenge) ? { kind: "challenge", challenge: value.challenge } : { kind: "ignored", reason: "incomplete" };
   }
+  if (value.type === "block_actions") {
+    if (!botUserId) return { kind: "ignored", reason: "incomplete" };
+    const team = record(value.team) ? value.team : undefined;
+    const user = record(value.user) ? value.user : undefined;
+    const channel = record(value.channel) ? value.channel : undefined;
+    const msg = record(value.message) ? value.message : undefined;
+    const installation = team?.id;
+    const userTeam = user?.team_id === undefined ? installation : user.team_id;
+    if (!id(installation) || !id(userTeam)) return { kind: "ignored", reason: "incomplete" };
+    if (userTeam !== installation) return { kind: "ignored", reason: "outside_installation" };
+    if (!user || !id(user.id)) return { kind: "ignored", reason: "incomplete" };
+    if (user.id === botUserId) return { kind: "ignored", reason: "from_a_bot" };
+    const deliveryId = blockActionFeedbackDeliveryId(value);
+    if (!deliveryId || !channel || !id(channel.id) || !msg || !id(msg.ts)) return { kind: "ignored", reason: "incomplete" };
+    const actions = Array.isArray(value.actions) ? value.actions.filter(record) : [];
+    const feedbackAction = actions.find((a) => a.block_id === "ow_feedback" || a.action_id === "ow_feedback_good" || a.action_id === "ow_feedback_bad");
+    if (!feedbackAction) return { kind: "ignored", reason: "not_a_mention" };
+    const verdict = feedbackAction.action_id === "ow_feedback_good" || feedbackAction.value === "good"
+      ? "good"
+      : (feedbackAction.action_id === "ow_feedback_bad" || feedbackAction.value === "bad" ? "bad" : undefined);
+    if (!verdict) return { kind: "ignored", reason: "not_a_mention" };
+    return {
+      kind: "feedback",
+      feedback: {
+        installation,
+        deliveryId,
+        conversation: channel.id,
+        platformMessageId: msg.ts,
+        speaker: { platform: "slack", workspace: userTeam, user: user.id },
+        verdict,
+        ...(id(feedbackAction.action_id) ? { rawReaction: feedbackAction.action_id } : {}),
+      },
+    };
+  }
   const { event, event_id: deliveryId, team_id: installation } = value;
   if (value.type !== "event_callback") return { kind: "ignored", reason: "not_a_mention" };
   if (!record(event)) return { kind: "ignored", reason: "incomplete" };
   if (event.type === "message" && event.subtype === "message_changed") return { kind: "ignored", reason: "edited" };
+  if (event.type === "reaction_added") {
+    const verdict = reactionVerdict(event.reaction);
+    if (!verdict) return { kind: "ignored", reason: "not_a_mention" };
+    if (!botUserId) return { kind: "ignored", reason: "incomplete" };
+    if (value.is_ext_shared_channel === true) return { kind: "ignored", reason: "outside_installation" };
+    if (event.user === botUserId) return { kind: "ignored", reason: "from_a_bot" };
+    if (!id(event.user)) return { kind: "ignored", reason: "incomplete" };
+    const workspace = event.user_team === undefined ? installation : event.user_team;
+    if (!id(installation) || !id(workspace)) return { kind: "ignored", reason: "incomplete" };
+    if (workspace !== installation) return { kind: "ignored", reason: "outside_installation" };
+    const item = record(event.item) ? event.item : undefined;
+    if (!item || item.type !== "message" || !id(item.channel) || !id(item.ts) || !id(deliveryId)) {
+      return { kind: "ignored", reason: "incomplete" };
+    }
+    return {
+      kind: "feedback",
+      feedback: {
+        installation,
+        deliveryId,
+        conversation: item.channel,
+        platformMessageId: item.ts,
+        speaker: { platform: "slack", workspace, user: event.user },
+        verdict,
+        rawReaction: String(event.reaction),
+      },
+    };
+  }
   if (event.type !== "app_mention") return { kind: "ignored", reason: "not_a_mention" };
   if (!botUserId) return { kind: "ignored", reason: "incomplete" };
   if (value.is_ext_shared_channel === true) return { kind: "ignored", reason: "outside_installation" };

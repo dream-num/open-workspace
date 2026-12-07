@@ -8,6 +8,7 @@ import { aiDisclosureEvents } from "@open-workspace/core/ai-disclosure";
 import { processOpsEvents } from "@open-workspace/core/process-ops";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { AI_DISCLOSURE_PORT } from "@open-workspace/server-core/ai-disclosure";
+import { AI_FEEDBACK_PORT } from "@open-workspace/server-core/ai-feedback";
 import { AIOPS_MODELS_HEALTH_PORT, EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
@@ -64,7 +65,7 @@ export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG],
-    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, LOCALIZATION, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...BITEMPORAL_KNOWLEDGE_PORT, lookup: "on-use" }, { ...KNOWLEDGE_ERASURE_PORT, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, AI_DISCLOSURE_REPOSITORY, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER, { ...DOCUMENTS, lookup: "on-use" }],
+    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, LOCALIZATION, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...BITEMPORAL_KNOWLEDGE_PORT, lookup: "on-use" }, { ...KNOWLEDGE_ERASURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, AI_DISCLOSURE_REPOSITORY, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER, { ...DOCUMENTS, lookup: "on-use" }],
     provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT, AIOPS_MODELS_HEALTH_PORT, AI_DISCLOSURE_PORT],
     events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents, ...processOpsEvents, ...aiDisclosureEvents],
     configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings, ...processOpsSettings], { "zh-CN": settingsZhCN }),
@@ -99,10 +100,19 @@ export const models: ServerModule = {
       },
       {
         id: "models.learning.manage",
-        name: "Learning data, evaluations & model rollouts",
-        description: "Configures learning data capture policies, curates and approves dataset releases, exports training packages, runs model evaluations, and manages gradual model rollouts.",
+        name: "Learning data, evaluations, AI feedback & model rollouts",
+        description: "Configures learning data capture policies, curates and approves dataset releases, exports training packages, manages AI output feedback requests and evaluation candidates, reviews aggregate feedback metrics, runs model evaluations, and manages gradual model rollouts.",
         acts: ["read", "create", "edit", "delete", "set_policy", "approve", "decline", "export", "run_once", "restore"],
-        resourceKinds: ["models.learning"],
+        resourceKinds: ["models.learning", "copilot.feedback", "copilot.feedback_request"],
+        capabilities: [
+          "copilot.feedbackRequest.create",
+          "copilot.feedbackRequest.list",
+          "copilot.feedbackRequest.get",
+          "copilot.feedbackRequest.stop",
+          "copilot.feedback.stats",
+          "copilot.feedback.candidates.list",
+          "copilot.feedback.candidates.decide",
+        ],
         departmentScopable: false,
       },
       {
@@ -283,6 +293,7 @@ export const models: ServerModule = {
       ontology: () => services.find(ONTOLOGY_INFO),
       governance: services.find(LEARNING_GOVERNANCE),
       knowledgeErasure: () => services.find(KNOWLEDGE_ERASURE_PORT),
+      aiFeedback: () => services.find(AI_FEEDBACK_PORT),
       blobs: services.find(BLOB_STORAGE),
       s3Uploader: services.find(LEARNING_S3_UPLOADER),
       declaredUses: uses,
@@ -311,6 +322,7 @@ export const models: ServerModule = {
       ontology: () => services.find(ONTOLOGY_INFO),
       governance: services.find(LEARNING_GOVERNANCE),
       bitemporalKnowledge: () => services.find(BITEMPORAL_KNOWLEDGE_PORT),
+      aiFeedback: () => services.find(AI_FEEDBACK_PORT),
       capturePort: learning.capturePort,
       attentionMetrics: () => services.find(ATTENTION_METRICS_PORT),
       emergencyStop: () => services.find(EMERGENCY_STOP_PORT),

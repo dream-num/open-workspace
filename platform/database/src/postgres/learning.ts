@@ -75,9 +75,20 @@ export function postgresLearning(database: PostgresDatabase): LearningRepository
       const res = await on.query("UPDATE models_learning_captures SET deleted_since_capture = 1 WHERE workspace_id = $1 AND source_resource_type = $2 AND source_resource_id = $3 AND deleted_since_capture = 0", [workspace, resourceType, resourceId]);
       return res.rowCount ?? 0;
     },
+    deleteCapture: async (on, workspace, id) => {
+      const res = await on.query("DELETE FROM models_learning_captures WHERE workspace_id = $1 AND id = $2", [workspace, id]);
+      return (res.rowCount ?? 0) > 0;
+    },
     deleteCapturesByUser: async (on, workspace, userId) => {
       const res = await on.query("DELETE FROM models_learning_captures WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]);
       return res.rowCount ?? 0;
+    },
+    hasCaptureForSource: async (on, workspace, userId, sourceResourceId) => {
+      const res = await on.query(
+        "SELECT 1 FROM models_learning_captures WHERE workspace_id = $1 AND user_id = $2 AND source_resource_id = $3 LIMIT 1",
+        [workspace, userId, sourceResourceId],
+      );
+      return (res.rowCount ?? 0) > 0;
     },
 
     listDatasets: async (on, workspace) =>
@@ -148,6 +159,22 @@ export function postgresLearning(database: PostgresDatabase): LearningRepository
       if (filter.sampleKind) { values.push(filter.sampleKind); where.push(`sample_kind = $${values.length}`); }
       values.push(filter.limit ?? 500);
       return (await on.query<LearningSampleRow>(`SELECT * FROM models_learning_release_samples WHERE ${where.join(" AND ")} ORDER BY created_at ASC, id COLLATE "C" ASC LIMIT $${values.length}`, values)).rows.map(learningSampleFromRow);
+    },
+    deleteSamplesByCapture: async (on, workspace, captureId) => {
+      const res = await on.query(
+        "DELETE FROM models_learning_release_samples WHERE workspace_id = $1 AND capture_id = $2",
+        [workspace, captureId],
+      );
+      return res.rowCount ?? 0;
+    },
+    deleteSamplesByCaptures: async (on, workspace, captureIds) => {
+      if (!captureIds.length) return 0;
+      const unique = [...new Set(captureIds)];
+      const res = await on.query(
+        "DELETE FROM models_learning_release_samples WHERE workspace_id = $1 AND capture_id = ANY($2::text[])",
+        [workspace, unique],
+      );
+      return res.rowCount ?? 0;
     },
 
     putContributor: async (on, contributor) => {

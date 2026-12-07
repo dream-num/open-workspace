@@ -29,6 +29,10 @@ export const notificationTexts: Record<LocaleTag, Record<string, string>> = {
     "copilot.notify.pendingChange.body": "{facts}",
     "copilot.notify.sampledReview.title": "Sampled review: {summary}",
     "copilot.notify.sampledReview.body": "This card-only confirmation was sampled for human verification.",
+    "copilot.notify.feedback.spike.title": "AI feedback spike on {target}",
+    "copilot.notify.feedback.spike.body": "Bad feedback on {target} doubled in the past 7 days ({rate} vs {baseline} baseline). Main reasons: {reasons}. Captured examples: {examples}.",
+    "copilot.notify.feedback.resolved.title": "AI quality update",
+    "copilot.notify.feedback.resolved.body": "{summary}",
   },
   "zh-CN": {
     "copilot.notify.attendeeHighlights": "组织者分享了本场会议重点",
@@ -54,5 +58,9 @@ export const notificationTexts: Record<LocaleTag, Record<string, string>> = {
     "copilot.notify.pendingChange.body": "{facts}",
     "copilot.notify.sampledReview.title": "抽样复核：{summary}",
     "copilot.notify.sampledReview.body": "此卡片直接确认已被抽样复核，请查看变更详情。",
+    "copilot.notify.feedback.spike.title": "{target} 的 AI 负反馈率上升",
+    "copilot.notify.feedback.spike.body": "过去 7 天 {target} 的负反馈率较前一周翻倍（{rate}，基线 {baseline}）。主要原因：{reasons}。已采集示例：{examples}。",
+    "copilot.notify.feedback.resolved.title": "AI 质量改进通知",
+    "copilot.notify.feedback.resolved.body": "{summary}",
   },
 };

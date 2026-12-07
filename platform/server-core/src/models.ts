@@ -508,6 +508,11 @@ export interface ModelService {
    * worker still checks the use and its current policy when it actually makes the call.
    */
   available(use: string, context: ExecutionContext, execution?: "durable-task"): Promise<Availability>;
+  /**
+   * Whether this organization has at least one configured, enabled AI model wired to a role, feature, or use
+   * (Decision 0054; BP69 X.7 gating for workspace-wide AI feedback capabilities).
+   */
+  configured?(workspace: string): Promise<boolean>;
 }
 
 export const MODELS = token<ModelService>("workspace.models", "the models, called by use");

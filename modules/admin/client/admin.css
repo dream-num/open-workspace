@@ -217,3 +217,24 @@ select.ad-input { padding-inline-end: 36px; }
 .ad-relay-lead { margin: 0; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface-variant); }
 .ad-relay-group { display: grid; gap: 4px; }
 .ad-relay-form .ad-field { max-width: 480px; }
+
+/* Knowledge Conflicts review queue (BP68 U.5). */
+.ad-conflicts { max-width: 1040px; margin-top: 24px; }
+.ad-conflicts-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ad-conflicts-notice { margin: 8px 0 12px; padding: 10px 14px; border-radius: var(--ow-radius-8); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: var(--ow-font-size-13); }
+.ad-conflicts-list { display: flex; flex-direction: column; gap: 12px; }
+.ad-conflict-card { display: flex; flex-direction: column; gap: 12px; }
+.ad-conflict-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.ad-conflict-head h3 { margin: 0 0 2px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ad-conflict-meta { margin: 0; }
+.ad-conflict-badge { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: var(--ow-radius-pill); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
+.ad-conflict-badge.is-open { background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
+.ad-conflict-badge.is-resolved { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ad-conflicts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.ad-conflict-candidate { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); }
+.ad-conflict-candidate.is-winner { border-color: var(--ow-color-primary); background: color-mix(in srgb, var(--ow-color-primary-container) 35%, var(--ow-color-surface)); }
+.ad-conflict-value { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
+.ad-conflict-details { display: flex; flex-direction: column; gap: 3px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.ad-conflict-candidate-actions { margin-top: auto; padding-top: 4px; }
+.ad-conflict-note-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.ad-conflict-note-row .ad-field { max-width: 480px; }

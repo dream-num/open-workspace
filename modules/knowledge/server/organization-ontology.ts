@@ -32,6 +32,7 @@ function validate(mappings: OntologyMapping[], catalog: OntologyDescription) {
     names.add(term.id);
     if (term.topic && (term.kind !== "type" || term.source !== "Topic")) throw invalid("A source topic can only restrict a Topic type mapping.");
     if (!definition(catalog, term)) throw invalid(`The source of ${term.id} is unavailable in this organization.`);
+    if (term.ownerId !== undefined && term.kind !== "type") throw invalid("Entity type owners can only be assigned to entity types.");
     const fields = term.fields ?? [];
     if (term.kind === "relation" && fields.length) throw invalid("Field mappings belong to entity types.");
     if (new Set(fields.map(field => field.name)).size !== fields.length) throw invalid("A mapped field name is used twice.");
@@ -72,6 +73,17 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
     }
     throw new WorkspaceError("forbidden", "The editor's organization role changed.");
   }
+  async function validateOwners(context: ExecutionContext, mappings: OntologyMapping[]) {
+    if (!memberships) return;
+    const ownerIds = [...new Set(mappings.map(term => term.ownerId?.trim()).filter((id): id is string => Boolean(id)))];
+    for (const ownerId of ownerIds) {
+      const places = await memberships.of(ownerId);
+      const membership = places.find(place => place.id === context.workspace);
+      if (!membership || membership.role === "guest") {
+        throw invalid(`Entity type owner "${ownerId}" must be an active non-guest member of this organization.`);
+      }
+    }
+  }
   async function active(context: ExecutionContext, version?: number) {
     const result = await store.publishedMappings(context.workspace, version);
     if (version !== undefined && !result) throw missing();
@@ -100,7 +112,8 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
     return { types, relations };
   }
   async function getMapped(term: OntologyMapping, example: EntityReference, context: ExecutionContext) {
-    const entity = await graph.get(example.id ? { id: example.id } : { ...example, type: term.source }, context);
+    const temporal = { ...(example.asOf !== undefined ? { asOf: example.asOf } : {}), ...(example.knownAt !== undefined ? { knownAt: example.knownAt } : {}) };
+    const entity = await graph.get(example.id ? { id: example.id, ...temporal } : { ...example, type: term.source }, context);
     if (entity.type !== term.source || term.topic && entity.name !== term.topic) throw missing();
     return entity;
   }
@@ -182,6 +195,7 @@ export function organizationOntology(store: KnowledgeRepository, graph: Graph, m
       if ((input.action === "draft") !== (input.mappings !== undefined) || (input.action === "restore") !== (input.version !== undefined)) throw invalid("Save a draft with mappings, publish the current draft, or restore a published version.");
       const mappings = input.action === "restore" ? await active(context, input.version) : input.mappings ?? state.mappings;
       validate(mappings, await graph.describe(context));
+      if (input.action === "draft") await validateOwners(context, mappings);
       await store.writeMappings(context.workspace, input.expectedRevision, mappings, input.action !== "draft", async revision => {
         await reviewEditor(context);
         await events.publish(context, "knowledge.ontology.changed", { revision, action: input.action, published: input.action === "draft" ? state.published : revision });

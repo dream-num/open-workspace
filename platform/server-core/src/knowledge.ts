@@ -1,7 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AgentPersona } from "@open-workspace/core/agent-face";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import type { IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeFollowThrough, KnowledgePassage, KnowledgeSearchInput, KnowledgeSearchPage, KnowledgeSource, PassageAnchor, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
+import type { BitemporalFact, IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeConflict, KnowledgeFollowThrough, KnowledgePassage, KnowledgeSearchInput, KnowledgeSearchPage, KnowledgeSource, PassageAnchor, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 
@@ -18,6 +18,8 @@ export interface IndexedSource extends PassageSource {
   followThrough?(context: ExecutionContext, resource: ResourceRef, citations: readonly NonNullable<KnowledgeSource["passage"]>[], allowed: LinkedSourceAllowed): Promise<ReadonlyMap<string, KnowledgeFollowThrough[]>>;
   /** Optional, source-verified context for deriving graph facts from these passages. Principals never come from a model. */
   read(resource: ResourceRef, previousCheckpoint?: string): Promise<(PassageSnapshot & {
+    /** Optional version identifier of the document snapshot (BP68 U.1). */
+    documentVersion?: string;
     /** An opaque source-owned checkpoint, including the protection and placement of the resource. */
     checkpoint?: string;
     /** When a checkpoint was supplied, only these source keys changed or disappeared. Absence means a full snapshot. */
@@ -28,6 +30,16 @@ export interface IndexedSource extends PassageSource {
     subject: { type: string; resource: ResourceRef };
     points: ReadonlyMap<string, ExtractionPoint>;
   } }) | undefined>;
+  /**
+   * Optional Drive/document version retention probe for historical `asOf` passage queries (BP68 U.1/U.3).
+   * Returns a map from resource key (`resource.id`) to either `"all"` or the set of currently retained version IDs.
+   */
+  retainedVersions?(context: ExecutionContext, resources: readonly ResourceRef[]): Promise<ReadonlyMap<string, ReadonlySet<string> | "all">>;
+  /**
+   * Optional current write/edit check for asserting or modifying facts backed by a resource (BP68 U.1/U.4).
+   * Returns the set of resource IDs the caller currently holds edit permission on (excluding trashed or protected resources).
+   */
+  editableResources?(context: ExecutionContext, resources: readonly ResourceRef[]): Promise<ReadonlySet<string>>;
   events: readonly string[];
   /** Supported containers and their containing places. Checks only identifiers, never opening their content. */
   indexingPlace?: { type: string; ancestors(place: ResourceRef): Promise<ResourceRef[] | undefined> };
@@ -151,3 +163,43 @@ export interface IndexingControls {
   change(target: IndexingTarget, enabled: boolean, version: number, context: ExecutionContext): Promise<IndexingState>;
 }
 export const INDEXING_CONTROLS = token<IndexingControls>("knowledge.indexing-controls", "the organization's controls for knowledge indexing");
+
+/** Cross-module port allowing M.4 sandbox replays and decision audits to query bitemporal knowledge at a fixed `knownAt` time (BP68 U.8). */
+export interface BitemporalKnowledgeQuery {
+  query: string;
+  asOf?: number;
+  knownAt: number;
+  limit?: number;
+}
+
+export interface BitemporalKnowledgePort {
+  searchAsKnown(context: ExecutionContext, input: BitemporalKnowledgeQuery): Promise<{
+    passages: KnowledgePassage[];
+    facts: BitemporalFact[];
+    conflicts: KnowledgeConflict[];
+  }>;
+}
+
+export const BITEMPORAL_KNOWLEDGE_PORT = token<BitemporalKnowledgePort>(
+  "knowledge.bitemporal",
+  "queries bitemporal knowledge as of a valid time and knownAt record timestamp for sandbox replays and decision audits",
+  "on-use",
+);
+
+/** Cross-module port so user erasure (SR-D.3 / BP68 U.6) physically removes EVERY bitemporal version of facts about or attributed to that person. */
+export interface KnowledgeErasurePort {
+  erasePerson(context: ExecutionContext, userId: string, options?: { reason?: string }): Promise<{
+    userId: string;
+    factsDeleted: number;
+    relationsDeleted: number;
+    conflictsCleaned: number;
+    exclusionsDeleted: number;
+    erasedAt: number;
+  }>;
+}
+
+export const KNOWLEDGE_ERASURE_PORT = token<KnowledgeErasurePort>(
+  "knowledge.erasure",
+  "physically deletes every bitemporal version of knowledge facts about or attributed to an erased person",
+  "on-use",
+);

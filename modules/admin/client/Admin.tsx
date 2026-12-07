@@ -22,6 +22,7 @@ import { SetupList } from "./setup-list";
 import OntologyMappings, { type OntologyFocusRequest } from "./ontology-mappings";
 import { knowledgeOcrSettings, ontologySuggestionSetting, searchBackendSettings } from "@open-workspace/core/knowledge";
 import Indexing from "./indexing";
+import KnowledgeConflicts from "./knowledge-conflicts";
 import Ontology from "./ontology";
 import SearchBackend from "./search-backend";
 import "./admin.css";
@@ -503,6 +504,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const [ontologyExternalRevision, setOntologyExternalRevision] = useState(0);
   const [ontologyFocus, setOntologyFocus] = useState<OntologyFocusRequest>();
   const [settings, setSettings] = useState<Setting[]>();
+  const [forbiddenSettings, setForbiddenSettings] = useState(false);
   const [focusedSetting, setFocusedSetting] = useState<Setting>();
   const [failure, setFailure] = useState<string>();
   const [query, setQuery] = useState("");
@@ -513,9 +515,13 @@ function OrganizationConsole({ app, route }: AppPageProps) {
 
   const load = useCallback(() => {
     capability<Setting[]>("admin.setting.list", { scope: "organization" })
-      .then((answer) => { setSettings(answer); setFailure(undefined); })
-      .catch((error: unknown) => setFailure(error instanceof Refusal && (error.code === "forbidden" || error.code === "unauthenticated")
-        ? t("admin.notAdministrator") : error instanceof Refusal && error.code === "internal" ? t("admin.noServer") : errorText(error)));
+      .then((answer) => { setSettings(answer); setForbiddenSettings(false); setFailure(undefined); })
+      .catch((error: unknown) => {
+        const isForbidden = error instanceof Refusal && error.code === "forbidden";
+        setForbiddenSettings(isForbidden);
+        setFailure(error instanceof Refusal && (error.code === "forbidden" || error.code === "unauthenticated")
+          ? t("admin.notAdministrator") : error instanceof Refusal && error.code === "internal" ? t("admin.noServer") : errorText(error));
+      });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(load, [load]);
@@ -599,9 +605,14 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       </details> : <div key={section} className="ad-nav-section"><h2>{sectionName(section)}</h2>{links}</div>;
     })}
   </>;
+  const nonAdminKnowledgeReview = module === "knowledge" && !words && !pageId && Boolean(principal?.workspace) && !settings && forbiddenSettings;
   return <ConsoleShell app={app} search={{ label: t("admin.searchSettings"), value: query, onChange: setQuery }} navigation={navigation}>
-    {failure && !pageId && <p className="ad-message" role="alert">{failure}</p>}
+    {failure && !pageId && !nonAdminKnowledgeReview && <p className="ad-message" role="alert">{failure}</p>}
     {!failure && !settings && !pageId && <p className="ad-message" role="status">{t("admin.loading")}</p>}
+    {nonAdminKnowledgeReview && principal?.workspace && <>
+      <h1>{moduleName(module)}</h1>
+      <KnowledgeConflicts workspace={principal.workspace.id}/>
+    </>}
     {!module && !words && settings && <>
       <h1>{t("admin.welcome")}</h1>
       <p className="ad-lead">{t("admin.lead")}</p>
@@ -631,21 +642,24 @@ function OrganizationConsole({ app, route }: AppPageProps) {
     {settings && !pageId && (!deploymentLanguages || words) && (module || words) && <>
       <h1>{words ? t("admin.searchResults") : moduleName(module)}</h1>
       {module === "localization" && !words && deployment && <a className="ad-button" href="#/admin/localization/deployment">{t("admin.deploymentLanguages")}</a>}
-      {module === "knowledge" && !words && principal?.workspace && listed.length > 0 && <div key={principal.workspace.id}>
-        <Indexing workspace={principal.workspace.id}/><SearchBackend deployment={deployment} revision={searchVersion}/>
-        <Ontology
-          workspace={principal.workspace.id}
-          revision={ontologyRevision}
-          onOpenMapping={(termId, kind, createFromSource) => setOntologyFocus((prev) => ({ termId, kind, ...(createFromSource ? { createFromSource } : {}), seq: (prev?.seq ?? 0) + 1 }))}
-          onDraftCreated={(rev) => { setOntologyRevision(rev); setOntologyExternalRevision(rev); }}
-        />
-        <OntologyMappings
-          workspace={principal.workspace.id}
-          onPublished={setOntologyRevision}
-          suggestions={settings.some(setting => setting.key === ontologySuggestionSetting && setting.effective.value === true)}
-          focusRequest={ontologyFocus}
-          externalRevision={ontologyExternalRevision}
-        />
+      {module === "knowledge" && !words && principal?.workspace && <div key={principal.workspace.id}>
+        {listed.length > 0 && <>
+          <Indexing workspace={principal.workspace.id}/><SearchBackend deployment={deployment} revision={searchVersion}/>
+          <Ontology
+            workspace={principal.workspace.id}
+            revision={ontologyRevision}
+            onOpenMapping={(termId, kind, createFromSource) => setOntologyFocus((prev) => ({ termId, kind, ...(createFromSource ? { createFromSource } : {}), seq: (prev?.seq ?? 0) + 1 }))}
+            onDraftCreated={(rev) => { setOntologyRevision(rev); setOntologyExternalRevision(rev); }}
+          />
+          <OntologyMappings
+            workspace={principal.workspace.id}
+            onPublished={setOntologyRevision}
+            suggestions={settings.some(setting => setting.key === ontologySuggestionSetting && setting.effective.value === true)}
+            focusRequest={ontologyFocus}
+            externalRevision={ontologyExternalRevision}
+          />
+        </>}
+        <KnowledgeConflicts workspace={principal.workspace.id}/>
       </div>}
       {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}
       {listed.length ? listed.map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}
@@ -800,6 +814,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const notificationsSettingsPage = adminPages().find((page) => page.id === notificationsSettingsPageId);
   const normalized = route.split("?")[0].replace(/\/$/, "");
   const routeQuery = route.includes("?") ? route.slice(route.indexOf("?")) : "";
+  const isKnowledgeConflictsRoute = normalized === "/admin/knowledge" && Boolean(identity && workspace);
   const pageId = normalized.startsWith("/admin/p/") ? normalized.split("/")[3] ?? "" : "";
   const pageRoute = (normalized.startsWith("/admin/p/") ? normalized.split("/").slice(4).join("/") : "") + routeQuery;
 
@@ -916,7 +931,10 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     : undefined;
 
   return <ConsoleShell app={app} navigation={navigation}>
-    {identity && !grants ? <p role="status">{t("admin.loading")}</p>
+    {isKnowledgeConflictsRoute && workspace ? <>
+      <h1>{t("admin.conflicts.title")}</h1>
+      <KnowledgeConflicts workspace={workspace}/>
+    </> : identity && !grants ? <p role="status">{t("admin.loading")}</p>
       : !hasAnyGrant || !allowedPage ? <p role="alert">{t("admin.noGroupAccess")}</p>
       : <>
           <allowedPage.Page route={pageRoute} delegatedScopes={scopes} roleAssignments={roleAssignments}/>

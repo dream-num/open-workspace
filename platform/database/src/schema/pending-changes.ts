@@ -143,6 +143,7 @@ export interface PendingChangeRow {
   changes_requested_count: number | string;
   edited_before_confirm: number | string;
   conflict_message: string | null;
+  known_at: number | string | null;
   created_at: number | string;
   updated_at: number | string;
 }
@@ -153,7 +154,7 @@ export const pendingChangeColumns = [
   "detail_opened_at", "comparison_opened_at", "can_undo", "status", "shown_snapshot_json", "fingerprint",
   "decision_label_json", "storage_bytes", "last_synced_at", "reminded_at", "discarded_at", "confirmed_at", "undone_at",
   "undo_payload_json", "changes_requested_note", "changes_requested_count", "edited_before_confirm", "conflict_message",
-  "created_at", "updated_at",
+  "known_at", "created_at", "updated_at",
 ] as const;
 
 export const pendingChangeValues = (r: PendingChangeRecord): unknown[] => [
@@ -162,7 +163,7 @@ export const pendingChangeValues = (r: PendingChangeRecord): unknown[] => [
   r.detailOpenedAt ?? null, r.comparisonOpenedAt ?? null, r.canUndo ? 1 : 0, r.status, r.shownSnapshotJson, r.fingerprint,
   r.decisionLabelJson ?? null, r.storageBytes, r.lastSyncedAt ?? null, r.remindedAt ?? null, r.discardedAt ?? null, r.confirmedAt ?? null, r.undoneAt ?? null,
   r.undoPayloadJson ?? null, r.changesRequestedNote ?? null, r.changesRequestedCount, r.editedBeforeConfirm ? 1 : 0, r.conflictMessage ?? null,
-  r.createdAt, r.updatedAt,
+  r.knownAt ?? null, r.createdAt, r.updatedAt,
 ];
 
 export const pendingChangeFromRow = (row: PendingChangeRow): PendingChangeRecord => ({
@@ -198,6 +199,7 @@ export const pendingChangeFromRow = (row: PendingChangeRow): PendingChangeRecord
   changesRequestedCount: Number(row.changes_requested_count),
   editedBeforeConfirm: Number(row.edited_before_confirm) === 1,
   ...(row.conflict_message !== null ? { conflictMessage: row.conflict_message } : {}),
+  ...(row.known_at !== null && row.known_at !== undefined ? { knownAt: Number(row.known_at) } : {}),
   createdAt: Number(row.created_at),
   updatedAt: Number(row.updated_at),
 });

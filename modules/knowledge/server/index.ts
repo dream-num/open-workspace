@@ -13,7 +13,7 @@ import { administers } from "@open-workspace/core/organization";
 import { PRIVATE_DATA_SETTING } from "@open-workspace/server-core/data-policy";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
-import { noteAudit } from "@open-workspace/server-core/audit";
+import { AUDIT_LOG, noteAudit } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { IDENTITY, LOCAL_USER } from "@open-workspace/server-core/identity";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
@@ -22,12 +22,14 @@ import { secretKey } from "@open-workspace/server-core/config/secrets";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { AUDIENCES } from "@open-workspace/server-core/audiences";
-import { AUDIENCE_ANSWERS, INDEXING_CONTROLS, PASSAGE_SOURCES, PDF_PASSAGES, SHARED_FILE_ANSWERS, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
+import { AUDIENCE_ANSWERS, BITEMPORAL_KNOWLEDGE_PORT, INDEXING_CONTROLS, KNOWLEDGE_ERASURE_PORT, PASSAGE_SOURCES, PDF_PASSAGES, SHARED_FILE_ANSWERS, UPLOAD_PASSAGES } from "@open-workspace/server-core/knowledge";
 import { LEARNING_GOVERNANCE, ONTOLOGY_INFO, type CitedQaCandidate } from "@open-workspace/server-core/learning";
 import { PLATFORM_API, SERVICE_LABELS, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
+import { createBitemporalKnowledge, resolveBitemporalWindow } from "./bitemporal.ts";
 import { knowledgeExtraction, type ExtractionJob } from "./extraction.ts";
 import { expertiseCapabilities, knowledgeProfile } from "./expertise.ts";
 import { openSearch } from "./opensearch.ts";
@@ -54,14 +56,14 @@ const extractionSources = [
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, ADMIN_PRIVILEGES, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS, LEARNING_GOVERNANCE], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS, ONTOLOGY_INFO],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, ADMIN_PRIVILEGES, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS, LEARNING_GOVERNANCE, AUDIT_LOG, NOTIFICATIONS], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS, ONTOLOGY_INFO, BITEMPORAL_KNOWLEDGE_PORT, KNOWLEDGE_ERASURE_PORT],
     privileges: [
       {
         id: "knowledge.ontology.manage",
-        name: "Knowledge ontology & OCR",
-        description: "Views the organization ontology graph, configures knowledge ontology mappings, previews entity extraction, and tests OCR connectivity.",
-        acts: ["read", "set_policy"],
-        resourceKinds: ["knowledge.source", "knowledge.ontology", "knowledge.entity"],
+        name: "Knowledge ontology, conflicts & OCR",
+        description: "Views the organization ontology graph, configures knowledge ontology mappings, reviews and resolves knowledge conflicts, executes person knowledge erasure, previews entity extraction, and tests OCR connectivity.",
+        acts: ["read", "edit", "delete", "set_policy"],
+        resourceKinds: ["knowledge.source", "knowledge.ontology", "knowledge.entity", "knowledge.conflict"],
         settingPrefixes: ["knowledge."],
         departmentScopable: false,
       },
@@ -72,8 +74,19 @@ export const knowledge: ServerModule = {
       { resourceKind: "knowledge.source", label: "Indexed knowledge source", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "knowledge.passage", label: "Knowledge passage", roles: [{ role: "viewer", coreRole: "viewer" }] },
       { resourceKind: "knowledge.summary", label: "Knowledge summary", roles: [{ role: "viewer", coreRole: "viewer" }] },
-      { resourceKind: "knowledge.entity", label: "Knowledge graph entity", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "knowledge.entity", label: "Knowledge graph entity", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "knowledge.ontology", label: "Knowledge ontology", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
+      { resourceKind: "knowledge.conflict", label: "Knowledge fact conflict", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+    ],
+    attentionKinds: [
+      {
+        id: "knowledge.conflict",
+        defaultLevel: "P2",
+        decision: true,
+        defaultActions: ["knowledge.conflict.resolve"],
+        p0Criteria: "Never P0; conflicting knowledge facts over overlapping valid time route to the entity type owner or knowledge administrators as P2 review items.",
+        description: "Two sources asserted differing values for the same logical knowledge fact over overlapping valid time and await human resolution.",
+      },
     ],
     events: [{ type: "knowledge.expertise.changed", version: 1, resource: knowledgeProfile, audience: "actor", flowSubjectRead: true, description: "An employee changed their own expertise suggestions. No names or source text travel in the event.",
       data: { type: "object", required: ["hidden"], properties: { hidden: { type: "boolean" } } } }, { type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
@@ -100,6 +113,26 @@ export const knowledge: ServerModule = {
       data: { type: "object", required: ["notebookId", "mode", "found", "citationCount"], properties: {
         notebookId: { type: "string" }, mode: { enum: ["ask", "brief"] }, found: { type: "boolean" },
         citationCount: { type: "integer" }, noteId: { type: "string" },
+      } } },
+    { type: "knowledge.conflict.raised", version: 1, resource: "knowledge.conflict",
+      description: "Two sources asserted differing values for the same logical knowledge fact over overlapping valid time.",
+      data: { type: "object", required: ["conflictId", "factKey", "entityId", "entityType", "predicate", "factIds"], properties: {
+        conflictId: { type: "string" }, factKey: { type: "string" }, entityId: { type: "string" },
+        entityType: { type: "string" }, predicate: { type: "string" },
+        factIds: { type: "array", items: { type: "string" } }, assignedToOwnerId: { type: "string" },
+      } } },
+    { type: "knowledge.conflict.resolved", version: 1, resource: "knowledge.conflict",
+      description: "An entity type owner or knowledge administrator resolved an open knowledge conflict without overwriting history.",
+      data: { type: "object", required: ["conflictId", "factKey", "entityId", "entityType", "predicate", "winningFactId", "resolvedBy"], properties: {
+        conflictId: { type: "string" }, factKey: { type: "string" }, entityId: { type: "string" },
+        entityType: { type: "string" }, predicate: { type: "string" },
+        winningFactId: { type: "string" }, resolvedBy: { type: "string" },
+      } } },
+    { type: "knowledge.person.erased", version: 1,
+      description: "Every bitemporal version of knowledge facts about or attributed to a person was physically erased without retaining erased content.",
+      data: { type: "object", required: ["userId", "factsDeleted", "relationsDeleted", "conflictsCleaned", "exclusionsDeleted"], properties: {
+        userId: { type: "string" }, factsDeleted: { type: "integer" }, relationsDeleted: { type: "integer" },
+        conflictsCleaned: { type: "integer" }, exclusionsDeleted: { type: "integer" },
       } } }],
     configuration: translateSettings([...ocrSettings, { key: "knowledge.privateEmbeddings", version: 1, type: "boolean", default: true, scopes: ["organization"], effect: "live",
       label: "Keep knowledge embeddings private", description: "Send index text and semantic search queries only to connections marked private." },
@@ -165,7 +198,9 @@ export const knowledge: ServerModule = {
         await services.get(TASKS).enqueue("knowledge.resource.index", resource, syncContext(resource.workspace, id), { idempotencyKey: id, runAfter });
       });
     services.provide(UPLOAD_PASSAGES, uploads.port);
-    const index = knowledgeService(store, types, key, services.find(MODELS), (id, context) => graph.require(id, context), backend);
+    const now = host.now ?? Date.now;
+    let bitemporalRef: ReturnType<typeof createBitemporalKnowledge> | undefined;
+    const index = knowledgeService(store, types, key, services.find(MODELS), (id, context) => graph.require(id, context), backend, now, () => bitemporalRef);
     async function extractionEnabled(workspace: string, type: string) {
       const source = extractionSources.find(entry => entry.type === type);
       return Boolean(source && await host.isOn(workspace, { fresh: true }) && await services.get(CONFIGURATION).value<boolean>(source.setting, { organization: workspace }));
@@ -174,8 +209,52 @@ export const knowledge: ServerModule = {
       await extractionEnabled(workspace, source.type) ? source.type : undefined))).filter(type => type !== undefined));
     const expertiseEnabled = async (workspace: string) => await host.isOn(workspace, { fresh: true }) &&
       await services.get(CONFIGURATION).value<boolean>("knowledge.expertise", { organization: workspace }) === true;
-    const graph = knowledgeGraph({ store, sources: types, ontology, visiblePassages: index.visible, people: services.find(MEMBERSHIPS), off, extractionTypes, expertise: expertiseEnabled });
+    const graph = knowledgeGraph({ store, sources: types, ontology, visiblePassages: index.visible, people: services.find(MEMBERSHIPS), off, extractionTypes, expertise: expertiseEnabled, now });
     const memberships = services.find(MEMBERSHIPS);
+    const adminPrivileges = services.find(ADMIN_PRIVILEGES);
+    const notifications = services.find(NOTIFICATIONS);
+    notifications?.catalog("knowledge", {
+      "en-US": {
+        "knowledge.notify.conflict.title": "Conflicting knowledge facts for {entityType} ({predicate})",
+        "knowledge.notify.conflict.body": "{count} sources disagree on {factKey} over overlapping valid time. Review and choose the authoritative value in Admin › Apps › Knowledge.",
+      },
+      "zh-CN": {
+        "knowledge.notify.conflict.title": "{entityType}（{predicate}）存在冲突的知识事实",
+        "knowledge.notify.conflict.body": "有 {count} 个来源在重叠的有效时间内对 {factKey} 给出了不同值。请在“管理 › 应用 › 知识”中审核并确认权威值。",
+      },
+    });
+    const bitemporal = createBitemporalKnowledge({
+      store,
+      sources: types,
+      off,
+      events: services.get(EVENTS),
+      audit: services.find(AUDIT_LOG),
+      notifications,
+      memberships,
+      adminPrivileges,
+      now,
+    });
+    bitemporalRef = bitemporal;
+    services.provide(KNOWLEDGE_ERASURE_PORT, {
+      erasePerson: (ctx, userId, options) => bitemporal.erasePerson(ctx, userId, { ...options, trusted: true }),
+    });
+    services.provide(BITEMPORAL_KNOWLEDGE_PORT, {
+      async searchAsKnown(context, input) {
+        const window = resolveBitemporalWindow({ asOf: input.asOf ?? input.knownAt, knownAt: input.knownAt }, now());
+        const page = await index.search({
+          query: input.query,
+          asOf: window.validAt,
+          knownAt: window.knownAt,
+          limit: input.limit ?? 10,
+        }, context);
+        const factData = await bitemporal.factsForQuery(input.query, context, window, page.passages.map(p => p.resource));
+        return {
+          passages: page.passages,
+          facts: factData.facts,
+          conflicts: factData.conflicts,
+        };
+      },
+    });
     async function ownProfile(context: ExecutionContext) {
       if (context.actor.kind !== "person" || !memberships) return false;
       const local = context.actor.id === LOCAL_USER && services.find(IDENTITY)?.methods().some(method => method.kind === "local");
@@ -196,7 +275,6 @@ export const knowledge: ServerModule = {
       return resolved;
     } });
     const expertise = expertiseCapabilities(graph, index, store, memberships, services.get(EVENTS), expertiseEnabled, ownProfile);
-    const adminPrivileges = services.find(ADMIN_PRIVILEGES);
     const organization = organizationOntology(store, graph, services.find(MEMBERSHIPS), services.get(EVENTS), services.find(CAPABILITIES), async workspace =>
       await extractionEnabled(workspace, "chat.message") && await services.get(CONFIGURATION).value<boolean>(ontologySuggestionSetting, { organization: workspace }) === true, adminPrivileges);
     // BP54: expose active published ontology version, entity types, and org-wide cited Q&A candidates to `modules/models` without cross-module imports.
@@ -299,7 +377,7 @@ export const knowledge: ServerModule = {
     // each source's own module answers it.
     services.find(AUDIENCES)?.registerReader(passageReader(
       async (workspace, ids) => (await store.searchPassages(workspace, ids, {})).map(row => row.passage), index.visible, workspace => host.isOn(workspace, { fresh: true })));
-    const answers = knowledgeAnswers(searchSources, services.find(MODELS));
+    const answers = knowledgeAnswers(searchSources, services.find(MODELS), { bitemporal: () => bitemporal, now });
     const sharedAccess = (service: ExecutionContext, shared: NonNullable<Parameters<typeof answers.answer>[3]>) =>
       async (candidates?: readonly string[]) => {
         if (!await host.isOn(service.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Knowledge is unavailable.");
@@ -339,7 +417,7 @@ export const knowledge: ServerModule = {
         await scheduleSearch(context.workspace);
       } });
     const models = services.find(MODELS);
-    const extract = knowledgeExtraction(store, types, models, extractionEnabled);
+    const extract = knowledgeExtraction(store, types, models, extractionEnabled, now);
     tasks.defineQueue({ name: "knowledge.extract", concurrency: 2, organizationShare: 1, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50 });
     tasks.define({ kind: "knowledge.resource.extract", queue: "knowledge.extract", description: "Index cited observations from the current source revision.",
       run: (input: ExtractionJob, { context, signal }) => extract(input, context, signal) });
@@ -612,6 +690,6 @@ export const knowledge: ServerModule = {
       store, types, queries, index, searchSources, off, models,
       events: services.get(EVENTS), capabilities: services.find(CAPABILITIES), authorization: services.find(AUTHORIZATION),
     });
-    return { measures: () => ({ ...timings, ...index.measures() }), capabilities: [sourceList, search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities, ...notebooks] as Capability[] };
+    return { measures: () => ({ ...timings, ...index.measures() }), capabilities: [sourceList, search, get, ...searchAdministration, describe, entity, entities, related, answer, ...expertise, ...organization.capabilities, ...notebooks, ...bitemporal.capabilities] as Capability[] };
   },
 };

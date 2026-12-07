@@ -115,6 +115,7 @@ export default function OntologyMappings({
         </select></label>
         {item.kind === "type" && item.source === "Topic" && <label>{t("admin.mappings.topicMatch")} <input className="ad-input" maxLength={120} value={item.topic ?? ""} onChange={e => update(i, { topic: e.target.value || undefined })}/></label>}
         <label>{t("admin.mappings.description")} <input className="ad-input" value={item.description} onChange={e => update(i, { description: e.target.value })}/></label>
+        {item.kind === "type" && <label>{t("admin.mappings.ownerId")} <input className="ad-input" maxLength={128} value={item.ownerId ?? ""} onChange={e => update(i, { ownerId: e.target.value.trim() || undefined })}/></label>}
         {item.kind === "type" && <>
           {(item.fields ?? []).map((field, j) => <div key={j}>
             <label>{t("admin.mappings.field")} <input className="ad-input" value={field.name} onChange={e => update(i, { fields: item.fields?.map((v, n) => j === n ? { ...v, name: e.target.value } : v) })}/></label>

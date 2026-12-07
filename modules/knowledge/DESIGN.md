@@ -84,6 +84,17 @@ For shared Chat extraction, the organization chooses its model and opts in, and 
 
 Expertise is computed on demand from the permitted graph of a source. It reports actual authorship, ownership, assignment and documented project membership. Chat sources require an active, cited topic. The optional organization setting and source checks apply to people and programs. Employees exclude or restore their own relations. Migration 318 stores an opaque relation ID by organization and employee; exclusions survive a reindex. The private change event carries the choice without source text. The underlying author, source and graph remain available to their legitimate readers.
 
+## Bitemporal knowledge and conflicts (BP68, U.1–U.8)
+
+Migrations 685–687 add bitemporal intervals on both SQLite and PostgreSQL without losing existing rows:
+
+- `knowledge_provenance` gains `valid_from`, `valid_to`, `recorded_at`, `superseded_at`, `fact_key`, `source_time`, `extracted`, `confidence`, `conflict_group_id`, and `in_conflict`, backfilled from each existing provenance row's timestamp with open-ended `valid_to = NULL` and `superseded_at = NULL`.
+- `knowledge_facts` stores append-only entity attribute and relation fact versions with valid-at `(workspace_id, valid_from, valid_to)`, known-at `(workspace_id, recorded_at, superseded_at)`, and `(workspace_id, fact_key, recorded_at)` indexes. Corrections close `superseded_at` and insert a new version; source retractions close `valid_to` without mutating prior belief intervals.
+- `knowledge_passages` gains `document_version`, `version_valid_from`, and `version_valid_to`; `knowledge_passage_versions` archives prior document versions when a new revision is indexed, honoring Drive version retention. When an `asOf` query matches a document whose covering version was purged, `knowledge.search` and `knowledge.answer` surface `missingHistoricalVersions` and explicitly state that the document version for that date is no longer retained instead of silently substituting the current version.
+- `knowledge_conflicts` holds open and resolved overlapping valid-time conflicts between distinct sources (`knowledge.conflict.{list,resolve}`), routed to the entity type's KG3 `ownerId` (or knowledge administrators via `ADMIN_PRIVILEGES.whoCan`), emitting `knowledge.conflict.raised` / `knowledge.conflict.resolved` and P2 attention items (`knowledge.conflict`). Until resolved, `knowledge.answer` and `knowledge.search` keep both values marked `inConflict: true` and cite both values and their sources.
+- Every historical query (`asOf`, `knownAt`, `knowledge.fact.history`) evaluates the caller's current query-time access to each version's backing sources ([decision 0081](../../docs/decisions/0081-bitemporal-knowledge-access.md)).
+- Personal erasure (`knowledge.person.erase` and `KNOWLEDGE_ERASURE_PORT`, invoked by `models.learning.erasure.request`) physically deletes every bitemporal version of facts, relations, exclusions, and orphaned conflicts for the person and writes a content-free audit entry.
+
 ## Open
 
 - **Decision 0031 says the graph is walked with recursive queries.** It is walked one level at a time by plain indexed queries instead, each level checked for the caller before the next. A recursive query follows relations the caller may not see, and its result could only be cut afterwards, after it had already passed through them. To be confirmed, or the decision amended.

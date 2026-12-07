@@ -45,6 +45,7 @@ export function sqlitePendingChanges(database: SqliteDatabase): PendingChangesRe
       changes_requested_count = excluded.changes_requested_count,
       edited_before_confirm = excluded.edited_before_confirm,
       conflict_message = excluded.conflict_message,
+      known_at = excluded.known_at,
       updated_at = excluded.updated_at`);
 
   const getFlag = sql("SELECT * FROM prompt_injection_flags WHERE workspace_id = ? AND id = ?");

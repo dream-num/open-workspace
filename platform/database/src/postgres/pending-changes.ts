@@ -80,6 +80,7 @@ export function postgresPendingChanges(database: PostgresDatabase): PendingChang
            changes_requested_count = EXCLUDED.changes_requested_count,
            edited_before_confirm = EXCLUDED.edited_before_confirm,
            conflict_message = EXCLUDED.conflict_message,
+           known_at = EXCLUDED.known_at,
            updated_at = EXCLUDED.updated_at`,
         pendingChangeValues(record),
       );

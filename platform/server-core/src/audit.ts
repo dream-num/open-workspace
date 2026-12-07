@@ -133,6 +133,16 @@ export interface AuditRecord {
       requiresDetailReview?: boolean;
       detailOpened?: boolean;
       comparisonOpened?: boolean;
+      knownAt?: number;
+    };
+    /** For physical bitemporal knowledge erasure of a person's data (BP68 U.6). Never contains any erased content. */
+    knowledgeErasure?: {
+      userId: string;
+      factsDeleted: number;
+      relationsDeleted: number;
+      conflictsCleaned: number;
+      exclusionsDeleted: number;
+      reason?: string;
     };
     /** For a prompt-injection detection or human clearance (BP60; Part N.5). */
     promptInjection?: {

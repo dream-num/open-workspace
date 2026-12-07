@@ -35,6 +35,6 @@ export default function SearchBackend({ deployment, revision }: { deployment: bo
     {result && <p role="status">{t(`admin.searchBackend.result.${result}`)}</p>}
     {error && <p role="alert">{error}</p>}</div>
   </section>{deployment && <section className="ad-setting" aria-label={t("admin.ocr.title")}><div className="ad-setting-head"><h3>{t("admin.ocr.title")}</h3></div>
-    <div className="ad-setting-body"><button type="button" className="ad-button" disabled={busy} onClick={() => void testOcr()}>{t("admin.ocr.test")}</button>
+    <div className="ad-setting-body"><div className="ad-actions"><button type="button" className="ad-button" disabled={busy} onClick={() => void testOcr()}>{t("admin.ocr.test")}</button></div>
       {ocr && <p role="status">{t(ocr === "ready" ? "admin.ocr.ready" : ocr === "not_configured" ? "admin.ocr.missing" : "admin.ocr.failed")}</p>}</div></section>}</>;
 }

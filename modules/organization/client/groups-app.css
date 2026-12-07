@@ -3,7 +3,7 @@
  */
 .grp-page {
   min-height: 100dvh;
-  background: var(--ow-color-surface-page);
+  background: var(--ow-color-page);
   color: var(--ow-color-on-surface);
   display: flex;
   flex-direction: column;
@@ -148,8 +148,15 @@
   font-weight: var(--ow-font-weight-medium);
 }
 .grp-badge.primary {
+  min-height: 0;
+  padding-block: 2px;
+  padding-inline: 8px;
+  border-radius: var(--ow-radius-pill);
+  font-size: var(--ow-font-size-12);
+  line-height: var(--ow-font-line-16);
   background: var(--ow-color-primary-container);
   color: var(--ow-color-on-primary-container);
+  cursor: default;
 }
 .grp-badge.warning {
   background: var(--ow-color-warning-container);

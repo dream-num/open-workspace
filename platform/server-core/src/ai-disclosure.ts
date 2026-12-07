@@ -358,6 +358,7 @@ export function stampVisibleLabelOnPng(
   if (!decoded) return bytes;
 
   const { width, height, rgba, preservedChunks } = decoded;
+  if (width < 16 || height < 16) return bytes;
   // Normalize label to renderable ASCII bitmap characters (fall back to "AI-generated" for non-ASCII strings).
   const asciiOnly = rawLabel.replace(/[^\x20-\x7e]/g, "").trim();
   const label = asciiOnly.length >= 2 ? asciiOnly.slice(0, 28) : "AI-generated";

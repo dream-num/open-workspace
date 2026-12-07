@@ -55,6 +55,7 @@ import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-p
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { LEARNING_REPOSITORY } from "@open-workspace/models-server/learning-repository";
 import { PROCESS_OPS_REPOSITORY } from "@open-workspace/models-server/process-ops-repository";
+import { AI_DISCLOSURE_REPOSITORY } from "@open-workspace/models-server/disclosure-repository";
 import { LEARNING_GOVERNANCE, LEARNING_S3_UPLOADER } from "@open-workspace/server-core/learning";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
 import { FORMS_REPOSITORY } from "@open-workspace/forms-server/repository";
@@ -633,6 +634,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(MODELS_REPOSITORY, database.models)
     .bind(LEARNING_REPOSITORY, database.learning)
     .bind(PROCESS_OPS_REPOSITORY, database.processOps)
+    .bind(AI_DISCLOSURE_REPOSITORY, database.aiDisclosure)
     .bind(LEARNING_GOVERNANCE, {
       async isSourceDeleted(workspace, resourceType, resourceId) {
         if (resourceType === "drive.file" || resourceType === "file") {

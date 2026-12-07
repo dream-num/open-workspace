@@ -11,6 +11,7 @@ import {
   type ApprovalTemplateView,
 } from "@open-workspace/core/approvals";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { COLLABORATION, type Collaboration } from "@open-workspace/office-server/collaboration";
 import { APPROVAL_CARD_ACTIONS, type ApprovalCardActionsPort } from "@open-workspace/server-core/approvals";
 import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -40,6 +41,7 @@ async function setup(context: TestContext, engine: Engine) {
   let registry!: CapabilityRegistry;
   let cardActions!: ApprovalCardActionsPort;
   let agentAccounts!: AgentAccounts;
+  let collaboration!: Collaboration;
 
   const observer: ServerModule = {
     manifest: {
@@ -48,6 +50,7 @@ async function setup(context: TestContext, engine: Engine) {
       platform: 1,
       optional: [
         CAPABILITIES,
+        { ...COLLABORATION, lookup: "on-use" },
         { ...APPROVAL_CARD_ACTIONS, lookup: "on-use" },
         { ...AGENT_ACCOUNTS, lookup: "on-use" },
       ],
@@ -80,6 +83,7 @@ async function setup(context: TestContext, engine: Engine) {
   }, modules);
   cardActions = servicesRef!.find<ApprovalCardActionsPort>(APPROVAL_CARD_ACTIONS)!;
   agentAccounts = servicesRef!.find<AgentAccounts>(AGENT_ACCOUNTS)!;
+  collaboration = servicesRef!.find<Collaboration>(COLLABORATION)!;
 
   const { call, capability, database, mcp } = server;
 
@@ -172,7 +176,7 @@ async function setup(context: TestContext, engine: Engine) {
   };
 
   return {
-    server, ok, capability, mcp, database, registry, cardActions, agentAccounts, outboxTypes,
+    server, ok, capability, mcp, database, registry, cardActions, agentAccounts, collaboration, outboxTypes,
     orgId, ada, adaId, grace, linus, carol, bob, eve, frank, gus,
     engDeptId: engDept.id,
     finDeptId: finDept.id,
@@ -680,7 +684,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: BP55 Step 2 security & correctness regressions (Findings #1-#14)`, async (t) => {
     const fx = await setup(t, engine);
     const {
-      server, ok, capability, mcp, database, registry, cardActions,
+      server, ok, capability, mcp, database, registry, cardActions, collaboration,
       orgId, ada, adaId, grace, linus, carol, bob, eve, frank, gus,
       engDeptId, finDeptId, finRoleId, procRoleId,
     } = fx;
@@ -917,6 +921,59 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }, ada)).status,
       403,
       "Deleting a table containing read-only synced approval records MUST be refused with 403",
+    );
+
+    // Live WebSocket collaboration (`apply-base-json1`) MUST ALSO refuse mutating or deleting synced approval reporting rows!
+    const adaCollabCtx: ExecutionContext = {
+      workspace: orgId,
+      role: "owner",
+      actor: { id: adaId, name: "Ada Lovelace", kind: "person" },
+      scopes: ["read", "write", "admin"],
+      channel: "page",
+      requestId: randomUUID(),
+    };
+    const adaCollabCaller = { workspace: orgId, user: adaId, context: adaCollabCtx };
+    const openedBase = await collaboration.open(adaCollabCaller, existingBase.id);
+    const snapBase = await collaboration.read(adaCollabCaller, existingBase.id);
+    const syncedTableSnap = (snapBase.snapshot as {
+      tables?: Record<string, { fieldOrder?: string[]; records?: Record<string, { values?: Record<string, unknown> }> }>;
+    }).tables?.[syncRes.tableId];
+    const targetFieldId = syncedTableSnap?.fieldOrder?.[0] ?? "fld0";
+    await assert.rejects(
+      () => collaboration.submit(
+        adaCollabCaller,
+        existingBase.id,
+        [{
+          id: "base.mutation.apply-base-json1",
+          params: {
+            unitId: existingBase.id,
+            op: [
+              "tables",
+              syncRes.tableId,
+              ["records", lockedRecId, "values", targetFieldId, { r: "old", i: "Collab tampered approval row" }],
+            ],
+          },
+        }],
+        openedBase.revision,
+      ),
+      /locked|permission/i,
+      "Live collaboration apply-base-json1 MUST refuse editing synced approval reporting row",
+    );
+    await assert.rejects(
+      () => collaboration.submit(
+        adaCollabCaller,
+        existingBase.id,
+        [{
+          id: "base.mutation.apply-base-json1",
+          params: {
+            unitId: existingBase.id,
+            op: ["tables", syncRes.tableId, "cellData", "0", "0", { i: { v: "Collab cellData bypass", t: 1 } }],
+          },
+        }],
+        openedBase.revision,
+      ),
+      /locked|permission/i,
+      "Live collaboration apply-base-json1 MUST refuse raw cellData tamper on synced approval reporting table",
     );
 
     // -------------------------------------------------------------------------
@@ -1531,5 +1588,51 @@ for (const engine of ["sqlite", "postgres"] as const) {
       finalFlowSteps.some((s) => s.state === "done" && (s.output as { stepId?: string } | undefined)?.stepId === richReq.steps[1].id),
       "Step 2 outcome MUST be persisted in Flow run step history",
     );
+
+    // -------------------------------------------------------------------------
+    // Part K Attention Payload on Approval Notifications (P1 vs P0, Approve/Reject actions, secondLevelLinks)
+    const linusAttention = await ok<{
+      items: {
+        kind: string;
+        level: string;
+        decision: boolean;
+        resource?: { id: string };
+        actions?: { id: string; capability: string; input?: { id?: string; decision?: string } }[];
+        secondLevelLinks?: { kind: string; label: string; href: string }[];
+      }[];
+    }>("notifications.attention.list", { limit: 100 }, linus.headers);
+    const richAttn = linusAttention.items.find((item) => item.resource?.id === richReq.id && item.kind === "approvals.request.assigned");
+    assert.ok(richAttn, "Approval assignment MUST emit a structured Part K attention item with kind=approvals.request.assigned");
+    assert.equal(richAttn.level, "P1", "Regular 72h approval deadline MUST default to P1");
+    assert.equal(richAttn.decision, true);
+    assert.ok(
+      richAttn.actions?.some((a) => a.capability === "approvals.request.decide" && a.input?.decision === "approved") &&
+      richAttn.actions?.some((a) => a.capability === "approvals.request.decide" && a.input?.decision === "declined"),
+      "Attention item MUST expose Approve and Reject actions bound to approvals.request.decide",
+    );
+    assert.ok(
+      richAttn.secondLevelLinks?.some((l) => l.label === "Open the approval" && l.href === `/#/approvals/${richReq.id}`),
+      "Attention item MUST include Open the approval in secondLevelLinks",
+    );
+
+    // Due-today approval step MUST automatically elevate to P0!
+    const urgentTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "urgent-p0-attention",
+      name: "Urgent P0 Approval",
+      formSchema: { fields: [{ id: "title", label: "Title", type: "short_text", required: true }] },
+      chainSpec: { nodes: [{ id: "u1", kind: "step", label: "Immediate Sign-Off", mode: "any_one", target: { kind: "users", userIds: [linus.id] } }] },
+      timeoutConfig: { remindAfterHours: 0.0005, escalateAfterHours: 0.001, action: "escalate_template_admins" },
+      publish: true,
+    }, ada);
+    const urgentReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: urgentTpl.id,
+      formValues: { title: "Due Today Wire Release" },
+    }, grace.headers);
+    const linusUrgentAttn = await ok<{
+      items: { kind: string; level: string; resource?: { id: string } }[];
+    }>("notifications.attention.list", { limit: 100 }, linus.headers);
+    const p0Item = linusUrgentAttn.items.find((item) => item.resource?.id === urgentReq.id && item.kind === "approvals.request.assigned");
+    assert.ok(p0Item, "Due-today approval MUST emit Part K attention item");
+    assert.equal(p0Item.level, "P0", "Approval step due today/overdue MUST automatically elevate to P0");
   });
 }

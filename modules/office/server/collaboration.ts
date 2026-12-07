@@ -588,11 +588,11 @@ export function setUpCollaboration(options: CollaborationOptions) {
               const snapshot = await dataOf(unitInfo.unit.type, loaded);
               lockedCellRowsByTable = lockedCellRowsFromSnapshot(snapshot, lockedByTable);
             } catch {
-              throw denied("Locked form response records cannot be edited or deleted.");
+              throw denied("Locked form response or approval reporting records cannot be edited or deleted.");
             }
           }
           if (changesetTouchesLockedBaseRecords(mutations, lockedByTable, lockedCellRowsByTable)) {
-            throw denied("Locked form response records cannot be edited or deleted.");
+            throw denied("Locked form response or approval reporting records cannot be edited or deleted.");
           }
         }
       }

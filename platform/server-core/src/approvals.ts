@@ -208,6 +208,8 @@ export interface BaseReportingSyncResult {
   syncedCount: number;
   readOnlyLocked: boolean;
   lockedRecordIds: string[];
+  /** Map from synced approval request externalKey (requestId) to Base record ID for durable collab lock tracking. */
+  recordIdByExternalKey?: Record<string, string>;
 }
 
 /** Provided by `modules/office/server` so `modules/approvals` can sync submissions to a read-only smart table (B.4). */

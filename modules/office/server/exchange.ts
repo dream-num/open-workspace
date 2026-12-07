@@ -58,7 +58,7 @@ import { COLLABORATION, setUpCollaboration } from "./collaboration.ts";
 import { EMBEDDED_FILES } from "./embedded-files.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
-import { BASE_RECORD_LOCKS } from "@open-workspace/server-core/office-tables";
+import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS, mergeBaseRecordLocks } from "@open-workspace/server-core/office-tables";
 import { additionalExports } from "./additional-exports.ts";
 import { DOCUMENT_EXPORT, documentExporter, queuedConversions } from "./conversions.ts";
 import { COLLABORATION_STORAGE } from "./storage.ts";
@@ -91,7 +91,7 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }],
     provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
       {
@@ -265,7 +265,7 @@ export const exchange: ServerModule = {
       runtime, log: (error) => app.log.error(error),
       reviewHolds: holds, ...(pipeline ? { pipeline } : {}),
       presentations: () => services.find(CALL_PRESENTATIONS),
-      baseRecordLocks: () => services.find(BASE_RECORD_LOCKS),
+      baseRecordLocks: () => mergeBaseRecordLocks(() => services.find(BASE_RECORD_LOCKS), () => services.find(APPROVAL_BASE_RECORD_LOCKS)),
       brandedBlank: async (workspace, kind, id, name) => {
         const defaults = await readBrandingDefaults(configuration, workspace);
         return brandedBlankSnapshot(kind, id, name, defaults.effective);

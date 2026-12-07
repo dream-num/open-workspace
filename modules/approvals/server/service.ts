@@ -54,6 +54,7 @@ import type {
 } from "@open-workspace/server-core/approvals";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Authorization, Placement, ResourceResolver } from "@open-workspace/server-core/authorization";
+import { fingerprintOf } from "@open-workspace/server-core/capabilities";
 import type { DriveApprovalsPort } from "@open-workspace/server-core/drive-approvals";
 import type { Events } from "@open-workspace/server-core/events";
 import type { LearningCapturePort } from "@open-workspace/server-core/learning";
@@ -1132,7 +1133,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     if (chatCards) {
       try {
         if (await chatCards.available(request.workspaceId)) {
-          const firstAp3 = updatedMeta.find((m) => m.ap3RequestId)?.ap3RequestId ?? step.ap3RequestId ?? undefined;
+          // Never attach another approver's AP3 request ID onto a shared multi-approver Chat card.
+          const singleRecipientAp3 = recipients.length === 1 ? ap3ByUser.get(recipients[0]) : undefined;
           const delivered = await chatCards.postApprovalCard({
             workspace: request.workspaceId,
             recipients,
@@ -1144,7 +1146,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
             summary,
             link,
             ...(step.dueAt ? { dueAt: step.dueAt } : {}),
-            ...(firstAp3 ? { ap3RequestId: firstAp3 } : {}),
+            ...(singleRecipientAp3 ? { ap3RequestId: singleRecipientAp3 } : {}),
           });
           const at = now();
           for (const d of delivered.deliveries) {
@@ -1164,8 +1166,22 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }
     }
 
-    // 3. Push + mail notification
+    // 3. Push + mail notification with structured Part K Attention payload
     if (notifications) {
+      const currentNow = now();
+      const nowDate = new Date(currentNow);
+      const endOfTodayUtc = Date.UTC(
+        nowDate.getUTCFullYear(),
+        nowDate.getUTCMonth(),
+        nowDate.getUTCDate(),
+        23,
+        59,
+        59,
+        999,
+      );
+      const dueTodayOrOverdue = typeof step.dueAt === "number" && step.dueAt <= endOfTodayUtc;
+      const approveInput = { id: request.id, stepId: step.id, decision: "approved" as const };
+      const rejectInput = { id: request.id, stepId: step.id, decision: "declined" as const };
       await notifications.notify(context, {
         recipients,
         includeActor: true,
@@ -1180,6 +1196,38 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         urgency: "high",
         ...(step.dueAt ? { expiresAt: step.dueAt } : {}),
         mail: {},
+        attention: {
+          kind: "approvals.request.assigned",
+          level: dueTodayOrOverdue ? "P0" : "P1",
+          ...(dueTodayOrOverdue
+            ? { levelReason: step.dueAt! <= currentNow ? "Approval step is overdue." : "Approval step is due today." }
+            : {}),
+          decision: true,
+          actions: [
+            {
+              id: "approve",
+              label: "Approve",
+              capability: "approvals.request.decide",
+              input: approveInput,
+              fingerprint: fingerprintOf("approvals.request.decide", approveInput),
+              primary: true,
+              style: "primary",
+            },
+            {
+              id: "reject",
+              label: "Reject",
+              capability: "approvals.request.decide",
+              input: rejectInput,
+              fingerprint: fingerprintOf("approvals.request.decide", rejectInput),
+              destructive: true,
+              style: "destructive",
+            },
+          ],
+          ...(step.dueAt ? { deadlineAt: step.dueAt } : {}),
+          account: `${step.label} — ${summary}`,
+          secondLevelLinks: [{ kind: "approval", label: "Open the approval", href: link }],
+          canUndo: false,
+        },
       }).catch(() => undefined);
     }
 
@@ -2889,6 +2937,27 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         reportingBaseTableId: result.tableId,
         updatedAt: now(),
       });
+    }
+
+    // Persist locked Base record IDs on each synced approval request so live WebSocket collaboration locks survive restarts!
+    if (result.readOnlyLocked && result.recordIdByExternalKey) {
+      for (const req of reqs) {
+        const recId = result.recordIdByExternalKey[req.id];
+        if (!recId) continue;
+        const prevSync = (req.resolvedChain.reportingSync as Record<string, { tableId: string; recordId: string }> | undefined) ?? {};
+        const existingEntry = prevSync[result.fileId];
+        if (existingEntry?.tableId === result.tableId && existingEntry?.recordId === recId) continue;
+        await repository.putRequest({
+          ...req,
+          resolvedChain: {
+            ...req.resolvedChain,
+            reportingSync: {
+              ...prevSync,
+              [result.fileId]: { tableId: result.tableId, recordId: recId },
+            },
+          },
+        });
+      }
     }
 
     noteAudit(context, {

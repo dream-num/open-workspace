@@ -1,4 +1,5 @@
 import { useSession } from "@open-workspace/client-core/account";
+import { approvalStarterTemplates } from "@open-workspace/core/approvals";
 import { administers } from "@open-workspace/core/organization";
 import { useId, useMemo, useState } from "react";
 import { type FlowDocument, type FlowRunSummary, type FlowView } from "@open-workspace/automation-contracts";
@@ -122,6 +123,20 @@ export function Discover({ compact }: { compact?: boolean }) {
           onClick={() => start(template)}>{t("flows.templates.use")}</button>
       </li>)}</ul>
     </section>)}
+    {!compact && <section className="fl-templates" aria-label={t("flows.templates.approvals")}>
+      <h2>{t("flows.templates.approvals")}</h2>
+      <ul>{approvalStarterTemplates.map((starter) => {
+        const name = translateText(`flows.approvalStarter.${starter.slug}.name`, starter.name);
+        const description = translateText(`flows.approvalStarter.${starter.slug}.description`, starter.description);
+        return <li key={starter.slug} className="fl-template">
+          <h3>{name}</h3>
+          <p>{description}</p>
+          <a className="fl-button" href={`#/approvals/templates?starter=${encodeURIComponent(starter.slug)}`} aria-label={t("flows.templates.useNamed", { name })}>
+            {t("flows.templates.useApprovalStarter")}
+          </a>
+        </li>;
+      })}</ul>
+    </section>}
   </section>;
 }
 

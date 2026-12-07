@@ -30,6 +30,7 @@ import { LEARNING_CAPTURE } from "@open-workspace/server-core/learning";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { APPROVAL_BASE_RECORD_LOCKS } from "@open-workspace/server-core/office-tables";
 import { ORGANIZATION_ROLES } from "@open-workspace/server-core/org-roles";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { RETENTION_PORT } from "@open-workspace/server-core/retention";
@@ -114,7 +115,7 @@ export const approvals: ServerModule = {
     version: "0.1.0",
     platform: PLATFORM_API,
     requires: [APPROVALS_REPOSITORY, EVENTS],
-    provides: [APPROVAL_CARD_ACTIONS, AWAY_DELEGATE_PORT],
+    provides: [APPROVAL_CARD_ACTIONS, AWAY_DELEGATE_PORT, APPROVAL_BASE_RECORD_LOCKS],
     optional: [
       AUTHORIZATION,
       MEMBERSHIPS,
@@ -185,6 +186,14 @@ export const approvals: ServerModule = {
     ],
     attentionKinds: [
       {
+        id: "approvals.request.assigned",
+        defaultLevel: "P1",
+        decision: true,
+        defaultActions: ["approvals.request.decide"],
+        p0Criteria: "Approval step due today or overdue based on its SLA deadline.",
+        description: "An approval step assigned to the caller that requires an Approve or Reject decision.",
+      },
+      {
         id: "approvals.request.pending",
         defaultLevel: "P1",
         decision: true,
@@ -230,6 +239,38 @@ export const approvals: ServerModule = {
     });
 
     services.provide(APPROVAL_CARD_ACTIONS, service.cardActionsPort);
+    const lockedReportingRecordsByTable = async (workspace: string, baseFileId: string): Promise<Map<string, Set<string>>> => {
+      const byTable = new Map<string, Set<string>>();
+      const templates = await repository.listTemplates(workspace);
+      const boundTemplates = templates.filter((t) => t.reportingBaseFileId === baseFileId);
+      for (const tmpl of boundTemplates) {
+        const reqs = await repository.listRequests(workspace, { templateId: tmpl.id, limit: 500 });
+        for (const req of reqs) {
+          const syncMap = req.resolvedChain?.reportingSync as
+            | Record<string, { tableId?: string; recordId?: string }>
+            | undefined;
+          const entry = syncMap?.[baseFileId];
+          if (!entry?.tableId || !entry.recordId) continue;
+          let set = byTable.get(entry.tableId);
+          if (!set) {
+            set = new Set<string>();
+            byTable.set(entry.tableId, set);
+          }
+          set.add(entry.recordId);
+        }
+      }
+      return byTable;
+    };
+    services.provide(APPROVAL_BASE_RECORD_LOCKS, {
+      async lockedRecordIds(workspace, baseFileId, tableId) {
+        const byTable = await lockedReportingRecordsByTable(workspace, baseFileId);
+        if (tableId) return [...(byTable.get(tableId) ?? [])];
+        const all = new Set<string>();
+        for (const set of byTable.values()) for (const id of set) all.add(id);
+        return [...all];
+      },
+      lockedRecordsByTable: lockedReportingRecordsByTable,
+    });
     services.provide(AWAY_DELEGATE_PORT, {
       async getActiveDelegate(workspace, userId, at) {
         const away = await repository.getAwayDelegate(workspace, userId);

@@ -18,8 +18,7 @@ import {
   type LearningReleaseStats, type LearningSamplePayload, type LearningSensitivityTag, type ModelEvaluationItem,
   type ModelEvaluationMetrics, type ModelEvaluationRecord, type ModelRolloutRule, type TrlMessage,
 } from "@open-workspace/core/learning";
-import { administers } from "@open-workspace/core/organization";
-import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
 import { contextFor, type Capability } from "@open-workspace/server-core/capabilities";
@@ -511,7 +510,10 @@ export function createLearningService(options: LearningServiceOptions): Learning
   const providerFor = options.providerFor ?? sdkProvider;
 
   const hasLearningAdmin = async (context: ExecutionContext): Promise<boolean> => {
-    if (administers(context.role) || context.scopes.includes("admin")) return true;
+    if (context.delegation && !context.delegation.administer) return false;
+    if (context.actor.kind === "service" && !context.scopes.includes("admin")) return false;
+    if (context.role === "guest") return false;
+    if (isUnrestrictedOrgAdmin(context)) return true;
     if (!adminPrivileges) return false;
     if (await adminPrivileges.isUnrestrictedAdmin(context)) return true;
     const scope = await adminPrivileges.scopeForPrivileges(context, ["models.learning.manage"]);

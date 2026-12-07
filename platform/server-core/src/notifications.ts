@@ -38,9 +38,9 @@ export interface AttentionGuardrailSummary {
   p0PerPersonPerDay: number;
   discardRate: number;
   avgTimeToDecisionMs: number | null;
-  cardConfirmRate: number;
+  cardConfirmRate: number | null;
   escalationRate: number;
-  detailOpenRate: number;
+  detailOpenRate: number | null;
   sampleCount: number;
 }
 

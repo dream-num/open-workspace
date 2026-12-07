@@ -920,9 +920,17 @@ export function createCalls(options: CallsOptions): Calls {
     if (use.declaration.kind !== "transcription") throw new WorkspaceError("invalid_input", `${id} is not a transcription use.`);
   }
 
+  const m7HintsOf = (input: { taskId?: string; processId?: string; stepName?: string; flowStepModel?: ModelRef }) => ({
+    ...(input.taskId ? { taskId: input.taskId } : {}),
+    ...(input.processId ? { processId: input.processId } : {}),
+    ...(input.stepName ? { stepName: input.stepName } : {}),
+    ...(input.flowStepModel ? { flowStepModel: input.flowStepModel } : {}),
+  });
+
   async function recording(input: TranscribeInput, context: ExecutionContext, maxSeconds = Infinity, selected?: (candidate: Candidate) => void) {
     requireTranscription(input.use);
     if (!("bytes" in input.audio)) throw new WorkspaceError("unsupported", "Pass the audio bytes of the recording.");
+    const m7 = m7HintsOf(input);
     /*
      * An utterance heard in a call (MA2; docs/design/agent-host.md, section 3): Opus in Ogg pages as the call carried
      * it, in memory and kept nowhere. Nothing here decodes it. The pages are read to see that it is one whole stream
@@ -939,7 +947,7 @@ export function createCalls(options: CallsOptions): Calls {
         throw new WorkspaceError("invalid_input", "A live utterance is one whole Ogg Opus stream with the duration its packets add up to." + (read && "problem" in read ? " " + read.problem : ""));
       }
       return await call("transcribe", input.use, context, { file: bytes, recordedSeconds: durationMs / 1000, authorize,
-        language: input.language, hints: input.hints, priority: "interactive", signal: input.signal }, selected) as TranscriptResult;
+        language: input.language, hints: input.hints, priority: "interactive", signal: input.signal, ...m7 }, selected) as TranscriptResult;
     }
     // A recorder job supplies measured, stored Opus audio. Public voice uploads still require decoded PCM within their limit.
     if ((input.audio.mediaType === "audio/ogg" || input.audio.mediaType === "audio/flac") && "durationMs" in input.audio && context.taskId && maxSeconds === Infinity) {
@@ -960,7 +968,7 @@ export function createCalls(options: CallsOptions): Calls {
         throw new WorkspaceError("invalid_input", "A recorded track needs verified, timed Opus or FLAC audio.");
       }
       return await call("transcribe", input.use, context, { file: bytes, recordedSeconds: durationMs / 1000, authorize: input.audio.authorize,
-        language: input.language, hints: input.hints, priority: "batch", signal: input.signal }, selected) as TranscriptResult;
+        language: input.language, hints: input.hints, priority: "batch", signal: input.signal, ...m7 }, selected) as TranscriptResult;
     }
     const found = recordingPcm(input.audio.bytes, input.audio.mediaType);
     if (!found?.pcm.byteLength) throw new WorkspaceError("invalid_input", "A recording needs complete 16-bit PCM samples or a PCM WAV file.");
@@ -968,7 +976,7 @@ export function createCalls(options: CallsOptions): Calls {
       throw new WorkspaceError("invalid_input", `A recording is at most ${maxSeconds} seconds long.`);
     }
     const pcm = found.sampleRate === ENGINE_RATE ? found.pcm : resampler(found.sampleRate, ENGINE_RATE)(found.pcm);
-    return await call("transcribe", input.use, context, { pcm, language: input.language, hints: input.hints, priority: input.priority, signal: input.signal }, selected) as TranscriptResult;
+    return await call("transcribe", input.use, context, { pcm, language: input.language, hints: input.hints, priority: input.priority, signal: input.signal, ...m7 }, selected) as TranscriptResult;
   }
 
   /** Reads a text aloud through a use of the kind `speech`: what the organization lets a voice read at once, as audio in memory. */
@@ -979,7 +987,7 @@ export function createCalls(options: CallsOptions): Calls {
     const reading = await options.reading?.(context) ?? { maxCharacters: MAX_SPEECH_CHARACTERS };
     const excerpt = speechExcerpt(input.text, reading.maxCharacters);
     if (!excerpt.text) throw new WorkspaceError("invalid_input", "There is nothing to read aloud.");
-    return await call("speak", input.use, context, { ...excerpt, voice: input.voice ?? reading.voice, priority: input.priority, signal: input.signal, authorize: input.authorize, ...(input.allowance ? { allowance: input.allowance } : {}) }) as SpokenAudio;
+    return await call("speak", input.use, context, { ...excerpt, voice: input.voice ?? reading.voice, priority: input.priority, signal: input.signal, authorize: input.authorize, ...(input.allowance ? { allowance: input.allowance } : {}), ...m7HintsOf(input) }) as SpokenAudio;
   }
 
   /**
@@ -1143,6 +1151,7 @@ export function createCalls(options: CallsOptions): Calls {
       ...(input.sourceImage ? { sourceImage: input.sourceImage } : {}),
       ...(input.transparentBackground ? { transparentBackground: input.transparentBackground } : {}),
       ...(input.allowance ? { allowance: input.allowance } : {}),
+      ...m7HintsOf(input),
     }) as DrawnImage;
   }
 
@@ -1409,11 +1418,11 @@ export function createCalls(options: CallsOptions): Calls {
       if (outcome.ok) return outcome.result as GenerateResult;
       const denied: unknown = outcome.denied;
       if (allowanceDenied(denied)) {
-        await refusal(context, use, "rate_limited", "allowance");
+        await refusal(context, use, "rate_limited", "allowance", meter);
         throw denied;
       }
       if (budgetDenied(denied)) {
-        await refusal(context, use, "rate_limited", "budget");
+        await refusal(context, use, "rate_limited", "budget", meter);
         throw budgetRefused(denied.message, Boolean(current.dispatched));
       }
       if (denied instanceof WorkspaceError) throw denied;

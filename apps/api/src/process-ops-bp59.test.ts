@@ -487,11 +487,11 @@ for (const engine of engines) {
       const candReplay = await ok<{ replay: ReleaseReplayRecord }>("models.release.replay", { releaseId: candRel.id }, ada);
       assert.equal(candReplay.replay.passed, true, "Passing candidate must pass sandbox replay");
 
-      // Roll out candidate release to Sales with first-pass yield guardrail >= 0.85!
+      // Roll out candidate release to Sales + Finance (14 members >= S.1 minimum group size 10) with first-pass yield guardrail >= 0.85!
       const deptRolloutRes = await ok<{ rollout: ReleaseRolloutRecord; release: AiReleaseRecord }>("models.release.rollout", {
         releaseId: candRel.id,
         mode: "department",
-        departmentIds: [sales.id],
+        departmentIds: [sales.id, fin.id],
         guardrails: { processSlug: "expense-claim", minFirstPassYield: 0.85 },
       }, ada);
       assert.equal(deptRolloutRes.rollout.status, "active");
@@ -1039,6 +1039,25 @@ for (const engine of engines) {
         flowStepModel: { connection: publicConn.id, model: "public-cloud-v1" },
       }, ada);
       assert.match(livePrivateGuard.summary, /^Model\[specialist-v1\]:/, `Live privateOnly must skip public model: ${livePrivateGuard.summary}`);
+
+      // 2b) Round 1 Finding #7: live flowStepModel must also respect org `models.policy.allowedModels`!
+      await ok("admin.setting.change", {
+        key: "models.policy.allowedModels",
+        value: [`${privateConn.id}/baseline-v1`, `${privateConn.id}/specialist-v1`],
+        expectedVersion: 0,
+      }, ada);
+      try {
+        const liveAllowedGuard = await ok<{ summary: string }>("modelsfixture.text.summarize", {
+          text: "Verify allowedModels skips disallowed flowStepModel",
+          taskId: routingTask.id,
+          processId: "expense-pre-review",
+          stepName: "allowed_guard_step",
+          flowStepModel: { connection: privateConn.id, model: "candidate-v2" },
+        }, ada);
+        assert.match(liveAllowedGuard.summary, /^Model\[specialist-v1\]:/, `Live allowedModels must skip disallowed candidate-v2 flowStepModel: ${liveAllowedGuard.summary}`);
+      } finally {
+        await ok("admin.setting.change", { key: "models.policy.allowedModels", expectedVersion: 1 }, ada);
+      }
 
       // 3) Live Level-2 task override with minConfidence=0.80: specialist-v1 returns confidence 0.32 -> falls back to role's baseline-v1 & records L.3 sample + trace context!
       await ok("models.task.upsert", {
@@ -1888,6 +1907,31 @@ for (const engine of engines) {
       assert.equal(rolesAfterRb.roles.find((r) => r.role === "chat")?.model?.model, "baseline-v1", "Rollback must restore chat role");
       const skillAfterRb = await ok<{ instructions: string }>("copilot.skill.get", { id: publishedSkill.id }, ada);
       assert.equal(skillAfterRb.instructions, "Always verify receipt date, vendor, and tax breakdown.", "Rollback must restore org skill instructions");
+
+      // Round 1 Finding #5: a release whose skill snapshot collides with an existing PERSONAL skill ID must be refused (409)
+      // BEFORE marking the release "active", leaving v1 active and the personal skill untouched!
+      const badSkillRel = (await ok<{ release: AiReleaseRecord }>("models.release.propose", {
+        name: "Colliding Personal Skill Release",
+        changes: {
+          skills: {
+            [personalSkill.id]: JSON.stringify({
+              id: personalSkill.id,
+              name: "Hijack Personal Skill",
+              description: "Must collide with personal skill",
+              instructions: "Must never overwrite personal skill.",
+              updatedAt: Date.now(),
+            }),
+          },
+        },
+      }, ada)).release;
+      await ok("models.release.replay", { releaseId: badSkillRel.id }, ada);
+      const collidePromote = await ws.capability("models.release.promote", { releaseId: badSkillRel.id }, ada);
+      assert.equal(collidePromote.status, 409, "Promoting release colliding with personal skill ID must fail with 409 conflict");
+      const allRels = (await ok<{ releases: AiReleaseRecord[] }>("models.release.list", {}, ada)).releases;
+      assert.equal(allRels.find((r) => r.id === badSkillRel.id)?.status, "replay_passed", "Failed promote must NOT leave colliding release active");
+      assert.equal(allRels.find((r) => r.id === v1.id)?.status, "active", "Prior active release v1 must remain active after failed promote");
+      const personalStillPersonal = await ok<{ id: string; scope: string }>("copilot.skill.get", { id: personalSkill.id }, ada);
+      assert.equal(personalStillPersonal.scope, "personal", "Personal skill must stay personal after rejected promote");
     });
 
   test(`${engine}: Part M.4 dedicated replay budget line & sandboxed capability tool-call interception`,
@@ -1946,6 +1990,34 @@ for (const engine of engines) {
       const polRes = await ok<{ budget: { replayLimitMicros?: number; meters: Record<string, number> } }>("models.policy.get", {}, ada);
       assert.equal(polRes.budget.replayLimitMicros, 10_000_000);
       assert.equal(typeof polRes.budget.meters.replay, "number");
+
+      // Round 1 Finding #3: dedicated replay spend must NEVER eat org/person interactive production budgets,
+      // AND concurrent atomic reservations on meter="replay" must strictly enforce models.budget.replay!
+      await ok("admin.setting.change", { key: "models.budget.monthlyLimit", value: 0.01, expectedVersion: 0 }, ada);
+      await ok("admin.setting.change", { key: "models.budget.personMonthlyLimit", value: 0.01, expectedVersion: 0 }, ada);
+      await ok("admin.setting.change", { key: "models.budget.interactive", value: "refuse", expectedVersion: 0 }, ada);
+      const month = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1);
+      const nowMs = Date.now();
+      // Record $1.00 of replay usage (100x the $0.01 org/person budget!) -> org/person interactive calls must STILL succeed!
+      await ws.database.models.addUsage({
+        id: `replay-big-${nowMs}`, workspace: "default", at: nowMs,
+        actor: { id: "ada", name: "Ada", kind: "person" }, module: "models", use: "modelsfixture.document",
+        connection: privateConn.id, model: "candidate-v2", operation: "generate",
+        costMicros: 1_000_000, durationMs: 10, outcome: "done", requestId: "req-rep-big", attempt: 0, meter: "replay",
+      });
+      const interactiveRes = await ok<{ summary: string }>("modelsfixture.text.summarize", { text: "Interactive call stays isolated from replay spend" }, ada);
+      assert.ok(interactiveRes.summary.length > 0, "Replay spend must NEVER starve interactive org/person budgets");
+      // Concurrent atomic reservation on meter="replay" against a tight replay cap ($1.50 = 1_500_000 micros; 1_000_000 already spent -> only 500_000 left)
+      const firstHold = await ws.database.models.reserveBudget({
+        id: `rep-hold-1-${nowMs}`, workspace: "default", month, actor: "ada", meter: "replay",
+        at: nowMs, expiresAt: nowMs + 60_000, estimateMicros: 400_000,
+      }, { replay: 1_500_000 });
+      assert.equal(firstHold, undefined, "First concurrent replay reservation within remaining cap must succeed");
+      const secondHold = await ws.database.models.reserveBudget({
+        id: `rep-hold-2-${nowMs}`, workspace: "default", month, actor: "ada", meter: "replay",
+        at: nowMs, expiresAt: nowMs + 60_000, estimateMicros: 200_000,
+      }, { replay: 1_500_000 });
+      assert.equal(secondHold, "replay", "Second concurrent replay reservation exceeding cap must be atomically refused on 'replay'");
     });
 
   test(`${engine}: Part M.5 all 6 M.2 process & all 6 K.9 attention guardrail metrics trigger auto-rollback`,
@@ -1968,12 +2040,48 @@ for (const engine of engines) {
         return rel;
       };
 
-      // 1. Test extended M.2 guardrails: maxCostPerCaseUsd, minSatisfactionScore, minCasesPerPersonPerWeek
+      // 1a. Round 1 Finding #2 (Part S.1): small cohort `sales` (4 members < 10) MUST suppress M.2 guardrail evaluation
+      //     so small-cohort numbers NEVER leak into breachReason, notifications, or events!
+      const relSmall = await makeReplayPassedRelease("M.5 Small Cohort S.1 Guardrails");
+      const rollSmall = (await ok<{ rollout: ReleaseRolloutRecord }>("models.release.rollout", {
+        releaseId: relSmall.id,
+        mode: "department",
+        departmentIds: [sales.id],
+        guardrails: {
+          processSlug: "invoice-triage",
+          maxCostPerCaseUsd: 0.01,
+          minSatisfactionScore: 4.0,
+          minCasesPerPersonPerWeek: 10,
+        },
+      }, ada)).rollout;
+
+      const tSmall = Date.now() + 10;
+      await ok("models.process.instance.record", {
+        processId: proc.id,
+        correlationId: "inv-small-s1-1",
+        departmentId: sales.id,
+        startedAt: tSmall,
+        completedAt: tSmall + 1000,
+        reworkCount: 0,
+        modelCostUsd: 0.99,
+        satisfactionScore: 1.0,
+        outcome: "completed",
+      }, ada);
+
+      const smallCheck = await ok<{ breached: number; rollbacks: unknown[] }>(
+        "models.release.guardrails.check", { rolloutId: rollSmall.id }, ada,
+      );
+      assert.equal(smallCheck.breached, 0, "Part S.1: small department (<10 members) must skip M.2 guardrail breach evaluation");
+      assert.equal(smallCheck.rollbacks.length, 0);
+      await ok("models.release.rollback", { releaseId: relSmall.id, rolloutId: rollSmall.id, reason: "cleanup small rollout" }, ada);
+
+      // 1b. Test extended M.2 guardrails on `eng` (>= 10 members): maxCostPerCaseUsd, minSatisfactionScore, minCasesPerPersonPerWeek
+      //     (using true cohort headcount denominator, not relevant.length!).
       const relM2 = await makeReplayPassedRelease("M.5 Extended M.2 Guardrails");
       const rollM2 = (await ok<{ rollout: ReleaseRolloutRecord }>("models.release.rollout", {
         releaseId: relM2.id,
         mode: "department",
-        departmentIds: [sales.id],
+        departmentIds: [eng.id],
         guardrails: {
           processSlug: "invoice-triage",
           maxCostPerCaseUsd: 0.01,
@@ -1986,7 +2094,7 @@ for (const engine of engines) {
       await ok("models.process.instance.record", {
         processId: proc.id,
         correlationId: "inv-cost-breach-1",
-        departmentId: sales.id,
+        departmentId: eng.id,
         startedAt: t0,
         completedAt: t0 + 1000,
         reworkCount: 0,
@@ -1998,7 +2106,7 @@ for (const engine of engines) {
       const m2Check = await ok<{ breached: number; rollbacks: { reason: string; p0Notified: string[] }[] }>(
         "models.release.guardrails.check", { rolloutId: rollM2.id }, ada,
       );
-      assert.equal(m2Check.breached, 1, "Extended M.2 guardrails must breach");
+      assert.equal(m2Check.breached, 1, "Extended M.2 guardrails must breach on cohort >= minSize (eng)");
       assert.match(m2Check.rollbacks[0]!.reason, /cost per case/i);
       assert.match(m2Check.rollbacks[0]!.reason, /satisfaction score/i);
       assert.match(m2Check.rollbacks[0]!.reason, /throughput/i);
@@ -2077,29 +2185,30 @@ for (const engine of engines) {
       assert.equal(jstFlowProp!.draftPayload.timeZone, "Asia/Tokyo");
       assert.equal(jstFlowProp!.draftPayload.schedule, "FREQ=WEEKLY;BYDAY=MO");
 
-      // 2. Accepting flow proposal persists a real DISABLED draft flow via automation.flow.create & returns flowId + flowUrl!
+      // 2. Accepting flow proposal with explicit Idempotency-Key persists a real DISABLED draft flow via automation.flow.create
+      //    without nested Idempotency-Key self-conflict (Round 1 Finding #6), returning flowId + flowUrl!
       const decidedFlow = await ok<{
         flowId?: string;
         flowUrl?: string;
         draftedFlow?: { id?: string; enabled?: boolean; flowUrl?: string };
-      }>("models.learning.proposals.decide", { id: jstFlowProp!.id, decision: "accept" }, bob);
+      }>("models.learning.proposals.decide", { id: jstFlowProp!.id, decision: "accept" }, { ...bob, "idempotency-key": `idem-flow-${Date.now()}` });
       assert.ok(decidedFlow.flowId, `Accepting flow proposal must create a real flowId: ${JSON.stringify(decidedFlow)}`);
       assert.equal(decidedFlow.flowUrl, `#/flows/f/${encodeURIComponent(decidedFlow.flowId!)}`);
       const persistedFlow = await ok<{ id: string; enabled: boolean }>("automation.flow.get", { id: decidedFlow.flowId! }, bob);
       assert.equal(persistedFlow.id, decidedFlow.flowId);
       assert.equal(persistedFlow.enabled, false, "Accepted flow proposal must be saved disabled (enabled: false)");
 
-      // 3. Accepting personal & organization skill proposals creates (and publishes for org) real Copilot skills!
+      // 3. Accepting personal & organization skill proposals (with explicit Idempotency-Key headers) creates & publishes real Copilot skills!
       const bobSkillProp = scanBob.created.find((p) => p.kind === "skill" && p.title.includes("Tokyo Monday Briefing"));
       assert.ok(bobSkillProp, "Expected personal skill proposal from 4 repeated confirmed trajectories");
       const decidedPersonalSkill = await ok<{ createdSkillId?: string }>(
-        "models.learning.proposals.decide", { id: bobSkillProp!.id, decision: "accept" }, bob,
+        "models.learning.proposals.decide", { id: bobSkillProp!.id, decision: "accept" }, { ...bob, "idempotency-key": `idem-pskill-${Date.now()}` },
       );
       assert.ok(decidedPersonalSkill.createdSkillId, "Accepting personal skill proposal must create a real skill via copilot.skill.create");
       const personalSkillGot = await ok<{ id: string; scope: string }>("copilot.skill.get", { id: decidedPersonalSkill.createdSkillId! }, bob);
       assert.equal(personalSkillGot.scope, "personal");
 
-      // Org skill proposal (>=2 distinct users) -> accepting creates & publishes an organization skill!
+      // Org skill proposal (>=2 distinct users) -> accepting with Idempotency-Key creates & publishes an organization skill!
       const tNow = Date.now();
       for (const [idx, uid, deptId] of [[0, "bob", sales.id], [1, "bob", sales.id], [2, "bob", sales.id], [3, "carol", eng.id], [4, "carol", eng.id]] as const) {
         await database.learning.addCapture({
@@ -2125,7 +2234,7 @@ for (const engine of engines) {
       const orgSkillProp = orgScan.created.find((p) => p.kind === "skill" && p.title.includes("Org Quarterly Close"));
       assert.ok(orgSkillProp, "Expected org skill proposal across bob & carol");
       const decidedOrgSkill = await ok<{ createdSkillId?: string; publishedSkillId?: string }>(
-        "models.learning.proposals.decide", { id: orgSkillProp!.id, decision: "accept" }, ada,
+        "models.learning.proposals.decide", { id: orgSkillProp!.id, decision: "accept" }, { ...ada, "idempotency-key": `idem-oskill-${Date.now()}` },
       );
       assert.ok(decidedOrgSkill.publishedSkillId, "Accepting org skill proposal must publish via copilot.skill.publish");
       const orgSkillGot = await ok<{ id: string; scope: string }>("copilot.skill.get", { id: decidedOrgSkill.publishedSkillId! }, ada);

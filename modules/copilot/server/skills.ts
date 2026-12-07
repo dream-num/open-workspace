@@ -541,8 +541,32 @@ export function createSkills(options: SkillsOptions) {
     },
     async restoreOrganizationSkills(workspace: string, skills: readonly OrganizationSkillSnapshot[], actorId: string): Promise<void> {
       const at = now();
-      const wantedIds = new Set(skills.map((s) => s.id));
+      const seenIds = new Set<string>();
+      for (const snap of skills) {
+        if (!snap.id || typeof snap.id !== "string" || !snap.id.trim()) {
+          throw new WorkspaceError("invalid_input", "Organization skill snapshot requires a non-empty id.");
+        }
+        if (seenIds.has(snap.id)) {
+          throw new WorkspaceError("invalid_input", `Duplicate organization skill snapshot id "${snap.id}".`);
+        }
+        seenIds.add(snap.id);
+        const problem = skillProblem({ name: snap.name, description: snap.description, instructions: snap.instructions });
+        if (problem) {
+          throw new WorkspaceError("invalid_input", `Invalid organization skill snapshot "${snap.id}": ${problem}`);
+        }
+        if (snap.role !== undefined && snap.role !== "host" && snap.role !== "spaceAgent") {
+          throw new WorkspaceError("invalid_input", `Invalid role "${String(snap.role)}" on organization skill snapshot "${snap.id}".`);
+        }
+      }
+      const wantedIds = seenIds;
       await repository.atomically(async (store) => {
+        // Verify no snapshot ID collides with an existing non-organization (personal) skill before mutating anything.
+        for (const snap of skills) {
+          const existingAny = await store.skill(workspace, snap.id);
+          if (existingAny && existingAny.scope !== "organization") {
+            throw new WorkspaceError("conflict", `Skill snapshot "${snap.id}" collides with an existing ${existingAny.scope} skill.`);
+          }
+        }
         const existing = await store.skills(workspace, "organization");
         const existingById = new Map(existing.map((s) => [s.id, s]));
         for (const cur of existing) {

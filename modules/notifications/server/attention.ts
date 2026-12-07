@@ -1876,10 +1876,10 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         : null;
       const cardConfirmRate = decided.length
         ? Number((decided.filter((ev) => ev.decidedVia === "card").length / decided.length).toFixed(4))
-        : 0;
+        : null;
       const detailOpenRate = decided.length
         ? Number((decided.filter((ev) => ev.openedBeforeDecide).length / decided.length).toFixed(4))
-        : 0;
+        : null;
       const escalationRate = p0Created.length > 0
         ? Number(Math.min(1, escalated.length / p0Created.length).toFixed(4))
         : 0;

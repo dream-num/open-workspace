@@ -38,6 +38,8 @@ interface DecideResponse {
   draftedFlow?: { id?: string; name?: string; description?: string; enabled?: boolean; flowUrl?: string };
 }
 
+const safeFlowHref = (raw?: string) => (raw && /^#\/flows(?:\/|$)/.test(raw) ? raw : "#/flows");
+
 export default function MyLearningPage({ app }: AppPageProps) {
   const t = useT();
   const [data, setData] = useState<MineResponse>();
@@ -243,7 +245,7 @@ export default function MyLearningPage({ app }: AppPageProps) {
                   </p>
                   <p>{t("models.mine.flowDisabledNote")}</p>
                   <div className="ad-actions">
-                    <a className="ad-button primary" href={acceptedOutcome.flowUrl ?? acceptedOutcome.draftedFlow?.flowUrl ?? "#/flows"}>
+                    <a className="ad-button primary" href={safeFlowHref(acceptedOutcome.flowUrl ?? acceptedOutcome.draftedFlow?.flowUrl)}>
                       {t("models.mine.openFlowEditor")}
                     </a>
                   </div>

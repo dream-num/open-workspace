@@ -190,9 +190,10 @@ export function policyCapabilitiesOf(options: PolicyOptions): Capability[] {
       const lines = await repository.spentByMeter(context.workspace, month);
       const meters = Object.fromEntries(modelMeters.map((meter) => [meter, lines[meter] ?? 0])) as Record<(typeof modelMeters)[number], number>;
       const spentMicros = Object.values(meters).reduce((sum, micros) => sum + micros, 0);
-      // The organization's own standing, whatever the reader's own quota says.
+      // The organization's own standing, whatever the reader's own quota says (dedicated replay spend does not starve org interactive budget).
       const limit = budget.limitMicros;
-      const state = limit === undefined ? "ok" : spentMicros >= limit ? "reached" : spentMicros >= limit * budget.warnPercent / 100 ? "warning" : "ok";
+      const orgSpentMicros = spentMicros - (meters.replay ?? 0);
+      const state = limit === undefined ? "ok" : orgSpentMicros >= limit ? "reached" : orgSpentMicros >= limit * budget.warnPercent / 100 ? "warning" : "ok";
       const connections = new Map((await repository.connections()).map((connection) => [connection.id, connection]));
       const meetingUsd = settings.find((entry) => entry.key === policyKeys.meetingLimit)?.value as number | undefined;
       const spaceUsd = settings.find((entry) => entry.key === policyKeys.spaceMonthlyLimit)?.value as number | undefined;

@@ -410,6 +410,25 @@ for (const engine of engines) {
       assert.equal(orgWideAutoCap.audience, "org_wide", "Org-wide Drive file target must resolve audience=org_wide");
       assert.equal(orgWideAutoCap.captureMode, "content", "Sales dept with content capture ON must capture org-wide Copilot trajectory content");
       assert.equal(orgWideAutoCap.hasContent, true);
+      // Part L.5 regression: an automatic read-only Copilot run without human confirmation MUST NOT be marked outcome="approved"
+      // and MUST NOT be auto-ingested into an `eval_set` dataset release!
+      const rawOrgCap = await database.learning.getCapture("default", orgWideAutoCap.id);
+      assert.ok(rawOrgCap, "Automatic org-wide Copilot capture must exist in repository");
+      assert.equal(rawOrgCap!.outcome, "accepted", "Unconfirmed automatic Copilot run must record outcome='accepted', never 'approved'");
+      assert.ok(rawOrgCap!.approvals.every((a) => a.decision === "auto"), "Unprompted read-only tool calls must record decision='auto'");
+      const autoEvalDef = await ok<{ id: string }>("models.learning.dataset.create", {
+        name: "Auto Copilot Eval Hygiene Check",
+        kinds: ["eval_set"],
+        departments: [sales.id],
+      }, ada);
+      const autoEvalRel = await ok<{ id: string }>("models.learning.release.build", { datasetId: autoEvalDef.id }, ada);
+      const autoEvalSamples = (await ok<{ samples: Array<{ captureId?: string }> }>(
+        "models.learning.sample.list", { releaseId: autoEvalRel.id }, ada,
+      )).samples;
+      assert.ok(
+        !autoEvalSamples.some((s) => s.captureId === orgWideAutoCap.id),
+        "Part L.5: automatic read-only Copilot run on an org-wide Drive file must NEVER auto-enter eval_set",
+      );
 
       await ok<{ id: string }>("copilot.run.start", {
         prompt: "Summarize my private scratchpad.",
@@ -1175,8 +1194,40 @@ for (const engine of engines) {
       assert.notEqual(mcpDatasetsRes.body.result.isError, true);
 
       // =========================================================================
-      // BP57: Delegated `models.learning.manage` admin privilege (Services role)
+      // BP57: Delegated `models.learning.manage` admin privilege & non-admin delegation guards
       // =========================================================================
+      // Round 1 Finding #1: a non-admin delegated OAuth/MCP app authorized by org admin `ada` (without administer:true)
+      // and a guest MUST be refused (403) on other-user erasure, cited_qa, org_style, and admin learning reads!
+      const adaNonAdminApp = await ws.app("Ada Non-Admin Delegated App", ada);
+      for (const [label, headers] of [["non-admin delegated app of org admin", adaNonAdminApp.headers], ["guest", gary]] as const) {
+        assert.equal(
+          (await capability("models.learning.erasure.request", { userId: "bob", reason: "bypass check" }, headers)).status,
+          403,
+          `${label} must be refused on models.learning.erasure.request for another user`,
+        );
+        assert.equal(
+          (await capability("models.learning.capture.record", {
+            kind: "cited_qa", app: "knowledge", outcome: "accepted", audience: "org_wide",
+            content: { question: "Q?", answer: "A" },
+          }, headers)).status,
+          403,
+          `${label} must be refused on cited_qa capture`,
+        );
+        assert.equal(
+          (await capability("models.learning.capture.record", {
+            kind: "org_style", app: "office", outcome: "accepted", audience: "org_wide",
+            content: { templateTitle: "Memo", documentText: "Body" },
+          }, headers)).status,
+          403,
+          `${label} must be refused on org_style capture`,
+        );
+        assert.equal(
+          (await capability("models.learning.policy.list", {}, headers)).status,
+          403,
+          `${label} must be refused on admin models.learning.policy.list`,
+        );
+      }
+
       // Without `models.learning.manage`, carol is rejected from cited_qa / org_style & admin learning APIs.
       assert.equal((await capability("models.learning.capture.record", {
         kind: "cited_qa", app: "knowledge", outcome: "accepted", audience: "org_wide",

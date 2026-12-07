@@ -193,6 +193,8 @@ interface Live {
   modelSource?: { connection: string; model: string; provider: string };
   asks: Map<string, { ask: RunAsk; settle: (allow: boolean) => void }>;
   gates: Map<string, GateAnswer>;
+  /** Tool call IDs explicitly approved by a human confirmation during this run (Part L.5 eval_set hygiene). */
+  humanApprovedCalls: Set<string>;
   texts: Map<string, string>;
   stopping: boolean;
   ended: boolean;
@@ -997,7 +999,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // Why it is asked, as the rule said it: the refusal's words before the request it names.
         const because = isWorkspaceError(error) ? error.message.replace(/\s*Request \S+ waits for a decision\.$/, "").trim() : "";
         const state = await waitFor(live, call, tool, ref, because, signal);
-        if (state === "approved") continue;
+        if (state === "approved") {
+          live.humanApprovedCalls.add(call);
+          continue;
+        }
         const reason = state === undefined ? "The run was stopped." : state === "declined" ? "The person declined this step. Do not try it again."
           : state === "lapsed" ? "Nobody decided this step within its life. Do not try it again." : "The request for this step was taken back. Do not try it again.";
         live.gates.set(call, { allow: false, outcome: "declined", reason });
@@ -1244,7 +1249,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const capabilityIds = [...new Set(doneSteps.filter((s) => s.outcome === "done").map((s) => s.capability))];
       const approvals = doneSteps.map((s) => ({
         capability: s.capability,
-        decision: (s.outcome === "declined" || s.outcome === "refused" ? "declined" : "approved") as "approved" | "declined",
+        decision: (
+          s.outcome === "declined" || s.outcome === "refused"
+            ? "declined"
+            : live.humanApprovedCalls.has(s.call)
+              ? "approved"
+              : "auto"
+        ) as "approved" | "declined" | "auto",
         at: s.endedAt ?? s.at,
       }));
       const objectTypes = [...new Set([
@@ -1463,7 +1474,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         return { ...view(kept.record, kept.live), resumeAfter: kept.live?.events.length ?? 0 };
       }
       const live: Live = {
-        record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(), stopping: false, ended: false,
+        record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), humanApprovedCalls: new Set(), texts: new Map(), stopping: false, ended: false,
         ...(mention ? { mention } : {}), ...(bounded ? { bounded } : {}), ...(privateChat && !sources && { flowProposal: flowProposal(prompt) }), ...(timing.calendar ? { calendar: timing.calendar } : {}),
         ...(talksWithItsPerson(context, mention) ? { conversation: true as const } : {}),
       };
@@ -1824,7 +1835,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         await events?.publish(context, copilotRunStarted, { run: record.id, session: sessionId }, { subject: sessionId });
       });
       const live: Live = {
-        record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(),
+        record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), humanApprovedCalls: new Set(), texts: new Map(),
         stopping: false, ended: false, background: { source, ...(input.roleSkill ? { roleSkill: input.roleSkill } : {}) }, ...(input.answer ? { answer: { given: false } } : {}),
         ...(shared ? { shared: { run: shared, offered: new Set<string>(), checked: new Map<string, ResourceRef>(), passages: new Map<string, KnowledgePassage>(), withheld: false } } : {}),
       };

@@ -224,7 +224,7 @@ export default function AiModels({ route }: AdminPageProps) {
     {reader.administers && reader.canManageFeatures && <NewFeatures/>}
     {reader.loading && <p className="ad-message" role="status">{t("models.loading")}</p>}
     {!reader.loading && !reader.administers && <p className="ad-message">{t("models.notAdministrator")}</p>}
-    {reader.administers && tab === "roles" && <RolesTab setUp={setUp} onSetUp={openSetUp} canEdit={reader.canManageBudget} canReplay={reader.canManageReleases || reader.canManageBudget}/>}
+    {reader.administers && tab === "roles" && <RolesTab setUp={setUp} onSetUp={openSetUp} canEdit={reader.canManageBudget} canReplay={reader.canManageReleases}/>}
     {reader.administers && tab === "connections" && <ConnectionsTab deployment={reader.deployment || reader.canManageConnections}/>}
     {reader.administers && tab === "models" && <ModelsTab deployment={reader.deployment || reader.canManageConnections}/>}
     {reader.administers && tab === "features" && <FeaturesTab setUp={setUp} onSetUp={openSetUp}/>}
@@ -439,7 +439,14 @@ function EditRoleDialog({ role, models, enabledConnections, label, canEdit, canR
   }
 
   return <Modal className="file-dialog md-dialog" labelledBy="md-dialog-title" onClose={onClose}>
-    <form onSubmit={(event) => void replayFirst(event)}>
+    <form onSubmit={(event) => {
+      if (canReplay) {
+        void replayFirst(event);
+      } else {
+        event.preventDefault();
+        void saveImmediately();
+      }
+    }}>
       <h2 id="md-dialog-title">{t("models.roles.editTitle", { role: roleName })}</h2>
       <p>{t("models.roles.editLead")}</p>
       <label className="md-field">{t("models.roles.selectModel")}
@@ -486,12 +493,19 @@ function EditRoleDialog({ role, models, enabledConnections, label, canEdit, canR
         {stale
           ? <button type="button" className="text-button" onClick={onDone}>{t("models.connections.reload")}</button>
           : <>
-            <button type="button" className="ad-button" disabled={Boolean(busyAction) || !canEdit} onClick={() => void saveImmediately()}>
+            <button
+              type={canReplay ? "button" : "submit"}
+              className={canReplay ? "ad-button" : "ad-button primary"}
+              disabled={Boolean(busyAction) || !canEdit}
+              onClick={canReplay ? () => void saveImmediately() : undefined}
+            >
               {t("models.roles.saveImmediately")}
             </button>
-            <button type="submit" className="ad-button primary" disabled={Boolean(busyAction) || !selectedModel || !canReplay}>
-              {busyAction === "replay" ? t("models.roles.replaying") : t("models.roles.replayFirst")}
-            </button>
+            {canReplay && (
+              <button type="submit" className="ad-button primary" disabled={Boolean(busyAction) || !selectedModel}>
+                {busyAction === "replay" ? t("models.roles.replaying") : t("models.roles.replayFirst")}
+              </button>
+            )}
           </>}
       </div>
     </form>

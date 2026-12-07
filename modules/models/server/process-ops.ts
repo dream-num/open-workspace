@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
-import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import { check as checkConfigValue, type ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { DEFAULT_DEIDENTIFICATION_RULES, type LearningAudience, type LearningSensitivityTag } from "@open-workspace/core/learning";
+import { skillProblem } from "@open-workspace/core/skills";
 import {
   AI_RELEASE_STATUSES,
   DEFAULT_REPLAY_TOLERANCE,
@@ -721,6 +722,71 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         await validateModelRef(workspace, ov.fallback, declared.declaration.kind, needs, snap);
       }
     }
+
+    // Validate captured configuration settings (value schema + deployment locks) before promoting (Part M.3).
+    const configAt = { organization: workspace };
+    const validateSettingValue = async (key: string, nextValue: unknown, resetIfMissing: boolean) => {
+      const def = configuration.definition(key);
+      if (!def || !def.scopes.includes("organization")) return;
+      const [current, resolved] = await Promise.all([
+        configuration.stored(key, "organization", configAt),
+        configuration.resolve(key, configAt),
+      ]);
+      if (nextValue === undefined) {
+        if (resetIfMissing && current.value !== undefined && resolved.locked) {
+          throw forbidden(`Setting "${key}" is locked by ${resolved.locked.by}: ${resolved.locked.reason}`);
+        }
+        return;
+      }
+      checkConfigValue(def, nextValue);
+      if (JSON.stringify(resolved.value) !== JSON.stringify(nextValue) && resolved.locked) {
+        throw forbidden(`Setting "${key}" is locked by ${resolved.locked.by}: ${resolved.locked.reason}`);
+      }
+    };
+    const attnSection = config.attentionPolicy ?? {};
+    for (const [field, key] of Object.entries(ATTENTION_POLICY_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(attnSection, field)) {
+        await validateSettingValue(key, attnSection[field], false);
+      }
+    }
+    const pendingSection = config.pendingChangePolicy ?? {};
+    for (const [field, key] of Object.entries(PENDING_CHANGE_POLICY_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(pendingSection, field)) {
+        await validateSettingValue(key, pendingSection[field], false);
+      }
+    }
+    const secSection = config.secretaryRules ?? {};
+    for (const [field, key] of Object.entries(SECRETARY_RULE_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(secSection, field)) {
+        await validateSettingValue(key, secSection[field], false);
+      }
+    }
+    const promptSection = config.prompts ?? {};
+    for (const [field, key] of Object.entries(PROMPT_SETTING_KEYS)) {
+      const val = promptSection[field];
+      if (val !== undefined && typeof val !== "string") {
+        throw invalid(`Prompt setting "${field}" must be a string.`);
+      }
+      await validateSettingValue(key, typeof val === "string" && val.length > 0 ? val : undefined, true);
+    }
+
+    // Validate captured organization skill snapshots (Part M.3).
+    const seenSkillIds = new Set<string>();
+    for (const [skillKey, raw] of Object.entries(config.skills ?? {})) {
+      if (typeof raw !== "string" || !raw.startsWith("{")) continue;
+      const parsed = parseOrgSkillSnapshot(raw);
+      if (!parsed) {
+        throw invalid(`Organization skill snapshot "${skillKey}" is malformed.`);
+      }
+      if (seenSkillIds.has(parsed.id)) {
+        throw invalid(`Duplicate organization skill snapshot id "${parsed.id}" in release config.`);
+      }
+      seenSkillIds.add(parsed.id);
+      const problem = skillProblem({ name: parsed.name, description: parsed.description, instructions: parsed.instructions });
+      if (problem) {
+        throw invalid(`Invalid organization skill snapshot "${parsed.id}": ${problem}`);
+      }
+    }
   }
 
   const requireAdminPrivilege = async (context: ExecutionContext, privilegeIds: string[], reason: string) => {
@@ -1004,7 +1070,94 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     const useById = new Map(existingUses.map((u) => [u.use, u]));
     const at = now();
 
-    // 1. Reconcile all Part R role bindings (including unsetting roles removed from the release snapshot).
+    // 1. Prepare and validate setting changes against live effective resolution (handling deployment overrides and locks) BEFORE mutating bindings.
+    const configAt = { organization: workspace };
+    const settingChanges: Array<{ key: string; value?: unknown; expectedVersion: number; actor: string }> = [];
+    const queueSetting = async (key: string, nextValue: unknown, resetIfMissing: boolean) => {
+      const def = configuration.definition(key);
+      if (!def || !def.scopes.includes("organization")) return;
+      const [current, resolved] = await Promise.all([
+        configuration.stored(key, "organization", configAt),
+        configuration.resolve(key, configAt),
+      ]);
+      if (nextValue === undefined) {
+        if (resetIfMissing && current.value !== undefined) {
+          if (resolved.locked) {
+            throw forbidden(`Setting "${key}" is locked by ${resolved.locked.by}: ${resolved.locked.reason}`);
+          }
+          settingChanges.push({ key, expectedVersion: current.version, actor: actorId });
+        }
+        return;
+      }
+      checkConfigValue(def, nextValue);
+      if (JSON.stringify(resolved.value) === JSON.stringify(nextValue)) return;
+      if (resolved.locked) {
+        throw forbidden(`Setting "${key}" is locked by ${resolved.locked.by}: ${resolved.locked.reason}`);
+      }
+      const inherited = await configuration.resolve(key, {});
+      if (JSON.stringify(inherited.value) === JSON.stringify(nextValue)) {
+        if (current.value !== undefined) {
+          settingChanges.push({ key, expectedVersion: current.version, actor: actorId });
+        }
+        return;
+      }
+      settingChanges.push({ key, value: nextValue, expectedVersion: current.version, actor: actorId });
+    };
+
+    const attnSection = release.config.attentionPolicy ?? {};
+    for (const [field, key] of Object.entries(ATTENTION_POLICY_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(attnSection, field)) {
+        await queueSetting(key, attnSection[field], false);
+      }
+    }
+    const pendingSection = release.config.pendingChangePolicy ?? {};
+    for (const [field, key] of Object.entries(PENDING_CHANGE_POLICY_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(pendingSection, field)) {
+        await queueSetting(key, pendingSection[field], false);
+      }
+    }
+    const secSection = release.config.secretaryRules ?? {};
+    for (const [field, key] of Object.entries(SECRETARY_RULE_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(secSection, field)) {
+        await queueSetting(key, secSection[field], false);
+      }
+    }
+    const promptSection = release.config.prompts ?? {};
+    for (const [field, key] of Object.entries(PROMPT_SETTING_KEYS)) {
+      const val = promptSection[field];
+      await queueSetting(key, typeof val === "string" && val.length > 0 ? val : undefined, true);
+    }
+
+    // 2. Reconcile organization-published skills first (atomic personal-skill collision check & validation).
+    const skillsPort = skillsPortGetter?.();
+    if (skillsPort?.restoreOrganizationSkills) {
+      const skillEntries = Object.values(release.config.skills ?? {});
+      const parsedSkills: OrganizationSkillSnapshot[] = [];
+      let allSnapshots = true;
+      for (const raw of skillEntries) {
+        const parsed = parseOrgSkillSnapshot(raw);
+        if (!parsed) {
+          allSnapshots = false;
+          break;
+        }
+        parsedSkills.push(parsed);
+      }
+      if (allSnapshots) {
+        await skillsPort.restoreOrganizationSkills(workspace, parsedSkills, actorId);
+      }
+    }
+
+    // 3. Apply setting changes atomically (attentionPolicy, pendingChangePolicy, secretaryRules, prompts).
+    if (settingChanges.length > 0) {
+      await configuration.changeMany(
+        "organization",
+        configAt,
+        settingChanges as Parameters<ConfigurationService["changeMany"]>[2],
+        context,
+      );
+    }
+
+    // 4. Reconcile all Part R role bindings (including unsetting roles removed from the release snapshot).
     for (const kind of modelKinds) {
       const bound = release.config.roles[kind];
       const prev = roleByKind.get(kind);
@@ -1029,7 +1182,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       }
     }
 
-    // 2. Reconcile explicit use overrides (apply present ones; restore removed ones to follow their role).
+    // 5. Reconcile explicit use overrides (apply present ones; restore removed ones to follow their role).
     const snapshotUses = release.config.useOverrides ?? {};
     for (const [useId, ov] of Object.entries(snapshotUses)) {
       if (!ov?.model) continue;
@@ -1064,7 +1217,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       }
     }
 
-    // 3. Reconcile task overrides (apply snapshot task overrides; clear overrides no longer in the release).
+    // 6. Reconcile task overrides (apply snapshot task overrides; clear overrides no longer in the release).
     const snapshotTasks = release.config.taskOverrides ?? {};
     for (const task of existingTasks) {
       const ov = snapshotTasks[task.id];
@@ -1091,65 +1244,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       }
     }
 
-    // 4. Reconcile attentionPolicy, pendingChangePolicy, secretaryRules, and setting-backed prompts atomically.
-    const configAt = { organization: workspace };
-    const settingChanges: Array<{ key: string; value?: unknown; expectedVersion: number; actor: string }> = [];
-    const queueSetting = async (key: string, nextValue: unknown, resetIfMissing: boolean) => {
-      const def = configuration.definition(key);
-      if (!def || !def.scopes.includes("organization")) return;
-      const current = await configuration.stored(key, "organization", configAt);
-      if (nextValue === undefined) {
-        if (resetIfMissing && current.value !== undefined) {
-          settingChanges.push({ key, expectedVersion: current.version, actor: actorId });
-        }
-        return;
-      }
-      const matchesDefault = def.default !== undefined && JSON.stringify(nextValue) === JSON.stringify(def.default);
-      if (matchesDefault) {
-        if (current.value !== undefined && JSON.stringify(current.value) !== JSON.stringify(nextValue)) {
-          settingChanges.push({ key, expectedVersion: current.version, actor: actorId });
-        }
-        return;
-      }
-      const curEffective = current.value === undefined ? def.default : current.value;
-      if (JSON.stringify(curEffective) === JSON.stringify(nextValue)) return;
-      settingChanges.push({ key, value: nextValue, expectedVersion: current.version, actor: actorId });
-    };
-
-    const attnSection = release.config.attentionPolicy ?? {};
-    for (const [field, key] of Object.entries(ATTENTION_POLICY_KEYS)) {
-      if (Object.prototype.hasOwnProperty.call(attnSection, field)) {
-        await queueSetting(key, attnSection[field], false);
-      }
-    }
-    const pendingSection = release.config.pendingChangePolicy ?? {};
-    for (const [field, key] of Object.entries(PENDING_CHANGE_POLICY_KEYS)) {
-      if (Object.prototype.hasOwnProperty.call(pendingSection, field)) {
-        await queueSetting(key, pendingSection[field], false);
-      }
-    }
-    const secSection = release.config.secretaryRules ?? {};
-    for (const [field, key] of Object.entries(SECRETARY_RULE_KEYS)) {
-      if (Object.prototype.hasOwnProperty.call(secSection, field)) {
-        await queueSetting(key, secSection[field], false);
-      }
-    }
-    const promptSection = release.config.prompts ?? {};
-    for (const [field, key] of Object.entries(PROMPT_SETTING_KEYS)) {
-      const val = promptSection[field];
-      await queueSetting(key, typeof val === "string" && val.length > 0 ? val : undefined, true);
-    }
-
-    if (settingChanges.length > 0) {
-      await configuration.changeMany(
-        "organization",
-        configAt,
-        settingChanges as Parameters<ConfigurationService["changeMany"]>[2],
-        context,
-      );
-    }
-
-    // 5. Reconcile `copilot.agentWork` feature flag when captured in secretaryRules.
+    // 7. Reconcile `copilot.agentWork` feature flag when captured in secretaryRules.
     if (typeof secSection.agentWorkEnabled === "boolean") {
       const agentWorkFeat = await modelsRepository.feature(workspace, "copilot.agentWork").catch(() => undefined);
       if (agentWorkFeat && agentWorkFeat.enabled !== secSection.agentWorkEnabled) {
@@ -1160,25 +1255,6 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
           changedAt: at,
           changedBy: actorId,
         });
-      }
-    }
-
-    // 6. Reconcile organization-published skills when the SKILLS port is wired and entries are snapshot objects.
-    const skillsPort = skillsPortGetter?.();
-    if (skillsPort?.restoreOrganizationSkills) {
-      const skillEntries = Object.values(release.config.skills ?? {});
-      const parsedSkills: OrganizationSkillSnapshot[] = [];
-      let allSnapshots = true;
-      for (const raw of skillEntries) {
-        const parsed = parseOrgSkillSnapshot(raw);
-        if (!parsed) {
-          allSnapshots = false;
-          break;
-        }
-        parsedSkills.push(parsed);
-      }
-      if (allSnapshots) {
-        await skillsPort.restoreOrganizationSkills(workspace, parsedSkills, actorId);
       }
     }
   }
@@ -1202,7 +1278,10 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     active: ReleaseRolloutRecord[],
     explicitAttention?: GuardrailAttentionInput,
   ) {
-    const allDepts = memberships?.listDepartments ? await memberships.listDepartments(workspace) : [];
+    const [minSize, { hasMemberships, orgPool, allDepts, deptUsers }] = await Promise.all([
+      getMinimumGroupSize(minimumGroupSize?.(), workspace),
+      loadOrgMembershipPools(workspace),
+    ]);
     const rollbacks: { rolloutId: string; releaseId: string; departmentIds: string[]; reason: string; p0Notified: string[] }[] = [];
 
     for (const rollout of active) {
@@ -1214,7 +1293,25 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         for (const sub of departmentSubtreeIds(allDepts, d)) rolloutScope.add(sub);
       }
 
-      if (g.processSlug) {
+      // Compute deduplicated cohort headcount for Part S.1 minimum-group-size enforcement & accurate casesPerPersonPerWeek denominator.
+      let cohortHeadcount = 0;
+      if (hasMemberships) {
+        if (rolloutScope.size > 0) {
+          const cohortUsers = new Set<string>();
+          for (const deptId of rolloutScope) {
+            const members = deptUsers.get(deptId);
+            if (members) {
+              for (const uid of members) cohortUsers.add(uid);
+            }
+          }
+          cohortHeadcount = cohortUsers.size;
+        } else {
+          cohortHeadcount = orgPool.size;
+        }
+      }
+
+      // Part S.1: fail closed and skip M.2 process guardrail evaluation whenever directory is unavailable or cohort < minSize.
+      if (g.processSlug && hasMemberships && cohortHeadcount >= minSize) {
         const proc = await repository.getProcessBySlug(workspace, g.processSlug);
         if (proc) {
           // Only evaluate process instances started at or after rollout.startedAt within the rollout's department subtrees (Finding #7).
@@ -1227,7 +1324,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
             ? instances.filter((i) => i.departmentId !== undefined && rolloutScope.has(i.departmentId) && i.startedAt >= rollout.startedAt)
             : instances.filter((i) => i.startedAt >= rollout.startedAt);
           if (relevant.length > 0) {
-            const live = computeProcessMetricsRaw(relevant, Math.max(1, relevant.length), now());
+            const live = computeProcessMetricsRaw(relevant, cohortHeadcount, now());
             if (g.minFirstPassYield !== undefined && live.firstPassYield < g.minFirstPassYield) {
               breaches.push(`first-pass yield ${(live.firstPassYield * 100).toFixed(1)}% fell below guardrail ${(g.minFirstPassYield * 100).toFixed(1)}% on ${g.processSlug}`);
             }
@@ -1272,9 +1369,9 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
             p0PerPersonPerDay: liveAttention.p0PerPersonPerDay,
             discardRate: liveAttention.discardRate,
             ...(liveAttention.avgTimeToDecisionMs !== null ? { avgTimeToDecisionMs: liveAttention.avgTimeToDecisionMs } : {}),
-            cardConfirmRate: liveAttention.cardConfirmRate,
+            ...(liveAttention.cardConfirmRate !== null ? { cardConfirmRate: liveAttention.cardConfirmRate } : {}),
             escalationRate: liveAttention.escalationRate,
-            detailOpenRate: liveAttention.detailOpenRate,
+            ...(liveAttention.detailOpenRate !== null ? { detailOpenRate: liveAttention.detailOpenRate } : {}),
           };
         }
       }
@@ -1368,7 +1465,8 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     let checked = 0;
     let breached = 0;
     for (const [workspace, rollouts] of byWorkspace.entries()) {
-      if (await emergencyStop?.()?.isActive(workspace).catch(() => false)) {
+      // Fail closed if Emergency Stop cannot be read, and isolate errors per workspace.
+      if (await emergencyStop?.()?.isActive(workspace).catch(() => true)) {
         continue;
       }
       const sysContext: ExecutionContext = {
@@ -1378,9 +1476,13 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         channel: "automation",
         requestId: randomUUID(),
       };
-      const res = await evaluateGuardrails(workspace, sysContext, rollouts);
-      checked += res.checked;
-      breached += res.breached;
+      try {
+        const res = await evaluateGuardrails(workspace, sysContext, rollouts);
+        checked += res.checked;
+        breached += res.breached;
+      } catch {
+        continue;
+      }
     }
     return { checked, breached };
   }
@@ -1728,9 +1830,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       rolesPort.resolveBindingForCall(input.workspace, input.useId, input.context ?? { workspace: input.workspace }),
       modelsRepository.connections(),
       modelsRepository.models(),
-      input.liveCall
-        ? Promise.resolve(undefined)
-        : configuration.value<string[]>(policyKeys.allowedModels, placesOf(input.workspace)).catch(() => undefined),
+      configuration.value<string[]>(policyKeys.allowedModels, placesOf(input.workspace)).catch(() => undefined),
       memberships?.listDepartments ? memberships.listDepartments(input.workspace).catch(() => []) : Promise.resolve([]),
     ]);
 
@@ -3171,7 +3271,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
             const liveAns = await sandboxReleaseOverride.run(override, async () =>
               evaluateModel(ref, {
                 use: item.useId,
-                priority: "interactive",
+                priority: "batch",
                 signal: AbortSignal.timeout(3_000),
                 messages: [
                   { role: "system", content: systemPrompt },
@@ -3194,7 +3294,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
                 const followUp = await sandboxReleaseOverride.run(override, async () =>
                   evaluateModel(ref, {
                     use: item.useId,
-                    priority: "interactive",
+                    priority: "batch",
                     signal: AbortSignal.timeout(3_000),
                     messages: [
                       { role: "system", content: systemPrompt },
@@ -3705,41 +3805,66 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       }
       const preCheck = await repository.getAiRelease(context.workspace, releaseId);
       if (!preCheck) throw notFound(`AI release "${releaseId}" was not found.`);
+      if (preCheck.status !== "replay_passed" && preCheck.status !== "rolling_out") {
+        throw precondition(`Release "${preCheck.name}" cannot be promoted from status "${preCheck.status}": it must pass sandbox replay first.`);
+      }
+      const preRollouts = await repository.listReleaseRollouts(context.workspace, { releaseId: preCheck.id, status: "active" });
+      for (const abRollout of preRollouts) {
+        if (abRollout.mode === "ab" && abRollout.abConfig) {
+          const evalRes = evaluateAbExperiment(abRollout.abConfig);
+          if (!evalRes.readyToCallWinner) {
+            throw precondition(`A/B rollout "${abRollout.id}" cannot call a winner yet: ${evalRes.reason}`);
+          }
+          if (evalRes.winner === "baseline") {
+            throw precondition(`A/B rollout "${abRollout.id}" cannot be promoted because baseline outperformed candidate: ${evalRes.reason}`);
+          }
+        }
+      }
       await validateReleaseConfig(context.workspace, preCheck.config);
+
+      // Apply full AI config snapshot BEFORE marking the release "active" so any setting lock or skill collision cannot leave it half-applied.
+      const prevActiveBeforeSync = await repository.getActiveAiRelease(context.workspace);
+      await syncRoleBindingsFromRelease(context.workspace, preCheck, context.actor.id, context);
 
       const ts = now();
       let promoted!: AiReleaseRecord;
       let previousId: string | undefined;
-      await repository.atomically(async (store) => {
-        const release = await store.getAiRelease(context.workspace, releaseId);
-        if (!release) throw notFound(`AI release "${releaseId}" was not found.`);
-        if (release.status !== "replay_passed" && release.status !== "rolling_out") {
-          throw precondition(`Release "${release.name}" cannot be promoted from status "${release.status}": it must pass sandbox replay first.`);
-        }
-        const activeRollouts = await store.listReleaseRollouts(context.workspace, { releaseId: release.id, status: "active" });
-        for (const abRollout of activeRollouts) {
-          if (abRollout.mode === "ab" && abRollout.abConfig) {
-            const evalRes = evaluateAbExperiment(abRollout.abConfig);
-            if (!evalRes.readyToCallWinner) {
-              throw precondition(`A/B rollout "${abRollout.id}" cannot call a winner yet: ${evalRes.reason}`);
-            }
-            if (evalRes.winner === "baseline") {
-              throw precondition(`A/B rollout "${abRollout.id}" cannot be promoted because baseline outperformed candidate: ${evalRes.reason}`);
+      try {
+        await repository.atomically(async (store) => {
+          const release = await store.getAiRelease(context.workspace, releaseId);
+          if (!release) throw notFound(`AI release "${releaseId}" was not found.`);
+          if (release.status !== "replay_passed" && release.status !== "rolling_out") {
+            throw precondition(`Release "${release.name}" cannot be promoted from status "${release.status}": it must pass sandbox replay first.`);
+          }
+          const activeRollouts = await store.listReleaseRollouts(context.workspace, { releaseId: release.id, status: "active" });
+          for (const abRollout of activeRollouts) {
+            if (abRollout.mode === "ab" && abRollout.abConfig) {
+              const evalRes = evaluateAbExperiment(abRollout.abConfig);
+              if (!evalRes.readyToCallWinner) {
+                throw precondition(`A/B rollout "${abRollout.id}" cannot call a winner yet: ${evalRes.reason}`);
+              }
+              if (evalRes.winner === "baseline") {
+                throw precondition(`A/B rollout "${abRollout.id}" cannot be promoted because baseline outperformed candidate: ${evalRes.reason}`);
+              }
             }
           }
+          const previous = await store.getActiveAiRelease(context.workspace);
+          if (previous && previous.id !== release.id) {
+            previousId = previous.id;
+            await store.putAiRelease({ ...previous, status: "superseded" });
+          }
+          promoted = { ...release, status: "active", promotedAt: ts };
+          await store.putAiRelease(promoted);
+          for (const r of activeRollouts) {
+            await store.putReleaseRollout({ ...r, status: "promoted", endedAt: ts });
+          }
+        });
+      } catch (err) {
+        if (prevActiveBeforeSync && prevActiveBeforeSync.id !== preCheck.id) {
+          await syncRoleBindingsFromRelease(context.workspace, prevActiveBeforeSync, context.actor.id, context).catch(() => undefined);
         }
-        const previous = await store.getActiveAiRelease(context.workspace);
-        if (previous && previous.id !== release.id) {
-          previousId = previous.id;
-          await store.putAiRelease({ ...previous, status: "superseded" });
-        }
-        promoted = { ...release, status: "active", promotedAt: ts };
-        await store.putAiRelease(promoted);
-        for (const r of activeRollouts) {
-          await store.putReleaseRollout({ ...r, status: "promoted", endedAt: ts });
-        }
-      });
-      await syncRoleBindingsFromRelease(context.workspace, promoted, context.actor.id, context);
+        throw err;
+      }
       await writeAudit(context, "models.release.promote", { resource: { workspace: context.workspace, type: "models.release", id: promoted.id } });
       await publishEvent(context, "models.release.promoted", {
         releaseId: promoted.id,
@@ -3775,48 +3900,65 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       let updatedRelease!: AiReleaseRecord;
       let restoredRelease: AiReleaseRecord | undefined;
 
-      await repository.atomically(async (store) => {
-        const release = await store.getAiRelease(context.workspace, input.releaseId);
-        if (!release) throw notFound(`AI release "${input.releaseId}" was not found.`);
-        const wasActive = release.status === "active";
-        const activeRollouts = await store.listReleaseRollouts(context.workspace, { releaseId: release.id, status: "active" });
+      // When rolling back an active release to its parent, reconcile parent config BEFORE flipping status so failures never leave status half-applied.
+      const preRelease = await repository.getAiRelease(context.workspace, input.releaseId);
+      if (!preRelease) throw notFound(`AI release "${input.releaseId}" was not found.`);
+      const preParent = !input.rolloutId && preRelease.status === "active" && preRelease.parentReleaseId
+        ? await repository.getAiRelease(context.workspace, preRelease.parentReleaseId)
+        : undefined;
+      if (preParent) {
+        await syncRoleBindingsFromRelease(context.workspace, preParent, context.actor.id, context);
+      }
 
-        if (input.rolloutId) {
-          const target = activeRollouts.find((r) => r.id === input.rolloutId);
-          if (!target) throw notFound(`Active rollout "${input.rolloutId}" was not found on release "${release.id}".`);
-          await store.putReleaseRollout({
-            ...target,
-            status: "rolled_back",
-            breachReason: input.reason ?? "Manual administrator rollback",
-            endedAt: ts,
-          });
-          const remaining = activeRollouts.filter((r) => r.id !== target.id);
-          if (!wasActive && remaining.length === 0) {
-            updatedRelease = { ...release, status: "rolled_back", rolledBackAt: ts };
-            await store.putAiRelease(updatedRelease);
-          } else {
-            updatedRelease = release;
+      try {
+        await repository.atomically(async (store) => {
+          const release = await store.getAiRelease(context.workspace, input.releaseId);
+          if (!release) throw notFound(`AI release "${input.releaseId}" was not found.`);
+          const wasActive = release.status === "active";
+          const activeRollouts = await store.listReleaseRollouts(context.workspace, { releaseId: release.id, status: "active" });
+
+          if (input.rolloutId) {
+            const target = activeRollouts.find((r) => r.id === input.rolloutId);
+            if (!target) throw notFound(`Active rollout "${input.rolloutId}" was not found on release "${release.id}".`);
+            await store.putReleaseRollout({
+              ...target,
+              status: "rolled_back",
+              breachReason: input.reason ?? "Manual administrator rollback",
+              endedAt: ts,
+            });
+            const remaining = activeRollouts.filter((r) => r.id !== target.id);
+            if (!wasActive && remaining.length === 0) {
+              updatedRelease = { ...release, status: "rolled_back", rolledBackAt: ts };
+              await store.putAiRelease(updatedRelease);
+            } else {
+              updatedRelease = release;
+            }
+            return;
           }
-          return;
-        }
 
-        const parent = release.parentReleaseId ? await store.getAiRelease(context.workspace, release.parentReleaseId) : undefined;
-        updatedRelease = { ...release, status: "rolled_back", rolledBackAt: ts };
-        await store.putAiRelease(updatedRelease);
-        for (const r of activeRollouts) {
-          await store.putReleaseRollout({
-            ...r,
-            status: "rolled_back",
-            breachReason: input.reason ?? "Manual administrator rollback",
-            endedAt: ts,
-          });
+          const parent = release.parentReleaseId ? await store.getAiRelease(context.workspace, release.parentReleaseId) : undefined;
+          updatedRelease = { ...release, status: "rolled_back", rolledBackAt: ts };
+          await store.putAiRelease(updatedRelease);
+          for (const r of activeRollouts) {
+            await store.putReleaseRollout({
+              ...r,
+              status: "rolled_back",
+              breachReason: input.reason ?? "Manual administrator rollback",
+              endedAt: ts,
+            });
+          }
+          if (wasActive && parent) {
+            restoredRelease = { ...parent, status: "active", promotedAt: ts };
+            await store.putAiRelease(restoredRelease);
+          }
+        });
+      } catch (err) {
+        if (preParent) {
+          await syncRoleBindingsFromRelease(context.workspace, preRelease, context.actor.id, context).catch(() => undefined);
         }
-        if (wasActive && parent) {
-          restoredRelease = { ...parent, status: "active", promotedAt: ts };
-          await store.putAiRelease(restoredRelease);
-        }
-      });
-      if (restoredRelease) {
+        throw err;
+      }
+      if (restoredRelease && restoredRelease.id !== preParent?.id) {
         await syncRoleBindingsFromRelease(context.workspace, restoredRelease, context.actor.id, context);
       }
       await writeAudit(context, "models.release.rollback", { resource: { workspace: context.workspace, type: "models.release", id: updatedRelease.id } });

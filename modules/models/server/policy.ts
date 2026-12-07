@@ -8,7 +8,7 @@ import type { ModelUseDeclaration } from "@open-workspace/server-core/models";
 import type { RegionPolicyService, ResidencyAction, ResidencyTarget } from "@open-workspace/server-core/region";
 import { allowanceSettingKeys, allowanceSettings } from "./allowances.ts";
 import { presetOf } from "./presets.ts";
-import { linePoolMeters } from "./repository.ts";
+import { linePoolMeters, modelMeters } from "./repository.ts";
 import type { ModelBudgetLimits, ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelsRepository, UsagePlace } from "./repository.ts";
 
 /*
@@ -197,8 +197,13 @@ async function monthlyLimits(configuration: ConfigurationService, workspace: str
 }
 
 /** A warning-only interactive call still reserves its share of the shared budget while batch work is running. */
+const nonReplayMeters = modelMeters.filter((m) => m !== "replay");
+
 export async function limitsForCall(configuration: ConfigurationService, context: ExecutionContext, meter: ModelMeter, priority: "interactive" | "batch", place?: UsagePlace): Promise<ModelBudgetLimits | undefined> {
-  const { organization, person, line, place: placeLimit, interactive } = await monthlyLimits(configuration, context.workspace, meter, place);
+  const { organization, person, line, place: placeLimit, replay, interactive } = await monthlyLimits(configuration, context.workspace, meter, place);
+  if (meter === "replay") {
+    return replay === undefined ? undefined : { replay };
+  }
   if (organization === undefined && person === undefined && line === undefined && placeLimit === undefined) return;
   return priority === "interactive" && interactive === "warn" ? { line, place: placeLimit } : { organization, person, line, place: placeLimit };
 }
@@ -228,8 +233,8 @@ export async function budgetOf(configuration: ConfigurationService, repository: 
     monthlyLimits(configuration, context.workspace, meter, place), configuration.value<number>(policyKeys.warnPercent, placesOf(context.workspace)),
   ]);
   const since = monthStart(now);
-  const spentMicros = await repository.spent(context.workspace, since);
-  const personSpentMicros = person !== undefined ? await repository.spent(context.workspace, since, context.actor.id) : undefined;
+  const spentMicros = await repository.spent(context.workspace, since, undefined, nonReplayMeters);
+  const personSpentMicros = person !== undefined ? await repository.spent(context.workspace, since, context.actor.id, nonReplayMeters) : undefined;
   const lineSpentMicros = line !== undefined && meter ? await repository.spent(context.workspace, since, context.actor.id, linePoolMeters(meter)) : undefined;
   const placeSpentMicros = placeLimit !== undefined && place ? await repository.spent(context.workspace, since, undefined, meter, place) : undefined;
   const replaySpentMicros = replay !== undefined ? await repository.spent(context.workspace, since, undefined, "replay") : undefined;
@@ -241,9 +246,11 @@ export async function budgetOf(configuration: ConfigurationService, repository: 
     ...(placeLimit !== undefined ? { placeSpentMicros, placeLimitMicros: placeLimit } : {}),
     ...(replay !== undefined ? { replaySpentMicros, replayLimitMicros: replay } : {}),
   };
-  const lines: [NonNullable<BudgetState["of"]>, number | undefined, number | undefined][] = [["organization", spentMicros, organization], ["person", personSpentMicros, person]];
-  if (meter === "replay" && replay !== undefined) lines.unshift(["replay", replaySpentMicros, replay]);
-  else if (meter === "onItsOwn" || meter === "conversation") lines.unshift([meter, lineSpentMicros, line]);
+  // Dedicated replay calls are metered strictly against `models.budget.replay` and isolated from interactive org/person budgets (Part M.4).
+  const lines: [NonNullable<BudgetState["of"]>, number | undefined, number | undefined][] = meter === "replay"
+    ? (replay !== undefined ? [["replay", replaySpentMicros, replay]] : [])
+    : [["organization", spentMicros, organization], ["person", personSpentMicros, person]];
+  if (meter === "onItsOwn" || meter === "conversation") lines.unshift([meter, lineSpentMicros, line]);
   else if (meter === "meetingHost" || meter === "spaceAgent") {
     if (placeLimit !== undefined) lines.unshift([meter, placeSpentMicros, placeLimit]);
     else if (line !== undefined) lines.unshift([meter, lineSpentMicros, line]);

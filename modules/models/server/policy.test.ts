@@ -173,8 +173,22 @@ test("Part M.4 dedicated replay budget (`models.budget.replay`) limits replay ca
     operation: "generate", costMicros: 50_000, durationMs: 1, outcome: "done", requestId: "r-rep", attempt: 0, meter: "replay",
   });
   assert.match(await policy.spent(use, context, "interactive", "replay") ?? "", /monthly sandbox replay budget/i);
-  // Regular conversation/service calls are untouched by the replay line.
-  assert.equal(await policy.spent(use, context, "interactive", "service"), undefined);
+  // Regular conversation/service calls are untouched by the replay line, EVEN with a tiny org/person budget!
+  await configuration.change(policyKeys.monthlyLimit, "organization", { organization: "default" }, { value: 0.01, expectedVersion: 0, actor: "admin" });
+  await configuration.change(policyKeys.personMonthlyLimit, "organization", { organization: "default" }, { value: 0.01, expectedVersion: 0, actor: "admin" });
+  await configuration.change(policyKeys.interactive, "organization", { organization: "default" }, { value: "refuse", expectedVersion: 1, actor: "admin" });
+  assert.equal(await policy.spent(use, context, "interactive", "service"), undefined, "Replay spend must not count against interactive org/person budgets");
+  assert.equal(await policy.spent(use, context, "batch", "service"), undefined, "Replay spend must not count against batch org/person budgets");
+  // Atomic concurrent reservation on meter="replay" enforces { replay } hard cap cleanly and does not debit org/person totals!
+  const month = Date.UTC(2026, 10, 1);
+  assert.equal(await models.reserveBudget({
+    id: "rep-atomic-1", workspace: "default", month, actor: context.actor.id, meter: "replay",
+    at: NOW, expiresAt: NOW + 60_000, estimateMicros: 10_000,
+  }, { replay: 50_000 }), "replay", "Concurrent replay hold exceeding models.budget.replay must be refused atomically");
+  assert.equal(await models.reserveBudget({
+    id: "svc-atomic-1", workspace: "default", month, actor: context.actor.id, meter: "service",
+    at: NOW, expiresAt: NOW + 60_000, estimateMicros: 5_000,
+  }, { organization: 10_000, person: 10_000 }), undefined, "Replay usage must not block interactive org/person reservations");
 });
 
 test("Part M.4 SandboxCapabilityDispatcher intercepts side effects, serves reads from frozen snapshot, and enforces connection allowlist", () => {
@@ -223,6 +237,8 @@ test("Part M.5 automated guardrail scheduler (`checkAllActiveRollouts`) respects
   const repo = memoryProcessOps();
   const learningRepo = memoryLearning();
   let emergencyActive = true;
+  let emergencyThrows = false;
+  let nullDecisions = false;
   const alerted: string[] = [];
   const svc = createProcessOpsService({
     repository: repo,
@@ -244,15 +260,18 @@ test("Part M.5 automated guardrail scheduler (`checkAllActiveRollouts`) respects
       guardrailSummary: async () => ({
         p0PerPersonPerDay: 2.5,
         discardRate: 0.6,
-        avgTimeToDecisionMs: 90_000,
-        cardConfirmRate: 0.2,
-        escalationRate: 0.5,
-        detailOpenRate: 0.1,
+        avgTimeToDecisionMs: nullDecisions ? null : 90_000,
+        cardConfirmRate: nullDecisions ? null : 0.2,
+        escalationRate: nullDecisions ? 0 : 0.5,
+        detailOpenRate: nullDecisions ? null : 0.1,
         sampleCount: 20,
       }),
     }),
     emergencyStop: () => ({
-      isActive: async () => emergencyActive,
+      isActive: async () => {
+        if (emergencyThrows) throw new Error("emergency stop read failed");
+        return emergencyActive;
+      },
       get: async () => ({ active: emergencyActive }) as never,
     }),
     declaredUses: new Map(),
@@ -267,17 +286,29 @@ test("Part M.5 automated guardrail scheduler (`checkAllActiveRollouts`) respects
   });
   await repo.putReleaseRollout({
     id: "roll-sched-1", workspace: "default", releaseId: "rel-sched-1", mode: "department", departmentIds: ["dept-eng"],
-    guardrails: { maxEscalationRate: 0.2 }, status: "active", startedBy: "ada", startedAt: NOW - 5_000,
+    guardrails: { maxEscalationRate: 0.2, minCardConfirmRate: 0.7, minDetailOpenRate: 0.3 }, status: "active", startedBy: "ada", startedAt: NOW - 5_000,
   });
 
-  // Under Emergency Stop, scheduler tick skips the workspace cleanly
+  // Under Emergency Stop (and when Emergency Stop read fails -> fail closed!), scheduler tick skips the workspace cleanly
   const paused = await svc.checkAllActiveRollouts();
   assert.equal(paused.checked, 0);
   assert.equal(paused.breached, 0);
+  emergencyActive = false;
+  emergencyThrows = true;
+  const failedClosed = await svc.checkAllActiveRollouts();
+  assert.equal(failedClosed.checked, 0, "Emergency Stop read failure must fail closed");
   assert.equal((await repo.getReleaseRollout("default", "roll-sched-1"))?.status, "active");
 
-  // Once Emergency Stop is lifted, scheduler tick detects the K.9 breach, rolls back, and sends P0 alert to ada!
-  emergencyActive = false;
+  // With 0 decided attention events (cardConfirmRate=null, detailOpenRate=null), minCardConfirmRate/minDetailOpenRate must NOT falsely roll back!
+  emergencyThrows = false;
+  nullDecisions = true;
+  const zeroDec = await svc.checkAllActiveRollouts();
+  assert.equal(zeroDec.checked, 1);
+  assert.equal(zeroDec.breached, 0, "Null cardConfirmRate/detailOpenRate at 0 decisions must never trigger false rollback");
+  assert.equal((await repo.getReleaseRollout("default", "roll-sched-1"))?.status, "active");
+
+  // Once live decisions show a real K.9 breach, scheduler tick rolls back and sends P0 alert to ada!
+  nullDecisions = false;
   const ran = await svc.checkAllActiveRollouts();
   assert.equal(ran.checked, 1);
   assert.equal(ran.breached, 1);

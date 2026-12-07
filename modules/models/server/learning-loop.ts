@@ -676,20 +676,15 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
       }
 
       const nextStatus: LearningProposalStatus = input.decision === "accept" ? "accepted" : "declined";
-      const updated: LearningProposalRecord = {
-        ...existing,
-        status: nextStatus,
-        decidedBy: context.actor.id,
-        decidedAt: now(),
-      };
-      await processOpsRepository.putProposal(updated);
-
       let createdSkillId: string | undefined;
       let publishedSkillId: string | undefined;
       let draftedSkill: Record<string, unknown> | undefined;
       let flowId: string | undefined;
       let flowUrl: string | undefined;
       let draftedFlow: Record<string, unknown> | undefined;
+
+      // Strip the outer HTTP Idempotency-Key before nested `registry.execute` calls so inner capability writes never self-conflict.
+      const { idempotencyKey: _outerIdempotencyKey, ...nestedContext } = context;
 
       if (input.decision === "accept") {
         const registry = capabilitiesRegistry?.();
@@ -704,7 +699,7 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
           let skillInstructions = `# ${existing.title}\n\nFollow the confirmed steps:\n${caps.map((c, i) => `${i + 1}. Call \`${c}\`.`).join("\n") || "1. Complete the workflow consistently."}\n`;
 
           if (hasCap("copilot.skill.draft")) {
-            const viaDraft = await registry!.execute("copilot.skill.draft", { description: promptDesc }, context).catch(() => undefined);
+            const viaDraft = await registry!.execute("copilot.skill.draft", { description: promptDesc }, nestedContext).catch(() => undefined);
             if (viaDraft && typeof viaDraft === "object") {
               const d = viaDraft as Record<string, unknown>;
               if (typeof d.name === "string" && d.name.trim()) skillName = d.name.trim().slice(0, 80);
@@ -717,23 +712,28 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
             const created = await registry!.execute(
               "copilot.skill.create",
               { name: skillName, description: skillDesc, instructions: skillInstructions },
-              context,
-            ).catch(() => undefined) as Record<string, unknown> | undefined;
+              nestedContext,
+            ) as Record<string, unknown> | undefined;
             if (created && typeof created.id === "string") {
               createdSkillId = created.id;
               let finalSkill: Record<string, unknown> = created;
-              if (existing.targetScope === "organization" && hasCap("copilot.skill.publish")) {
-                const published = await registry!.execute("copilot.skill.publish", { id: created.id }, context).catch(() => undefined) as Record<string, unknown> | undefined;
-                if (published && typeof published.id === "string") {
-                  publishedSkillId = published.id;
-                  createdSkillId = published.id;
-                  finalSkill = published;
+              if (existing.targetScope === "organization") {
+                if (!hasCap("copilot.skill.publish")) {
+                  throw new WorkspaceError("unavailable", "Organization skill publishing is not enabled; cannot accept organization-scoped skill proposal.");
                 }
+                // Do not swallow publish failures or misreport a personal-only skill as organization scope.
+                const published = await registry!.execute("copilot.skill.publish", { id: created.id }, nestedContext) as Record<string, unknown> | undefined;
+                if (!published || typeof published.id !== "string") {
+                  throw new WorkspaceError("internal", "Publishing organization skill did not return a published skill ID.");
+                }
+                publishedSkillId = published.id;
+                createdSkillId = published.id;
+                finalSkill = published;
               }
               draftedSkill = {
                 ...finalSkill,
                 id: createdSkillId,
-                scope: existing.targetScope,
+                scope: publishedSkillId ? "organization" : "personal",
                 source: publishedSkillId ? "copilot.skill.publish" : "copilot.skill.create",
                 ...(publishedSkillId ? { published: true } : {}),
               };
@@ -779,7 +779,7 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
           };
 
           if (hasCap("automation.flow.draft")) {
-            const viaDraft = await registry!.execute("automation.flow.draft", { description: promptDesc }, context).catch(() => undefined);
+            const viaDraft = await registry!.execute("automation.flow.draft", { description: promptDesc }, nestedContext).catch(() => undefined);
             if (viaDraft && typeof viaDraft === "object") {
               const maybeDef = (viaDraft as Record<string, unknown>).definition;
               if (maybeDef && typeof maybeDef === "object" && "document" in maybeDef && "do" in maybeDef) {
@@ -792,8 +792,8 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
             const created = await registry!.execute(
               "automation.flow.create",
               { name: flowTitle, definition },
-              context,
-            ).catch(() => undefined) as Record<string, unknown> | undefined;
+              nestedContext,
+            ) as Record<string, unknown> | undefined;
             if (created && typeof created.id === "string") {
               flowId = created.id;
               flowUrl = `#/flows/f/${encodeURIComponent(flowId)}`;
@@ -817,6 +817,14 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
           }
         }
       }
+
+      const updated: LearningProposalRecord = {
+        ...existing,
+        status: nextStatus,
+        decidedBy: context.actor.id,
+        decidedAt: now(),
+      };
+      await processOpsRepository.putProposal(updated);
 
       // Record acceptance/decline as an N.6 learning label!
       if (capturePort && context.actor.kind === "person") {

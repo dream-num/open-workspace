@@ -40,9 +40,9 @@ export interface ModelBudgetReservation {
   allowance?: ModelAllowance;
   place?: UsagePlace;
 }
-export interface ModelBudgetLimits { organization?: number; person?: number; line?: number; place?: number; allowance?: ModelAllowanceLimit }
+export interface ModelBudgetLimits { organization?: number; person?: number; line?: number; place?: number; replay?: number; allowance?: ModelAllowanceLimit }
 export type ModelBudgetLimit = keyof ModelBudgetLimits;
-export type ModelBudgetTotals = Record<"organization" | "person" | "line" | "place", number>;
+export type ModelBudgetTotals = Record<"organization" | "person" | "line" | "place" | "replay", number>;
 
 /** A model of a connection, as a use points at it. */
 export interface ModelRef { connection: string; model: string }
@@ -355,7 +355,7 @@ export function modelsWithBudgets(store: ModelStore): ModelsRepository {
     addUsage: usage => store.atomically([part(usage.workspace, usage.at)], inside => inside.addUsage(usage)),
     async reserveBudget(hold, limits) {
       const allowance = limits.allowance;
-      const badDollar = [limits.organization, limits.person, limits.line, limits.place].some(value => value !== undefined && !money(value));
+      const badDollar = [limits.organization, limits.person, limits.line, limits.place, limits.replay].some(value => value !== undefined && !money(value));
       const badAllowance = allowance !== undefined && (!money(allowance.limit) || !Number.isSafeInteger(allowance.periodStart)
         || !Number.isSafeInteger(allowance.periodEnd) || allowance.periodEnd <= allowance.periodStart
         || hold.at < allowance.periodStart || hold.at >= allowance.periodEnd || hold.allowance !== allowance.id
@@ -376,9 +376,9 @@ export function modelsWithBudgets(store: ModelStore): ModelsRepository {
           return;
         }
         if (await inside.receipt(hold, hold.id)) conflict("This model attempt is already settled.");
-        if (limits.organization !== undefined || limits.person !== undefined || limits.line !== undefined || limits.place !== undefined) {
+        if (limits.organization !== undefined || limits.person !== undefined || limits.line !== undefined || limits.place !== undefined || limits.replay !== undefined) {
           const totals = await inside.totals(hold);
-          for (const line of ["organization", "person", "line", "place"] as const) {
+          for (const line of ["organization", "person", "line", "place", "replay"] as const) {
             const limit = limits[line];
             if (limit !== undefined && (totals[line] >= limit || hold.estimateMicros > limit - totals[line])) return line;
           }

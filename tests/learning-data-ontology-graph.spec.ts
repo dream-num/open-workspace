@@ -170,7 +170,7 @@ test("Admin manages learning capture policy, de-identified release review, TRL e
     await exportCard.getByLabel("Release").selectOption({ index: 1 });
     await exportCard.getByRole("button", { name: "Export package" }).click();
     await expect(root.getByRole("status")).toContainText("Export package queued.");
-    await expect(exportCard.getByRole("link", { name: "Download ZIP" })).toBeVisible({ timeout: 20_000 });
+    await expect(exportCard.getByRole("link", { name: "Download ZIP" }).first()).toBeVisible({ timeout: 20_000 });
 
     // 4. Side-by-side model evaluation, gradual department rollout to Sales, and instant rollback.
     const evalCard = root.getByRole("region", { name: "Model evaluation and department rollout" });

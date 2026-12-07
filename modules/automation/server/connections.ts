@@ -253,7 +253,7 @@ export function startConnections(options: ConnectionsOptions) {
       ...attribution,
       externalService,
       operation: {
-        connection: operation.connection, onBehalfOf: attribution.onBehalfOfUserId ?? operation.owner, externalService, resource: { workspace: context.workspace, type: "automation.flow", id: operation.flow },
+        connection: operation.connection, onBehalfOf: operation.owner || attribution.onBehalfOfUserId, externalService, resource: { workspace: context.workspace, type: "automation.flow", id: operation.flow },
         ...(operation.run ? { parent: { workspace: context.workspace, type: "automation.run", id: operation.run } } : {}),
         ...(operation.service ? { service: operation.service } : {}), ...(operation.ending ? { ending: operation.ending } : {}),
       },

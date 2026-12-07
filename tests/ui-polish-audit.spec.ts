@@ -339,14 +339,18 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await expect(saveStorageBtn).toHaveClass(/ad-button/);
       await expect(saveStorageBtn).toHaveClass(/primary/);
 
-      // 6. Admin Knowledge / Ontology: verify Test OCR button is NOT stretched full-width
+      // 6. Admin Knowledge / Ontology / Conflicts: verify Test OCR button is NOT stretched full-width, Conflicts queue renders, and dark mode holds
       await hedy.goto(`${ACCOUNTS_PAGE}/#/admin/knowledge`);
       await expect(hedy.getByRole("heading", { name: "Knowledge", exact: true })).toBeVisible();
+      await expect(hedy.getByRole("heading", { name: "Conflicts", exact: true })).toBeVisible();
       await assertNoOverflowOrRawKeys(hedy, "Admin Knowledge");
       const ocrBtn = hedy.getByRole("button", { name: /Test OCR/i });
       await expect(ocrBtn).toBeVisible();
       const ocrBox = await ocrBtn.boundingBox();
       expect(ocrBox && ocrBox.width, "Test OCR button should be auto-width, not stretched full-width").toBeLessThan(300);
+      await hedy.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+      await assertNoDarkModeWhiteSurfaces(hedy, "Admin Knowledge Dark");
+      await hedy.evaluate(() => document.documentElement.removeAttribute("data-theme"));
 
       // 7. Admin AI Models: cycle every tab cleanly
       await hedy.goto(`${ACCOUNTS_PAGE}/#/admin/p/models.ai`);
@@ -369,6 +373,7 @@ test.describe("UI polish, layout & interactive health audit", () => {
         "#/admin/p/organization.directorySettings",
         "#/admin/p/organization.accessReview",
         "#/admin/p/console.access",
+        "#/admin/p/models.disclosure",
         "#/admin/p/models.processes",
         "#/admin/p/copilot.agents",
         "#/admin/p/notifications.settings",
@@ -380,6 +385,7 @@ test.describe("UI polish, layout & interactive health audit", () => {
         "#/admin/p/console.alerts",
         "#/admin/p/console.posture",
         "#/admin/p/console.reports",
+        "#/admin/p/automation.connectors",
         "#/admin/p/automation.datasync",
         "#/admin/p/console.brand",
       ];
@@ -393,11 +399,18 @@ test.describe("UI polish, layout & interactive health audit", () => {
         await assertNoOverflowOrRawKeys(hedy, route);
       }
 
-      // Alert Center in dark mode
-      await hedy.goto(`${ACCOUNTS_PAGE}/#/admin/p/console.alerts`);
-      await hedy.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
-      await assertNoDarkModeWhiteSurfaces(hedy, "Admin Alerts Dark");
-      await hedy.evaluate(() => document.documentElement.removeAttribute("data-theme"));
+      // Dark mode checks across Alert Center and newly combined Batch 48 Admin pages (AI Disclosure & Outside Services / Connectors)
+      for (const [route, label] of [
+        ["#/admin/p/console.alerts", "Admin Alerts Dark"],
+        ["#/admin/p/models.disclosure", "Admin AI Disclosure Dark"],
+        ["#/admin/p/automation.connectors", "Admin Connectors Dark"],
+      ] as const) {
+        await hedy.goto(`${ACCOUNTS_PAGE}/${route}`);
+        await expect(hedy.locator(".ad-main h1").first()).toBeVisible();
+        await hedy.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+        await assertNoDarkModeWhiteSurfaces(hedy, label);
+        await hedy.evaluate(() => document.documentElement.removeAttribute("data-theme"));
+      }
 
       errors.assertClean("Admin Console");
     } finally {
@@ -428,6 +441,18 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await page.goto("/#/admin/p/models.ai");
       await expect(page.getByRole("heading", { name: "AI 模型" })).toBeVisible();
       await assertNoOverflowOrRawKeys(page, "zh-CN Admin AI models");
+
+      await page.goto("/#/admin/p/models.disclosure");
+      await expect(page.getByRole("heading", { name: "AI 生成内容标识与披露" })).toBeVisible();
+      await assertNoOverflowOrRawKeys(page, "zh-CN Admin AI disclosure");
+
+      await page.goto("/#/admin/knowledge");
+      await expect(page.getByRole("heading", { name: "知识冲突" })).toBeVisible();
+      await assertNoOverflowOrRawKeys(page, "zh-CN Admin Knowledge conflicts");
+
+      await page.goto("/#/admin/p/automation.connectors");
+      await expect(page.getByRole("heading", { name: "外部服务和智能体" })).toBeVisible();
+      await assertNoOverflowOrRawKeys(page, "zh-CN Admin Connectors");
 
       await page.goto("/#/admin/p/console.alerts");
       await expect(page.getByRole("heading", { name: "警报中心" })).toBeVisible();

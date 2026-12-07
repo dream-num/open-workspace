@@ -247,14 +247,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(posts.every(post => post.thread_ts === thread));
     assert.ok(ws.messages.every(message => message.channel === mention.event.channel));
     assert.doesNotMatch(JSON.stringify(ws.messages), /Clover|agent-faces|553311/);
-    const firstStates = posts.filter(post => post.text === "Your Workspace Agent is queued.");
+    const firstStates = posts.filter(post => post.text === "[AI] Your Workspace Agent is queued.");
     assert.equal(firstStates.length, 2);
     for (const post of firstStates) {
       const id = `123.${ws.messages.indexOf(post) + 1}`;
       const edits = ws.messages.filter(message => message.method === "/api/chat.update" && message.ts === id);
-      assert.deepEqual(edits.map(message => message.text), ["Your Workspace Agent is working.", "Your Workspace Agent finished the task."]);
+      assert.deepEqual(edits.map(message => message.text), ["[AI] Your Workspace Agent is working.", "[AI] Your Workspace Agent finished the task."]);
     }
-    assert.deepEqual(posts.filter(post => post.text.includes(" answered ")).map(post => post.text).sort(), ["ada answered Prompt for one " + fileUrl, "grace answered Prompt for two " + fileUrl]);
+    assert.deepEqual(posts.filter(post => post.text.includes(" answered ")).map(post => post.text).sort(), ["[AI] ada answered Prompt for one " + fileUrl, "[AI] grace answered Prompt for two " + fileUrl]);
     for (const reader of [ada, grace]) {
       const link = await ws.call("GET", new URL(fileUrl).pathname, undefined, reader);
       assert.equal(link.headers.location, `/#/open/${file}`);
@@ -272,7 +272,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const [task] = await ws.done(1);
     assert.equal(task.error?.code, "not_configured");
     assert.deepEqual(ws.messages.map(({ method, channel, thread_ts, user, text }) => ({ method, channel, thread_ts, user, text })), [{
-      method: "/api/chat.postEphemeral", channel: mention.event.channel, thread_ts: thread, user: "ada-speaker", text: "你的工作区智能助理暂时不可用。",
+      method: "/api/chat.postEphemeral", channel: mention.event.channel, thread_ts: thread, user: "ada-speaker", text: "[AI 助手] 你的工作区智能助理暂时不可用。",
     }]);
   });
 
@@ -294,8 +294,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.dispatch();
     await ws.done(2);
     assert.deepEqual(ws.messages.map(m => [m.user, m.method, m.text]).sort(), [
-      ["ada-speaker", "/api/chat.postEphemeral", "Clover $$ {url}暂时不可用。"],
-      ["grace-speaker", "/api/chat.postEphemeral", "Juniper is unavailable."],
+      ["ada-speaker", "/api/chat.postEphemeral", "[AI 助手] Clover $$ {url}暂时不可用。"],
+      ["grace-speaker", "/api/chat.postEphemeral", "[AI] Juniper is unavailable."],
     ]);
     assert.deepEqual(ws.messages.map(m => [m.user, m.blocks?.[0].elements[0]]).sort(), [
       ["ada-speaker", { type: "image", image_url: origin + "/workspace-api/agent-faces/v1/rocket/553311/112233/blocked.png", alt_text: "Clover $$ {url}" }],
@@ -349,7 +349,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.tasks.retry(ended.id);
     await ws.done(1);
     assert.deepEqual(ws.messages.map(message => [message.method, message.user, message.text]), [
-      ["/api/chat.postMessage", undefined, "Your Workspace Agent is working."],
+      ["/api/chat.postMessage", undefined, "[AI] Your Workspace Agent is working."],
       ["/api/chat.postEphemeral", "ada-speaker", "Your permission for this reply ended. Mention the bot again to give permission for a new task."],
     ]);
   });
@@ -365,7 +365,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const [task] = await ws.done(1);
     const sends = (await ws.tasks.list({ workspace, actor: "ada", limit: 100 })).filter(entry => entry.kind === "identity.platform.send");
     assert.equal(task.state, "done", sends.find(send => send.error)?.error?.message);
-    assert.deepEqual(ws.messages.map(message => message.text), ["Your Workspace Agent is working.", "Your Workspace Agent finished the task.", "One reply"]);
+    assert.deepEqual(ws.messages.map(message => message.text), ["[AI] Your Workspace Agent is working.", "[AI] Your Workspace Agent finished the task.", "[AI] One reply"]);
     assert.equal(ws.calls.length, 1);
   });
 
@@ -383,7 +383,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(task.state, "done");
     assert.deepEqual(ws.calls.map(call => call.context.actor.id), ["grace"]);
     assert.equal((await ws.database.chatPlatforms.delivery(ws.client, "revoked"))?.outcome, "not_linked");
-    assert.deepEqual(ws.messages.map(message => message.text), ["Your Workspace Agent finished the task.", "Finished."]);
+    assert.deepEqual(ws.messages.map(message => message.text), ["[AI] Your Workspace Agent finished the task.", "[AI] Finished."]);
   });
 
   test(`${engine}: AGP-090 failure and cancellation use fixed state text and retry never starts another run`, async t => {
@@ -403,8 +403,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.dispatch();
     const ended = await ws.done(3);
     assert.deepEqual(ended.map(task => task.state).sort(), ["cancelled", "failed", "failed"]);
-    assert.deepEqual(ws.messages.map(message => message.text).sort(), ["Your Workspace Agent could not finish the task.",
-      "Your Workspace Agent could not finish the task.", "Your Workspace Agent task was cancelled."].sort());
+    assert.deepEqual(ws.messages.map(message => message.text).sort(), ["[AI] Your Workspace Agent could not finish the task.",
+      "[AI] Your Workspace Agent could not finish the task.", "[AI] Your Workspace Agent task was cancelled."].sort());
     await ws.tasks.retry(ended.find(task => task.state === "failed")!.id);
     await ws.done(3);
     assert.equal(ws.calls.length, 3);
@@ -500,7 +500,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const [task] = await ws.done(1);
     assert.equal(task.state, "done");
     assert.equal(agent.runs.get(view.id)?.ended, "completed");
-    assert.deepEqual(ws.messages.filter(message => message.method === "/api/chat.postMessage").map(message => message.text).slice(-1), ["Renamed after approval."]);
+    assert.deepEqual(ws.messages.filter(message => message.method === "/api/chat.postMessage").map(message => message.text).slice(-1), ["[AI] Renamed after approval."]);
     assert.ok(ws.messages.every(message => !message.text.includes("cancelled")));
   });
 
@@ -524,7 +524,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const [task] = await ws.done(1);
     assert.equal(task.state, "cancelled");
     assert.equal(agent.runs.get(view.id)?.ended, "cancelled");
-    assert.equal(ws.messages.at(-1)?.text, "Your Workspace Agent task was cancelled.");
+    assert.equal(ws.messages.at(-1)?.text, "[AI] Your Workspace Agent task was cancelled.");
     assert.equal(ws.messages.at(-1)?.method, "/api/chat.update");
   });
 
@@ -543,7 +543,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, { timeout: 10_000, interval: 20 });
     assert.equal(agent.runs.get(page.id)?.ended, "cancelled");
     // The bot's task, woken, shows the cancellation in the thread under its reply grant.
-    assert.equal(ws.messages.at(-1)?.text, "Your Workspace Agent task was cancelled.");
+    assert.equal(ws.messages.at(-1)?.text, "[AI] Your Workspace Agent task was cancelled.");
     const listed = await released(t, ws, ada, "cancel-from-list");
     const before = ws.messages.length;
     const reply = await ws.mcp("tools/call", { name: toolName("workspace.task.cancel"), arguments: { id: listed.id } }, ada);

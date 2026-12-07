@@ -674,8 +674,8 @@ export function createMail(deps: {
     // BP22: append mandatory organization legal signature (idempotent, cannot be removed by sender).
     let effectiveText = policy.legalSignature.trim() ? appendLegalSignatureText(message.text, policy.legalSignature) : message.text;
     let effectiveHtml = message.html && policy.legalSignature.trim() ? appendLegalSignatureHtml(message.html, policy.legalSignature) : message.html;
-    // BP65 (W.1): outgoing mail authored or sent by an AI assistant/agent is explicitly disclosed.
-    const isAiAuthoredMail = Boolean(message.aiGenerated || agentCall(context) || context.actor.kind === "service");
+    // BP65 (W.1): outgoing mail authored or sent by an AI assistant/agent is explicitly disclosed (deterministic non-AI service accounts still carry BP66 outbound agent attribution headers).
+    const isAiAuthoredMail = Boolean(message.aiGenerated || context.actor.agent || context.actor.kind === "agent" || context.delegation);
     let aiGeneratedHeader = isAiAuthoredMail;
     if (isAiAuthoredMail) {
       const disclosurePolicy = deps.aiDisclosure

@@ -34,7 +34,7 @@ interface CalendarEvent {
   attachments: { type: string; id: string }[];
 }
 
-const START_MONDAY = Date.parse("2026-12-07T08:00:00.000Z");
+const START_MONDAY = Date.parse("2030-01-07T08:00:00.000Z");
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: CA6 arranges a meeting across two time zones without reading event titles, confirms once, reminds and posts card without ringing, and posts minutes back (HAT-92 to HAT-95)`, {
@@ -122,12 +122,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await ok("calendar.event.create", {
         title: secretTitle,
         visibility: "private",
-        time: { kind: "instant", start: "2026-12-07T14:00:00.000Z", end: "2026-12-07T15:00:00.000Z" },
+        time: { kind: "instant", start: "2030-01-07T14:00:00.000Z", end: "2030-01-07T15:00:00.000Z" },
       }, ada);
       await ok("calendar.event.create", {
         title: "PERSONAL_DOCTOR_VISIT",
         visibility: "private",
-        time: { kind: "instant", start: "2026-12-07T15:00:00.000Z", end: "2026-12-07T15:30:00.000Z" },
+        time: { kind: "instant", start: "2030-01-07T15:00:00.000Z", end: "2030-01-07T15:30:00.000Z" },
       }, carol);
 
       // Create the space and appoint Ada's agent with the "meetings" duty.
@@ -148,13 +148,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const proposed = await ok<{ meeting: SpaceMeetingView; message: string }>("chat.meeting.propose", {
         conversation, thread: root.id, title: "Q4 Launch Sync", durationMinutes: 30,
         people: [id("ada"), id("bob"), id("carol"), id("dana")],
-        from: "2026-12-07T08:00:00.000Z", to: "2026-12-11T23:59:00.000Z",
+        from: "2030-01-07T08:00:00.000Z", to: "2030-01-11T23:59:00.000Z",
       }, ada);
       assert.equal(proposed.meeting.state, "proposed");
       assert.equal(proposed.meeting.slots.length, 3);
       // Monday 14:00-15:00 Ada busy, 15:00-15:30 Carol busy -> first slot is 15:30-16:00 UTC (10:30 NY / 15:30 London).
-      assert.equal(proposed.meeting.slots[0].start, "2026-12-07T15:30:00.000Z");
-      assert.equal(proposed.meeting.slots[0].end, "2026-12-07T16:00:00.000Z");
+      assert.equal(proposed.meeting.slots[0].start, "2030-01-07T15:30:00.000Z");
+      assert.equal(proposed.meeting.slots[0].end, "2030-01-07T16:00:00.000Z");
       // Privacy: neither private event title appears in the proposal, agenda, or poll message.
       const serialized = JSON.stringify(proposed);
       assert.ok(!serialized.includes(secretTitle), "private event title leaked");
@@ -168,7 +168,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
       // Unconfirmed proposal created NO Calendar event for Bob/Carol/Dana.
       const beforeConfirm = await ok<{ occurrences: { title: string }[] }>("calendar.event.list", {
-        from: "2026-12-07T00:00:00.000Z", to: "2026-12-12T00:00:00.000Z", timeZone: "UTC",
+        from: "2030-01-07T00:00:00.000Z", to: "2030-01-12T00:00:00.000Z", timeZone: "UTC",
       }, bob);
       assert.equal(beforeConfirm.occurrences.some((o) => o.title === "Q4 Launch Sync"), false);
 
@@ -209,7 +209,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal((await ok<{ calls: unknown[] }>("meet.session.list", { meeting: confirmed.meeting.meetId! }, bob)).calls.length, 0);
 
       // HAT-94: Advance clock to 10 minutes before start (15:20 UTC) -> reminder posted in thread.
-      moveTo(Date.parse("2026-12-07T15:20:05.000Z"));
+      moveTo(Date.parse("2030-01-07T15:20:05.000Z"));
       const remindedMsg = await until(async () => {
         const page = await ok<{ messages: Message[] }>("chat.message.list", { conversation, thread: root.id }, bob);
         return page.messages.find((m) => m.sender.kind === "app" && m.text.includes("10 minutes"));
@@ -217,13 +217,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.ok(remindedMsg.text.includes("Q4 Launch Sync"));
 
       // Advance clock to start time (15:30 UTC) -> rich meeting card posted in thread; still nobody rung!
-      moveTo(Date.parse("2026-12-07T15:30:05.000Z"));
+      moveTo(Date.parse("2030-01-07T15:30:05.000Z"));
       const startMsg = await until(async () => {
         const page = await ok<{ messages: Message[] }>("chat.message.list", { conversation, thread: root.id }, bob);
         return page.messages.find((m) => m.sender.kind === "app" && m.meeting?.link === confirmed.meeting.meetLink);
       }, "start-time meeting card");
       assert.equal(startMsg.meeting?.title, "Q4 Launch Sync");
-      assert.equal(startMsg.meeting?.start, "2026-12-07T15:30:00.000Z");
+      assert.equal(startMsg.meeting?.start, "2030-01-07T15:30:00.000Z");
       assert.ok(startMsg.meeting?.agenda?.includes("Q4 pricing tiers"));
       assert.equal((await ok<{ calls: unknown[] }>("rtc.call.list", {}, bob)).calls.length, 0);
       assert.equal((await ok<{ calls: unknown[] }>("meet.session.list", { meeting: confirmed.meeting.meetId! }, bob)).calls.length, 0);
@@ -233,7 +233,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         conversation,
         meeting: confirmed.meeting.id,
         decisions: ["Ship Q4 pricing tiers on December 15."],
-        actionItems: [{ text: "Publish updated pricing sheet", owner: "Bob", dueDate: "2026-12-10" }],
+        actionItems: [{ text: "Publish updated pricing sheet", owner: "Bob", dueDate: "2030-01-10" }],
       }, ada);
       assert.equal(postedMinutes.meeting.state, "completed");
       assert.ok(postedMinutes.file, "minutes Drive document created and shared");

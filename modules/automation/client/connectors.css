@@ -100,6 +100,7 @@
 .cn-menu [role="separator"] { margin: 8px 0; border-top: 1px solid var(--ow-color-outline-variant); }
 .cn-mcp-settings { margin-top: 32px; border-top: 1px solid var(--ow-color-outline-variant); padding-top: 16px; }
 .cn-mcp-settings > a { float: inline-end; }
+.cn-mcp-settings .fl-conn-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 @media (max-width: 800px) {
   .cn-heading { flex-wrap: wrap; }
   .cn-catalog-table { min-width: 780px; }

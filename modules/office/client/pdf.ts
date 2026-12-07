@@ -21,6 +21,7 @@ import { can } from "@open-workspace/client-core/model";
 import { phoneFor } from "./phone";
 import { commandBridge, packLanguage } from "./commands";
 import { createProUniver } from "./pro";
+import { syncEditorTheme } from "./theme";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import {
   commandEntry, exportEntry, commandRun, fileMenu, fullScreen, helpMenu, historyTools, pickImage, unavailable, undoRedo, zoomMenu, zoomTool, type CommandRef,
@@ -83,6 +84,7 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, opti
   const joined = together && await together.collaborationPlugins("pdf", container, false, file.protected, file.id, options.view, options.presentation);
   const mobile = await phoneFor(options.formFactor, () => import("./phone.pdf"));
   const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), mobile, Boolean(together));
+  let stopTheme: (() => void) | undefined;
   try {
     // Like Sheets, Docs and Slides, the PDF editor uses the application's menu bar and toolbar.
     univer.registerPlugin(UniverUIPlugin, mobile ? { container } : { container, ribbonType: "grid", header: false, toolbar: false, footer: false });
@@ -96,6 +98,7 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, opti
     if (joined) together!.register(univer, joined.plugins);
 
     const api = newAPI();
+    stopTheme = syncEditorTheme(api);
     type Data = NonNullable<Parameters<typeof api.createPdf>[0]>;
     if (together) await together.prepare(univer, "pdf", options, file, container);
     const loaded = together && await together.loadUnit(univer, "pdf", file.id, !options.view) ? api.getPdf(file.id) : null;
@@ -109,7 +112,7 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, opti
         const page = pdf.getPageByIndex(anchor.page - 1);
         return !!page && !!univer.__getInjector().get(IPdfEditorRuntimeService).navigateToPage(file.id, page.getId());
       },
-      save: () => pdf.save(), dispose: () => univer.dispose(),
+      save: () => pdf.save(), dispose: () => { stopTheme?.(); univer.dispose(); },
       exchange: {
         imports: ["pdf"],
         importFile: (source) => api.importPdfToSnapshotAsync(source),
@@ -120,6 +123,7 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, opti
       addImage: async (source) => await pdf.getPageByIndex(0)?.insertImageAsync(source) ?? false,
     };
   } catch (error) {
+    stopTheme?.();
     univer.dispose();
     throw error;
   }

@@ -1,9 +1,20 @@
-.odm-section { margin-top: 24px; }
-.odm-card { display: grid; gap: 12px; max-width: 720px; padding: 16px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); margin-bottom: 16px; }
+/* Admin › Document management (AdminDocumentManagement.tsx): GM3 cards, previews and template controls. */
+.odm-section { margin-block-start: 24px; }
+.odm-section h2 { margin-block: 0 6px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.odm-card {
+  display: grid; gap: 14px; max-inline-size: 720px; padding-block: 20px; padding-inline: 24px;
+  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface); margin-block-end: 16px;
+}
 .odm-row { display: grid; gap: 6px; }
 .odm-row label { font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
 .odm-inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.odm-swatch { display: inline-block; width: 22px; height: var(--ow-control-height-22); border-radius: var(--ow-radius-4); border: 1px solid var(--ow-color-divider); }
-.odm-preview { padding: 12px 14px; border-radius: var(--ow-radius-8); border: 1px solid var(--ow-color-divider); background: var(--ow-color-surface-tonal); display: grid; gap: 4px; font-size: var(--ow-font-size-13); }
-.odm-muted { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
-.odm-textarea { min-height: 76px; font-family: inherit; resize: vertical; }
+.odm-swatch { display: inline-block; inline-size: 24px; block-size: var(--ow-control-height-24); border-radius: var(--ow-radius-6); border: 1px solid var(--ow-color-outline-variant); }
+.odm-preview {
+  padding-block: 12px; padding-inline: 16px;
+  border-radius: var(--ow-radius-12); border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface-container-low);
+  display: grid; gap: 4px; font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18);
+}
+.odm-muted { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18); }
+.odm-textarea { min-block-size: 84px; font-family: inherit; resize: vertical; }

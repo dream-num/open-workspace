@@ -219,6 +219,8 @@ export interface AppActions {
   move(): void;
   /** Shows what the workspace knows about the file: location, dates and type. */
   details(): void;
+  /** Opens the file's sharing dialog when the server supports sharing. */
+  share?: () => void;
   /** Puts the address of the file on the clipboard. */
   copyLink(): unknown;
   trash(): unknown;

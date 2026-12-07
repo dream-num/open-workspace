@@ -20,6 +20,7 @@ import "@univerjs-pro/bases-dashboard/facade";
 import "@univerjs-pro/bases-ui/facade";
 import { commandBridge, packLanguage, watermarkControl } from "./commands";
 import { createProUniver } from "./pro";
+import { syncEditorTheme } from "./theme";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import { commandEntry, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo, watermarkMenu } from "./shared";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
@@ -90,6 +91,7 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
   const joined = together && await together.collaborationPlugins("base", container, false, file.protected, file.id, options.view);
   const phone = await phoneFor(formFactor, () => import("./phone.base"));
   const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), phone, Boolean(together));
+  let stopTheme: (() => void) | undefined;
   try {
     // The Base keeps its own layout: tables, views and field tools are the SDK's interface.
     univer.registerPlugin(UniverUIPlugin, { container, ribbonType: "grid", toolbar: false, footer: false });
@@ -110,6 +112,7 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
     if (joined) together!.register(univer, joined.plugins);
 
     const api = newAPI();
+    stopTheme = syncEditorTheme(api);
     type Snapshot = NonNullable<Parameters<typeof api.createBase>[0]>;
     if (together) await together.prepare(univer, "base", options, file, container);
     const loaded = together && await together.loadUnit(univer, "base", file.id, !options.view) ? api.getBase(file.id) : null;
@@ -133,6 +136,7 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
         exports: { xlsx: () => api.exportBaseBySnapshotAsync(base.save(), ExchangeFormat.XLSX) },
       },
       dispose: () => {
+        stopTheme?.();
         univer.dispose();
         // The Base interface records the open table and view in the query string; drop it when leaving.
         if (window.location.search) window.history.replaceState(null, "", window.location.pathname + window.location.hash);
@@ -142,6 +146,7 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
       watermark: watermarkControl(api),
     };
   } catch (error) {
+    stopTheme?.();
     univer.dispose();
     throw error;
   }

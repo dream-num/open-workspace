@@ -1,21 +1,28 @@
 .ow-voice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; color: var(--ow-color-on-surface); }
-.ow-voice button { display: inline-grid; place-items: center; width: 40px; height: 40px; flex: none; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
-.ow-voice button:hover { background: var(--ow-color-primary-hover); }
-.ow-voice button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.ow-voice button { display: inline-grid; place-items: center; width: 40px; height: var(--ow-control-height-40); flex: none; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: inherit; cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ow-voice button:hover:not(:disabled):not([aria-disabled=true]) { background: var(--ow-color-primary-hover); }
+.ow-voice button:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 .ow-voice button:disabled, .ow-voice button[aria-disabled=true] { color: var(--ow-color-on-surface-muted); cursor: default; }
 .ow-voice .ow-voice-mic { touch-action: none; }
-.ow-voice-mic[aria-pressed=true] { color: var(--ow-color-primary); background: var(--ow-color-primary-container); }
+.ow-voice-mic[aria-pressed=true] { color: var(--ow-color-on-primary-container); background: var(--ow-color-primary-container); }
 .ow-voice .ow-voice-send { color: var(--ow-color-on-primary); background: var(--ow-color-primary); }
+.ow-voice .ow-voice-send:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); }
 .ow-voice-time { font-variant-numeric: tabular-nums; }
 .ow-voice-words { flex: 1; min-width: 3em; overflow-wrap: anywhere; }
-.ow-voice-meter { display: flex; align-items: center; height: 22px; }
-.ow-voice-meter i { display: block; width: 5px; height: 100%; border-radius: 4px; background: var(--ow-color-primary); }
+.ow-voice-meter { display: flex; align-items: center; height: var(--ow-control-height-22); }
+.ow-voice-meter i { display: block; width: 5px; height: 100%; border-radius: var(--ow-radius-4); background: var(--ow-color-primary); }
 .ow-voice-status { flex-basis: 100%; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ow-voice-status:empty { display: none; }
 
 .ow-voice-settings { position: relative; }
-.ow-voice-settings summary { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; cursor: pointer; }
+.ow-voice-settings summary { display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); border-radius: var(--ow-radius-circle); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ow-voice-settings summary:hover { background: var(--ow-color-state-hover-variant); }
+.ow-voice-settings summary:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 .ow-voice-settings summary::-webkit-details-marker { display: none; }
-.ow-voice-settings > div { position: absolute; z-index: 1; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--ow-color-outline); border-radius: 12px; background: var(--ow-color-surface); }
+.ow-voice-settings > div { position: absolute; z-index: 1; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
+:root[data-theme="dark"] .ow-voice-settings > div { background: var(--ow-color-surface-tonal); border-color: var(--ow-color-divider-soft); }
 .ow-voice-settings label { display: grid; gap: 3px; }
-.ow-voice .ow-voice-settings .ow-voice-install { width: auto; height: 32px; padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: 16px; color: var(--ow-color-primary); font: inherit; white-space: nowrap; }
+.ow-voice .ow-voice-settings .ow-voice-install { width: auto; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); color: var(--ow-color-primary); font: inherit; font-weight: var(--ow-font-weight-medium); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) {
+  .ow-voice button, .ow-voice-settings summary { transition: none; }
+}

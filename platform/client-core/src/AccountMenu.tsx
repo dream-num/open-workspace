@@ -8,8 +8,13 @@ import { UserText } from "./text";
 
 const AccountPanel = lazy(() => import("./AccountPanel"));
 
-// Someone without a picture gets their initial on a color that stays theirs.
-const tones = ["#1a73e8", "#d93025", "#188038", "#e37400", "#9334e6", "#129eaf", "#c2185b", "#5f6368"];
+// Someone without a picture gets their initial on a color from the active interface pack's avatar palette.
+const tones = [
+  "var(--ow-palette-avatar-0, #1a73e8)", "var(--ow-palette-avatar-1, #d93025)",
+  "var(--ow-palette-avatar-2, #188038)", "var(--ow-palette-avatar-3, #e37400)",
+  "var(--ow-palette-avatar-4, #9334e6)", "var(--ow-palette-avatar-5, #129eaf)",
+  "var(--ow-palette-avatar-6, #c2185b)", "var(--ow-palette-avatar-7, #5f6368)",
+];
 const toneOf = (id: string) => tones[[...id].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) >>> 0, 7) % tones.length];
 
 export function Avatar({ user, name = user.name, size }: { user: User; name?: string; size: number }) {

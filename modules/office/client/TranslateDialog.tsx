@@ -103,14 +103,14 @@ export function TranslateDialog({ file, flush, onClose }: EditorDialogProps) {
   const title = file.kind === "sheet" ? "office.translation.sheet" : file.kind === "slide" ? "office.translation.slide" : "office.translation.document";
   return <Dialog className="office-translation" title={t(title)} onClose={() => { if (!submitting.current) onClose(); }}>
     {taskId ? <>
-      {done ? <p role="status"><a href={`#/file/${encodeURIComponent(output.id!)}`}>{output.name || t("office.translation.open")}</a></p>
-        : failure ? <p role="alert">{task.error?.message ?? t("office.translation.stopped")}</p>
-          : <p role="status">{task?.waitingFor ?? t("office.translation.progress")}</p>}
-      {error && <p role="alert">{error}</p>}
+      {done ? <p className="office-translation-status office-translation-done" role="status"><a href={`#/file/${encodeURIComponent(output.id!)}`}>{output.name || t("office.translation.open")}</a></p>
+        : failure ? <p className="error" role="alert">{task.error?.message ?? t("office.translation.stopped")}</p>
+          : <p className="office-translation-status" role="status">{task?.waitingFor ?? t("office.translation.progress")}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
       <div className="dialog-actions">
-        {error && <button type="button" onClick={() => setCheck(value => value + 1)}>{t("office.translation.check")}</button>}
-        {failure && <button type="button" onClick={() => { setTaskId(undefined); setTask(undefined); setError(""); }}>{t("workspace.tryAgain")}</button>}
-        <button type="button" onClick={onClose}>{t("workspace.close")}</button>
+        {error && <button type="button" className="secondary" onClick={() => setCheck(value => value + 1)}>{t("office.translation.check")}</button>}
+        {failure && <button type="button" className="secondary" onClick={() => { setTaskId(undefined); setTask(undefined); setError(""); }}>{t("workspace.tryAgain")}</button>}
+        <button type="button" className="text-button" onClick={onClose}>{t("workspace.close")}</button>
       </div>
     </> : <form onSubmit={send}>
       <label>{t("office.translation.title")}<input value={name} maxLength={200} onChange={event => setName(event.target.value)}/></label>
@@ -119,12 +119,12 @@ export function TranslateDialog({ file, flush, onClose }: EditorDialogProps) {
       <datalist id="office-translation-languages">{Object.entries(localeNames).map(([tag, label]) =>
         <option key={tag} value={tag}>{label}</option>)}</datalist>
       <label>{t("office.translation.glossary")}<input value={glossary} onChange={event => setGlossary(event.target.value)}/></label>
-      {!access && <p role="status">{t("workspace.askForAccess")}</p>}
-      {access && availability && !ready && <p role="status">{availability.reason ?? t("office.translation.unavailable")}</p>}
-      {error && <p role="alert">{error}</p>}
+      {!access && <p className="office-translation-status" role="status">{t("workspace.askForAccess")}</p>}
+      {access && availability && !ready && <p className="office-translation-status" role="status">{availability.reason ?? t("office.translation.unavailable")}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
       <div className="dialog-actions">
-        <button type="button" disabled={starting} onClick={onClose}>{t("workspace.cancel")}</button>
-        {availability && !ready && access && <button type="button" onClick={() => setCheck(value => value + 1)}>{t("office.translation.check")}</button>}
+        <button type="button" className="text-button" disabled={starting} onClick={onClose}>{t("workspace.cancel")}</button>
+        {availability && !ready && access && <button type="button" className="secondary" onClick={() => setCheck(value => value + 1)}>{t("office.translation.check")}</button>}
         <button className="primary" type="submit" disabled={!ready || starting || !target.trim()}>{t("office.translation.submit")}</button>
       </div>
     </form>}

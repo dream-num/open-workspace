@@ -1,2 +1,16 @@
+/* Tools › Translate document (TranslateDialog.tsx): GM3 form spacing and status/result card. */
+.app-dialog.office-translation { box-sizing: border-box; inline-size: min(460px, calc(100vw - 32px)); }
 .office-translation form { display: grid; gap: 16px; }
-.office-translation .dialog-actions { margin-top: 4px; }
+.office-translation label { display: grid; gap: 6px; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.office-translation-status {
+  margin: 0; padding-block: 10px; padding-inline: 14px;
+  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant);
+  font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20);
+}
+.office-translation-done {
+  border-color: transparent; background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container);
+  font-weight: var(--ow-font-weight-medium);
+}
+.office-translation-done a { color: inherit; text-decoration: underline; }
+.office-translation .dialog-actions { margin-block-start: 4px; }

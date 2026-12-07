@@ -220,7 +220,7 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
     async putDocumentRun(on, run) {
       await on.query(`INSERT INTO automation_document_runs (${runColumns}) VALUES (${runPlaces})
         ON CONFLICT (id) DO UPDATE SET state = excluded.state, ended_at = excluded.ended_at, task_id = excluded.task_id, reason = excluded.reason, error = excluded.error,
-          confirmed = excluded.confirmed, revision = excluded.revision`, documentRunValues(run));
+          input = excluded.input, confirmed = excluded.confirmed, revision = excluded.revision`, documentRunValues(run));
     },
     documentRun: async (on, workspace, id) => {
       const row = (await on.query<DocumentRunRow>("SELECT * FROM automation_document_runs WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];

@@ -71,6 +71,7 @@ const budgetSchema: JsonSchema = {
     personLimitMicros: { type: "integer", description: "Each person's monthly quota, in millionths of a US dollar. Absent: none." },
     meetingLimitMicros: { type: "integer", description: "The budget per meeting for a hosting agent, in millionths of a US dollar. Absent: appointer's agent budget applies." },
     spaceMonthlyLimitMicros: { type: "integer", description: "The monthly budget per space for a managing agent, in millionths of a US dollar. Absent: appointer's agent budget applies." },
+    replayLimitMicros: { type: "integer", description: "The monthly sandbox replay budget for the organization, in millionths of a US dollar. Absent: unlimited." },
     state: { enum: ["ok", "warning", "reached"], description: "Below the soft limit, past it, or at the budget." },
     warnPercent: { type: "integer" }, interactive: { enum: ["refuse", "warn"] },
   },
@@ -176,7 +177,7 @@ export function policyCapabilitiesOf(options: PolicyOptions): Capability[] {
     }, async (_input, context) => {
       administering(context);
       const at = placesOf(context.workspace);
-      const settings = await Promise.all(organizationPolicyKeys.map(async (key) => {
+      const settings = await Promise.all(organizationPolicyKeys.filter((key) => Boolean(configuration.definition(key))).map(async (key) => {
         const [effective, own] = await Promise.all([configuration.resolve(key, at), configuration.stored(key, "organization", at)]);
         return { key, ...(effective.value !== undefined ? { value: effective.value } : {}), source: effective.source, ...(effective.locked ? { locked: effective.locked } : {}), version: own.version };
       }));
@@ -189,12 +190,14 @@ export function policyCapabilitiesOf(options: PolicyOptions): Capability[] {
       const lines = await repository.spentByMeter(context.workspace, month);
       const meters = Object.fromEntries(modelMeters.map((meter) => [meter, lines[meter] ?? 0])) as Record<(typeof modelMeters)[number], number>;
       const spentMicros = Object.values(meters).reduce((sum, micros) => sum + micros, 0);
-      // The organization's own standing, whatever the reader's own quota says.
+      // The organization's own standing, whatever the reader's own quota says (dedicated replay spend does not starve org interactive budget).
       const limit = budget.limitMicros;
-      const state = limit === undefined ? "ok" : spentMicros >= limit ? "reached" : spentMicros >= limit * budget.warnPercent / 100 ? "warning" : "ok";
+      const orgSpentMicros = spentMicros - (meters.replay ?? 0);
+      const state = limit === undefined ? "ok" : orgSpentMicros >= limit ? "reached" : orgSpentMicros >= limit * budget.warnPercent / 100 ? "warning" : "ok";
       const connections = new Map((await repository.connections()).map((connection) => [connection.id, connection]));
       const meetingUsd = settings.find((entry) => entry.key === policyKeys.meetingLimit)?.value as number | undefined;
       const spaceUsd = settings.find((entry) => entry.key === policyKeys.spaceMonthlyLimit)?.value as number | undefined;
+      const replayUsd = settings.find((entry) => entry.key === policyKeys.replayLimit)?.value as number | undefined;
       return {
         settings, dataKinds: [...dataKinds],
         budget: {
@@ -203,6 +206,7 @@ export function policyCapabilitiesOf(options: PolicyOptions): Capability[] {
           ...(budget.personLimitMicros !== undefined ? { personLimitMicros: budget.personLimitMicros } : {}),
           ...(meetingUsd !== undefined ? { meetingLimitMicros: Math.round(meetingUsd * 1e6) } : {}),
           ...(spaceUsd !== undefined ? { spaceMonthlyLimitMicros: Math.round(spaceUsd * 1e6) } : {}),
+          ...(replayUsd !== undefined ? { replayLimitMicros: Math.round(replayUsd * 1e6) } : {}),
           state, warnPercent: budget.warnPercent, interactive: budget.interactive,
         },
         models: (await repository.models()).map((model) => {

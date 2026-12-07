@@ -7,8 +7,7 @@ import { formatWhen } from "@open-workspace/client-core/model";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft, Check, Play, RotateCw, X } from "@open-workspace/client-core/ui/icons";
-import { administers } from "@open-workspace/core/organization";
-import { api, finished, useLoaded, usePolling } from "./api";
+import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
 import { Chart, STARTER } from "./Chart";
 
 /*
@@ -49,7 +48,7 @@ export function StepDetail({ run, pointer, onChanged, mine }: { run: FlowRunView
   const t = useT();
   const locale = useLocale();
   // An administrator who reads a run that waits for approval answers it where they are (AGF-015).
-  const administrator = administers(useSession()?.principal?.workspace?.role);
+  const { canManageFlows: administrator } = useAutomationAdminPrivileges();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const steps = run.steps.filter((step) => step.pointer === pointer);

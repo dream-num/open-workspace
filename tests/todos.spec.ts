@@ -84,7 +84,7 @@ test("LAT-01 with a to-do made by hand: confirmed, planned on Thursday, finished
   await dueMark(page, "Finish the weekly report").click();
   const panel = dialog(page, "Task");
   await expect(panel).toHaveCSS("width", "496px");
-  await expect(panel.getByRole("link", { name: "Open where it came from" })).toHaveAttribute("href", `#/file/${minutes.id}`);
+  await expect(panel.getByRole("link", { name: "Open where it came from" })).toHaveAttribute("href", `#/file/${minutes.id}?anchor=a1`);
   await panel.getByLabel("Planned date").fill("2026-11-26");
   await panel.getByLabel("Planned start").fill("14:00");
   await panel.getByLabel("Planned end").fill("15:00");

@@ -5,7 +5,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { officeEvents } from "./tools/events.ts";
 
-export interface ToolChange { capability: string; kind: string; operationId?: string; expectedRevision?: number }
+export interface ToolChange { capability: string; kind: string; operationId?: string; expectedRevision?: number; trustedReportingSync?: boolean }
 
 interface Intent extends ToolChange {
   event: string;

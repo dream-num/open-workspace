@@ -190,6 +190,19 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
           AND (level = 'P3' OR (collapsed_at IS NOT NULL AND opened_at IS NULL))
         ORDER BY created_at ASC, id ASC`).all(workspace, userId) as AttentionItemRow[]).map(attentionItemFromRow);
     },
+    listDigestPendingUsers: (workspace, limit = 500) => {
+      const where = [
+        "digested_at IS NULL",
+        "kind <> 'notifications.digest'",
+        "state = 'new'",
+        "(level = 'P3' OR (collapsed_at IS NOT NULL AND opened_at IS NULL))",
+      ];
+      const values: unknown[] = [];
+      if (workspace) { where.unshift("workspace_id = ?"); values.push(workspace); }
+      const rows = sql(`SELECT DISTINCT workspace_id, user_id FROM notifications_attention_items WHERE ${where.join(" AND ")} ORDER BY workspace_id ASC, user_id ASC LIMIT ?`)
+        .all(...values, limit) as { workspace_id: string; user_id: string }[];
+      return rows.map((row) => ({ workspaceId: row.workspace_id, userId: row.user_id }));
+    },
     countP0ForDay: (workspace, userId, dayStartMs, dayEndMs) => {
       const rows = sql("SELECT kind FROM notifications_attention_items WHERE workspace_id = ? AND user_id = ? AND level = 'P0' AND created_at >= ? AND created_at < ?")
         .all(workspace, userId, dayStartMs, dayEndMs) as { kind: string }[];

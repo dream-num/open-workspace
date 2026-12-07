@@ -93,6 +93,7 @@ export interface AddressBookResolveResult {
 export interface DirectoryBrowseFilter {
   query?: string;
   departmentId?: string;
+  includeDescendants?: boolean;
   groupId?: string;
   after?: string;
   limit?: number;

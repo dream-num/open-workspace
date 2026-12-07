@@ -62,7 +62,7 @@ export interface AuditRecord {
     seconds?: number;
     ending?: string;
     /** For a call of a model: whose cost it is, an inside agent's line or a workspace service (modules/models; AGP-073, AGH-031). */
-    meter?: "conversation" | "onItsOwn" | "meetingHost" | "spaceAgent" | "organizationAgent" | "service";
+    meter?: "conversation" | "onItsOwn" | "meetingHost" | "spaceAgent" | "organizationAgent" | "service" | "replay";
     /** For a model call or agent action under a meeting or space appointment: the place it ran for (AGH-031, AGH-033). */
     place?: { type: "rtc.call" | "chat.conversation"; id: string };
     /** For a residency check that refused: what was about to be done with the data, and where (region.ts). */

@@ -402,7 +402,7 @@ Workspace Agents can be scheduled down to a **1-minute wake interval** (`FREQ=MI
 
 ### Measured 1-hour benchmark results (200 and 1,000 people)
 
-Measured on demand with `pnpm test:capacity` (`tests/capacity/wake-capacity.ts`) exercising the real Copilot wake engine (`modules/copilot/server/work.ts`, `runs.ts`, `workspace-agent.ts`), real task queue (`copilot.agents`), and real SQLite / PostgreSQL databases over a simulated 1-hour window (`60` one-minute ticks per person = `12,000` wakes for 200 people and `60,000` wakes for 1,000 people) with deterministic ordinary event traffic (`5%` active wakes, `95%` idle wakes, `30%` triage escalation to autonomous runs, stand-in model `15 ms` per call across `8` priority-queued slots, and `20` concurrent interactive Copilot conversations):
+Measured on demand with `pnpm test:capacity` (`tests/capacity/wake-capacity.ts`) exercising the real Copilot wake engine (`modules/copilot/server/work.ts`, `runs.ts`, `workspace-agent.ts`), real task queue (`copilot.agents`), and real SQLite / PostgreSQL databases over a simulated 1-hour window (`60` one-minute ticks per person = `12,000` wakes for 200 people and `60,000` wakes for 1,000 people) with deterministic ordinary event traffic (`5%` active wakes, `95%` idle wakes, `30%` triage escalation to autonomous runs, stand-in model `15 ms` per call across `8` priority-queued slots, and `20` concurrent interactive Copilot conversations). Note: Part K.7 raised the live `copilot.agents` queue ceiling to `concurrency: 64` with per-organization `copilot.agentWakeConcurrency` defaulting to `4` (configurable `1–64`); the S.2 baseline rows below measure the conservative `c=4, orgShare=2` profile as a lower-bound floor:
 
 - **Reference hardware:** Apple M3 Pro (`11` CPU cores, `36 GB` RAM, `darwin/arm64`), Node.js `v24.20.0`, PostgreSQL `16.13`
 - **Hard invariant verified across all runs:** `idleModelCalls = 0` on every scenario (`11,400 / 11,400` idle wakes at 200 people and `57,000 / 57,000` idle wakes at 1,000 people called strictly zero models; `0` failed wakes)
@@ -427,9 +427,9 @@ Combine these guidelines with the general single-machine sizing table in [perfor
 
 | Organization Size | Wake Interval | Recommended Database | Recommended CPU / RAM | `WORKSPACE_DATABASE_POOL` | `copilot.agents` Worker Concurrency / Topology |
 | --- | --- | --- | --- | ---: | --- |
-| Up to 50 seats | `10m` (default) or `5m` | SQLite or PostgreSQL 15+ | 2 vCPU / 4 GB RAM | 10 (if PG) | Single process, default (`concurrency=4, orgShare=2`) |
-| Up to 50 seats | `1m` | SQLite (ok) or PostgreSQL 15+ (preferred) | 2–4 vCPU / 4–8 GB RAM | 15 (if PG) | Single process, default (`concurrency=4, orgShare=2`) |
-| 50–200 seats | `10m` (default) or `5m` | PostgreSQL 15+ | 4 vCPU / 8 GB RAM | 20 | Single process, default (`concurrency=4, orgShare=2`) |
+| Up to 50 seats | `10m` (default) or `5m` | SQLite or PostgreSQL 15+ | 2 vCPU / 4 GB RAM | 10 (if PG) | Single process, K.7 default (`queue concurrency=64`, `copilot.agentWakeConcurrency=4`; benchmark floor `c=4, orgShare=2`) |
+| Up to 50 seats | `1m` | SQLite (ok) or PostgreSQL 15+ (preferred) | 2–4 vCPU / 4–8 GB RAM | 15 (if PG) | Single process, K.7 default (`queue concurrency=64`, `copilot.agentWakeConcurrency=4`; benchmark floor `c=4, orgShare=2`) |
+| 50–200 seats | `10m` (default) or `5m` | PostgreSQL 15+ | 4 vCPU / 8 GB RAM | 20 | Single process, K.7 default (`queue concurrency=64`, `copilot.agentWakeConcurrency=4`; benchmark floor `c=4, orgShare=2`) |
 | 50–200 seats | `1m` | PostgreSQL 15+ (required for low interactive jitter) | 4–8 vCPU / 8–16 GB RAM | 20 | Single process (`concurrency=4–8, orgShare=2–4`) |
 | 200–1,000 seats | `10m` or `5m` | PostgreSQL 15+ | 8 vCPU / 16 GB RAM | 25–30 | Single API + 1 dedicated worker (`concurrency=8, orgShare=4`) |
 | 200–1,000 seats | `1m` | PostgreSQL 15+ (NVMe SSD, regular `VACUUM` / task retention purge) | 8–16 vCPU / 16–32 GB RAM | 30–40 (or PgBouncer) | Dedicated `api` + 2 `worker` processes (or single worker with `concurrency=16, orgShare=8`), plus `connection >= 16` model slots so interactive chat always preempts batch triage |

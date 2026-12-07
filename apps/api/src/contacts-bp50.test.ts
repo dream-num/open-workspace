@@ -306,6 +306,15 @@ copilotScenario("BP50: unified address-book port, BP51/BP25 visibility, Other co
   // Restore directoryVisibility to everyone
   await ok("admin.setting.change", { key: "organization.directoryVisibility", value: "everyone", expectedVersion: 1 }, ada);
 
+  // BP50 Contacts Directory "and below" toggle (`includeDescendants` defaults to true; false returns direct members only).
+  const salesWithDescendants = await ok<DirectoryBrowseResult>("contacts.directory.list", { departmentId: sales.id }, carol);
+  assert.ok(salesWithDescendants.entries.some(e => e.id === "Bob"), "Direct member Bob appears in Sales with descendants");
+  assert.ok(salesWithDescendants.entries.some(e => e.id === "Carol"), "Child-department member Carol appears in Sales with descendants");
+
+  const salesDirectOnly = await ok<DirectoryBrowseResult>("contacts.directory.list", { departmentId: sales.id, includeDescendants: false }, carol);
+  assert.ok(salesDirectOnly.entries.some(e => e.id === "Bob"), "Direct member Bob appears when includeDescendants=false");
+  assert.equal(salesDirectOnly.entries.some(e => e.id === "Carol"), false, "Child-department member Carol is excluded when includeDescendants=false");
+
   /* ---- 6. Google CSV & Outlook CSV Import + Leading-Whitespace Formula-Safe Export + vCard Export ---- */
   const googleCsv = [
     "Name,Given Name,Family Name,Organization Name,Organization Title,Notes,Group Membership,E-mail 1 - Value,Phone 1 - Type,Phone 1 - Value",

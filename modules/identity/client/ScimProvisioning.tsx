@@ -5,11 +5,18 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import {
   scimCapabilities as ops,
+  scimSettingKeys,
   type ScimTokenCreated,
   type ScimTokenListView,
   type ScimTokenSummary,
 } from "@open-workspace/core/scim";
 import "./apps.css";
+
+interface AdminSettingRow {
+  key: string;
+  effective: { value?: unknown };
+  own?: { version: number };
+}
 
 /*
  * Security › SCIM provisioning (BP31): manages organization-scoped SCIM 2.0 bearer tokens for
@@ -26,13 +33,47 @@ export default function ScimProvisioning() {
   const [creating, setCreating] = useState(false);
   const [issued, setIssued] = useState<ScimTokenCreated>();
   const [revoking, setRevoking] = useState<ScimTokenSummary>();
+  const [ownsDeptTree, setOwnsDeptTree] = useState(false);
+  const [ownsDeptTreeVersion, setOwnsDeptTreeVersion] = useState(0);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [policyFailure, setPolicyFailure] = useState("");
+  const ownsTreeId = useId();
 
   const load = useCallback(() => {
     callCapability<ScimTokenListView>(ops.list.id, {})
       .then((answer) => { setView(answer); setFailure(""); })
       .catch((error: unknown) => setFailure(errorText(error)));
+    callCapability<AdminSettingRow[]>("admin.setting.list", { scope: "organization" })
+      .then((rows) => {
+        const setting = rows.find((row) => row.key === scimSettingKeys.ownsDepartmentTree);
+        if (setting) {
+          setOwnsDeptTree(setting.effective.value === true);
+          setOwnsDeptTreeVersion(setting.own?.version ?? 0);
+        }
+      })
+      .catch(() => undefined);
   }, []);
   useEffect(load, [load]);
+
+  async function toggleOwnsDepartmentTree(next: boolean) {
+    setSavingPolicy(true);
+    setPolicyFailure("");
+    try {
+      const answer = await callCapability<{ own: { version: number }; effective: { value?: unknown } }>("admin.setting.change", {
+        key: scimSettingKeys.ownsDepartmentTree,
+        value: next,
+        expectedVersion: ownsDeptTreeVersion,
+      });
+      setOwnsDeptTree(answer.effective.value === true);
+      setOwnsDeptTreeVersion(answer.own.version);
+    } catch (error) {
+      setPolicyFailure(errorText(error));
+    } finally {
+      setSavingPolicy(false);
+    }
+  }
+
+  const hasActiveToken = Boolean(view?.tokens.some((token) => token.state === "active"));
 
   const formatDate = (ms?: number) =>
     ms === undefined ? "—" : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(ms);
@@ -60,6 +101,26 @@ export default function ScimProvisioning() {
         </button>
       </div>}
       <p className="id-note">{t("identity.scim.idpGuide")}</p>
+    </section>
+
+    <section className="id-auth-card" aria-labelledby="id-scim-dept-title">
+      <h2 id="id-scim-dept-title">{t("identity.scim.deptOwnershipHeading")}</h2>
+      <p className="ad-lead">{t("identity.scim.deptOwnershipLead")}</p>
+      <label htmlFor={ownsTreeId} className="ad-switch">
+        <input
+          id={ownsTreeId}
+          type="checkbox"
+          role="switch"
+          checked={ownsDeptTree}
+          disabled={savingPolicy}
+          onChange={(event) => void toggleOwnsDepartmentTree(event.target.checked)}
+        />
+        <span>{t("identity.scim.ownsDepartmentTreeLabel")}</span>
+      </label>
+      {ownsDeptTree && !hasActiveToken && (
+        <p className="id-note">{t("identity.scim.ownsDepartmentTreeNeedsToken")}</p>
+      )}
+      {policyFailure && <p className="ad-error" role="alert">{t(policyFailure)}</p>}
     </section>
 
     <section className="ad-section id-accounts" aria-labelledby="id-scim-tokens-title">

@@ -2,6 +2,7 @@ import { signatureChanged } from "@open-workspace/mail-contracts/signature";
 import { vacationChanged } from "@open-workspace/mail-contracts/vacation";
 import { MAILBOX_RESOURCE, MAIL_ASSISTANT_USE, MAIL_WRITING_USE, mailEvents } from "@open-workspace/mail-contracts";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
@@ -66,7 +67,7 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS],
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [ADDRESS_BOOK, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, DATA_EXPORTERS, { ...WORKSPACE_CONNECTOR_PORT, lookup: "on-use" }],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [ADDRESS_BOOK, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, DATA_EXPORTERS, { ...WORKSPACE_CONNECTOR_PORT, lookup: "on-use" }],
     privileges: [
       {
         id: "mail.policy.manage",
@@ -74,6 +75,8 @@ export const mail = {
         description: "Manages mail gateways, organization mail rules, deliverability checks, access/security/external policies, delivery search, and inbound mail settings.",
         acts: ["read", "set_policy", "delete", "test_connection", "create"],
         resourceKinds: ["mail.server", "mail.delivery", "mail.message", "workspace.module"],
+        capabilities: ["outbound.sender.get", "outbound.message.test"],
+        crossModule: true,
         settingPrefixes: ["mail."],
         departmentScopable: false,
       },
@@ -120,6 +123,15 @@ export const mail = {
         description: "Summarize email threads, propose contextual replies, answer questions about readable mail, and suggest meeting times. The selected model receives readable messages, optional CRM context, and instructions you submit." },
     ], { "zh-CN": featuresZhCN }),
     configuration: mailSettings, events: [...mailEvents, vacationChanged, signatureChanged],
+    attentionKinds: [
+      {
+        id: "mail.import.status",
+        defaultLevel: "P2",
+        decision: false,
+        p0Criteria: "Never P0; informational status update for a mailbox import job.",
+        description: "Status update for an organization or personal mail migration import.",
+      },
+    ],
   },
   async start(context, services, checkProviderLogin?: Parameters<typeof importWorker>[4]) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -218,7 +230,7 @@ export const mail = {
       },
     });
     const service = createMail({
-      memberships, addressBook: () => services.find(ADDRESS_BOOK), trustedDomains: services.find(TRUSTED_DOMAINS), serviceAccounts: services.find(SERVICE_ACCOUNTS), reviewers: () => services.find(FLOW_TASK_REVIEWERS),
+      memberships, adminPrivileges: services.find(ADMIN_PRIVILEGES), addressBook: () => services.find(ADDRESS_BOOK), trustedDomains: services.find(TRUSTED_DOMAINS), serviceAccounts: services.find(SERVICE_ACCOUNTS), reviewers: () => services.find(FLOW_TASK_REVIEWERS),
       settings, configuration: services.get(CONFIGURATION), provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions, storageQuota,
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? {

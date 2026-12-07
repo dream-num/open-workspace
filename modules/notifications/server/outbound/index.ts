@@ -4,6 +4,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { FALLBACK_LANGUAGE } from "@open-workspace/core/localization";
 import { mailRoutes } from "@open-workspace/core/notification";
+import { grantedAdminPrivilege } from "@open-workspace/server-core/admin-roles";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
@@ -89,7 +90,9 @@ function words(language: string, id: string, params: Record<string, string>) {
 
 function capabilities(sender: Sender): Capability[] {
   const guard = (context: ExecutionContext) => {
-    if (!administers(context)) throw new WorkspaceError("forbidden", "Only the organization's administrators set how its mail leaves.");
+    if (!administers(context) && !grantedAdminPrivilege(context)) {
+      throw new WorkspaceError("forbidden", "Only the organization's administrators set how its mail leaves.");
+    }
   };
   return [
     { definition: definitions.get, async run(_input, context) { guard(context); return sender.view(context.workspace); } },

@@ -47,6 +47,15 @@ export const minutes: ServerModule = {
       resource: "minutes.summary", data: object({ summary: id, revision: { type: "integer", minimum: 1 }, ...(state === "ready" && { recording: id }) }, ["summary", "revision"]) }))] ,
     resourceRoles: [
       { resourceKind: "minutes.summary", label: "Meeting minutes", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
+    ],
+    attentionKinds: [
+      {
+        id: "minutes.summary.ready",
+        defaultLevel: "P2",
+        decision: false,
+        p0Criteria: "Never P0; informational notice that private meeting minutes finished generating.",
+        description: "Cited meeting minutes are ready to review for the meeting organizer.",
+      },
     ] },
   start(server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);

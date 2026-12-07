@@ -386,7 +386,7 @@ export async function syncReportingRecords(
     records: { externalKey: string; values: Record<string, unknown> }[];
     lockReadOnly: boolean;
   },
-): Promise<{ tableId: string; tableName: string; syncedCount: number; readOnlyLocked: boolean; lockedRecordIds: string[] }> {
+): Promise<{ tableId: string; tableName: string; syncedCount: number; readOnlyLocked: boolean; lockedRecordIds: string[]; recordIdByExternalKey: Record<string, string> }> {
   const existingTables = base.getTables();
   const desiredName = input.tableName?.trim() || "Approvals Report";
   let table: Table | undefined;
@@ -436,6 +436,7 @@ export async function syncReportingRecords(
   }
 
   const syncedRecords: TableRecord[] = [];
+  const recordIdByExternalKey: Record<string, string> = {};
 
   for (const row of input.records) {
     const cellValues: { [id: string]: BaseCellValue } = {};
@@ -456,6 +457,7 @@ export async function syncReportingRecords(
     } else {
       targetRecord = table.addRecord(cellValues);
     }
+    recordIdByExternalKey[row.externalKey] = targetRecord.getId();
     syncedRecords.push(targetRecord);
   }
 
@@ -508,5 +510,6 @@ export async function syncReportingRecords(
     syncedCount: input.records.length,
     readOnlyLocked,
     lockedRecordIds,
+    recordIdByExternalKey,
   };
 }

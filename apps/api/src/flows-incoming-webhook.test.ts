@@ -832,6 +832,52 @@ for (const engine of engines) {
       // Re-enable as Cara before section 11 flow-delete cleanup test.
       await ok("automation.webhook.update", { id: caraHook.id, enabled: true }, cara);
 
+      // 8g. BP57 delegated admin privilege (`automation.flows.manage`):
+      //     A regular `member` assigned an org-scoped BP57 custom role holding `automation.flows.manage`
+      //     can inspect & emergency-disable private webhooks AND bind a webhook to an active service account,
+      //     while a regular member without that privilege (`cara`) is refused (403)!
+      const delegatedFlowsRole = await ok<{ id: string }>("admin.role.create", {
+        name: "Delegated Flows Admin",
+        description: "Org-wide Flows & incoming webhooks administration",
+        privileges: ["automation.flows.manage"],
+      }, admin);
+      await ok("admin.role.assignment.assign", {
+        roleId: delegatedFlowsRole.id,
+        principalKind: "user",
+        principalId: "bob",
+        scopeKind: "organization",
+      }, admin);
+      const bobListAll = await ok<IncomingWebhookListView>("automation.webhook.list", {}, bob);
+      assert.ok(bobListAll.webhooks.some((w) => w.id === caraHook.id), "BP57 flows admin can discover private flow webhooks");
+      const bobEmergencyOff = await ok<IncomingWebhookView>("automation.webhook.update", { id: caraHook.id, enabled: false }, bob);
+      assert.equal(bobEmergencyOff.enabled, false);
+      await ok("automation.webhook.update", { id: caraHook.id, enabled: true }, cara);
+
+      const delegatedSa = await ok<{ account: { id: string; name: string } }>("identity.serviceaccount.create", {
+        name: "Delegated Webhook Bot",
+        purpose: "Bound by BP57 flows admin",
+        responsible: "admin",
+      }, admin);
+      const bobSaFlow = await ok<FlowView>("automation.flow.create", {
+        name: "BP57 Delegated SA Webhook Flow",
+        definition: webhookFlowDefinition("BP57 Delegated SA Webhook Flow", { type: "object" }, [
+          { noop: { call: "webhooktest.context.inspect:1@default", with: {}, export: { as: "${ . }" } } },
+        ]),
+      }, bob);
+      const bobSaHook = await ok<IncomingWebhookWithSecret>("automation.webhook.create", {
+        flowId: bobSaFlow.id,
+        runAsKind: "service_account",
+        runAsId: delegatedSa.account.id,
+      }, bob);
+      assert.equal(bobSaHook.runAsKind, "service_account");
+      assert.equal(bobSaHook.runAsId, delegatedSa.account.id);
+      await ok("automation.webhook.delete", { id: bobSaHook.id }, bob);
+      await fail("automation.webhook.create", {
+        flowId: caraFlow.id,
+        runAsKind: "service_account",
+        runAsId: delegatedSa.account.id,
+      }, 403, cara);
+
       // 9. Per-IP rate limit (default 120/min) returns 429 + Retry-After from an isolated client IP!
       let ipLimitedStatus = 0;
       let ipRetryAfter = "";

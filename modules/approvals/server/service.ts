@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import {
   APPROVAL_REQUEST_RESOURCE,
   APPROVAL_TEMPLATE_RESOURCE,
+  approvalFormFieldsOf,
   approvalsEvents,
   approvalStarterTemplates,
   defaultSpecialCases,
   defaultTimeoutConfig,
   normalizeSpecialCases,
   validateAndComputeFormValues,
+  validateApprovalFormStructure,
   type ApprovalAgentDelegationView,
   type ApprovalAttachment,
   type ApprovalChainSpec,
@@ -52,6 +54,7 @@ import type {
 } from "@open-workspace/server-core/approvals";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Authorization, Placement, ResourceResolver } from "@open-workspace/server-core/authorization";
+import { fingerprintOf } from "@open-workspace/server-core/capabilities";
 import type { DriveApprovalsPort } from "@open-workspace/server-core/drive-approvals";
 import type { Events } from "@open-workspace/server-core/events";
 import type { LearningCapturePort } from "@open-workspace/server-core/learning";
@@ -447,11 +450,120 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         version: versionNumber,
         existingFlowId: template.flowId,
         stepLabels: stepLabels.length ? stepLabels : ["Approval step"],
+        chainSpec: template.chainSpec,
+        formSchema: template.formSchema,
+        timeoutConfig: template.timeoutConfig,
       });
       return res.flowId;
     } catch {
       return template.flowId;
     }
+  }
+
+  async function buildFlowContextData(
+    workspaceId: string,
+    requesterId: string,
+    deptChain: string[],
+    amount: number | undefined,
+    currency: string | undefined,
+  ): Promise<Record<string, unknown>> {
+    const primaryDeptId = deptChain.length > 0 ? deptChain[deptChain.length - 1] : null;
+    const profiles = memberships?.memberProfiles
+      ? await memberships.memberProfiles(workspaceId, [requesterId]).catch(() => new Map())
+      : new Map();
+    const profile = profiles.get(requesterId);
+    return {
+      $requesterId: requesterId,
+      "$requester.userId": requesterId,
+      "$requester.departmentId": primaryDeptId ?? "",
+      "$requester.departmentPath": deptChain.join("/"),
+      "$requester.title": profile?.title ?? "",
+      "$requester.costCenter": profile?.costCenter ?? "",
+      amount: amount ?? 0,
+      currency: currency ?? "USD",
+    };
+  }
+
+  async function startBackingFlowRun(
+    context: ExecutionContext,
+    params: {
+      template: StoredApprovalTemplate;
+      versionSnap?: StoredApprovalTemplateVersion;
+      rules: EffectiveTemplateRules;
+      request: StoredApprovalRequest;
+      steps: StoredApprovalStep[];
+      stepSpecIdsByStepId: Record<string, string>;
+      baseStepSpecIdsByStepId: Record<string, string>;
+      deptChain: string[];
+      amount: number | undefined;
+      currency: string | undefined;
+    },
+  ): Promise<{ flowId: string; flowRunId: string; revision: number } | undefined> {
+    const flowPort = options.flowApprovals?.();
+    if (!flowPort?.startApprovalRun) return undefined;
+    try {
+      const people = await peopleMap(context.workspace, [params.request.requesterId]);
+      const contextData = await buildFlowContextData(
+        context.workspace,
+        params.request.requesterId,
+        params.deptChain,
+        params.amount,
+        params.currency,
+      );
+      return await flowPort.startApprovalRun(context, {
+        flowId: params.versionSnap?.flowId ?? params.template.flowId ?? undefined,
+        templateId: params.template.id,
+        templateSlug: params.template.slug,
+        templateName: params.rules.templateName,
+        templateVersion: params.request.templateVersion ?? params.template.activeVersion ?? 1,
+        requestId: params.request.id,
+        title: params.request.title,
+        requesterId: params.request.requesterId,
+        requesterName: nameOf(people, params.request.requesterId),
+        formValues: params.request.formValues,
+        contextData,
+        steps: params.steps.map((s) => {
+          const stepSpecId = params.stepSpecIdsByStepId[s.id] ?? `step-${s.stepOrder + 1}`;
+          return {
+            stepId: s.id,
+            stepSpecId,
+            baseStepSpecId: params.baseStepSpecIdsByStepId[s.id] ?? stepSpecId,
+            stepOrder: s.stepOrder,
+            label: s.label,
+            mode: s.mode,
+            status: s.status,
+            assignedUserIds: s.assignedUserIds,
+            dueAt: s.dueAt,
+          };
+        }),
+        chainSpec: params.rules.chainSpec,
+        formSchema: params.rules.formSchema,
+        timeoutConfig: params.rules.specialCases.timeouts,
+      });
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function advanceBackingFlowStep(
+    context: ExecutionContext,
+    request: StoredApprovalRequest,
+    stepId: string,
+    outcome: "approved" | "declined" | "returned" | "withdrawn" | "expired" | "auto_passed",
+    decidedBy?: { id: string; name: string },
+    comment?: string,
+  ): Promise<void> {
+    const flowPort = options.flowApprovals?.();
+    const flowRunId = typeof request.resolvedChain.flowRunId === "string" ? request.resolvedChain.flowRunId : undefined;
+    if (!flowPort?.advanceApprovalRun || !flowRunId) return;
+    await flowPort.advanceApprovalRun(context, {
+      flowRunId,
+      requestId: request.id,
+      stepId,
+      outcome,
+      ...(decidedBy ? { decidedBy } : {}),
+      ...(comment ? { comment } : {}),
+    }).catch(() => undefined);
   }
 
   async function createTemplate(
@@ -478,8 +590,17 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     await assertCanManageTemplate(context, scopeDeptId);
     const name = input.name.trim();
     if (!name) throw new WorkspaceError("invalid_input", "Template name is required.");
-    if (!input.formSchema?.fields?.length) {
-      throw new WorkspaceError("invalid_input", "Template formSchema must define at least one field.");
+    const effectiveFields = input.formSchema ? approvalFormFieldsOf(input.formSchema) : [];
+    if (!effectiveFields.length) {
+      throw new WorkspaceError("invalid_input", "Template formSchema must define at least one field or question.");
+    }
+    const normalizedFormSchema: ApprovalFormSchema = {
+      ...input.formSchema,
+      fields: effectiveFields,
+    };
+    const formStructureIssues = validateApprovalFormStructure(normalizedFormSchema);
+    if (formStructureIssues.length) {
+      throw new WorkspaceError("invalid_input", formStructureIssues.map((i) => i.message).join(" "));
     }
     if (!input.chainSpec?.nodes?.length) {
       throw new WorkspaceError("invalid_input", "Template chainSpec must define at least one approval node.");
@@ -515,7 +636,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       scopeDepartmentId: scopeDeptId,
       departmentOverrides: input.departmentOverrides ?? [],
       submitterAudience: input.submitterAudience ?? { kind: "everyone" },
-      formSchema: input.formSchema,
+      formSchema: normalizedFormSchema,
       chainSpec: input.chainSpec,
       specialCases,
       timeoutConfig: specialCases.timeouts,
@@ -625,6 +746,19 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     const shouldPublish = input.publish === true || (input.publish === undefined && existing.status === "published");
     const nextVersion = shouldPublish ? maxVersion + 1 : existing.activeVersion;
 
+    let nextFormSchema = existing.formSchema;
+    if (input.formSchema) {
+      const effectiveFields = approvalFormFieldsOf(input.formSchema);
+      if (!effectiveFields.length) {
+        throw new WorkspaceError("invalid_input", "Template formSchema must define at least one field or question.");
+      }
+      nextFormSchema = { ...input.formSchema, fields: effectiveFields };
+      const structureIssues = validateApprovalFormStructure(nextFormSchema);
+      if (structureIssues.length) {
+        throw new WorkspaceError("invalid_input", structureIssues.map((i) => i.message).join(" "));
+      }
+    }
+
     const updated: StoredApprovalTemplate = {
       ...existing,
       name: input.name?.trim() || existing.name,
@@ -634,7 +768,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       activeVersion: nextVersion,
       departmentOverrides: input.departmentOverrides ?? existing.departmentOverrides,
       submitterAudience: input.submitterAudience ?? existing.submitterAudience,
-      formSchema: input.formSchema ?? existing.formSchema,
+      formSchema: nextFormSchema,
       chainSpec: input.chainSpec ?? existing.chainSpec,
       specialCases: mergedSpecial,
       timeoutConfig: mergedSpecial.timeouts,
@@ -1004,7 +1138,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     if (chatCards) {
       try {
         if (await chatCards.available(request.workspaceId)) {
-          const firstAp3 = updatedMeta.find((m) => m.ap3RequestId)?.ap3RequestId ?? step.ap3RequestId ?? undefined;
+          // Never attach another approver's AP3 request ID onto a shared multi-approver Chat card.
+          const singleRecipientAp3 = recipients.length === 1 ? ap3ByUser.get(recipients[0]) : undefined;
           const delivered = await chatCards.postApprovalCard({
             workspace: request.workspaceId,
             recipients,
@@ -1016,7 +1151,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
             summary,
             link,
             ...(step.dueAt ? { dueAt: step.dueAt } : {}),
-            ...(firstAp3 ? { ap3RequestId: firstAp3 } : {}),
+            ...(singleRecipientAp3 ? { ap3RequestId: singleRecipientAp3 } : {}),
           });
           const at = now();
           for (const d of delivered.deliveries) {
@@ -1036,8 +1171,22 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }
     }
 
-    // 3. Push + mail notification
+    // 3. Push + mail notification with structured Part K Attention payload
     if (notifications) {
+      const currentNow = now();
+      const nowDate = new Date(currentNow);
+      const endOfTodayUtc = Date.UTC(
+        nowDate.getUTCFullYear(),
+        nowDate.getUTCMonth(),
+        nowDate.getUTCDate(),
+        23,
+        59,
+        59,
+        999,
+      );
+      const dueTodayOrOverdue = typeof step.dueAt === "number" && step.dueAt <= endOfTodayUtc;
+      const approveInput = { id: request.id, stepId: step.id, decision: "approved" as const };
+      const rejectInput = { id: request.id, stepId: step.id, decision: "declined" as const };
       await notifications.notify(context, {
         recipients,
         includeActor: true,
@@ -1052,6 +1201,38 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         urgency: "high",
         ...(step.dueAt ? { expiresAt: step.dueAt } : {}),
         mail: {},
+        attention: {
+          kind: "approvals.request.assigned",
+          level: dueTodayOrOverdue ? "P0" : "P1",
+          ...(dueTodayOrOverdue
+            ? { levelReason: step.dueAt! <= currentNow ? "Approval step is overdue." : "Approval step is due today." }
+            : {}),
+          decision: true,
+          actions: [
+            {
+              id: "approve",
+              label: "Approve",
+              capability: "approvals.request.decide",
+              input: approveInput,
+              fingerprint: fingerprintOf("approvals.request.decide", approveInput),
+              primary: true,
+              style: "primary",
+            },
+            {
+              id: "reject",
+              label: "Reject",
+              capability: "approvals.request.decide",
+              input: rejectInput,
+              fingerprint: fingerprintOf("approvals.request.decide", rejectInput),
+              destructive: true,
+              style: "destructive",
+            },
+          ],
+          ...(step.dueAt ? { deadlineAt: step.dueAt } : {}),
+          account: `${step.label} — ${summary}`,
+          secondLevelLinks: [{ kind: "approval", label: "Open the approval", href: link }],
+          canUndo: false,
+        },
       }).catch(() => undefined);
     }
 
@@ -1198,12 +1379,21 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       createdAt: c.createdAt,
     }));
 
+    const flowId =
+      typeof request.resolvedChain.flowId === "string"
+        ? request.resolvedChain.flowId
+        : (versionSnap?.flowId ?? template?.flowId ?? undefined);
+    const flowRunId =
+      typeof request.resolvedChain.flowRunId === "string" ? request.resolvedChain.flowRunId : undefined;
+
     return {
       id: request.id,
       workspaceId: request.workspaceId,
       templateId: request.templateId,
       templateVersion: request.templateVersion,
       templateName: versionSnap?.name ?? template?.name ?? null,
+      ...(flowId ? { flowId } : {}),
+      ...(flowRunId ? { flowRunId } : {}),
       subjectKind: request.subjectKind,
       subjectRefId: request.subjectRefId,
       title: request.title,
@@ -1291,6 +1481,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
 
     // Build concrete step rows; first non-skipped step starts as "active", subsequent steps start as "waiting"!
     const steps: StoredApprovalStep[] = [];
+    const stepSpecIdsByStepId: Record<string, string> = {};
+    const baseStepSpecIdsByStepId: Record<string, string> = {};
     let activatedIndex = -1;
     for (const s of preview.steps) {
       const skipped = Boolean(s.skippedReason || s.approvers.length === 0);
@@ -1302,8 +1494,11 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         ...(a.roleName ? { roleName: a.roleName } : {}),
         ...(a.delegatedFromUserId ? { onBehalfOfUserId: a.delegatedFromUserId, onBehalfOfName: a.delegatedFromName } : {}),
       }));
+      const concreteStepId = randomUUID();
+      stepSpecIdsByStepId[concreteStepId] = s.stepSpecId;
+      baseStepSpecIdsByStepId[concreteStepId] = s.baseStepSpecId ?? s.stepSpecId;
       steps.push({
-        id: randomUUID(),
+        id: concreteStepId,
         workspaceId: context.workspace,
         requestId,
         stepOrder: s.stepOrder,
@@ -1352,6 +1547,9 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         currency: preview.currency,
         appliedOverrideDepartmentId: preview.appliedOverrideDepartmentId,
         warnings: preview.warnings,
+        stepSpecIdsByStepId,
+        baseStepSpecIdsByStepId,
+        ...(versionSnap?.flowId || template.flowId ? { flowId: versionSnap?.flowId ?? template.flowId } : {}),
       },
       resubmissionCount: 0,
       createdAt: at,
@@ -1381,6 +1579,29 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         dueAt: activeStep.dueAt,
       }, { subject: request.id });
     });
+
+    // Launch the real Flows engine run backing this approval chain (Owner Decision A4, Part B.3).
+    const startedFlowRun = await startBackingFlowRun(context, {
+      template,
+      versionSnap,
+      rules,
+      request,
+      steps,
+      stepSpecIdsByStepId,
+      baseStepSpecIdsByStepId,
+      deptChain,
+      amount: preview.amount,
+      currency: preview.currency,
+    });
+    if (startedFlowRun) {
+      request.resolvedChain = {
+        ...request.resolvedChain,
+        flowId: startedFlowRun.flowId,
+        flowRunId: startedFlowRun.flowRunId,
+        flowRevision: startedFlowRun.revision,
+      };
+      await repository.putRequest(request);
+    }
 
     await notifyStepAssigned(context, request, activeStep, rules.templateName);
     if (copyToUserIds.length && notifications) {
@@ -1718,8 +1939,21 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }
     });
 
-    // Post-commit side effects: withdraw all open AP3 requests if step is done, OR only this approver's AP3 request if step continues!
+    // Post-commit side effects: advance the real Flows engine run, withdraw open AP3 requests & complete To-dos.
     if (stepDone) {
+      await advanceBackingFlowStep(
+        context,
+        updatedRequest,
+        activeStep.id,
+        input.decision,
+        { id: context.actor.id, name: nameOf(people, context.actor.id) },
+        input.comment?.trim(),
+      );
+      for (const s of stepsToSave) {
+        if (s.status === "auto_passed") {
+          await advanceBackingFlowStep(context, updatedRequest, s.id, "auto_passed");
+        }
+      }
       await withdrawStepAp3Requests(context.workspace, activeStep, `Step decided as ${input.decision}.`, input.ap3RequestId);
     } else if (actorAp3Id && actorAp3Id !== input.ap3RequestId && requests) {
       await requests.withdraw(context.workspace, actorAp3Id, `Approver decided as ${input.decision}.`).catch(() => undefined);
@@ -1835,6 +2069,14 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }, { subject: request.id });
     });
 
+    await advanceBackingFlowStep(
+      context,
+      updatedRequest,
+      activeStep.id,
+      "returned",
+      { id: context.actor.id, name: nameOf(people, context.actor.id) },
+      comment,
+    );
     await withdrawStepAp3Requests(context.workspace, activeStep, `Returned to submitter: ${comment}`);
     await completeTodosForUsers(context.workspace, request.id, activeStep.assignedUserIds);
 
@@ -1907,6 +2149,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     const staleWaitingIds = existingSteps.filter((s) => s.status === "waiting").map((s) => s.id);
 
     const newSteps: StoredApprovalStep[] = [];
+    const resubmitSpecIds: Record<string, string> = {};
+    const resubmitBaseSpecIds: Record<string, string> = {};
     let activatedStep: StoredApprovalStep | undefined;
     let nextOrder = maxHistoricalOrder + 1;
     for (const s of preview.steps) {
@@ -1918,8 +2162,11 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         ...(a.roleName ? { roleName: a.roleName } : {}),
         ...(a.delegatedFromUserId ? { onBehalfOfUserId: a.delegatedFromUserId, onBehalfOfName: a.delegatedFromName } : {}),
       }));
+      const concreteStepId = randomUUID();
+      resubmitSpecIds[concreteStepId] = s.stepSpecId;
+      resubmitBaseSpecIds[concreteStepId] = s.baseStepSpecId ?? s.stepSpecId;
       const step: StoredApprovalStep = {
-        id: randomUUID(),
+        id: concreteStepId,
         workspaceId: context.workspace,
         requestId: request.id,
         stepOrder: nextOrder++,
@@ -1949,6 +2196,13 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       );
     }
 
+    const prevRunIds = Array.isArray(request.resolvedChain.previousFlowRunIds)
+      ? [...(request.resolvedChain.previousFlowRunIds as string[])]
+      : [];
+    if (typeof request.resolvedChain.flowRunId === "string") {
+      prevRunIds.push(request.resolvedChain.flowRunId);
+    }
+
     const updatedRequest: StoredApprovalRequest = {
       ...request,
       title: input.title?.trim() || request.title,
@@ -1961,6 +2215,9 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         amount: preview.amount,
         currency: preview.currency,
         warnings: preview.warnings,
+        stepSpecIdsByStepId: resubmitSpecIds,
+        baseStepSpecIdsByStepId: resubmitBaseSpecIds,
+        ...(prevRunIds.length ? { previousFlowRunIds: prevRunIds } : {}),
       },
       resubmissionCount: nextResubCount,
       updatedAt: at,
@@ -1994,6 +2251,32 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         dueAt: activatedStep.dueAt,
       }, { subject: request.id });
     });
+
+    const resubmitDeptChain = memberships?.departmentChain
+      ? await memberships.departmentChain(context.workspace, { user: request.requesterId }).catch(() => [])
+      : [];
+    const resubmitVersionSnap = await repository.getTemplateVersion(context.workspace, template.id, request.templateVersion);
+    const restartedFlowRun = await startBackingFlowRun(context, {
+      template,
+      versionSnap: resubmitVersionSnap,
+      rules,
+      request: updatedRequest,
+      steps: newSteps,
+      stepSpecIdsByStepId: resubmitSpecIds,
+      baseStepSpecIdsByStepId: resubmitBaseSpecIds,
+      deptChain: resubmitDeptChain,
+      amount: preview.amount,
+      currency: preview.currency,
+    });
+    if (restartedFlowRun) {
+      updatedRequest.resolvedChain = {
+        ...updatedRequest.resolvedChain,
+        flowId: restartedFlowRun.flowId,
+        flowRunId: restartedFlowRun.flowRunId,
+        flowRevision: restartedFlowRun.revision,
+      };
+      await repository.putRequest(updatedRequest);
+    }
 
     void staleWaitingIds;
     await notifyStepAssigned(context, updatedRequest, activatedStep, rules.templateName);
@@ -2045,6 +2328,14 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     });
 
     for (const s of activeSteps) {
+      await advanceBackingFlowStep(
+        context,
+        updated,
+        s.id,
+        "withdrawn",
+        { id: context.actor.id, name: context.actor.name },
+        input.reason?.trim(),
+      );
       await withdrawStepAp3Requests(context.workspace, s, "Withdrawn by submitter.");
       await completeTodosForUsers(context.workspace, request.id, s.assignedUserIds);
     }
@@ -2108,6 +2399,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     const at = now();
     const position = input.position ?? "current_step";
     let stepToNotify: StoredApprovalStep | undefined;
+    let insertedAfterStep: StoredApprovalStep | undefined;
     let notifyOnlyUsers: string[] | undefined;
 
     await repository.atomically(async (store) => {
@@ -2150,6 +2442,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
           ap3RequestId: null,
           notes: [`Inserted by ${context.actor.id}`],
         };
+        insertedAfterStep = inserted;
         if (!activeStep) stepToNotify = inserted;
         await store.putStep(inserted);
       }
@@ -2174,6 +2467,23 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         }, { subject: request.id });
       }
     });
+
+    if (insertedAfterStep) {
+      const flowPort = options.flowApprovals?.();
+      const flowRunId = typeof request.resolvedChain.flowRunId === "string" ? request.resolvedChain.flowRunId : undefined;
+      if (flowPort?.insertApprovalStep && flowRunId) {
+        await flowPort.insertApprovalStep(context, {
+          flowRunId,
+          afterStepId: activeStep?.id ?? null,
+          step: {
+            stepId: insertedAfterStep.id,
+            label: insertedAfterStep.label,
+            assignedUserIds: insertedAfterStep.assignedUserIds,
+            dueAt: insertedAfterStep.dueAt,
+          },
+        }).catch(() => undefined);
+      }
+    }
 
     if (stepToNotify) {
       await notifyStepAssigned(context, request, stepToNotify, template?.name, notifyOnlyUsers);
@@ -2411,6 +2721,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
 
         const amount = typeof req.resolvedChain.amount === "number" ? req.resolvedChain.amount : undefined;
         const currency = typeof req.resolvedChain.currency === "string" ? req.resolvedChain.currency : undefined;
+        const reqFlowId = typeof req.resolvedChain.flowId === "string" ? req.resolvedChain.flowId : tmpl?.flowId ?? undefined;
+        const reqFlowRunId = typeof req.resolvedChain.flowRunId === "string" ? req.resolvedChain.flowRunId : undefined;
         items.push({
           id: req.id,
           kind: "template",
@@ -2427,6 +2739,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
           canDecide: awaitingMe && !agentCall(context),
           canReturn: awaitingMe && !agentCall(context),
           canWithdraw: sentByMe && (req.status === "pending" || req.status === "returned"),
+          ...(reqFlowId ? { flowId: reqFlowId } : {}),
+          ...(reqFlowRunId ? { flowRunId: reqFlowRunId } : {}),
           ...(activeStep?.assignedMeta.find((m) => m.userId === actorId)?.ap3RequestId || activeStep?.ap3RequestId
             ? { ap3RequestId: activeStep.assignedMeta.find((m) => m.userId === actorId)?.ap3RequestId ?? activeStep.ap3RequestId! }
             : {}),
@@ -2655,6 +2969,27 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         reportingBaseTableId: result.tableId,
         updatedAt: now(),
       });
+    }
+
+    // Persist locked Base record IDs on each synced approval request so live WebSocket collaboration locks survive restarts!
+    if (result.readOnlyLocked && result.recordIdByExternalKey) {
+      for (const req of reqs) {
+        const recId = result.recordIdByExternalKey[req.id];
+        if (!recId) continue;
+        const prevSync = (req.resolvedChain.reportingSync as Record<string, { tableId: string; recordId: string }> | undefined) ?? {};
+        const existingEntry = prevSync[result.fileId];
+        if (existingEntry?.tableId === result.tableId && existingEntry?.recordId === recId) continue;
+        await repository.putRequest({
+          ...req,
+          resolvedChain: {
+            ...req.resolvedChain,
+            reportingSync: {
+              ...prevSync,
+              [result.fileId]: { tableId: result.tableId, recordId: recId },
+            },
+          },
+        });
+      }
     }
 
     noteAudit(context, {
@@ -2946,6 +3281,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
               completedAt: atMs,
             }, { subject: req.id });
           });
+          await advanceBackingFlowStep(sysContext, req, active.id, "expired", undefined, "SLA timeout expired");
           await withdrawStepAp3Requests(workspaceId, active, "Approval request expired after SLA timeout.");
           await completeTodosForUsers(workspaceId, req.id, active.assignedUserIds);
           expired++;

@@ -1,7 +1,49 @@
+import {
+  formLayoutBlockKinds,
+  formQuestionTypes,
+  type CurrencyAnswer,
+  type FileUploadAnswerItem,
+  type FormAnswers,
+  type FormAnswerValue,
+  type FormBranchTarget,
+  type FormChoiceOption,
+  type FormLayoutBlock,
+  type FormLayoutBlockKind,
+  type FormLineItemColumn,
+  type FormQuestion,
+  type FormQuestionQuiz,
+  type FormQuestionType,
+  type FormQuestionValidation,
+  type FormSection,
+  type FormTheme,
+  type LineItemsAnswer,
+} from "@open-workspace/core/forms";
+
+export {
+  formLayoutBlockKinds,
+  formQuestionTypes,
+  type CurrencyAnswer,
+  type FileUploadAnswerItem,
+  type FormAnswers,
+  type FormAnswerValue,
+  type FormBranchTarget,
+  type FormChoiceOption,
+  type FormLayoutBlock,
+  type FormLayoutBlockKind,
+  type FormLineItemColumn,
+  type FormQuestion,
+  type FormQuestionQuiz,
+  type FormQuestionType,
+  type FormQuestionValidation,
+  type FormSection,
+  type FormTheme,
+  type LineItemsAnswer,
+};
+
 /*
- * BP56 Forms contracts: all 19 question types (12 Google Forms + 7 Open Workspace types), layout items,
- * multi-page sections with conditional branching, validation rules, quizzes, 4-audience publishing settings,
- * themes, post-submit actions, responses, and analytics summary shapes.
+ * BP56 Forms contracts: re-exports the shared 19-question-type form engine from `@open-workspace/core/forms`
+ * (shared with BP55 Approvals, Part C.3) and adds Forms-specific quizzes, 4-audience publishing settings,
+ * post-submit actions, responses, and analytics summary shapes.
  */
 
 export const FORM_KIND = "form";
@@ -11,153 +53,6 @@ export const FORM_POLICY_RESOURCE_TYPE = "forms.policy";
 
 export const formStatuses = ["draft", "published", "closed"] as const;
 export type FormStatus = (typeof formStatuses)[number];
-
-/** All 19 supported question types (12 Google Forms + 7 Open Workspace types). */
-export const formQuestionTypes = [
-  "short_answer",
-  "paragraph",
-  "multiple_choice",
-  "checkboxes",
-  "dropdown",
-  "linear_scale",
-  "rating",
-  "multiple_choice_grid",
-  "checkbox_grid",
-  "date",
-  "time",
-  "file_upload",
-  "person",
-  "department",
-  "number",
-  "currency",
-  "email",
-  "phone",
-  "line_items",
-] as const;
-export type FormQuestionType = (typeof formQuestionTypes)[number];
-
-export const formLayoutBlockKinds = ["section_title", "description", "image", "video"] as const;
-export type FormLayoutBlockKind = (typeof formLayoutBlockKinds)[number];
-
-export interface FormLayoutBlock {
-  id: string;
-  kind: FormLayoutBlockKind;
-  title?: string;
-  description?: string;
-  url?: string;
-  alt?: string;
-  caption?: string;
-  /** Display order interleaved with questions inside the section. */
-  order: number;
-}
-
-export type FormBranchTarget =
-  | { kind: "continue" }
-  | { kind: "submit" }
-  | { kind: "goto"; sectionId: string };
-
-export interface FormSection {
-  id: string;
-  title: string;
-  description?: string;
-  order: number;
-  /** Where the respondent goes after completing this section when no choice question overrides it. */
-  nextAction: FormBranchTarget;
-  /** Layout-only blocks inside this section (never mapped to smart table fields). */
-  layoutBlocks?: FormLayoutBlock[];
-}
-
-export interface FormChoiceOption {
-  id: string;
-  label: string;
-  /** Optional conditional branch for `multiple_choice` and `dropdown` questions ("go to section based on answer"). */
-  branch?: FormBranchTarget;
-}
-
-export interface FormLineItemColumn {
-  id: string;
-  label: string;
-  type: "text" | "number" | "currency";
-  required?: boolean;
-}
-
-export interface FormQuestionValidation {
-  min?: number;
-  max?: number;
-  integerOnly?: boolean;
-  minLength?: number;
-  maxLength?: number;
-  /** ReDoS-guarded regular expression pattern validated on both client and server. */
-  pattern?: string;
-  patternMessage?: string;
-  format?: "email" | "url";
-  minSelected?: number;
-  maxSelected?: number;
-  requireOnePerRow?: boolean;
-  minRows?: number;
-  maxRows?: number;
-  allowedExtensions?: string[];
-  maxFileSizeMb?: number;
-  maxFiles?: number;
-}
-
-export interface FormQuestionQuiz {
-  points: number;
-  /** Correct answer(s) for auto-grading; omitted for manually graded open questions (e.g., paragraph). */
-  correctAnswers?: string[] | number | Record<string, string | string[]>;
-  correctFeedback?: string;
-  incorrectFeedback?: string;
-  manualGrading?: boolean;
-}
-
-export interface FormQuestion {
-  id: string;
-  sectionId: string;
-  order: number;
-  type: FormQuestionType;
-  title: string;
-  description?: string;
-  required: boolean;
-  /** Bound Univer Bases smart table field ID (1:1 mapping). */
-  baseFieldId?: string;
-  /** Options for multiple_choice, checkboxes, dropdown. */
-  options?: FormChoiceOption[];
-  allowOther?: boolean;
-  shuffleOptions?: boolean;
-  /** Linear scale settings. */
-  scaleMin?: number;
-  scaleMax?: number;
-  scaleMinLabel?: string;
-  scaleMaxLabel?: string;
-  /** Rating settings. */
-  ratingMax?: number;
-  ratingIcon?: "star" | "heart" | "thumb";
-  /** Grid settings (multiple_choice_grid, checkbox_grid). */
-  gridRows?: { id: string; label: string }[];
-  gridColumns?: { id: string; label: string }[];
-  /** Date/time settings. */
-  includeTime?: boolean;
-  includeYear?: boolean;
-  /** Currency settings. */
-  currencyCode?: string;
-  /** Line items table settings (server always recomputes `total`). */
-  lineItemColumns?: FormLineItemColumn[];
-  lineItemQuantityColumn?: string;
-  lineItemUnitPriceColumn?: string;
-  lineItemAmountColumn?: string;
-  lineItemCurrency?: string;
-  /** Validation rules enforced on client and server. */
-  validation?: FormQuestionValidation;
-  /** Quiz answer key & points (stripped from respondent/public views before release). */
-  quiz?: FormQuestionQuiz;
-}
-
-export interface FormTheme {
-  accentColor: string;
-  backgroundColor: string;
-  headerImageUrl?: string;
-  fontStyle?: "default" | "formal" | "playful";
-}
 
 export interface FormQuizConfig {
   enabled: boolean;
@@ -274,39 +169,6 @@ export interface RespondentFormView {
   challengeRequired?: boolean;
   challenge?: PublicChallengePayload;
 }
-
-export interface CurrencyAnswer {
-  amount: number;
-  currency: string;
-}
-
-export interface FileUploadAnswerItem {
-  uploadId: string;
-  driveFileId: string;
-  fileName: string;
-  mediaType: string;
-  sizeBytes: number;
-}
-
-export interface LineItemsAnswer {
-  rows: Record<string, string | number>[];
-  /** Always recomputed by the server; client-supplied totals are ignored. */
-  total: number;
-  currency?: string;
-}
-
-export type FormAnswerValue =
-  | string
-  | number
-  | boolean
-  | string[]
-  | Record<string, string | string[]>
-  | CurrencyAnswer
-  | FileUploadAnswerItem[]
-  | LineItemsAnswer
-  | null;
-
-export type FormAnswers = Record<string, FormAnswerValue>;
 
 export const gradeStatuses = ["none", "auto_graded", "pending_review", "graded", "released"] as const;
 export type GradeStatus = (typeof gradeStatuses)[number];

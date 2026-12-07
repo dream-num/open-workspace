@@ -26,6 +26,8 @@ export const notificationSettings: ServerConfigDefinition[] = [
     description: "Minutes an unhandled P0 waits during working hours before re-pushing to phones, and again before escalating to the calendar delegate or next holder. Default 30 follows ITIL and PagerDuty escalation practice." },
   { ...organization, key: "notifications.attention.cardCollapseSeconds", type: "integer", default: 30, minimum: 5, maximum: 300, narrows: true, label: "Attention card auto-collapse (seconds)",
     description: "Default seconds before an untouched P1 or P2 bottom-right card collapses into the bell without being marked seen. P0 cards never auto-collapse. Default 30 follows Material/WCAG non-blocking toast guidance." },
+  { ...organization, key: "notifications.attention.kindOverrides", type: "list", default: [], label: "Attention per-kind priority & escalation overrides",
+    description: "Optional organization overrides formatted as `<kind>:<level>[:<escalationMinutes>]` (for example `approvals.request.pending:P1:15`) adjusting default priority and P0 escalation timing per attention kind." },
   { ...organization, key: "notifications.mail.enabled", type: "boolean", default: true, narrows: true, label: "Notification mail",
     description: "Whether notifications that apps send by mail, such as calendar invitations, reach people's mailboxes. Off, they are still in the list and on phones. Google Calendar sends invitations by mail the same way." },
   { ...deployment, key: "notifications.push.ttlSeconds", type: "integer", default: 2_419_200, minimum: 60, maximum: 2_419_200, label: "Life of a push",

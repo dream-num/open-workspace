@@ -28,6 +28,8 @@ export interface EditorSession extends Omit<shell.EditorSession, "watch"> {
   api: FUniver;
   commands: CommandBridge;
   focusPassage?(passage: KnowledgePassage): boolean | Promise<boolean>;
+  /** Restores a Part T task selection anchor (`doc:<start>-<end>`, `slide:<id>[:<element>]`, or `[<sheet>!]<A1>`). */
+  focusSelectionAnchor?(anchor: string): boolean | Promise<boolean>;
   /**
    * The document's "Agent changes need review" as the editor read it from the server once it opened (AP5), which File ›
    * Agent changes follows: disabled with the reason where it cannot be turned on and is off. Absent until it is read,

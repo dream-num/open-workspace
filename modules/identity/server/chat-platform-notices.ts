@@ -11,7 +11,23 @@ import chinese from "./messages.zh-CN.ts";
 
 /** Notifications can depend on Identity, so its consumer starts as a companion of the accounts module. */
 export const chatPlatformNotices: ServerModule = {
-  manifest: { id: "identitynotices", version: "0.1.0", platform: 1, essential: true, requires: [TASKS, CAPABILITIES], optional: [NOTIFICATIONS] },
+  manifest: {
+    id: "identitynotices",
+    version: "0.1.0",
+    platform: 1,
+    essential: true,
+    requires: [TASKS, CAPABILITIES],
+    optional: [NOTIFICATIONS],
+    attentionKinds: [
+      {
+        id: "identitynotices.bot.revoked",
+        defaultLevel: "P1",
+        decision: false,
+        p0Criteria: "Only P0 when the revoked chat platform bot token blocks emergency incident notifications.",
+        description: "Administrative alert that an external chat platform bot credential was revoked.",
+      },
+    ],
+  },
   start(_context, services) {
     const notifications = services.find(NOTIFICATIONS);
     const tasks = services.get(TASKS), registry = services.get(CAPABILITIES);

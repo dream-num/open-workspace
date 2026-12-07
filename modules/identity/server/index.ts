@@ -84,7 +84,7 @@ import { ssoProviderEvents } from "@open-workspace/core/sso";
 import { scimEvents } from "@open-workspace/core/scim";
 import { ACCOUNT_PROVISIONING, SCIM_DIRECTORY, type ScimDirectory } from "@open-workspace/server-core/scim";
 import { POSTURE_SIGNALS } from "@open-workspace/server-core/security-posture";
-import { createAccountProvisioning, scimService } from "./scim.ts";
+import { createAccountProvisioning, scimService, scimSettings } from "./scim.ts";
 import { orgSsoService } from "./sso-providers.ts";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { checkLogoutToken, LogoutTokenError, seenTokens } from "./back-channel.ts";
@@ -166,7 +166,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
     manifest: {
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, ADMIN_PRIVILEGES, { ...SCIM_DIRECTORY, lookup: "on-use" }, POSTURE_SIGNALS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, DELEGATION_POLICY],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES, ACCOUNT_PROVISIONING, AGENT_DELEGATIONS, HOST_ACTS],
-      configuration: translateSettings([chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...passwordPolicySettings, ...transportSettings, ...browserSettings], { "zh-CN": settingsZhCN }),
+      configuration: translateSettings([chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...passwordPolicySettings, ...transportSettings, ...browserSettings, ...scimSettings], { "zh-CN": settingsZhCN }),
       setup: [administratorStep],
       events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(ssoProviderEvents), ...Object.values(scimEvents), ...Object.values(browserEvents), ...Object.values(sessionEvents), ...Object.values(delegationEvents)],
       privileges: [
@@ -190,9 +190,10 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         {
           id: "identity.scim.manage",
           name: "SCIM provisioning tokens",
-          description: "Creates, lists, and revokes SCIM 2.0 directory provisioning bearer tokens.",
+          description: "Creates, lists, and revokes SCIM 2.0 directory provisioning bearer tokens and manages SCIM department tree ownership.",
           acts: ["read", "create", "revoke"],
           resourceKinds: ["identity.scim.token"],
+          settingPrefixes: ["identity.scim."],
           departmentScopable: false,
         },
         {

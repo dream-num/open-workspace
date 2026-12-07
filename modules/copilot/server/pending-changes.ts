@@ -37,6 +37,7 @@ import { placesOf, type ConfigurationService } from "@open-workspace/server-core
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import type { Events } from "@open-workspace/server-core/events";
 import type { LearningCapturePort, LearningGovernancePort } from "@open-workspace/server-core/learning";
+import type { Notifications } from "@open-workspace/server-core/notifications";
 import {
   directSecretaryEditViewFromRecord,
   pendingChangeViewFromRecord,
@@ -66,7 +67,7 @@ import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains
  *     and forwarding signals into BP54 `LEARNING_CAPTURE`.
  */
 
-const scopes = ["organization", "group", "user"] as ServerConfigDefinition["scopes"];
+const scopes = ["organization", "department", "group", "user"] as ServerConfigDefinition["scopes"];
 
 export const pendingChangeSettings: ServerConfigDefinition[] = [
   {
@@ -96,7 +97,7 @@ export const pendingChangeSettings: ServerConfigDefinition[] = [
     organizationMayLoosenDefault: true,
     effect: "live",
     label: "Autonomous agent document edits",
-    description: "Whether autonomous agent edits (schedules, routines, flows, mention tasks, outside apps) go to a worktree for confirmation (pending, default) or write directly where agent rules allow. Lower layers below organization may only make this stricter.",
+    description: "Whether autonomous edits by a person's own secretary or personal flow on personal documents go to a worktree for confirmation (pending, default) or write directly where agent rules allow. Outside MCP/OAuth/browser agents and Shared Drive edits always go to a worktree (pending). Lower layers below organization may only make this stricter.",
   },
   {
     key: PENDING_CHANGES_DELETE_CELLS_SETTING,
@@ -137,10 +138,12 @@ export interface PendingChangesServiceOptions {
   requests?: Requests;
   audit?: AuditRepository;
   events?: Events;
+  notifications?: Notifications;
   learningCapture?: LearningCapturePort;
   learningGovernance?: () => LearningGovernancePort | undefined;
   worktrees?: () => PendingChangeWorktreePort | undefined;
   trustedDomains?: () => TrustedDomains | undefined;
+  resolveModelSource?: (workspace: string, correlationId?: string) => { modelId?: string; provider?: string } | undefined;
   now?: () => number;
 }
 
@@ -185,7 +188,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
   port: PendingChangesPort;
   capabilities: Capability[];
 } {
-  const { repository, configuration, registry, requests, audit, events, learningCapture } = options;
+  const { repository, configuration, registry, requests, audit, events, notifications, learningCapture } = options;
   const now = options.now ?? Date.now;
   // Tracks AP3 request IDs currently being decided through `copilot.pendingchange.confirm`/`discard`
   // so the AP3 listener does not duplicate audit records, learning signals, or events.
@@ -369,6 +372,145 @@ export function createPendingChangesService(options: PendingChangesServiceOption
     }).catch(() => undefined);
   }
 
+  function attachModelSource(
+    context: ExecutionContext,
+    provenance: PendingChangeProvenance,
+    explicit?: { modelId?: string; provider?: string },
+  ): PendingChangeProvenance {
+    const resolved = (!explicit?.modelId && !provenance.modelId)
+      ? options.resolveModelSource?.(context.workspace, context.correlationId)
+      : undefined;
+    const modelId = explicit?.modelId ?? provenance.modelId ?? resolved?.modelId;
+    const provider = explicit?.provider ?? provenance.provider ?? resolved?.provider;
+    return {
+      ...provenance,
+      ...(modelId ? { modelId } : {}),
+      ...(provider ? { provider } : {}),
+    };
+  }
+
+  async function notifyPendingChangeAttention(
+    context: ExecutionContext,
+    record: PendingChangeRecord,
+    facts: PendingChangeComputedFacts,
+    provenance: PendingChangeProvenance,
+  ): Promise<void> {
+    if (!notifications) return;
+    const isFile = record.targetKind === "drive.file";
+    const fileHref = isFile ? `/#/file/${encodeURIComponent(record.targetId)}` : undefined;
+    const secondLevelLinks = isFile
+      ? [
+        { kind: "diff" as const, label: "Compare changes", href: fileHref! },
+        { kind: "document" as const, label: record.targetLabel || "Open document", href: fileHref! },
+      ]
+      : record.requestId
+        ? [{ kind: "approval" as const, label: "Open request", href: `/#/requests/${encodeURIComponent(record.requestId)}` }]
+        : [{ kind: "other" as const, label: "Pending changes", href: "/#/agent" }];
+    await notifications.notify(context, {
+      recipients: [record.ownerUserId],
+      includeActor: true,
+      app: "copilot",
+      category: "pending_change",
+      key: `copilot.pending_change:${record.id}:${record.fingerprint}`,
+      title: { id: "copilot.notify.pendingChange.title", params: { summary: record.summary } },
+      body: { id: "copilot.notify.pendingChange.body", params: { facts: facts.summaryLines.join(" · ") || record.summary } },
+      link: fileHref ?? (record.requestId ? `/#/requests/${encodeURIComponent(record.requestId)}` : "/#/agent"),
+      resource: { type: PENDING_RESOURCE, id: record.id },
+      urgency: record.priority === "P0" || record.priority === "P1" ? "high" : "normal",
+      attention: {
+        kind: "copilot.pending_change",
+        level: record.priority,
+        decision: true,
+        requiresDetailReview: record.requiresDetailReview,
+        account: record.summary,
+        facts,
+        provenance,
+        canUndo: record.canUndo,
+        effect: {
+          summary: facts.summaryLines.join("; ") || record.summary,
+          ...(facts.recipients?.length ? { affected: facts.recipients } : record.targetLabel ? { affected: [record.targetLabel] } : {}),
+          outsideOrg: Boolean(provenance.outsideOrg || facts.outsideOrg || facts.reachesExternal),
+          ...(record.conflictMessage ? { conflicts: [record.conflictMessage] } : {}),
+          canUndo: record.canUndo,
+          undoNote: record.canUndo ? "Can be undone in one step after confirmation." : "Cannot be undone once confirmed.",
+        },
+        actions: [
+          {
+            id: "confirm",
+            label: "Confirm",
+            capability: ids.confirm,
+            input: { id: record.id },
+            fingerprint: record.fingerprint,
+            primary: true,
+            style: "primary",
+          },
+          {
+            id: "discard",
+            label: "Discard",
+            capability: ids.discard,
+            input: { id: record.id },
+            fingerprint: record.fingerprint,
+            destructive: true,
+            style: "destructive",
+          },
+        ],
+        secondLevelLinks,
+      },
+    }).catch(() => undefined);
+  }
+
+  async function notifySampledReviewAttention(
+    context: ExecutionContext,
+    record: PendingChangeRecord,
+    decisionLabel: PendingChangeDecisionLabel,
+  ): Promise<void> {
+    if (!notifications || decisionLabel.kind !== "card_confirm" || decisionLabel.sampledForReview !== true) return;
+    const facts = JSON.parse(record.computedFactsJson) as PendingChangeComputedFacts;
+    const provenance = JSON.parse(record.provenanceJson) as PendingChangeProvenance;
+    const isFile = record.targetKind === "drive.file";
+    const href = isFile ? `/#/file/${encodeURIComponent(record.targetId)}` : "/#/agent";
+    await notifications.notify(context, {
+      recipients: [record.ownerUserId],
+      includeActor: true,
+      app: "copilot",
+      category: "review",
+      key: `copilot.pending_change.sampled:${record.id}`,
+      title: { id: "copilot.notify.sampledReview.title", params: { summary: record.summary } },
+      body: { id: "copilot.notify.sampledReview.body" },
+      link: href,
+      resource: { type: PENDING_RESOURCE, id: record.id },
+      attention: {
+        kind: "copilot.pending_change",
+        level: "P2",
+        levelReason: "Sampled card-only confirmation for quality verification (Part N.6)",
+        decision: true,
+        requiresDetailReview: false,
+        account: `Card-only confirmation sampled for verification: ${record.summary}`,
+        facts,
+        provenance,
+        canUndo: record.canUndo,
+        effect: {
+          summary: facts.summaryLines.join("; ") || record.summary,
+          ...(record.targetLabel ? { affected: [record.targetLabel] } : {}),
+          outsideOrg: Boolean(provenance.outsideOrg || facts.outsideOrg),
+          canUndo: record.canUndo,
+          undoNote: record.canUndo ? "Use Undo if this confirmed change should be reverted." : "This action cannot be undone.",
+        },
+        actions: record.canUndo
+          ? [{
+            id: "undo",
+            label: "Undo change",
+            capability: ids.undo,
+            input: { id: record.id, kind: "pending_change" },
+            fingerprint: record.fingerprint,
+            style: "outlined",
+          }]
+          : [],
+        secondLevelLinks: [{ kind: isFile ? "diff" : "other", label: isFile ? "Review change in document" : "Open pending changes", href }],
+      },
+    }).catch(() => undefined);
+  }
+
   async function emitLearningSignal(
     context: ExecutionContext,
     record: PendingChangeRecord,
@@ -378,29 +520,46 @@ export function createPendingChangesService(options: PendingChangesServiceOption
   ): Promise<void> {
     if (!learningCapture) return;
     const facts = JSON.parse(record.computedFactsJson) as PendingChangeComputedFacts;
+    const provenance = JSON.parse(record.provenanceJson) as PendingChangeProvenance;
     const outcome = decisionLabel.kind === "preference_pair"
       ? "edited"
-      : decisionLabel.kind === "negative"
+      : (decisionLabel.kind === "negative" || decisionLabel.kind === "expired")
         ? "rejected"
         : "accepted";
     const capabilityId = record.worktreeId
       ? "office.worktree.merge"
       : (facts.capability ?? ids.confirm);
     let sensitivityLabels: Array<{ labelId: string; name?: string }> = [];
+    let audience: "org_wide" | "private" = "private";
     if (record.targetKind === "drive.file") {
       const checked = await lookupSensitivityLabels(record.workspaceId, record.targetId);
       // Fail closed: do not capture learning content if sensitivity labels could not be verified.
       if (checked.lookupFailed) return;
       sensitivityLabels = checked.labels;
+      const gov = options.learningGovernance?.();
+      if (gov?.isFileOrgWide) {
+        const isOrgWide = await gov.isFileOrgWide(record.workspaceId, record.targetId).catch(() => false);
+        audience = isOrgWide ? "org_wide" : "private";
+      }
     }
-    await learningCapture.recordAiOutcome(context, {
+    const signalContext: ExecutionContext = context.actor.kind === "person"
+      ? context
+      : {
+        ...context,
+        actor: { id: record.ownerUserId, name: record.ownerUserId, kind: "person" },
+      };
+    await learningCapture.recordAiOutcome(signalContext, {
       app: record.worktreeId ? "office" : "copilot",
       outcome,
+      ...(provenance.modelId ? { modelId: provenance.modelId } : {}),
+      ...(provenance.provider ? { provider: provenance.provider } : {}),
+      audience,
       capabilityIds: [capabilityId],
       objectTypes: [
         record.targetKind,
         `decision_label:${decisionLabel.kind}`,
         `decision_weight:${decisionLabel.weight}`,
+        ...(decisionLabel.sampledForReview ? ["sampled_for_review"] : []),
       ],
       sourceResourceType: record.targetKind,
       sourceResourceId: record.targetId,
@@ -421,20 +580,21 @@ export function createPendingChangesService(options: PendingChangesServiceOption
       const facts = computeDocumentFacts(input.fileKind, input.beforeSnapshot, input.afterSnapshot);
       const thresholds = await thresholdsFor(context.workspace, input.ownerUserId);
       const { labels: sensitivityLabels, lookupFailed } = await lookupSensitivityLabels(context.workspace, input.fileId);
+      const provenance = attachModelSource(context, input.provenance, { modelId: input.modelId, provider: input.provider });
       const gate = applyFailClosedGate(
         evaluateDetailReviewGate({
           facts,
-          provenance: input.provenance,
+          provenance,
           sensitivityLabels,
           thresholds,
         }),
         lookupFailed,
       );
-      const priority = capPriorityForProvenance(input.priority ?? "P1", input.provenance);
+      const priority = capPriorityForProvenance(input.priority ?? "P1", provenance);
       const shownSnapshot: PendingChangeShownSnapshot = {
         summary: input.summary,
         computedFacts: facts,
-        provenance: input.provenance,
+        provenance,
         requiresDetailReview: gate.requiresDetailReview,
         requireDetailReasons: gate.reasons,
         canUndo: true,
@@ -446,7 +606,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         worktreeId: input.worktreeId,
         fileId: input.fileId,
         facts,
-        provenance: input.provenance,
+        provenance,
         storageBytes: input.storageBytes,
       });
       // Whenever the draft content changes (new fingerprint), reset detailOpenedAt so the person reviews the new revision.
@@ -462,7 +622,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         summary: input.summary,
         priority,
         computedFactsJson: JSON.stringify(facts),
-        provenanceJson: JSON.stringify(input.provenance),
+        provenanceJson: JSON.stringify(provenance),
         requiresDetailReview: gate.requiresDetailReview,
         requireDetailReasonsJson: JSON.stringify(gate.reasons),
         ...(!fingerprintChanged && existing?.detailOpenedAt !== undefined ? { detailOpenedAt: existing.detailOpenedAt } : {}),
@@ -482,6 +642,9 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         updatedAt: at,
       };
       await store.savePendingChange(record);
+      if (!existing || fingerprintChanged) {
+        await notifyPendingChangeAttention(context, record, facts, provenance);
+      }
       await events?.publish(context, existing ? "copilot.pendingchange.updated" : "copilot.pendingchange.created", existing
         ? { id: record.id, status: record.status, reason: "draft_updated" }
         : {
@@ -491,7 +654,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
           targetId: record.targetId,
           priority: record.priority,
           requiresDetailReview: record.requiresDetailReview,
-          outsideOrg: input.provenance.outsideOrg,
+          outsideOrg: provenance.outsideOrg,
         }, { subject: record.id }).catch(() => undefined);
       return enrichView(record);
     },
@@ -562,6 +725,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
       await repository.savePendingChange(confirmed);
       await writePendingAudit(context, "office.worktree.merge", confirmed, decisionLabel);
       await emitLearningSignal(context, confirmed, decisionLabel, input.afterSnapshot);
+      await notifySampledReviewAttention(context, confirmed, decisionLabel);
       await events?.publish(context, "copilot.pendingchange.confirmed", {
         id: confirmed.id,
         ...(confirmed.worktreeId ? { worktreeId: confirmed.worktreeId } : {}),
@@ -570,6 +734,37 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         decisionLabelKind: decisionLabel.kind,
         decisionLabelWeight: decisionLabel.weight,
       }, { subject: confirmed.id }).catch(() => undefined);
+    },
+
+    async recordDirectWorktreeDiscard(context, worktreeId) {
+      if (!repository) return;
+      const existing = await repository.getPendingChangeByWorktree(context.workspace, worktreeId);
+      if (!existing || (existing.status !== "pending" && existing.status !== "changes_requested")) return;
+      const at = now();
+      const decisionLabel: PendingChangeDecisionLabel = {
+        kind: "negative",
+        weight: "high",
+        detailOpened: existing.detailOpenedAt !== undefined,
+        comparisonOpened: existing.comparisonOpenedAt !== undefined,
+        changesRequestedCount: existing.changesRequestedCount,
+        recordedAt: at,
+      };
+      const discarded: PendingChangeRecord = {
+        ...existing,
+        status: "discarded",
+        discardedAt: at,
+        decisionLabelJson: JSON.stringify(decisionLabel),
+        updatedAt: at,
+      };
+      await repository.savePendingChange(discarded);
+      await writePendingAudit(context, "office.worktree.discard", discarded, decisionLabel);
+      await emitLearningSignal(context, discarded, decisionLabel);
+      await events?.publish(context, "copilot.pendingchange.discarded", {
+        id: discarded.id,
+        status: "discarded",
+        targetKind: discarded.targetKind,
+        targetId: discarded.targetId,
+      }, { subject: discarded.id }).catch(() => undefined);
     },
 
     async recordWorktreeExpired(context, worktreeId, at) {
@@ -586,6 +781,8 @@ export function createPendingChangesService(options: PendingChangesServiceOption
       };
       await repository.savePendingChange(expired);
       await writePendingAudit(context, "office.worktree.stalediscarded", expired, label);
+      await emitLearningSignal(context, expired, label);
+      await notifications?.recordAttentionReaction?.(expired.workspaceId, expired.ownerUserId, "copilot.pending_change", "ignore").catch(() => undefined);
       await events?.publish(context, "copilot.pendingchange.discarded", {
         id: expired.id,
         status: "expired",
@@ -710,14 +907,14 @@ export function createPendingChangesService(options: PendingChangesServiceOption
       }
 
       const at = now();
-      const provenance: PendingChangeProvenance = {
+      const provenance = attachModelSource(context, {
         triggerKind: "content",
         sourceKind: input.sourceKind,
         sourceId: input.sourceId,
         ...(input.sourceLabel ? { sourceLabel: input.sourceLabel } : {}),
         outsideOrg: input.outsideOrg,
         suggestedByContent: true,
-      };
+      }, { modelId: input.modelId, provider: input.provider });
       const organizationDomains = await orgDomainsFor(context.workspace);
       const facts = computeRequestFacts({
         capability: input.capability,
@@ -808,6 +1005,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         updatedAt: at,
       };
       await store.savePendingChange(record);
+      await notifyPendingChangeAttention(context, record, facts, provenance);
       await events?.publish(context, "copilot.pendingchange.created", {
         id: record.id,
         ...(record.requestId ? { requestId: record.requestId } : {}),
@@ -860,6 +1058,8 @@ export function createPendingChangesService(options: PendingChangesServiceOption
           const ownerUserId = news.recipients[0] ?? req.asker.id;
           const outsideOrg = Boolean(payloadObj?.outsideOrg === true || (req.shown as Record<string, unknown> | undefined)?.outsideOrg === true);
           const suggestedByContent = Boolean(payloadObj?.suggestedByContent === true || (req.shown as Record<string, unknown> | undefined)?.suggestedByContent === true);
+          const reqModelId = typeof payloadObj?.modelId === "string" ? payloadObj.modelId : undefined;
+          const reqProvider = typeof payloadObj?.provider === "string" ? payloadObj.provider : undefined;
           const provenance: PendingChangeProvenance = {
             triggerKind: suggestedByContent ? "content" : (req.task ? "schedule" : "routine"),
             sourceKind: req.app ? "identity.app" : "workspace.request",
@@ -867,6 +1067,8 @@ export function createPendingChangesService(options: PendingChangesServiceOption
             sourceLabel: req.app?.name ?? req.asker.name,
             outsideOrg,
             suggestedByContent,
+            ...(reqModelId ? { modelId: reqModelId } : {}),
+            ...(reqProvider ? { provider: reqProvider } : {}),
           };
           const targetKind = req.resource?.type ?? "workspace.request";
           const targetId = req.resource?.id ?? req.id;
@@ -945,6 +1147,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
             await repository.savePendingChange(confirmed);
             await writePendingAudit(actorCtx, "workspace.request.decide", confirmed, decisionLabel);
             await emitLearningSignal(actorCtx, confirmed, decisionLabel);
+            await notifySampledReviewAttention(actorCtx, confirmed, decisionLabel);
             await events?.publish(actorCtx, "copilot.pendingchange.confirmed", {
               id: confirmed.id,
               requestId: req.id,
@@ -996,6 +1199,8 @@ export function createPendingChangesService(options: PendingChangesServiceOption
               requestId: randomUUID(),
             };
             await writePendingAudit(systemCtx, "workspace.request.lapsed", expired, label);
+            await emitLearningSignal(systemCtx, expired, label);
+            await notifications?.recordAttentionReaction?.(expired.workspaceId, expired.ownerUserId, "copilot.pending_change", "ignore").catch(() => undefined);
             await events?.publish(systemCtx, "copilot.pendingchange.discarded", {
               id: expired.id,
               status: "expired",
@@ -1330,6 +1535,7 @@ export function createPendingChangesService(options: PendingChangesServiceOption
       await store.savePendingChange(confirmed);
       await writePendingAudit(context, ids.confirm, confirmed, decisionLabel);
       await emitLearningSignal(context, confirmed, decisionLabel, draftBeforeHumanEdit, finalEditedSnapshot);
+      await notifySampledReviewAttention(context, confirmed, decisionLabel);
       await events?.publish(context, "copilot.pendingchange.confirmed", {
         id: confirmed.id,
         ...(confirmed.worktreeId ? { worktreeId: confirmed.worktreeId } : {}),

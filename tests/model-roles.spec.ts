@@ -94,7 +94,9 @@ test("Roles is the first tab, hides Images in when Main model supports vision, p
   const editMain = page.getByRole("dialog", { name: "Change Main model" });
   await editMain.getByLabel("Primary model").selectOption({ label: "gpt-4.1 · Stand-in" });
   await expect(editMain.getByRole("region", { name: "Impact summary" })).toContainText("No enabled features currently follow this role.");
-  await editMain.getByRole("button", { name: "Confirm and save" }).click();
+  // Part R.3: "Replay first" is the primary save action; "Save immediately" is secondary.
+  await expect(editMain.getByRole("button", { name: "Replay first" })).toHaveClass(/primary/);
+  await editMain.getByRole("button", { name: "Save immediately" }).click();
   await expect(editMain).toBeHidden();
 
   const rolesTable = page.getByRole("table", { name: "Roles" });
@@ -153,7 +155,7 @@ test("Roles is the first tab, hides Images in when Main model supports vision, p
   await expect(impact).toContainText("2 enabled features will immediately switch to this model");
   await expect(impact).toContainText("1 explicit override keeps its own model untouched.");
   await expect(impact).toContainText("30-day estimated cost:");
-  await swapDialog.getByRole("button", { name: "Confirm and save" }).click();
+  await swapDialog.getByRole("button", { name: "Save immediately" }).click();
   await expect(swapDialog).toBeHidden();
 
   await expect(chatRow).toContainText("gpt-4.1-mini · Stand-in");
@@ -182,6 +184,23 @@ test("Roles is the first tab, hides Images in when Main model supports vision, p
   await expect(summariesRow).toContainText("Overrides its role");
   await expect(summariesRow).toContainText("Executive brief quality");
   expect((await capability(request, "modelsfixture.text.summarize", { text: "Exec brief" })).body.summary).toBe("Answer from gpt-4.1: Exec brief");
+
+  // Part R.3: Clicking primary "Replay first" in EditRoleDialog proposes a candidate release, runs sandbox replay,
+  // switches to the Releases tab, and displays the replay status notice!
+  await tab(page, "Roles").click();
+  await page.getByRole("button", { name: "Change Main model" }).click();
+  const replayDialog = page.getByRole("dialog", { name: "Change Main model" });
+  await replayDialog.getByLabel("Primary model").selectOption({ label: "gpt-4.1 · Stand-in" });
+  await replayDialog.getByRole("button", { name: "Replay first" }).click();
+  await expect(replayDialog).toBeHidden({ timeout: 20_000 });
+  const releasesRegion = page.getByRole("region", { name: "Releases", exact: true });
+  await expect(releasesRegion).toBeVisible();
+  await expect(releasesRegion.getByRole("status")).toContainText(/Candidate release v\d+ (passed|failed) sandbox replay/i);
+
+  // Part M.4 & M.6: Policies tab exposes Monthly sandbox replay budget (USD) and Redacted call trace retention (days)
+  await tab(page, "Policies").click();
+  await expect(page.getByLabel("Monthly sandbox replay budget (USD)")).toBeVisible();
+  await expect(page.getByLabel("Redacted call trace retention (days)")).toBeVisible();
 });
 
 test("Quick set-up configures Roles first without turning anything on, and Roles UI renders completely in zh-CN", async ({ page, request }) => {

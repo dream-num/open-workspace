@@ -1,3 +1,10 @@
+import type {
+  ApprovalChainSpec,
+  ApprovalFormSchema,
+  ApprovalStepMode,
+  ApprovalStepStatus,
+  ApprovalTimeoutConfig,
+} from "@open-workspace/core/approvals";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { token } from "./module.ts";
 
@@ -90,7 +97,82 @@ export interface FlowDecisionSummary {
   note?: string;
 }
 
-/** Provided by `modules/automation/server` so `modules/approvals` integrates Flow approval steps & backing flows. */
+export interface ApprovalFlowStepSummary {
+  stepId: string;
+  stepSpecId: string;
+  /** Original unsuffixed template chain step spec ID (matches compiled Flows loop key). */
+  baseStepSpecId?: string;
+  stepOrder: number;
+  label: string;
+  mode: ApprovalStepMode;
+  status: ApprovalStepStatus;
+  assignedUserIds: string[];
+  dueAt?: number | null;
+}
+
+export interface SyncTemplateFlowInput {
+  templateId: string;
+  slug: string;
+  name: string;
+  version: number;
+  existingFlowId?: string | null;
+  stepLabels: string[];
+  /** Full approval chain spec compiled into executable Open Workflow DSL 1.0 steps and condition branches. */
+  chainSpec?: ApprovalChainSpec;
+  /** Form schema metadata describing the form.submitted starter payload. */
+  formSchema?: ApprovalFormSchema;
+  /** SLA timeout settings applied to compiled approval wait steps. */
+  timeoutConfig?: ApprovalTimeoutConfig;
+}
+
+export interface StartApprovalRunInput {
+  flowId?: string | null;
+  templateId: string;
+  templateSlug: string;
+  templateName: string;
+  templateVersion: number;
+  requestId: string;
+  requesterId: string;
+  requesterName: string;
+  title: string;
+  formValues: Record<string, unknown>;
+  contextData: Record<string, unknown>;
+  steps: ApprovalFlowStepSummary[];
+  chainSpec?: ApprovalChainSpec;
+  formSchema?: ApprovalFormSchema;
+  timeoutConfig?: ApprovalTimeoutConfig;
+}
+
+export interface AdvanceApprovalRunInput {
+  flowRunId: string;
+  requestId: string;
+  stepId: string;
+  outcome: "approved" | "declined" | "returned" | "withdrawn" | "expired" | "auto_passed" | "skipped";
+  decidedBy?: { id: string; name: string };
+  comment?: string;
+}
+
+export interface InsertApprovalStepInput {
+  flowRunId: string;
+  afterStepId?: string | null;
+  step: {
+    stepId: string;
+    baseStepSpecId?: string;
+    label: string;
+    assignedUserIds: string[];
+    dueAt?: number | null;
+  };
+}
+
+export interface ApprovalFlowRunSnapshot {
+  id: string;
+  flow: string;
+  revision: number;
+  state: string;
+  steps: { name: string; pointer: string; state: string; path?: string; output?: unknown }[];
+}
+
+/** Provided by `modules/automation/server` so `modules/approvals` runs chains on the real Flows engine (Part B.3). */
 export interface ApprovalFlowPort {
   listDecisions(
     context: ExecutionContext,
@@ -102,8 +184,24 @@ export interface ApprovalFlowPort {
   ): Promise<FlowDecisionSummary>;
   syncTemplateFlow(
     context: ExecutionContext,
-    input: { templateId: string; slug: string; name: string; version: number; existingFlowId?: string | null; stepLabels: string[] },
-  ): Promise<{ flowId: string }>;
+    input: SyncTemplateFlowInput,
+  ): Promise<{ flowId: string; revision?: number }>;
+  startApprovalRun?(
+    context: ExecutionContext,
+    input: StartApprovalRunInput,
+  ): Promise<{ flowId: string; flowRunId: string; revision: number }>;
+  advanceApprovalRun?(
+    context: ExecutionContext,
+    input: AdvanceApprovalRunInput,
+  ): Promise<{ advanced: boolean; state?: string }>;
+  insertApprovalStep?(
+    context: ExecutionContext,
+    input: InsertApprovalStepInput,
+  ): Promise<{ inserted: boolean }>;
+  getApprovalRun?(
+    context: ExecutionContext,
+    flowRunId: string,
+  ): Promise<ApprovalFlowRunSnapshot | undefined>;
 }
 
 export const APPROVAL_FLOW_PORT = token<ApprovalFlowPort>(
@@ -128,6 +226,8 @@ export interface BaseReportingSyncResult {
   syncedCount: number;
   readOnlyLocked: boolean;
   lockedRecordIds: string[];
+  /** Map from synced approval request externalKey (requestId) to Base record ID for durable collab lock tracking. */
+  recordIdByExternalKey?: Record<string, string>;
 }
 
 /** Provided by `modules/office/server` so `modules/approvals` can sync submissions to a read-only smart table (B.4). */

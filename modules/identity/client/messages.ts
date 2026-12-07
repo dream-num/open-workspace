@@ -985,4 +985,8 @@ export default {
   "identity.scim.bearerTokenLabel": "SCIM bearer token",
   "identity.scim.revokeTitle": "Revoke {name}?",
   "identity.scim.revokeNotice": "Revoking {name} immediately blocks any SCIM 2.0 requests using this token.",
+  "identity.scim.deptOwnershipHeading": "Department tree ownership",
+  "identity.scim.deptOwnershipLead": "When enabled alongside an active SCIM token, inbound SCIM provisioning is the source of truth for the department tree and manual department creates, edits, moves, and archives are blocked.",
+  "identity.scim.ownsDepartmentTreeLabel": "SCIM manages the department tree",
+  "identity.scim.ownsDepartmentTreeNeedsToken": "Locking takes effect once at least one active SCIM bearer token is configured below.",
 };

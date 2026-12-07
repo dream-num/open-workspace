@@ -19,6 +19,31 @@ export function tasksPlace(route: string): { item?: string } | undefined {
   return parts[3] === "item" && parts[4] ? { item: decodeURIComponent(parts[4]) } : {};
 }
 
+/** Extracts a compact, navigable selection anchor string from Univer Docs, Slides, or Sheets surface selections (Part T). */
+export function extractSelectionAnchor(selection: unknown): string | undefined {
+  if (!selection) return undefined;
+  if (typeof selection === "string" && selection.trim()) return selection.trim().slice(0, 120);
+  if (typeof selection === "object") {
+    const rec = selection as Record<string, unknown>;
+    if (typeof rec.start === "number" && typeof rec.end === "number" && Number.isFinite(rec.start) && Number.isFinite(rec.end) && rec.end > rec.start) {
+      const seg = typeof rec.segment === "string" && rec.segment.trim() ? `${rec.segment.trim()}:` : "";
+      return `doc:${seg}${Math.floor(rec.start)}-${Math.floor(rec.end)}`.slice(0, 120);
+    }
+    if (typeof rec.slide === "string" && rec.slide.trim()) {
+      const el = typeof rec.element === "string" && rec.element.trim() ? `:${rec.element.trim()}` : "";
+      return `slide:${rec.slide.trim()}${el}`.slice(0, 120);
+    }
+    if (typeof rec.range === "string" && rec.range.trim()) {
+      const sheet = typeof rec.sheet === "string" && rec.sheet.trim() ? `${rec.sheet.trim()}!` : "";
+      return `${sheet}${rec.range.trim()}`.slice(0, 120);
+    }
+    if (typeof rec.a1 === "string" && rec.a1.trim()) return rec.a1.trim().slice(0, 120);
+    if (typeof rec.text === "string" && rec.text.trim()) return rec.text.trim().slice(0, 80);
+    if (typeof rec.slideId === "string" && rec.slideId.trim()) return `slide:${rec.slideId.trim()}`;
+  }
+  return undefined;
+}
+
 export interface DueMarks {
   /** Due dates without a time: the column of the day among those shown. */
   dates: { todo: Todo; column: number }[];

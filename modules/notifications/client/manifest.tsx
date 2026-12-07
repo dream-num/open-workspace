@@ -3,8 +3,24 @@ import type { AppManifest } from "@open-workspace/client-core/apps";
 import type { AdminPage } from "@open-workspace/client-core/admin";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { Bell } from "@open-workspace/client-core/ui/icons";
+import {
+  CARD_COLLAPSE_SECONDS_SETTING,
+  KIND_OVERRIDES_SETTING,
+  P0_DAILY_CAP_SETTING,
+  P0_ESCALATION_MINUTES_SETTING,
+} from "@open-workspace/core/attention";
 
 registerMessages("notifications", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
+
+export const adminNotifications: AdminPage = {
+  id: "notifications.settings",
+  section: "apps",
+  name: "Notifications",
+  order: 47,
+  messages: "notifications",
+  managedSettings: [P0_DAILY_CAP_SETTING, P0_ESCALATION_MINUTES_SETTING, CARD_COLLAPSE_SECONDS_SETTING, KIND_OVERRIDES_SETTING],
+  Page: lazy(() => import("./AdminNotifications")),
+};
 
 export const pushDiagnostics: AdminPage = { id: "notifications.push", section: "apps", name: "Mobile push", order: 48,
   messages: "notifications", Page: lazy(() => import("./PushDiagnostics")) };

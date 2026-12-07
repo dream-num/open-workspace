@@ -16,7 +16,7 @@ import { pickLocalized, useLocale, useT, type Locale } from "@open-workspace/cli
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
 import { ArrowLeft, House, Lock, Menu, Sparkles } from "@open-workspace/client-core/ui/icons";
-import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf } from "./console";
+import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf, settingsPageOf } from "./console";
 import { IncidentsSummary } from "./incidents";
 import { SetupList } from "./setup-list";
 import OntologyMappings, { type OntologyFocusRequest } from "./ontology-mappings";
@@ -506,8 +506,9 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const [focusedSetting, setFocusedSetting] = useState<Setting>();
   const [failure, setFailure] = useState<string>();
   const [query, setQuery] = useState("");
-  const module = route.split("/")[2] ?? "";
-  const deploymentLanguages = module === "localization" && route.split("/")[3] === "deployment";
+  const routePath = route.split("?")[0];
+  const module = routePath.split("/")[2] ?? "";
+  const deploymentLanguages = module === "localization" && routePath.split("/")[3] === "deployment";
   useEffect(() => { setFocusedSetting(undefined); }, [route]);
 
   const load = useCallback(() => {
@@ -555,9 +556,10 @@ function OrganizationConsole({ app, route }: AppPageProps) {
     ? `${label(setting, locale)} ${description(setting, locale)} ${setting.key}`.toLowerCase().includes(words)
     : settingGroup(setting.module) === settingGroup(module) && !minuteFallbacks.has(setting.key));
   // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.
-  const pageId = module === "p" ? route.split("/")[3] ?? "" : "";
-  const routeDeptId = pageId === departmentPageId ? departmentFromRoute(route) : undefined;
-  const routeGroupId = pageId === groupPageId ? groupFromRoute(route) : undefined;
+  const rawPageId = module === "p" ? routePath.split("/")[3] ?? "" : "";
+  const pageId = rawPageId === legacyChatOverviewPageId ? settingsPageOf("chat") : rawPageId;
+  const routeDeptId = pageId === departmentPageId ? departmentFromRoute(routePath) : undefined;
+  const routeGroupId = pageId === groupPageId ? groupFromRoute(routePath) : undefined;
   useEffect(() => provideAdminSurface({
     app: "admin",
     page: pageId || module || "home",
@@ -571,11 +573,13 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   }, `#${route}`, "section"), [pageId, module, route, focusedSetting, routeDeptId, routeGroupId]);
   const page = pageId ? pages.find((entry) => entry.id === pageId) : undefined;
   const contributed = pageId ? contributedPages.find((entry) => entry.id === pageId) : undefined;
-  const here = (entry: { id: string; href: string }) => !words && (entry.href === `#${route.replace(/\/$/, "")}` || (Boolean(pageId) && entry.id === pageId));
+  const here = (entry: { id: string; href: string }) => !words && (entry.href === `#${routePath.replace(/\/$/, "")}` || (Boolean(pageId) && entry.id === pageId));
   const name = (entry: (typeof pages)[number]) => entry.href.startsWith("#/admin/p/") ? entryName(entry) : moduleName(entry.href.split("/")[2]);
 
-  const pageRoute = route.split("/").slice(4).join("/");
-  const full = contributed?.fullPage?.(pageRoute);
+  const routeQuery = route.includes("?") ? route.slice(route.indexOf("?")) : "";
+  const pageSubpath = routePath.split("/").slice(4).join("/");
+  const pageRoute = pageSubpath + routeQuery;
+  const full = contributed?.fullPage?.(pageSubpath);
   if (contributed && full) {
     const back = `#/admin/p/${contributed.id}${full.backRoute ? "/" + full.backRoute : ""}`;
     return <div className="ph ad-shell ad-full-page">
@@ -657,6 +661,8 @@ const departmentPath = "/admin/p/organization.units";
 const departmentPageId = departmentPath.slice("/admin/p/".length);
 const orgChartPath = "/admin/p/organization.orgchart";
 const orgChartPageId = orgChartPath.slice("/admin/p/".length);
+const legacyChatOverviewPath = "/admin/p/chat.overview";
+const legacyChatOverviewPageId = legacyChatOverviewPath.slice("/admin/p/".length);
 const rolesPageId = "console.roles";
 const auditPageId = "console.audit";
 const alertsPageId = "console.alerts";
@@ -780,29 +786,67 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const rolesPage = adminPages().find((page) => page.id === rolesPageId);
   const auditPage = adminPages().find((page) => page.id === auditPageId);
   const alertsPage = adminPages().find((page) => page.id === alertsPageId);
-  const dataSyncPageId = "automation.datasync";
+  const dataSyncPageId = "/admin/p/automation.datasync".slice("/admin/p/".length);
   const dataSyncPage = adminPages().find((page) => page.id === dataSyncPageId);
-  const normalized = route.replace(/\/$/, "");
+  const modelsAiPageId = "/admin/p/models.ai".slice("/admin/p/".length);
+  const modelsAiPage = adminPages().find((page) => page.id === modelsAiPageId);
+  const modelsProcessesPageId = "/admin/p/models.processes".slice("/admin/p/".length);
+  const modelsProcessesPage = adminPages().find((page) => page.id === modelsProcessesPageId);
+  const copilotAgentsPageId = "/admin/p/copilot.agents".slice("/admin/p/".length);
+  const copilotAgentsPage = adminPages().find((page) => page.id === copilotAgentsPageId);
+  const notificationsSettingsPageId = "/admin/p/notifications.settings".slice("/admin/p/".length);
+  const notificationsSettingsPage = adminPages().find((page) => page.id === notificationsSettingsPageId);
+  const normalized = route.split("?")[0].replace(/\/$/, "");
+  const routeQuery = route.includes("?") ? route.slice(route.indexOf("?")) : "";
   const pageId = normalized.startsWith("/admin/p/") ? normalized.split("/")[3] ?? "" : "";
-  const pageRoute = normalized.startsWith("/admin/p/") ? normalized.split("/").slice(4).join("/") : "";
+  const pageRoute = (normalized.startsWith("/admin/p/") ? normalized.split("/").slice(4).join("/") : "") + routeQuery;
 
   const canOpenRoles = (privileges.has("adminscopes.manage") || privileges.has(adminPrivilegeIds.adminRolesManage)) && Boolean(rolesPage);
   const canOpenOrgRoles = privileges.has(adminPrivilegeIds.organizationRolesManage) && Boolean(orgRolesPage);
   const canOpenAccessReview = (orgWidePrivileges.has(adminPrivilegeIds.authorizationReviewRead) || orgWidePrivileges.has(adminPrivilegeIds.auditRead)) && Boolean(accessReviewPage);
   const canOpenAudit = (privileges.has("reports.read") || privileges.has(adminPrivilegeIds.auditRead) || privileges.has(adminPrivilegeIds.adminReportsRead)) && Boolean(auditPage);
+  // Cover ALL 10 AIOps incident domain privileges plus incidents/emergency-stop management (Part O.6).
   const canOpenAlerts = (
     orgWidePrivileges.has(adminPrivilegeIds.adminIncidentsManage)
     || orgWidePrivileges.has(adminPrivilegeIds.adminEmergencyStopManage)
     || orgWidePrivileges.has(adminPrivilegeIds.adminSecurityManage)
     || orgWidePrivileges.has(adminPrivilegeIds.mailPolicyManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.adminStorageManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.adminTasksManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.modelsConnectionsManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.adminRetentionManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.automationConnectionsManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.workspaceServicesManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.adminSetupManage)
   ) && Boolean(alertsPage);
-  const canOpenDataSync = (privileges.has("departments.connections") || privileges.has("departments.nodeGrants") || privileges.has("automation.connections.manage")) && Boolean(dataSyncPage);
+  const canOpenDataSync = (privileges.has("departments.connections") || privileges.has("departments.nodeGrants") || privileges.has(adminPrivilegeIds.automationConnectionsManage)) && Boolean(dataSyncPage);
+  const canOpenModelsAi = (
+    orgWidePrivileges.has(adminPrivilegeIds.modelsConnectionsManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.modelsBudgetManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.modelsLearningManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.modelsAssetsManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.modelsTraceRead)
+  ) && Boolean(modelsAiPage);
+  const canOpenModelsProcesses = (
+    orgWidePrivileges.has(adminPrivilegeIds.modelsProcessManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.modelsReleasePromote)
+    || orgWidePrivileges.has(adminPrivilegeIds.modelsTraceRead)
+  ) && Boolean(modelsProcessesPage);
+  const canOpenCopilotAgents = (
+    privileges.has(adminPrivilegeIds.copilotAgentsManage)
+    || orgWidePrivileges.has(adminPrivilegeIds.adminSettingsManage)
+  ) && Boolean(copilotAgentsPage);
+  const canOpenNotificationsSettings = orgWidePrivileges.has(adminPrivilegeIds.notificationsAttentionAdmin) && Boolean(notificationsSettingsPage);
   const canEditPolicies = privileges.has("settings.department") || privileges.has(adminPrivilegeIds.chatPolicyManage) || privileges.has(adminPrivilegeIds.adminSettingsManage);
   const hasAnyGrant = scopes.length > 0 || roleAssignments.length > 0;
 
   const defaultPageId = scopes.length > 0 || privileges.has("departments.manage") || privileges.has("people.manage") || canEditPolicies
     ? departmentPageId
     : canOpenAlerts ? alertsPageId
+    : canOpenModelsAi ? modelsAiPageId
+    : canOpenModelsProcesses ? modelsProcessesPageId
+    : canOpenCopilotAgents ? copilotAgentsPageId
+    : canOpenNotificationsSettings ? notificationsSettingsPageId
     : canOpenAudit ? auditPageId
     : canOpenAccessReview ? accessReviewPageId
     : canOpenRoles ? rolesPageId
@@ -818,6 +862,9 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     ...(selectedDeptId ? { selectedDepartmentId: selectedDeptId } : {}),
   }, `#${route}`, "section"), [activePageId, selectedDeptId, route]);
 
+  const hasAppsNav = canOpenDataSync || canOpenModelsAi || canOpenCopilotAgents || canOpenNotificationsSettings;
+  const hasReportingNav = canOpenAudit || canOpenModelsProcesses;
+
   const navigation = hasAnyGrant && <>
     {deptPage && <div className="ad-nav-section">
       <h2>{sectionName("directory")}</h2>
@@ -825,9 +872,12 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
       {orgChartPage && <a href={`#${orgChartPath}`} aria-current={activePageId === orgChartPageId ? "page" : undefined}>{t("organization.orgchart.title")}</a>}
       {canOpenOrgRoles && <a href={`#/admin/p/${orgRolesPageId}`} aria-current={activePageId === orgRolesPageId ? "page" : undefined}>{t("organization.orgRoles.title")}</a>}
     </div>}
-    {canOpenDataSync && <div className="ad-nav-section">
+    {hasAppsNav && <div className="ad-nav-section">
       <h2>{sectionName("apps")}</h2>
-      <a href={`#/admin/p/${dataSyncPageId}`} aria-current={activePageId === dataSyncPageId ? "page" : undefined}>{t("admin.dataSync.title")}</a>
+      {canOpenDataSync && <a href={`#/admin/p/${dataSyncPageId}`} aria-current={activePageId === dataSyncPageId ? "page" : undefined}>{t("admin.dataSync.title")}</a>}
+      {canOpenModelsAi && modelsAiPage && <a href={`#/admin/p/${modelsAiPageId}`} aria-current={activePageId === modelsAiPageId ? "page" : undefined}>{entryName({ id: modelsAiPage.id, name: modelsAiPage.name, messages: modelsAiPage.messages })}</a>}
+      {canOpenCopilotAgents && copilotAgentsPage && <a href={`#/admin/p/${copilotAgentsPageId}`} aria-current={activePageId === copilotAgentsPageId ? "page" : undefined}>{entryName({ id: copilotAgentsPage.id, name: copilotAgentsPage.name, messages: copilotAgentsPage.messages })}</a>}
+      {canOpenNotificationsSettings && notificationsSettingsPage && <a href={`#/admin/p/${notificationsSettingsPageId}`} aria-current={activePageId === notificationsSettingsPageId ? "page" : undefined}>{entryName({ id: notificationsSettingsPage.id, name: notificationsSettingsPage.name, messages: notificationsSettingsPage.messages })}</a>}
     </div>}
     {canOpenRoles && <div className="ad-nav-section">
       <h2>{sectionName("account")}</h2>
@@ -838,9 +888,10 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
       {canOpenAlerts && <a href={`#/admin/p/${alertsPageId}`} aria-current={activePageId === alertsPageId ? "page" : undefined}>{t("admin.alerts.title")}</a>}
       {canOpenAccessReview && <a href={`#/admin/p/${accessReviewPageId}`} aria-current={activePageId === accessReviewPageId ? "page" : undefined}>{t("organization.accessReview.title")}</a>}
     </div>}
-    {canOpenAudit && <div className="ad-nav-section">
+    {hasReportingNav && <div className="ad-nav-section">
       <h2>{sectionName("reporting")}</h2>
-      <a href={`#/admin/p/${auditPageId}`} aria-current={activePageId === auditPageId ? "page" : undefined}>{t("admin.audit.title")}</a>
+      {canOpenAudit && <a href={`#/admin/p/${auditPageId}`} aria-current={activePageId === auditPageId ? "page" : undefined}>{t("admin.audit.title")}</a>}
+      {canOpenModelsProcesses && modelsProcessesPage && <a href={`#/admin/p/${modelsProcessesPageId}`} aria-current={activePageId === modelsProcessesPageId ? "page" : undefined}>{entryName({ id: modelsProcessesPage.id, name: modelsProcessesPage.name, messages: modelsProcessesPage.messages })}</a>}
     </div>}
   </>;
 
@@ -850,6 +901,10 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     : activePageId === alertsPageId && canOpenAlerts ? alertsPage
     : activePageId === accessReviewPageId && canOpenAccessReview ? accessReviewPage
     : activePageId === dataSyncPageId && canOpenDataSync ? dataSyncPage
+    : activePageId === modelsAiPageId && canOpenModelsAi ? modelsAiPage
+    : activePageId === modelsProcessesPageId && canOpenModelsProcesses ? modelsProcessesPage
+    : activePageId === copilotAgentsPageId && canOpenCopilotAgents ? copilotAgentsPage
+    : activePageId === notificationsSettingsPageId && canOpenNotificationsSettings ? notificationsSettingsPage
     : activePageId === rolesPageId && canOpenRoles ? rolesPage
     : activePageId === auditPageId && canOpenAudit ? auditPage
     : undefined;

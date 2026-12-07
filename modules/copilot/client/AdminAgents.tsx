@@ -5,7 +5,7 @@ import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n
 import type { SettingTranslation } from "@open-workspace/core/configuration";
 import { errorText } from "@open-workspace/client-core/shell";
 import {
-  APPOINTMENT_RULES, MEETING_POLICY_RULES, SPACE_POLICY_RULES, WAKE_CONCURRENCY_SETTING, WAKE_MIN_MINUTES_SETTING, WAKE_MINUTES_SETTING,
+  APPOINTMENT_RULES, MEETING_POLICY_RULES, SPACE_POLICY_RULES, WAKE_CONCURRENCY_SETTING, WAKE_MIN_MINUTES_SETTING, WAKE_MINUTES_SETTING, WAKE_SCHEDULE_SETTING,
   type AgentView, type WakePreview,
 } from "@open-workspace/copilot-contracts";
 import { officeReviewCapabilities } from "@open-workspace/core/office-review";
@@ -130,7 +130,9 @@ function PolicyControlsPanel({
 }) {
   const t = useT();
   const locale = useLocale();
-  const [scope, setScope] = useState<"organization" | "group">("organization");
+  const [scope, setScope] = useState<"organization" | "department" | "group">("organization");
+  const [departments, setDepartments] = useState<DepartmentItem[]>([]);
+  const [departmentId, setDepartmentId] = useState("");
   const [groups, setGroups] = useState<GroupItem[]>([]);
   const [groupId, setGroupId] = useState("");
   const [settings, setSettings] = useState<SettingEntry[]>();
@@ -142,6 +144,9 @@ function PolicyControlsPanel({
   const [savedNotice, setSavedNotice] = useState("");
 
   useEffect(() => {
+    void callCapability<{ departments?: DepartmentItem[] } | DepartmentItem[]>("organization.department.list", {})
+      .then((res) => setDepartments(Array.isArray(res) ? res : res.departments ?? []))
+      .catch(() => setDepartments([]));
     void callCapability<{ groups?: GroupItem[] } | GroupItem[]>("organization.group.list", {})
       .then((res) => setGroups(Array.isArray(res) ? res : res.groups ?? []))
       .catch(() => setGroups([]));
@@ -151,11 +156,12 @@ function PolicyControlsPanel({
   }, [featureIds]);
 
   const load = useCallback(async () => {
-    if (scope === "group" && !groupId) { setSettings([]); return; }
+    if ((scope === "group" && !groupId) || (scope === "department" && !departmentId)) { setSettings([]); return; }
     setError("");
     try {
       const all = await callCapability<SettingEntry[]>("admin.setting.list", {
-        scope, ...(scope === "group" ? { groupId } : {}),
+        scope,
+        ...(scope === "department" ? { departmentId } : scope === "group" ? { groupId } : {}),
       });
       const wanted = new Set([...ruleKeys, ...(scope === "organization" ? limitKeys : [])]);
       const filtered = all.filter((entry) => wanted.has(entry.key));
@@ -168,7 +174,7 @@ function PolicyControlsPanel({
     } catch (failure) {
       setError(errorText(failure));
     }
-  }, [scope, groupId, ruleKeys, limitKeys]);
+  }, [scope, departmentId, groupId, ruleKeys, limitKeys]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -181,7 +187,7 @@ function PolicyControlsPanel({
     try {
       await callCapability("admin.setting.change", {
         key: entry.key,
-        ...(scope === "group" ? { groupId } : {}),
+        ...(scope === "department" ? { departmentId } : scope === "group" ? { groupId } : {}),
         expectedVersion: entry.own?.version ?? 0,
         ...(value !== undefined ? { value } : {}),
         ...(lock !== undefined ? { lock } : {}),
@@ -268,11 +274,18 @@ function PolicyControlsPanel({
     <p className="ad-lead">{t(`copilot.adminControls.${area}.lead`)}</p>
     <div className="ad-filters">
       <label className="ad-field">{t("copilot.adminControls.scope")}
-        <select className="ad-input" aria-label={t("copilot.adminControls.scope")} value={scope} onChange={(event) => setScope(event.target.value as "organization" | "group")}>
+        <select className="ad-input" aria-label={t("copilot.adminControls.scope")} value={scope} onChange={(event) => setScope(event.target.value as "organization" | "department" | "group")}>
           <option value="organization">{t("copilot.adminControls.scope.organization")}</option>
+          {departments.length > 0 && <option value="department">{t("copilot.adminControls.cadence.scopeDepartment")}</option>}
           {groups.length > 0 && <option value="group">{t("copilot.adminControls.scope.group")}</option>}
         </select>
       </label>
+      {scope === "department" && <label className="ad-field">{t("copilot.adminControls.cadence.department")}
+        <select className="ad-input" aria-label={t("copilot.adminControls.cadence.department")} value={departmentId} onChange={(event) => setDepartmentId(event.target.value)}>
+          <option value="">{t("copilot.adminControls.cadence.chooseDepartment")}</option>
+          {departments.map((dept) => <option key={dept.id} value={dept.id}>{dept.displayPath ?? dept.name}</option>)}
+        </select>
+      </label>}
       {scope === "group" && <label className="ad-field">{t("copilot.adminControls.group")}
         <select className="ad-input" aria-label={t("copilot.adminControls.group")} value={groupId} onChange={(event) => setGroupId(event.target.value)}>
           <option value="">{t("copilot.adminControls.chooseGroup")}</option>
@@ -435,8 +448,11 @@ function WakeCadencePanel() {
   const [groups, setGroups] = useState<GroupItem[]>([]);
   const [targetId, setTargetId] = useState("");
   const [wakeMinutes, setWakeMinutes] = useState("10");
-  const [minMinutes, setMinMinutes] = useState("1");
+  const [minMinutes, setMinMinutes] = useState("10");
+  const [loadedMinMinutes, setLoadedMinMinutes] = useState("10");
   const [concurrency, setConcurrency] = useState("4");
+  const [loadedConcurrency, setLoadedConcurrency] = useState("4");
+  const [scheduleHasOwn, setScheduleHasOwn] = useState(false);
   const [versions, setVersions] = useState<Record<string, number>>({});
   const [preview, setPreview] = useState<WakePreview>();
   const [busy, setBusy] = useState(false);
@@ -462,13 +478,33 @@ function WakeCadencePanel() {
       });
       const map = new Map(list.map((entry) => [entry.key, entry]));
       const wm = map.get(WAKE_MINUTES_SETTING);
+      const ws = map.get(WAKE_SCHEDULE_SETTING);
       const wmin = map.get(WAKE_MIN_MINUTES_SETTING);
       const wcon = map.get(WAKE_CONCURRENCY_SETTING);
-      if (wm) setWakeMinutes(String(wm.own?.value ?? wm.effective.value ?? 10));
-      if (wmin) setMinMinutes(String(wmin.own?.value ?? wmin.effective.value ?? 1));
-      if (wcon) setConcurrency(String(wcon.own?.value ?? wcon.effective.value ?? 4));
+      const parseSchedMinutes = (val: unknown): number | undefined => {
+        if (typeof val !== "string") return undefined;
+        const m = /^FREQ=(MINUTELY|HOURLY|DAILY|WEEKLY)(?:;INTERVAL=(\d+))?$/i.exec(val.trim());
+        if (!m) return undefined;
+        const n = m[2] ? Number(m[2]) : 1;
+        const unit = m[1].toUpperCase();
+        if (unit === "MINUTELY") return n;
+        if (unit === "HOURLY") return n * 60;
+        if (unit === "DAILY") return n * 1440;
+        return n * 10080;
+      };
+      const effectiveSchedMinutes = parseSchedMinutes(ws?.effective.value);
+      const nextWake = String(wm?.own?.value ?? effectiveSchedMinutes ?? wm?.effective.value ?? 10);
+      const nextMin = String(wmin?.own?.value ?? wmin?.effective.value ?? 10);
+      const nextConc = String(wcon?.own?.value ?? wcon?.effective.value ?? 4);
+      setWakeMinutes(nextWake);
+      setMinMinutes(nextMin);
+      setLoadedMinMinutes(nextMin);
+      setConcurrency(nextConc);
+      setLoadedConcurrency(nextConc);
+      setScheduleHasOwn(ws?.own?.value !== undefined);
       setVersions({
         [WAKE_MINUTES_SETTING]: wm?.own?.version ?? 0,
+        [WAKE_SCHEDULE_SETTING]: ws?.own?.version ?? 0,
         [WAKE_MIN_MINUTES_SETTING]: wmin?.own?.version ?? 0,
         [WAKE_CONCURRENCY_SETTING]: wcon?.own?.version ?? 0,
       });
@@ -504,14 +540,26 @@ function WakeCadencePanel() {
     setNotice("");
     try {
       const targetArgs = scope === "department" ? { departmentId: targetId } : scope === "group" ? { groupId: targetId } : {};
-      // Save the minimum floor BEFORE the wake interval so lowering the floor and interval together succeeds cleanly.
+      // Only write WAKE_MIN_MINUTES_SETTING when edited OR when an org admin explicitly lowers the org interval below the current floor.
       const parsedMin = Number(minMinutes);
-      if (Number.isInteger(parsedMin) && parsedMin >= 1 && parsedMin <= 1440) {
+      const parsedLoadedMin = Number(loadedMinMinutes);
+      const minEdited = minMinutes !== loadedMinMinutes;
+      const shouldAlignOrgFloor = scope === "organization" && !minEdited && Number.isInteger(parsedLoadedMin) && parsedMinutes < parsedLoadedMin;
+      const floorToWrite = minEdited ? parsedMin : (shouldAlignOrgFloor ? parsedMinutes : undefined);
+      if (floorToWrite !== undefined && Number.isInteger(floorToWrite) && floorToWrite >= 1 && floorToWrite <= 1440) {
         await callCapability("admin.setting.change", {
           key: WAKE_MIN_MINUTES_SETTING,
           ...targetArgs,
-          value: parsedMin,
+          value: floorToWrite,
           expectedVersion: versions[WAKE_MIN_MINUTES_SETTING] ?? 0,
+        });
+      }
+      // Clear any same-scope legacy schedule override so WakeCadencePanel works seamlessly with #/admin/copilot.
+      if (scheduleHasOwn) {
+        await callCapability("admin.setting.change", {
+          key: WAKE_SCHEDULE_SETTING,
+          ...targetArgs,
+          expectedVersion: versions[WAKE_SCHEDULE_SETTING] ?? 0,
         });
       }
       await callCapability("admin.setting.change", {
@@ -520,7 +568,7 @@ function WakeCadencePanel() {
         value: parsedMinutes,
         expectedVersion: versions[WAKE_MINUTES_SETTING] ?? 0,
       });
-      if (scope === "organization" && Number.isInteger(parsedConcurrency) && parsedConcurrency >= 1 && parsedConcurrency <= 64) {
+      if (scope === "organization" && concurrency !== loadedConcurrency && Number.isInteger(parsedConcurrency) && parsedConcurrency >= 1 && parsedConcurrency <= 64) {
         await callCapability("admin.setting.change", {
           key: WAKE_CONCURRENCY_SETTING,
           value: parsedConcurrency,

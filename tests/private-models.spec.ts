@@ -92,7 +92,7 @@ test("self-hosted services/llm connection discovers models, runs fast and privat
     await page.getByRole("button", { name: `Change ${roleName}` }).click();
     const editRole = page.getByRole("dialog", { name: `Change ${roleName}` });
     await editRole.getByLabel("Primary model").selectOption({ label: `${model} · Local LLM` });
-    await editRole.getByRole("button", { name: "Confirm and save" }).click();
+    await editRole.getByRole("button", { name: "Save immediately" }).click();
     await expect(editRole).toBeHidden();
   }
   await tab(page, "Features").click();

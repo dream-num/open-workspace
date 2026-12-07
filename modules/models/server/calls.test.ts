@@ -835,3 +835,121 @@ test("queued model call polling stops cleanly when an in-flight tasks.get resolv
     await rawTasks.stop();
   }
 });
+
+test("Part M.7 live calls evaluate minConfidence specialist fallback, forward taskId/processId/stepName traces, and enforce constraint refusals", async () => {
+  const repository = memoryModels();
+  const secrets = sealedSecrets(memoryConfig(), randomBytes(32));
+  const rawTasks = createTasks({ repository: memoryTasks() });
+  const traces: Array<{ taskId?: string; processId?: string; stepName?: string; modelId: string; status: string; fallbackUsed: boolean }> = [];
+  const fallbacks: Array<{ taskId?: string; primaryModel: { model: string }; fallbackModel: { model: string }; reason: string }> = [];
+  let constraintBlock = false;
+  const calls = createCalls({
+    repository,
+    secrets,
+    tasks: rawTasks,
+    uses,
+    runsQueues: true,
+    pollMs: 10,
+    resolveBinding: async (_workspace, _useId, _caller, hints) => {
+      if (constraintBlock) {
+        return { source: "none", roleKind: "chat", followsRole: false, fallbacks: [], constraintReason: "violates privateOnly constraint" };
+      }
+      if (hints?.flowStepModel) {
+        return {
+          source: "flow_step", roleKind: "chat", followsRole: false,
+          primary: hints.flowStepModel, fallbacks: [{ connection: "c1", model: "main-v1" }],
+          ...(hints.taskId ? { taskId: hints.taskId } : {}),
+        };
+      }
+      if (hints?.taskId === "task-specialist") {
+        return {
+          source: "task_override", roleKind: "chat", followsRole: false,
+          primary: { connection: "c1", model: "specialist-v1" },
+          fallbacks: [{ connection: "c1", model: "main-v1" }],
+          taskId: "task-specialist",
+          minConfidence: 0.8,
+        };
+      }
+      return { source: "role", roleKind: "chat", followsRole: true, primary: { connection: "c1", model: "main-v1" }, fallbacks: [] };
+    },
+    onCallTrace: async (tr) => {
+      traces.push({
+        ...(tr.taskId ? { taskId: tr.taskId } : {}),
+        ...(tr.processId ? { processId: tr.processId } : {}),
+        ...(tr.stepName ? { stepName: tr.stepName } : {}),
+        modelId: tr.modelId,
+        status: tr.status,
+        fallbackUsed: tr.fallbackUsed,
+      });
+    },
+    onFallbackSucceeded: async (fb) => {
+      fallbacks.push({
+        ...(fb.taskId ? { taskId: fb.taskId } : {}),
+        primaryModel: fb.primaryModel,
+        fallbackModel: fb.fallbackModel,
+        reason: fb.reason,
+      });
+    },
+    providerFor: () => ({
+      async listModels() { return []; },
+      async embed() { return { embeddings: [] }; },
+      async generate(model) {
+        if (model === "specialist-v1") {
+          const payload = { route: "unknown", confidence: 0.35 };
+          return { text: JSON.stringify(payload), output: payload, toolCalls: [], finish: "stop" as const, usage: { inputTokens: 10, outputTokens: 10 } };
+        }
+        return { text: `answered-by:${model}`, toolCalls: [], finish: "stop" as const, usage: { inputTokens: 12, outputTokens: 8 } };
+      },
+    }),
+  });
+  const connection: ModelConnection = {
+    id: "c1", name: "Local", preset: "openai-compatible", address: stub.url, keyRef: await secrets.write("stub-key-for-tests"), private: true,
+    limits: { concurrency: 2, timeoutMs: 10_000 }, enabled: true, version: 1, createdAt: 1, changedAt: 1, changedBy: "ada",
+  };
+  await repository.putConnection(connection);
+  for (const model of ["main-v1", "specialist-v1", "step-v1"]) {
+    await repository.putModel({ connection: "c1", model, name: model, capabilities: ["chat", "structured-output"], corrected: false, enabled: true });
+  }
+  await repository.putUse({ workspace: "default", use: "minutes.summary", enabled: true, model: { connection: "c1", model: "main-v1" }, fallbacks: [], version: 1, changedAt: 1, changedBy: "ada" });
+  calls.queue(connection);
+  rawTasks.start(10);
+  try {
+    // 1. Specialist returns confidence 0.35 < 0.8 -> falls back to main-v1 and notifies onFallbackSucceeded + traces carry taskId/processId/stepName!
+    const fallbackAns = await calls.service.generate({
+      ...ask("Route this invoice"),
+      taskId: "task-specialist",
+      processId: "proc-expense",
+      stepName: "classify_expense",
+    }, context);
+    assert.equal(fallbackAns.text, "answered-by:main-v1");
+    assert.equal(fallbacks.length, 1);
+    assert.equal(fallbacks[0]!.taskId, "task-specialist");
+    assert.equal(fallbacks[0]!.primaryModel.model, "specialist-v1");
+    assert.equal(fallbacks[0]!.fallbackModel.model, "main-v1");
+    assert.match(fallbacks[0]!.reason, /minConfidence/);
+    const fbTrace = traces.find((tr) => tr.modelId === "main-v1" && tr.fallbackUsed);
+    assert.ok(fbTrace, "Fallback trace must be recorded");
+    assert.equal(fbTrace!.taskId, "task-specialist");
+    assert.equal(fbTrace!.processId, "proc-expense");
+    assert.equal(fbTrace!.stepName, "classify_expense");
+
+    // 2. Explicit flowStepModel takes top precedence
+    const stepAns = await calls.service.generate({
+      ...ask("Step override"),
+      flowStepModel: { connection: "c1", model: "step-v1" },
+      processId: "proc-expense",
+      stepName: "step_override",
+    }, context);
+    assert.equal(stepAns.text, "answered-by:step-v1");
+    assert.ok(traces.some((tr) => tr.modelId === "step-v1" && tr.stepName === "step_override"));
+
+    // 3. Constraint violation fails closed with forbidden (`detail.state === "policy"`)
+    constraintBlock = true;
+    await assert.rejects(
+      () => calls.service.generate({ ...ask("Blocked by privateOnly"), taskId: "task-specialist" }, context),
+      (err: unknown) => err instanceof WorkspaceError && err.code === "forbidden" && /privateOnly/.test(err.message),
+    );
+  } finally {
+    await rawTasks.stop();
+  }
+});

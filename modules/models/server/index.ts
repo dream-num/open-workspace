@@ -1,17 +1,19 @@
 import { allowanceCapabilitiesOf, allowanceLimitFor } from "./allowances.ts";
-import { combinedPolicy, limitsForCall, organizationPolicy, policyKeys, policySettings, refOfKey, withPrivateConnections } from "./policy.ts";
+import { budgetOf, combinedPolicy, limitsForCall, monthStart, organizationPolicy, policyKeys, policySettings, refOfKey, withPrivateConnections } from "./policy.ts";
 import { policyCapabilitiesOf, policyEvents, tellPolicyChanges } from "./policies.ts";
 import { translateSettings } from "@open-workspace/core/configuration";
+import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import { learningEvents } from "@open-workspace/core/learning";
 import { processOpsEvents } from "@open-workspace/core/process-ops";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
-import { EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
+import { AIOPS_MODELS_HEALTH_PORT, EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { LEARNING_CAPTURE, LEARNING_GOVERNANCE, LEARNING_S3_UPLOADER, ONTOLOGY_INFO } from "@open-workspace/server-core/learning";
+import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODEL_ROLES_PORT, MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -19,6 +21,7 @@ import { ATTENTION_METRICS_PORT, NOTIFICATIONS } from "@open-workspace/server-co
 import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
+import { SKILLS } from "@open-workspace/server-core/skills";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { TASKS } from "@open-workspace/server-core/tasks";
@@ -55,8 +58,8 @@ export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG],
-    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
-    provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT],
+    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, LOCALIZATION, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
+    provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT, AIOPS_MODELS_HEALTH_PORT],
     events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents, ...processOpsEvents],
     configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings, ...processOpsSettings], { "zh-CN": settingsZhCN }),
     // The module's own use: the fast text model that tidies what was said, where an organization turned that on (V5).
@@ -219,7 +222,12 @@ export const models: ServerModule = {
         "models.provider.degraded.body": "用途 {use} 的模型服务商暂不可用（{reason}），工作区已平稳降级为仅规则例程。",
       },
     });
-    let evaluateModelRef: ((ref: { connection: string; model: string }, input: Parameters<typeof calls.evaluateModel>[1], caller: Parameters<typeof calls.evaluateModel>[2]) => ReturnType<typeof calls.evaluateModel>) | undefined;
+    let evaluateModelRef: ((
+      ref: { connection: string; model: string },
+      input: Parameters<typeof calls.evaluateModel>[1],
+      caller: Parameters<typeof calls.evaluateModel>[2],
+      evalOptions?: Parameters<typeof calls.evaluateModel>[3],
+    ) => ReturnType<typeof calls.evaluateModel>) | undefined;
     const declaredFeatureMap = declaredFeatures(modules);
     const roles = createRoles({
       repository,
@@ -277,8 +285,10 @@ export const models: ServerModule = {
       capturePort: learning.capturePort,
       attentionMetrics: () => services.find(ATTENTION_METRICS_PORT),
       emergencyStop: () => services.find(EMERGENCY_STOP_PORT),
+      skills: () => services.find(SKILLS),
+      capabilitiesRegistry: () => services.find(CAPABILITIES),
       declaredUses: uses,
-      evaluateModel: (ref, input, caller) => evaluateModelRef!(ref, input, caller),
+      evaluateModel: (ref, input, caller, evalOptions) => evaluateModelRef!(ref, input, caller, evalOptions),
       ...(now ? { now } : {}),
     });
     const learningLoop = createLearningLoopService({
@@ -294,6 +304,7 @@ export const models: ServerModule = {
       capabilitiesRegistry: () => services.find(CAPABILITIES),
       capturePort: learning.capturePort,
       emergencyStop: () => services.find(EMERGENCY_STOP_PORT),
+      localization: services.find(LOCALIZATION),
       ...(now ? { now } : {}),
     });
     // The organization's policy (A2) beside voice input's own (V1): the first refusal holds, every warning is told.
@@ -302,7 +313,7 @@ export const models: ServerModule = {
     let featureRefusal: (use: DeclaredUse, workspace: string) => Promise<string | undefined> = async () => undefined;
     const calls = createCalls({
       repository, secrets, tasks, uses, runsQueues: config.worker !== "off", policy, audit, ...(now ? { now } : {}),
-      resolveBinding: (workspace, useId, caller) => roles.resolveBindingForCall(workspace, useId, caller),
+      resolveBinding: (workspace, useId, caller, hints) => processOps.resolveBindingForCall(workspace, useId, caller, hints),
       rollout: (use, caller) => learning.resolveRollout(use, caller),
       onCallTrace: async (trace) => { await processOps.recordCallTrace(trace); },
       onFallbackSucceeded: async (fallback) => { await processOps.handleModelFallback(fallback); },
@@ -332,6 +343,55 @@ export const models: ServerModule = {
     const speech = reading({ models: calls.service, uses, configuration });
     const voice = serveVoice(context, { calls, uses, repository, configuration, audit, tidies: tidy.on });
     services.provide(MODELS, calls.service);
+    // Periodic Part M.5 automated guardrail evaluator (skipped when worker is off or Emergency Stop is active).
+    let guardrailRunning = false;
+    const guardrailTimer = config.worker !== "off"
+      ? setInterval(() => {
+        if (guardrailRunning) return;
+        guardrailRunning = true;
+        void processOps.checkAllActiveRollouts()
+          .catch(() => undefined)
+          .finally(() => { guardrailRunning = false; });
+      }, 60_000)
+      : undefined;
+    guardrailTimer?.unref();
+    services.provide(AIOPS_MODELS_HEALTH_PORT, {
+      async health(workspace: string, nowMs: number) {
+        const month = monthStart(nowMs);
+        const sysCtx = {
+          workspace,
+          role: "owner" as const,
+          actor: SYSTEM_ACTOR,
+          scopes: ["read"],
+          channel: "automation" as const,
+          requestId: `aiops-models-health-${nowMs}`,
+        };
+        const [budget, lines, connections, degradedTraces] = await Promise.all([
+          budgetOf(configuration, repository, sysCtx, nowMs),
+          repository.spentByMeter(workspace, month),
+          repository.connections(),
+          processOpsRepo.listCallTraces(workspace, { status: "degraded_rules_only", from: nowMs - 3_600_000, limit: 20 }),
+        ]);
+        const spentMicros = Object.values(lines).reduce((sum, micros) => sum + micros, 0);
+        const limitMicros = budget.limitMicros;
+        const usageRatio = limitMicros !== undefined && limitMicros > 0
+          ? Number((spentMicros / limitMicros).toFixed(4))
+          : undefined;
+        const enabledConnections = connections.filter((c) => c.enabled);
+        const unhealthyConnectionIds = enabledConnections
+          .filter((c) => c.health && c.health.ok === false)
+          .map((c) => c.id);
+        const degradedProviders = unhealthyConnectionIds.length + (degradedTraces.length > 0 && unhealthyConnectionIds.length === 0 ? 1 : 0);
+        return {
+          spentMicros,
+          ...(limitMicros !== undefined ? { limitMicros } : {}),
+          ...(usageRatio !== undefined ? { usageRatio } : {}),
+          degradedProviders,
+          totalConnections: enabledConnections.length,
+          unhealthyConnectionIds,
+        };
+      },
+    });
     // Each connection's queue is there before a task of it is taken, also one left over from before a restart.
     // Features are introduced before anything is served, followed by Part R's one-time use-to-role reconciliation.
     const ready = repository.connections()
@@ -353,7 +413,10 @@ export const models: ServerModule = {
         ...processOps.capabilities,
         ...learningLoop.capabilities,
       ],
-      close: () => voice.close(),
+      close: () => {
+        if (guardrailTimer) clearInterval(guardrailTimer);
+        voice.close();
+      },
     }));
   },
 };

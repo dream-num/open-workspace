@@ -1,13 +1,16 @@
 import { useSyncExternalStore } from "react";
-import { subscribeAttentionChanged } from "@open-workspace/client-core/attention";
+import { openAttentionDetail, subscribeAttentionChanged } from "@open-workspace/client-core/attention";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import {
   ATTENTION_LIVE_EVENTS,
   safeAttentionHref,
   type AttentionDecidedVia,
   type AttentionItemView,
+  type AttentionKindDeclaration,
   type AttentionLevel,
+  type AttentionMetricsResponse,
   type AttentionNextCardResponse,
+  type AttentionP0CapAlertView,
   type AttentionPreferencesView,
 } from "@open-workspace/core/attention";
 import { notificationAlert, type DeviceView, type NotificationPage, type NotificationPreferences, type NotificationView } from "@open-workspace/core/notification";
@@ -52,6 +55,13 @@ export const updateAttentionPreferences = (patch: Partial<{
   delegateUserId: string | null;
 }>) => callCapability<AttentionPreferencesView>("notifications.attention.preferences.update", patch);
 export const buildAttentionDigest = () => callCapability<{ digestId?: string; itemCount: number; mailed: boolean }>("notifications.attention.digest", {});
+export const listAttentionKinds = () => callCapability<{ kinds: AttentionKindDeclaration[] }>("notifications.attention.kinds", {});
+export const getAttentionMetrics = (input: { from?: number; to?: number; departmentId?: string; kind?: string } = {}) =>
+  callCapability<AttentionMetricsResponse>("notifications.attention.metrics", input);
+export const listP0CapAlerts = (input: { unacknowledgedOnly?: boolean; limit?: number } = {}) =>
+  callCapability<AttentionP0CapAlertView[]>("notifications.attention.capalerts", input);
+export const ackP0CapAlert = (id: string) => callCapability<AttentionP0CapAlertView>("notifications.attention.capalert.ack", { id });
+export const sweepAttention = () => callCapability<{ repushed: number; escalatedToDelegate: number; wokenFromSnooze: number; expired: number }>("notifications.attention.sweep", {});
 
 /** The events of a person's own notifications and unified attention items, as the live channel carries them (K2, Part K). */
 export const liveTypes = [
@@ -101,7 +111,7 @@ export const addressOf = (notification: Pick<NotificationView, "link">) => safeA
 const desktopNotified = new Set<string>();
 
 /** Shows a notification on the desktop when allowed in this browser, deduplicated across Bell and AttentionCard. */
-export async function showOnDesktop(notification: Pick<NotificationView, "id" | "title" | "body" | "link" | "personalAgent">) {
+export async function showOnDesktop(notification: Pick<NotificationView, "id" | "title" | "body" | "link" | "personalAgent"> & { decision?: boolean }) {
   if (desktopState() !== "on") return;
   if (desktopNotified.has(notification.id)) return;
   if (desktopNotified.size > 500) desktopNotified.clear();
@@ -123,6 +133,10 @@ export async function showOnDesktop(notification: Pick<NotificationView, "id" | 
   shown.onclick = () => {
     window.focus();
     shown.close();
+    if (notification.decision) {
+      openAttentionDetail(notification.id);
+      return;
+    }
     void mark({ ids: [notification.id] }).then(refresh, refresh);
     window.location.assign(addressOf(notification));
   };

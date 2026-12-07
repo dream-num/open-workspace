@@ -999,4 +999,8 @@ export default {
   "identity.scim.bearerTokenLabel": "SCIM Bearer 令牌",
   "identity.scim.revokeTitle": "吊销 {name}？",
   "identity.scim.revokeNotice": "吊销 {name} 后，使用该令牌的所有 SCIM 2.0 请求将被立即拒绝。",
+  "identity.scim.deptOwnershipHeading": "部门树管理归属",
+  "identity.scim.deptOwnershipLead": "在存在有效 SCIM 令牌的情况下启用后，入站 SCIM 同步将成为部门树的唯一来源，管理员手动创建、修改、移动和归档部门将被阻止。",
+  "identity.scim.ownsDepartmentTreeLabel": "由 SCIM 管理部门树",
+  "identity.scim.ownsDepartmentTreeNeedsToken": "在下方配置至少一个有效的 SCIM Bearer 令牌后，该锁定即刻生效。",
 };

@@ -63,6 +63,7 @@ export interface ReleaseTaskOverrideConfig {
   taskId: string;
   useId: string;
   departmentId?: string;
+  groupId?: string;
   model: ModelRefContract;
   fallback?: ModelRefContract;
   constraints?: TaskBindingConstraints;
@@ -177,11 +178,20 @@ export interface ReleaseReplayRecord {
 
 export interface RolloutGuardrails {
   processSlug?: string;
+  // All 6 M.2 process outcome metrics
   minFirstPassYield?: number;
   maxCycleTimeMs?: number;
   maxOverdueShare?: number;
+  maxCostPerCaseUsd?: number;
+  minSatisfactionScore?: number;
+  minCasesPerPersonPerWeek?: number;
+  // All 6 K.9 attention metrics
   maxAttentionP0PerPersonPerDay?: number;
   maxDiscardRate?: number;
+  maxTimeToDecisionMs?: number;
+  minCardConfirmRate?: number;
+  maxEscalationRate?: number;
+  minDetailOpenRate?: number;
 }
 
 export interface ReleaseAbConfig {
@@ -755,6 +765,22 @@ export const processOpsEvents: EventDefinition[] = [
         action: { enum: ["registered", "evaluated", "promoted", "exported", "retired"] },
         status: { enum: [...TRAINED_ASSET_STATUSES] },
         passed: { type: "boolean" },
+      },
+    },
+  },
+  {
+    type: "models.provider.degraded",
+    version: 1,
+    resource: "models.use",
+    description: "All configured model providers for a declared use failed and the workspace degraded cleanly to rules-only mode (M.8).",
+    data: {
+      type: "object",
+      additionalProperties: false,
+      required: ["useId", "reason", "degradedTo"],
+      properties: {
+        useId: { type: "string", description: "Declared model use that degraded." },
+        reason: { type: "string", description: "Provider failure reason." },
+        degradedTo: { enum: ["rules_only"], description: "Fallback operating mode." },
       },
     },
   },

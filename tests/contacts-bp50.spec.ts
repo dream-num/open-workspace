@@ -89,10 +89,19 @@ test("BP50: Contacts tabs, Other contacts, shared external, browsable Directory,
     await expect(page.getByText("Acme Support Desk")).toBeVisible();
     await expect(page.getByText("support@acme.example")).toBeVisible();
 
-    // 6. Directory tab: verify org member + department filter + PersonName rich hover card!
+    // 6. Directory tab: verify org member + department filter + "and below" toggle + PersonName rich hover card!
     await page.getByRole("button", { name: "Directory" }).click();
     await expect(page.getByRole("heading", { name: "Directory", exact: true })).toBeVisible();
-    await expect(page.getByLabel("Department")).toBeVisible();
+    const deptSelect = page.getByLabel("Department");
+    await expect(deptSelect).toBeVisible();
+    await deptSelect.selectOption({ label: "/Engineering" });
+    const andBelow = page.getByLabel("and below");
+    await expect(andBelow).toBeVisible();
+    await expect(andBelow).toBeChecked();
+    await andBelow.uncheck();
+    await expect(andBelow).not.toBeChecked();
+    await andBelow.check();
+    await deptSelect.selectOption("");
     const personTrigger = page.locator(".ct-dir-row .pc-trigger").first();
     await expect(personTrigger).toBeVisible();
     await personTrigger.focus();

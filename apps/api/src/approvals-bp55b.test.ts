@@ -11,6 +11,7 @@ import {
   type ApprovalTemplateView,
 } from "@open-workspace/core/approvals";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { COLLABORATION, type Collaboration } from "@open-workspace/office-server/collaboration";
 import { APPROVAL_CARD_ACTIONS, type ApprovalCardActionsPort } from "@open-workspace/server-core/approvals";
 import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -40,6 +41,7 @@ async function setup(context: TestContext, engine: Engine) {
   let registry!: CapabilityRegistry;
   let cardActions!: ApprovalCardActionsPort;
   let agentAccounts!: AgentAccounts;
+  let collaboration!: Collaboration;
 
   const observer: ServerModule = {
     manifest: {
@@ -48,6 +50,7 @@ async function setup(context: TestContext, engine: Engine) {
       platform: 1,
       optional: [
         CAPABILITIES,
+        { ...COLLABORATION, lookup: "on-use" },
         { ...APPROVAL_CARD_ACTIONS, lookup: "on-use" },
         { ...AGENT_ACCOUNTS, lookup: "on-use" },
       ],
@@ -80,6 +83,7 @@ async function setup(context: TestContext, engine: Engine) {
   }, modules);
   cardActions = servicesRef!.find<ApprovalCardActionsPort>(APPROVAL_CARD_ACTIONS)!;
   agentAccounts = servicesRef!.find<AgentAccounts>(AGENT_ACCOUNTS)!;
+  collaboration = servicesRef!.find<Collaboration>(COLLABORATION)!;
 
   const { call, capability, database, mcp } = server;
 
@@ -172,7 +176,7 @@ async function setup(context: TestContext, engine: Engine) {
   };
 
   return {
-    server, ok, capability, mcp, database, registry, cardActions, agentAccounts, outboxTypes,
+    server, ok, capability, mcp, database, registry, cardActions, agentAccounts, collaboration, outboxTypes,
     orgId, ada, adaId, grace, linus, carol, bob, eve, frank, gus,
     engDeptId: engDept.id,
     finDeptId: finDept.id,
@@ -680,7 +684,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: BP55 Step 2 security & correctness regressions (Findings #1-#14)`, async (t) => {
     const fx = await setup(t, engine);
     const {
-      server, ok, capability, mcp, database, registry, cardActions,
+      server, ok, capability, mcp, database, registry, cardActions, collaboration,
       orgId, ada, adaId, grace, linus, carol, bob, eve, frank, gus,
       engDeptId, finDeptId, finRoleId, procRoleId,
     } = fx;
@@ -917,6 +921,118 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }, ada)).status,
       403,
       "Deleting a table containing read-only synced approval records MUST be refused with 403",
+    );
+
+    // Live WebSocket collaboration (`apply-base-json1`) MUST ALSO refuse mutating or deleting synced approval reporting rows!
+    const adaCollabCtx: ExecutionContext = {
+      workspace: orgId,
+      role: "owner",
+      actor: { id: adaId, name: "Ada Lovelace", kind: "person" },
+      scopes: ["read", "write", "admin"],
+      channel: "page",
+      requestId: randomUUID(),
+    };
+    const adaCollabCaller = { workspace: orgId, user: adaId, context: adaCollabCtx };
+    const openedBase = await collaboration.open(adaCollabCaller, existingBase.id);
+    const snapBase = await collaboration.read(adaCollabCaller, existingBase.id);
+    const syncedTableSnap = (snapBase.snapshot as {
+      tables?: Record<string, { fieldOrder?: string[]; records?: Record<string, { values?: Record<string, unknown> }> }>;
+    }).tables?.[syncRes.tableId];
+    const targetFieldId = syncedTableSnap?.fieldOrder?.[0] ?? "fld0";
+    await assert.rejects(
+      () => collaboration.submit(
+        adaCollabCaller,
+        existingBase.id,
+        [{
+          id: "base.mutation.apply-base-json1",
+          params: {
+            unitId: existingBase.id,
+            op: [
+              "tables",
+              syncRes.tableId,
+              ["records", lockedRecId, "values", targetFieldId, { r: "old", i: "Collab tampered approval row" }],
+            ],
+          },
+        }],
+        openedBase.revision,
+      ),
+      /locked|permission/i,
+      "Live collaboration apply-base-json1 MUST refuse editing synced approval reporting row",
+    );
+    await assert.rejects(
+      () => collaboration.submit(
+        adaCollabCaller,
+        existingBase.id,
+        [{
+          id: "base.mutation.apply-base-json1",
+          params: {
+            unitId: existingBase.id,
+            op: ["tables", syncRes.tableId, "cellData", "0", "0", { i: { v: "Collab cellData bypass", t: 1 } }],
+          },
+        }],
+        openedBase.revision,
+      ),
+      /locked|permission/i,
+      "Live collaboration apply-base-json1 MUST refuse raw cellData tamper on synced approval reporting table",
+    );
+
+    // Round 1 Finding #3: Second `approvals.reporting.sync` after status transition (`pending` -> `approved`)
+    // MUST succeed cleanly (trusted server sync skips ONLY approval locks), update the row to `approved`, AND keep it locked
+    // against direct `office.base.write` AND WebSocket `apply-base-json1` (even if `reportingBaseFileId` is later cleared)!
+    await ok("approvals.request.decide", { id: eurExpReq.id, decision: "approved", comment: "Approved for second sync" }, linus.headers);
+    const secondSyncRes = await ok<{ fileId: string; tableId: string; tableName: string; syncedCount: number; readOnlyLocked: boolean; lockedRecordIds: string[] }>(
+      "approvals.reporting.sync",
+      { templateId: negExpTpl.id, baseFileId: existingBase.id, tableName: "Audit Synced Claims" },
+      ada,
+    );
+    assert.equal(secondSyncRes.readOnlyLocked, true);
+    assert.ok(secondSyncRes.syncedCount >= 1);
+    const tableAfterSecondSync = await ok<{ records: { id: string; values: Record<string, unknown> }[] }>(
+      "office.base.read",
+      { id: existingBase.id, table: secondSyncRes.tableName },
+      ada,
+    );
+    const syncedRowAfter = tableAfterSecondSync.records.find((r) => r.id === lockedRecId);
+    assert.ok(syncedRowAfter, "previously synced approval row must still exist after second sync");
+    assert.equal(syncedRowAfter.values.Status, "approved", "second reporting sync MUST update Status from pending to approved");
+    assert.equal(
+      (await capability("office.base.write", {
+        id: existingBase.id,
+        table: secondSyncRes.tableName,
+        records: [{ id: lockedRecId, values: { Status: "declined" } }],
+      }, ada)).status,
+      403,
+      "Synced approval row MUST remain locked against office.base.write after second sync",
+    );
+    const reopenedAfterSecondSync = await collaboration.open(adaCollabCaller, existingBase.id);
+    await assert.rejects(
+      () => collaboration.submit(
+        adaCollabCaller,
+        existingBase.id,
+        [{
+          id: "base.mutation.apply-base-json1",
+          params: {
+            unitId: existingBase.id,
+            op: ["tables", secondSyncRes.tableId, ["records", lockedRecId, "values", targetFieldId, { r: "old", i: "Tamper after 2nd sync" }]],
+          },
+        }],
+        reopenedAfterSecondSync.revision,
+      ),
+      /locked|permission/i,
+      "Synced approval row MUST remain locked against apply-base-json1 after second sync",
+    );
+    // Clearing reportingBaseFileId on template MUST NOT drop locks on previously synced Base rows!
+    const storedNegTpl = await database.approvals.getTemplate(orgId, negExpTpl.id);
+    assert.ok(storedNegTpl);
+    await database.approvals.putTemplate({ ...storedNegTpl, reportingBaseFileId: null });
+    assert.equal(
+      (await capability("office.base.write", {
+        id: existingBase.id,
+        table: secondSyncRes.tableName,
+        records: [{ id: lockedRecId, values: { Status: "tampered_after_unbind" } }],
+      }, ada)).status,
+      403,
+      "Clearing template.reportingBaseFileId MUST NOT release locks on previously synced reporting rows",
     );
 
     // -------------------------------------------------------------------------
@@ -1324,5 +1440,365 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Direct execution by service account MUST be refused!
     const svcCallRes = await capability("approvals.hub.list", { view: "all" }, svcHeaders);
     assert.ok(svcCallRes.status === 501 || svcCallRes.status === 403, `Expected service account refusal, got ${svcCallRes.status}`);
+
+    // -------------------------------------------------------------------------
+    // Owner Decision A4 Upgrade #1: Unified BP56 19-Question-Type + Multi-Section Branched Approval Form!
+    const richFormTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "rich-19-type-branched-approval",
+      name: "Rich 19-Type Branched Approval",
+      formSchema: {
+        amountFieldId: "items",
+        currencyFieldId: "currency",
+        defaultCurrency: "USD",
+        sections: [
+          { id: "sec-main", title: "Request Overview", order: 0 },
+          { id: "sec-software", title: "Software Security Review", order: 1, nextAction: { kind: "goto", sectionId: "sec-budget" } },
+          { id: "sec-hardware", title: "Hardware Shipping", order: 2, nextAction: { kind: "goto", sectionId: "sec-budget" } },
+          { id: "sec-budget", title: "Budget & Sign-Off", order: 3, nextAction: { kind: "submit" } },
+        ],
+        fields: [
+          {
+            id: "ticketCode",
+            label: "Ticket Code",
+            type: "short_answer",
+            sectionId: "sec-main",
+            required: true,
+            validation: { pattern: "^[A-Z]{2}-[0-9]{4}$", patternMessage: "Use format AB-1234." },
+          },
+          {
+            id: "purchaseType",
+            label: "Purchase Type",
+            type: "multiple_choice",
+            sectionId: "sec-main",
+            required: true,
+            options: [
+              { id: "opt-sw", label: "Software", branch: { kind: "goto", sectionId: "sec-software" } },
+              { id: "opt-hw", label: "Hardware", branch: { kind: "goto", sectionId: "sec-hardware" } },
+            ],
+          },
+          {
+            id: "riskScale",
+            label: "Security Risk Level",
+            type: "linear_scale",
+            sectionId: "sec-software",
+            required: true,
+            scaleMin: 1,
+            scaleMax: 5,
+          },
+          {
+            id: "complianceMatrix",
+            label: "Compliance Checklist",
+            type: "multiple_choice_grid",
+            sectionId: "sec-software",
+            required: true,
+            gridRows: [{ id: "r1", label: "SOC2" }, { id: "r2", label: "GDPR" }],
+            gridColumns: [{ id: "c1", label: "Verified" }, { id: "c2", label: "Pending" }],
+            validation: { requireOnePerRow: true },
+          },
+          {
+            id: "shippingAddress",
+            label: "Shipping Address",
+            type: "paragraph",
+            sectionId: "sec-hardware",
+            required: true,
+          },
+          {
+            id: "urgencyRating",
+            label: "Urgency Rating",
+            type: "rating",
+            sectionId: "sec-budget",
+            required: true,
+            ratingMax: 5,
+          },
+          {
+            id: "currency",
+            label: "Currency",
+            type: "dropdown",
+            sectionId: "sec-budget",
+            options: ["USD", "EUR"],
+            defaultValue: "USD",
+          },
+          {
+            id: "items",
+            label: "Line Items",
+            type: "line_items",
+            sectionId: "sec-budget",
+            required: true,
+          },
+        ],
+      },
+      chainSpec: {
+        nodes: [
+          { id: "step-mgr", kind: "step", label: "Manager Check", mode: "any_one", target: { kind: "users", userIds: [linus.id] } },
+          {
+            id: "branch-tier",
+            kind: "branch",
+            label: "Amount Routing",
+            branches: [
+              {
+                id: "tier-high",
+                label: "High value (> 3000)",
+                when: { kind: "leaf", field: "amount", op: "gt", value: 3000 },
+                steps: [
+                  { id: "step-vp", kind: "step", label: "VP Finance Sign-Off", mode: "any_one", target: { kind: "users", userIds: [carol.id] } },
+                ],
+              },
+            ],
+            defaultSteps: [],
+          },
+        ],
+      },
+      publish: true,
+    }, ada);
+    assert.ok(richFormTpl.flowId, "Published approval template MUST be bound to a compiled backing Flow");
+
+    // Shared validator rejects invalid regex on short_answer!
+    const badRegexRes = await capability("approvals.request.create", {
+      templateId: richFormTpl.id,
+      formValues: {
+        ticketCode: "bad-code",
+        purchaseType: "Software",
+        riskScale: 3,
+        complianceMatrix: { r1: "c1", r2: "c1" },
+        urgencyRating: 4,
+        currency: "USD",
+        items: [{ description: "License", amount: 4200 }],
+      },
+    }, grace.headers);
+    assert.equal(badRegexRes.status, 412, "Shared BP56 validator MUST reject invalid regex pattern on approval form");
+
+    // Shared validator evaluates section branching: choosing "Software" skips required "shippingAddress" in sec-hardware!
+    const richReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: richFormTpl.id,
+      title: "SaaS Enterprise Renewal",
+      formValues: {
+        ticketCode: "SW-4200",
+        purchaseType: "Software",
+        riskScale: 2,
+        complianceMatrix: { r1: "c1", r2: "c1" },
+        urgencyRating: 4,
+        currency: "USD",
+        items: [{ description: "Annual SaaS Seat Pack", quantity: 2, unitPrice: 2100 }],
+      },
+    }, grace.headers);
+    assert.equal((richReq.formValues.items as { total: number }).total, 4200, "Line-item total MUST be server-computed cleanly");
+    assert.equal(richReq.steps.length, 2, "Conditional branch amount > 3000 MUST expand 2 approval steps (Manager + VP Finance)");
+
+    // -------------------------------------------------------------------------
+    // Owner Decision A4 Upgrade #2: Approval Chains Execute on the REAL Flows Engine Runner!
+    assert.ok(richReq.flowId, "Approval request detail MUST expose real backing flowId");
+    assert.ok(richReq.flowRunId, "Approval request detail MUST expose real Flows engine flowRunId");
+
+    const waitForFlowRun = async (runId: string, predicate: (run: { state: string }) => boolean | Promise<boolean>, label: string) => {
+      const deadline = Date.now() + 8000;
+      let latest = await database.automation.documentRun(orgId, runId);
+      while (Date.now() < deadline) {
+        if (latest && (await predicate(latest))) return latest;
+        await new Promise((r) => setTimeout(r, 40));
+        latest = await database.automation.documentRun(orgId, runId);
+      }
+      assert.fail(`Timed out waiting for Flow run ${runId} (${label}); last state=${latest?.state}, error=${JSON.stringify(latest?.error)}`);
+    };
+
+    // 1. Flow run starts and pauses cleanly in `waiting` state at Step 1 (Manager Check)!
+    assert.ok(richReq.flowId?.startsWith("approval-flow:"), "Compiled approval template flow MUST be internal repository-backed, never a user-shareable Drive file");
+    const runAtStep1 = await waitForFlowRun(richReq.flowRunId!, (r) => r.state === "waiting", "waiting at step 1");
+    assert.equal(runAtStep1.flow, richReq.flowId);
+
+    // Round 1 Finding #1: Private approval Flow runs MUST NEVER leak or be cancellable/resumable via generic Flows APIs
+    // (for removed/current template admins, Drive readers, waiting Step 2 approvers, or outsiders)!
+    for (const caller of [ada, bob.headers, carol.headers, linus.headers, grace.headers]) {
+      assert.equal((await capability("automation.run.get", { id: richReq.flowRunId! }, caller)).status, 404, "automation.run.get MUST return 404 on approval Flow runs");
+      assert.equal((await capability("automation.run.cancel", { id: richReq.flowRunId! }, caller)).status, 404, "automation.run.cancel MUST return 404 on approval Flow runs");
+      assert.equal((await capability("automation.run.resume", { id: richReq.flowRunId! }, caller)).status, 404, "automation.run.resume MUST return 404 on approval Flow runs");
+      const listedRuns = await ok<{ id: string }[]>("automation.run.list", {}, caller);
+      assert.equal(listedRuns.some((r) => r.id === richReq.flowRunId), false, "automation.run.list MUST omit approval Flow runs");
+    }
+    const adminFlows = await ok<{ id: string }[]>("automation.admin.flow.list", {}, ada);
+    assert.equal(adminFlows.some((f) => f.id === richReq.flowId), false, "automation.admin.flow.list MUST exclude internal approval template flows");
+    const stepsAt1 = await database.automation.steps(richReq.flowRunId!);
+    assert.ok(
+      stepsAt1.some((s) => s.state === "waiting" && s.name.startsWith("wait_step_mgr")),
+      "Flows engine MUST be paused at the compiled wait_step_mgr step",
+    );
+    // Backing approval flow waits MUST NOT duplicate as separate "flow" items in approvals.hub.list!
+    const linusHub = await ok<{ items: ApprovalHubItem[] }>("approvals.hub.list", { view: "awaiting_me" }, linus.headers);
+    assert.equal(
+      linusHub.items.filter((i) => i.kind === "flow" && i.flowRunId === richReq.flowRunId).length,
+      0,
+      "Backing approval flow step MUST NOT duplicate as a separate kind=flow hub item",
+    );
+
+    // 2. Linus approves Step 1 -> Flows engine resumes, evaluates conditional switch (amount > 3000), and pauses at Step 2 (VP Finance)!
+    await ok("approvals.request.decide", { id: richReq.id, decision: "approved", comment: "LGTM" }, linus.headers);
+    const runAtStep2 = await waitForFlowRun(
+      richReq.flowRunId!,
+      async (r) => {
+        if (r.state !== "waiting") return false;
+        const st = await database.automation.steps(richReq.flowRunId!);
+        return st.some((s) => s.state === "waiting" && s.name.startsWith("wait_step_vp"));
+      },
+      "waiting at conditional branch step 2",
+    );
+    assert.equal(runAtStep2.state, "waiting");
+
+    // 3. Carol approves Step 2 -> Flows engine finishes the workflow run cleanly (`state === "done"`)!
+    const finalApproval = await ok<ApprovalRequestDetail>(
+      "approvals.request.decide",
+      { id: richReq.id, decision: "approved", comment: "VP Approved" },
+      carol.headers,
+    );
+    assert.equal(finalApproval.status, "approved");
+    const runDone = await waitForFlowRun(richReq.flowRunId!, (r) => r.state === "done", "completed flow run");
+    assert.equal(runDone.state, "done", "Real Flows engine run MUST reach state=done after final approval");
+    const finalFlowSteps = await database.automation.steps(richReq.flowRunId!);
+    assert.ok(
+      finalFlowSteps.some((s) => s.state === "done" && (s.output as { stepId?: string } | undefined)?.stepId === richReq.steps[0].id),
+      "Step 1 outcome MUST be persisted in Flow run step history",
+    );
+    assert.ok(
+      finalFlowSteps.some((s) => s.state === "done" && (s.output as { stepId?: string } | undefined)?.stepId === richReq.steps[1].id),
+      "Step 2 outcome MUST be persisted in Flow run step history",
+    );
+
+    // -------------------------------------------------------------------------
+    // Part K Attention Payload on Approval Notifications (P1 vs P0, Approve/Reject actions, secondLevelLinks)
+    const linusAttention = await ok<{
+      items: {
+        kind: string;
+        level: string;
+        decision: boolean;
+        resource?: { id: string };
+        actions?: { id: string; capability: string; input?: { id?: string; decision?: string } }[];
+        secondLevelLinks?: { kind: string; label: string; href: string }[];
+      }[];
+    }>("notifications.attention.list", { limit: 100 }, linus.headers);
+    const richAttn = linusAttention.items.find((item) => item.resource?.id === richReq.id && item.kind === "approvals.request.assigned");
+    assert.ok(richAttn, "Approval assignment MUST emit a structured Part K attention item with kind=approvals.request.assigned");
+    assert.equal(richAttn.level, "P1", "Regular 72h approval deadline MUST default to P1");
+    assert.equal(richAttn.decision, true);
+    assert.ok(
+      richAttn.actions?.some((a) => a.capability === "approvals.request.decide" && a.input?.decision === "approved") &&
+      richAttn.actions?.some((a) => a.capability === "approvals.request.decide" && a.input?.decision === "declined"),
+      "Attention item MUST expose Approve and Reject actions bound to approvals.request.decide",
+    );
+    assert.ok(
+      richAttn.secondLevelLinks?.some((l) => l.label === "Open the approval" && l.href === `/#/approvals/${richReq.id}`),
+      "Attention item MUST include Open the approval in secondLevelLinks",
+    );
+
+    // Due-today approval step MUST automatically elevate to P0!
+    const urgentTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "urgent-p0-attention",
+      name: "Urgent P0 Approval",
+      formSchema: { fields: [{ id: "title", label: "Title", type: "short_text", required: true }] },
+      chainSpec: { nodes: [{ id: "u1", kind: "step", label: "Immediate Sign-Off", mode: "any_one", target: { kind: "users", userIds: [linus.id] } }] },
+      timeoutConfig: { remindAfterHours: 0.0005, escalateAfterHours: 0.001, action: "escalate_template_admins" },
+      publish: true,
+    }, ada);
+    const urgentReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: urgentTpl.id,
+      formValues: { title: "Due Today Wire Release" },
+    }, grace.headers);
+    const linusUrgentAttn = await ok<{
+      items: { kind: string; level: string; resource?: { id: string } }[];
+    }>("notifications.attention.list", { limit: 100 }, linus.headers);
+    const p0Item = linusUrgentAttn.items.find((item) => item.resource?.id === urgentReq.id && item.kind === "approvals.request.assigned");
+    assert.ok(p0Item, "Due-today approval MUST emit Part K attention item");
+    assert.equal(p0Item.level, "P0", "Approval step due today/overdue MUST automatically elevate to P0");
+
+    // -------------------------------------------------------------------------
+    // Round 1 Finding #2: Multi-level DoA (`until_approval_limit` expanding `:doa:1` + `:doa:2`) AND dynamic
+    // `approvals.request.add_approver(after_current)` execute end-to-end on the REAL Flows engine runner!
+    const doaFlowTpl = await ok<ApprovalTemplateView>("approvals.template.create", {
+      slug: "purchase-doa-flows-runner",
+      name: "Purchase Request DoA on Flows",
+      formSchema: {
+        amountFieldId: "totalAmount",
+        currencyFieldId: "currency",
+        defaultCurrency: "USD",
+        fields: [
+          { id: "title", label: "Title", type: "short_text", required: true },
+          { id: "currency", label: "Currency", type: "dropdown", options: ["USD"], defaultValue: "USD" },
+          { id: "items", label: "Items", type: "line_items", totalFieldId: "totalAmount", required: true },
+          { id: "totalAmount", label: "Total", type: "currency" },
+        ],
+      },
+      chainSpec: {
+        nodes: [{
+          id: "doa-step",
+          kind: "step",
+          label: "DoA Manager Chain",
+          mode: "any_one",
+          target: { kind: "manager_chain", stopRule: { kind: "until_approval_limit", source: "manager_chain", maxLevels: 5, currency: "USD" } },
+        }],
+      },
+      publish: true,
+    }, ada);
+    // Grace submits $25,000 -> expands to Level 1 (Linus, limit 10k, `:doa:1`) -> Level 2 (Carol, limit 50k, `:doa:2`)!
+    const doaReq = await ok<ApprovalRequestDetail>("approvals.request.create", {
+      templateId: doaFlowTpl.id,
+      title: "GPU Cluster Purchase",
+      formValues: {
+        title: "GPU Cluster Purchase",
+        currency: "USD",
+        items: [{ description: "GPU Nodes", quantity: 5, unitPrice: 5000 }],
+        totalAmount: 1, // Tampered client total MUST be overwritten to 25000!
+      },
+    }, grace.headers);
+    assert.equal(doaReq.formValues.totalAmount, 25000);
+    assert.equal(doaReq.steps.length, 2, "DoA chain MUST expand 2 levels (Linus -> Carol)");
+    assert.ok(doaReq.flowRunId, "DoA request MUST start a real Flows engine run");
+
+    // 1. Flow run pauses in `waiting` at expanded Level 1 (Linus)!
+    await waitForFlowRun(doaReq.flowRunId!, (r) => r.state === "waiting", "DoA waiting at level 1");
+
+    // 2. Linus dynamically inserts Frank `after_current` BEFORE approving Level 1!
+    const withAdded = await ok<ApprovalRequestDetail>("approvals.approver.add", {
+      id: doaReq.id,
+      userId: frank.id,
+      position: "after_current",
+      label: "Security Architecture Review",
+      note: "Needs security review before CFO sign-off",
+    }, linus.headers);
+    assert.equal(withAdded.steps.length, 3);
+    const insertedStepId = withAdded.steps[1].id;
+
+    // 3. Linus approves Level 1 -> Flow run MUST stay `waiting` on inserted step (Frank), NOT complete early!
+    await ok("approvals.request.decide", { id: doaReq.id, decision: "approved", comment: "Mgr ok" }, linus.headers);
+    await waitForFlowRun(
+      doaReq.flowRunId!,
+      async (r) => {
+        if (r.state !== "waiting") return false;
+        const st = await database.automation.steps(doaReq.flowRunId!);
+        return st.some((s) => s.state === "done" && (s.output as { stepId?: string } | undefined)?.stepId === doaReq.steps[0].id);
+      },
+      "DoA waiting on dynamically inserted after_current step (Frank)",
+    );
+
+    // 4. Frank approves inserted step -> Flow run MUST advance to Level 2 (Carol) and stay `waiting`!
+    await ok("approvals.request.decide", { id: doaReq.id, decision: "approved", comment: "Security ok" }, frank.headers);
+    await waitForFlowRun(
+      doaReq.flowRunId!,
+      async (r) => {
+        if (r.state !== "waiting") return false;
+        const st = await database.automation.steps(doaReq.flowRunId!);
+        return st.some((s) => s.state === "done" && (s.output as { stepId?: string } | undefined)?.stepId === insertedStepId);
+      },
+      "DoA waiting on Level 2 (Carol)",
+    );
+
+    // 5. Carol approves Level 2 -> Flow run completes (`state === "done"`) with all 3 steps persisted!
+    const doaFinal = await ok<ApprovalRequestDetail>("approvals.request.decide", { id: doaReq.id, decision: "approved", comment: "CFO ok" }, carol.headers);
+    assert.equal(doaFinal.status, "approved");
+    const doaRunDone = await waitForFlowRun(doaReq.flowRunId!, (r) => r.state === "done", "DoA + after_current completed");
+    assert.equal(doaRunDone.state, "done");
+    const doaFlowSteps = await database.automation.steps(doaReq.flowRunId!);
+    for (const expectedId of [doaReq.steps[0].id, insertedStepId, doaReq.steps[1].id]) {
+      assert.ok(
+        doaFlowSteps.some((s) => s.state === "done" && (s.output as { stepId?: string } | undefined)?.stepId === expectedId),
+        `Expected Flows run step history to record completion of step ${expectedId}`,
+      );
+    }
   });
 }

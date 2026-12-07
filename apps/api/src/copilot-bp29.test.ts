@@ -535,6 +535,90 @@ onBothDatabases("BP29: workspace connectors (CRM + uploaded code + fake GitHub),
   assert.equal((await callHttp("copilot.gem.update", { id: personalGemId, name: "Hijacked" }, bob)).status, 404, "Regular member cannot update Ada's personal Gem");
   assert.equal((await callHttp("copilot.gem.delete", { id: personalGemId }, bob)).status, 404, "Regular member cannot delete Ada's personal Gem");
 
+  // --- BP29: Ordinary copilot.run.start from Docs, Calendar & Chat can list & query CRM + Code connectors ---
+  const scriptModel = async (responses: object[]) => {
+    await fetch(`http://127.0.0.1:${stub.port}/stub/script`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt-4.1", responses }),
+    });
+  };
+  const waitRunDone = async (runId: string, who: Headers) => {
+    for (let i = 0; i < 120; i++) {
+      const got = await callHttp("copilot.run.read", { id: runId }, who);
+      const runObj = got.body?.run as Record<string, unknown> | undefined;
+      if (got.status === 200 && runObj && ["done", "failed", "cancelled"].includes(runObj.state as string)) return runObj;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.fail(`Copilot run ${runId} did not finish in time.`);
+  };
+  const makeCtx = (moduleId: string, surfaceId: string) => ({
+    schemaVersion: 1,
+    contextId: `ctx-${moduleId}-${Date.now()}`,
+    workspaceId: "default",
+    moduleId,
+    surfaceId,
+    resources: [],
+    capturedAt: Date.now(),
+    providerId: `${moduleId}.surface`,
+  });
+
+  // 1) From Docs (`office`): invokes copilot.connector.list + CRM copilot.connector.query
+  await scriptModel([
+    { toolCalls: [{ name: "copilot_connector_list", arguments: {} }] },
+    { toolCalls: [{ name: "copilot_connector_query", arguments: { connectorId: crmId, email: "dana@acme.example" } }] },
+    { text: "Docs run verified Acme Corp renewal ($120,000) via CRM connector." },
+  ]);
+  const docsRunStart = await adaCap("copilot.run.start", {
+    prompt: "Check our CRM account details for dana@acme.example before updating this proposal doc.",
+    context: makeCtx("office", "doc:proposal-1"),
+  });
+  assert.equal(docsRunStart.status, 200, JSON.stringify(docsRunStart.body));
+  const docsRun = await waitRunDone(docsRunStart.body.id as string, ada);
+  assert.equal(docsRun.state, "done", JSON.stringify(docsRun));
+  const docsCaps = (docsRun.steps as { capability: string; outcome: string }[]).map((s) => `${s.capability}:${s.outcome}`);
+  assert.ok(docsCaps.includes("copilot.connector.list:done"), `Docs run must call copilot.connector.list: ${docsCaps.join(", ")}`);
+  assert.ok(docsCaps.includes("copilot.connector.query:done"), `Docs run must call copilot.connector.query: ${docsCaps.join(", ")}`);
+
+  // 2) From Calendar (`calendar`): invokes CRM connector for attendee preparation
+  await scriptModel([
+    { toolCalls: [{ name: "copilot_connector_query", arguments: { connectorId: crmId, email: "dana@acme.example" } }] },
+    { text: "Calendar prep found Dana Patel (VP Operations) at Acme Corp." },
+  ]);
+  const calRunStart = await adaCap("copilot.run.start", {
+    prompt: "Prep me for my meeting with dana@acme.example using CRM context.",
+    context: makeCtx("calendar", "calendar:agenda"),
+  });
+  assert.equal(calRunStart.status, 200, JSON.stringify(calRunStart.body));
+  const calRun = await waitRunDone(calRunStart.body.id as string, ada);
+  assert.equal(calRun.state, "done", JSON.stringify(calRun));
+  assert.ok(
+    (calRun.steps as { capability: string; outcome: string }[]).some((s) => s.capability === "copilot.connector.query" && s.outcome === "done"),
+    `Calendar run must execute CRM connector query: ${JSON.stringify(calRun.steps)}`,
+  );
+
+  // 3) From Chat (`chat`): invokes Code connector (`uploadId`) for code context
+  await scriptModel([
+    { toolCalls: [{ name: "copilot_connector_query", arguments: { connectorId: uploadId, query: "annualCost" } }] },
+    { text: "Chat run checked src/pricing.ts: annualCost multiplies seats * 18 * 12." },
+  ]);
+  const chatRunStart = await adaCap("copilot.run.start", {
+    prompt: "Search our codebase for how annualCost is computed.",
+    context: makeCtx("chat", "chat:room-1"),
+  });
+  assert.equal(chatRunStart.status, 200, JSON.stringify(chatRunStart.body));
+  const chatRun = await waitRunDone(chatRunStart.body.id as string, ada);
+  assert.equal(chatRun.state, "done", JSON.stringify(chatRun));
+  assert.ok(
+    (chatRun.steps as { capability: string; outcome: string }[]).some((s) => s.capability === "copilot.connector.query" && s.outcome === "done"),
+    `Chat run must execute Code connector query: ${JSON.stringify(chatRun.steps)}`,
+  );
+
+  // Also verify MAX_TOOLS=128 priority headroom: office_sheet_write is STILL offered alongside connector tools on a Sheets run!
+  const stubReqs = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string; tools?: string[] }[];
+  const officeChatReq = stubReqs.find((r) => r.path === "/v1/chat/completions" && r.tools?.includes("copilot_connector_query") && r.tools?.includes("office_sheet_write"));
+  assert.ok(officeChatReq, "Office Copilot run must keep office_sheet_write alongside copilot_connector_query under MAX_TOOLS=128");
+
   // --- COP-BP-AT-09: Update & delete + declared events ---
   assert.equal((await adaCap("copilot.gem.update", { id: personalGemId, description: "Updated specialist" })).status, 200);
   assert.equal((await adaCap("copilot.gem.delete", { id: personalGemId })).body.deleted, true);

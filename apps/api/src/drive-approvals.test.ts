@@ -531,10 +531,25 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const mcpListed = await mcpCall("drive_approval_list", { fileId: doc.id }, adaApp.headers) as FileApprovalView[];
     assert.ok(mcpListed.some((entry) => entry.id === mcpRequested.id));
 
-    const mcpDecided = await mcpCall("drive_approval_decide", {
-      id: mcpRequested.id, decision: "approved", comment: "Approved via MCP",
-    }, graceApp.headers, grace.headers) as FileApprovalView;
-    assert.equal(mcpDecided.status, "approved");
+    // AX1 never-list guard: delegated OAuth/MCP app (`context.delegation`) MUST be refused on drive.approval.decide!
+    const delegatedMcpDecide = await mcp("tools/call", {
+      name: "drive_approval_decide",
+      arguments: { id: mcpRequested.id, decision: "approved", comment: "Delegated agent bypass attempt" },
+    }, graceApp.headers);
+    assert.equal(delegatedMcpDecide.status, 200, JSON.stringify(delegatedMcpDecide.body));
+    assert.equal(delegatedMcpDecide.body.result?.isError, true, "delegated OAuth/MCP app MUST be refused on drive_approval_decide");
+    assert.match(String(delegatedMcpDecide.body.result?.content?.[0]?.text ?? ""), /forbidden|directly by the assigned approver|never-list/i);
+    // Direct HTTP call with delegated app Bearer token MUST also be refused with 403!
+    const delegatedHttpDecide = await capability("drive.approval.decide", {
+      id: mcpRequested.id, decision: "approved", comment: "Delegated HTTP bypass attempt",
+    }, graceApp.headers);
+    assert.equal(delegatedHttpDecide.status, 403, `delegated OAuth app MUST get 403 on drive.approval.decide, got ${delegatedHttpDecide.status}: ${JSON.stringify(delegatedHttpDecide.body)}`);
+
+    // The signed-in human approver (Grace) decides cleanly!
+    const humanDecided = await ok<FileApprovalView>("drive.approval.decide", {
+      id: mcpRequested.id, decision: "approved", comment: "Approved directly by human approver",
+    }, grace.headers);
+    assert.equal(humanDecided.status, "approved");
 
     const mcpVersions = await mcpCall("drive_file_versions", { id: doc.id }, adaApp.headers) as FileVersionsAndApprovals;
     assert.equal(mcpVersions.lock.locked, true);

@@ -100,6 +100,20 @@ export interface AccountProvisioning {
   updateAccount(workspace: string, userId: string, input: { name?: string; email?: string; allowOwner?: boolean }, now: number): Promise<void>;
   /** Immediately revokes active web sessions and OAuth app tokens for `userId` strictly in `workspace`. */
   revokeMemberSessions(workspace: string, userId: string, now: number): Promise<void>;
+  /** Whether `workspace` currently has at least one active (non-revoked, non-expired) SCIM 2.0 provisioning token. */
+  hasActiveScimConnection?(workspace: string, now?: number): Promise<boolean>;
+}
+
+const scimProvisioningSymbol = Symbol("scimProvisioning");
+
+/** Marks an internal execution context as originating from inbound SCIM 2.0 provisioning sync (bypasses manual-edit department lock). */
+export function withScimProvisioning<C extends ExecutionContext>(context: C): C {
+  return Object.assign({ ...context }, { [scimProvisioningSymbol]: true });
+}
+
+/** True when `context` was stamped by inbound SCIM 2.0 provisioning sync. */
+export function isScimProvisioning(context: ExecutionContext): boolean {
+  return Boolean((context as ExecutionContext & { [scimProvisioningSymbol]?: boolean })[scimProvisioningSymbol]);
 }
 
 /** Provided by `modules/identity` and consumed by `modules/organization` for bulk CSV onboarding and session revocation. */

@@ -137,3 +137,45 @@ export const BASE_RECORD_LOCKS = token<BaseRecordLocks>(
   "office.base.record-locks",
   "authoritative read-only record lock lookup for smart tables bound to forms",
 );
+
+/** Provided by `modules/approvals`; optionally consumed on-use by `modules/office` & collaboration (BP55 B.4). */
+export const APPROVAL_BASE_RECORD_LOCKS = token<BaseRecordLocks>(
+  "approvals.base.record-locks",
+  "authoritative read-only record lock lookup for smart tables synced by approvals reporting",
+);
+
+/** Aggregates multiple optional `BaseRecordLocks` providers (e.g. Forms + Approvals reporting sync) into one lookup. */
+export function mergeBaseRecordLocks(
+  ...providers: (() => BaseRecordLocks | undefined)[]
+): BaseRecordLocks {
+  return {
+    async lockedRecordIds(workspace, baseFileId, tableId) {
+      const merged = new Set<string>();
+      for (const getProvider of providers) {
+        const provider = getProvider();
+        if (!provider) continue;
+        const ids = await provider.lockedRecordIds(workspace, baseFileId, tableId).catch(() => []);
+        for (const id of ids) merged.add(id);
+      }
+      return [...merged];
+    },
+    async lockedRecordsByTable(workspace, baseFileId) {
+      const merged = new Map<string, Set<string>>();
+      for (const getProvider of providers) {
+        const provider = getProvider();
+        if (!provider) continue;
+        const map = await provider.lockedRecordsByTable(workspace, baseFileId).catch(() => undefined);
+        if (!map) continue;
+        for (const [tableId, ids] of map) {
+          let set = merged.get(tableId);
+          if (!set) {
+            set = new Set<string>();
+            merged.set(tableId, set);
+          }
+          for (const id of ids) set.add(id);
+        }
+      }
+      return merged;
+    },
+  };
+}

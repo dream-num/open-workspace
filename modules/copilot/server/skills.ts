@@ -16,7 +16,7 @@ import type { ServerConfigDefinition } from "@open-workspace/server-core/config/
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
-import type { AppliedSkill, RefusedSkill, ResolvedRoleSkill, Skills as SkillsPort } from "@open-workspace/server-core/skills";
+import type { AppliedSkill, OrganizationSkillSnapshot, RefusedSkill, ResolvedRoleSkill, Skills as SkillsPort } from "@open-workspace/server-core/skills";
 import { skillText, type ServerSkill, type ServerSkills } from "@open-workspace/server-core/server-skills";
 import type { CopilotRepository, StoredSkill } from "./repository.ts";
 import { skillTemplates } from "./skill-templates.ts";
@@ -524,6 +524,74 @@ export function createSkills(options: SkillsOptions) {
     },
     forRole,
     roleOptions,
+    async listOrganizationSkills(workspace: string): Promise<OrganizationSkillSnapshot[]> {
+      const orgSkills = await repository.skills(workspace, "organization");
+      return orgSkills
+        .filter((entry) => Boolean(entry.text))
+        .map((entry) => ({
+          id: entry.id,
+          name: entry.text!.name,
+          description: entry.text!.description,
+          instructions: entry.text!.instructions,
+          ...(entry.role ? { role: entry.role } : {}),
+          ...(entry.roleDefault ? { roleDefault: true } : {}),
+          ...(entry.publishedFrom ? { publishedFrom: entry.publishedFrom } : {}),
+          updatedAt: entry.updatedAt,
+        }));
+    },
+    async restoreOrganizationSkills(workspace: string, skills: readonly OrganizationSkillSnapshot[], actorId: string): Promise<void> {
+      const at = now();
+      const seenIds = new Set<string>();
+      for (const snap of skills) {
+        if (!snap.id || typeof snap.id !== "string" || !snap.id.trim()) {
+          throw new WorkspaceError("invalid_input", "Organization skill snapshot requires a non-empty id.");
+        }
+        if (seenIds.has(snap.id)) {
+          throw new WorkspaceError("invalid_input", `Duplicate organization skill snapshot id "${snap.id}".`);
+        }
+        seenIds.add(snap.id);
+        const problem = skillProblem({ name: snap.name, description: snap.description, instructions: snap.instructions });
+        if (problem) {
+          throw new WorkspaceError("invalid_input", `Invalid organization skill snapshot "${snap.id}": ${problem}`);
+        }
+        if (snap.role !== undefined && snap.role !== "host" && snap.role !== "spaceAgent") {
+          throw new WorkspaceError("invalid_input", `Invalid role "${String(snap.role)}" on organization skill snapshot "${snap.id}".`);
+        }
+      }
+      const wantedIds = seenIds;
+      await repository.atomically(async (store) => {
+        // Verify no snapshot ID collides with an existing non-organization (personal) skill before mutating anything.
+        for (const snap of skills) {
+          const existingAny = await store.skill(workspace, snap.id);
+          if (existingAny && existingAny.scope !== "organization") {
+            throw new WorkspaceError("conflict", `Skill snapshot "${snap.id}" collides with an existing ${existingAny.scope} skill.`);
+          }
+        }
+        const existing = await store.skills(workspace, "organization");
+        const existingById = new Map(existing.map((s) => [s.id, s]));
+        for (const cur of existing) {
+          if (!wantedIds.has(cur.id)) {
+            await store.removeSkill(workspace, cur.id);
+          }
+        }
+        for (const snap of skills) {
+          const prev = existingById.get(snap.id);
+          const stored: StoredSkill = {
+            workspace,
+            id: snap.id,
+            scope: "organization",
+            owner: prev?.owner ?? { id: actorId, name: actorId },
+            createdAt: prev?.createdAt ?? at,
+            updatedAt: at,
+            text: { name: snap.name, description: snap.description, instructions: snap.instructions },
+            ...(snap.publishedFrom ? { publishedFrom: snap.publishedFrom } : {}),
+            ...(snap.role ? { role: snap.role } : {}),
+            ...(snap.roleDefault ? { roleDefault: true } : {}),
+          };
+          await store.putSkill(stored);
+        }
+      });
+    },
   };
 
   return { list, get, create, update, turnOn: (context: ExecutionContext, id: string) => turn(context, id, "on"), turnOff: (context: ExecutionContext, id: string) => turn(context, id, "off"), share, copy, publish, unpublish, templates, draft, forRun, forRole, roleOptions, roles, port };

@@ -838,3 +838,80 @@ test("sweepRetention fails closed with not_configured when BP21 retention port i
     "sweepRetention must fail closed rather than purging records when retention service is absent",
   );
 });
+
+test("validateAndComputeFormValues strips undeclared condition-shadowing keys and unconditionally overwrites line_items totalFieldId", async () => {
+  // 1. Attacker injects undeclared `amount: 1` and `currency: "JPY"` trying to shadow `contextData.amount` (> 3000) & bypass high-value branch!
+  const schemaWithItems: import("@open-workspace/core/approvals").ApprovalFormSchema = {
+    amountFieldId: "items",
+    defaultCurrency: "USD",
+    fields: [
+      { id: "title", label: "Title", type: "short_text", required: true },
+      { id: "items", label: "Line Items", type: "line_items", totalFieldId: "computedTotal", required: true },
+      { id: "computedTotal", label: "Total", type: "currency" },
+    ],
+  };
+  const computed = validateAndComputeFormValues(schemaWithItems, {
+    title: "Enterprise License",
+    items: [{ description: "Seats", quantity: 2, unitPrice: 2500 }],
+    computedTotal: 1, // Tampered client total on default-column line_items!
+    amount: 1, // Undeclared key trying to shadow contextData.amount!
+    currency: "JPY", // Undeclared key trying to shadow contextData.currency!
+  });
+  assert.deepEqual(computed.errors, []);
+  assert.equal("amount" in computed.values, false, "Undeclared attacker key `amount` MUST be stripped");
+  assert.equal("currency" in computed.values, false, "Undeclared attacker key `currency` MUST be stripped");
+  assert.equal(computed.values.computedTotal, 5000, "Default-column line_items MUST unconditionally overwrite totalFieldId");
+  assert.equal(computed.amount, 5000);
+  assert.equal(computed.currency, "USD");
+
+  // Also test omitted/empty line_items unconditionally zeroes tampered totalFieldId!
+  const emptySchema: import("@open-workspace/core/approvals").ApprovalFormSchema = {
+    amountFieldId: "computedTotal",
+    defaultCurrency: "USD",
+    fields: [
+      { id: "items", label: "Line Items", type: "line_items", totalFieldId: "computedTotal", required: false },
+      { id: "computedTotal", label: "Total", type: "currency" },
+    ],
+  };
+  const emptyRes = validateAndComputeFormValues(emptySchema, { computedTotal: 999999 });
+  assert.equal(emptyRes.values.computedTotal, 0, "Omitted line_items MUST overwrite tampered totalFieldId to 0");
+  assert.equal(emptyRes.amount, 0);
+
+  // End-to-end chain resolution: undeclared `amount: 1` MUST NOT bypass `amount > 3000` VP Finance branch!
+  const { deps } = makeFixture([
+    { id: "u-emp", name: "Emp", managerId: "u-mgr" },
+    { id: "u-mgr", name: "Mgr" },
+    { id: "u-vp", name: "VP Finance" },
+  ]);
+  const chainPreview = await resolveApprovalChain(
+    deps,
+    WORKSPACE,
+    "u-emp",
+    makeRules(
+      {
+        nodes: [
+          {
+            id: "tier",
+            kind: "branch",
+            branches: [{
+              id: "high",
+              label: "Over 3000",
+              when: { kind: "leaf", field: "amount", op: "gt", value: 3000 },
+              steps: [{ id: "vp", kind: "step", label: "VP Finance", mode: "any_one", target: { kind: "users", userIds: ["u-vp"] } }],
+            }],
+            defaultSteps: [{ id: "mgr", kind: "step", label: "Manager Only", mode: "any_one", target: { kind: "users", userIds: ["u-mgr"] } }],
+          },
+        ],
+      },
+      { formSchema: schemaWithItems },
+    ),
+    {
+      title: "High Value Bypass Attempt",
+      items: [{ description: "Seats", quantity: 2, unitPrice: 2500 }],
+      computedTotal: 1,
+      amount: 1,
+      currency: "JPY",
+    },
+  );
+  assert.equal(chainPreview.steps[0].label, "VP Finance", "High-value branch MUST NOT be bypassed by undeclared `amount: 1`");
+});

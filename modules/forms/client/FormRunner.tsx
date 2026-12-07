@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
-import { Check, ChevronLeft, ChevronRight, Plus, Send, Star, Trash2, Upload } from "@open-workspace/client-core/ui/icons";
+import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
+import { Check, ChevronLeft, ChevronRight, Plus, Send, Star, Trash2, Upload, X } from "@open-workspace/client-core/ui/icons";
 import {
   isSafeHttpUrl,
   nextSectionFrom,
@@ -16,8 +17,32 @@ import {
   type PublicChallengeSubmission,
   type RespondentFormView,
 } from "@open-workspace/forms-contracts";
-import { formsApi, type SubmitResult } from "./api";
+import { formsApi, type FormDepartmentOption, type SubmitResult } from "./api";
 import "./forms.css";
+
+/** Stable deterministic Fisher-Yates shuffle keyed by a string seed (FNV-1a + Mulberry32). */
+function deterministicShuffle<T>(items: readonly T[], seedKey: string): T[] {
+  const out = [...items];
+  if (out.length <= 1) return out;
+  let hash = 2166136261 >>> 0;
+  for (let i = 0; i < seedKey.length; i++) {
+    hash ^= seedKey.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  let state = hash || 1;
+  const nextRand = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let x = state;
+    x = Math.imul(x ^ (x >>> 15), x | 1);
+    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(nextRand() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
 
 interface FormRunnerProps {
   form: RespondentFormView;
@@ -63,6 +88,9 @@ export function FormRunner({
   });
   const [respondentEmail, setRespondentEmail] = useState("");
   const [sectionStack, setSectionStack] = useState<number[]>([0]);
+  const [activeResponseId, setActiveResponseId] = useState<string | undefined>(existingResponseId);
+  const [shuffleSeed, setShuffleSeed] = useState<number>(() => Math.floor(Math.random() * 1_000_000_000));
+  const [departments, setDepartments] = useState<FormDepartmentOption[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [uploadingQ, setUploadingQ] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,15 +102,30 @@ export function FormRunner({
     setChallenge(form.challenge);
   }, [form.challenge]);
 
+  useEffect(() => {
+    setActiveResponseId(existingResponseId);
+  }, [existingResponseId]);
+
+  useEffect(() => {
+    if (publicToken) return;
+    const needsDepts = (form.questions as unknown as FormQuestion[]).some((q) => q.type === "department");
+    if (!needsDepts) return;
+    let alive = true;
+    void formsApi.listDepartments().then((list) => {
+      if (alive) setDepartments(list);
+    });
+    return () => { alive = false; };
+  }, [form.questions, publicToken]);
+
   const currentIdx = sectionStack[sectionStack.length - 1] ?? 0;
   const currentSection = sections[currentIdx];
-  const sectionQuestions = useMemo(
-    () =>
-      (form.questions as unknown as FormQuestion[])
-        .filter((q) => q.sectionId === currentSection?.id)
-        .sort((a, b) => a.order - b.order),
-    [form.questions, currentSection],
-  );
+  const sectionQuestions = useMemo(() => {
+    const ordered = (form.questions as unknown as FormQuestion[])
+      .filter((q) => q.sectionId === currentSection?.id)
+      .sort((a, b) => a.order - b.order);
+    if (!form.shuffleQuestions || !currentSection) return ordered;
+    return deterministicShuffle(ordered, `${form.id}:${currentSection.id}:${shuffleSeed}`);
+  }, [form.id, form.questions, form.shuffleQuestions, currentSection, shuffleSeed]);
 
   const stepDecision = useMemo(() => {
     if (!currentSection) return { action: "submit" as const };
@@ -149,16 +192,17 @@ export function FormRunner({
           return;
         }
         setSubmitted(result.data);
-      } else if (existingResponseId) {
+      } else if (activeResponseId) {
         const updated = await formsApi.updateResponse({
-          id: existingResponseId,
+          id: activeResponseId,
           answers,
           ...(respondentEmail.trim() ? { respondentInputEmail: respondentEmail.trim() } : {}),
         });
+        setActiveResponseId(updated.id);
         setSubmitted({
           response: updated,
           confirmationMessage: form.postSubmit.confirmationMessage,
-          showSubmitAnother: false,
+          showSubmitAnother: form.postSubmit.showSubmitAnother && !form.limitOneResponse,
           allowEditAfterSubmit: form.allowEditAfterSubmit && !updated.recordLocked,
         });
       } else {
@@ -167,6 +211,7 @@ export function FormRunner({
           answers,
           ...(respondentEmail.trim() ? { respondentInputEmail: respondentEmail.trim() } : {}),
         });
+        setActiveResponseId(res.response.id);
         setSubmitted(res);
       }
     } catch (err) {
@@ -217,10 +262,12 @@ export function FormRunner({
                   type="button"
                   className="fm-btn fm-btn-primary"
                   onClick={() => {
+                    setActiveResponseId(undefined);
                     setSubmitted(null);
                     setAnswers({});
                     setSectionStack([0]);
                     setChallengeAnswer("");
+                    setShuffleSeed((s) => s + 1);
                   }}
                 >
                   {t("forms.runner.submitAnother")}
@@ -310,12 +357,16 @@ export function FormRunner({
         {sectionQuestions.map((q) => (
           <QuestionInputCard
             key={q.id}
+            formId={form.id}
             question={q}
             value={answers[q.id]}
             onChange={(v) => setAnswer(q.id, v)}
             uploading={uploadingQ === q.id}
             onUpload={(files) => void handleUpload(q, files)}
             showPoints={form.showPointValues}
+            shuffleSeed={shuffleSeed}
+            isPublic={Boolean(publicToken)}
+            departments={departments}
           />
         ))}
 
@@ -366,22 +417,43 @@ export function FormRunner({
 }
 
 function QuestionInputCard({
+  formId,
   question: q,
   value,
   onChange,
   uploading,
   onUpload,
   showPoints,
+  shuffleSeed,
+  isPublic,
+  departments,
 }: {
+  formId: string;
   question: FormQuestion;
   value: FormAnswerValue | undefined;
   onChange: (val: FormAnswerValue) => void;
   uploading: boolean;
   onUpload: (files: FileList | null) => void;
   showPoints: boolean;
+  shuffleSeed: number;
+  isPublic: boolean;
+  departments: FormDepartmentOption[];
 }) {
   const t = useT();
   const inputId = `fm-q-${q.id}`;
+  const [otherText, setOtherText] = useState("");
+  const [otherSelected, setOtherSelected] = useState(false);
+  const [personLabel, setPersonLabel] = useState("");
+
+  const displayOptions = useMemo(() => {
+    const opts = q.options ?? [];
+    if (!q.shuffleOptions || opts.length <= 1) return opts;
+    return deterministicShuffle(opts, `${formId}:${q.id}:opts:${shuffleSeed}`);
+  }, [formId, q.id, q.options, q.shuffleOptions, shuffleSeed]);
+
+  const optionLabels = useMemo(() => new Set(displayOptions.map((o) => o.label)), [displayOptions]);
+  const isCustomSingle = typeof value === "string" && value.length > 0 && !optionLabels.has(value);
+  const effectiveOtherSingleText = otherText || (isCustomSingle ? (value as string) : "");
 
   return (
     <div className="fm-card fm-card-question" data-question-id={q.id}>
@@ -396,7 +468,7 @@ function QuestionInputCard({
       </div>
       {q.description && <p className="fm-q-desc">{q.description}</p>}
 
-      {(q.type === "short_answer" || q.type === "person" || q.type === "department") && (
+      {q.type === "short_answer" && (
         <input
           id={inputId}
           type="text"
@@ -404,6 +476,73 @@ function QuestionInputCard({
           value={typeof value === "string" ? value : ""}
           onChange={(e) => onChange(e.target.value)}
         />
+      )}
+
+      {q.type === "person" && (
+        !isPublic ? (
+          <div className="fm-col" style={{ gap: 6 }}>
+            <PeoplePicker
+              label={q.title}
+              placeholder={t("forms.runner.pickPersonPlaceholder")}
+              kinds={["person"]}
+              exclude={typeof value === "string" && value ? [value] : []}
+              onPick={(entry) => {
+                setPersonLabel(entry.name);
+                onChange(entry.id);
+              }}
+            />
+            {typeof value === "string" && value && (
+              <div className="fm-row">
+                <span className="fm-badge" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  {personLabel || value}
+                  <button
+                    type="button"
+                    aria-label={t("forms.builder.removeOption")}
+                    style={{ background: "none", border: "none", padding: 0, cursor: "pointer", display: "inline-flex" }}
+                    onClick={() => {
+                      setPersonLabel("");
+                      onChange(null);
+                    }}
+                  >
+                    <X size={12} />
+                  </button>
+                </span>
+              </div>
+            )}
+          </div>
+        ) : (
+          <input
+            id={inputId}
+            type="text"
+            className="fm-input"
+            value={typeof value === "string" ? value : ""}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        )
+      )}
+
+      {q.type === "department" && (
+        !isPublic && departments.length > 0 ? (
+          <select
+            id={inputId}
+            className="fm-select"
+            value={typeof value === "string" ? value : ""}
+            onChange={(e) => onChange(e.target.value || null)}
+          >
+            <option value="">{t("forms.runner.selectDepartment")}</option>
+            {departments.map((d) => (
+              <option key={d.id} value={d.id}>{d.name}</option>
+            ))}
+          </select>
+        ) : (
+          <input
+            id={inputId}
+            type="text"
+            className="fm-input"
+            value={typeof value === "string" ? value : ""}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        )
       )}
 
       {q.type === "paragraph" && (
@@ -491,55 +630,156 @@ function QuestionInputCard({
 
       {q.type === "multiple_choice" && (
         <div className="fm-choice-list" role="radiogroup" aria-label={q.title}>
-          {(q.options ?? []).map((opt) => (
+          {displayOptions.map((opt) => (
             <label key={opt.id} className="fm-choice-item">
               <input
                 type="radio"
                 name={inputId}
-                checked={value === opt.label}
-                onChange={() => onChange(opt.label)}
+                checked={!otherSelected && value === opt.label}
+                onChange={() => {
+                  setOtherSelected(false);
+                  onChange(opt.label);
+                }}
               />
               <span>{opt.label}</span>
             </label>
           ))}
+          {q.allowOther && (
+            <div className="fm-row" style={{ gap: 8 }}>
+              <label className="fm-choice-item" style={{ margin: 0 }}>
+                <input
+                  type="radio"
+                  name={inputId}
+                  checked={otherSelected || isCustomSingle}
+                  onChange={() => {
+                    setOtherSelected(true);
+                    onChange(effectiveOtherSingleText);
+                  }}
+                />
+                <span>{t("forms.runner.otherOption")}</span>
+              </label>
+              <input
+                type="text"
+                className="fm-input"
+                style={{ flex: 1 }}
+                aria-label={t("forms.runner.otherOption")}
+                placeholder={t("forms.runner.otherPlaceholder")}
+                value={effectiveOtherSingleText}
+                onFocus={() => setOtherSelected(true)}
+                onChange={(e) => {
+                  setOtherSelected(true);
+                  setOtherText(e.target.value);
+                  onChange(e.target.value);
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
       {q.type === "dropdown" && (
-        <select
-          id={inputId}
-          className="fm-select"
-          value={typeof value === "string" ? value : ""}
-          onChange={(e) => onChange(e.target.value || null)}
-        >
-          <option value="">{t("forms.runner.chooseOption")}</option>
-          {(q.options ?? []).map((opt) => (
-            <option key={opt.id} value={opt.label}>{opt.label}</option>
-          ))}
-        </select>
-      )}
-
-      {q.type === "checkboxes" && (
-        <div className="fm-choice-list">
-          {(q.options ?? []).map((opt) => {
-            const current = Array.isArray(value) ? (value as string[]) : [];
-            const checked = current.includes(opt.label);
-            return (
-              <label key={opt.id} className="fm-choice-item">
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() => {
-                    const next = checked ? current.filter((x) => x !== opt.label) : [...current, opt.label];
-                    onChange(next);
-                  }}
-                />
-                <span>{opt.label}</span>
-              </label>
-            );
-          })}
+        <div className="fm-col" style={{ gap: 8 }}>
+          <select
+            id={inputId}
+            className="fm-select"
+            value={otherSelected || isCustomSingle ? "__other__" : (typeof value === "string" ? value : "")}
+            onChange={(e) => {
+              if (e.target.value === "__other__") {
+                setOtherSelected(true);
+                onChange(effectiveOtherSingleText);
+              } else {
+                setOtherSelected(false);
+                onChange(e.target.value || null);
+              }
+            }}
+          >
+            <option value="">{t("forms.runner.chooseOption")}</option>
+            {displayOptions.map((opt) => (
+              <option key={opt.id} value={opt.label}>{opt.label}</option>
+            ))}
+            {q.allowOther && <option value="__other__">{t("forms.runner.otherOption")}</option>}
+          </select>
+          {q.allowOther && (otherSelected || isCustomSingle) && (
+            <input
+              type="text"
+              className="fm-input"
+              aria-label={t("forms.runner.otherOption")}
+              placeholder={t("forms.runner.otherPlaceholder")}
+              value={effectiveOtherSingleText}
+              onChange={(e) => {
+                setOtherSelected(true);
+                setOtherText(e.target.value);
+                onChange(e.target.value);
+              }}
+            />
+          )}
         </div>
       )}
+
+      {q.type === "checkboxes" && (() => {
+        const current = Array.isArray(value) ? (value as string[]) : [];
+        const customEntry = current.find((x) => !optionLabels.has(x)) ?? "";
+        const customChecked = otherSelected || Boolean(customEntry);
+        const boxOtherText = otherText || customEntry;
+        return (
+          <div className="fm-choice-list">
+            {displayOptions.map((opt) => {
+              const checked = current.includes(opt.label);
+              return (
+                <label key={opt.id} className="fm-choice-item">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => {
+                      const next = checked ? current.filter((x) => x !== opt.label) : [...current, opt.label];
+                      onChange(next);
+                    }}
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              );
+            })}
+            {q.allowOther && (
+              <div className="fm-row" style={{ gap: 8 }}>
+                <label className="fm-choice-item" style={{ margin: 0 }}>
+                  <input
+                    type="checkbox"
+                    checked={customChecked}
+                    onChange={(e) => {
+                      const withoutCustom = current.filter((x) => optionLabels.has(x));
+                      if (e.target.checked) {
+                        setOtherSelected(true);
+                        onChange(boxOtherText.trim() ? [...withoutCustom, boxOtherText.trim()] : withoutCustom);
+                      } else {
+                        setOtherSelected(false);
+                        setOtherText("");
+                        onChange(withoutCustom);
+                      }
+                    }}
+                  />
+                  <span>{t("forms.runner.otherOption")}</span>
+                </label>
+                <input
+                  type="text"
+                  className="fm-input"
+                  style={{ flex: 1 }}
+                  aria-label={t("forms.runner.otherOption")}
+                  placeholder={t("forms.runner.otherPlaceholder")}
+                  value={boxOtherText}
+                  onFocus={() => setOtherSelected(true)}
+                  onChange={(e) => {
+                    const nextText = e.target.value;
+                    setOtherSelected(true);
+                    setOtherText(nextText);
+                    const withoutCustom = current.filter((x) => optionLabels.has(x));
+                    onChange(nextText.trim() ? [...withoutCustom, nextText.trim()] : withoutCustom);
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {q.type === "linear_scale" && (
         <div className="fm-scale-row">

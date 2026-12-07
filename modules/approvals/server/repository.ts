@@ -196,6 +196,7 @@ export interface ApprovalsRepository {
 
   // Requests & steps
   listRequests(workspaceId: string, filter?: ApprovalRequestFilter): Promise<StoredApprovalRequest[]>;
+  listRequestsSyncedToBase(workspaceId: string, baseFileId: string): Promise<StoredApprovalRequest[]>;
   getRequest(workspaceId: string, id: string): Promise<StoredApprovalRequest | undefined>;
   putRequest(request: StoredApprovalRequest): Promise<void>;
   deleteRequest(workspaceId: string, id: string): Promise<boolean>;

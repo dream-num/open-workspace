@@ -6,6 +6,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { BellOff, Clock3, TriangleAlert, X } from "@open-workspace/client-core/ui/icons";
 import type { AttentionAction, AttentionItemView, AttentionNextCardResponse } from "@open-workspace/core/attention";
+import { pendingChangeCapabilities } from "@open-workspace/core/pending-changes";
 import {
   actAttention,
   collapseAttention,
@@ -110,9 +111,11 @@ export default function AttentionCard() {
       const res = await actAttention({ id: item.id, actionId: action.id, via: "card" });
       notifyAttentionChanged();
       void refresh();
+      const undoTodo = res.item.canUndo && action.capability === "todos.item.complete" && typeof action.input?.item === "string";
+      const undoPending = res.item.canUndo && action.capability === pendingChangeCapabilities.confirm && typeof action.input?.id === "string";
       showAttentionSnackbar({
         text: t("notifications.attention.actionDone", { action: action.label }),
-        ...(res.item.canUndo && action.capability === "todos.item.complete" && typeof action.input?.item === "string"
+        ...(undoTodo
           ? {
             undoLabel: t("notifications.attention.undo"),
             onUndo: async () => {
@@ -120,7 +123,15 @@ export default function AttentionCard() {
               notifyAttentionChanged();
             },
           }
-          : {}),
+          : undoPending
+            ? {
+              undoLabel: t("notifications.attention.undo"),
+              onUndo: async () => {
+                await callCapability(pendingChangeCapabilities.undo, { id: action.input!.id, kind: "pending_change" });
+                notifyAttentionChanged();
+              },
+            }
+            : {}),
       });
       await load();
     } finally {
@@ -190,7 +201,18 @@ export default function AttentionCard() {
         {item.personalAgent && AgentMark && <AgentMark size={24} state={item.personalAgent.state}/>}
         <span className={`nt-level nt-level-${item.level.toLowerCase()}`}>{item.level}</span>
         {item.onBehalfOfUserName && <span className="nt-state-pill">{t("notifications.attention.onBehalfOf", { name: item.onBehalfOfUserName })}</span>}
-        {item.provenance?.outsideOrg && <span className="nt-state-pill nt-state-warn"><TriangleAlert size={12}/> {t("notifications.attention.externalContent")}</span>}
+        {item.provenance?.outsideOrg && (
+          <span className="nt-state-pill nt-state-warn">
+            <TriangleAlert size={12}/> {t("notifications.attention.externalContent")}
+            {item.provenance.sourceLabel ? ` · ${item.provenance.sourceLabel}` : ""}
+          </span>
+        )}
+        {!item.provenance?.outsideOrg && item.provenance?.triggerKind === "content" && (
+          <span className="nt-state-pill" data-testid="attention-card-content-badge">
+            {t("notifications.attention.contentTriggered")}
+            {item.provenance.sourceLabel ? ` · ${item.provenance.sourceLabel}` : ""}
+          </span>
+        )}
       </div>
       <button type="button" className="nt-at-card-close" aria-label={t("notifications.attention.dismiss")} title={t("notifications.attention.dismiss")} disabled={busy !== ""} onClick={() => void onDismiss()}>
         <X size={16}/>

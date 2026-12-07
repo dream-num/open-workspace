@@ -4,6 +4,7 @@ import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import {
   Check, CircleCheckBig, Clock3, Copy, ExternalLink, LayoutTemplate, Plus, Send, Settings, X,
 } from "@open-workspace/client-core/ui/icons";
@@ -40,14 +41,17 @@ export default function Approvals({ app, route }: AppPageProps) {
   const [canManageFromServer, setCanManageFromServer] = useState(false);
   const canManage = baseCanManage || canManageFromServer;
 
-  const [, , segment = ""] = route.split("?")[0].split("/");
+  const [pathPart, queryPart = ""] = route.split("?");
+  const [, , segment = ""] = pathPart.split("/");
   const isTemplatesRoute = segment === "templates";
+  const initialStarterSlug = new URLSearchParams(queryPart).get("starter") ?? undefined;
   const detailId = segment && segment !== "templates" ? decodeURIComponent(segment) : "";
 
   const [view, setView] = useState<ApprovalHubView>("awaiting_me");
   const [kindFilter, setKindFilter] = useState<ApprovalSubjectKind | "">("");
   const [stateFilter, setStateFilter] = useState<ApprovalRequestStatus | "">("");
   const [templateFilter, setTemplateFilter] = useState("");
+  const [personFilter, setPersonFilter] = useState<{ id: string; name: string } | null>(null);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
 
@@ -109,6 +113,7 @@ export default function Approvals({ app, route }: AppPageProps) {
         ...(kindFilter ? { kind: kindFilter } : {}),
         ...(stateFilter ? { state: stateFilter } : {}),
         ...(templateFilter ? { templateId: templateFilter } : {}),
+        ...(personFilter ? { personId: personFilter.id } : {}),
         ...(parsedFrom && !Number.isNaN(parsedFrom) ? { dateFrom: parsedFrom } : {}),
         ...(parsedTo && !Number.isNaN(parsedTo) ? { dateTo: parsedTo } : {}),
       })
@@ -127,7 +132,7 @@ export default function Approvals({ app, route }: AppPageProps) {
     return () => {
       live = false;
     };
-  }, [view, kindFilter, stateFilter, templateFilter, dateFrom, dateTo, isTemplatesRoute, detailId, refreshTick]);
+  }, [view, kindFilter, stateFilter, templateFilter, personFilter, dateFrom, dateTo, isTemplatesRoute, detailId, refreshTick]);
 
   async function quickDecide(item: ApprovalHubItem, decision: "approved" | "declined") {
     setBusyId(item.id);
@@ -251,6 +256,7 @@ export default function Approvals({ app, route }: AppPageProps) {
               templates={templates}
               starters={starters}
               canManage={canManage}
+              initialStarterSlug={initialStarterSlug}
               onRefresh={refreshAll}
               onStartRequest={(tplId) => setNewModalTemplateId(tplId)}
             />
@@ -314,6 +320,30 @@ export default function Approvals({ app, route }: AppPageProps) {
                   <span>{t("approvals.filter.to")}</span>
                   <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
                 </label>
+
+                <div className="ap-filter-person">
+                  <span>{t("approvals.filter.person")}</span>
+                  {personFilter ? (
+                    <span className="ap-pill">
+                      {personFilter.name}
+                      <button
+                        type="button"
+                        aria-label={t("approvals.filter.clearPerson")}
+                        style={{ padding: 2 }}
+                        onClick={() => setPersonFilter(null)}
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  ) : (
+                    <PeoplePicker
+                      label={t("approvals.filter.person")}
+                      placeholder={t("approvals.filter.personPlaceholder")}
+                      kinds={["person"]}
+                      onPick={(entry) => setPersonFilter({ id: entry.id, name: entry.name })}
+                    />
+                  )}
+                </div>
               </div>
 
               {error && (

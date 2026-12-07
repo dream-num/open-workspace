@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import type { Role } from "@open-workspace/core/access";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, LocalDateTime, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import type { MentionCreated } from "@open-workspace/core/mention";
@@ -17,6 +17,7 @@ import type { BusySource } from "@open-workspace/server-core/busy";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { SharedPlaces } from "@open-workspace/server-core/directory";
 import type { Events } from "@open-workspace/server-core/events";
+import type { LocalizationService } from "@open-workspace/server-core/localization";
 import type { LearningCapturePort } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
@@ -82,10 +83,15 @@ export interface TodoService {
   places: SharedPlaces;
   /** Sends a reminder of a to-do due at an instant, if it is still open and still due then. */
   remind(input: { item: string; at: number }, context: ExecutionContext): Promise<{ told: string[] }>;
+  /** Surfaces a task due today or overdue into the Part K Attention inbox (P1 by default; P0 for process deadlines). */
+  notifyDueAttention(context: ExecutionContext, before: TodoRecord | undefined, after: TodoRecord): Promise<boolean>;
+  /** Sweeps open tasks with due dates and surfaces any that rolled into due-today or overdue (idempotent per day). */
+  sweepDueAttention(workspace?: string): Promise<{ checked: number; notified: number }>;
 }
 
 export function todoService(options: {
   repository: TodoRepository; events: Events; time: ITimeService; authorization?: Authorization; memberships?: Memberships; notifications?: Notifications;
+  localization?: LocalizationService;
   checkMinutes?: (context: ExecutionContext, id: string) => Promise<void>;
   canReadMessage?: (context: ExecutionContext, conversation: string, message: string, thread?: string) => Promise<boolean>;
   canReadMailbox?: (context: ExecutionContext, mailbox: string) => Promise<boolean>;
@@ -400,23 +406,26 @@ export function todoService(options: {
     await notifyDueAttention(context, before, after);
   }
   /** Surfaces tasks due today or overdue into the Part K Attention inbox (P1 by default; P0 for process deadlines). */
-  async function notifyDueAttention(context: ExecutionContext, before: TodoRecord | undefined, after: TodoRecord) {
-    if (!notifications || after.state !== "open" || !after.due) return;
-    const zone = context.localization?.timeZone ?? "UTC";
+  async function notifyDueAttention(context: ExecutionContext, before: TodoRecord | undefined, after: TodoRecord): Promise<boolean> {
+    if (!notifications || after.state !== "open" || !after.due) return false;
+    const zone = context.localization?.timeZone
+      ?? (await options.localization?.resolve({ workspace: after.workspace, user: after.owner }).catch(() => undefined))?.timeZone
+      ?? "UTC";
     const today = time.today(zone);
     const isOverdue = overdue(after, zone);
     const isDueToday = after.due.date === today;
-    if (!isOverdue && !isDueToday) return;
-    if (before && before.state === "open" && before.due?.date === after.due.date && dueAt(before.due) === dueAt(after.due)) return;
+    if (!isOverdue && !isDueToday) return false;
+    if (before && before.state === "open" && before.due?.date === after.due.date && dueAt(before.due) === dueAt(after.due)) return false;
     const isProcessDeadline = after.source?.type === "approvals.request" || after.source?.type === "forms.form" || after.source?.type === "automation.run";
     const deadlineAt = dueAt(after.due) ?? Date.parse(`${after.due.date}T23:59:59.000Z`);
+    const keyDate = isOverdue ? today : after.due.date;
     const fingerprint = createHash("sha256").update(`todos.item.complete:${after.id}:${after.version}`).digest("hex").slice(0, 16);
-    await notifications.notify(context, {
+    const delivered = await notifications.notify(context, {
       recipients: [after.owner],
       includeActor: true,
       app: "todos",
       category: "reminder",
-      key: `todos:${after.id}:due:${after.due.date}`,
+      key: `todos:${after.id}:due:${keyDate}`,
       link: `/#/calendar/tasks/item/${after.id}`,
       resource: { type: TODO, id: after.id },
       title: isOverdue
@@ -447,7 +456,8 @@ export function todoService(options: {
         secondLevelLinks: [{ kind: "task", label: "Open in Tasks", href: `/#/calendar/tasks/item/${after.id}` }],
         canUndo: true,
       },
-    }).catch(() => undefined);
+    }).catch(() => ({ told: [] as string[] }));
+    return delivered.told.length > 0;
   }
   function checkVersion(record: TodoRecord, expected: number | undefined) {
     if (expected !== undefined && record.version !== expected) throw new WorkspaceError("conflict", `This to-do is at version ${record.version}. Read it again and make the change from there.`);
@@ -1229,6 +1239,23 @@ export function todoService(options: {
           canUndo: true,
         },
       });
+    },
+    notifyDueAttention,
+    async sweepDueAttention(workspace) {
+      if (!notifications) return { checked: 0, notified: 0 };
+      const openWithDue = await repository.listOpenWithDue(workspace, 500);
+      let notified = 0;
+      for (const record of openWithDue) {
+        const ctx: ExecutionContext = {
+          workspace: record.workspace,
+          actor: SYSTEM_ACTOR,
+          scopes: [],
+          channel: "automation",
+          requestId: randomUUID(),
+        };
+        if (await notifyDueAttention(ctx, undefined, record)) notified += 1;
+      }
+      return { checked: openWithDue.length, notified };
     },
   };
 }

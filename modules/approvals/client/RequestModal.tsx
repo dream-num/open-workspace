@@ -3,7 +3,13 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { CircleAlert, ShieldCheck, X } from "@open-workspace/client-core/ui/icons";
-import type { ApprovalRequestDetail, ApprovalRoutePreview, ApprovalTemplateView } from "@open-workspace/core/approvals";
+import {
+  approvalFormFieldsOf,
+  normalizeFieldOptions,
+  type ApprovalRequestDetail,
+  type ApprovalRoutePreview,
+  type ApprovalTemplateView,
+} from "@open-workspace/core/approvals";
 import { approvalsApi } from "./api";
 import { FormFieldsInput } from "./FormFieldsInput";
 
@@ -17,12 +23,14 @@ interface RequestModalProps {
 function initialValuesFor(template?: ApprovalTemplateView): Record<string, unknown> {
   if (!template) return {};
   const init: Record<string, unknown> = {};
-  for (const field of template.formSchema.fields) {
-    if (field.type === "single_select" && field.options?.length) init[field.id] = field.options[0];
+  for (const field of approvalFormFieldsOf(template.formSchema)) {
+    const opts = normalizeFieldOptions(field.options);
+    if (field.type === "single_select" && opts?.length) init[field.id] = opts[0].label;
     else if (field.type === "line_items") {
+      const cols = field.lineItemColumns ?? field.columns ?? [];
       const row: Record<string, unknown> = {};
-      for (const col of field.columns ?? []) row[col.id] = col.type === "number" || col.type === "currency" ? 0 : "";
-      init[field.id] = [row];
+      for (const col of cols) row[col.id] = col.type === "number" || col.type === "currency" ? 0 : "";
+      init[field.id] = field.lineItemColumns && !field.columns ? { rows: [row], total: 0 } : [row];
     } else if (field.type === "checkbox") init[field.id] = false;
   }
   return init;

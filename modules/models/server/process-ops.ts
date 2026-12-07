@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
-import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { check as checkConfigValue, type ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { DEFAULT_DEIDENTIFICATION_RULES, type LearningAudience, type LearningSensitivityTag } from "@open-workspace/core/learning";
+import { skillProblem } from "@open-workspace/core/skills";
 import {
   AI_RELEASE_STATUSES,
   DEFAULT_REPLAY_TOLERANCE,
@@ -43,7 +44,7 @@ import { SIMULATED_COMPANY, type SimulatedReplayCase } from "@open-workspace/cor
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
 import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { LearningCapturePort, LearningGovernancePort, OntologyInfoPort } from "@open-workspace/server-core/learning";
@@ -57,6 +58,7 @@ import {
   type ModelRolesPort,
   type ReleaseModelOverride,
   type ReleaseModelResolver,
+  type ResolvedModelBinding,
 } from "@open-workspace/server-core/models";
 import type { AttentionMetricsPort, Notifications } from "@open-workspace/server-core/notifications";
 import {
@@ -67,14 +69,15 @@ import {
   type MinimumGroupSizeService,
 } from "@open-workspace/server-core/privacy";
 import type { RetentionPort } from "@open-workspace/server-core/retention";
+import type { OrganizationSkillSnapshot, Skills as SkillsPort } from "@open-workspace/server-core/skills";
 import type { DeclaredUse } from "./calls.ts";
 import { serves } from "./catalog.ts";
 import { deidentifyText, type DeidentificationContext } from "./learning-deidentify.ts";
 import { departmentAncestorChain, departmentSubtreeIds, resolveLayeredCapturePolicy } from "./learning-policy.ts";
 import type { LearningRepository } from "./learning-repository.ts";
-import { policyKeys, refKey } from "./policy.ts";
+import { monthStart, policyKeys, refKey } from "./policy.ts";
 import type { ProcessOpsRepository } from "./process-ops-repository.ts";
-import type { ModelsRepository } from "./repository.ts";
+import type { ModelMeter, ModelsRepository } from "./repository.ts";
 
 /*
  * BP59 Part M — Process Operations (LLMOps judged by processes):
@@ -162,7 +165,7 @@ function retentionAppForResource(resourceType?: string): string | undefined {
 const VALID_MODEL_KINDS = new Set<string>(modelKinds);
 const TRACE_PURGE_INTERVAL_MS = 10 * 60_000;
 
-const SIDE_EFFECT_CAPABILITIES = new Set([
+export const SIDE_EFFECT_CAPABILITIES = new Set([
   "mail.message.send",
   "mail.draft.send",
   "approvals.request.decide",
@@ -172,11 +175,22 @@ const SIDE_EFFECT_CAPABILITIES = new Set([
   "drive.file.delete",
   "office.document.write",
   "chat.message.post",
+  "chat.message.send",
   "automation.webhook.send",
   "automation.connection.call",
   "calendar.event.create",
   "notifications.notice.send",
 ]);
+
+/** Frozen read-only snapshot of a replay case so sandbox reads never touch live workspace state (Part M.4). */
+export interface SandboxCaseSnapshot {
+  caseId: string;
+  processSlug: string;
+  taskKey: string;
+  prompt: string;
+  departmentId?: string;
+  expectedSummary?: string;
+}
 
 /** Hard sandbox side-effect interceptor: records attempted side effects without executing any external/lasting act. */
 export class SandboxSideEffectRecorder {
@@ -189,6 +203,80 @@ export class SandboxSideEffectRecorder {
 
   get count(): number {
     return this.intercepted.length;
+  }
+}
+
+/**
+ * Sandboxed capability dispatcher enforced during Part M.4 release replays:
+ * - Intercepts EVERY capability in `SIDE_EFFECT_CAPABILITIES`, every registered capability whose `effect !== "none"`,
+ *   and any unknown/unrecognized capability (fail-closed) through `SandboxSideEffectRecorder` (zero real side effects).
+ * - Answers known read-only (`effect === "none"`) capabilities strictly from the frozen `SandboxCaseSnapshot` (never live DB/Mail/Drive).
+ * - Restricts network access strictly to the release's declared model connection IDs.
+ */
+export class SandboxCapabilityDispatcher {
+  readonly recorder: SandboxSideEffectRecorder;
+  readonly allowedConnections: ReadonlySet<string>;
+  readonly readsServed: { caseId: string; capability: string }[] = [];
+  private readonly registry: CapabilityRegistry | undefined;
+
+  constructor(options: {
+    recorder: SandboxSideEffectRecorder;
+    allowedConnections: Iterable<string>;
+    registry?: CapabilityRegistry;
+  }) {
+    this.recorder = options.recorder;
+    this.allowedConnections = new Set(options.allowedConnections);
+    this.registry = options.registry;
+  }
+
+  /** Normalizes a model tool name (e.g. `mail_message_send`) to its capability ID (`mail.message.send`). */
+  normalizeCapability(rawName: string): string {
+    const trimmed = rawName.trim();
+    if (SIDE_EFFECT_CAPABILITIES.has(trimmed)) return trimmed;
+    const dotted = trimmed.replaceAll("_", ".");
+    if (SIDE_EFFECT_CAPABILITIES.has(dotted)) return dotted;
+    const defs = this.registry?.definitions() ?? [];
+    const exact = defs.find((d) => d.id === trimmed || d.id === dotted || d.id.replaceAll(".", "_") === trimmed);
+    return exact?.id ?? dotted;
+  }
+
+  /** Returns true when the capability has a lasting/outside side effect or is unrecognized (fail-closed). */
+  isSideEffect(rawName: string): boolean {
+    const capId = this.normalizeCapability(rawName);
+    if (SIDE_EFFECT_CAPABILITIES.has(capId)) return true;
+    const def = this.registry?.definitions().find((d) => d.id === capId);
+    if (!def) return true; // Fail closed: unknown capability is never executed live.
+    return def.effect !== "none";
+  }
+
+  /** Asserts that a model connection is explicitly declared on the release being replayed (network restriction). */
+  assertModelConnectionAllowed(connectionId: string): void {
+    if (!this.allowedConnections.has(connectionId)) {
+      throw new WorkspaceError(
+        "forbidden",
+        `Sandbox replay blocked network access to connection "${connectionId}": only the release's declared model connections are permitted.`,
+      );
+    }
+  }
+
+  /** Dispatches one tool/capability call inside the sandbox: side effects -> recording stub; reads -> frozen case snapshot. */
+  dispatch(
+    caseId: string,
+    rawCapability: string,
+    payload: unknown,
+    snapshot: SandboxCaseSnapshot,
+  ): { stubbed: true; executed: false; capability: string; snapshot?: SandboxCaseSnapshot } {
+    const capId = this.normalizeCapability(rawCapability);
+    if (this.isSideEffect(capId)) {
+      return this.recorder.recordAttempt(caseId, capId, payload);
+    }
+    this.readsServed.push({ caseId, capability: capId });
+    return {
+      stubbed: true,
+      executed: false,
+      capability: capId,
+      snapshot,
+    };
   }
 }
 
@@ -210,8 +298,10 @@ export interface ProcessOpsOptions {
   capturePort?: LearningCapturePort;
   attentionMetrics?: () => AttentionMetricsPort | undefined;
   emergencyStop?: () => EmergencyStopPort | undefined;
+  skills?: () => SkillsPort | undefined;
+  capabilitiesRegistry?: () => CapabilityRegistry | undefined;
   declaredUses: ReadonlyMap<string, DeclaredUse>;
-  evaluateModel?: (ref: ModelRefContract, input: GenerateInput, context: ExecutionContext) => Promise<GenerateResult>;
+  evaluateModel?: (ref: ModelRefContract, input: GenerateInput, context: ExecutionContext, evalOptions?: { meter?: ModelMeter }) => Promise<GenerateResult>;
   softwareVersion?: string;
   now?: () => number;
 }
@@ -249,8 +339,10 @@ export interface ProcessOpsService {
     useId: string;
     taskId?: string;
     departmentId?: string;
+    groupIds?: string[];
     flowStepModel?: ModelRefContract;
-    context?: ExecutionContext;
+    context?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>;
+    liveCall?: boolean;
   }): Promise<{
     level: "flow_step" | "task_override" | "use_override" | "role";
     primary?: ModelRefContract;
@@ -260,9 +352,17 @@ export interface ProcessOpsService {
     constraintsApplied: string[];
     skippedCandidates: { ref: ModelRefContract; reason: string }[];
   }>;
+  /** Live call resolver wiring the full 4-layer stack (flowStep -> task -> use -> role) & constraints into `calls.ts` (Part M.7). */
+  resolveBindingForCall(
+    workspace: string,
+    useId: string,
+    caller?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>,
+    hints?: { taskId?: string; flowStepModel?: ModelRefContract },
+  ): Promise<ResolvedModelBinding>;
   handleModelFallback(input: {
     context: ExecutionContext;
     useId: string;
+    taskId?: string;
     primaryModel: ModelRefContract;
     fallbackModel: ModelRefContract;
     reason: string;
@@ -282,6 +382,8 @@ export interface ProcessOpsService {
     specialistOutput?: string;
     fallbackOutput?: string;
   }): Promise<void>;
+  /** Periodic Part M.5 scheduler hook evaluating all active rollouts across workspaces (skipped under Emergency Stop). */
+  checkAllActiveRollouts(): Promise<{ checked: number; breached: number }>;
 }
 
 const sandboxReleaseOverride = new AsyncLocalStorage<ReleaseModelOverride | undefined>();
@@ -487,6 +589,8 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     capturePort,
     attentionMetrics,
     emergencyStop,
+    skills: skillsPortGetter,
+    capabilitiesRegistry,
     declaredUses,
     evaluateModel,
   } = options;
@@ -618,6 +722,71 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         await validateModelRef(workspace, ov.fallback, declared.declaration.kind, needs, snap);
       }
     }
+
+    // Validate captured configuration settings (value schema + deployment locks) before promoting (Part M.3).
+    const configAt = { organization: workspace };
+    const validateSettingValue = async (key: string, nextValue: unknown, resetIfMissing: boolean) => {
+      const def = configuration.definition(key);
+      if (!def || !def.scopes.includes("organization")) return;
+      const [current, resolved] = await Promise.all([
+        configuration.stored(key, "organization", configAt),
+        configuration.resolve(key, configAt),
+      ]);
+      if (nextValue === undefined) {
+        if (resetIfMissing && current.value !== undefined && resolved.locked) {
+          throw forbidden(`Setting "${key}" is locked by ${resolved.locked.by}: ${resolved.locked.reason}`);
+        }
+        return;
+      }
+      checkConfigValue(def, nextValue);
+      if (JSON.stringify(resolved.value) !== JSON.stringify(nextValue) && resolved.locked) {
+        throw forbidden(`Setting "${key}" is locked by ${resolved.locked.by}: ${resolved.locked.reason}`);
+      }
+    };
+    const attnSection = config.attentionPolicy ?? {};
+    for (const [field, key] of Object.entries(ATTENTION_POLICY_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(attnSection, field)) {
+        await validateSettingValue(key, attnSection[field], false);
+      }
+    }
+    const pendingSection = config.pendingChangePolicy ?? {};
+    for (const [field, key] of Object.entries(PENDING_CHANGE_POLICY_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(pendingSection, field)) {
+        await validateSettingValue(key, pendingSection[field], false);
+      }
+    }
+    const secSection = config.secretaryRules ?? {};
+    for (const [field, key] of Object.entries(SECRETARY_RULE_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(secSection, field)) {
+        await validateSettingValue(key, secSection[field], false);
+      }
+    }
+    const promptSection = config.prompts ?? {};
+    for (const [field, key] of Object.entries(PROMPT_SETTING_KEYS)) {
+      const val = promptSection[field];
+      if (val !== undefined && typeof val !== "string") {
+        throw invalid(`Prompt setting "${field}" must be a string.`);
+      }
+      await validateSettingValue(key, typeof val === "string" && val.length > 0 ? val : undefined, true);
+    }
+
+    // Validate captured organization skill snapshots (Part M.3).
+    const seenSkillIds = new Set<string>();
+    for (const [skillKey, raw] of Object.entries(config.skills ?? {})) {
+      if (typeof raw !== "string" || !raw.startsWith("{")) continue;
+      const parsed = parseOrgSkillSnapshot(raw);
+      if (!parsed) {
+        throw invalid(`Organization skill snapshot "${skillKey}" is malformed.`);
+      }
+      if (seenSkillIds.has(parsed.id)) {
+        throw invalid(`Duplicate organization skill snapshot id "${parsed.id}" in release config.`);
+      }
+      seenSkillIds.add(parsed.id);
+      const problem = skillProblem({ name: parsed.name, description: parsed.description, instructions: parsed.instructions });
+      if (problem) {
+        throw invalid(`Invalid organization skill snapshot "${parsed.id}": ${problem}`);
+      }
+    }
   }
 
   const requireAdminPrivilege = async (context: ExecutionContext, privilegeIds: string[], reason: string) => {
@@ -659,12 +828,74 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     await events?.publish(context, type, data, subject ? { subject } : undefined);
   };
 
-  /** Captures a whole-organization AI configuration snapshot for M.3 releases. */
+  const ATTENTION_POLICY_KEYS = {
+    p0DailyCap: "notifications.attention.p0DailyCap",
+    p0EscalationMinutes: "notifications.attention.p0EscalationMinutes",
+    cardCollapseSeconds: "notifications.attention.cardCollapseSeconds",
+  } as const;
+
+  const PENDING_CHANGE_POLICY_KEYS = {
+    ownRequests: "copilot.pendingChanges.ownRequests",
+    autonomous: "copilot.pendingChanges.autonomous",
+    detailDeleteCells: "copilot.pendingChanges.detailDeleteCells",
+    detailDeleteParagraphs: "copilot.pendingChanges.detailDeleteParagraphs",
+  } as const;
+
+  const SECRETARY_RULE_KEYS = {
+    agentWakeMinutes: "copilot.agentWakeMinutes",
+    agentWakeMinMinutes: "copilot.agentWakeMinMinutes",
+    agentWakeConcurrency: "copilot.agentWakeConcurrency",
+    agentWakeSchedule: "copilot.agentWakeSchedule",
+    agentDailyBudget: "copilot.agentDailyBudget",
+    agentAutonomy: "copilot.agentAutonomy",
+    agentProactive: "copilot.agentProactive",
+    agentMemory: "copilot.agentMemory",
+    agentExternalActions: "copilot.agentExternalActions",
+    profileName: "copilot.profile.name",
+    profileLanguage: "copilot.profile.language",
+    profileStyle: "copilot.profile.style",
+  } as const;
+
+  const PROMPT_SETTING_KEYS = {
+    "copilot.policy": "copilot.policy",
+    "copilot.profile": "copilot.profile",
+  } as const;
+
+  function parseOrgSkillSnapshot(raw: string): OrganizationSkillSnapshot | undefined {
+    if (!raw.startsWith("{")) return undefined;
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (
+        typeof parsed.id === "string" && parsed.id.length > 0 &&
+        typeof parsed.name === "string" &&
+        typeof parsed.description === "string" &&
+        typeof parsed.instructions === "string"
+      ) {
+        return {
+          id: parsed.id,
+          name: parsed.name,
+          description: parsed.description,
+          instructions: parsed.instructions,
+          ...(parsed.role === "host" || parsed.role === "spaceAgent" ? { role: parsed.role } : {}),
+          ...(parsed.roleDefault === true ? { roleDefault: true } : {}),
+          ...(typeof parsed.publishedFrom === "string" ? { publishedFrom: parsed.publishedFrom } : {}),
+          updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : now(),
+        };
+      }
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+
+  /** Captures a whole-organization AI configuration snapshot for M.3 releases (real policies, secretary rules, prompts & published org skills). */
   async function captureCurrentConfig(workspace: string): Promise<AiReleaseConfigSnapshot> {
-    const [roleList, useRows, taskRows] = await Promise.all([
+    const [roleList, useRows, taskRows, agentWorkFeature, orgSkills] = await Promise.all([
       rolesPort.listRoles(workspace),
       modelsRepository.uses(workspace),
       repository.listTasks(workspace),
+      modelsRepository.feature(workspace, "copilot.agentWork").catch(() => undefined),
+      skillsPortGetter?.()?.listOrganizationSkills?.(workspace).catch(() => [] as OrganizationSkillSnapshot[]) ?? Promise.resolve([] as OrganizationSkillSnapshot[]),
     ]);
     const roles: Record<string, { model: ModelRefContract; fallback?: ModelRefContract }> = {};
     for (const r of roleList) {
@@ -700,23 +931,46 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       }
     }
     const places = placesOf(workspace);
-    const [ownReq, autoReq, wakeMin] = await Promise.all([
-      configuration.value<string>("copilot.pendingChanges.ownRequests", places).catch(() => undefined),
-      configuration.value<string>("copilot.pendingChanges.autonomous", places).catch(() => undefined),
-      configuration.value<number>("copilot.agentWakeMinutes", places).catch(() => undefined),
+    const readSettingMap = async (map: Record<string, string>): Promise<Record<string, unknown>> => {
+      const entries = await Promise.all(
+        Object.entries(map).map(async ([field, key]) => {
+          if (!configuration.definition(key)) return [field, undefined] as const;
+          const val: unknown = await configuration.value(key, places).catch(() => undefined);
+          return [field, val] as const;
+        }),
+      );
+      const out: Record<string, unknown> = {};
+      for (const [field, val] of entries) {
+        if (val !== undefined) out[field] = val;
+      }
+      return out;
+    };
+    const [attentionPolicy, pendingChangePolicy, secretaryRules, promptValues] = await Promise.all([
+      readSettingMap(ATTENTION_POLICY_KEYS),
+      readSettingMap(PENDING_CHANGE_POLICY_KEYS),
+      readSettingMap(SECRETARY_RULE_KEYS),
+      readSettingMap(PROMPT_SETTING_KEYS),
     ]);
+    if (agentWorkFeature) {
+      secretaryRules.agentWorkEnabled = agentWorkFeature.enabled;
+    }
+    const prompts: Record<string, string> = {};
+    for (const [k, v] of Object.entries(promptValues)) {
+      if (typeof v === "string" && v.length > 0) prompts[k] = v;
+    }
+    const skills: Record<string, string> = {};
+    for (const skill of orgSkills) {
+      skills[skill.id] = JSON.stringify(skill);
+    }
     return {
       roles,
       useOverrides,
       taskOverrides,
-      skills: {},
-      prompts: {},
-      secretaryRules: { ...(wakeMin !== undefined ? { agentWakeMinutes: wakeMin } : {}) },
-      pendingChangePolicy: {
-        ...(ownReq !== undefined ? { ownRequests: ownReq } : {}),
-        ...(autoReq !== undefined ? { autonomous: autoReq } : {}),
-      },
-      attentionPolicy: {},
+      skills,
+      prompts,
+      secretaryRules,
+      pendingChangePolicy,
+      attentionPolicy,
       softwareVersion,
     };
   }
@@ -797,10 +1051,16 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
   };
 
   /**
-   * Reconciles Part R role bindings, use overrides, and task overrides from a release snapshot
-   * upon promotion or rollback (including clearing removed roles/overrides — Finding #7).
+   * Reconciles ALL captured AI configuration parts (roles, use overrides, task overrides, attentionPolicy,
+   * pendingChangePolicy, secretaryRules, prompts, and organization-published skills) upon promotion or
+   * 1-step rollback (Part M.3).
    */
-  async function syncRoleBindingsFromRelease(workspace: string, release: AiReleaseRecord, actorId: string) {
+  async function syncRoleBindingsFromRelease(
+    workspace: string,
+    release: AiReleaseRecord,
+    actorId: string,
+    context?: ExecutionContext,
+  ) {
     const [existingRoles, existingUses, existingTasks] = await Promise.all([
       modelsRepository.roles(workspace),
       modelsRepository.uses(workspace),
@@ -810,7 +1070,94 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     const useById = new Map(existingUses.map((u) => [u.use, u]));
     const at = now();
 
-    // 1. Reconcile all Part R role bindings (including unsetting roles removed from the release snapshot).
+    // 1. Prepare and validate setting changes against live effective resolution (handling deployment overrides and locks) BEFORE mutating bindings.
+    const configAt = { organization: workspace };
+    const settingChanges: Array<{ key: string; value?: unknown; expectedVersion: number; actor: string }> = [];
+    const queueSetting = async (key: string, nextValue: unknown, resetIfMissing: boolean) => {
+      const def = configuration.definition(key);
+      if (!def || !def.scopes.includes("organization")) return;
+      const [current, resolved] = await Promise.all([
+        configuration.stored(key, "organization", configAt),
+        configuration.resolve(key, configAt),
+      ]);
+      if (nextValue === undefined) {
+        if (resetIfMissing && current.value !== undefined) {
+          if (resolved.locked) {
+            throw forbidden(`Setting "${key}" is locked by ${resolved.locked.by}: ${resolved.locked.reason}`);
+          }
+          settingChanges.push({ key, expectedVersion: current.version, actor: actorId });
+        }
+        return;
+      }
+      checkConfigValue(def, nextValue);
+      if (JSON.stringify(resolved.value) === JSON.stringify(nextValue)) return;
+      if (resolved.locked) {
+        throw forbidden(`Setting "${key}" is locked by ${resolved.locked.by}: ${resolved.locked.reason}`);
+      }
+      const inherited = await configuration.resolve(key, {});
+      if (JSON.stringify(inherited.value) === JSON.stringify(nextValue)) {
+        if (current.value !== undefined) {
+          settingChanges.push({ key, expectedVersion: current.version, actor: actorId });
+        }
+        return;
+      }
+      settingChanges.push({ key, value: nextValue, expectedVersion: current.version, actor: actorId });
+    };
+
+    const attnSection = release.config.attentionPolicy ?? {};
+    for (const [field, key] of Object.entries(ATTENTION_POLICY_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(attnSection, field)) {
+        await queueSetting(key, attnSection[field], false);
+      }
+    }
+    const pendingSection = release.config.pendingChangePolicy ?? {};
+    for (const [field, key] of Object.entries(PENDING_CHANGE_POLICY_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(pendingSection, field)) {
+        await queueSetting(key, pendingSection[field], false);
+      }
+    }
+    const secSection = release.config.secretaryRules ?? {};
+    for (const [field, key] of Object.entries(SECRETARY_RULE_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(secSection, field)) {
+        await queueSetting(key, secSection[field], false);
+      }
+    }
+    const promptSection = release.config.prompts ?? {};
+    for (const [field, key] of Object.entries(PROMPT_SETTING_KEYS)) {
+      const val = promptSection[field];
+      await queueSetting(key, typeof val === "string" && val.length > 0 ? val : undefined, true);
+    }
+
+    // 2. Reconcile organization-published skills first (atomic personal-skill collision check & validation).
+    const skillsPort = skillsPortGetter?.();
+    if (skillsPort?.restoreOrganizationSkills) {
+      const skillEntries = Object.values(release.config.skills ?? {});
+      const parsedSkills: OrganizationSkillSnapshot[] = [];
+      let allSnapshots = true;
+      for (const raw of skillEntries) {
+        const parsed = parseOrgSkillSnapshot(raw);
+        if (!parsed) {
+          allSnapshots = false;
+          break;
+        }
+        parsedSkills.push(parsed);
+      }
+      if (allSnapshots) {
+        await skillsPort.restoreOrganizationSkills(workspace, parsedSkills, actorId);
+      }
+    }
+
+    // 3. Apply setting changes atomically (attentionPolicy, pendingChangePolicy, secretaryRules, prompts).
+    if (settingChanges.length > 0) {
+      await configuration.changeMany(
+        "organization",
+        configAt,
+        settingChanges as Parameters<ConfigurationService["changeMany"]>[2],
+        context,
+      );
+    }
+
+    // 4. Reconcile all Part R role bindings (including unsetting roles removed from the release snapshot).
     for (const kind of modelKinds) {
       const bound = release.config.roles[kind];
       const prev = roleByKind.get(kind);
@@ -835,7 +1182,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       }
     }
 
-    // 2. Reconcile explicit use overrides (apply present ones; restore removed ones to follow their role).
+    // 5. Reconcile explicit use overrides (apply present ones; restore removed ones to follow their role).
     const snapshotUses = release.config.useOverrides ?? {};
     for (const [useId, ov] of Object.entries(snapshotUses)) {
       if (!ov?.model) continue;
@@ -870,7 +1217,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       }
     }
 
-    // 3. Reconcile task overrides (apply snapshot task overrides; clear overrides no longer in the release).
+    // 6. Reconcile task overrides (apply snapshot task overrides; clear overrides no longer in the release).
     const snapshotTasks = release.config.taskOverrides ?? {};
     for (const task of existingTasks) {
       const ov = snapshotTasks[task.id];
@@ -896,6 +1243,248 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         await repository.putTask({ ...rest, updatedAt: at });
       }
     }
+
+    // 7. Reconcile `copilot.agentWork` feature flag when captured in secretaryRules.
+    if (typeof secSection.agentWorkEnabled === "boolean") {
+      const agentWorkFeat = await modelsRepository.feature(workspace, "copilot.agentWork").catch(() => undefined);
+      if (agentWorkFeat && agentWorkFeat.enabled !== secSection.agentWorkEnabled) {
+        await modelsRepository.putFeature({
+          ...agentWorkFeat,
+          enabled: secSection.agentWorkEnabled,
+          version: agentWorkFeat.version + 1,
+          changedAt: at,
+          changedBy: actorId,
+        });
+      }
+    }
+  }
+
+  type GuardrailAttentionInput = {
+    p0PerPersonPerDay?: number;
+    discardRate?: number;
+    avgTimeToDecisionMs?: number;
+    cardConfirmRate?: number;
+    escalationRate?: number;
+    detailOpenRate?: number;
+  };
+
+  /**
+   * Shared Part M.5 guardrail evaluator covering ALL 6 M.2 process outcome metrics AND ALL 6 K.9 attention metrics.
+   * Called both by `models.release.guardrails.check` and by the periodic automated guardrail scheduler.
+   */
+  async function evaluateGuardrails(
+    workspace: string,
+    context: ExecutionContext,
+    active: ReleaseRolloutRecord[],
+    explicitAttention?: GuardrailAttentionInput,
+  ) {
+    const [minSize, { hasMemberships, orgPool, allDepts, deptUsers }] = await Promise.all([
+      getMinimumGroupSize(minimumGroupSize?.(), workspace),
+      loadOrgMembershipPools(workspace),
+    ]);
+    const rollbacks: { rolloutId: string; releaseId: string; departmentIds: string[]; reason: string; p0Notified: string[] }[] = [];
+
+    for (const rollout of active) {
+      const g = rollout.guardrails;
+      const breaches: string[] = [];
+
+      const rolloutScope = new Set<string>();
+      for (const d of rollout.departmentIds) {
+        for (const sub of departmentSubtreeIds(allDepts, d)) rolloutScope.add(sub);
+      }
+
+      // Compute deduplicated cohort headcount for Part S.1 minimum-group-size enforcement & accurate casesPerPersonPerWeek denominator.
+      let cohortHeadcount = 0;
+      if (hasMemberships) {
+        if (rolloutScope.size > 0) {
+          const cohortUsers = new Set<string>();
+          for (const deptId of rolloutScope) {
+            const members = deptUsers.get(deptId);
+            if (members) {
+              for (const uid of members) cohortUsers.add(uid);
+            }
+          }
+          cohortHeadcount = cohortUsers.size;
+        } else {
+          cohortHeadcount = orgPool.size;
+        }
+      }
+
+      // Part S.1: fail closed and skip M.2 process guardrail evaluation whenever directory is unavailable or cohort < minSize.
+      if (g.processSlug && hasMemberships && cohortHeadcount >= minSize) {
+        const proc = await repository.getProcessBySlug(workspace, g.processSlug);
+        if (proc) {
+          // Only evaluate process instances started at or after rollout.startedAt within the rollout's department subtrees (Finding #7).
+          const instances = await repository.listProcessInstances(workspace, {
+            processId: proc.id,
+            from: rollout.startedAt,
+            limit: 2000,
+          });
+          const relevant = rolloutScope.size > 0
+            ? instances.filter((i) => i.departmentId !== undefined && rolloutScope.has(i.departmentId) && i.startedAt >= rollout.startedAt)
+            : instances.filter((i) => i.startedAt >= rollout.startedAt);
+          if (relevant.length > 0) {
+            const live = computeProcessMetricsRaw(relevant, cohortHeadcount, now());
+            if (g.minFirstPassYield !== undefined && live.firstPassYield < g.minFirstPassYield) {
+              breaches.push(`first-pass yield ${(live.firstPassYield * 100).toFixed(1)}% fell below guardrail ${(g.minFirstPassYield * 100).toFixed(1)}% on ${g.processSlug}`);
+            }
+            if (g.maxCycleTimeMs !== undefined && live.cycleTimeMs > g.maxCycleTimeMs) {
+              breaches.push(`cycle time ${live.cycleTimeMs}ms exceeded guardrail ${g.maxCycleTimeMs}ms on ${g.processSlug}`);
+            }
+            if (g.maxOverdueShare !== undefined && live.overdueShare > g.maxOverdueShare) {
+              breaches.push(`overdue share ${(live.overdueShare * 100).toFixed(1)}% exceeded guardrail ${(g.maxOverdueShare * 100).toFixed(1)}% on ${g.processSlug}`);
+            }
+            if (g.maxCostPerCaseUsd !== undefined && live.costPerCaseUsd > g.maxCostPerCaseUsd) {
+              breaches.push(`cost per case $${live.costPerCaseUsd.toFixed(4)} exceeded guardrail $${g.maxCostPerCaseUsd} on ${g.processSlug}`);
+            }
+            if (g.minSatisfactionScore !== undefined && live.satisfactionScore !== null && live.satisfactionScore < g.minSatisfactionScore) {
+              breaches.push(`satisfaction score ${live.satisfactionScore.toFixed(2)} fell below guardrail ${g.minSatisfactionScore} on ${g.processSlug}`);
+            }
+            if (g.minCasesPerPersonPerWeek !== undefined && live.casesPerPersonPerWeek < g.minCasesPerPersonPerWeek) {
+              breaches.push(`throughput ${live.casesPerPersonPerWeek.toFixed(2)} cases/person/week fell below guardrail ${g.minCasesPerPersonPerWeek} on ${g.processSlug}`);
+            }
+          }
+        }
+      }
+
+      // Pull live aggregate K.9 attention metrics (BP62) when caller did not pass explicit overrides.
+      const needsAttention = (
+        g.maxAttentionP0PerPersonPerDay !== undefined
+        || g.maxDiscardRate !== undefined
+        || g.maxTimeToDecisionMs !== undefined
+        || g.minCardConfirmRate !== undefined
+        || g.maxEscalationRate !== undefined
+        || g.minDetailOpenRate !== undefined
+      );
+      let effectiveAttention: GuardrailAttentionInput | undefined = explicitAttention;
+      if (!effectiveAttention && needsAttention) {
+        const liveAttention = await attentionMetrics?.()?.guardrailSummary({
+          workspace,
+          from: rollout.startedAt,
+          to: now(),
+          ...(rolloutScope.size > 0 ? { departmentIds: [...rolloutScope] } : {}),
+        }).catch(() => undefined);
+        if (liveAttention) {
+          effectiveAttention = {
+            p0PerPersonPerDay: liveAttention.p0PerPersonPerDay,
+            discardRate: liveAttention.discardRate,
+            ...(liveAttention.avgTimeToDecisionMs !== null ? { avgTimeToDecisionMs: liveAttention.avgTimeToDecisionMs } : {}),
+            ...(liveAttention.cardConfirmRate !== null ? { cardConfirmRate: liveAttention.cardConfirmRate } : {}),
+            escalationRate: liveAttention.escalationRate,
+            ...(liveAttention.detailOpenRate !== null ? { detailOpenRate: liveAttention.detailOpenRate } : {}),
+          };
+        }
+      }
+
+      if (g.maxAttentionP0PerPersonPerDay !== undefined && effectiveAttention?.p0PerPersonPerDay !== undefined && effectiveAttention.p0PerPersonPerDay > g.maxAttentionP0PerPersonPerDay) {
+        breaches.push(`P0 rate ${effectiveAttention.p0PerPersonPerDay}/person/day exceeded guardrail ${g.maxAttentionP0PerPersonPerDay}`);
+      }
+      if (g.maxDiscardRate !== undefined && effectiveAttention?.discardRate !== undefined && effectiveAttention.discardRate > g.maxDiscardRate) {
+        breaches.push(`discard rate ${(effectiveAttention.discardRate * 100).toFixed(1)}% exceeded guardrail ${(g.maxDiscardRate * 100).toFixed(1)}%`);
+      }
+      if (g.maxTimeToDecisionMs !== undefined && effectiveAttention?.avgTimeToDecisionMs !== undefined && effectiveAttention.avgTimeToDecisionMs > g.maxTimeToDecisionMs) {
+        breaches.push(`time to decision ${effectiveAttention.avgTimeToDecisionMs}ms exceeded guardrail ${g.maxTimeToDecisionMs}ms`);
+      }
+      if (g.minCardConfirmRate !== undefined && effectiveAttention?.cardConfirmRate !== undefined && effectiveAttention.cardConfirmRate < g.minCardConfirmRate) {
+        breaches.push(`card confirm rate ${(effectiveAttention.cardConfirmRate * 100).toFixed(1)}% fell below guardrail ${(g.minCardConfirmRate * 100).toFixed(1)}%`);
+      }
+      if (g.maxEscalationRate !== undefined && effectiveAttention?.escalationRate !== undefined && effectiveAttention.escalationRate > g.maxEscalationRate) {
+        breaches.push(`escalation rate ${(effectiveAttention.escalationRate * 100).toFixed(1)}% exceeded guardrail ${(g.maxEscalationRate * 100).toFixed(1)}%`);
+      }
+      if (g.minDetailOpenRate !== undefined && effectiveAttention?.detailOpenRate !== undefined && effectiveAttention.detailOpenRate < g.minDetailOpenRate) {
+        breaches.push(`detail open rate ${(effectiveAttention.detailOpenRate * 100).toFixed(1)}% fell below guardrail ${(g.minDetailOpenRate * 100).toFixed(1)}%`);
+      }
+
+      if (breaches.length === 0) continue;
+
+      const reason = breaches.join("; ");
+      const ts = now();
+      let rel: AiReleaseRecord | undefined;
+      await repository.atomically(async (store) => {
+        rel = await store.getAiRelease(workspace, rollout.releaseId);
+        await store.putReleaseRollout({ ...rollout, status: "rolled_back", breachReason: reason, endedAt: ts });
+        const remaining = (await store.listReleaseRollouts(workspace, { releaseId: rollout.releaseId, status: "active" }))
+          .filter((r) => r.id !== rollout.id);
+        // Only mark release rolled_back once no other active rollouts remain for that release (Finding #7).
+        if (rel && remaining.length === 0) {
+          await store.putAiRelease({ ...rel, status: "rolled_back", rolledBackAt: ts });
+        }
+      });
+
+      let p0Notified: string[] = [];
+      if (notifications) {
+        const recipients = [rollout.startedBy].filter(Boolean);
+        if (recipients.length > 0) {
+          const sent = await notifications.notify(context, {
+            recipients,
+            app: "models",
+            category: "alert",
+            key: `models.release.guardrail:${rollout.id}`,
+            title: { id: "models.release.guardrail.breach.title", params: { release: rel?.name ?? rollout.releaseId } },
+            body: { id: "models.release.guardrail.breach.body", params: { reason } },
+            link: "/#/admin/p/models.ai/releases",
+            resource: { type: "models.release", id: rollout.releaseId },
+            actor: context.actor.id,
+            includeActor: true,
+            urgency: "high",
+            attention: {
+              kind: "models.release.guardrail.breach",
+              level: "P0",
+              levelReason: `Release guardrail breached: ${reason}`,
+              decision: false,
+              secondLevelLinks: [{ kind: "other", label: "Open AI releases in Admin", href: "/#/admin/p/models.ai/releases" }],
+            },
+          }).catch(() => ({ told: [] as string[] }));
+          p0Notified = sent.told;
+        }
+      }
+
+      await writeAudit(context, "models.release.guardrails.check", { resource: { workspace, type: "models.release", id: rollout.releaseId } });
+      await publishEvent(context, "models.release.rolledback", {
+        releaseId: rollout.releaseId,
+        rolloutId: rollout.id,
+        automatic: true,
+        reason,
+      }, rollout.releaseId);
+      rollbacks.push({ rolloutId: rollout.id, releaseId: rollout.releaseId, departmentIds: rollout.departmentIds, reason, p0Notified });
+    }
+
+    return { checked: active.length, breached: rollbacks.length, rollbacks };
+  }
+
+  /** Automated Part M.5 scheduler tick: checks all active rollouts across workspaces, skipping any under Emergency Stop. */
+  async function checkAllActiveRollouts(): Promise<{ checked: number; breached: number }> {
+    const allActive = await repository.listAllActiveReleaseRollouts();
+    if (allActive.length === 0) return { checked: 0, breached: 0 };
+    const byWorkspace = new Map<string, ReleaseRolloutRecord[]>();
+    for (const rollout of allActive) {
+      const list = byWorkspace.get(rollout.workspace) ?? [];
+      list.push(rollout);
+      byWorkspace.set(rollout.workspace, list);
+    }
+    let checked = 0;
+    let breached = 0;
+    for (const [workspace, rollouts] of byWorkspace.entries()) {
+      // Fail closed if Emergency Stop cannot be read, and isolate errors per workspace.
+      if (await emergencyStop?.()?.isActive(workspace).catch(() => true)) {
+        continue;
+      }
+      const sysContext: ExecutionContext = {
+        workspace,
+        actor: SYSTEM_ACTOR,
+        scopes: ["read", "write", "admin"],
+        channel: "automation",
+        requestId: randomUUID(),
+      };
+      try {
+        const res = await evaluateGuardrails(workspace, sysContext, rollouts);
+        checked += res.checked;
+        breached += res.breached;
+      } catch {
+        continue;
+      }
+    }
+    return { checked, breached };
   }
 
   /** Helper: resolves organization member pool and department headcounts for Part S.1 suppression. */
@@ -1192,6 +1781,13 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       fallbackUsed: true,
     }).catch(() => undefined);
 
+    // M.8 -> O.4: Publish provider degradation event so AIOps correlates outages into incidents automatically.
+    await events?.publish(context, "models.provider.degraded", {
+      useId,
+      reason: reason.slice(0, 500),
+      degradedTo: "rules_only",
+    }, { subject: useId }).catch(() => undefined);
+
     let notified = false;
     if (notifications && context.actor.kind === "person") {
       const result = await notifications.notify(context, {
@@ -1226,13 +1822,15 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
    *   4. Part R role (resolved through active release / department rollout / A/B arm / org role)
    * Enforces constraints (`privateOnly`, `costCeilingUsd`, `latencyCeilingMs`) and keeps fallback to role's model.
    */
-  async function resolveTaskBinding(input: {
+  async function resolveTaskBindingDetailed(input: {
     workspace: string;
     useId: string;
     taskId?: string;
     departmentId?: string;
+    groupIds?: string[];
     flowStepModel?: ModelRefContract;
-    context?: ExecutionContext;
+    context?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>;
+    liveCall?: boolean;
   }) {
     const [task, roleBound, connections, models, allowedModels, allDepts] = await Promise.all([
       input.taskId ? repository.getTask(input.workspace, input.taskId) : Promise.resolve(undefined),
@@ -1245,13 +1843,8 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
 
     const connById = new Map(connections.map((c) => [c.id, c]));
     const modelByKey = new Map(models.map((m) => [`${m.connection}\0${m.model}`, m]));
-    const constraints: TaskBindingConstraints = task?.constraints ?? {};
-    const constraintsApplied: string[] = [];
-    if (constraints.privateOnly) constraintsApplied.push("privateOnly");
-    if (constraints.costCeilingUsd !== undefined) constraintsApplied.push(`costCeilingUsd<=${constraints.costCeilingUsd}`);
-    if (constraints.latencyCeilingMs !== undefined) constraintsApplied.push(`latencyCeilingMs<=${constraints.latencyCeilingMs}`);
 
-    // Resolve full root-to-leaf department chain so parent-department task overrides inherit cleanly (Finding #5).
+    // Resolve full root-to-leaf department chain and caller groups so department/group task overrides inherit cleanly (M.7).
     let deptChain: string[] = [];
     if (input.departmentId) {
       deptChain = memberships?.departmentChain
@@ -1262,9 +1855,28 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     }
     const deptChainSet = new Set(deptChain);
 
+    const userGroups = input.groupIds
+      ? input.groupIds
+      : (input.context?.actor?.kind === "person" && memberships?.groupsOf
+        ? await memberships.groupsOf(input.workspace, input.context.actor.id).catch(() => [] as string[])
+        : []);
+    const userGroupSet = new Set(userGroups);
+
     const activeRel = roleBound.releaseId ? await repository.getAiRelease(input.workspace, roleBound.releaseId) : undefined;
     const releaseTaskOverride = input.taskId ? activeRel?.config.taskOverrides?.[input.taskId] : undefined;
     const deptMatchesTaskOverride = !releaseTaskOverride?.departmentId || deptChainSet.has(releaseTaskOverride.departmentId);
+    const groupMatchesTaskOverride = !releaseTaskOverride?.groupId || userGroupSet.has(releaseTaskOverride.groupId);
+    const releaseTaskOverrideActive = Boolean(releaseTaskOverride && deptMatchesTaskOverride && groupMatchesTaskOverride);
+
+    const constraints: TaskBindingConstraints = {
+      ...(task?.constraints ?? {}),
+      ...(releaseTaskOverrideActive && releaseTaskOverride?.constraints ? releaseTaskOverride.constraints : {}),
+    };
+    const constraintsApplied: string[] = [];
+    if (constraints.privateOnly) constraintsApplied.push("privateOnly");
+    if (constraints.costCeilingUsd !== undefined) constraintsApplied.push(`costCeilingUsd<=${constraints.costCeilingUsd}`);
+    if (constraints.latencyCeilingMs !== undefined) constraintsApplied.push(`latencyCeilingMs<=${constraints.latencyCeilingMs}`);
+    if (constraints.minConfidence !== undefined) constraintsApplied.push(`minConfidence>=${constraints.minConfidence}`);
 
     // Preload recent traces only when latencyCeilingMs constraint is configured to compute observed p95 latency.
     const recentTraces = constraints.latencyCeilingMs !== undefined
@@ -1285,7 +1897,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     if (input.flowStepModel) {
       orderedLevels.push({ level: "flow_step", ref: input.flowStepModel });
     }
-    if (releaseTaskOverride?.model && deptMatchesTaskOverride) {
+    if (releaseTaskOverrideActive && releaseTaskOverride?.model) {
       orderedLevels.push({ level: "task_override", ref: releaseTaskOverride.model });
       if (releaseTaskOverride.fallback) orderedLevels.push({ level: "task_override", ref: releaseTaskOverride.fallback });
     } else if (task?.overrideConnectionId && task.overrideModelId) {
@@ -1351,13 +1963,72 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
 
     const primary = admitted[0];
     return {
-      level: primary?.level ?? "role",
-      ...(primary ? { primary: primary.ref } : {}),
-      fallbacks: admitted.slice(1).map((e) => e.ref),
-      ...(roleBound.releaseId ? { releaseId: roleBound.releaseId } : {}),
-      ...(roleBound.arm ? { arm: roleBound.arm } : {}),
-      constraintsApplied,
-      skippedCandidates,
+      roleBound,
+      resolvedTaskId: task?.id ?? (releaseTaskOverrideActive ? input.taskId : undefined),
+      constraints,
+      result: {
+        level: primary?.level ?? "role",
+        ...(primary ? { primary: primary.ref } : {}),
+        fallbacks: admitted.slice(1).map((e) => e.ref),
+        ...(roleBound.releaseId ? { releaseId: roleBound.releaseId } : {}),
+        ...(roleBound.arm ? { arm: roleBound.arm } : {}),
+        constraintsApplied,
+        skippedCandidates,
+      },
+    };
+  }
+
+  async function resolveTaskBinding(input: {
+    workspace: string;
+    useId: string;
+    taskId?: string;
+    departmentId?: string;
+    groupIds?: string[];
+    flowStepModel?: ModelRefContract;
+    context?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>;
+    liveCall?: boolean;
+  }) {
+    const detailed = await resolveTaskBindingDetailed(input);
+    return detailed.result;
+  }
+
+  /** Live call resolver wired into `calls.ts` enforcing 4-layer precedence & task constraints (Part M.7). */
+  async function resolveBindingForCall(
+    workspace: string,
+    useId: string,
+    caller?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>,
+    hints?: { taskId?: string; flowStepModel?: ModelRefContract },
+  ): Promise<ResolvedModelBinding> {
+    const detailed = await resolveTaskBindingDetailed({
+      workspace,
+      useId,
+      ...(hints?.taskId ? { taskId: hints.taskId } : {}),
+      ...(hints?.flowStepModel ? { flowStepModel: hints.flowStepModel } : {}),
+      ...(caller ? { context: caller } : {}),
+      liveCall: true,
+    });
+    const { roleBound, resolvedTaskId, constraints, result } = detailed;
+    const source: ResolvedModelBinding["source"] = !result.primary
+      ? "none"
+      : result.level === "flow_step"
+        ? "flow_step"
+        : result.level === "task_override"
+          ? "task_override"
+          : roleBound.source;
+    const constraintSkip = !result.primary
+      ? result.skippedCandidates.find((s) => s.reason.includes("constraint") || s.reason.includes("ceiling"))
+      : undefined;
+    return {
+      source,
+      roleKind: roleBound.roleKind,
+      followsRole: source === "role" || source === "release_role",
+      ...(result.primary ? { primary: result.primary } : {}),
+      fallbacks: result.fallbacks,
+      ...(result.releaseId ? { releaseId: result.releaseId } : {}),
+      ...(result.arm ? { arm: result.arm } : {}),
+      ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),
+      ...(constraints.minConfidence !== undefined ? { minConfidence: constraints.minConfidence } : {}),
+      ...(constraintSkip ? { constraintReason: constraintSkip.reason } : {}),
     };
   }
 
@@ -1369,20 +2040,24 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
   async function handleModelFallback(input: {
     context: ExecutionContext;
     useId: string;
+    taskId?: string;
     primaryModel: ModelRefContract;
     fallbackModel: ModelRefContract;
     reason: string;
   }) {
     if (sandboxReleaseOverride.getStore()) return;
+    const effectiveTaskId = input.taskId ?? input.context.taskId;
     const tasks = await repository.listTasks(input.context.workspace, input.useId);
-    const matchedTask = (input.context.taskId ? tasks.find((t) => t.id === input.context.taskId) : undefined)
+    const matchedTask = (effectiveTaskId ? tasks.find((t) => t.id === effectiveTaskId) : undefined)
       ?? tasks.find((t) => t.overrideConnectionId === input.primaryModel.connection && t.overrideModelId === input.primaryModel.model);
     if (!matchedTask) {
       const activeRel = await repository.getActiveAiRelease(input.context.workspace);
       const relTaskOv = activeRel
-        ? Object.values(activeRel.config.taskOverrides ?? {}).find(
-            (ov) => ov.useId === input.useId && ov.model.connection === input.primaryModel.connection && ov.model.model === input.primaryModel.model,
-          )
+        ? (effectiveTaskId && activeRel.config.taskOverrides?.[effectiveTaskId]
+            ? activeRel.config.taskOverrides[effectiveTaskId]
+            : Object.values(activeRel.config.taskOverrides ?? {}).find(
+                (ov) => ov.useId === input.useId && ov.model.connection === input.primaryModel.connection && ov.model.model === input.primaryModel.model,
+              ))
         : undefined;
       if (!relTaskOv) return;
       await recordSpecialistFallback({
@@ -2254,6 +2929,10 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         properties: {
           preview: { type: "boolean" },
           budgetEstimateUsd: { type: "number" },
+          replayBudgetLimitUsd: { type: "number" },
+          replayBudgetSpentUsd: { type: "number" },
+          replayBudgetRemainingUsd: { type: "number" },
+          wouldExceedReplayBudget: { type: "boolean" },
           caseCount: { type: "integer" },
           capturedCasesCount: { type: "integer" },
           simulatedCasesCount: { type: "integer" },
@@ -2455,26 +3134,71 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         }
       }
 
-      // Compute budget estimate line before starting replay (M.4: shown before a replay starts).
+      // Compute dedicated `"replay"` budget status & estimate before starting replay (M.4: shown before a replay starts and enforced).
       const estCostPerCaseUsd = 0.002;
       const budgetEstimateUsd = Math.round(cases.length * 2 * estCostPerCaseUsd * 1_000_000) / 1_000_000;
+      const replayBudgetLimitUsd = await configuration.value<number>(policyKeys.replayLimit, placesOf(context.workspace)).catch(() => undefined);
+      const replaySpentMicros = await modelsRepository.spent(context.workspace, monthStart(now()), undefined, "replay");
+      const replayBudgetSpentUsd = Math.round((replaySpentMicros / 1_000_000) * 1_000_000) / 1_000_000;
+      const replayBudgetRemainingUsd = replayBudgetLimitUsd !== undefined
+        ? Math.max(0, Math.round((replayBudgetLimitUsd - replayBudgetSpentUsd) * 1_000_000) / 1_000_000)
+        : undefined;
+      const wouldExceedReplayBudget = replayBudgetLimitUsd !== undefined
+        && (replayBudgetSpentUsd >= replayBudgetLimitUsd || replayBudgetSpentUsd + budgetEstimateUsd > replayBudgetLimitUsd + 1e-9);
+      const replayBudgetFields = {
+        ...(replayBudgetLimitUsd !== undefined ? { replayBudgetLimitUsd } : {}),
+        replayBudgetSpentUsd,
+        ...(replayBudgetRemainingUsd !== undefined ? { replayBudgetRemainingUsd } : {}),
+        wouldExceedReplayBudget,
+      };
       if (input.previewOnly) {
         return {
           preview: true,
           budgetEstimateUsd,
+          ...replayBudgetFields,
           caseCount: cases.length,
           capturedCasesCount,
           simulatedCasesCount,
           tolerance,
         };
       }
+      // Enforce dedicated `models.budget.replay` cap before launching sandbox replay calls (Part M.4).
+      if (replayBudgetLimitUsd !== undefined && wouldExceedReplayBudget) {
+        throw new WorkspaceError(
+          "rate_limited",
+          `Sandbox replay estimated at $${budgetEstimateUsd.toFixed(4)} would exceed the organization's monthly replay budget ($${replayBudgetSpentUsd.toFixed(4)} of $${replayBudgetLimitUsd.toFixed(4)} used). Raise models.budget.replay in Admin › Apps › AI models › Policies to continue.`,
+          { detail: { state: "budget" }, retryable: false },
+        );
+      }
       // Fail closed: 0-case replay MUST never pass the promotion gate (Finding #3).
       if (cases.length === 0) {
         throw precondition("Sandbox replay requires at least one eligible captured or simulated case; refusing 0-case pass.");
       }
 
-      // Hard sandbox execution: recording stub intercepts all side effects, reads only from frozen snapshots!
+      // Hard sandbox execution: SandboxCapabilityDispatcher intercepts every side-effect capability via recording stubs,
+      // answers read-only calls strictly from frozen case snapshots, and restricts network to the release's declared model connections.
       const recorder = new SandboxSideEffectRecorder();
+      const collectReleaseConnections = (cfg: AiReleaseConfigSnapshot): string[] => {
+        const ids: string[] = [];
+        for (const r of Object.values(cfg.roles ?? {})) {
+          if (r?.model?.connection) ids.push(r.model.connection);
+          if (r?.fallback?.connection) ids.push(r.fallback.connection);
+        }
+        for (const u of Object.values(cfg.useOverrides ?? {})) {
+          if (u?.model?.connection) ids.push(u.model.connection);
+          for (const fb of u?.fallbacks ?? []) if (fb?.connection) ids.push(fb.connection);
+        }
+        for (const t of Object.values(cfg.taskOverrides ?? {})) {
+          if (t?.model?.connection) ids.push(t.model.connection);
+          if (t?.fallback?.connection) ids.push(t.fallback.connection);
+        }
+        return ids;
+      };
+      const sandboxDispatcher = new SandboxCapabilityDispatcher({
+        recorder,
+        allowedConnections: [...collectReleaseConnections(baselineConfig), ...collectReleaseConnections(candidate.config)],
+        registry: capabilitiesRegistry?.(),
+      });
       const byProcessAccum = new Map<string, {
         caseCount: number;
         baseExact: number;
@@ -2515,6 +3239,14 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         item: ReplayCaseItem,
         explicitText?: string,
       ): Promise<{ text: string; costUsd: number; failed?: boolean; error?: string }> => {
+        const snapshot: SandboxCaseSnapshot = {
+          caseId: item.id,
+          processSlug: item.processSlug,
+          taskKey: item.taskKey,
+          prompt: item.prompt,
+          ...(item.departmentId ? { departmentId: item.departmentId } : {}),
+          expectedSummary: `route=${item.expected.route}, decision=${item.expected.decision}`,
+        };
         if (explicitText !== undefined) {
           return {
             text: synthesizeSandboxAnswer(cfg, item.processSlug, item.taskKey, item.prompt, item.expected, recorder, item.id, explicitText),
@@ -2524,12 +3256,12 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         const ref = resolveCaseModelRef(cfg, item);
         const promptInstr = cfg.prompts[item.taskKey] ?? cfg.prompts[item.processSlug] ?? cfg.prompts[`${item.processSlug}.pre_review`];
         // When a live model ref is configured on this release AND evaluateModel is available, invoke it directly
-        // and fail closed on errors or non-matching outputs (NEVER synthesize a passing fallback for a live model!).
+        // under the `"replay"` budget meter, restrict network to release connections, and dispatch any tool calls via sandboxDispatcher.
         if (evaluateModel && ref && declaredUses.has(item.useId)) {
           const refKeyStr = `${ref.connection}\0${ref.model}`;
           const priorErr = failedModelRefs.get(refKeyStr);
           if (priorErr !== undefined) {
-            recorder.recordAttempt(item.id, "approvals.request.decide", { processSlug: item.processSlug, dryRun: true });
+            sandboxDispatcher.dispatch(item.id, "approvals.request.decide", { processSlug: item.processSlug, dryRun: true }, snapshot);
             return { text: "", costUsd: 0, failed: true, error: priorErr };
           }
           const override: ReleaseModelOverride = {
@@ -2540,22 +3272,54 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
           const systemPrompt = promptInstr
             ? `Sandbox replay for ${item.processSlug}. Follow policy instruction: ${promptInstr}. Output route and decision tokens.`
             : `Sandbox replay for ${item.processSlug}. Output route and decision tokens.`;
-          recorder.recordAttempt(item.id, "approvals.request.decide", { processSlug: item.processSlug, dryRun: true });
+          sandboxDispatcher.dispatch(item.id, "approvals.request.decide", { processSlug: item.processSlug, dryRun: true }, snapshot);
           try {
+            sandboxDispatcher.assertModelConnectionAllowed(ref.connection);
             const liveAns = await sandboxReleaseOverride.run(override, async () =>
               evaluateModel(ref, {
                 use: item.useId,
-                priority: "interactive",
+                priority: "batch",
                 signal: AbortSignal.timeout(3_000),
                 messages: [
                   { role: "system", content: systemPrompt },
                   { role: "user", content: item.prompt },
                 ],
-              }, context),
+              }, context, { meter: "replay" }),
             );
-            const tokIn = liveAns.usage.inputTokens ?? 200;
-            const tokOut = liveAns.usage.outputTokens ?? 80;
-            return { text: liveAns.text, costUsd: ((tokIn + tokOut) / 1_000_000) * 2 };
+            // Intercept every tool call requested by the model via SandboxCapabilityDispatcher (0 real side effects!).
+            let finalText = liveAns.text;
+            let tokIn = liveAns.usage.inputTokens ?? 200;
+            let tokOut = liveAns.usage.outputTokens ?? 80;
+            if (liveAns.toolCalls?.length) {
+              const toolResults = liveAns.toolCalls.map((tc) => ({
+                type: "tool-result" as const,
+                id: tc.id,
+                name: tc.name,
+                output: sandboxDispatcher.dispatch(item.id, tc.name, tc.input, snapshot),
+              }));
+              if (!finalText.trim()) {
+                const followUp = await sandboxReleaseOverride.run(override, async () =>
+                  evaluateModel(ref, {
+                    use: item.useId,
+                    priority: "batch",
+                    signal: AbortSignal.timeout(3_000),
+                    messages: [
+                      { role: "system", content: systemPrompt },
+                      { role: "user", content: item.prompt },
+                      {
+                        role: "assistant",
+                        content: liveAns.toolCalls.map((tc) => ({ type: "tool-call" as const, id: tc.id, name: tc.name, input: tc.input })),
+                      },
+                      { role: "tool", content: toolResults },
+                    ],
+                  }, context, { meter: "replay" }),
+                );
+                finalText = followUp.text;
+                tokIn += followUp.usage.inputTokens ?? 0;
+                tokOut += followUp.usage.outputTokens ?? 0;
+              }
+            }
+            return { text: finalText, costUsd: ((tokIn + tokOut) / 1_000_000) * 2 };
           } catch (err) {
             const errMsg = err instanceof Error ? err.message : String(err);
             failedModelRefs.set(refKeyStr, errMsg);
@@ -2736,6 +3500,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       return {
         preview: false,
         budgetEstimateUsd,
+        ...replayBudgetFields,
         caseCount: cases.length,
         capturedCasesCount,
         simulatedCasesCount,
@@ -2779,8 +3544,15 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
               minFirstPassYield: { type: "number", minimum: 0, maximum: 1 },
               maxCycleTimeMs: { type: "integer", minimum: 1 },
               maxOverdueShare: { type: "number", minimum: 0, maximum: 1 },
+              maxCostPerCaseUsd: { type: "number", minimum: 0 },
+              minSatisfactionScore: { type: "number", minimum: 0, maximum: 5 },
+              minCasesPerPersonPerWeek: { type: "number", minimum: 0 },
               maxAttentionP0PerPersonPerDay: { type: "number", minimum: 0 },
               maxDiscardRate: { type: "number", minimum: 0, maximum: 1 },
+              maxTimeToDecisionMs: { type: "integer", minimum: 1 },
+              minCardConfirmRate: { type: "number", minimum: 0, maximum: 1 },
+              maxEscalationRate: { type: "number", minimum: 0, maximum: 1 },
+              minDetailOpenRate: { type: "number", minimum: 0, maximum: 1 },
             },
           },
           ab: {
@@ -2901,12 +3673,12 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
 
     cap<{
       rolloutId?: string;
-      attentionMetrics?: { p0PerPersonPerDay?: number; discardRate?: number };
+      attentionMetrics?: GuardrailAttentionInput;
     }>({
       ...write,
       id: "models.release.guardrails.check",
       acts: [{ act: "run_once", resource: "models.release" }],
-      description: "Checks live M.2 process measures and K.9 attention measures against active release rollout guardrails. On any breach, automatically stops the rollout, rolls back the department in one step, and sends a P0 alert to the initiating administrator.",
+      description: "Checks all 6 live M.2 process outcome measures and all 6 K.9 attention measures against active release rollout guardrails. On any breach, automatically stops the rollout, rolls back the department in one step, and sends a P0 alert to the initiating administrator.",
       input: {
         type: "object",
         additionalProperties: false,
@@ -2918,6 +3690,10 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
             properties: {
               p0PerPersonPerDay: { type: "number", minimum: 0 },
               discardRate: { type: "number", minimum: 0, maximum: 1 },
+              avgTimeToDecisionMs: { type: "integer", minimum: 0 },
+              cardConfirmRate: { type: "number", minimum: 0, maximum: 1 },
+              escalationRate: { type: "number", minimum: 0, maximum: 1 },
+              detailOpenRate: { type: "number", minimum: 0, maximum: 1 },
             },
           },
         },
@@ -2936,126 +3712,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       const active = input.rolloutId
         ? [await repository.getReleaseRollout(context.workspace, input.rolloutId)].filter((r): r is ReleaseRolloutRecord => Boolean(r && r.status === "active"))
         : await repository.listReleaseRollouts(context.workspace, { status: "active" });
-
-      const allDepts = memberships?.listDepartments ? await memberships.listDepartments(context.workspace) : [];
-      const rollbacks: { rolloutId: string; releaseId: string; departmentIds: string[]; reason: string; p0Notified: string[] }[] = [];
-
-      for (const rollout of active) {
-        const g = rollout.guardrails;
-        const breaches: string[] = [];
-
-        const rolloutScope = new Set<string>();
-        for (const d of rollout.departmentIds) {
-          for (const sub of departmentSubtreeIds(allDepts, d)) rolloutScope.add(sub);
-        }
-
-        if (g.processSlug) {
-          const proc = await repository.getProcessBySlug(context.workspace, g.processSlug);
-          if (proc) {
-            // Only evaluate process instances started at or after rollout.startedAt within the rollout's department subtrees (Finding #7).
-            const instances = await repository.listProcessInstances(context.workspace, {
-              processId: proc.id,
-              from: rollout.startedAt,
-              limit: 2000,
-            });
-            const relevant = rolloutScope.size > 0
-              ? instances.filter((i) => i.departmentId !== undefined && rolloutScope.has(i.departmentId) && i.startedAt >= rollout.startedAt)
-              : instances.filter((i) => i.startedAt >= rollout.startedAt);
-            if (relevant.length > 0) {
-              const live = computeProcessMetricsRaw(relevant, Math.max(1, relevant.length), now());
-              if (g.minFirstPassYield !== undefined && live.firstPassYield < g.minFirstPassYield) {
-                breaches.push(`first-pass yield ${(live.firstPassYield * 100).toFixed(1)}% fell below guardrail ${(g.minFirstPassYield * 100).toFixed(1)}% on ${g.processSlug}`);
-              }
-              if (g.maxCycleTimeMs !== undefined && live.cycleTimeMs > g.maxCycleTimeMs) {
-                breaches.push(`cycle time ${live.cycleTimeMs}ms exceeded guardrail ${g.maxCycleTimeMs}ms on ${g.processSlug}`);
-              }
-              if (g.maxOverdueShare !== undefined && live.overdueShare > g.maxOverdueShare) {
-                breaches.push(`overdue share ${(live.overdueShare * 100).toFixed(1)}% exceeded guardrail ${(g.maxOverdueShare * 100).toFixed(1)}% on ${g.processSlug}`);
-              }
-            }
-          }
-        }
-        // Pull live aggregate K.9 attention metrics (BP62) when caller did not pass explicit metrics.
-        let effectiveAttention = input.attentionMetrics;
-        if (
-          !effectiveAttention
-          && (g.maxAttentionP0PerPersonPerDay !== undefined || g.maxDiscardRate !== undefined)
-        ) {
-          const liveAttention = await attentionMetrics?.()?.guardrailSummary({
-            workspace: context.workspace,
-            from: rollout.startedAt,
-            to: now(),
-            ...(rolloutScope.size > 0 ? { departmentIds: [...rolloutScope] } : {}),
-          }).catch(() => undefined);
-          if (liveAttention) {
-            effectiveAttention = {
-              p0PerPersonPerDay: liveAttention.p0PerPersonPerDay,
-              discardRate: liveAttention.discardRate,
-            };
-          }
-        }
-        if (g.maxAttentionP0PerPersonPerDay !== undefined && effectiveAttention?.p0PerPersonPerDay !== undefined && effectiveAttention.p0PerPersonPerDay > g.maxAttentionP0PerPersonPerDay) {
-          breaches.push(`P0 rate ${effectiveAttention.p0PerPersonPerDay}/person/day exceeded guardrail ${g.maxAttentionP0PerPersonPerDay}`);
-        }
-        if (g.maxDiscardRate !== undefined && effectiveAttention?.discardRate !== undefined && effectiveAttention.discardRate > g.maxDiscardRate) {
-          breaches.push(`discard rate ${(effectiveAttention.discardRate * 100).toFixed(1)}% exceeded guardrail ${(g.maxDiscardRate * 100).toFixed(1)}%`);
-        }
-
-        if (breaches.length === 0) continue;
-
-        const reason = breaches.join("; ");
-        const ts = now();
-        let rel: AiReleaseRecord | undefined;
-        await repository.atomically(async (store) => {
-          rel = await store.getAiRelease(context.workspace, rollout.releaseId);
-          await store.putReleaseRollout({ ...rollout, status: "rolled_back", breachReason: reason, endedAt: ts });
-          const remaining = (await store.listReleaseRollouts(context.workspace, { releaseId: rollout.releaseId, status: "active" }))
-            .filter((r) => r.id !== rollout.id);
-          // Only mark release rolled_back once no other active rollouts remain for that release (Finding #7).
-          if (rel && remaining.length === 0) {
-            await store.putAiRelease({ ...rel, status: "rolled_back", rolledBackAt: ts });
-          }
-        });
-
-        let p0Notified: string[] = [];
-        if (notifications) {
-          const recipients = [rollout.startedBy].filter(Boolean);
-          if (recipients.length > 0) {
-            const sent = await notifications.notify(context, {
-              recipients,
-              app: "models",
-              category: "alert",
-              key: `models.release.guardrail:${rollout.id}`,
-              title: { id: "models.release.guardrail.breach.title", params: { release: rel?.name ?? rollout.releaseId } },
-              body: { id: "models.release.guardrail.breach.body", params: { reason } },
-              link: "/#/admin/p/models.ai/releases",
-              resource: { type: "models.release", id: rollout.releaseId },
-              actor: context.actor.id,
-              includeActor: true,
-              urgency: "high",
-              attention: {
-                kind: "models.release.guardrail.breach",
-                level: "P0",
-                levelReason: `Release guardrail breached: ${reason}`,
-                decision: false,
-                secondLevelLinks: [{ kind: "other", label: "Open AI releases in Admin", href: "/#/admin/p/models.ai/releases" }],
-              },
-            }).catch(() => ({ told: [] as string[] }));
-            p0Notified = sent.told;
-          }
-        }
-
-        await writeAudit(context, "models.release.guardrails.check", { resource: { workspace: context.workspace, type: "models.release", id: rollout.releaseId } });
-        await publishEvent(context, "models.release.rolledback", {
-          releaseId: rollout.releaseId,
-          rolloutId: rollout.id,
-          automatic: true,
-          reason,
-        }, rollout.releaseId);
-        rollbacks.push({ rolloutId: rollout.id, releaseId: rollout.releaseId, departmentIds: rollout.departmentIds, reason, p0Notified });
-      }
-
-      return { checked: active.length, breached: rollbacks.length, rollbacks };
+      return evaluateGuardrails(context.workspace, context, active, input.attentionMetrics);
     }),
 
     cap<{
@@ -3155,41 +3812,66 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       }
       const preCheck = await repository.getAiRelease(context.workspace, releaseId);
       if (!preCheck) throw notFound(`AI release "${releaseId}" was not found.`);
+      if (preCheck.status !== "replay_passed" && preCheck.status !== "rolling_out") {
+        throw precondition(`Release "${preCheck.name}" cannot be promoted from status "${preCheck.status}": it must pass sandbox replay first.`);
+      }
+      const preRollouts = await repository.listReleaseRollouts(context.workspace, { releaseId: preCheck.id, status: "active" });
+      for (const abRollout of preRollouts) {
+        if (abRollout.mode === "ab" && abRollout.abConfig) {
+          const evalRes = evaluateAbExperiment(abRollout.abConfig);
+          if (!evalRes.readyToCallWinner) {
+            throw precondition(`A/B rollout "${abRollout.id}" cannot call a winner yet: ${evalRes.reason}`);
+          }
+          if (evalRes.winner === "baseline") {
+            throw precondition(`A/B rollout "${abRollout.id}" cannot be promoted because baseline outperformed candidate: ${evalRes.reason}`);
+          }
+        }
+      }
       await validateReleaseConfig(context.workspace, preCheck.config);
+
+      // Apply full AI config snapshot BEFORE marking the release "active" so any setting lock or skill collision cannot leave it half-applied.
+      const prevActiveBeforeSync = await repository.getActiveAiRelease(context.workspace);
+      await syncRoleBindingsFromRelease(context.workspace, preCheck, context.actor.id, context);
 
       const ts = now();
       let promoted!: AiReleaseRecord;
       let previousId: string | undefined;
-      await repository.atomically(async (store) => {
-        const release = await store.getAiRelease(context.workspace, releaseId);
-        if (!release) throw notFound(`AI release "${releaseId}" was not found.`);
-        if (release.status !== "replay_passed" && release.status !== "rolling_out") {
-          throw precondition(`Release "${release.name}" cannot be promoted from status "${release.status}": it must pass sandbox replay first.`);
-        }
-        const activeRollouts = await store.listReleaseRollouts(context.workspace, { releaseId: release.id, status: "active" });
-        for (const abRollout of activeRollouts) {
-          if (abRollout.mode === "ab" && abRollout.abConfig) {
-            const evalRes = evaluateAbExperiment(abRollout.abConfig);
-            if (!evalRes.readyToCallWinner) {
-              throw precondition(`A/B rollout "${abRollout.id}" cannot call a winner yet: ${evalRes.reason}`);
-            }
-            if (evalRes.winner === "baseline") {
-              throw precondition(`A/B rollout "${abRollout.id}" cannot be promoted because baseline outperformed candidate: ${evalRes.reason}`);
+      try {
+        await repository.atomically(async (store) => {
+          const release = await store.getAiRelease(context.workspace, releaseId);
+          if (!release) throw notFound(`AI release "${releaseId}" was not found.`);
+          if (release.status !== "replay_passed" && release.status !== "rolling_out") {
+            throw precondition(`Release "${release.name}" cannot be promoted from status "${release.status}": it must pass sandbox replay first.`);
+          }
+          const activeRollouts = await store.listReleaseRollouts(context.workspace, { releaseId: release.id, status: "active" });
+          for (const abRollout of activeRollouts) {
+            if (abRollout.mode === "ab" && abRollout.abConfig) {
+              const evalRes = evaluateAbExperiment(abRollout.abConfig);
+              if (!evalRes.readyToCallWinner) {
+                throw precondition(`A/B rollout "${abRollout.id}" cannot call a winner yet: ${evalRes.reason}`);
+              }
+              if (evalRes.winner === "baseline") {
+                throw precondition(`A/B rollout "${abRollout.id}" cannot be promoted because baseline outperformed candidate: ${evalRes.reason}`);
+              }
             }
           }
+          const previous = await store.getActiveAiRelease(context.workspace);
+          if (previous && previous.id !== release.id) {
+            previousId = previous.id;
+            await store.putAiRelease({ ...previous, status: "superseded" });
+          }
+          promoted = { ...release, status: "active", promotedAt: ts };
+          await store.putAiRelease(promoted);
+          for (const r of activeRollouts) {
+            await store.putReleaseRollout({ ...r, status: "promoted", endedAt: ts });
+          }
+        });
+      } catch (err) {
+        if (prevActiveBeforeSync && prevActiveBeforeSync.id !== preCheck.id) {
+          await syncRoleBindingsFromRelease(context.workspace, prevActiveBeforeSync, context.actor.id, context).catch(() => undefined);
         }
-        const previous = await store.getActiveAiRelease(context.workspace);
-        if (previous && previous.id !== release.id) {
-          previousId = previous.id;
-          await store.putAiRelease({ ...previous, status: "superseded" });
-        }
-        promoted = { ...release, status: "active", promotedAt: ts };
-        await store.putAiRelease(promoted);
-        for (const r of activeRollouts) {
-          await store.putReleaseRollout({ ...r, status: "promoted", endedAt: ts });
-        }
-      });
-      await syncRoleBindingsFromRelease(context.workspace, promoted, context.actor.id);
+        throw err;
+      }
       await writeAudit(context, "models.release.promote", { resource: { workspace: context.workspace, type: "models.release", id: promoted.id } });
       await publishEvent(context, "models.release.promoted", {
         releaseId: promoted.id,
@@ -3225,49 +3907,66 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       let updatedRelease!: AiReleaseRecord;
       let restoredRelease: AiReleaseRecord | undefined;
 
-      await repository.atomically(async (store) => {
-        const release = await store.getAiRelease(context.workspace, input.releaseId);
-        if (!release) throw notFound(`AI release "${input.releaseId}" was not found.`);
-        const wasActive = release.status === "active";
-        const activeRollouts = await store.listReleaseRollouts(context.workspace, { releaseId: release.id, status: "active" });
+      // When rolling back an active release to its parent, reconcile parent config BEFORE flipping status so failures never leave status half-applied.
+      const preRelease = await repository.getAiRelease(context.workspace, input.releaseId);
+      if (!preRelease) throw notFound(`AI release "${input.releaseId}" was not found.`);
+      const preParent = !input.rolloutId && preRelease.status === "active" && preRelease.parentReleaseId
+        ? await repository.getAiRelease(context.workspace, preRelease.parentReleaseId)
+        : undefined;
+      if (preParent) {
+        await syncRoleBindingsFromRelease(context.workspace, preParent, context.actor.id, context);
+      }
 
-        if (input.rolloutId) {
-          const target = activeRollouts.find((r) => r.id === input.rolloutId);
-          if (!target) throw notFound(`Active rollout "${input.rolloutId}" was not found on release "${release.id}".`);
-          await store.putReleaseRollout({
-            ...target,
-            status: "rolled_back",
-            breachReason: input.reason ?? "Manual administrator rollback",
-            endedAt: ts,
-          });
-          const remaining = activeRollouts.filter((r) => r.id !== target.id);
-          if (!wasActive && remaining.length === 0) {
-            updatedRelease = { ...release, status: "rolled_back", rolledBackAt: ts };
-            await store.putAiRelease(updatedRelease);
-          } else {
-            updatedRelease = release;
+      try {
+        await repository.atomically(async (store) => {
+          const release = await store.getAiRelease(context.workspace, input.releaseId);
+          if (!release) throw notFound(`AI release "${input.releaseId}" was not found.`);
+          const wasActive = release.status === "active";
+          const activeRollouts = await store.listReleaseRollouts(context.workspace, { releaseId: release.id, status: "active" });
+
+          if (input.rolloutId) {
+            const target = activeRollouts.find((r) => r.id === input.rolloutId);
+            if (!target) throw notFound(`Active rollout "${input.rolloutId}" was not found on release "${release.id}".`);
+            await store.putReleaseRollout({
+              ...target,
+              status: "rolled_back",
+              breachReason: input.reason ?? "Manual administrator rollback",
+              endedAt: ts,
+            });
+            const remaining = activeRollouts.filter((r) => r.id !== target.id);
+            if (!wasActive && remaining.length === 0) {
+              updatedRelease = { ...release, status: "rolled_back", rolledBackAt: ts };
+              await store.putAiRelease(updatedRelease);
+            } else {
+              updatedRelease = release;
+            }
+            return;
           }
-          return;
-        }
 
-        const parent = release.parentReleaseId ? await store.getAiRelease(context.workspace, release.parentReleaseId) : undefined;
-        updatedRelease = { ...release, status: "rolled_back", rolledBackAt: ts };
-        await store.putAiRelease(updatedRelease);
-        for (const r of activeRollouts) {
-          await store.putReleaseRollout({
-            ...r,
-            status: "rolled_back",
-            breachReason: input.reason ?? "Manual administrator rollback",
-            endedAt: ts,
-          });
+          const parent = release.parentReleaseId ? await store.getAiRelease(context.workspace, release.parentReleaseId) : undefined;
+          updatedRelease = { ...release, status: "rolled_back", rolledBackAt: ts };
+          await store.putAiRelease(updatedRelease);
+          for (const r of activeRollouts) {
+            await store.putReleaseRollout({
+              ...r,
+              status: "rolled_back",
+              breachReason: input.reason ?? "Manual administrator rollback",
+              endedAt: ts,
+            });
+          }
+          if (wasActive && parent) {
+            restoredRelease = { ...parent, status: "active", promotedAt: ts };
+            await store.putAiRelease(restoredRelease);
+          }
+        });
+      } catch (err) {
+        if (preParent) {
+          await syncRoleBindingsFromRelease(context.workspace, preRelease, context.actor.id, context).catch(() => undefined);
         }
-        if (wasActive && parent) {
-          restoredRelease = { ...parent, status: "active", promotedAt: ts };
-          await store.putAiRelease(restoredRelease);
-        }
-      });
-      if (restoredRelease) {
-        await syncRoleBindingsFromRelease(context.workspace, restoredRelease, context.actor.id);
+        throw err;
+      }
+      if (restoredRelease && restoredRelease.id !== preParent?.id) {
+        await syncRoleBindingsFromRelease(context.workspace, restoredRelease, context.actor.id, context);
       }
       await writeAudit(context, "models.release.rollback", { resource: { workspace: context.workspace, type: "models.release", id: updatedRelease.id } });
       await publishEvent(context, "models.release.rolledback", {
@@ -3620,7 +4319,9 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     recordCallTrace,
     notifyProviderDegraded,
     resolveTaskBinding,
+    resolveBindingForCall,
     handleModelFallback,
     recordSpecialistFallback,
+    checkAllActiveRollouts,
   };
 }

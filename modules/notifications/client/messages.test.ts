@@ -9,7 +9,7 @@ test("Notifications's Chinese catalog has every message, with its English source
   assert.deepEqual(await compareCatalogs(english, own), []);
   // The others translate texts whose English is kept in code: the app's name and what it does.
   for (const [id, text] of Object.entries(chinese).filter(([id]) => !(id in english))) {
-    assert.match(id, /^notifications\.(app|kind|template|menu|admin\.notifications\.push)\./);
+    assert.match(id, /^notifications\.(app|kind|template|menu|admin\.notifications\.(push|settings))\./);
     assert.equal((await argumentsOf(text)).size, 0, id);
   }
 });

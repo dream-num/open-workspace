@@ -7,6 +7,7 @@ import { extensionModule } from "@open-workspace/server-core/extension-module";
 import { checkExtensionId, extensionInstallations } from "@open-workspace/server-core/extension-installation";
 import { developerCapabilities } from "@open-workspace/core/developer";
 import { readFileSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { Agent as HttpAgent, type IncomingMessage } from "node:http";
 import { Agent as HttpsAgent } from "node:https";
@@ -44,7 +45,7 @@ import { DATA_EXPORT_RESOURCE, dataExportEvents, type DataExportScope } from "@o
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, dataExporters, purgeExpiredExports } from "@open-workspace/server-core/data-export";
 import { EXPORT_IMPORT_AREA, EXPORT_IMPORT_REPOSITORY, purgeExpiredImportPreviews } from "@open-workspace/server-core/export-import/repository";
 import { SECURITY_ALERT_REPOSITORY } from "@open-workspace/server-core/security-alerts";
-import { AIOPS_REPOSITORY, createEmergencyStopPort, EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
+import { AIOPS_BACKUP_STATUS_PORT, AIOPS_REPOSITORY, createEmergencyStopPort, EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
 import { POSTURE_SIGNALS, postureSignals } from "@open-workspace/server-core/security-posture";
 import { ACCOUNT_PROVISIONING } from "@open-workspace/server-core/scim";
 import { createRetentionService, RETENTION_PORT, RETENTION_REPOSITORY } from "@open-workspace/server-core/retention";
@@ -570,6 +571,47 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(SECURITY_ALERT_REPOSITORY, database.securityAlerts)
     .bind(AIOPS_REPOSITORY, database.aiops)
     .bind(EMERGENCY_STOP_PORT, createEmergencyStopPort(database.aiops))
+    .bind(AIOPS_BACKUP_STATUS_PORT, {
+      async latestBackup() {
+        const nowMs = (machine.clock ?? Date.now)();
+        const backupDir = join(config.data, "backups");
+        let newestBackupMs: number | undefined;
+        try {
+          const entries = await readdir(backupDir);
+          for (const entry of entries) {
+            if (!/\.(tar|tar\.gz|tgz|zip|json|bak|dump)$/i.test(entry)) continue;
+            const info = await stat(join(backupDir, entry)).catch(() => undefined);
+            if (info?.isFile() && info.mtimeMs > (newestBackupMs ?? 0)) newestBackupMs = info.mtimeMs;
+          }
+        } catch {
+          // Backup directory may not exist yet on fresh installations.
+        }
+        const restore = await database.operations.restores.latest().catch(() => undefined);
+        if (newestBackupMs !== undefined) {
+          return {
+            ageHours: Math.max(0, Number(((nowMs - newestBackupMs) / 3_600_000).toFixed(2))),
+            lastBackupAt: newestBackupMs,
+            ...(restore ? { lastRestoreAt: restore.restoredAt } : {}),
+            held: hold.held(),
+            source: "backup_manifest" as const,
+          };
+        }
+        if (restore) {
+          const stamp = restore.restoredAt;
+          return {
+            ageHours: Math.max(0, Number(((nowMs - stamp) / 3_600_000).toFixed(2))),
+            lastRestoreAt: restore.restoredAt,
+            held: hold.held(),
+            source: "restore_report" as const,
+          };
+        }
+        return { held: hold.held(), source: "none" as const };
+      },
+      async listWorkspaces() {
+        const orgs = await database.organization.organizations().catch(() => []);
+        return orgs.map((org) => org.id);
+      },
+    })
     .bind(POSTURE_SIGNALS, postureSignals())
     .bind(RETENTION_REPOSITORY, database.retention)
     .bind(RETENTION_PORT, createRetentionService({ repository: database.retention, events, audit: database.work.audit, now: machine.clock }))

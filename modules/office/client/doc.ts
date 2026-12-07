@@ -92,6 +92,30 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         else document.setSelection(anchor.start, end);
         return true;
       },
+      focusSelectionAnchor(anchor) {
+        const match = /^doc:(?:([^:]+):)?(\d+)-(\d+)$/.exec(anchor.trim());
+        if (!match) return false;
+        const segmentId = match[1];
+        const rawStart = Number(match[2]);
+        const rawEnd = Number(match[3]);
+        if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd) || rawEnd <= rawStart) return false;
+        const snapshot = document.save();
+        const body = segmentId ? (snapshot.headers?.[segmentId] ?? snapshot.footers?.[segmentId])?.body : snapshot.body;
+        const stream = body?.dataStream ?? "";
+        if (!stream.length) return false;
+        const trailing = stream.endsWith("\r\n") ? 2 : stream.endsWith("\n") ? 1 : 0;
+        const maxOffset = Math.max(0, stream.length - trailing);
+        const start = Math.max(0, Math.min(rawStart, maxOffset));
+        const end = Math.max(0, Math.min(rawEnd, maxOffset));
+        if (end <= start) return false;
+        try {
+          if (segmentId) selections.replaceDocRanges([{ startOffset: start, endOffset: end, segmentId }], { unitId: file.id, subUnitId: file.id });
+          else document.setSelection(start, end);
+          return true;
+        } catch {
+          return false;
+        }
+      },
       surface: saved => {
         const range = selections.getActiveTextRange();
         const before = range && !range.segmentId && range.startOffset === range.endOffset

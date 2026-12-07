@@ -100,6 +100,13 @@ export function postgresApprovals(database: PostgresDatabase): ApprovalsReposito
       params.push(filter.limit ?? 200);
       return (await on.query<ApprovalRequestRow>(`SELECT * FROM approvals_requests WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id COLLATE "C" ASC LIMIT $${params.length}`, params)).rows.map(approvalRequestFromRow);
     },
+    listRequestsSyncedToBase: async (on, workspaceId, baseFileId) =>
+      (await on.query<ApprovalRequestRow>("SELECT * FROM approvals_requests WHERE workspace_id = $1 AND position($2 in resolved_chain_json) > 0", [workspaceId, baseFileId])).rows
+        .map(approvalRequestFromRow)
+        .filter((r) => {
+          const syncMap = r.resolvedChain?.reportingSync as Record<string, unknown> | undefined;
+          return Boolean(syncMap && Object.hasOwn(syncMap, baseFileId));
+        }),
     getRequest: async (on, workspaceId, id) => {
       const row = (await on.query<ApprovalRequestRow>("SELECT * FROM approvals_requests WHERE workspace_id = $1 AND id = $2", [workspaceId, id])).rows[0];
       return row ? approvalRequestFromRow(row) : undefined;

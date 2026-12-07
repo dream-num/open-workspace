@@ -175,6 +175,14 @@ export function sqliteApprovals(database: SqliteDatabase): ApprovalsRepository {
       params.push(filter.limit ?? 200);
       return (sql(`SELECT * FROM approvals_requests WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id ASC LIMIT ?`).all(...params) as ApprovalRequestRow[]).map(approvalRequestFromRow);
     },
+    listRequestsSyncedToBase(workspaceId, baseFileId) {
+      return (sql("SELECT * FROM approvals_requests WHERE workspace_id = ? AND instr(resolved_chain_json, ?) > 0").all(workspaceId, baseFileId) as ApprovalRequestRow[])
+        .map(approvalRequestFromRow)
+        .filter((r) => {
+          const syncMap = r.resolvedChain?.reportingSync as Record<string, unknown> | undefined;
+          return Boolean(syncMap && Object.hasOwn(syncMap, baseFileId));
+        });
+    },
     getRequest(workspaceId, id) {
       const row = getRequest.get(workspaceId, id) as ApprovalRequestRow | undefined;
       return row ? approvalRequestFromRow(row) : undefined;

@@ -93,6 +93,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const { server, ada, bob, carol, guest, adminApp, tool, cli } = await on(context, engine);
     const { capability } = server;
 
+    // 0. Before any active departments exist, inviting a member without primaryDepartmentId succeeds (root default).
+    const preDeptInvite = await capability("organization.invitation.create", {
+      email: "early-hire@example.com", role: "member",
+    }, ada);
+    assert.equal(preDeptInvite.status, 200, JSON.stringify(preDeptInvite.body));
+    await capability("organization.invitation.revoke", { id: (preDeptInvite.body as { id: string }).id }, ada);
+
     // Guests cannot read departments; non-admin members can read but cannot mutate.
     assert.equal((await capability(departmentCapabilities.list.id, {}, guest)).status, 403);
     assert.equal((await capability(departmentCapabilities.create.id, { name: "Blocked" }, bob)).status, 403);
@@ -309,5 +316,44 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const memberChangedEvents = (await capability("admin.event.list", { type: "organization.member.changed" }, ada)).body as { data: { userId: string; primaryDepartmentId?: string; secondaryDepartmentIds?: string[]; managerId?: string; title?: string } }[];
     assert.ok(memberChangedEvents.some((e) => e.data.userId === "bob" && e.data.primaryDepartmentId === core.id && e.data.secondaryDepartmentIds?.includes(sales.id)));
     assert.ok(memberChangedEvents.some((e) => e.data.userId === "bob" && e.data.title === "Principal Engineer" && e.data.managerId === "ada"));
+
+    // 13. BP51 Required primaryDepartmentId on member invitations when active departments exist.
+    const missingDeptInvite = await capability("organization.invitation.create", {
+      email: "missing-dept@example.com", role: "member",
+    }, ada);
+    assert.equal(missingDeptInvite.status, 400);
+    assert.match(String((missingDeptInvite.body as { message?: string }).message ?? ""), /primary department/i);
+
+    const archivedDeptInvite = await capability("organization.invitation.create", {
+      email: "archived-dept@example.com", role: "member", primaryDepartmentId: east.id,
+    }, ada);
+    assert.equal(archivedDeptInvite.status, 404);
+
+    // Guests cannot have a primary department, and guest invitations without one succeed cleanly.
+    const guestWithDept = await capability("organization.invitation.create", {
+      email: "guest-with-dept@example.com", role: "guest", primaryDepartmentId: eng.id,
+    }, ada);
+    assert.equal(guestWithDept.status, 400);
+    const guestNoDept = await capability("organization.invitation.create", {
+      email: "guest-ok@example.com", role: "guest",
+    }, ada);
+    assert.equal(guestNoDept.status, 200, JSON.stringify(guestNoDept.body));
+
+    // Member invitation WITH valid primaryDepartmentId succeeds and assigns primaryDepartmentId upon acceptance!
+    const hire2Invite = await capability("organization.invitation.create", {
+      email: "newhire2@example.com", role: "member", primaryDepartmentId: eng.id,
+    }, ada);
+    assert.equal(hire2Invite.status, 200, JSON.stringify(hire2Invite.body));
+    const hire2Inv = hire2Invite.body as { id: string; primaryDepartmentId?: string };
+    assert.equal(hire2Inv.primaryDepartmentId, eng.id);
+
+    const hire2Headers = await server.person("newhire2", "member", "org-b");
+    await server.call("PUT", "/workspace-api/session/workspace", { workspace: "org-b" }, hire2Headers);
+    const answerRes = await server.call("POST", `/workspace-api/invitations/${hire2Inv.id}`, {}, hire2Headers);
+    assert.equal(answerRes.status, 200, JSON.stringify(answerRes.body));
+    const membersAfterHire = (await capability("organization.member.list", {}, ada)).body as Member[];
+    const hired = membersAfterHire.find((m) => m.userId === "newhire2");
+    assert.ok(hired, "Accepted invitee should appear in organization members");
+    assert.equal(hired.primaryDepartmentId, eng.id, "Accepted invitee must be placed in invited primaryDepartmentId");
   });
 }

@@ -5,7 +5,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { TaskView } from "@open-workspace/core/task";
 import { inOwnConversation } from "@open-workspace/server-core/capabilities";
 import { memoryOffice } from "../locale/memory.ts";
-import { isAutonomousOrAgentCall, isNotOffered, isOwnSecretaryConversationCall, reviewHolds } from "./holds.ts";
+import { isAutonomousOrAgentCall, isNotOffered, isOutsideAgentCall, isOwnSecretaryConversationCall, reviewHolds } from "./holds.ts";
 
 /* Whose change to a document under review is held, and that turning the setting off lets no waiting task through (AGP-051, AGP-052). */
 
@@ -138,15 +138,75 @@ test("initiation-based defaults: verified own secretary conversation on own doc 
   settings.set("copilot.pendingChanges.ownRequests", "pending");
   assert.equal(await holds(ownSecretary, "quote"), true, "ownRequests=pending holds own secretary");
 
-  // autonomous=direct lets autonomous/outside callers write directly when strict doc is OFF.
+  // autonomous=direct lets own autonomous secretary and personal flows write directly on personal docs,
+  // while Owner Decision A1 permanently forces outside MCP/OAuth/browser agents, external agent accounts,
+  // service accounts, unverified/forged agent calls, and Shared Drive edits to pending (worktree).
   settings.set("copilot.pendingChanges.autonomous", "direct");
+  assert.equal(isOutsideAgentCall(outsideApp), true);
+  assert.equal(isOutsideAgentCall(callers["an agent's own account"]), true);
+  assert.equal(isOutsideAgentCall(service), true);
+  assert.equal(isOutsideAgentCall(forgedSecretary), true);
+  assert.equal(isOutsideAgentCall(autonomousSecretary), false);
+  assert.equal(isOutsideAgentCall(personalFlowPerson), false);
   assert.equal(await holds(autonomousSecretary, "quote"), false);
   assert.equal(await holds(personalFlowPerson, "quote"), false);
-  assert.equal(await holds(outsideApp, "quote"), false);
-  assert.equal(await holds(service, "quote"), false);
+  assert.equal(await holds(outsideApp, "quote"), true, "Owner Decision A1: outside app permanently forced to pending");
+  assert.equal(await holds(callers["an agent's own account"], "quote"), true, "Owner Decision A1: external agent permanently forced to pending");
+  assert.equal(await holds(service, "quote"), true, "Owner Decision A1: service account permanently forced to pending");
+  assert.equal(await holds(forgedSecretary, "quote"), true, "Owner Decision A1: non-own-secretary agent call permanently forced to pending");
+  assert.equal(await holds(mentionTaskSecretary, "quote"), true, "Owner Decision A1: mention task permanently forced to pending");
+  assert.equal(await holds(ownSecretary, "shared-doc"), true, "Owner Decision A1: Shared Drive edit stays pending");
+  assert.equal(await holds(autonomousSecretary, "shared-doc"), true, "Owner Decision A1: Shared Drive autonomous edit stays pending");
 
   // When organization does not offer worktrees and strict doc is OFF, non-strict docs are not held.
   settings.set("copilot.pendingChanges.autonomous", "pending");
   offered = false;
   assert.equal(await holds(outsideApp, "quote"), false);
+});
+
+test("reviewHolds fails closed on missing/errored doc lookup and holds another person's personal doc even when autonomous=direct (Round 1 Finding #1)", async () => {
+  const repository = memoryOffice();
+  const settings = new Map<string, string>([
+    ["copilot.pendingChanges.ownRequests", "direct"],
+    ["copilot.pendingChanges.autonomous", "direct"],
+  ]);
+  const configuration = {
+    value: async <T,>(key: string) => settings.get(key) as T,
+  };
+  const docs = {
+    entry: async (_workspace: string, file: string) => {
+      if (file === "throw-doc") throw new Error("transient storage error");
+      if (file === "missing-doc") return undefined;
+      if (file === "bob-doc") return { id: file, name: "Bob Doc", kind: "doc" as const, parentId: null, createdAt: 1, modifiedAt: 1, accessOwner: "bob", owner: "bob", inTrash: false };
+      if (file === "shared-doc") return { id: file, name: "Shared Doc", kind: "doc" as const, parentId: "drv-1", createdAt: 1, modifiedAt: 1, accessOwner: "drv-1", owner: "ada", sharedDriveId: "drv-1", inTrash: false };
+      return { id: file, name: "Ada Doc", kind: "doc" as const, parentId: null, createdAt: 1, modifiedAt: 1, accessOwner: "ada", owner: "ada", inTrash: false };
+    },
+  };
+  const holds = reviewHolds(repository, undefined, async () => true, configuration, docs);
+
+  const ownSecretary = inOwnConversation(callers["the person's Workspace Agent"]);
+  const autonomousSecretary: ExecutionContext = {
+    ...person,
+    actor: { ...person.actor, agent: { id: "mochi", name: "Mochi", onItsOwn: true } },
+  };
+  const personalFlow: ExecutionContext = { ...person, channel: "automation", flowStep: { file: "f1" } };
+
+  // Fail closed when docs.entry throws or returns undefined.
+  for (const file of ["throw-doc", "missing-doc"]) {
+    assert.equal(await holds(ownSecretary, file), true, `${file} must fail closed for own secretary`);
+    assert.equal(await holds(autonomousSecretary, file), true, `${file} must fail closed for autonomous secretary`);
+    assert.equal(await holds(personalFlow, file), true, `${file} must fail closed for personal flow`);
+  }
+
+  // Another person's personal doc AND Shared Drive docs stay held even with autonomous=direct and ownRequests=direct!
+  for (const file of ["bob-doc", "shared-doc"]) {
+    assert.equal(await holds(ownSecretary, file), true, `${file} must stay pending for own secretary`);
+    assert.equal(await holds(autonomousSecretary, file), true, `${file} must stay pending for autonomous secretary even when autonomous=direct`);
+    assert.equal(await holds(personalFlow, file), true, `${file} must stay pending for personal flow even when autonomous=direct`);
+  }
+
+  // Actor's own personal doc still respects ownRequests=direct and autonomous=direct.
+  assert.equal(await holds(ownSecretary, "ada-doc"), false);
+  assert.equal(await holds(autonomousSecretary, "ada-doc"), false);
+  assert.equal(await holds(personalFlow, "ada-doc"), false);
 });

@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { Archive, Check, Plus, RefreshCw, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { Archive, Check, GitBranch, Layers, Plus, RefreshCw, Trash2 } from "@open-workspace/client-core/ui/icons";
 import {
   APPROVAL_TIMEOUT_DEFAULT_SOURCE,
+  approvalFormFieldsOf,
   defaultSpecialCases,
+  formQuestionTypes,
+  normalizeFieldOptions,
   type ApprovalChainNode,
   type ApprovalConditionOp,
   type ApprovalFieldType,
@@ -17,6 +20,9 @@ import {
   type ApprovalTemplateVersionView,
   type ApprovalTemplateView,
   type DepartmentRouteOverride,
+  type FormBranchTarget,
+  type FormChoiceOption,
+  type FormSection,
 } from "@open-workspace/core/approvals";
 import { approvalsApi, type DepartmentOption, type OrgRoleOption } from "./api";
 
@@ -24,20 +30,24 @@ interface TemplateDesignerProps {
   templates: ApprovalTemplateView[];
   starters: ApprovalStarterTemplate[];
   canManage: boolean;
+  initialStarterSlug?: string;
   onRefresh: () => void;
   onStartRequest: (templateId: string) => void;
 }
 
-const FIELD_TYPES: ApprovalFieldType[] = [
-  "short_text",
-  "paragraph",
-  "number",
-  "currency",
-  "date",
-  "single_select",
-  "checkbox",
-  "line_items",
-];
+const FIELD_TYPES: readonly ApprovalFieldType[] = formQuestionTypes;
+
+function encodeBranch(target?: FormBranchTarget): string {
+  if (!target || target.kind === "continue") return "continue";
+  if (target.kind === "submit") return "submit";
+  return `goto:${target.sectionId}`;
+}
+
+function decodeBranch(val: string): FormBranchTarget {
+  if (val === "submit") return { kind: "submit" };
+  if (val.startsWith("goto:")) return { kind: "goto", sectionId: val.slice(5) };
+  return { kind: "continue" };
+}
 
 function createEmptyDraft() {
   return {
@@ -66,7 +76,7 @@ function createEmptyDraft() {
   };
 }
 
-export function TemplateDesigner({ templates, starters, canManage, onRefresh, onStartRequest }: TemplateDesignerProps) {
+export function TemplateDesigner({ templates, starters, canManage, initialStarterSlug, onRefresh, onStartRequest }: TemplateDesignerProps) {
   const t = useT();
   const locale = useLocale();
   const isZh = locale.toLowerCase().startsWith("zh");
@@ -79,6 +89,7 @@ export function TemplateDesigner({ templates, starters, canManage, onRefresh, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [openedStarter, setOpenedStarter] = useState("");
 
   useEffect(() => {
     void Promise.all([approvalsApi.listDepartments(), approvalsApi.listOrgRoles()]).then(([d, r]) => {
@@ -86,6 +97,31 @@ export function TemplateDesigner({ templates, starters, canManage, onRefresh, on
       setRoles(r.roles ?? []);
     });
   }, []);
+
+  useEffect(() => {
+    if (!initialStarterSlug || !canManage || openedStarter === initialStarterSlug) return;
+    const starter = starters.find((s) => s.slug === initialStarterSlug);
+    if (!starter) return;
+    setOpenedStarter(initialStarterSlug);
+    setError("");
+    setNotice("");
+    setDraft({
+      id: "",
+      name: isZh ? starter.nameZh : starter.name,
+      slug: "",
+      category: starter.category,
+      description: isZh ? starter.descriptionZh : starter.description,
+      scopeDepartmentId: "",
+      formSchema: structuredClone(starter.formSchema),
+      nodes: structuredClone(starter.chainSpec.nodes),
+      specialCases: structuredClone(starter.specialCases),
+      departmentOverrides: [],
+      reportingBaseFileId: "",
+      reportingBaseTableId: "",
+    });
+    setVersions([]);
+    setEditing(true);
+  }, [initialStarterSlug, canManage, starters, openedStarter, isZh]);
 
   async function openEdit(template: ApprovalTemplateView) {
     setError("");
@@ -236,9 +272,72 @@ export function TemplateDesigner({ templates, starters, canManage, onRefresh, on
     }
   }
 
+  function addSection() {
+    setDraft((prev) => {
+      const existing: FormSection[] = prev.formSchema.sections?.length
+        ? prev.formSchema.sections
+        : [{ id: "sec-1", title: t("approvals.designer.sectionDefault", { num: "1" }), order: 0, nextAction: { kind: "continue" } }];
+      const newSec: FormSection = {
+        id: `sec-${existing.length + 1}-${Date.now().toString(36).slice(-4)}`,
+        title: t("approvals.designer.sectionDefault", { num: String(existing.length + 1) }),
+        order: existing.length,
+        nextAction: { kind: "submit" },
+      };
+      const updatedSections = existing.map((s, i) =>
+        i === existing.length - 1 && s.nextAction.kind === "submit"
+          ? { ...s, nextAction: { kind: "continue" as const } }
+          : s,
+      );
+      const updatedFields = approvalFormFieldsOf(prev.formSchema).map((f) =>
+        f.sectionId ? f : { ...f, sectionId: updatedSections[0].id },
+      );
+      return {
+        ...prev,
+        formSchema: {
+          ...prev.formSchema,
+          sections: [...updatedSections, newSec],
+          fields: updatedFields,
+        },
+      };
+    });
+  }
+
+  function updateSection(sectionId: string, patch: Partial<FormSection>) {
+    setDraft((prev) => ({
+      ...prev,
+      formSchema: {
+        ...prev.formSchema,
+        sections: (prev.formSchema.sections ?? []).map((s) => (s.id === sectionId ? { ...s, ...patch } : s)),
+      },
+    }));
+  }
+
+  function removeSection(sectionId: string) {
+    setDraft((prev) => {
+      const list = prev.formSchema.sections ?? [];
+      if (list.length <= 1) return prev;
+      const remaining = list.filter((s) => s.id !== sectionId).map((s, i) => ({ ...s, order: i }));
+      const fallbackId = remaining[0].id;
+      return {
+        ...prev,
+        formSchema: {
+          ...prev.formSchema,
+          sections: remaining,
+          fields: prev.formSchema.fields.map((f) => (f.sectionId === sectionId ? { ...f, sectionId: fallbackId } : f)),
+        },
+      };
+    });
+  }
+
   function addField() {
     const nextIdx = draft.formSchema.fields.length + 1;
-    const field: ApprovalFormField = { id: `field_${nextIdx}`, label: `Field ${nextIdx}`, type: "short_text" };
+    const defaultSec = draft.formSchema.sections?.[0]?.id;
+    const field: ApprovalFormField = {
+      id: `field_${nextIdx}`,
+      label: `Field ${nextIdx}`,
+      type: "short_answer",
+      ...(defaultSec ? { sectionId: defaultSec } : {}),
+    };
     setDraft((prev) => ({ ...prev, formSchema: { ...prev.formSchema, fields: [...prev.formSchema.fields, field] } }));
   }
 
@@ -250,6 +349,32 @@ export function TemplateDesigner({ templates, starters, canManage, onRefresh, on
         fields: prev.formSchema.fields.map((f, i) => (i === idx ? { ...f, ...patch } : f)),
       },
     }));
+  }
+
+  function changeFieldType(idx: number, field: ApprovalFormField, nextType: ApprovalFieldType) {
+    const patch: Partial<ApprovalFormField> = { type: nextType };
+    if ((nextType === "multiple_choice" || nextType === "checkboxes" || nextType === "dropdown" || nextType === "single_select" || nextType === "multi_select") && !field.options?.length) {
+      patch.options = [{ id: "opt_1", label: "Option 1" }, { id: "opt_2", label: "Option 2" }];
+    }
+    if (nextType === "linear_scale" && field.scaleMin === undefined) {
+      patch.scaleMin = 1;
+      patch.scaleMax = 5;
+    }
+    if (nextType === "rating" && field.ratingMax === undefined) {
+      patch.ratingMax = 5;
+    }
+    if ((nextType === "multiple_choice_grid" || nextType === "checkbox_grid") && !field.gridRows?.length) {
+      patch.gridRows = [{ id: "row_1", label: "Row 1" }];
+      patch.gridColumns = [{ id: "col_1", label: "Column 1" }, { id: "col_2", label: "Column 2" }];
+    }
+    if (nextType === "line_items" && !field.columns?.length && !field.lineItemColumns?.length) {
+      patch.columns = [
+        { id: "description", label: "Description", type: "text", required: true },
+        { id: "amount", label: "Amount", type: "currency", required: true },
+      ];
+      patch.sumColumnId = "amount";
+    }
+    updateField(idx, patch);
   }
 
   function removeField(idx: number) {
@@ -370,11 +495,52 @@ export function TemplateDesigner({ templates, starters, canManage, onRefresh, on
           <div className="ap-designer-section">
             <div className="ap-row" style={{ justifyContent: "space-between" }}>
               <h3 style={{ margin: 0 }}>{t("approvals.designer.formFields")}</h3>
-              <button type="button" className="ap-secondary ap-btn-inline" onClick={addField}>
-                <Plus size={14} />
-                {t("approvals.designer.addField")}
-              </button>
+              <div className="ap-row">
+                <button type="button" className="ap-secondary ap-btn-inline" onClick={addSection}>
+                  <Layers size={14} />
+                  {t("approvals.designer.addSection")}
+                </button>
+                <button type="button" className="ap-secondary ap-btn-inline" onClick={addField}>
+                  <Plus size={14} />
+                  {t("approvals.designer.addField")}
+                </button>
+              </div>
             </div>
+            {(draft.formSchema.sections?.length ?? 0) > 1 && (
+              <div className="ap-form" style={{ gap: 8 }}>
+                {draft.formSchema.sections!.map((sec, sIdx) => (
+                  <div key={sec.id} className="ap-row" style={{ padding: 8, background: "var(--ow-color-surface-tonal)", borderRadius: 8 }}>
+                    <span className="ap-pill">
+                      <Layers size={12} /> {sIdx + 1}
+                    </span>
+                    <input
+                      type="text"
+                      style={{ flex: 1.5 }}
+                      value={sec.title}
+                      onChange={(e) => updateSection(sec.id, { title: e.target.value })}
+                    />
+                    <label className="ap-row" style={{ gap: 6 }}>
+                      <GitBranch size={13} />
+                      <select
+                        value={encodeBranch(sec.nextAction)}
+                        onChange={(e) => updateSection(sec.id, { nextAction: decodeBranch(e.target.value) })}
+                      >
+                        <option value="continue">{t("approvals.designer.branchContinue")}</option>
+                        <option value="submit">{t("approvals.designer.branchSubmit")}</option>
+                        {draft.formSchema.sections!.filter((o) => o.id !== sec.id).map((o) => (
+                          <option key={o.id} value={`goto:${o.id}`}>
+                            {t("approvals.designer.branchGoTo", { section: o.title || o.id })}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button type="button" aria-label={t("approvals.action.remove")} onClick={() => removeSection(sec.id)}>
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="ap-row">
               <label className="ap-field" style={{ flex: 1 }}>
                 <span>{t("approvals.designer.amountField")}</span>
@@ -409,39 +575,260 @@ export function TemplateDesigner({ templates, starters, canManage, onRefresh, on
                 />
               </label>
             </div>
-            {draft.formSchema.fields.map((field, idx) => (
-              <div key={idx} className="ap-row" style={{ padding: 8, background: "var(--ow-color-surface-tonal)", borderRadius: 8 }}>
-                <label className="ap-field" style={{ flex: 1 }}>
-                  <span>{t("approvals.designer.fieldId")}</span>
-                  <input type="text" value={field.id} onChange={(e) => updateField(idx, { id: e.target.value })} />
-                </label>
-                <label className="ap-field" style={{ flex: 1.5 }}>
-                  <span>{t("approvals.designer.fieldLabel")}</span>
-                  <input type="text" value={field.label} onChange={(e) => updateField(idx, { label: e.target.value })} />
-                </label>
-                <label className="ap-field" style={{ flex: 1 }}>
-                  <span>{t("approvals.designer.fieldType")}</span>
-                  <select value={field.type} onChange={(e) => updateField(idx, { type: e.target.value as ApprovalFieldType })}>
-                    {FIELD_TYPES.map((ft) => (
-                      <option key={ft} value={ft}>
-                        {ft}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="ap-check">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(field.required)}
-                    onChange={(e) => updateField(idx, { required: e.target.checked })}
-                  />
-                  <span>{t("approvals.designer.required")}</span>
-                </label>
-                <button type="button" aria-label={t("approvals.action.remove")} onClick={() => removeField(idx)}>
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            ))}
+            {draft.formSchema.fields.map((field, idx) => {
+              const hasChoices =
+                field.type === "multiple_choice" ||
+                field.type === "checkboxes" ||
+                field.type === "dropdown" ||
+                field.type === "single_select" ||
+                field.type === "multi_select";
+              const canOptionBranch = field.type === "multiple_choice" || field.type === "dropdown" || field.type === "single_select";
+              const normalizedOptions: FormChoiceOption[] = normalizeFieldOptions(field.options) ?? [];
+              const hasGrid = field.type === "multiple_choice_grid" || field.type === "checkbox_grid";
+              const isText = field.type === "short_answer" || field.type === "short_text" || field.type === "paragraph";
+              const isNum = field.type === "number" || field.type === "currency";
+              const typeSelectValues: readonly ApprovalFieldType[] = FIELD_TYPES.includes(field.type)
+                ? FIELD_TYPES
+                : [...FIELD_TYPES, field.type];
+              return (
+                <div key={idx} className="ap-form" style={{ gap: 8, padding: 10, background: "var(--ow-color-surface-tonal)", borderRadius: 8 }}>
+                  <div className="ap-row">
+                    <label className="ap-field" style={{ flex: 1 }}>
+                      <span>{t("approvals.designer.fieldId")}</span>
+                      <input type="text" value={field.id} onChange={(e) => updateField(idx, { id: e.target.value })} />
+                    </label>
+                    <label className="ap-field" style={{ flex: 1.5 }}>
+                      <span>{t("approvals.designer.fieldLabel")}</span>
+                      <input type="text" value={field.label} onChange={(e) => updateField(idx, { label: e.target.value })} />
+                    </label>
+                    <label className="ap-field" style={{ flex: 1.1 }}>
+                      <span>{t("approvals.designer.fieldType")}</span>
+                      <select value={field.type} onChange={(e) => changeFieldType(idx, field, e.target.value as ApprovalFieldType)}>
+                        {typeSelectValues.map((ft) => (
+                          <option key={ft} value={ft}>
+                            {ft}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {(draft.formSchema.sections?.length ?? 0) > 1 && (
+                      <label className="ap-field" style={{ flex: 1 }}>
+                        <span>{t("approvals.designer.fieldSection")}</span>
+                        <select
+                          value={field.sectionId ?? draft.formSchema.sections![0].id}
+                          onChange={(e) => updateField(idx, { sectionId: e.target.value })}
+                        >
+                          {draft.formSchema.sections!.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.title || s.id}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <label className="ap-check">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(field.required)}
+                        onChange={(e) => updateField(idx, { required: e.target.checked })}
+                      />
+                      <span>{t("approvals.designer.required")}</span>
+                    </label>
+                    <button type="button" aria-label={t("approvals.action.remove")} onClick={() => removeField(idx)}>
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+
+                  {hasChoices && (
+                    <div className="ap-form" style={{ gap: 6 }}>
+                      {normalizedOptions.map((opt, oIdx) => (
+                        <div key={opt.id} className="ap-row">
+                          <input
+                            type="text"
+                            style={{ flex: 1.5 }}
+                            value={opt.label}
+                            onChange={(e) => {
+                              const next = normalizedOptions.map((o, i) => (i === oIdx ? { ...o, label: e.target.value } : o));
+                              updateField(idx, { options: next });
+                            }}
+                          />
+                          {canOptionBranch && (draft.formSchema.sections?.length ?? 0) > 1 && (
+                            <select
+                              style={{ flex: 1 }}
+                              value={encodeBranch(opt.branch)}
+                              onChange={(e) => {
+                                const next = normalizedOptions.map((o, i) =>
+                                  i === oIdx ? { ...o, branch: decodeBranch(e.target.value) } : o,
+                                );
+                                updateField(idx, { options: next });
+                              }}
+                            >
+                              <option value="continue">{t("approvals.designer.branchContinue")}</option>
+                              <option value="submit">{t("approvals.designer.branchSubmit")}</option>
+                              {draft.formSchema.sections!.filter((s) => s.id !== field.sectionId).map((s) => (
+                                <option key={s.id} value={`goto:${s.id}`}>
+                                  {t("approvals.designer.branchGoTo", { section: s.title || s.id })}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          {normalizedOptions.length > 1 && (
+                            <button
+                              type="button"
+                              aria-label={t("approvals.action.remove")}
+                              onClick={() => updateField(idx, { options: normalizedOptions.filter((_, i) => i !== oIdx) })}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      <div className="ap-row" style={{ gap: 12 }}>
+                        <button
+                          type="button"
+                          className="ap-secondary ap-btn-inline"
+                          onClick={() =>
+                            updateField(idx, {
+                              options: [...normalizedOptions, { id: `opt_${normalizedOptions.length + 1}`, label: `Option ${normalizedOptions.length + 1}` }],
+                            })
+                          }
+                        >
+                          <Plus size={12} />
+                          {t("approvals.designer.addOption")}
+                        </button>
+                        <label className="ap-check">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(field.allowOther)}
+                            onChange={(e) => updateField(idx, { allowOther: e.target.checked })}
+                          />
+                          <span>{t("approvals.designer.allowOther")}</span>
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  {field.type === "linear_scale" && (
+                    <div className="ap-row">
+                      <label className="ap-field" style={{ width: 90 }}>
+                        <span>{t("approvals.designer.scaleMin")}</span>
+                        <input
+                          type="number"
+                          value={field.scaleMin ?? 1}
+                          onChange={(e) => updateField(idx, { scaleMin: Number(e.target.value) })}
+                        />
+                      </label>
+                      <label className="ap-field" style={{ width: 90 }}>
+                        <span>{t("approvals.designer.scaleMax")}</span>
+                        <input
+                          type="number"
+                          value={field.scaleMax ?? 5}
+                          onChange={(e) => updateField(idx, { scaleMax: Number(e.target.value) })}
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {field.type === "rating" && (
+                    <label className="ap-field" style={{ width: 120 }}>
+                      <span>{t("approvals.designer.ratingMax")}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10}
+                        value={field.ratingMax ?? 5}
+                        onChange={(e) => updateField(idx, { ratingMax: Math.max(1, Number(e.target.value) || 5) })}
+                      />
+                    </label>
+                  )}
+
+                  {hasGrid && (
+                    <div className="ap-row">
+                      <label className="ap-field" style={{ flex: 1 }}>
+                        <span>{t("approvals.designer.gridRows")}</span>
+                        <input
+                          type="text"
+                          value={(field.gridRows ?? []).map((r) => r.label).join(", ")}
+                          onChange={(e) =>
+                            updateField(idx, {
+                              gridRows: e.target.value
+                                .split(",")
+                                .map((s, i) => ({ id: `row_${i + 1}`, label: s.trim() }))
+                                .filter((r) => r.label),
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="ap-field" style={{ flex: 1 }}>
+                        <span>{t("approvals.designer.gridColumns")}</span>
+                        <input
+                          type="text"
+                          value={(field.gridColumns ?? []).map((c) => c.label).join(", ")}
+                          onChange={(e) =>
+                            updateField(idx, {
+                              gridColumns: e.target.value
+                                .split(",")
+                                .map((s, i) => ({ id: `col_${i + 1}`, label: s.trim() }))
+                                .filter((c) => c.label),
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {(isText || isNum) && (
+                    <div className="ap-row">
+                      {isNum && (
+                        <>
+                          <label className="ap-field" style={{ width: 110 }}>
+                            <span>{t("approvals.designer.validationMin")}</span>
+                            <input
+                              type="number"
+                              value={field.validation?.min ?? field.min ?? ""}
+                              onChange={(e) =>
+                                updateField(idx, {
+                                  min: e.target.value === "" ? undefined : Number(e.target.value),
+                                  validation: { ...field.validation, min: e.target.value === "" ? undefined : Number(e.target.value) },
+                                })
+                              }
+                            />
+                          </label>
+                          <label className="ap-field" style={{ width: 110 }}>
+                            <span>{t("approvals.designer.validationMax")}</span>
+                            <input
+                              type="number"
+                              value={field.validation?.max ?? field.max ?? ""}
+                              onChange={(e) =>
+                                updateField(idx, {
+                                  max: e.target.value === "" ? undefined : Number(e.target.value),
+                                  validation: { ...field.validation, max: e.target.value === "" ? undefined : Number(e.target.value) },
+                                })
+                              }
+                            />
+                          </label>
+                        </>
+                      )}
+                      {isText && (
+                        <label className="ap-field" style={{ flex: 1 }}>
+                          <span>{t("approvals.designer.validationPattern")}</span>
+                          <input
+                            type="text"
+                            placeholder={t("approvals.designer.validationPatternPlaceholder")}
+                            value={field.validation?.pattern ?? ""}
+                            onChange={(e) =>
+                              updateField(idx, {
+                                validation: { ...field.validation, pattern: e.target.value || undefined },
+                              })
+                            }
+                          />
+                        </label>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           <div className="ap-designer-section">

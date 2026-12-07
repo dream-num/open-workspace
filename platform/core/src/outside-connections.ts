@@ -1,19 +1,21 @@
 /*
- * Workspace context connectors and BP29 Copilot contracts (COP-BP-001 to COP-BP-009; decision 0055, decision 0073).
+ * Unified outside connections and Copilot workspace contracts (V.1–V.6; decisions 0055, 0073, 0080).
  *
- * CRM and code repositories are workspace-level context capabilities, never tied to one app or one vendor:
- * - `crm` connectors query any CRM over generic REST, webhook, or MCP conventions (never Salesforce-only).
- * - `code` connectors inspect either a GitHub repository (via REST API or stand-in) or a locally uploaded code folder
- *   stored inside the workspace with zero external network dependency.
+ * One connection system (X6 HTTP connections + X8 MCP/HTTP/Code connectors) serves Flows, Copilot, Gems,
+ * Research, Daily Briefings, Mail AI, and the Workspace Agent under identical audience, residency (G9),
+ * outbound DLP (V.4), Part N.5 outside-content containment (V.5), and monthly cap (V.6) rules.
  *
  * Pure types, constants and validation helpers only — no server or client framework imports.
  */
 
-export const workspaceConnectorKinds = ["crm", "code"] as const;
-export type WorkspaceConnectorKind = (typeof workspaceConnectorKinds)[number];
+export const outsideConnectionCategories = ["general", "search", "crm", "code"] as const;
+export type OutsideConnectionCategory = (typeof outsideConnectionCategories)[number];
 
-export const workspaceConnectorScopes = ["personal", "organization"] as const;
-export type WorkspaceConnectorScope = (typeof workspaceConnectorScopes)[number];
+export const outboundWorkspaceContentModes = ["none", "titles", "excerpts"] as const;
+export type OutboundWorkspaceContentMode = (typeof outboundWorkspaceContentModes)[number];
+
+export const copilotScopes = ["personal", "organization"] as const;
+export type CopilotScope = (typeof copilotScopes)[number];
 
 export const crmConnectorProtocols = ["rest", "webhook", "mcp"] as const;
 export type CrmConnectorProtocol = (typeof crmConnectorProtocols)[number];
@@ -60,24 +62,6 @@ export interface CodeConnectorConfig {
   fileCount?: number;
   /** For `upload`: total UTF-8 byte size across uploaded code files. */
   totalBytes?: number;
-}
-
-/** Public view of a workspace context connector. Never includes raw secrets or tokens. */
-export interface WorkspaceConnectorView {
-  id: string;
-  workspace: string;
-  kind: WorkspaceConnectorKind;
-  scope: WorkspaceConnectorScope;
-  ownerId: string;
-  name: string;
-  description?: string;
-  enabled: boolean;
-  hasSecret: boolean;
-  crm?: CrmConnectorConfig;
-  code?: CodeConnectorConfig;
-  createdAt: number;
-  updatedAt: number;
-  version: number;
 }
 
 export interface CrmContactRecord {
@@ -129,6 +113,7 @@ export interface CrmContextResult {
   opportunities: CrmOpportunityRecord[];
   activities: CrmActivityRecord[];
   fetchedAt: number;
+  citation?: OutsideConnectionCitation;
 }
 
 export interface CodeFileMatch {
@@ -148,26 +133,108 @@ export interface CodeContextResult {
   files: CodeFileMatch[];
   totalFiles: number;
   fetchedAt: number;
+  citation?: OutsideConnectionCitation;
 }
 
-export type WorkspaceConnectorQueryResult =
-  | { kind: "crm"; crm: CrmContextResult }
-  | { kind: "code"; code: CodeContextResult };
-
-export interface WorkspaceConnectorTestResult {
-  ok: boolean;
-  connectorId: string;
-  kind: WorkspaceConnectorKind;
-  message: string;
-  checkedAt: number;
-  details?: Record<string, string | number | boolean>;
+/**
+ * Verifiable citation and Part N.5 external provenance returned for every outside connection read (V.2, V.4, V.5).
+ * Always names the connection, the operation, and the exact sanitized arguments sent outside the workspace.
+ */
+export interface OutsideConnectionCitation {
+  connectionId: string;
+  connectionName: string;
+  operation: string;
+  /** Exact sanitized arguments dispatched outside the workspace (V.4 transparency). */
+  sentArguments: Record<string, unknown>;
+  /** Part N.5 external provenance marker: content came from outside the organization. */
+  outsideOrg: true;
+  triggerKind: "content";
+  /** True when Part N.5 prompt-injection scanning flagged instructions in the returned content. */
+  injectionFlagged?: boolean;
+  matchedInjectionRules?: string[];
+  /** Part N.5 containment: flagged external content requires detailed review and can never auto-confirm or trigger writes/P0. */
+  requiresDetailReview?: boolean;
 }
 
-/** A reusable specialist assistant (Gem) with custom instructions, Drive sources, and connectors. */
+export interface OutsideSearchItem {
+  title: string;
+  url?: string;
+  snippet: string;
+  publishedAt?: string;
+  injectionFlagged?: boolean;
+  matchedInjectionRules?: string[];
+}
+
+export interface OutsideSearchResult {
+  citation: OutsideConnectionCitation;
+  items: OutsideSearchItem[];
+  raw?: unknown;
+}
+
+export interface OutsideConnectionSummary {
+  id: string;
+  name: string;
+  description?: string;
+  kind: "mcp" | "http" | "code" | "agent";
+  category: OutsideConnectionCategory;
+  presetId?: string;
+  outboundWorkspaceContent: OutboundWorkspaceContentMode;
+  monthlyCallLimit?: number;
+  dataRegion?: string;
+  enabled: boolean;
+  readOperations: string[];
+}
+
+/** Data-driven, removable preset definition for verified direct search & reading APIs (V.3). */
+export interface SearchPresetDefinition {
+  id: string;
+  name: string;
+  provider: string;
+  protocol: "mcp" | "http";
+  address: string;
+  restAddress?: string;
+  method?: "GET" | "POST";
+  authKind: "key" | "oauth";
+  authHeader?: string;
+  /** Data residency regions where the provider stores/processes queries (integrated with G9 region checks). */
+  dataRegions: string[];
+  regionNote: string;
+  docsUrl: string;
+  defaultOutboundWorkspaceContent: OutboundWorkspaceContentMode;
+  operations: { name: string; description: string; reads: boolean }[];
+  description: string;
+}
+
+/** Live G9 residency evaluation attached to a preset in Admin › Connections (V.3). */
+export interface SearchPresetView extends SearchPresetDefinition {
+  residency: {
+    allowed: boolean;
+    organizationRegion?: string;
+    warning?: string;
+    blockedByPolicy?: boolean;
+  };
+}
+
+/** Monthly connection usage row aggregated by connection, department, and month (V.6, S.1 privacy-compliant). */
+export interface ConnectionUsageSummary {
+  connectionId: string;
+  connectionName: string;
+  month: string;
+  totalCalls: number;
+  monthlyCallLimit?: number;
+  departments: {
+    departmentId: string;
+    departmentName: string;
+    callCount?: number;
+    suppressed?: boolean;
+  }[];
+}
+
+/** A reusable specialist assistant (Gem) with custom instructions, Drive sources, and X6/X8 connection bindings. */
 export interface CopilotGemView {
   id: string;
   workspace: string;
-  scope: WorkspaceConnectorScope;
+  scope: CopilotScope;
   ownerId: string;
   ownerName: string;
   name: string;
@@ -186,7 +253,17 @@ export interface ResearchCitation {
   source: string;
   title: string;
   excerpt: string;
+  url?: string;
   ref?: { workspace: string; type: string; id: string };
+  /** Outside connection provenance & sent arguments (V.2, V.4, V.5). */
+  connectionId?: string;
+  connectionName?: string;
+  operation?: string;
+  sentArguments?: Record<string, unknown>;
+  outsideOrg?: boolean;
+  injectionFlagged?: boolean;
+  matchedInjectionRules?: string[];
+  requiresDetailReview?: boolean;
 }
 
 export interface ResearchSection {
@@ -215,6 +292,11 @@ export interface DailyBriefingHighlight {
   title: string;
   detail: string;
   ref?: { workspace: string; type: string; id: string };
+  connectionName?: string;
+  operation?: string;
+  sentArguments?: Record<string, unknown>;
+  outsideOrg?: boolean;
+  injectionFlagged?: boolean;
 }
 
 export interface DailyBriefingView {
@@ -243,7 +325,7 @@ export interface WorkspaceAppConnectionStatus {
 export interface WorkspaceAppsStatusView {
   workspace: string;
   apps: WorkspaceAppConnectionStatus[];
-  connectors: { crm: number; code: number };
+  connectors: { crm: number; code: number; search?: number; total?: number };
   privateAi: {
     chatState: string;
     chatReason?: string;
@@ -254,11 +336,14 @@ export interface WorkspaceAppsStatusView {
   };
 }
 
-export const isWorkspaceConnectorKind = (value: unknown): value is WorkspaceConnectorKind =>
-  typeof value === "string" && (workspaceConnectorKinds as readonly string[]).includes(value);
+export const isOutsideConnectionCategory = (value: unknown): value is OutsideConnectionCategory =>
+  typeof value === "string" && (outsideConnectionCategories as readonly string[]).includes(value);
 
-export const isWorkspaceConnectorScope = (value: unknown): value is WorkspaceConnectorScope =>
-  typeof value === "string" && (workspaceConnectorScopes as readonly string[]).includes(value);
+export const isOutboundWorkspaceContentMode = (value: unknown): value is OutboundWorkspaceContentMode =>
+  typeof value === "string" && (outboundWorkspaceContentModes as readonly string[]).includes(value);
+
+export const isCopilotScope = (value: unknown): value is CopilotScope =>
+  typeof value === "string" && (copilotScopes as readonly string[]).includes(value);
 
 export const isCrmConnectorProtocol = (value: unknown): value is CrmConnectorProtocol =>
   typeof value === "string" && (crmConnectorProtocols as readonly string[]).includes(value);

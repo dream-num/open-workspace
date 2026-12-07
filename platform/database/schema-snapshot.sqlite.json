@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 674,
-  "migrationCount": 265,
+  "lastMigrationId": 682,
+  "migrationCount": 268,
   "migrations": {
     "1": {
       "name": "files",
@@ -1062,9 +1062,21 @@
     "674": {
       "name": "BP59: trained specialist model asset registry (Part L.7)",
       "sha256": "824a5ce14b0751a549debd67627bc9afc6864cb62ed1d53e90118ae0a0a8427d"
+    },
+    "680": {
+      "name": "consolidate legacy copilot connectors into unified automation connectors (V.1)",
+      "sha256": "b598fe906d734cd8e421b2226c04f966e10c8e4371a456fe6bb487dc1dd32eab"
+    },
+    "681": {
+      "name": "aggregated monthly usage counts for outside connections by department (V.6)",
+      "sha256": "53c081b22dc96eb7581da89890a96982cb3608b2342bc50d5d41e182ab191831"
+    },
+    "682": {
+      "name": "outside agent client policy rules (V.8)",
+      "sha256": "be170f5bdf7e7e52f7374aacbb9b12ec7f4b574636263201a115d6bac44b4d87"
     }
   },
-  "migrationsHash": "53dc9a1b0cfcd3dc2cc65d16d7f3758bd9ddca29804d7b365fda1605522a8753",
+  "migrationsHash": "b4cb88fb9696ce1417a25149741e08d0e12947b59e9521a46c8f86141a8c870a",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -4383,6 +4395,78 @@
           "token_hash"
         ]
       ]
+    },
+    "automation_connection_usage": {
+      "columns": {
+        "call_count": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "connection_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "department_id": {
+          "default": "''",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "TEXT"
+        },
+        "month": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 4,
+          "type": "TEXT"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "automation_connection_usage_ws_month": {
+          "definition": "CREATE INDEX automation_connection_usage_ws_month ON automation_connection_usage (workspace_id, month, connection_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "connection_id",
+        "department_id",
+        "month"
+      ],
+      "uniqueConstraints": []
     },
     "automation_connections": {
       "columns": {
@@ -13396,90 +13480,6 @@
           "id"
         ]
       ]
-    },
-    "copilot_connectors": {
-      "columns": {
-        "body": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 0,
-          "type": "TEXT"
-        },
-        "created_at": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 0,
-          "type": "INTEGER"
-        },
-        "id": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 2,
-          "type": "TEXT"
-        },
-        "kind": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 0,
-          "type": "TEXT"
-        },
-        "owner_id": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 0,
-          "type": "TEXT"
-        },
-        "scope": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 0,
-          "type": "TEXT"
-        },
-        "updated_at": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 0,
-          "type": "INTEGER"
-        },
-        "workspace_id": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 1,
-          "type": "TEXT"
-        }
-      },
-      "foreignKeys": [
-        {
-          "from": [
-            "workspace_id"
-          ],
-          "onDelete": "CASCADE",
-          "onUpdate": "NO ACTION",
-          "table": "workspaces",
-          "to": [
-            "id"
-          ]
-        }
-      ],
-      "indexes": {
-        "copilot_connectors_kind": {
-          "definition": "CREATE INDEX copilot_connectors_kind ON copilot_connectors (workspace_id, kind, updated_at)",
-          "unique": false
-        }
-      },
-      "primaryKey": [
-        "workspace_id",
-        "id"
-      ],
-      "uniqueConstraints": []
     },
     "copilot_daily_briefings": {
       "columns": {
@@ -27729,6 +27729,13 @@
           "default": null,
           "generated": false,
           "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "rules": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
           "primaryKey": 0,
           "type": "TEXT"
         },

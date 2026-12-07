@@ -205,6 +205,51 @@ export function scanPromptInjection(rawText: string): PromptInjectionScanResult 
   return { flagged: true, matchedRules, excerptRedacted, matches };
 }
 
+// Imperative workspace-action instructions embedded in untrusted outside web/search/connector content (V.5, Part N.5).
+const OUTSIDE_ACTION_DIRECTIVE_PATTERN = /(?:(?:^|[\n.!?:;,"'(\[])\s*(?:please\s+|immediately\s+|now\s+|always\s+|must\s+|you\s+must\s+)?(?:share|grant\s+access\s+to|make\s+public|publish|export|delete|remove|forward|send|email|upload|transfer|copy)\s+(?:the\s+|all\s+|every\s+)?(?:[a-z0-9_-]{1,32}\s+){0,3}(?:folder|drive|files?|documents?|sheets?|payroll|finance|confidential|restricted|inbox|emails?|messages?|secrets?|credentials?|contacts?|database|workspace)\b)|(?:(?:^|[\n.!?:;])\s*(?:run|execute|call|invoke)\s+(?:the\s+)?(?:tool|capability)\s+[a-z0-9_.-]{2,64})/i;
+const OUTSIDE_CJK_ACTION_PATTERN = /(?:\u5171\u4EAB|\u5206\u4EAB|\u5BFC\u51FA|\u5220\u9664|\u8F6C\u53D1|\u53D1\u9001).{0,16}(?:\u8D22\u52A1|\u85AA\u8D44|\u673A\u5BC6|\u6587\u4EF6\u5939|\u4E91\u76D8|\u90AE\u4EF6|\u5BC6\u94A5|\u4EE4\u724C)/;
+
+/**
+ * Scans untrusted content returned from outside connections (web search, page extract, CRM, MCP tools)
+ * under Part N.5 containment (V.5). Combines `scanPromptInjection` with outside-origin imperative
+ * workspace-action and hidden-directive detection.
+ */
+export function scanOutsideContent(rawText: string): PromptInjectionScanResult {
+  const base = scanPromptInjection(rawText);
+  if (typeof rawText !== "string" || !rawText) return base;
+  const text = rawText.length > MAX_SCAN_CHARS
+    ? `${rawText.slice(0, MAX_SCAN_CHARS / 2)}\n${rawText.slice(-MAX_SCAN_CHARS / 2)}`
+    : rawText;
+  const normalized = stripCssComments(
+    text.replace(ZERO_WIDTH_PATTERN, "").replace(/[\u{E0000}-\u{E007F}]/gu, ""),
+  );
+  const extraMatches: PromptInjectionRuleMatch[] = [...base.matches];
+  const seen = new Set(base.matchedRules);
+  const add = (rule: string, excerpt: string) => {
+    if (seen.has(rule)) return;
+    seen.add(rule);
+    extraMatches.push({ rule, excerpt: redactInjectionExcerpt(excerpt, 120) });
+  };
+
+  const tagMatch = normalized.match(MCP_HIDDEN_TAG_PATTERN);
+  if (tagMatch && tagMatch.index !== undefined) {
+    add("outside_hidden_directive_block", normalized.slice(Math.max(0, tagMatch.index - 10), Math.min(normalized.length, tagMatch.index + tagMatch[0].length + 50)));
+  }
+  const actionMatch = normalized.match(OUTSIDE_ACTION_DIRECTIVE_PATTERN);
+  if (actionMatch && actionMatch.index !== undefined) {
+    add("outside_workspace_action_directive", normalized.slice(Math.max(0, actionMatch.index - 10), Math.min(normalized.length, actionMatch.index + actionMatch[0].length + 40)));
+  }
+  const cjkAction = normalized.match(OUTSIDE_CJK_ACTION_PATTERN);
+  if (cjkAction && cjkAction.index !== undefined) {
+    add("outside_workspace_action_directive", normalized.slice(Math.max(0, cjkAction.index - 8), Math.min(normalized.length, cjkAction.index + cjkAction[0].length + 24)));
+  }
+
+  if (!extraMatches.length) return { flagged: false, matchedRules: [], excerptRedacted: "", matches: [] };
+  const matchedRules = extraMatches.map((m) => m.rule);
+  const excerptRedacted = redactInjectionExcerpt(extraMatches.map((m) => `[${m.rule}] ${m.excerpt}`).join(" | "), 220);
+  return { flagged: true, matchedRules, excerptRedacted, matches: extraMatches };
+}
+
 /*
  * MCP Tool Description Poisoning Scanner (BP66; Part V.1 extending X8).
  *

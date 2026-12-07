@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition } from "@open-workspace/core/event";
-import type { DailyBriefingHighlight, DailyBriefingView } from "@open-workspace/core/workspace-connectors";
+import type { DailyBriefingHighlight, DailyBriefingView } from "@open-workspace/core/outside-connections";
 import { COPILOT_SPEECH_USE } from "@open-workspace/copilot-contracts";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { OutsideConnectionsService } from "@open-workspace/server-core/outside-connections";
 import type { CopilotRepository } from "./repository.ts";
 import { CHAT_USE } from "./runs.ts";
 
@@ -51,6 +52,11 @@ const highlightSchema: JsonSchema = {
       type: "object",
       properties: { workspace: { type: "string" }, type: { type: "string" }, id: { type: "string" } },
     },
+    connectionName: { type: "string" },
+    operation: { type: "string" },
+    sentArguments: { type: "object" },
+    outsideOrg: { type: "boolean" },
+    injectionFlagged: { type: "boolean" },
   },
 };
 
@@ -83,11 +89,12 @@ export interface BriefingsOptions {
   repository: CopilotRepository;
   registry: CapabilityRegistry;
   models: ModelService;
+  connectors?: () => OutsideConnectionsService | undefined;
   events?: Events;
 }
 
 export function createBriefings(options: BriefingsOptions): { capabilities: Capability[]; events: EventDefinition[] } {
-  const { repository, registry, models, events } = options;
+  const { repository, registry, models, connectors, events } = options;
 
   async function collectHighlights(context: ExecutionContext, day: string): Promise<{ highlights: DailyBriefingHighlight[]; appsIncluded: string[] }> {
     const highlights: DailyBriefingHighlight[] = [];
@@ -143,6 +150,30 @@ export function createBriefings(options: BriefingsOptions): { capabilities: Capa
         detail: `Workspace ${file.kind ?? "file"}`,
         ref: { workspace: context.workspace, type: "drive.file", id: file.id },
       });
+    }
+
+    // Accessible CRM outside connections (read-only highlights with V.2 citations; never sends workspace secrets).
+    const port = connectors?.();
+    if (port) {
+      const crm = await port.lookupCrm(context, { query: day, limit: 2, userPrompt: day }).catch(() => undefined);
+      for (const batch of crm?.results ?? []) {
+        const meta = batch.citation;
+        for (const opp of batch.opportunities.slice(0, 2)) {
+          apps.add("crm");
+          highlights.push({
+            app: "crm",
+            title: opp.name,
+            detail: `${opp.stage}${opp.amount !== undefined ? ` (${opp.amount} ${opp.currency ?? ""})` : ""}`.trim(),
+            ...(meta ? {
+              connectionName: meta.connectionName,
+              operation: meta.operation,
+              sentArguments: meta.sentArguments,
+              outsideOrg: true,
+              ...(meta.injectionFlagged ? { injectionFlagged: true } : {}),
+            } : {}),
+          });
+        }
+      }
     }
 
     return { highlights, appsIncluded: [...apps] };

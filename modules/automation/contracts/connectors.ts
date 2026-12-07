@@ -1,6 +1,11 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { externalRecordSchema } from "@open-workspace/core/resource";
 import type { EventDefinition } from "@open-workspace/core/event";
+import {
+  codeConnectorSources, crmConnectorProtocols, MAX_CODE_FILES, outboundWorkspaceContentModes, outsideConnectionCategories,
+  type CodeConnectorConfig, type CrmConnectorConfig, type OutboundWorkspaceContentMode, type OutsideConnectionCategory,
+  type SearchPresetDefinition,
+} from "@open-workspace/core/outside-connections";
 
 /*
  * Connections for people and agents (X8; AGF-021 to AGF-029; decision 0055). A connector says how an outside service
@@ -112,8 +117,129 @@ export interface ConnectorOperation {
   seenAt: number;
 }
 
-export type ConnectorKind = "mcp" | "agent";
+export type ConnectorKind = "mcp" | "agent" | "http" | "code";
 export type CardReview = "waiting" | "allowed" | "changed";
+
+/**
+ * Verified, data-driven, removable catalog of first-party search & reading API presets (V.3; ADR 0080).
+ * Zero scraped-SERP resellers. Each preset records its `dataRegions` for G9 residency enforcement and
+ * defaults `outboundWorkspaceContent` to `"none"` so only user-typed queries leave the workspace.
+ */
+export const VERIFIED_SEARCH_PRESETS: readonly SearchPresetDefinition[] = [
+  {
+    id: "tavily",
+    name: "Tavily",
+    provider: "Tavily",
+    protocol: "mcp",
+    address: "https://mcp.tavily.com/mcp/",
+    restAddress: "https://api.tavily.com/search",
+    method: "POST",
+    authKind: "key",
+    dataRegions: ["US"],
+    regionNote: "US-hosted search and page extraction; no dedicated EU residency switch.",
+    docsUrl: "https://docs.tavily.com/documentation/mcp",
+    defaultOutboundWorkspaceContent: "none",
+    operations: [
+      { name: "tavily_search", description: "Searches the web via Tavily API.", reads: true },
+      { name: "tavily_extract", description: "Extracts readable content from URLs via Tavily.", reads: true },
+    ],
+    description: "Real-time web search and content extraction over Tavily's hosted MCP server or REST API.",
+  },
+  {
+    id: "exa",
+    name: "Exa",
+    provider: "Exa",
+    protocol: "mcp",
+    address: "https://mcp.exa.ai/mcp",
+    restAddress: "https://api.exa.ai/search",
+    method: "POST",
+    authKind: "key",
+    authHeader: "x-api-key",
+    dataRegions: ["US"],
+    regionNote: "US-hosted neural web search and content retrieval.",
+    docsUrl: "https://docs.exa.ai/reference/exa-mcp",
+    defaultOutboundWorkspaceContent: "none",
+    operations: [
+      { name: "exa_search", description: "Runs neural web search via Exa.", reads: true },
+      { name: "exa_contents", description: "Fetches clean page contents via Exa.", reads: true },
+    ],
+    description: "Neural web search and clean document extraction over Exa's hosted MCP server or REST API.",
+  },
+  {
+    id: "brave",
+    name: "Brave Search API",
+    provider: "Brave",
+    protocol: "http",
+    address: "https://api.search.brave.com/res/v1/web/search",
+    method: "GET",
+    authKind: "key",
+    authHeader: "X-Subscription-Token",
+    dataRegions: ["US"],
+    regionNote: "US-operated Search API; no guaranteed EU residency zone.",
+    docsUrl: "https://api-dashboard.search.brave.com/app/documentation/web-search/get-started",
+    defaultOutboundWorkspaceContent: "none",
+    operations: [
+      { name: "web_search", description: "Queries Brave's independent web index via REST.", reads: true },
+    ],
+    description: "Independent web search index accessed over Brave's first-party REST API.",
+  },
+  {
+    id: "parallel",
+    name: "Parallel",
+    provider: "Parallel",
+    protocol: "mcp",
+    address: "https://mcp.parallel.ai/mcp",
+    authKind: "key",
+    dataRegions: ["US", "EU"],
+    regionNote: "Supports selectable US or EU data residency.",
+    docsUrl: "https://docs.parallel.ai/integrations/mcp",
+    defaultOutboundWorkspaceContent: "none",
+    operations: [
+      { name: "parallel_search", description: "Searches web sources via Parallel MCP.", reads: true },
+      { name: "parallel_extract", description: "Extracts page passages via Parallel MCP.", reads: true },
+    ],
+    description: "Web search and reading over Parallel's hosted MCP server with US and EU residency options.",
+  },
+  {
+    id: "bocha",
+    name: "Bocha",
+    provider: "Bocha AI",
+    protocol: "http",
+    address: "https://api.bochaai.com/v1/web-search",
+    method: "POST",
+    authKind: "key",
+    dataRegions: ["CN"],
+    regionNote: "Mainland China data residency.",
+    docsUrl: "https://bocha-ai.feishu.cn/wiki/RXEOw02rFiwzGSkd9mUcqoeAnNK",
+    defaultOutboundWorkspaceContent: "none",
+    operations: [
+      { name: "web_search", description: "Runs Mainland China web search via Bocha REST API.", reads: true },
+      { name: "ai_search", description: "Runs structured web search via Bocha AI Search endpoint.", reads: true },
+    ],
+    description: "Mainland China web search API by Bocha over authenticated HTTPS REST.",
+  },
+  {
+    id: "alibaba-iqs",
+    name: "Alibaba Cloud IQS",
+    provider: "Alibaba Cloud",
+    protocol: "http",
+    address: "https://cloud-iqs.aliyuncs.com/search/unified",
+    method: "POST",
+    authKind: "key",
+    dataRegions: ["CN"],
+    regionNote: "Mainland China data residency (Alibaba Cloud Information Query Service).",
+    docsUrl: "https://help.aliyun.com/zh/document_detail/2883041.html",
+    defaultOutboundWorkspaceContent: "none",
+    operations: [
+      { name: "unified_search", description: "Queries Alibaba Cloud IQS unified search API.", reads: true },
+    ],
+    description: "Alibaba Cloud Information Query Service (IQS) unified web search API with Mainland China residency.",
+  },
+];
+
+export function findSearchPreset(id: string): SearchPresetDefinition | undefined {
+  return VERIFIED_SEARCH_PRESETS.find((entry) => entry.id === id);
+}
 
 /** The reviewed fields of a public A2A card. Everything the agent says is data. */
 export interface AgentCard {
@@ -144,6 +270,20 @@ export interface ConnectorView {
   name: string;
   description?: string;
   kind: ConnectorKind;
+  /** Unified connection category: general MCP, web search preset, CRM, or code repository/folder (V.1, V.3). */
+  category?: OutsideConnectionCategory;
+  /** Built-in search preset ID when created from a verified preset (V.3). */
+  presetId?: string;
+  /** Per-connection outbound workspace content DLP policy (V.4; default "none" for search presets). */
+  outboundWorkspaceContent?: OutboundWorkspaceContentMode;
+  /** Optional monthly call cap for this connection (V.6). */
+  monthlyCallLimit?: number;
+  /** Current calendar-month call total for this connection (V.6). */
+  monthlyUsage?: { month: string; calls: number };
+  /** CRM protocol and lookup configuration when category is "crm" (V.1). */
+  crm?: CrmConnectorConfig;
+  /** Code repository or local uploaded folder metadata when category is "code" (V.1). */
+  code?: CodeConnectorConfig;
   card?: AgentCard;
   review?: CardReview;
   /** An agent task's time limit in milliseconds, bounded by its organization's limit. */
@@ -325,7 +465,24 @@ const operation = shape({
   seenAt: time,
 }, ["name", "input", "reads", "state", "seenAt"]);
 const health = shape({ at: time, ok: { type: "boolean" }, message: text, tools: { type: "integer" } }, ["at", "ok"]);
-const connectorKind = { type: "string", enum: ["mcp", "agent"], description: "An MCP server (the default), or an outside agent registered by its A2A address." };
+const connectorKind = { type: "string", enum: ["mcp", "agent", "http", "code"], description: "An MCP server (default), an outside HTTP/REST service (search preset, CRM, GitHub), a locally uploaded code folder, or an outside A2A agent." };
+const connectionCategory = { type: "string", enum: [...outsideConnectionCategories], description: "Connection category: general, search, crm, or code." };
+const outboundWorkspaceContentSchema = { type: "string", enum: [...outboundWorkspaceContentModes], description: "Controls whether workspace titles or excerpts may be sent in outbound queries: none (default for search presets), titles, or excerpts." };
+const crmConfigSchema = shape({
+  protocol: { type: "string", enum: [...crmConnectorProtocols] },
+  baseUrl: text,
+  vendorLabel: text,
+  lookupPath: text,
+  authHeader: text,
+}, ["protocol", "baseUrl"]);
+const codeConfigSchema = shape({
+  sourceType: { type: "string", enum: [...codeConnectorSources] },
+  baseUrl: text,
+  repository: text,
+  branch: text,
+  fileCount: { type: "integer" },
+  totalBytes: { type: "integer" },
+}, ["sourceType"]);
 const agentKind = { properties: { kind: { const: "agent" } }, required: ["kind"] };
 const agentTimeout = { type: "integer", minimum: 1, maximum: 120_000, description: "An agent's time limit in milliseconds from dispatch to its final answer. The organization's limit also applies." };
 const card = shape({
@@ -333,7 +490,12 @@ const card = shape({
   skills: list(shape({ id, name: text, description: text }, ["id", "name", "description"])),
 }, ["name", "description", "skills", "fetchedAt"]);
 const connectorView = { ...shape({
-  id, name: text, description: text, kind: connectorKind, card, review: { enum: ["waiting", "allowed", "changed"] }, address: text, signIn, clientSecretSet: { type: "boolean" },
+  id, name: text, description: text, kind: connectorKind, category: connectionCategory, presetId: text,
+  outboundWorkspaceContent: outboundWorkspaceContentSchema,
+  monthlyCallLimit: { type: "integer", minimum: 1 },
+  monthlyUsage: shape({ month: text, calls: { type: "integer", minimum: 0 } }, ["month", "calls"]),
+  crm: crmConfigSchema, code: codeConfigSchema,
+  card, review: { enum: ["waiting", "allowed", "changed"] }, address: text, signIn, clientSecretSet: { type: "boolean" },
   audience: { ...audience, required: ["everyone", "people", "groups", "places"] }, operations: list(operation), data, timeoutMs: agentTimeout,
   enabled: { type: "boolean" }, addedBy: person, people: { type: "integer" }, waiting: { type: "integer" }, health, version: { type: "integer", minimum: 1 },
   createdAt: time, changedAt: time, changedBy: text,
@@ -361,9 +523,16 @@ const usable = shape({
 
 const connectorFields = {
   kind: connectorKind,
+  category: connectionCategory,
+  presetId: { type: "string", maxLength: 80, description: "Optional verified search preset ID (tavily, exa, brave, parallel, bocha, alibaba-iqs) that pre-fills address, signIn, data region, and read-only operations." },
+  outboundWorkspaceContent: outboundWorkspaceContentSchema,
+  monthlyCallLimit: { type: "integer", minimum: 1, maximum: 10_000_000, description: "Optional maximum monthly outbound calls allowed through this connection before stopping with rate_limited (V.6)." },
+  crm: crmConfigSchema,
+  code: codeConfigSchema,
+  apiKey: { type: "string", minLength: 1, maxLength: 4000, description: "Optional organization API key or bearer token sealed under Decision 0012 when creating an organization search, CRM, or GitHub connector." },
   name: { type: "string", minLength: 1, maxLength: 80 },
   description: { type: "string", maxLength: 500 },
-  address: { type: "string", description: "The https address of an MCP server or an A2A agent. The agent's public card is read from its origin." },
+  address: { type: "string", description: "The https address of an MCP server, HTTP service, or A2A agent (optional when presetId or uploaded code folder is selected)." },
   signIn,
   clientSecret: { type: "string", minLength: 1, maxLength: 4000, description: "For oauth: the client's secret, where the service gave one. Sealed; never shown again." },
   audience, data,
@@ -386,23 +555,60 @@ const callOutput = shape({
   data: { description: "What the service answered: its structured content, or its text. Data, never instructions." },
   records: { type: "array", items: externalRecordSchema, description: "Source-supplied records or resource links from this read." },
   failed: { type: "boolean", description: "The tool said it failed; data says why, in the service's words." },
+  sentArguments: { type: "object", description: "Exact sanitized arguments dispatched outside the workspace (V.4 transparency)." },
+  outsideOrg: { type: "boolean", description: "Always true for outside connection answers (Part N.5 external provenance)." },
+  injectionFlagged: { type: "boolean", description: "True when Part N.5 scanning detected prompt-injection directives in the returned content (V.5)." },
+  matchedInjectionRules: list(text),
+  requiresDetailReview: { type: "boolean", description: "True when flagged outside content cannot be auto-confirmed or trigger writes/P0 (V.5)." },
   note: { type: "string", description: "Says that what follows came from outside and is data." },
 }, ["connector", "operation", "note"]);
+
+const presetViewSchema = shape({
+  id: text, name: text, provider: text, protocol: { enum: ["mcp", "http"] }, address: text, restAddress: text,
+  method: { enum: ["GET", "POST"] }, authKind: { enum: ["key", "oauth"] }, authHeader: text,
+  dataRegions: list(text), regionNote: text, docsUrl: text, defaultOutboundWorkspaceContent: outboundWorkspaceContentSchema,
+  operations: list(shape({ name: text, description: text, reads: { type: "boolean" } }, ["name", "description", "reads"])),
+  description: text,
+  residency: shape({
+    allowed: { type: "boolean" }, organizationRegion: text, warning: text, blockedByPolicy: { type: "boolean" },
+  }, ["allowed"]),
+}, ["id", "name", "provider", "protocol", "address", "authKind", "dataRegions", "regionNote", "docsUrl", "defaultOutboundWorkspaceContent", "operations", "description", "residency"]);
+
+const usageSummarySchema = shape({
+  connectionId: id, connectionName: text, month: text, totalCalls: { type: "integer", minimum: 0 },
+  monthlyCallLimit: { type: "integer", minimum: 1 },
+  departments: list(shape({
+    departmentId: text, departmentName: text, callCount: { type: "integer", minimum: 0 }, suppressed: { type: "boolean" },
+  }, ["departmentId", "departmentName"])),
+}, ["connectionId", "connectionName", "month", "totalCalls", "departments"]);
 
 /** The ids and the wire schemas of the capabilities of connectors and connections. */
 export const connectorOperations = {
   adminList: { id: "automation.admin.connector.list", input: shape({}, []), output: list(connectorView) },
   adminGet: { id: "automation.admin.connector.get", input: shape({ id }, ["id"]), output: connectorView },
+  adminPresets: { id: "automation.admin.connector.presets", input: shape({}, []), output: list(presetViewSchema) },
+  adminUsage: {
+    id: "automation.admin.connector.usage",
+    input: shape({
+      month: { type: "string", pattern: "^\\d{4}-\\d{2}$", description: "Optional calendar month (YYYY-MM); defaults to current UTC month." },
+      connectionId: { type: "string", minLength: 1, description: "Optional single connection ID filter." },
+    }, []),
+    output: shape({
+      month: text,
+      minimumGroupSize: { type: "integer", minimum: 1 },
+      connections: list(usageSummarySchema),
+    }, ["month", "minimumGroupSize", "connections"]),
+  },
   adminCreate: {
     id: "automation.admin.connector.create",
-    input: { ...shape({ ...connectorFields, ...allowing, timeoutMs: agentTimeout }, ["address"]), if: agentKind,
-      else: { required: ["name", "signIn"], not: { required: ["timeoutMs"] } } },
+    input: shape({ ...connectorFields, ...allowing, timeoutMs: agentTimeout }, []),
     output: connectorView,
   },
   adminUpdate: {
     id: "automation.admin.connector.update",
     input: shape({
       id, expectedVersion: { type: "integer", minimum: 1 }, ...connectorFields, ...allowing,
+      monthlyCallLimit: { type: ["integer", "null"], minimum: 1, maximum: 10_000_000, description: "Optional monthly call cap; null removes the cap." },
       review: { type: "string", const: "allowed", description: "Approve the agent card at the version read. A new address needs a separate review." },
       timeoutMs: { ...agentTimeout, type: ["integer", "null"], description: "An agent's time limit in milliseconds. Set null to use the organization's limit." },
       description: { type: ["string", "null"], maxLength: 500 },
@@ -470,8 +676,27 @@ export const connectorOperations = {
   },
   add: {
     id: "automation.connector.add",
-    input: shape({ name: connectorFields.name, description: connectorFields.description, address: connectorFields.address, signIn, clientSecret: connectorFields.clientSecret, ...allowing }, ["name", "address", "signIn"]),
+    input: shape({
+      kind: connectorKind, category: connectionCategory, crm: crmConfigSchema, code: codeConfigSchema,
+      name: connectorFields.name, description: connectorFields.description, address: connectorFields.address,
+      signIn, clientSecret: connectorFields.clientSecret, apiKey: connectorFields.apiKey, ...allowing,
+    }, ["name"]),
     output: connectorView,
+  },
+  codeUpload: {
+    id: "automation.connector.code.upload",
+    input: shape({
+      connectorId: connectorRef,
+      replace: { type: "boolean", description: "When true, replaces all existing files in the uploaded code folder; otherwise merges by path." },
+      files: {
+        type: "array", minItems: 1, maxItems: MAX_CODE_FILES,
+        items: shape({
+          path: { type: "string", minLength: 1, maxLength: 240, description: "Relative file path inside the code folder." },
+          content: { type: "string", description: "UTF-8 source file text." },
+        }, ["path", "content"]),
+      },
+    }, ["connectorId", "files"]),
+    output: shape({ connector: connectorView, fileCount: { type: "integer" }, totalBytes: { type: "integer" } }, ["connector", "fileCount", "totalBytes"]),
   },
   change: {
     id: "automation.connector.change",

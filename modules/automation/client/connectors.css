@@ -154,3 +154,6 @@
   .cn-facts { grid-template-columns: 1fr; }
   .cn-audience-options { padding: 16px; }
 }
+.cn-presets-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin: 12px 0 24px; }
+.cn-preset-card { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); }
+.cn-preset-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

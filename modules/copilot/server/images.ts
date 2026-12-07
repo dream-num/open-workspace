@@ -1,7 +1,7 @@
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { MAX_IMAGE_PROMPT_CHARS } from "@open-workspace/core/workspace-connectors";
+import { MAX_IMAGE_PROMPT_CHARS } from "@open-workspace/core/outside-connections";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import { imageShapes, type ImageShape, type ModelFeatureDeclaration, type ModelService, type ModelUseDeclaration } from "@open-workspace/server-core/models";

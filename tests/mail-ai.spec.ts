@@ -41,7 +41,7 @@ async function startFakeCrm() {
 test("BP24: Mail AI compose refinement, contextual replies, thread summary, meeting time suggestions with Calendar booking, and Mail AI side panel with CRM context", async ({ page }) => {
   test.setTimeout(150_000);
   page.setDefaultTimeout(15_000);
-  const site = await freshServer(`${WITH_AI},calendar`, "embedded", { WORKSPACE_TESTING: "1" });
+  const site = await freshServer(`${WITH_AI},calendar,automation`, "embedded", { WORKSPACE_TESTING: "1" });
   const mail = await firstDayInbox();
   const model = await startModelStub();
   const crm = await startFakeCrm();
@@ -102,14 +102,18 @@ test("BP24: Mail AI compose refinement, contextual replies, thread summary, meet
     await call("models.default.set", { kind: "chat", model: { connection: conn.id, model: "gpt-4.1" } });
     await turnOnWithDefaults(call, ["mail.writing", "mail.assistant"]);
 
-    await call("copilot.connector.save", {
-      kind: "crm",
-      scope: "organization",
+    await call("automation.admin.connector.create", {
+      kind: "http",
+      category: "crm",
       name: "Acme CRM",
-      vendorLabel: "AcmeCRM",
-      protocol: "rest",
-      baseUrl: crm.url,
-      lookupPath: "/context/lookup",
+      address: crm.url,
+      crm: {
+        protocol: "rest",
+        baseUrl: crm.url,
+        vendorLabel: "AcmeCRM",
+        lookupPath: "/context/lookup",
+      },
+      audience: { everyone: true },
     });
 
     // Reload thread so Mail picks up enabled AI status and live CRM connector.

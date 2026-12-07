@@ -64,6 +64,8 @@ export interface AuditRecord {
     agentKind?: AgentAttributionKind;
     onBehalfOfUserId?: string;
     externalService?: string;
+    /** Sanitized arguments dispatched outside the workspace for argument transparency (V.4). */
+    sentArguments?: Record<string, unknown>;
     parent?: ResourceRef;
     resource?: ResourceRef;
     resourceRevision?: number;

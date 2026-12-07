@@ -1,7 +1,7 @@
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { CrmContextResult } from "@open-workspace/core/workspace-connectors";
+import type { CrmContextResult, OutsideConnectionCitation } from "@open-workspace/core/outside-connections";
 import {
   addDays, atTime, createTimeService, epochMilliseconds, icalendarDstPolicy, instant, weekDayOf, type ITimeService, type PlainDate, type PlainTime,
 } from "@open-workspace/intl/time";
@@ -15,7 +15,7 @@ import {
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { AccountAddresses, Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
-import type { WorkspaceConnectorService } from "@open-workspace/server-core/workspace-connectors";
+import type { OutsideConnectionsService } from "@open-workspace/server-core/outside-connections";
 
 /*
  * Mail AI service (BP24; MAI-001 to MAI-005).
@@ -23,14 +23,14 @@ import type { WorkspaceConnectorService } from "@open-workspace/server-core/work
  * All model calls go exclusively through `ModelService` (`mail.compose` under `mail.writing` and `mail.assistant`
  * under `mail.assistant`), never naming a provider or storing mail content in the workspace database.
  * - Calendar free/busy is queried strictly via `CAPABILITIES` (`calendar.freebusy.query`) with zero module-to-module imports.
- * - CRM context is queried strictly via BP29's `WORKSPACE_CONNECTOR_PORT` (`lookup: "on-use"`) with zero import of `modules/copilot`.
+ * - CRM context is queried strictly via the unified X6/X8 `OUTSIDE_CONNECTIONS_PORT` (`lookup: "on-use"`) with zero import of `modules/copilot`.
  * - Every mailbox operation checks and rechecks the caller's live mailbox access before and after calling the model.
  */
 
 export interface MailAiDeps {
   models?: Pick<ModelService, "generate" | "available">;
   registry?: Pick<CapabilityRegistry, "check" | "execute" | "definitions">;
-  connectors?: () => WorkspaceConnectorService | undefined;
+  connectors?: () => OutsideConnectionsService | undefined;
   accountAddresses?: () => AccountAddresses | undefined;
   memberships?: Pick<Memberships, "of">;
   time?: ITimeService;
@@ -255,7 +255,7 @@ export function createMailAi(deps: MailAiDeps) {
     }
   }
 
-  /** Queries BP29's `WORKSPACE_CONNECTOR_PORT` using pre-extracted participant emails/domains without refetching threads. */
+  /** Queries the unified X6/X8 `OUTSIDE_CONNECTIONS_PORT` using pre-extracted participant emails/domains without refetching threads. */
   async function lookupCrmRecords(
     context: ExecutionContext,
     queried: { emails: string[]; domains: string[] },
@@ -266,18 +266,18 @@ export function createMailAi(deps: MailAiDeps) {
       return {
         configured: false,
         connectorCount: 0,
-        reason: "Workspace connectors are unavailable in this deployment.",
+        reason: "Outside connections are unavailable in this deployment.",
         queried,
         results: [],
       };
     }
 
-    const crmConnectors = await port.list(context, { kind: "crm" });
+    const crmConnectors = await port.list(context, { category: "crm" });
     if (!crmConnectors.length) {
       return {
         configured: false,
         connectorCount: 0,
-        reason: "No CRM connector is configured. Add one in Copilot › Connectors to see live contact and deal context in Mail.",
+        reason: "No CRM connector is configured. Add one in Admin › Connections or Settings › Connections to see live contact and deal context in Mail.",
         queried,
         results: [],
       };
@@ -285,6 +285,7 @@ export function createMailAi(deps: MailAiDeps) {
 
     const limit = Math.min(Math.max(options.limit ?? 5, 1), 20);
     const mergedByConnector = new Map<string, CrmContextResult>();
+    const allCitations: OutsideConnectionCitation[] = [];
     const mergeResult = (batch: CrmContextResult[]) => {
       for (const item of batch) {
         const existing = mergedByConnector.get(item.connectorId);
@@ -318,13 +319,16 @@ export function createMailAi(deps: MailAiDeps) {
       requests.push({ query: options.query.trim() });
     }
 
+    const explicitPrompt = [...queried.emails, ...queried.domains, options.query ?? ""].filter(Boolean).join(" ");
     for (const req of requests) {
-      const batch = await port.lookupCrm(context, {
-        ...(options.connectorId ? { connectorId: options.connectorId } : {}),
+      const { results: batch, citations } = await port.lookupCrm(context, {
+        ...(options.connectorId ? { connectionId: options.connectorId } : {}),
         ...req,
         limit,
+        userPrompt: explicitPrompt,
       });
       mergeResult(batch);
+      allCitations.push(...citations);
     }
 
     return {
@@ -332,10 +336,11 @@ export function createMailAi(deps: MailAiDeps) {
       connectorCount: crmConnectors.length,
       queried,
       results: [...mergedByConnector.values()],
+      ...(allCitations.length ? { citations: allCitations } : {}),
     };
   }
 
-  /** Queries BP29's `WORKSPACE_CONNECTOR_PORT` for CRM contacts, accounts, opportunities and activities. */
+  /** Queries the unified X6/X8 `OUTSIDE_CONNECTIONS_PORT` for CRM contacts, accounts, opportunities and activities. */
   async function crmContext(
     context: ExecutionContext,
     input: { mailbox?: string; message?: string; email?: string; domain?: string; query?: string; connectorId?: string; limit?: number },

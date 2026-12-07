@@ -161,7 +161,7 @@
     "./transport": "./src/transport.ts",
     "./translation": "./src/translation.ts",
     "./trusted-domains": "./src/trusted-domains.ts",
-    "./workspace-connectors": "./src/workspace-connectors.ts"
+    "./outside-connections": "./src/outside-connections.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

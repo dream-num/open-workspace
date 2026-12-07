@@ -1,0 +1,806 @@
+import { randomUUID } from "node:crypto";
+import { findSearchPreset } from "@open-workspace/automation-contracts/connectors";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError, isWorkspaceError } from "@open-workspace/core/errors";
+import {
+  MAX_CODE_FILES,
+  type CodeContextResult,
+  type CodeFileMatch,
+  type CrmContextResult,
+  type OutboundWorkspaceContentMode,
+  type OutsideConnectionCategory,
+  type OutsideConnectionCitation,
+  type OutsideConnectionSummary,
+  type OutsideSearchItem,
+  type OutsideSearchResult,
+} from "@open-workspace/core/outside-connections";
+import { auditActorAttribution, outboundAgentHeaders } from "@open-workspace/server-core/agents";
+import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
+import type { FileLabelsPort } from "@open-workspace/server-core/data-sync";
+import type {
+  OutsideCodeLookupRequest,
+  OutsideConnectionsService,
+  OutsideCrmLookupRequest,
+  OutsideDlpContext,
+  OutsideReadRequest,
+  OutsideSearchRequest,
+} from "@open-workspace/server-core/outside-connections";
+import { scanOutsideContent } from "@open-workspace/server-core/prompt-injection";
+import { checkAddress, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
+import type { Presented } from "./mcp-client.ts";
+import { enforceOutboundDlp } from "./outbound-dlp.ts";
+import type { OutsideTransport } from "./outside.ts";
+import type { AutomationRepository, Connector, ConnectorLink } from "./repository.ts";
+
+/*
+ * Unified Outside Connections Port implementation (Requirement V.1–V.6; decisions 0055, 0080).
+ *
+ * Serves every assistant (Copilot, Gems, Research, Briefings, Decks, Mail AI, Workspace Agent) over
+ * the single X6/X8 connection catalog (`automation_connectors` + `automation_connector_links`).
+ *
+ * Every read enforces:
+ *  - X8 audience & enabled/allowed read-only operation checks
+ *  - X8 data-kind, private-only, and G9 residency checks (`checkSending`)
+ *  - V.4 outbound DLP (`enforceOutboundDlp`: BP30 labels, typed sensitive values, `outboundWorkspaceContent`)
+ *  - V.6 monthly call cap (`429 rate_limited`) and department-aggregated usage recording
+ *  - V.5 Part N.5 outside-content prompt-injection scanning (`outsideOrg: true`, `triggerKind: "content"`,
+ *    `injectionFlagged`, `requiresDetailReview`)
+ *  - BP66 agent-delegated outbound identity attribution headers + audit trail with `sentArguments`
+ */
+
+const HTTP_TIMEOUT_MS = 15_000;
+const MAX_RESPONSE_BYTES = 1_500_000;
+
+export interface OutsideConnectionsPortDeps {
+  repository: AutomationRepository;
+  audit?: AuditRepository;
+  fileLabels?: FileLabelsPort;
+  rules(): Promise<AddressRules>;
+  transport?: OutsideTransport;
+  now(): number;
+  offeredTo(connector: Connector, userId: string): Promise<boolean>;
+  namedOn(link: ConnectorLink, userId: string): Promise<boolean>;
+  checkSending(connector: Pick<Connector, "id" | "name" | "address" | "data">, context: ExecutionContext, kinds: string[], args: Record<string, unknown>): Promise<void>;
+  presented(connector: Connector, link: ConnectorLink | undefined, context: ExecutionContext): Promise<Presented>;
+  checkAndRecordUsage(connector: Connector, context: ExecutionContext): Promise<void>;
+  callMcpRead(context: ExecutionContext, input: { connector: string; operation: string; arguments: Record<string, unknown>; connection?: string }, dlp?: OutsideDlpContext): Promise<{
+    connector: string;
+    operation: string;
+    data: unknown;
+    records?: unknown[];
+    sentArguments: Record<string, unknown>;
+    injectionFlagged?: boolean;
+    matchedInjectionRules?: string[];
+    requiresDetailReview?: boolean;
+  }>;
+}
+
+function inferCategory(connector: Connector): OutsideConnectionCategory {
+  if (connector.category) return connector.category;
+  if (connector.presetId) return "search";
+  if (connector.crm) return "crm";
+  if (connector.code || connector.kind === "code") return "code";
+  return "general";
+}
+
+function defaultOutboundMode(connector: Connector): OutboundWorkspaceContentMode {
+  if (connector.outboundWorkspaceContent) return connector.outboundWorkspaceContent;
+  const category = inferCategory(connector);
+  return category === "search" ? "none" : "titles";
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function str(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function buildCitation(
+  connector: Connector,
+  operation: string,
+  sentArguments: Record<string, unknown>,
+  rawContent: unknown,
+): OutsideConnectionCitation {
+  const textToScan = typeof rawContent === "string" ? rawContent : JSON.stringify(rawContent ?? "");
+  const scan = scanOutsideContent(textToScan);
+  return {
+    connectionId: connector.id,
+    connectionName: connector.name,
+    operation,
+    sentArguments,
+    outsideOrg: true,
+    triggerKind: "content",
+    ...(scan.flagged
+      ? {
+          injectionFlagged: true,
+          matchedInjectionRules: scan.matchedRules,
+          requiresDetailReview: true,
+        }
+      : {}),
+  };
+}
+
+function normalizeSearchItems(presetId: string | undefined, payload: unknown, limit: number): OutsideSearchItem[] {
+  const rec = asRecord(payload);
+  let candidates: unknown[] = [];
+  if (Array.isArray(payload)) {
+    candidates = payload;
+  } else if (rec) {
+    // Support Tavily (`results`), Exa (`results`), Brave (`web.results`), Bocha (`data.webPages.value`),
+    // Alibaba Cloud IQS (`pageItems`), Parallel (`results`), and generic `{ items / results / data }`.
+    const web = asRecord(rec.web);
+    const data = asRecord(rec.data);
+    const webPages = asRecord(data?.webPages);
+    candidates = asArray(
+      rec.results
+      ?? rec.pageItems
+      ?? web?.results
+      ?? webPages?.value
+      ?? rec.items
+      ?? (Array.isArray(rec.data) ? rec.data : undefined),
+    );
+    if (!candidates.length && typeof rec.text === "string") {
+      candidates = [{ title: presetId ?? "Result", snippet: rec.text }];
+    }
+  } else if (typeof payload === "string" && payload.trim()) {
+    candidates = [{ title: presetId ?? "Result", snippet: payload.trim() }];
+  }
+
+  const items: OutsideSearchItem[] = [];
+  for (const rawItem of candidates) {
+    if (items.length >= limit) break;
+    const item = asRecord(rawItem);
+    if (!item) {
+      if (typeof rawItem === "string" && rawItem.trim()) {
+        const scan = scanOutsideContent(rawItem);
+        items.push({
+          title: "Search result",
+          snippet: rawItem.trim().slice(0, 1200),
+          ...(scan.flagged ? { injectionFlagged: true, matchedInjectionRules: scan.matchedRules } : {}),
+        });
+      }
+      continue;
+    }
+    const title = str(item.title) ?? str(item.name) ?? str(item.hostname) ?? str(item.url) ?? "Untitled result";
+    const url = str(item.url) ?? str(item.link) ?? str(item.displayUrl);
+    const snippet = str(item.mainText)
+      ?? str(item.content)
+      ?? str(item.snippet)
+      ?? str(item.description)
+      ?? str(item.summary)
+      ?? str(item.text)
+      ?? title;
+    const publishedAt = str(item.publishedDate) ?? str(item.publishedTime) ?? str(item.dateLastCrawled) ?? str(item.age);
+    const scan = scanOutsideContent(`${title}\n${snippet}`);
+    items.push({
+      title: title.slice(0, 300),
+      ...(url ? { url } : {}),
+      snippet: snippet.slice(0, 2000),
+      ...(publishedAt ? { publishedAt } : {}),
+      ...(scan.flagged ? { injectionFlagged: true, matchedInjectionRules: scan.matchedRules } : {}),
+    });
+  }
+  return items;
+}
+
+function normalizeCrmResponse(connector: Connector, payload: unknown, fetchedAt: number, citation: OutsideConnectionCitation): CrmContextResult {
+  const rec = asRecord(payload) ?? {};
+  const contacts = asArray(rec.contacts).map((raw, idx) => {
+    const r = asRecord(raw) ?? {};
+    return {
+      id: str(r.id) ?? `contact-${idx + 1}`,
+      name: str(r.name) ?? str(r.fullName) ?? str(r.email) ?? "Contact",
+      ...(str(r.email) ? { email: str(r.email) } : {}),
+      ...(str(r.title) ? { title: str(r.title) } : {}),
+      ...(str(r.accountId) ? { accountId: str(r.accountId) } : {}),
+      ...(str(r.accountName) ? { accountName: str(r.accountName) } : {}),
+      ...(str(r.phone) ? { phone: str(r.phone) } : {}),
+      ...(str(r.url) ? { url: str(r.url) } : {}),
+    };
+  });
+  const accounts = asArray(rec.accounts).map((raw, idx) => {
+    const r = asRecord(raw) ?? {};
+    return {
+      id: str(r.id) ?? `account-${idx + 1}`,
+      name: str(r.name) ?? "Account",
+      ...(str(r.domain) ? { domain: str(r.domain) } : {}),
+      ...(str(r.industry) ? { industry: str(r.industry) } : {}),
+      ...(str(r.stage) ? { stage: str(r.stage) } : {}),
+      ...(str(r.owner) ? { owner: str(r.owner) } : {}),
+      ...(str(r.url) ? { url: str(r.url) } : {}),
+    };
+  });
+  const opportunities = asArray(rec.opportunities ?? rec.deals).map((raw, idx) => {
+    const r = asRecord(raw) ?? {};
+    return {
+      id: str(r.id) ?? `opp-${idx + 1}`,
+      name: str(r.name) ?? "Opportunity",
+      ...(str(r.accountName) ? { accountName: str(r.accountName) } : {}),
+      stage: str(r.stage) ?? "open",
+      ...(typeof r.amount === "number" ? { amount: r.amount } : {}),
+      ...(str(r.currency) ? { currency: str(r.currency) } : {}),
+      ...(str(r.closeDate) ? { closeDate: str(r.closeDate) } : {}),
+      ...(str(r.url) ? { url: str(r.url) } : {}),
+    };
+  });
+  const activities = asArray(rec.activities).map((raw, idx) => {
+    const r = asRecord(raw) ?? {};
+    return {
+      id: str(r.id) ?? `act-${idx + 1}`,
+      kind: str(r.kind) ?? "note",
+      summary: str(r.summary) ?? str(r.note) ?? "",
+      ...(str(r.at) ? { at: str(r.at) } : {}),
+      ...(str(r.actor) ? { actor: str(r.actor) } : {}),
+    };
+  });
+  return {
+    connectorId: connector.id,
+    connectorName: connector.name,
+    ...(connector.crm?.vendorLabel ? { vendorLabel: connector.crm.vendorLabel } : {}),
+    contacts,
+    accounts,
+    opportunities,
+    activities,
+    fetchedAt,
+    citation,
+  };
+}
+
+export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps): OutsideConnectionsService {
+  const { repository, audit, fileLabels, now } = deps;
+
+  async function resolveUsableLink(connector: Connector, context: ExecutionContext): Promise<{ allowed: boolean; link?: ConnectorLink }> {
+    if (!connector.enabled || connector.kind === "agent") return { allowed: false };
+    const links = await repository.connectorLinks(context.workspace, { connector: connector.id });
+    if (context.actor.kind !== "service" && await deps.offeredTo(connector, context.actor.id)) {
+      const personal = links.find((l) => l.kind === "personal" && l.person?.id === context.actor.id);
+      if (personal?.state === "connected") return { allowed: true, link: personal };
+      if (!personal && connector.signIn.kind === "none") return { allowed: true };
+    }
+    for (const link of links) {
+      if (link.kind === "organization" && link.state === "connected" && await deps.namedOn(link, context.actor.id)) {
+        return { allowed: true, link };
+      }
+    }
+    // Personal connectors added by the caller (e.g., uploaded code folder) with no external signIn are directly usable.
+    if (connector.addedBy?.id === context.actor.id && connector.signIn.kind === "none") {
+      return { allowed: true };
+    }
+    return { allowed: false };
+  }
+
+  async function accessibleConnectors(context: ExecutionContext, category?: OutsideConnectionCategory, connectionId?: string): Promise<{ connector: Connector; link?: ConnectorLink }[]> {
+    const all = connectionId
+      ? [await repository.connector(context.workspace, connectionId)].filter((c): c is Connector => Boolean(c))
+      : await repository.connectors(context.workspace);
+    const matches: { connector: Connector; link?: ConnectorLink }[] = [];
+    for (const connector of all) {
+      if (!connector.enabled || connector.kind === "agent") continue;
+      if (category && inferCategory(connector) !== category) continue;
+      const resolved = await resolveUsableLink(connector, context);
+      if (!resolved.allowed) continue;
+      matches.push({ connector, link: resolved.link });
+    }
+    return matches;
+  }
+
+  async function recordOutsideAudit(
+    context: ExecutionContext,
+    connector: Connector,
+    link: ConnectorLink | undefined,
+    operation: string,
+    sentArguments: Record<string, unknown>,
+    outcome: "done" | "forbidden" | "rate_limited" | "unavailable",
+    injectionFlagged?: boolean,
+  ) {
+    const attribution = auditActorAttribution(context);
+    const externalService = `${connector.kind}:${connector.name}`;
+    noteAudit(context, { externalService });
+    await audit?.add({
+      id: randomUUID(),
+      workspace: context.workspace,
+      at: now(),
+      actor: context.actor,
+      channel: context.channel,
+      capability: "automation.connection.read",
+      outcome,
+      requestId: context.requestId,
+      ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+      ...(context.taskId ? { taskId: context.taskId } : {}),
+      ...attribution,
+      externalService,
+      operation: {
+        connection: link?.id ?? connector.id,
+        onBehalfOf: attribution.onBehalfOfUserId ?? context.actor.id,
+        service: `${connector.id}:${operation}`,
+        externalService,
+        sentArguments,
+        resource: { workspace: context.workspace, type: "automation.connector", id: connector.id },
+        ...(injectionFlagged ? { ending: "injection_flagged" } : {}),
+      },
+    }).catch(() => undefined);
+  }
+
+  async function httpJsonRequest(
+    context: ExecutionContext,
+    connector: Connector,
+    link: ConnectorLink | undefined,
+    url: string,
+    init: { method: "GET" | "POST"; headers?: Record<string, string>; body?: string },
+  ): Promise<unknown> {
+    const rules = await deps.rules();
+    const safeUrl = await checkAddress(url, rules);
+    const shown = await deps.presented(connector, link, context);
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      ...outboundAgentHeaders(context),
+      ...(init.headers ?? {}),
+    };
+    if (shown) headers[shown.header] = shown.value;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS);
+    try {
+      let status: number;
+      let text: string;
+      if (deps.transport) {
+        const answer = await deps.transport({
+          method: init.method,
+          url: safeUrl,
+          headers,
+          ...(init.body !== undefined ? { body: init.body } : {}),
+          timeoutMs: HTTP_TIMEOUT_MS,
+          rules,
+          signal: controller.signal,
+        });
+        status = answer.status;
+        text = answer.text.slice(0, MAX_RESPONSE_BYTES);
+      } else {
+        const response = await globalThis.fetch(safeUrl, {
+          method: init.method,
+          headers,
+          ...(init.body !== undefined ? { body: init.body } : {}),
+          redirect: "error",
+          signal: controller.signal,
+        });
+        status = response.status;
+        text = (await response.text()).slice(0, MAX_RESPONSE_BYTES);
+      }
+      if (status < 200 || status >= 300) {
+        throw new WorkspaceError("unavailable", `${connector.name} returned HTTP ${status}: ${text.slice(0, 200)}`);
+      }
+      try {
+        return JSON.parse(text);
+      } catch {
+        return { text };
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function executeSearchOnConnector(
+    context: ExecutionContext,
+    connector: Connector,
+    link: ConnectorLink | undefined,
+    input: OutsideSearchRequest,
+  ): Promise<OutsideSearchResult> {
+    const limit = Math.max(1, Math.min(20, input.limit ?? 8));
+    const readOp = connector.operations.find((op) => op.reads && op.state === "allowed");
+    if (!readOp) {
+      throw new WorkspaceError("forbidden", `${connector.name} has no allowed read-only search operation.`);
+    }
+    const preset = connector.presetId ? findSearchPreset(connector.presetId) : undefined;
+    const rawArgs: Record<string, unknown> = { query: input.query.trim(), limit };
+    if (connector.kind === "mcp") {
+      const res = await deps.callMcpRead(context, {
+        connector: connector.id,
+        operation: readOp.name,
+        arguments: rawArgs,
+        ...(link ? { connection: link.id } : {}),
+      }, input);
+      const items = normalizeSearchItems(connector.presetId, res.data, limit);
+      const citation = buildCitation(connector, readOp.name, res.sentArguments, res.data);
+      return { citation, items, raw: res.data };
+    }
+    const sentArguments = await enforceOutboundDlp({
+      workspace: context.workspace,
+      connectionName: connector.name,
+      args: rawArgs,
+      policyMode: defaultOutboundMode(connector),
+      dlp: input,
+      fileLabels,
+    });
+    await deps.checkSending(connector, context, ["workspace"], sentArguments);
+    await deps.checkAndRecordUsage(connector, context);
+
+    let payload: unknown;
+    try {
+      // Verified HTTP REST search presets & generic HTTP search endpoints.
+      if (connector.presetId === "brave" || preset?.method === "GET") {
+        const endpoint = new URL(connector.address);
+        endpoint.searchParams.set("q", String(sentArguments.query ?? ""));
+        endpoint.searchParams.set("count", String(limit));
+        payload = await httpJsonRequest(context, connector, link, endpoint.toString(), { method: "GET" });
+      } else if (connector.presetId === "alibaba-iqs") {
+        // Verified Alibaba Cloud IQS unified search API (`POST https://cloud-iqs.aliyuncs.com/search/unified`).
+        const body = {
+          query: String(sentArguments.query ?? ""),
+          engineType: "CNAuto",
+          contents: { mainText: true },
+        };
+        payload = await httpJsonRequest(context, connector, link, connector.address, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } else if (connector.presetId === "bocha") {
+        const body = {
+          query: String(sentArguments.query ?? ""),
+          count: limit,
+          summary: true,
+        };
+        payload = await httpJsonRequest(context, connector, link, connector.address, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } else if (connector.presetId === "exa") {
+        const body = {
+          query: String(sentArguments.query ?? ""),
+          numResults: limit,
+          contents: { text: true },
+        };
+        payload = await httpJsonRequest(context, connector, link, connector.address, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } else {
+        // Tavily REST or generic HTTP POST search endpoint.
+        const body = {
+          query: String(sentArguments.query ?? ""),
+          max_results: limit,
+          search_depth: "basic",
+        };
+        payload = await httpJsonRequest(context, connector, link, connector.address, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      }
+    } catch (error) {
+      const code = isWorkspaceError(error) && (error.code === "forbidden" || error.code === "rate_limited") ? error.code : "unavailable";
+      await recordOutsideAudit(context, connector, link, readOp.name, sentArguments, code);
+      throw error;
+    }
+
+    const items = normalizeSearchItems(connector.presetId, payload, limit);
+    const citation = buildCitation(connector, readOp.name, sentArguments, payload);
+    await recordOutsideAudit(context, connector, link, readOp.name, sentArguments, "done", citation.injectionFlagged);
+    return { citation, items, raw: payload };
+  }
+
+  async function executeCrmOnConnector(
+    context: ExecutionContext,
+    connector: Connector,
+    link: ConnectorLink | undefined,
+    input: OutsideCrmLookupRequest,
+  ): Promise<CrmContextResult> {
+    const readOp = connector.operations.find((op) => op.reads && op.state === "allowed")
+      ?? { name: "lookup", reads: true, state: "allowed" as const };
+    const rawArgs: Record<string, unknown> = {
+      ...(input.email ? { email: input.email } : {}),
+      ...(input.domain ? { domain: input.domain } : {}),
+      ...(input.query ? { query: input.query } : {}),
+      ...(input.limit ? { limit: input.limit } : {}),
+    };
+    if (connector.kind === "mcp" || connector.crm?.protocol === "mcp") {
+      const res = await deps.callMcpRead(context, {
+        connector: connector.id,
+        operation: readOp.name,
+        arguments: rawArgs,
+        ...(link ? { connection: link.id } : {}),
+      }, input);
+      const citation = buildCitation(connector, readOp.name, res.sentArguments, res.data);
+      return normalizeCrmResponse(connector, res.data, now(), citation);
+    }
+    const sentArguments = await enforceOutboundDlp({
+      workspace: context.workspace,
+      connectionName: connector.name,
+      args: rawArgs,
+      policyMode: defaultOutboundMode(connector),
+      dlp: input,
+      fileLabels,
+    });
+    await deps.checkSending(connector, context, ["workspace"], sentArguments);
+    await deps.checkAndRecordUsage(connector, context);
+
+    let payload: unknown;
+    try {
+      const base = (connector.crm?.baseUrl || connector.address).replace(/\/+$/, "");
+      const lookupPath = connector.crm?.protocol === "webhook"
+        ? ""
+        : (connector.crm?.lookupPath ?? "/context/lookup");
+      const url = lookupPath ? `${base}${lookupPath.startsWith("/") ? lookupPath : `/${lookupPath}`}` : base;
+      const customAuth = connector.crm?.authHeader;
+      const shown = await deps.presented(connector, link, context);
+      const extraHeaders: Record<string, string> = { "Content-Type": "application/json" };
+      if (customAuth && shown && customAuth.toLowerCase() !== shown.header.toLowerCase()) {
+        extraHeaders[customAuth] = shown.value;
+      }
+      payload = await httpJsonRequest(context, connector, link, url, {
+        method: "POST",
+        headers: extraHeaders,
+        body: JSON.stringify(sentArguments),
+      });
+    } catch (error) {
+      const code = isWorkspaceError(error) && (error.code === "forbidden" || error.code === "rate_limited") ? error.code : "unavailable";
+      await recordOutsideAudit(context, connector, link, readOp.name, sentArguments, code);
+      throw error;
+    }
+
+    const citation = buildCitation(connector, readOp.name, sentArguments, payload);
+    await recordOutsideAudit(context, connector, link, readOp.name, sentArguments, "done", citation.injectionFlagged);
+    return normalizeCrmResponse(connector, payload, now(), citation);
+  }
+
+  async function executeCodeOnConnector(
+    context: ExecutionContext,
+    connector: Connector,
+    link: ConnectorLink | undefined,
+    input: OutsideCodeLookupRequest,
+  ): Promise<CodeContextResult> {
+    const limit = Math.max(1, Math.min(50, input.limit ?? 15));
+    const operation = "query";
+    const rawArgs: Record<string, unknown> = {
+      ...(input.query ? { query: input.query } : {}),
+      ...(input.path ? { path: input.path } : {}),
+      limit,
+    };
+
+    // Local uploaded code folder stays 100% inside the workspace (no external network call).
+    if (connector.kind === "code" || connector.code?.sourceType === "upload") {
+      const files = connector.codeFiles ?? [];
+      const needle = (input.query ?? "").trim().toLowerCase();
+      const pathFilter = (input.path ?? "").trim().toLowerCase();
+      const matches: CodeFileMatch[] = [];
+      for (const file of files) {
+        if (matches.length >= limit) break;
+        if (pathFilter && !file.path.toLowerCase().includes(pathFilter)) continue;
+        if (!needle) {
+          matches.push({ path: file.path, excerpt: file.content.slice(0, 600), line: 1, size: file.size });
+          continue;
+        }
+        const lowerContent = file.content.toLowerCase();
+        const lowerPath = file.path.toLowerCase();
+        const idx = lowerContent.indexOf(needle);
+        if (idx >= 0) {
+          const line = file.content.slice(0, idx).split("\n").length;
+          const start = Math.max(0, idx - 120);
+          const excerpt = file.content.slice(start, Math.min(file.content.length, idx + 360));
+          matches.push({ path: file.path, excerpt, line, size: file.size });
+        } else if (lowerPath.includes(needle)) {
+          matches.push({ path: file.path, excerpt: file.content.slice(0, 600), line: 1, size: file.size });
+        }
+      }
+      const citation: OutsideConnectionCitation = {
+        connectionId: connector.id,
+        connectionName: connector.name,
+        operation,
+        sentArguments: rawArgs,
+        outsideOrg: true,
+        triggerKind: "content",
+      };
+      return {
+        connectorId: connector.id,
+        connectorName: connector.name,
+        sourceType: "upload",
+        files: matches,
+        totalFiles: files.length,
+        fetchedAt: now(),
+        citation,
+      };
+    }
+
+    // Remote GitHub REST repository connector: enforce full V.4 DLP, G9 residency, and V.6 monthly cap!
+    const sentArguments = await enforceOutboundDlp({
+      workspace: context.workspace,
+      connectionName: connector.name,
+      args: rawArgs,
+      policyMode: defaultOutboundMode(connector),
+      dlp: input,
+      fileLabels,
+    });
+    await deps.checkSending(connector, context, ["workspace"], sentArguments);
+    await deps.checkAndRecordUsage(connector, context);
+
+    const apiBase = (connector.code?.baseUrl || connector.address || "https://api.github.com").replace(/\/+$/, "");
+    const repo = connector.code?.repository ?? "";
+    const branch = connector.code?.branch ?? "main";
+    let payload: unknown;
+    const files: CodeFileMatch[] = [];
+    try {
+      if (input.path && repo) {
+        const url = `${apiBase}/repos/${repo}/contents/${input.path.replace(/^\/+/, "")}?ref=${encodeURIComponent(branch)}`;
+        payload = await httpJsonRequest(context, connector, link, url, { method: "GET" });
+        const rec = asRecord(payload);
+        if (rec) {
+          const decoded = rec.encoding === "base64" && typeof rec.content === "string"
+            ? Buffer.from(rec.content.replace(/\s+/g, ""), "base64").toString("utf8")
+            : str(rec.content) ?? "";
+          files.push({
+            path: str(rec.path) ?? input.path,
+            excerpt: decoded.slice(0, 2000),
+            line: 1,
+            size: typeof rec.size === "number" ? rec.size : Buffer.byteLength(decoded, "utf8"),
+            ...(str(rec.html_url) ? { url: str(rec.html_url) } : {}),
+          });
+        }
+      } else {
+        const q = `${String(sentArguments.query ?? "").trim()}${repo ? ` repo:${repo}` : ""}`.trim();
+        const url = `${apiBase}/search/code?q=${encodeURIComponent(q)}&per_page=${limit}`;
+        payload = await httpJsonRequest(context, connector, link, url, { method: "GET" });
+        const rec = asRecord(payload);
+        for (const item of asArray(rec?.items).slice(0, limit)) {
+          const r = asRecord(item) ?? {};
+          const path = str(r.path) ?? str(r.name) ?? "file";
+          files.push({
+            path,
+            excerpt: str(r.fragment) ?? str(r.snippet) ?? path,
+            size: typeof r.size === "number" ? r.size : 0,
+            ...(str(r.html_url) ? { url: str(r.html_url) } : {}),
+          });
+        }
+      }
+    } catch (error) {
+      const code = isWorkspaceError(error) && (error.code === "forbidden" || error.code === "rate_limited") ? error.code : "unavailable";
+      await recordOutsideAudit(context, connector, link, operation, sentArguments, code);
+      throw error;
+    }
+
+    const citation = buildCitation(connector, operation, sentArguments, payload);
+    await recordOutsideAudit(context, connector, link, operation, sentArguments, "done", citation.injectionFlagged);
+    return {
+      connectorId: connector.id,
+      connectorName: connector.name,
+      sourceType: "github",
+      ...(repo ? { repository: repo } : {}),
+      branch,
+      files,
+      totalFiles: Math.min(MAX_CODE_FILES, files.length),
+      fetchedAt: now(),
+      citation,
+    };
+  }
+
+  return {
+    async list(context, filter = {}) {
+      const items = await accessibleConnectors(context, filter.category);
+      return items.map(({ connector }): OutsideConnectionSummary => ({
+        id: connector.id,
+        name: connector.name,
+        ...(connector.description ? { description: connector.description } : {}),
+        kind: connector.kind,
+        category: inferCategory(connector),
+        ...(connector.presetId ? { presetId: connector.presetId } : {}),
+        outboundWorkspaceContent: defaultOutboundMode(connector),
+        ...(connector.monthlyCallLimit !== undefined ? { monthlyCallLimit: connector.monthlyCallLimit } : {}),
+        ...(connector.data.region ? { dataRegion: connector.data.region } : {}),
+        enabled: connector.enabled,
+        readOperations: connector.operations.filter((op) => op.reads && op.state === "allowed").map((op) => op.name),
+      }));
+    },
+
+    async lookupCrm(context, input) {
+      const targets = await accessibleConnectors(context, "crm", input.connectionId);
+      const results: CrmContextResult[] = [];
+      const citations: OutsideConnectionCitation[] = [];
+      for (const { connector, link } of targets) {
+        const result = await executeCrmOnConnector(context, connector, link, input);
+        results.push(result);
+        if (result.citation) citations.push(result.citation);
+      }
+      return { results, citations };
+    },
+
+    async queryCode(context, input) {
+      const targets = await accessibleConnectors(context, "code", input.connectionId);
+      const results: CodeContextResult[] = [];
+      const citations: OutsideConnectionCitation[] = [];
+      for (const { connector, link } of targets) {
+        const result = await executeCodeOnConnector(context, connector, link, input);
+        results.push(result);
+        if (result.citation) citations.push(result.citation);
+      }
+      return { results, citations };
+    },
+
+    async search(context, input) {
+      if (!input.query.trim()) return [];
+      const targets = await accessibleConnectors(context, "search", input.connectionId);
+      const out: OutsideSearchResult[] = [];
+      for (const { connector, link } of targets) {
+        out.push(await executeSearchOnConnector(context, connector, link, input));
+      }
+      return out;
+    },
+
+    async read(context, input) {
+      const targets = await accessibleConnectors(context, undefined, input.connectionId);
+      const match = targets[0];
+      if (!match) {
+        throw new WorkspaceError("not_found", `Outside connection ${input.connectionId} is not available to you.`);
+      }
+      const { connector, link } = match;
+      const category = inferCategory(connector);
+      if (category === "search" && typeof input.arguments.query === "string") {
+        const res = await executeSearchOnConnector(context, connector, link, {
+          ...input,
+          connectionId: connector.id,
+          query: input.arguments.query,
+          ...(typeof input.arguments.limit === "number" ? { limit: input.arguments.limit } : {}),
+        });
+        return { data: res.items, citation: res.citation };
+      }
+      if (category === "crm") {
+        const res = await executeCrmOnConnector(context, connector, link, {
+          ...input,
+          connectionId: connector.id,
+          ...(typeof input.arguments.email === "string" ? { email: input.arguments.email } : {}),
+          ...(typeof input.arguments.domain === "string" ? { domain: input.arguments.domain } : {}),
+          ...(typeof input.arguments.query === "string" ? { query: input.arguments.query } : {}),
+        });
+        return { data: res, citation: res.citation! };
+      }
+      if (category === "code") {
+        const res = await executeCodeOnConnector(context, connector, link, {
+          ...input,
+          connectionId: connector.id,
+          ...(typeof input.arguments.query === "string" ? { query: input.arguments.query } : {}),
+          ...(typeof input.arguments.path === "string" ? { path: input.arguments.path } : {}),
+        });
+        return { data: res, citation: res.citation! };
+      }
+      const readOp = input.operation
+        ? connector.operations.find((op) => op.name === input.operation && op.reads && op.state === "allowed")
+        : connector.operations.find((op) => op.reads && op.state === "allowed");
+      if (!readOp) {
+        throw new WorkspaceError("forbidden", `${connector.name} has no allowed read-only operation${input.operation ? ` named ${input.operation}` : ""}.`);
+      }
+      if (connector.kind === "mcp") {
+        const res = await deps.callMcpRead(context, {
+          connector: connector.id,
+          operation: readOp.name,
+          arguments: input.arguments,
+          ...(link ? { connection: link.id } : {}),
+        }, input);
+        const citation = buildCitation(connector, readOp.name, res.sentArguments, res.data);
+        return { data: res.data, citation, ...(res.records ? { records: res.records } : {}) };
+      }
+      const sentArguments = await enforceOutboundDlp({
+        workspace: context.workspace,
+        connectionName: connector.name,
+        args: input.arguments,
+        policyMode: defaultOutboundMode(connector),
+        dlp: input,
+        fileLabels,
+      });
+      await deps.checkSending(connector, context, ["workspace"], sentArguments);
+      await deps.checkAndRecordUsage(connector, context);
+      const data = await httpJsonRequest(context, connector, link, connector.address, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(sentArguments),
+      });
+      const citation = buildCitation(connector, readOp.name, sentArguments, data);
+      await recordOutsideAudit(context, connector, link, readOp.name, sentArguments, "done", citation.injectionFlagged);
+      return { data, citation };
+    },
+  };
+}

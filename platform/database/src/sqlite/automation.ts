@@ -4,7 +4,7 @@ import {
   mentionTaskValues, mentionTaskRow, type MentionTaskRow,
   approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
   documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues, watchColumns, watchRow, watchValues, agentWatchColumns, agentWatchRow, agentWatchValues,
-  connectorColumns, connectorRow, connectorValues, connectorLinkColumns, connectorLinkRow, connectorLinkValues, type ConnectorRow, type ConnectorLinkRow,
+  connectorColumns, connectorRow, connectorValues, connectorLinkColumns, connectorLinkRow, connectorLinkValues, connectionUsageRow, type ConnectorRow, type ConnectorLinkRow, type ConnectionUsageDbRow,
   type ApprovalRow, type CallbackRow, type ConnectionRow, type DocumentFlowRow, type DocumentRunRow, type FlowRow, type RevisionRow, type RunRow, type StepRow, type WaitRow, type WatchRow, type AgentWatchRow,
 } from "../schema/automation.ts";
 import {
@@ -111,6 +111,12 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
   const addConnectorLink = sql(`INSERT INTO automation_connector_links (${connectorLinkColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
   const changeConnectorLink = sql("UPDATE automation_connector_links SET person_id = ?, state_hash = ?, changed_at = ?, version = ?, body = ? WHERE workspace_id = ? AND id = ? AND version = ?");
   const removeConnectorLink = sql("DELETE FROM automation_connector_links WHERE workspace_id = ? AND id = ?");
+  const recordConnectionUsage = sql(`INSERT INTO automation_connection_usage (workspace_id, connection_id, department_id, month, call_count, updated_at)
+    VALUES (?, ?, ?, ?, 1, ?)
+    ON CONFLICT (workspace_id, connection_id, department_id, month) DO UPDATE SET call_count = automation_connection_usage.call_count + 1, updated_at = excluded.updated_at`);
+  const connectionMonthlyCalls = sql("SELECT COALESCE(SUM(call_count), 0) AS total FROM automation_connection_usage WHERE workspace_id = ? AND connection_id = ? AND month = ?");
+  const connectionUsageAll = sql("SELECT * FROM automation_connection_usage WHERE workspace_id = ? AND month = ? ORDER BY connection_id, department_id");
+  const connectionUsageOne = sql("SELECT * FROM automation_connection_usage WHERE workspace_id = ? AND month = ? AND connection_id = ? ORDER BY connection_id, department_id");
   const store = repositoryOf<AutomationRepository>(database, {
     addMentionTask: (task) => addMentionTask.run(...mentionTaskValues(task)).changes > 0,
     mentionTask(workspace, id) {
@@ -151,6 +157,15 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
       return changeConnectorLink.run(person, stateHash, changedAt, version, body, workspace, id, expectedVersion).changes > 0;
     },
     removeConnectorLink: (workspace, id) => void removeConnectorLink.run(workspace, id),
+    recordConnectionUsage: (workspace, connectionId, departmentId, month, at) => {
+      recordConnectionUsage.run(workspace, connectionId, departmentId, month, at);
+      return Number((connectionMonthlyCalls.get(workspace, connectionId, month) as { total: number | string } | undefined)?.total ?? 0);
+    },
+    connectionMonthlyCalls: (workspace, connectionId, month) =>
+      Number((connectionMonthlyCalls.get(workspace, connectionId, month) as { total: number | string } | undefined)?.total ?? 0),
+    connectionUsage: (workspace, filter) => (filter.connectionId
+      ? connectionUsageOne.all(workspace, filter.month, filter.connectionId)
+      : connectionUsageAll.all(workspace, filter.month) as ConnectionUsageDbRow[]).map((row) => connectionUsageRow(row as ConnectionUsageDbRow)),
     tableWatch: (workspace, flowId) => { const row = tableWatch.get(workspace, flowId) as WatchRow | undefined; return row && watchRow(row); },
     tableWatches: (workspace, file) => (tableWatches.all(workspace, file) as WatchRow[]).map(watchRow),
     putTableWatch: (watch) => void putTableWatch.run(...watchValues(watch) as never[]),

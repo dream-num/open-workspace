@@ -30,6 +30,8 @@ Open Workspace {{version}}. Use this when an administrator wants to decide what 
 - `capability:automation.admin.approval.list` with `state` `waiting`: the flows waiting for an administrator to let them use a connection.
 - `capability:automation.admin.connector.list`: each connector, an agent with its card and review state, an MCP server with its sign-in and its operations with theirs, its audience and places and how many connections it has.
 - `capability:automation.admin.connector.get`: one connector in full detail, including each MCP operation's `previousApproved` snapshot, `descriptionDiff`, `schemaChanges`, `readOnlyChanged` flag, and `injectionScan` prompt-injection findings.
+- `capability:automation.admin.connector.presets`: verified first-party search and reading presets (Tavily, Exa, Brave Search API, Parallel, Bocha, Alibaba Cloud IQS) annotated with G9 data residency policy status.
+- `capability:automation.admin.connector.usage`: monthly outbound call counts aggregated by connection, department, and month (with S.1 cohort suppression and no per-person tracking).
 
 ## Steps
 

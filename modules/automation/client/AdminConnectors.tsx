@@ -6,6 +6,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
 import type { ConnectorConnectionView, ConnectorOperation, ConnectorView } from "@open-workspace/automation-contracts/connectors";
+import type { ConnectionUsageSummary, OutboundWorkspaceContentMode, SearchPresetView } from "@open-workspace/core/outside-connections";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
@@ -156,14 +157,16 @@ export default function AdminConnectors({ route }: AdminPageProps) {
 function ConnectorList() {
   const t = useT();
   const connectors = useLoaded(() => callCapability<ConnectorView[]>("automation.admin.connector.list", {}), []);
+  const presets = useLoaded(() => callCapability<SearchPresetView[]>("automation.admin.connector.presets", {}), []);
+  const usage = useLoaded(() => callCapability<{ month: string; minimumGroupSize: number; connections: ConnectionUsageSummary[] }>("automation.admin.connector.usage", {}), []);
   const setting = useLoaded(async () => (await callCapability<Setting[]>("admin.setting.list", { scope: "organization" })).find((entry) => entry.key === PEOPLE_ADD), []);
-  const [editing, setEditing] = useState<ConnectorView | "new">();
+  const [editing, setEditing] = useState<ConnectorView | "new" | { preset: SearchPresetView }>();
   const [people, setPeople] = useState<ConnectorView>();
   const [removing, setRemoving] = useState<ConnectorView>();
   const [reading, setReading] = useState<string>();
   const [problem, setProblem] = useState("");
   const [acknowledged, setAcknowledged] = useState<Record<string, boolean>>({});
-  const reload = () => { void connectors.reload(); void setting.reload(); };
+  const reload = () => { void connectors.reload(); void presets.reload(); void usage.reload(); void setting.reload(); };
   const act = async (work: () => Promise<unknown>) => {
     setProblem("");
     try { await work(); } catch (error) { setProblem(errorText(error)); }
@@ -245,8 +248,79 @@ function ConnectorList() {
         </tr>)}</tbody>
       </table>}
 
+    <h2 id="cn-presets">{t("flows.connectors.presetsTitle")}</h2>
+    <p className="ad-lead">{t("flows.connectors.presetsLead")}</p>
+    {presets.value && presets.value.length > 0 && (
+      <div className="cn-presets-grid" aria-labelledby="cn-presets">
+        {presets.value.map((preset) => (
+          <div key={preset.id} className="cn-preset-card">
+            <div className="cn-preset-head">
+              <strong>{preset.name}</strong>
+              <span className="cn-status" data-state={preset.residency.allowed ? "allowed" : "off"}>
+                {preset.dataRegions.join(" / ")}
+              </span>
+            </div>
+            <p className="fl-conn-sub">{preset.description}</p>
+            {preset.residency.warning && (
+              <p className="cn-readonly-warn" role="status">{preset.residency.warning}</p>
+            )}
+            <button
+              type="button"
+              className="ad-button"
+              disabled={preset.residency.blockedByPolicy}
+              onClick={() => setEditing({ preset })}
+            >
+              {t("flows.connectors.usePreset", { name: preset.name })}
+            </button>
+          </div>
+        ))}
+      </div>
+    )}
+
+    <h2 id="cn-usage">{t("flows.connectors.usageTitle")}</h2>
+    {usage.value && (
+      <>
+        <p className="ad-lead">{t("flows.connectors.usageLead", { month: usage.value.month, min: String(usage.value.minimumGroupSize) })}</p>
+        {!usage.value.connections.length
+          ? <p className="ad-message">{t("flows.connectors.usageNone")}</p>
+          : <table className="ad-table fl-conn-table" aria-labelledby="cn-usage">
+            <thead>
+              <tr>
+                <th>{t("flows.connectors.connector")}</th>
+                <th>{t("flows.connectors.usageTotal")}</th>
+                <th>{t("flows.connectors.usageCap")}</th>
+                <th>{t("flows.connectors.usageByDept")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {usage.value.connections.map((entry) => (
+                <tr key={entry.connectionId}>
+                  <td><strong>{entry.connectionName}</strong></td>
+                  <td>{entry.totalCalls}</td>
+                  <td>{entry.monthlyCallLimit ?? t("flows.connectors.noCap")}</td>
+                  <td>
+                    {!entry.departments.length
+                      ? t("flows.connectors.usageZero")
+                      : entry.departments.map((dept) => (
+                        <span key={dept.departmentId || "unassigned"} className="fl-conn-operation">
+                          {dept.departmentName}: {dept.suppressed ? t("flows.connectors.suppressed") : String(dept.callCount ?? 0)}
+                        </span>
+                      ))}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>}
+      </>
+    )}
+
     </div>
-    {editing && <ConnectorForm connector={editing === "new" ? undefined : editing} onClose={() => setEditing(undefined)} onDone={reload}/>}
+    {editing && <ConnectorForm
+      connector={editing === "new" || "preset" in editing ? undefined : editing}
+      preset={editing !== "new" && "preset" in editing ? editing.preset : undefined}
+      onClose={() => setEditing(undefined)}
+      onDone={reload}
+    />}
     {people && <ConnectionsDialog connector={people} onClose={() => { setPeople(undefined); reload(); }}/>}
     {removing && <Dialog title={t("flows.connections.removeTitle", { name: removing.name })} action={t("flows.connections.remove")} onClose={() => setRemoving(undefined)}
       onSubmit={() => callCapability("automation.admin.connector.remove", { id: removing.id }).then(reload)}>
@@ -256,20 +330,25 @@ function ConnectorList() {
 }
 
 /** Adding a connector, or changing one: where it is, how people sign in, who it is offered to, and which tools are allowed. */
-function ConnectorForm({ connector, onClose, onDone }: { connector?: ConnectorView; onClose: () => void; onDone: () => void }) {
+function ConnectorForm({ connector, preset, onClose, onDone }: { connector?: ConnectorView; preset?: SearchPresetView; onClose: () => void; onDone: () => void }) {
   const t = useT();
-  const [protocol, setProtocol] = useState<ConnectorView["kind"]>(connector?.kind ?? "mcp");
-  const [name, setName] = useState(connector?.name ?? "");
-  const [address, setAddress] = useState(connector?.address ?? "");
-  const [kind, setKind] = useState(connector?.signIn.kind ?? "oauth");
+  const [protocol, setProtocol] = useState<ConnectorView["kind"]>(connector?.kind ?? preset?.protocol ?? "mcp");
+  const [name, setName] = useState(connector?.name ?? preset?.name ?? "");
+  const [address, setAddress] = useState(connector?.address ?? preset?.address ?? "");
+  const [kind, setKind] = useState(connector?.signIn.kind ?? (preset ? preset.authKind : "oauth"));
   const [clientId, setClientId] = useState(connector?.signIn.kind === "oauth" ? connector.signIn.clientId : "");
   const [scope, setScope] = useState(connector?.signIn.kind === "oauth" ? connector.signIn.scope ?? "" : "");
   const [clientSecret, setClientSecret] = useState("");
-  const [everyone, setEveryone] = useState(connector?.audience.everyone ?? false);
+  const [apiKey, setApiKey] = useState("");
+  const [everyone, setEveryone] = useState(connector?.audience.everyone ?? Boolean(preset));
   const [chosenPeople, setChosenPeople] = useState<string[]>(connector?.audience.people ?? []);
   const [chosenGroups, setChosenGroups] = useState<string[]>(connector?.audience.groups ?? []);
-  const [region, setRegion] = useState(connector?.data.region ?? "");
+  const [region, setRegion] = useState(connector?.data.region ?? preset?.dataRegions[0] ?? "");
   const [own, setOwn] = useState(connector?.data.private ?? false);
+  const [outboundWorkspaceContent, setOutboundWorkspaceContent] = useState<OutboundWorkspaceContentMode>(
+    connector?.outboundWorkspaceContent ?? preset?.defaultOutboundWorkspaceContent ?? "titles",
+  );
+  const [monthlyCallLimitText, setMonthlyCallLimitText] = useState(connector?.monthlyCallLimit !== undefined ? String(connector.monthlyCallLimit) : "");
   const [allowed, setAllowed] = useState<string[]>(connector?.operations.filter((operation) => operation.state === "allowed").map((operation) => operation.name) ?? []);
   const [ackRisk, setAckRisk] = useState(false);
   const [enabled, setEnabled] = useState(connector?.enabled ?? true);
@@ -291,8 +370,26 @@ function ConnectorForm({ connector, onClose, onDone }: { connector?: ConnectorVi
       location.hash = connectorHref(added.id);
       return;
     }
-    const signIn = kind === "oauth" ? { kind, clientId: clientId.trim(), ...(scope.trim() ? { scope: scope.trim() } : {}) } : { kind };
-    const fields = { name: name.trim(), address: address.trim(), signIn, audience: { everyone, people: chosenPeople, groups: chosenGroups }, data: { private: own, region: region.trim() }, enabled, ...(clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}) };
+    const parsedCap = monthlyCallLimitText.trim() ? Number(monthlyCallLimitText.trim()) : undefined;
+    const signIn = kind === "oauth"
+      ? { kind, clientId: clientId.trim(), ...(scope.trim() ? { scope: scope.trim() } : {}) }
+      : kind === "key" && preset?.authHeader
+        ? { kind, header: preset.authHeader }
+        : { kind };
+    const fields = {
+      kind: protocol,
+      ...(preset ? { presetId: preset.id } : {}),
+      name: name.trim(),
+      address: address.trim(),
+      signIn,
+      audience: { everyone, people: chosenPeople, groups: chosenGroups },
+      data: { private: own, region: region.trim() },
+      outboundWorkspaceContent,
+      ...(parsedCap !== undefined && Number.isInteger(parsedCap) && parsedCap > 0 ? { monthlyCallLimit: parsedCap } : connector ? { monthlyCallLimit: null } : {}),
+      enabled,
+      ...(clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
+      ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+    };
     if (!connector) await callCapability("automation.admin.connector.create", fields);
     else {
       await callCapability("automation.admin.connector.update", {
@@ -304,10 +401,12 @@ function ConnectorForm({ connector, onClose, onDone }: { connector?: ConnectorVi
     onDone();
   };
   return <Dialog title={connector ? t("flows.connections.editTitle", { name: connector.name }) : t("flows.connectors.addConnector")} action={connector ? t("flows.connections.save") : t("flows.connectors.add")}
-    disabled={!address.trim() || (protocol === "mcp" && (!name.trim() || (kind === "oauth" && !clientId.trim()))) || (newlyAllowedFlagged.length > 0 && !ackRisk)} onClose={onClose} onSubmit={submit}>
+    disabled={!address.trim() || ((protocol === "mcp" || protocol === "http") && (!name.trim() || (kind === "oauth" && !clientId.trim()))) || (newlyAllowedFlagged.length > 0 && !ackRisk)} onClose={onClose} onSubmit={submit}>
     {!connector && <>
       <label className="fl-conn-field">{t("flows.connectors.kind")}<select value={protocol} onChange={(event) => setProtocol(event.target.value as typeof protocol)}>
-        <option value="mcp">{t("flows.connectors.mcp")}</option><option value="agent">{t("flows.connectors.agent")}</option>
+        <option value="mcp">{t("flows.connectors.mcp")}</option>
+        <option value="http">{t("flows.connectors.http")}</option>
+        <option value="agent">{t("flows.connectors.agent")}</option>
       </select></label>
       <p>{t(protocol === "agent" ? "flows.connectors.agentAddLead" : "flows.connectors.addConnectorLead")}</p>
     </>}
@@ -318,6 +417,9 @@ function ConnectorForm({ connector, onClose, onDone }: { connector?: ConnectorVi
       <select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
         {(["oauth", "key", "none"] as const).map((each) => <option key={each} value={each}>{t(`flows.connectors.signInKind.${each}`)}</option>)}
       </select></label>
+    {kind === "key" && (
+      <label className="fl-conn-field">{t("flows.connectors.orgApiKey")}<input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)}/></label>
+    )}
     {kind === "oauth" && <div className="fl-conn-fields">
       <label className="fl-conn-field">{t("flows.connections.clientId")}<input value={clientId} onChange={(event) => setClientId(event.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.connections.scope")}<input value={scope} onChange={(event) => setScope(event.target.value)}/></label>
@@ -357,6 +459,16 @@ function ConnectorForm({ connector, onClose, onDone }: { connector?: ConnectorVi
       <legend>{t("flows.connections.data")}</legend>
       <label className="fl-conn-check"><input type="checkbox" checked={own} onChange={(event) => setOwn(event.target.checked)}/>{t("flows.connections.private")}</label>
       <label className="fl-conn-field">{t("flows.connections.region")}<input value={region} maxLength={80} onChange={(event) => setRegion(event.target.value)}/></label>
+      <label className="fl-conn-field">{t("flows.connectors.outboundWorkspaceContent")}
+        <select value={outboundWorkspaceContent} onChange={(event) => setOutboundWorkspaceContent(event.target.value as OutboundWorkspaceContentMode)}>
+          <option value="none">{t("flows.connectors.outboundWorkspaceContent.none")}</option>
+          <option value="titles">{t("flows.connectors.outboundWorkspaceContent.titles")}</option>
+          <option value="excerpts">{t("flows.connectors.outboundWorkspaceContent.excerpts")}</option>
+        </select>
+      </label>
+      <label className="fl-conn-field">{t("flows.connectors.monthlyCallLimit")}
+        <input type="number" min={1} max={10000000} placeholder={t("flows.connectors.noCap")} value={monthlyCallLimitText} onChange={(event) => setMonthlyCallLimitText(event.target.value)}/>
+      </label>
     </fieldset>
     <label className="fl-conn-check"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)}/>{t("flows.connections.enabled")}</label>
     </>}

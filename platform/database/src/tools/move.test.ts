@@ -704,12 +704,20 @@ async function seeded() {
     text: "Ship release 2.0 on Friday.", provenance: { sourceKind: "manual", writtenBy: "u-ada", writtenByKind: "person" },
     version: 1, createdAt: now, updatedAt: now + 1,
   });
-  await copilot.putConnector({
-    id: "conn-move", workspace: "default", kind: "code", scope: "personal", ownerId: "u-ada", name: "Local repo",
+  const automation = sqliteAutomation(database);
+  await automation.putConnector({
+    id: "conn-move", workspace: "default", kind: "code", category: "code", name: "Local repo", address: "local://code",
+    signIn: { kind: "none" },
+    audience: { everyone: false, people: ["u-ada"], groups: [], places: [] },
+    addedBy: { id: "u-ada", name: "Ada" },
+    operations: [{ name: "query", title: "Code search", reads: true, state: "allowed", input: { type: "object" }, seenAt: now }],
+    data: { kinds: ["general"], private: true, region: "organization" },
+    outboundWorkspaceContent: "titles",
     enabled: true, code: { sourceType: "upload", fileCount: 1, totalBytes: 18 },
     codeFiles: [{ path: "src/app.ts", content: "export const v = 1;", size: 19 }],
-    createdAt: now, updatedAt: now + 1, version: 1,
+    version: 1, createdAt: now, changedAt: now + 1, changedBy: "u-ada",
   });
+  await automation.recordConnectionUsage("default", "conn-move", "dept-eng", "2026-12", now + 2);
   await copilot.putGem({
     id: "gem-move", workspace: "default", scope: "organization", ownerId: "u-ada", ownerName: "Ada",
     name: "Launch Specialist", description: "Checks launch readiness", instructions: "Cite every claim.",
@@ -1006,7 +1014,7 @@ function expectedTables() {
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
     { table: "automation_documents", rows: 0 }, { table: "automation_revisions", rows: 0 }, { table: "automation_document_runs", rows: 0 }, { table: "automation_steps", rows: 0 },
-    { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 }, { table: "automation_connectors", rows: 0 }, { table: "automation_connector_links", rows: 0 },
+    { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 }, { table: "automation_connectors", rows: 1 }, { table: "automation_connector_links", rows: 0 }, { table: "automation_connection_usage", rows: 1 },
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
     // A mention's task, and the decision on its consent, move with their organization (AP6).
     { table: "automation_mention_tasks", rows: 1 }, { table: "oauth_clients", rows: 3 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 3 }, { table: "oauth_grant_items", rows: 2 }, { table: "oauth_codes", rows: 1 },
@@ -1029,7 +1037,7 @@ function expectedTables() {
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 }, { table: "agent_accounts", rows: 0 }, { table: "copilot_agents", rows: 0 }, { table: "copilot_agent_notes", rows: 0 }, { table: "copilot_place_memories", rows: 1 },
     { table: "copilot_agent_work", rows: 0 }, { table: "copilot_agent_inbox", rows: 0 }, { table: "copilot_activity", rows: 0 }, { table: "copilot_failures", rows: 0 }, { table: "copilot_thread_notices", rows: 0 },
     { table: "copilot_skills", rows: 0 }, { table: "copilot_skill_states", rows: 0 },
-    { table: "copilot_connectors", rows: 1 }, { table: "copilot_gems", rows: 1 }, { table: "copilot_research_reports", rows: 1 }, { table: "copilot_daily_briefings", rows: 1 },
+    { table: "copilot_gems", rows: 1 }, { table: "copilot_research_reports", rows: 1 }, { table: "copilot_daily_briefings", rows: 1 },
     { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
     { table: "notification_notices", rows: 0 }, { table: "notification_mail_state", rows: 0 },
     { table: "notifications_attention_items", rows: 1 }, { table: "notifications_attention_history", rows: 1 },
@@ -1276,7 +1284,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresCopilot(target).runs("default", "s1", "u-ada"), await sqliteCopilot(source).runs("default", "s1", "u-ada"));
   assert.deepEqual(await postgresCopilot(target).sessions("default", "u-ada", 10), await sqliteCopilot(source).sessions("default", "u-ada", 10));
   assert.deepEqual(await postgresCopilot(target).placeMemories("default", "meeting_series", "moved-meeting"), await sqliteCopilot(source).placeMemories("default", "meeting_series", "moved-meeting"));
-  assert.deepEqual(await postgresCopilot(target).connector("default", "conn-move"), await sqliteCopilot(source).connector("default", "conn-move"));
+  assert.deepEqual(await postgresAutomation(target).connector("default", "conn-move"), await sqliteAutomation(source).connector("default", "conn-move"));
+  assert.deepEqual(await postgresAutomation(target).connectionUsage("default", { month: "2026-12" }), await sqliteAutomation(source).connectionUsage("default", { month: "2026-12" }));
   assert.deepEqual(await postgresCopilot(target).gem("default", "gem-move"), await sqliteCopilot(source).gem("default", "gem-move"));
   assert.deepEqual(await postgresCopilot(target).researchReport("default", "rep-move"), await sqliteCopilot(source).researchReport("default", "rep-move"));
   assert.deepEqual(await postgresCopilot(target).dailyBriefing("default", "u-ada", "2026-12-05"), await sqliteCopilot(source).dailyBriefing("default", "u-ada", "2026-12-05"));

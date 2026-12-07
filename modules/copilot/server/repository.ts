@@ -2,14 +2,11 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { PlainDate } from "@open-workspace/core/localization";
 import type { PlaceMemoryCategory, PlaceMemoryEntry, PlaceMemoryKind } from "@open-workspace/core/place-memory";
 import type {
-  CodeConnectorConfig,
   CopilotGemView,
-  CrmConnectorConfig,
+  CopilotScope,
   DailyBriefingView,
   ResearchReportView,
-  WorkspaceConnectorKind,
-  WorkspaceConnectorScope,
-} from "@open-workspace/core/workspace-connectors";
+} from "@open-workspace/core/outside-connections";
 import type {
   ActivityView, AgentCallInvitation, AgentCallingSettings, AgentFace, AgentPersona, FailureView, RunState, RunStep, RunTarget, RunTime, RunView, WorkSource,
 } from "@open-workspace/copilot-contracts";
@@ -79,25 +76,6 @@ export interface StoredSkill {
   role?: AgentSkillRole;
   /** True when this organization skill is the default replacing the shipped skill for `role`. */
   roleDefault?: boolean;
-}
-
-/** A stored workspace context connector (BP29; migration 500). Secrets are kept only as sealed references. */
-export interface StoredConnector {
-  id: string;
-  workspace: string;
-  kind: WorkspaceConnectorKind;
-  scope: WorkspaceConnectorScope;
-  ownerId: string;
-  name: string;
-  description?: string;
-  enabled: boolean;
-  secretRef?: string;
-  crm?: CrmConnectorConfig;
-  code?: CodeConnectorConfig;
-  codeFiles?: { path: string; content: string; size: number }[];
-  createdAt: number;
-  updatedAt: number;
-  version: number;
 }
 
 /** A stored reusable specialist assistant (Gem) (BP29; migration 500). */
@@ -320,14 +298,9 @@ export interface CopilotRepository {
   skillStates(workspace: string, person: string): Promise<StoredSkillState[]>;
   /** Keeps a person's state of a skill, replacing the one before. */
   putSkillState(state: StoredSkillState): Promise<void>;
-  /** Workspace connectors (BP29). */
-  connector(workspace: string, id: string): Promise<StoredConnector | undefined>;
-  connectors(workspace: string, filter?: { kind?: WorkspaceConnectorKind }): Promise<StoredConnector[]>;
-  putConnector(entry: StoredConnector): Promise<void>;
-  removeConnector(workspace: string, id: string): Promise<boolean>;
   /** Reusable specialist assistants / Gems (BP29). */
   gem(workspace: string, id: string): Promise<StoredGem | undefined>;
-  gems(workspace: string, scope?: WorkspaceConnectorScope): Promise<StoredGem[]>;
+  gems(workspace: string, scope?: CopilotScope): Promise<StoredGem[]>;
   putGem(entry: StoredGem): Promise<void>;
   removeGem(workspace: string, id: string): Promise<boolean>;
   /** Research reports (BP29). */

@@ -10,6 +10,7 @@ import {
   personalConnectionPolicies, personalOutboundWritePolicies,
 } from "@open-workspace/automation-contracts/data-sync";
 import { DATA_NODES_PORT, FILE_FRESHNESS_PORT, FILE_LABELS } from "@open-workspace/server-core/data-sync";
+import { OUTSIDE_CONNECTIONS_PORT } from "@open-workspace/server-core/outside-connections";
 import { AIOPS_AUTOMATION_HEALTH_PORT } from "@open-workspace/server-core/aiops";
 import { APPROVAL_FLOW_PORT } from "@open-workspace/server-core/approvals";
 import { APPROVAL_FLOW_STEP, createApprovalFlowEngine } from "./approval-flows.ts";
@@ -282,7 +283,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT, AIOPS_AUTOMATION_HEALTH_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT, AIOPS_AUTOMATION_HEALTH_PORT, OUTSIDE_CONNECTIONS_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(incomingWebhookEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -386,9 +387,11 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     }) : undefined;
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("automation", notificationTexts);
-    // Connectors to outside MCP servers and the connections through them (X8), for flows, Copilot and the agent.
-    const connectors: Connectors | undefined = secrets && documents ? startConnectors({
-      repository, secrets, events, transport, now, questions: connections?.questions, audit: services.find(AUDIT_LOG), notifications, memberships: services.find(MEMBERSHIPS), region: services.find(REGION_POLICY),
+    // Connectors to outside MCP/HTTP/Code services and the connections through them (X8, V.1-V.6), for flows, Copilot, Mail AI, and the agent.
+    const connectors: Connectors | undefined = secrets ? startConnectors({
+      repository, secrets, events, transport, now, questions: connections?.questions, audit: services.find(AUDIT_LOG), notifications,
+      fileLabels: services.find(FILE_LABELS), configuration,
+      memberships: services.find(MEMBERSHIPS), region: services.find(REGION_POLICY),
       settings: {
         peopleAdd: (workspace) => value<boolean>(PEOPLE_ADD_SERVERS, workspace),
         // The models module declares the policy on kinds of data; without it nothing is held back by that policy.
@@ -399,6 +402,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       rules: async () => ({ privateNetworks: await configuration?.value<boolean>("workspace.webhooks.privateAddresses") ?? false, loopback: context.config.testing }),
       origin: () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin,
     }) : undefined;
+    if (connectors) services.provide(OUTSIDE_CONNECTIONS_PORT, connectors.outsideConnectionsPort);
     services.find(REGION_POLICY)?.declareProviders("automation", async (workspace) => connectors ? connectors.placements(workspace) : []);
     // The AI steps (F2) ask a model through the models module alone, and make a file through the editors' own capability.
     const origin = () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin;

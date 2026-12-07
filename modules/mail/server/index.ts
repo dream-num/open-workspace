@@ -27,7 +27,7 @@ import { REQUESTS } from "@open-workspace/server-core/requests";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { STORAGE_QUOTA_PORT } from "@open-workspace/server-core/storage-quota";
 import { TIME } from "@open-workspace/server-core/time";
-import { WORKSPACE_CONNECTOR_PORT } from "@open-workspace/server-core/workspace-connectors";
+import { OUTSIDE_CONNECTIONS_PORT } from "@open-workspace/server-core/outside-connections";
 import { createMailAi } from "./ai.ts";
 import featuresZhCN from "./features.zh-CN.ts";
 import { mailKnowledge } from "./knowledge.ts";
@@ -67,7 +67,7 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS],
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [ADDRESS_BOOK, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, DATA_EXPORTERS, { ...WORKSPACE_CONNECTOR_PORT, lookup: "on-use" }],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [ADDRESS_BOOK, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, DATA_EXPORTERS, { ...OUTSIDE_CONNECTIONS_PORT, lookup: "on-use" }],
     privileges: [
       {
         id: "mail.policy.manage",
@@ -287,7 +287,7 @@ export const mail = {
     const ai = createMailAi({
       models: services.find(MODELS),
       registry,
-      connectors: () => services.find(WORKSPACE_CONNECTOR_PORT),
+      connectors: () => services.find(OUTSIDE_CONNECTIONS_PORT),
       accountAddresses: () => services.find(ACCOUNT_ADDRESSES),
       memberships,
       time: services.find(TIME),

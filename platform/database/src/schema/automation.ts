@@ -1,5 +1,5 @@
 import { w7FlowUpgrade } from "./upgrade-flows.ts";
-import type { Connector, ConnectorLink, Approval, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, StoredMentionTask, TableWatch, AgentWatch } from "@open-workspace/automation-server/repository";
+import type { ConnectionUsageRow, Connector, ConnectorLink, Approval, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, StoredMentionTask, TableWatch, AgentWatch } from "@open-workspace/automation-server/repository";
 import type { Migration } from "./migration.ts";
 
 /* Flows and their runs (modules/automation, W7). A flow's starter and steps are kept as JSON text in both databases. */
@@ -270,6 +270,202 @@ const mentionTasks = `
   );
 `;
 
+/*
+ * V.1 (migration 680): consolidate legacy BP29 `copilot_connectors` into unified X8 `automation_connectors` and
+ * `automation_connector_links`, preserving exact ids and sealed Decision 0012 `secretRef` references without data loss,
+ * then drop the obsolete `copilot_connectors` table.
+ */
+const migrateCopilotConnectorsSqlite = `
+  INSERT OR IGNORE INTO automation_connectors (workspace_id, id, name, version, body)
+  SELECT
+    workspace_id,
+    id,
+    COALESCE(json_extract(body, '$.name'), id),
+    COALESCE(CAST(json_extract(body, '$.version') AS INTEGER), 1),
+    json_object(
+      'kind', CASE
+        WHEN kind = 'crm' AND json_extract(body, '$.crm.protocol') = 'mcp' THEN 'mcp'
+        WHEN kind = 'crm' THEN 'http'
+        WHEN kind = 'code' AND json_extract(body, '$.code.sourceType') = 'github' THEN 'http'
+        ELSE 'code'
+      END,
+      'category', kind,
+      'description', json_extract(body, '$.description'),
+      'address', CASE
+        WHEN kind = 'crm' THEN COALESCE(
+          NULLIF(json_extract(body, '$.crm.baseUrl'), ''),
+          'https://crm.invalid'
+        )
+        WHEN kind = 'code' AND json_extract(body, '$.code.sourceType') = 'github' THEN COALESCE(
+          NULLIF(json_extract(body, '$.code.baseUrl'), ''),
+          'https://api.github.com'
+        )
+        ELSE 'local://code'
+      END,
+      'signIn', CASE
+        WHEN COALESCE(json_extract(body, '$.secretRef'), '') <> '' THEN CASE
+          WHEN COALESCE(json_extract(body, '$.crm.authHeader'), '') <> ''
+            AND lower(json_extract(body, '$.crm.authHeader')) <> 'authorization'
+            THEN json_object('kind', 'key', 'header', json_extract(body, '$.crm.authHeader'))
+          ELSE json_object('kind', 'key')
+        END
+        ELSE json_object('kind', 'none')
+      END,
+      'audience', CASE
+        WHEN scope = 'organization' THEN json_object('everyone', json('true'), 'people', json('[]'), 'groups', json('[]'), 'places', json('[]'))
+        ELSE json_object('everyone', json('false'), 'people', json_array(owner_id), 'groups', json('[]'), 'places', json('[]'))
+      END,
+      'addedBy', CASE
+        WHEN scope = 'personal' THEN json_object('id', owner_id, 'name', owner_id)
+        ELSE NULL
+      END,
+      'operations', CASE
+        WHEN kind = 'crm' THEN json_array(json_object('name', 'lookup', 'title', 'CRM lookup', 'reads', json('true'), 'state', 'allowed', 'input', json('{"type":"object","properties":{"query":{"type":"string"}}}'), 'seenAt', updated_at))
+        ELSE json_array(json_object('name', 'query', 'title', 'Code search', 'reads', json('true'), 'state', 'allowed', 'input', json('{"type":"object","properties":{"query":{"type":"string"}}}'), 'seenAt', updated_at))
+      END,
+      'data', json_object('kinds', json('["*"]'), 'private', json('false')),
+      'outboundWorkspaceContent', 'titles',
+      'crm', CASE WHEN json_extract(body, '$.crm') IS NOT NULL THEN json(json_extract(body, '$.crm')) ELSE NULL END,
+      'code', CASE WHEN json_extract(body, '$.code') IS NOT NULL THEN json(json_extract(body, '$.code')) ELSE NULL END,
+      'codeFiles', CASE WHEN json_extract(body, '$.codeFiles') IS NOT NULL THEN json(json_extract(body, '$.codeFiles')) ELSE NULL END,
+      'enabled', CASE WHEN json_extract(body, '$.enabled') = 0 THEN json('false') ELSE json('true') END,
+      'createdAt', created_at,
+      'changedAt', updated_at,
+      'changedBy', owner_id
+    )
+  FROM copilot_connectors;
+
+  INSERT OR IGNORE INTO automation_connector_links (workspace_id, id, connector_id, person_id, state_hash, changed_at, version, body)
+  SELECT
+    workspace_id,
+    'clmig_' || id,
+    id,
+    CASE WHEN scope = 'personal' THEN owner_id ELSE NULL END,
+    NULL,
+    updated_at,
+    1,
+    json_object(
+      'kind', CASE WHEN scope = 'personal' THEN 'personal' ELSE 'organization' END,
+      'person', CASE WHEN scope = 'personal' THEN json_object('id', owner_id, 'name', owner_id) ELSE NULL END,
+      'name', CASE WHEN scope = 'organization' THEN 'Migrated connection' ELSE NULL END,
+      'users', CASE WHEN scope = 'organization' THEN json_object('everyone', json('true'), 'people', json('[]'), 'groups', json('[]'), 'flows', json('[]')) ELSE NULL END,
+      'state', 'connected',
+      'secretRef', json_extract(body, '$.secretRef'),
+      'rawSecret', json('true'),
+      'connectedAt', updated_at,
+      'uses', json_object('flows', json('[]'))
+    )
+  FROM copilot_connectors
+  WHERE COALESCE(json_extract(body, '$.secretRef'), '') <> '';
+
+  DROP TABLE copilot_connectors;
+`;
+
+const migrateCopilotConnectorsPostgres = `
+  INSERT INTO automation_connectors (workspace_id, id, name, version, body)
+  SELECT
+    workspace_id,
+    id,
+    COALESCE(body::jsonb->>'name', id),
+    COALESCE((body::jsonb->>'version')::integer, 1),
+    jsonb_strip_nulls(jsonb_build_object(
+      'kind', CASE
+        WHEN kind = 'crm' AND body::jsonb->'crm'->>'protocol' = 'mcp' THEN 'mcp'
+        WHEN kind = 'crm' THEN 'http'
+        WHEN kind = 'code' AND body::jsonb->'code'->>'sourceType' = 'github' THEN 'http'
+        ELSE 'code'
+      END,
+      'category', kind,
+      'description', body::jsonb->'description',
+      'address', CASE
+        WHEN kind = 'crm' THEN COALESCE(
+          NULLIF(body::jsonb->'crm'->>'baseUrl', ''),
+          'https://crm.invalid'
+        )
+        WHEN kind = 'code' AND body::jsonb->'code'->>'sourceType' = 'github' THEN COALESCE(
+          NULLIF(body::jsonb->'code'->>'baseUrl', ''),
+          'https://api.github.com'
+        )
+        ELSE 'local://code'
+      END,
+      'signIn', CASE
+        WHEN COALESCE(body::jsonb->>'secretRef', '') <> '' THEN CASE
+          WHEN COALESCE(body::jsonb->'crm'->>'authHeader', '') <> ''
+            AND lower(body::jsonb->'crm'->>'authHeader') <> 'authorization'
+            THEN jsonb_build_object('kind', 'key', 'header', body::jsonb->'crm'->>'authHeader')
+          ELSE jsonb_build_object('kind', 'key')
+        END
+        ELSE jsonb_build_object('kind', 'none')
+      END,
+      'audience', CASE
+        WHEN scope = 'organization' THEN jsonb_build_object('everyone', true, 'people', '[]'::jsonb, 'groups', '[]'::jsonb, 'places', '[]'::jsonb)
+        ELSE jsonb_build_object('everyone', false, 'people', jsonb_build_array(owner_id), 'groups', '[]'::jsonb, 'places', '[]'::jsonb)
+      END,
+      'addedBy', CASE
+        WHEN scope = 'personal' THEN jsonb_build_object('id', owner_id, 'name', owner_id)
+        ELSE NULL
+      END,
+      'operations', CASE
+        WHEN kind = 'crm' THEN jsonb_build_array(jsonb_build_object('name', 'lookup', 'title', 'CRM lookup', 'reads', true, 'state', 'allowed', 'input', '{"type":"object","properties":{"query":{"type":"string"}}}'::jsonb, 'seenAt', updated_at))
+        ELSE jsonb_build_array(jsonb_build_object('name', 'query', 'title', 'Code search', 'reads', true, 'state', 'allowed', 'input', '{"type":"object","properties":{"query":{"type":"string"}}}'::jsonb, 'seenAt', updated_at))
+      END,
+      'data', jsonb_build_object('kinds', '["*"]'::jsonb, 'private', false),
+      'outboundWorkspaceContent', 'titles',
+      'crm', body::jsonb->'crm',
+      'code', body::jsonb->'code',
+      'codeFiles', body::jsonb->'codeFiles',
+      'enabled', COALESCE((body::jsonb->>'enabled')::boolean, true),
+      'createdAt', created_at,
+      'changedAt', updated_at,
+      'changedBy', owner_id
+    ))::text
+  FROM copilot_connectors
+  ON CONFLICT (workspace_id, id) DO NOTHING;
+
+  INSERT INTO automation_connector_links (workspace_id, id, connector_id, person_id, state_hash, changed_at, version, body)
+  SELECT
+    workspace_id,
+    'clmig_' || id,
+    id,
+    CASE WHEN scope = 'personal' THEN owner_id ELSE NULL END,
+    NULL,
+    updated_at,
+    1,
+    jsonb_strip_nulls(jsonb_build_object(
+      'kind', CASE WHEN scope = 'personal' THEN 'personal' ELSE 'organization' END,
+      'person', CASE WHEN scope = 'personal' THEN jsonb_build_object('id', owner_id, 'name', owner_id) ELSE NULL END,
+      'name', CASE WHEN scope = 'organization' THEN 'Migrated connection' ELSE NULL END,
+      'users', CASE WHEN scope = 'organization' THEN jsonb_build_object('everyone', true, 'people', '[]'::jsonb, 'groups', '[]'::jsonb, 'flows', '[]'::jsonb) ELSE NULL END,
+      'state', 'connected',
+      'secretRef', body::jsonb->>'secretRef',
+      'rawSecret', true,
+      'connectedAt', updated_at,
+      'uses', jsonb_build_object('flows', '[]'::jsonb)
+    ))::text
+  FROM copilot_connectors
+  WHERE COALESCE(body::jsonb->>'secretRef', '') <> ''
+  ON CONFLICT DO NOTHING;
+
+  DROP TABLE copilot_connectors;
+`;
+
+/*
+ * V.6 (migration 681): aggregated outside connection usage by (workspace, connection, department, month).
+ * Deliberately carries no `user_id` column so per-person tracking is structurally impossible (S.1).
+ */
+const connectionUsageTable = (big: string) => `
+  CREATE TABLE automation_connection_usage (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    connection_id TEXT NOT NULL,
+    department_id TEXT NOT NULL DEFAULT '',
+    month TEXT NOT NULL,
+    call_count INTEGER NOT NULL DEFAULT 0,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, connection_id, department_id, month)
+  );
+  CREATE INDEX automation_connection_usage_ws_month ON automation_connection_usage (workspace_id, month, connection_id);
+`;
+
 export const automationMigrations: Migration[] = [
   { id: 9, name: "flows and their runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 70, name: "flows kept as files, their revisions, runs and steps", sqlite: documents("INTEGER"), postgres: documents("BIGINT") },
@@ -281,6 +477,23 @@ export const automationMigrations: Migration[] = [
   { id: 186, name: "what flows that start on their agent's judgment watch and what it decided", sqlite: agentWatches, postgres: agentWatches },
   { id: 196, name: "connectors to outside MCP servers and the connections through them", sqlite: connectors, postgres: connectors },
   { id: 259, name: "a connector task for each mention in Chat", sqlite: mentionTasks, postgres: mentionTasks },
+  {
+    id: 680,
+    name: "consolidate legacy copilot connectors into unified automation connectors (V.1)",
+    sqlite: migrateCopilotConnectorsSqlite,
+    postgres: migrateCopilotConnectorsPostgres,
+    removes: { since: "0.1.0" },
+    dataMigration: {
+      strategy: "copy-table",
+      description: "Copies all copilot_connectors rows and sealed Decision 0012 secret references into automation_connectors and automation_connector_links before dropping copilot_connectors.",
+    },
+  },
+  {
+    id: 681,
+    name: "aggregated monthly usage counts for outside connections by department (V.6)",
+    sqlite: connectionUsageTable("INTEGER"),
+    postgres: connectionUsageTable("BIGINT"),
+  },
 ];
 
 export interface MentionTaskRow { id: string; workspace_id: string; message_id: string; connector_id: string; sequence: number | string; body: string }
@@ -482,6 +695,14 @@ export const agentWatchRow = (row: AgentWatchRow): AgentWatch => ({
   workspace: row.workspace_id, flow: row.flow_id, armed: Boolean(Number(row.armed)), version: Number(row.version), ...JSON.parse(row.body) as Omit<AgentWatch, "workspace" | "flow" | "armed" | "version">,
 });
 
+function stripNulls<T extends Record<string, unknown>>(value: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry !== null && entry !== undefined) out[key] = entry;
+  }
+  return out as T;
+}
+
 export interface ConnectorRow { workspace_id: string; id: string; name: string; version: number | string; body: string }
 export const connectorColumns = "workspace_id, id, name, version, body";
 export const connectorValues = (connector: Connector) => {
@@ -489,7 +710,7 @@ export const connectorValues = (connector: Connector) => {
   return [connector.workspace, connector.id, connector.name, connector.version, JSON.stringify(body)];
 };
 export function connectorRow(row: ConnectorRow): Connector {
-  const body = JSON.parse(row.body) as Omit<Connector, "workspace" | "id" | "name" | "version">;
+  const body = stripNulls(JSON.parse(row.body) as Record<string, unknown>) as Omit<Connector, "workspace" | "id" | "name" | "version">;
   // Both databases can still hold MCP connectors written before agent discovery added kind and places.
   return { ...body, workspace: row.workspace_id, id: row.id, name: row.name, version: Number(row.version),
     kind: body.kind ?? "mcp", audience: { ...body.audience, places: body.audience.places ?? [] } };
@@ -503,5 +724,22 @@ export const connectorLinkValues = (link: ConnectorLink) => {
 };
 export const connectorLinkRow = (row: ConnectorLinkRow): ConnectorLink => ({
   workspace: row.workspace_id, id: row.id, connector: row.connector_id, changedAt: Number(row.changed_at), version: Number(row.version),
-  ...JSON.parse(row.body) as Omit<ConnectorLink, "workspace" | "id" | "connector" | "changedAt" | "version">,
+  ...stripNulls(JSON.parse(row.body) as Record<string, unknown>) as Omit<ConnectorLink, "workspace" | "id" | "connector" | "changedAt" | "version">,
+});
+
+export interface ConnectionUsageDbRow {
+  workspace_id: string;
+  connection_id: string;
+  department_id: string;
+  month: string;
+  call_count: number | string;
+  updated_at: number | string;
+}
+export const connectionUsageRow = (row: ConnectionUsageDbRow): ConnectionUsageRow => ({
+  workspace: row.workspace_id,
+  connectionId: row.connection_id,
+  departmentId: row.department_id,
+  month: row.month,
+  callCount: Number(row.call_count),
+  updatedAt: Number(row.updated_at),
 });

@@ -88,7 +88,10 @@
 .setup-list input { margin-block-start: 2px; }
 .setup-field { display: grid; gap: 4px; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); color: var(--ow-color-on-surface-variant); }
 .setup-field select { box-sizing: border-box; width: 100%; height: var(--ow-control-height-52); padding-inline: 14px 36px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-16); }
-.setup-field select:focus { border-color: var(--ow-color-focus-ring); box-shadow: inset 0 0 0 1px var(--ow-color-focus-ring); outline: none; }
+@supports (appearance: base-select) {
+  .setup-field select { padding-inline-end: 12px; }
+}
+.setup-field select:focus { border-color: var(--ow-color-focus-ring); box-shadow: inset 0 0 0 1px var(--ow-color-focus-ring); outline: 2px solid transparent; outline-offset: -2px; }
 
 @media (max-width: 720px) {
   .setup { padding: 16px; }

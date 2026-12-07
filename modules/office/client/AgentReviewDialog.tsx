@@ -145,7 +145,7 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
               <td>{step(worktree.written)}</td>
               <td>{worktree.reviewed ? `${step(worktree.reviewed)} · ${t(worktree.reviewed.decision === "approved" ? "office.review.approved" : "office.review.changesRequested")}` : t("office.review.none")}</td>
               <td>{step(worktree.merged)}</td>
-              <td>
+              <td><div className="office-review-actions">
                 {worktree.state === "written" && worktree.canRead && <button type="button" className="secondary" disabled={busy}
                   onClick={() => { location.hash = `#/file/${file.id}/worktree/${encodeURIComponent(worktree.id)}`; location.reload(); }}>{t("office.review.join")}</button>}
                 {worktree.state === "written" && !worktree.canRead && <>
@@ -162,7 +162,7 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
                 </>}
                 {pending?.requiresDetailReview && !pending.detailOpenedAt && worktree.canMerge && <span className="office-settings-limit">{t("office.review.detailsRequired")}</span>}
                 {worktree.canDiscard && <button type="button" className="text-button" disabled={busy} onClick={() => { void discardWorktree(worktree, pending); }}>{t("office.review.discard")}</button>}
-              </td>
+              </div></td>
             </tr>;
           })}</tbody>
         </table></div>}

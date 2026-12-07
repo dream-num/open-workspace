@@ -212,10 +212,11 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
   const packs = await localePacks[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.slide"));
   const joined = together && await together.collaborationPlugins("slide", container, true, file.protected, file.id, options.view, options.presentation);
+  const resolvedLocale = await placed;
   const univer = new Univer({
     ...editorTheme(),
     locale: type,
-    ...await placed,
+    ...resolvedLocale,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
     // Undo across people, permissions and mentions are the collaboration client's.
     ...(together ? { override: [[IUndoRedoService, null], [IAuthzIoService, null], [IMentionIOService, null]] } : {}),

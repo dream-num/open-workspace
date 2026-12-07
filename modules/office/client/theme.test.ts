@@ -93,3 +93,29 @@ test("syncEditorTheme updates Univer live on token and dark-mode changes and uns
     env.restore();
   }
 });
+
+test("syncEditorTheme reconciles stale initial theme and darkMode immediately on attach", () => {
+  const env = fakeRoot({ "--ow-palette-primary-600": "#0f6cbd" }, "dark");
+  const events = new EventTarget();
+  const themes: string[] = [];
+  const darkModes: boolean[] = [];
+  const staleTheme = editorTheme(env.root).theme;
+  staleTheme.primary[600] = "#0b57d0";
+  try {
+    const stop = syncEditorTheme(
+      {
+        getCurrentTheme: () => staleTheme,
+        isDarkMode: () => false,
+        setTheme: (theme) => { themes.push(theme.primary[600]); },
+        toggleDarkMode: (dark) => { darkModes.push(dark); },
+      },
+      env.root,
+      events,
+    );
+    assert.deepEqual(themes, ["#0f6cbd"]);
+    assert.deepEqual(darkModes, [true]);
+    stop();
+  } finally {
+    env.restore();
+  }
+});

@@ -37,12 +37,12 @@ export function registerExchangeClient(univer: Univer) {
  */
 export async function createProUniver(locale: Locale, packs: Promise<LocalePack[]>, phone?: PhonePlugins, collaborates = false) {
   const type = univerLocale(locale);
-  const placed = editorLocale(locale);
+  const [placed, loadedPacks] = await Promise.all([editorLocale(locale), packs]);
   const univer = new Univer({
     ...editorTheme(),
     locale: type,
-    ...await placed,
-    locales: { [type]: mergeLocales(...(await packs).map((pack) => pack.default)) },
+    ...placed,
+    locales: { [type]: mergeLocales(...loadedPacks.map((pack) => pack.default)) },
     ...(collaborates ? { override: [[IUndoRedoService, null], [IAuthzIoService, null], [IMentionIOService, null]] } : {}),
   });
   if (phone) registerForPhone(univer, phone);

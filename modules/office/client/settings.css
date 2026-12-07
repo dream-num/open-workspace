@@ -61,8 +61,8 @@
 .office-review-list tbody tr:hover td, .office-review-list tbody tr:hover th { background: var(--ow-color-state-hover); }
 .office-review-list tbody tr:last-child td, .office-review-list tbody tr:last-child th { border-block-end: 0; }
 .office-review-list tfoot td { background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant); border-block-end: 0; }
-.office-review-list td:last-child { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.office-review-list td:last-child button { min-block-size: var(--ow-control-height-32); padding-block: 0; padding-inline: 12px; font-size: var(--ow-font-size-12); }
+.office-review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.office-review-actions button { min-block-size: var(--ow-control-height-32); padding-block: 0; padding-inline: 12px; font-size: var(--ow-font-size-12); }
 .office-review-state {
   display: inline-flex; align-items: center;
   padding-block: 2px; padding-inline: 8px; border-radius: var(--ow-radius-pill);

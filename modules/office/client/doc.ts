@@ -45,10 +45,11 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
   const type = univerLocale(locale);
   const packs = await docLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.doc"));
+  const resolvedLocale = await placed;
   const { univer, univerAPI } = createUniver({
     ...editorTheme(),
     locale: type,
-    ...await placed,
+    ...resolvedLocale,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
     presets: phone ? presetsForPhone(phone, docPresets(container, Boolean(together))) : docPresets(container, Boolean(together)),
     // The collaboration client's plugins are swapped too: version history has a mobile part in Sheets and none in Docs.

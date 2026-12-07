@@ -20,7 +20,7 @@
 .ws-chip:hover { background: var(--ow-color-state-hover); }
 .ws-chip[aria-pressed="true"] { border-color: var(--ow-color-secondary-container); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .ws-owner-filter { height: var(--ow-control-height-32); padding: 0 10px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; font-size: var(--ow-font-size-13); min-width: 180px; }
-.ws-owner-filter:focus { border-color: var(--ow-color-focus-ring); box-shadow: inset 0 0 0 1px var(--ow-color-focus-ring); outline: none; }
+.ws-owner-filter:focus { border-color: var(--ow-color-focus-ring); box-shadow: inset 0 0 0 1px var(--ow-color-focus-ring); outline: 2px solid transparent; outline-offset: -2px; }
 .ws-options { margin: 12px 0; align-items: start; flex-wrap: wrap; }
 .ws-options summary { cursor: pointer; padding: 6px; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
 .ws-options label { display: grid; gap: 4px; font-size: var(--ow-font-size-13); }

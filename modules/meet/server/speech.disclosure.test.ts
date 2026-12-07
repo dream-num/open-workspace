@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
+import type { CallAgents } from "@open-workspace/server-core/call-agents";
+import type { ModelService } from "@open-workspace/server-core/models";
+import { speechCapabilities } from "./speech.ts";
+
+/*
+ * BP65 Scenario 2: Meeting voice agent self-announces as an AI assistant on its first spoken turn in a call,
+ * omits the repeated prefix on subsequent turns in the same call, resets cleanly via `forgetCall` when the
+ * call ends, and records a privacy-safe disclosure entry (zero userId).
+ */
+
+test("BP65 Scenario 2: Meet voice agent self-announces as AI on first speech only and resets on call end", async () => {
+  const spokenInputs: string[] = [];
+  const recordedDisclosures: unknown[] = [];
+
+  const delegation = {
+    id: "del-1",
+    workspace: "default",
+    place: { type: "rtc.call", id: "call-1" },
+    appointedBy: "ada",
+    agent: { id: "agent-ada", name: "Ada's Assistant" },
+    role: "host" as const,
+    status: "active" as const,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+
+  const agents = {
+    async get() {
+      return {
+        delegation: delegation.id,
+        held: false,
+        participant: { id: "p-agent", user: { id: "agent-ada", name: "Ada's Assistant" } },
+      };
+    },
+    async say(_w: string, _c: string, _d: string, _utterance: unknown) {
+      return { playedMs: 1200 };
+    },
+  } as unknown as CallAgents;
+
+  const models = {
+    async available() {
+      return { state: "ready" as const };
+    },
+    async speakStream(input: { text: string }) {
+      spokenInputs.push(input.text);
+      return {
+        chunks: (async function* () {
+          yield new Uint8Array([1, 2, 3]);
+        })(),
+        mediaType: "audio/mpeg",
+      };
+    },
+  } as unknown as ModelService;
+
+  const disclosure = {
+    async effectivePolicy() {
+      return {
+        workspace: "default",
+        explicitEnabled: true,
+        implicitEnabled: true,
+        interactionEnabled: true,
+        styles: {
+          media: { style: "corner", placement: "bottom-right" },
+          audio: { style: "spoken_prefix", placement: "inline" },
+          text: { style: "inline_chip", placement: "inline" },
+          published: { style: "banner", placement: "top-banner" },
+          interaction: { style: "badge", placement: "inline" },
+        },
+        updatedAt: 1,
+        jurisdiction: {
+          regime: "CN",
+          regionId: "cn-east",
+          label: "China",
+          citation: "GB 45438-2025",
+          explicitMandatory: true,
+          implicitMandatory: true,
+          interactionMandatory: true,
+          publishedTextAndMediaExplicitMandatory: true,
+          serviceProviderCodeRequired: true,
+          mandatoryStandards: ["c2pa", "gb45438"],
+        },
+        locks: {
+          explicitLocked: true,
+          implicitLocked: true,
+          interactionLocked: true,
+          publishedExplicitLocked: true,
+          serviceProviderCodeRequired: true,
+        },
+      };
+    },
+    async recordDisclosure(entry: unknown) {
+      recordedDisclosures.push(entry);
+      return entry as never;
+    },
+  } as unknown as AiDisclosurePort;
+
+  const { capabilities, forgetCall } = speechCapabilities({
+    agents: () => agents,
+    models: () => models,
+    audiences: () => undefined,
+    disclosure: () => disclosure,
+    async inForce() {
+      return {
+        row: { workspace: "default", call: "call-1", delegation: "del-1", settings: { voice: "alloy", language: "en-US" } } as never,
+        delegation: delegation as never,
+        meeting: undefined,
+      };
+    },
+  });
+
+  const say = capabilities[0];
+  const ctx: ExecutionContext = {
+    workspace: "default",
+    actor: { id: "ada", name: "Ada", kind: "person" },
+    scopes: ["read", "write"],
+    channel: "page",
+    requestId: "req-1",
+  };
+
+  // First speech turn: MUST prepend AI self-announcement!
+  const first = (await say.run({ call: "call-1", text: "Here is today's agenda." }, ctx)) as {
+    announced?: boolean;
+    spokenText?: string;
+  };
+  assert.equal(first.announced, true);
+  assert.match(first.spokenText ?? "", /AI assistant/i);
+  assert.match(first.spokenText ?? "", /Here is today's agenda\./);
+  assert.equal(spokenInputs[0], first.spokenText);
+  assert.equal(recordedDisclosures.length, 1);
+
+  // Second speech turn in same call: MUST NOT repeat the announcement!
+  const second = (await say.run({ call: "call-1", text: "Next item is Q4 budget." }, ctx)) as {
+    announced?: boolean;
+    spokenText?: string;
+  };
+  assert.equal(second.announced, undefined);
+  assert.equal(second.spokenText, "Next item is Q4 budget.");
+  assert.equal(spokenInputs[1], "Next item is Q4 budget.");
+
+  // After call ends (`forgetCall`), a new turn announces again.
+  forgetCall("default", "call-1");
+  const third = (await say.run({ call: "call-1", text: "Welcome back." }, ctx)) as {
+    announced?: boolean;
+    spokenText?: string;
+  };
+  assert.equal(third.announced, true);
+  assert.match(third.spokenText ?? "", /AI assistant/i);
+});

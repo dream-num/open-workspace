@@ -618,7 +618,6 @@ export default {
   "models.mine.skillPublishedNote": "Published to the organization skill catalog.",
   "models.mine.skillPersonalNote": "Saved to your personal skills.",
   // BP65 Requirement W: AI content marking & disclosure
-  "models.admin.models.disclosure.name": "AI disclosure",
   "models.disclosure.title": "AI content disclosure",
   "models.disclosure.lead": "Configure how AI-generated content and AI interactions are visibly labeled and marked with C2PA Content Credentials and China GB 45438-2025 implicit metadata.",
   "models.disclosure.loading": "Loading AI disclosure policy…",

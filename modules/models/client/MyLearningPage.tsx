@@ -69,6 +69,7 @@ export default function MyLearningPage({ app }: AppPageProps) {
   }, []);
 
   async function toggleOwnViewBadges(next: boolean) {
+    setHideBadgesOwnView(next);
     setBusy(true); setFailure(""); setStatusNote("");
     try {
       const res = await capability<{ preferences: { hideBadgesOwnView: boolean } }>("models.disclosure.preferences.set", {
@@ -76,8 +77,10 @@ export default function MyLearningPage({ app }: AppPageProps) {
       });
       setHideBadgesOwnView(res.preferences.hideBadgesOwnView);
       setStatusNote(t("models.disclosure.ownViewSaved"));
-    } catch (err) { setFailure(errorText(err)); }
-    finally { setBusy(false); }
+    } catch (err) {
+      setHideBadgesOwnView(!next);
+      setFailure(errorText(err));
+    } finally { setBusy(false); }
   }
 
   useEffect(() => { void load(); }, [load]);

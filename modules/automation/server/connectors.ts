@@ -394,16 +394,26 @@ export function startConnectors(options: ConnectorsOptions) {
     if (!link.secretRef) return undefined;
     const text = await secrets.read(link.secretRef);
     if (!text) return undefined;
-    if (!link.rawSecret) {
-      try { return JSON.parse(text) as Kept; } catch { /* Fall through to migrated raw key check below. */ }
-    }
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && ("key" in parsed || "access" in parsed)) {
+        if (link.rawSecret) {
+          delete link.rawSecret;
+          await changeLink(link, {}, ["rawSecret"]).catch(() => undefined);
+        }
+        return parsed as Kept;
+      }
+    } catch { /* Fall through to migrated raw key check below. */ }
     // Migrated BP29 `copilot_connectors` links carry a Decision 0012 sealed raw API key string.
     // Re-seal transparently into `{ key }` format on first read without exposing plaintext.
     const trimmed = text.trim();
     if (!trimmed) return undefined;
     const migrated: Kept = { key: trimmed };
     await secrets.write(JSON.stringify(migrated), link.secretRef).catch(() => undefined);
-    if (link.rawSecret) await changeLink(link, {}, ["rawSecret"]).catch(() => undefined);
+    if (link.rawSecret) {
+      delete link.rawSecret;
+      await changeLink(link, {}, ["rawSecret"]).catch(() => undefined);
+    }
     return migrated;
   }
 

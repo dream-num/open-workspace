@@ -122,7 +122,7 @@ for (const engine of engines) {
     assert.equal(installation.privateChannelMessages, undefined);
     const enabled = await call(ops.update.id, { id, privateChannelMessages: true });
     assert.equal(enabled.status, 200);
-    assert.deepEqual(enabled.body.manifest.settings.event_subscriptions.bot_events, ["app_mention", "message.groups"]);
+    assert.deepEqual(enabled.body.manifest.settings.event_subscriptions.bot_events, ["app_mention", "reaction_added", "message.groups"]);
     assert.equal((await call(ops.update.id, { id, privateChannelMessages: false })).body.privateChannelMessages, undefined);
     const configured = await call(ops.update.id, { id, credentials: { botToken: fakeToken } });
     assert.equal(configured.body.botUserId, botUserId);

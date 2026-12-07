@@ -103,6 +103,7 @@ test("BP70 Part P.3 without a model: AI pages/tabs hidden, approval due today P0
   let createdSheetId: string | undefined;
   let openedCertIncidentId: string | undefined;
   let originalWorktreeEnabled: boolean | undefined;
+  let originalAllowP0OutsideHours: boolean | undefined;
   let worktreeVersion = 0;
 
   await hedy.setViewportSize({ width: 1440, height: 900 });
@@ -176,6 +177,16 @@ test("BP70 Part P.3 without a model: AI pages/tabs hidden, approval due today P0
     await expect(hedy.getByTestId("ai-disclosure-inspect-id")).toBeVisible();
 
     // 3. Part K: Approval due today appears as a P0 card; Attention detail panel hides "Ask the secretary".
+    // Opt into outside-hours P0 cards for deterministic 24/7 execution (restored in finally) and clear stale notifications.
+    const existingPrefs = await call<{ allowP0OutsideHours: boolean }>(hedy, "notifications.attention.preferences.get", {});
+    originalAllowP0OutsideHours = existingPrefs.allowP0OutsideHours;
+    if (!originalAllowP0OutsideHours) {
+      await call(hedy, "notifications.attention.preferences.update", { allowP0OutsideHours: true });
+    }
+    const existingNotifs = await call<{ notifications: { id: string }[] }>(hedy, "notifications.notification.list", { limit: 100 });
+    if (existingNotifs.notifications.length > 0) {
+      await call(hedy, "notifications.notification.remove", { ids: existingNotifs.notifications.map((n) => n.id) });
+    }
     const tpl = await call<{ id: string }>(hedy, "approvals.template.create", {
       name: `Urgent Sign-off ${stamp}`,
       category: "finance",
@@ -277,6 +288,9 @@ test("BP70 Part P.3 without a model: AI pages/tabs hidden, approval due today P0
     if (createdSheetId) {
       await hedy.request.patch(api(`files/${createdSheetId}`), { data: { trashedAt: Date.now() } }).catch(() => undefined);
       await hedy.request.delete(api(`files/${createdSheetId}`)).catch(() => undefined);
+    }
+    if (originalAllowP0OutsideHours !== undefined) {
+      await call(hedy, "notifications.attention.preferences.update", { allowP0OutsideHours: originalAllowP0OutsideHours }).catch(() => undefined);
     }
     if (originalWorktreeEnabled === false) {
       await call(hedy, "admin.setting.change", { key: "features.worktree.enabled", value: false, expectedVersion: worktreeVersion }).catch(() => undefined);

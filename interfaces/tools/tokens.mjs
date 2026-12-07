@@ -11,9 +11,15 @@ const migrated = [
   "interfaces/google/skin/shell.css",
   "interfaces/google/skin/home.css",
   "interfaces/google/skin/editor.css",
+  "interfaces/google/skin/panels.css",
   "interfaces/google/skin/sharing.css",
   "interfaces/google/skin/people.css",
   "interfaces/google/skin/knowledge.css",
+  "interfaces/google/skin/embed.css",
+  "interfaces/google/skin/voice.css",
+  "platform/client-core/src/base.css",
+  "platform/client-core/src/setup/setup.css",
+  "platform/client-core/src/export-import/import-wizard.css",
   "modules/drive/client/drive.css",
 ];
 

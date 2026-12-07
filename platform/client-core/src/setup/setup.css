@@ -64,13 +64,17 @@
   min-height: var(--ow-control-height-40); padding: 0 24px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20);
   background: transparent; color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
   display: inline-flex; align-items: center; text-decoration: none; cursor: pointer;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing);
 }
+.setup-actions button:hover:not(:disabled), .setup-actions a:hover { background: var(--ow-color-primary-hover); }
 .setup-actions .primary { border-color: var(--ow-color-primary); background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.setup-actions .primary:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); box-shadow: var(--ow-elevation-control); }
+.setup-actions button:focus-visible, .setup-actions a:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 .setup-actions button:disabled { opacity: 0.38; cursor: default; }
 .setup-capabilities { margin: 0; padding-inline-start: 20px; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 
 /* The agent's first words. */
-.setup-typed { margin: 0; padding: 16px 20px; border-radius: var(--ow-radius-16); background: var(--ow-color-primary-container); font-size: var(--ow-font-size-16); line-height: var(--ow-font-line-24); min-height: var(--ow-font-line-24); }
+.setup-typed { margin: 0; padding: 16px 20px; border-radius: var(--ow-radius-16); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: var(--ow-font-size-16); line-height: var(--ow-font-line-24); min-height: var(--ow-font-line-24); }
 .setup-typed-rest { visibility: hidden; }
 
 /* A choice folded under one line: what it is for, and that it can wait. */
@@ -83,7 +87,8 @@
 .setup-list label { display: contents; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 .setup-list input { margin-block-start: 2px; }
 .setup-field { display: grid; gap: 4px; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); color: var(--ow-color-on-surface-variant); }
-.setup-field select { box-sizing: border-box; width: 100%; height: var(--ow-control-height-52); padding-inline: 14px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background-color: transparent; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-16); }
+.setup-field select { box-sizing: border-box; width: 100%; height: var(--ow-control-height-52); padding-inline: 14px 36px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-16); }
+.setup-field select:focus { border-color: var(--ow-color-focus-ring); box-shadow: inset 0 0 0 1px var(--ow-color-focus-ring); outline: none; }
 
 @media (max-width: 720px) {
   .setup { padding: 16px; }

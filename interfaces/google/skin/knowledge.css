@@ -6,24 +6,32 @@
 .ws-knowledge header { justify-content: space-between; margin-bottom: 16px; }
 .ws-knowledge h2, .ws-knowledge h3, .ws-search-page h3 { margin: 0; font-weight: var(--ow-font-weight-medium); }
 .ws-knowledge h3, .ws-search-page h3 { margin-top: 18px; margin-bottom: 10px; font-size: var(--ow-font-size-16); }
-.ws-search-close { display: grid; place-items: center; width: 36px; height: var(--ow-control-height-36); border: 0; border-radius: var(--ow-radius-circle); background: none; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.ws-search-close { display: grid; place-items: center; width: 36px; height: var(--ow-control-height-36); border: 0; border-radius: var(--ow-radius-circle); background: none; color: var(--ow-color-on-surface-variant); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .ws-search-close:hover { background: var(--ow-color-state-hover); }
-.ws-query { background: var(--ow-color-surface-tonal); padding-block: 4px; padding-inline: 14px 6px; border-radius: var(--ow-radius-24); min-height: var(--ow-control-height-44); }
+.ws-search-close:focus-visible, .ws-query button:focus-visible, .ws-ask:focus-visible, .ws-chip:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
+.ws-query { background: var(--ow-color-surface-tonal); padding-block: 4px; padding-inline: 14px 6px; border: 1px solid transparent; border-radius: var(--ow-radius-24); min-height: var(--ow-control-height-44); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ws-query:focus-within { background: var(--ow-color-surface); border-color: var(--ow-color-outline-variant); box-shadow: var(--ow-elevation-search); }
 .ws-query input { min-width: 0; min-height: 0; height: var(--ow-control-height-36); flex: 1; padding: 0 4px; border: 0; box-shadow: none; background: transparent; font: inherit; color: inherit; }
 .ws-query input:focus { border: 0; box-shadow: none; outline: none; }
-.ws-query button, .ws-ask { border: 0; border-radius: var(--ow-radius-18); padding: 8px 16px; color: var(--ow-color-on-primary-container); background: var(--ow-color-primary-container); font: inherit; font-weight: var(--ow-font-weight-medium); cursor: pointer; }
+.ws-query button, .ws-ask { border: 0; border-radius: var(--ow-radius-18); padding: 8px 16px; color: var(--ow-color-on-primary-container); background: var(--ow-color-primary-container); font: inherit; font-weight: var(--ow-font-weight-medium); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ws-query button:hover, .ws-ask:hover { background: color-mix(in srgb, var(--ow-color-on-primary-container) 8%, var(--ow-color-primary-container)); box-shadow: var(--ow-elevation-control); }
 .ws-chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
-.ws-chip { display: inline-flex; align-items: center; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); font: inherit; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); cursor: pointer; }
+.ws-chip { display: inline-flex; align-items: center; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); font: inherit; font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .ws-chip:hover { background: var(--ow-color-state-hover); }
 .ws-chip[aria-pressed="true"] { border-color: var(--ow-color-secondary-container); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .ws-owner-filter { height: var(--ow-control-height-32); padding: 0 10px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; font-size: var(--ow-font-size-13); min-width: 180px; }
+.ws-owner-filter:focus { border-color: var(--ow-color-focus-ring); box-shadow: inset 0 0 0 1px var(--ow-color-focus-ring); outline: none; }
 .ws-options { margin: 12px 0; align-items: start; flex-wrap: wrap; }
 .ws-options summary { cursor: pointer; padding: 6px; color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
 .ws-options label { display: grid; gap: 4px; font-size: var(--ow-font-size-13); }
 .ws-options select, .ws-options input { font: inherit; min-height: var(--ow-control-height-36); height: var(--ow-control-height-36); min-width: 0; }
 .ws-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px; }
 .ws-sources { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 10px; }
-.ws-result-card { padding: 12px 14px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface-container-low); overflow-wrap: anywhere; }
+.ws-result-card { padding: 12px 14px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface-container-low); overflow-wrap: anywhere; transition: border-color var(--ow-motion-duration-short) var(--ow-motion-easing), background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ws-result-card:hover { border-color: var(--ow-color-outline); background: var(--ow-color-surface-container); }
+@media (prefers-reduced-motion: reduce) {
+  .ws-search-close, .ws-query, .ws-query button, .ws-ask, .ws-chip, .ws-result-card { transition: none; }
+}
 .ws-result-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
 .ws-result-head a { color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); text-decoration: none; }
 .ws-result-head a:hover { text-decoration: underline; }

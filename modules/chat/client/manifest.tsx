@@ -26,7 +26,15 @@ export const chat: AppManifest = {
   },
   // Conversations with something unread, each once, muted ones not (CHAT-031, CAT-14).
   count: async () => {
+    const capability = (id: string) => id;
+    const unreadId = capability("chat.unread.get");
+    const { routes } = await import("@open-workspace/core/api");
+    const catalog = await fetch(routes.capabilities, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() as Promise<{ id: string; availability?: { state?: string } }[]> : []))
+      .catch(() => []);
+    const unread = catalog.find((entry) => entry.id === unreadId);
+    if (unread && unread.availability?.state !== "ready") return 0;
     const { callCapability } = await import("@open-workspace/client-core/capabilities");
-    return (await callCapability<{ conversations: number }>("chat.unread.get")).conversations;
+    return (await callCapability<{ conversations: number }>(unreadId)).conversations;
   },
 };

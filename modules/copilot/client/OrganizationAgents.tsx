@@ -29,7 +29,7 @@ export function OrganizationAgents() {
     {saved && <p role="status">{t("copilot.agent.saved")}</p>}
     {editing ? <Editor key={editing.id} account={editing} close={(updated) => {
       setEditing(undefined); setSaved(updated); setReload(value => value + 1);
-    }}/> : <label className="cp-field">{t("copilot.organizationAgents.account")}
+    }}/> : <label className="cp-field cp-org-agent-picker">{t("copilot.organizationAgents.account")}
       <select value="" onChange={event => { setEditing(accounts.find(account => account.id === event.target.value)); setSaved(false); }}>
         <option value="">{t("copilot.organizationAgents.select")}</option>
         {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}

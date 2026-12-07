@@ -189,28 +189,28 @@ export default function AdminNotifications() {
     <section className="ad-section" aria-labelledby="nt-admin-policy">
       <h2 id="nt-admin-policy">{t("notifications.admin.policyHeading")}</h2>
       <p className="ad-note">{t("notifications.admin.policyLead")}</p>
-      <div className="ad-fields">
-        <label className="ad-field">
+      <div className="nt-admin-policy-grid">
+        <label className="nt-admin-policy-card">
           <span>{t("notifications.admin.p0DailyCap")}</span>
-          <div className="ad-actions">
+          <div className="nt-admin-policy-row">
             <input type="number" className="ad-input" min={1} max={50} value={p0Cap} onChange={(e) => setP0Cap(e.target.value)} data-testid="admin-attention-p0cap"/>
             <button type="button" className="ad-button primary" disabled={busy !== ""} onClick={() => void saveNumberSetting(P0_DAILY_CAP_SETTING, p0Cap, 1, 50)}>
               {t("notifications.admin.save")}
             </button>
           </div>
         </label>
-        <label className="ad-field">
+        <label className="nt-admin-policy-card">
           <span>{t("notifications.admin.p0EscalationMinutes")}</span>
-          <div className="ad-actions">
+          <div className="nt-admin-policy-row">
             <input type="number" className="ad-input" min={1} max={240} value={p0EscMin} onChange={(e) => setP0EscMin(e.target.value)} data-testid="admin-attention-escalation"/>
             <button type="button" className="ad-button primary" disabled={busy !== ""} onClick={() => void saveNumberSetting(P0_ESCALATION_MINUTES_SETTING, p0EscMin, 1, 240)}>
               {t("notifications.admin.save")}
             </button>
           </div>
         </label>
-        <label className="ad-field">
+        <label className="nt-admin-policy-card">
           <span>{t("notifications.admin.cardCollapseSeconds")}</span>
-          <div className="ad-actions">
+          <div className="nt-admin-policy-row">
             <input type="number" className="ad-input" min={5} max={300} value={collapseSec} onChange={(e) => setCollapseSec(e.target.value)} data-testid="admin-attention-collapse"/>
             <button type="button" className="ad-button primary" disabled={busy !== ""} onClick={() => void saveNumberSetting(CARD_COLLAPSE_SECONDS_SETTING, collapseSec, 5, 300)}>
               {t("notifications.admin.save")}
@@ -219,7 +219,7 @@ export default function AdminNotifications() {
         </label>
       </div>
 
-      <h3>{t("notifications.admin.kindOverridesHeading")}</h3>
+      <h3 className="nt-admin-subhead">{t("notifications.admin.kindOverridesHeading")}</h3>
       <p className="ad-note">{t("notifications.admin.kindOverridesLead")}</p>
       <table className="ad-table" aria-label={t("notifications.admin.kindOverridesHeading")}>
         <thead>
@@ -239,7 +239,7 @@ export default function AdminNotifications() {
               <td>{kind.defaultLevel}</td>
               <td>
                 <select
-                  className="ad-input"
+                  className="ad-input nt-admin-override-select"
                   aria-label={t("notifications.admin.overrideLevelFor", { kind: kind.id })}
                   value={draft.level}
                   onChange={(e) => setOverrides((prev) => ({ ...prev, [kind.id]: { ...draft, level: e.target.value } }))}
@@ -251,7 +251,7 @@ export default function AdminNotifications() {
               <td>
                 <input
                   type="number"
-                  className="ad-input"
+                  className="ad-input nt-admin-override-num"
                   min={1}
                   max={240}
                   placeholder={p0EscMin}

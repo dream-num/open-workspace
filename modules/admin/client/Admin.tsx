@@ -22,6 +22,7 @@ import { SetupList } from "./setup-list";
 import OntologyMappings, { type OntologyFocusRequest } from "./ontology-mappings";
 import { knowledgeOcrSettings, ontologySuggestionSetting, searchBackendSettings } from "@open-workspace/core/knowledge";
 import Indexing from "./indexing";
+import KnowledgeConflicts from "./knowledge-conflicts";
 import Ontology from "./ontology";
 import SearchBackend from "./search-backend";
 import "./admin.css";
@@ -646,6 +647,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
           focusRequest={ontologyFocus}
           externalRevision={ontologyExternalRevision}
         />
+        <KnowledgeConflicts workspace={principal.workspace.id}/>
       </div>}
       {module === "workspace" && !words && <p className="ad-lead">{t("admin.serverLead")}</p>}
       {listed.length ? listed.map((setting) => <SettingRow key={`${setting.key}:${setting.own?.version ?? 0}:${JSON.stringify(setting.effective)}`}

@@ -127,7 +127,6 @@ function RepeatIntervalField({ value, disabled, onChange }: { value: string; dis
 function Field({ setting, value, disabled, onChange }: { setting: Setting; value: string; disabled?: boolean; onChange: (value: string) => void }) {
   const t = useT();
   const locale = useLocale();
-  const modelsConfigured = useModelsConfigured();
   const name = label(setting, locale);
   if (setting.repeatInterval) return <RepeatIntervalField value={value} disabled={disabled} onChange={onChange}/>;
   if (setting.type === "boolean") {
@@ -709,7 +708,6 @@ const departmentFromRoute = (route: string) => segmentAfter(route, departmentPat
 function DepartmentPolicy({ departmentId, workspace }: { departmentId: string; workspace?: string }) {
   const t = useT();
   const locale = useLocale();
-  const modelsConfigured = useModelsConfigured();
   const [settings, setSettings] = useState<Setting[]>();
   const [departments, setDepartments] = useState<Department[]>([]);
   const [filter, setFilter] = useState("");

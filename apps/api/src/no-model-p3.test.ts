@@ -184,7 +184,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await ok("models.connection.remove", { id: emptyConn.id }, ada);
 
       // Adding an enabled connection with an enabled model flips modelsConfigured=true for everyone.
-      const liveConn = await ok<{ id: string }>("models.connection.create", {
+      const liveConn = await ok<{ id: string; version: number }>("models.connection.create", {
         preset: "self-hosted",
         name: "Live Stub",
         address: "http://127.0.0.1:1/v1",
@@ -194,7 +194,30 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(((await api.call("GET", routes.session, undefined, ada)).body as Session).modelsConfigured, true);
       assert.equal(((await api.call("GET", routes.session, undefined, bob)).body as Session).modelsConfigured, true);
 
+      // Edge case (a): disabled connection with enabled model -> modelsConfigured=false.
+      const disabledConn = await ok<{ id: string; version: number }>("models.connection.update", {
+        id: liveConn.id,
+        expectedVersion: liveConn.version,
+        enabled: false,
+      }, ada);
+      assert.equal(((await api.call("GET", routes.session, undefined, ada)).body as Session).modelsConfigured, false);
+      assert.equal(((await api.call("GET", routes.session, undefined, bob)).body as Session).modelsConfigured, false);
+      const reenabledConn = await ok<{ id: string; version: number }>("models.connection.update", {
+        id: liveConn.id,
+        expectedVersion: disabledConn.version,
+        enabled: true,
+      }, ada);
+      assert.equal(((await api.call("GET", routes.session, undefined, ada)).body as Session).modelsConfigured, true);
+
+      // Edge case (b): enabled connection with disabled model -> modelsConfigured=false.
+      await ok("models.model.update", { connection: liveConn.id, model: "stub-chat", enabled: false }, ada);
+      assert.equal(((await api.call("GET", routes.session, undefined, ada)).body as Session).modelsConfigured, false);
+      assert.equal(((await api.call("GET", routes.session, undefined, bob)).body as Session).modelsConfigured, false);
+      await ok("models.model.update", { connection: liveConn.id, model: "stub-chat", enabled: true }, ada);
+      assert.equal(((await api.call("GET", routes.session, undefined, bob)).body as Session).modelsConfigured, true);
+
       // Removing the connection returns the workspace to a clean no-model state.
+      assert.ok(reenabledConn.version >= 1);
       await ok("models.connection.remove", { id: liveConn.id }, ada);
       assert.equal(((await api.call("GET", routes.session, undefined, ada)).body as Session).modelsConfigured, false);
       assert.equal(((await api.call("GET", routes.session, undefined, bob)).body as Session).modelsConfigured, false);
@@ -531,11 +554,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // -------------------------------------------------------------------------
     // 10. Final invariant: zero model calls, zero failed tasks, zero models/copilot background tasks
     // -------------------------------------------------------------------------
-    await t.test("final invariant: zero model calls, $0.00 across every meter, zero failed tasks", async () => {
+    await t.test("final invariant: zero model calls, $0.00 across every meter, zero learning captures, zero failed tasks", async () => {
       assert.deepEqual(await ok("models.usage.list", { limit: 200 }, ada), []);
       const { budget } = await ok<{ budget: { spentMicros: number; meters: Record<string, number> } }>("models.policy.get", {}, ada);
       assert.equal(budget.spentMicros, 0);
       assert.deepEqual(await ok("admin.audit.list", { capability: "models.call" }, ada), []);
+      assert.deepEqual(
+        await api.database.learning.listCaptures("default"),
+        [],
+        "zero silent employee learning-data captures may be stored without a configured model",
+      );
 
       const until = Date.now() + 30_000;
       let pending: { kind: string; state: string }[] = [];

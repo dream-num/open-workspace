@@ -650,6 +650,9 @@ export function createLearningService(options: LearningServiceOptions): Learning
     if (context.actor.kind !== "person" || context.role === "guest") {
       return { captured: false, reason: "disabled" };
     }
+    if (!(await hasConfiguredModel(modelsRepository, workspace))) {
+      return { captured: false, reason: "disabled" };
+    }
     const app = input.app.trim();
     if (!app) throw invalid("Capture app identifier is required.");
 

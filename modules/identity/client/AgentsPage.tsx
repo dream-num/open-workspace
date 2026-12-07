@@ -251,7 +251,7 @@ function Rules({ rules, organization }: { rules: AgentRuleView[]; organization: 
  * Keeps outside-agent staged sheet/doc edits inspectable, confirmable, discardable, and undoable
  * even when no AI model or inside Workspace Agent is configured.
  */
-function PendingChangesTab() {
+function PendingChangesTab({ scope }: { scope?: string }) {
   const t = useT();
   const [items, setItems] = useState<PendingChangeView[]>([]);
   const [expandedId, setExpandedId] = useState<string>();
@@ -260,6 +260,7 @@ function PendingChangesTab() {
   const [failure, setFailure] = useState("");
 
   const load = useCallback(async () => {
+    if (!scope) return;
     try {
       const res = await callCapability<{ items: PendingChangeView[] }>(pcIds.list, {
         statuses: ["pending", "changes_requested", "confirmed"],
@@ -271,11 +272,12 @@ function PendingChangesTab() {
     } catch (error) {
       setFailure(errorText(error));
     }
-  }, []);
+  }, [scope]);
 
   useEffect(() => {
+    if (!scope) return;
     void load();
-  }, [load]);
+  }, [load, scope]);
 
   async function runAction(id: string, work: () => Promise<void>, successMessage?: string) {
     if (busyId) return;
@@ -473,7 +475,7 @@ export default function AgentsPage({ app, route }: AppPageProps) {
           </header>
           <ActivityList read={read} undo empty={t("identity.agents.activity.none")} label={t("identity.agents.tab.activity")}/>
         </section>}
-        {tab === "pending" && <PendingChangesTab/>}
+        {tab === "pending" && <PendingChangesTab key={scope} scope={scope}/>}
       </>
     </main>
   </div>;

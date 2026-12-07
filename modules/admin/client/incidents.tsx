@@ -572,9 +572,9 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
         {diagnosis && <>
           <h3 className="aiops-subhead">{t("admin.aiops.diagnosisHeading")}</h3>
           {diagnosis.incident.diagnosisSummary && <p className="al-summary">{diagnosis.incident.diagnosisSummary}</p>}
-          {(!modelsConfigured || diagnosis.secretaryDiagnosisAvailable === false) && (
+          {(!modelsConfigured || diagnosis.modelConfigured === false || diagnosis.secretaryDiagnosisAvailable === false) && (
             <p className="ad-message" role="status" data-testid="aiops-diagnosis-no-model-notice">
-              {diagnosis.secretaryDiagnosisNote || t("admin.aiops.noModelNotice")}
+              {t("admin.aiops.noModelNotice")}
             </p>
           )}
           <ul className="aiops-checks">

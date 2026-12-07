@@ -219,7 +219,7 @@ export default function AiModels({ route }: AdminPageProps) {
   const defaultTab: Tab = modelsConfigured ? "roles" : "connections";
   const tab: Tab = first === "uses" ? "features" : (tabs as readonly string[]).includes(first) ? first as Tab : defaultTab;
   const blockedByNoModel = !modelsConfigured && modelRequiredTabs.has(tab);
-  const setUp = (tab === "roles" || tab === "features") && second === "setup";
+  const setUp = modelsConfigured && (tab === "roles" || tab === "features") && second === "setup";
   const openSetUp = (open: boolean) => { location.hash = `#/admin/p/models.ai/${tab}${open ? "/setup" : ""}`; };
   return <>
     <h1>{t("models.title")}</h1>
@@ -237,7 +237,7 @@ export default function AiModels({ route }: AdminPageProps) {
     {reader.administers && !blockedByNoModel && tab === "roles" && <RolesTab setUp={setUp} onSetUp={openSetUp} canEdit={reader.canManageBudget} canReplay={reader.canManageReleases}/>}
     {reader.administers && tab === "connections" && <ConnectionsTab deployment={reader.deployment || reader.canManageConnections}/>}
     {reader.administers && tab === "models" && <ModelsTab deployment={reader.deployment || reader.canManageConnections}/>}
-    {reader.administers && tab === "features" && <FeaturesTab setUp={setUp} onSetUp={openSetUp}/>}
+    {reader.administers && tab === "features" && <FeaturesTab setUp={setUp} onSetUp={openSetUp} modelsConfigured={modelsConfigured}/>}
     {reader.administers && tab === "policies" && <PoliciesTab canEdit={reader.canManageBudget}/>}
     {reader.administers && tab === "usage" && <UsageTab/>}
     {reader.administers && !blockedByNoModel && tab === "learning" && <LearningDataTab/>}
@@ -765,7 +765,7 @@ function useFeatureText() {
  * module, off until an administrator turns it on. Each enabled use dynamically follows its model role unless
  * overridden with an optional reason; Details lets an administrator switch between following the role and overriding it.
  */
-function FeaturesTab({ setUp, onSetUp }: { setUp: boolean; onSetUp: (open: boolean) => void }) {
+function FeaturesTab({ setUp, onSetUp, modelsConfigured }: { setUp: boolean; onSetUp: (open: boolean) => void; modelsConfigured: boolean }) {
   const t = useT();
   const refusal = useRefusal();
   const text = useFeatureText();
@@ -795,12 +795,12 @@ function FeaturesTab({ setUp, onSetUp }: { setUp: boolean; onSetUp: (open: boole
     {features.answer && <>
       <div className="md-heading">
         <p className="ad-message">{t("models.features.lead")}</p>
-        <button type="button" className="ad-button primary" onClick={() => onSetUp(true)}>{t("models.setup.open")}</button>
+        {modelsConfigured && <button type="button" className="ad-button primary" onClick={() => onSetUp(true)}>{t("models.setup.open")}</button>}
       </div>
-      <div className="md-notice md-offer">
+      {modelsConfigured && <div className="md-notice md-offer">
         <p>{t("models.features.rolesNotice")}</p>
         <a className="ad-button" href="#/admin/p/models.ai/roles">{t("models.features.manageRoles")}</a>
-      </div>
+      </div>}
       {modules.length === 0 && <p className="ad-message">{t("models.features.none")}</p>}
       {modules.map((module) => <div key={module} className="ad-section">
         <h2>{t("models.uses.module", { module })}</h2>
@@ -936,7 +936,7 @@ function FeaturesTab({ setUp, onSetUp }: { setUp: boolean; onSetUp: (open: boole
         </table>
       </div>)}
       {opening && <TurnOn feature={opening} usable={usable} label={label} onClose={() => setOpening(undefined)} onDone={features.reload}/>}
-      {setUp && <QuickSetUp onClose={() => onSetUp(false)} onDone={features.reload}/>}
+      {modelsConfigured && setUp && <QuickSetUp onClose={() => onSetUp(false)} onDone={features.reload}/>}
     </>}
   </section>;
 }

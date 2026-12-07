@@ -150,6 +150,16 @@ test("BP70 Part P.3 without a model: AI pages/tabs hidden, approval due today P0
     await expect(tablist.getByRole("tab", { name: "Learning", exact: true })).toHaveCount(0);
     await expect(tablist.getByRole("tab", { name: "Releases", exact: true })).toHaveCount(0);
 
+    // Features tab hides "Quick set-up" and "Manage roles" when no model is configured.
+    await tablist.getByRole("tab", { name: "Features", exact: true }).click();
+    await expect(hedy.getByRole("button", { name: "Quick set-up", exact: true })).toHaveCount(0);
+    await expect(hedy.getByRole("link", { name: "Manage roles", exact: true })).toHaveCount(0);
+
+    // Copilot hides Skills tab and Daily briefing mode when no model is configured.
+    await visit(hedy, "#/copilot");
+    await expect(hedy.getByRole("tab", { name: "Skills", exact: true })).toHaveCount(0);
+    await expect(hedy.getByRole("tab", { name: "Daily briefing", exact: true })).toHaveCount(0);
+
     // Deep-linking to hidden pages/tabs shows clean no-model notices (never empty/broken dashboards).
     await visit(hedy, "#/admin/p/models.ai/learning");
     await expect(hedy.getByTestId("models-tab-no-model")).toBeVisible();

@@ -50,18 +50,35 @@ export default function MyLearningPage({ app }: AppPageProps) {
   const [failure, setFailure] = useState("");
   const [statusNote, setStatusNote] = useState("");
   const [acceptedOutcome, setAcceptedOutcome] = useState<DecideResponse | null>(null);
+  const [hideBadgesOwnView, setHideBadgesOwnView] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const res = await capability<MineResponse>("models.learning.mine", {});
+      const [res, prefRes] = await Promise.all([
+        capability<MineResponse>("models.learning.mine", {}),
+        capability<{ preferences?: { hideBadgesOwnView?: boolean } }>("models.disclosure.preferences.get", {}).catch(() => undefined),
+      ]);
       setData(res);
       setStructureOptOut(Boolean(res.optOut?.structureOptOut));
       setContentOptOut(Boolean(res.optOut?.contentOptOut));
+      if (prefRes?.preferences) setHideBadgesOwnView(Boolean(prefRes.preferences.hideBadgesOwnView));
       setFailure("");
     } catch (err) {
       setFailure(errorText(err));
     }
   }, []);
+
+  async function toggleOwnViewBadges(next: boolean) {
+    setBusy(true); setFailure(""); setStatusNote("");
+    try {
+      const res = await capability<{ preferences: { hideBadgesOwnView: boolean } }>("models.disclosure.preferences.set", {
+        hideBadgesOwnView: next,
+      });
+      setHideBadgesOwnView(res.preferences.hideBadgesOwnView);
+      setStatusNote(t("models.disclosure.ownViewSaved"));
+    } catch (err) { setFailure(errorText(err)); }
+    finally { setBusy(false); }
+  }
 
   useEffect(() => { void load(); }, [load]);
 
@@ -263,6 +280,24 @@ export default function MyLearningPage({ app }: AppPageProps) {
               )}
             </div>
           )}
+        </section>
+
+        <section className="ad-card md-learning-card" aria-label={t("models.disclosure.ownViewTitle")} data-testid="ai-disclosure-own-view-card">
+          <h2>{t("models.disclosure.ownViewTitle")}</h2>
+          <p className="md-sub">{t("models.disclosure.ownViewLead")}</p>
+          <label className="md-disclosure-toggle">
+            <input
+              type="checkbox"
+              data-testid="ai-disclosure-hide-own-view"
+              checked={hideBadgesOwnView}
+              disabled={busy}
+              onChange={(e) => void toggleOwnViewBadges(e.target.checked)}
+            />
+            <span>
+              <strong>{t("models.disclosure.ownViewToggle")}</strong>
+              <small>{t("models.disclosure.ownViewBoundary")}</small>
+            </span>
+          </label>
         </section>
       </>}
     </main>

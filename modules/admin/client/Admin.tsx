@@ -790,6 +790,8 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const dataSyncPage = adminPages().find((page) => page.id === dataSyncPageId);
   const modelsAiPageId = "/admin/p/models.ai".slice("/admin/p/".length);
   const modelsAiPage = adminPages().find((page) => page.id === modelsAiPageId);
+  const modelsDisclosurePageId = "/admin/p/models.disclosure".slice("/admin/p/".length);
+  const modelsDisclosurePage = adminPages().find((page) => page.id === modelsDisclosurePageId);
   const modelsProcessesPageId = "/admin/p/models.processes".slice("/admin/p/".length);
   const modelsProcessesPage = adminPages().find((page) => page.id === modelsProcessesPageId);
   const copilotAgentsPageId = "/admin/p/copilot.agents".slice("/admin/p/".length);
@@ -827,6 +829,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     || orgWidePrivileges.has(adminPrivilegeIds.modelsAssetsManage)
     || orgWidePrivileges.has(adminPrivilegeIds.modelsTraceRead)
   ) && Boolean(modelsAiPage);
+  const canOpenModelsDisclosure = orgWidePrivileges.has(adminPrivilegeIds.modelsDisclosureManage) && Boolean(modelsDisclosurePage);
   const canOpenModelsProcesses = (
     orgWidePrivileges.has(adminPrivilegeIds.modelsProcessManage)
     || orgWidePrivileges.has(adminPrivilegeIds.modelsReleasePromote)
@@ -844,6 +847,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     ? departmentPageId
     : canOpenAlerts ? alertsPageId
     : canOpenModelsAi ? modelsAiPageId
+    : canOpenModelsDisclosure ? modelsDisclosurePageId
     : canOpenModelsProcesses ? modelsProcessesPageId
     : canOpenCopilotAgents ? copilotAgentsPageId
     : canOpenNotificationsSettings ? notificationsSettingsPageId
@@ -862,7 +866,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     ...(selectedDeptId ? { selectedDepartmentId: selectedDeptId } : {}),
   }, `#${route}`, "section"), [activePageId, selectedDeptId, route]);
 
-  const hasAppsNav = canOpenDataSync || canOpenModelsAi || canOpenCopilotAgents || canOpenNotificationsSettings;
+  const hasAppsNav = canOpenDataSync || canOpenModelsAi || canOpenModelsDisclosure || canOpenCopilotAgents || canOpenNotificationsSettings;
   const hasReportingNav = canOpenAudit || canOpenModelsProcesses;
 
   const navigation = hasAnyGrant && <>
@@ -876,6 +880,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
       <h2>{sectionName("apps")}</h2>
       {canOpenDataSync && <a href={`#/admin/p/${dataSyncPageId}`} aria-current={activePageId === dataSyncPageId ? "page" : undefined}>{t("admin.dataSync.title")}</a>}
       {canOpenModelsAi && modelsAiPage && <a href={`#/admin/p/${modelsAiPageId}`} aria-current={activePageId === modelsAiPageId ? "page" : undefined}>{entryName({ id: modelsAiPage.id, name: modelsAiPage.name, messages: modelsAiPage.messages })}</a>}
+      {canOpenModelsDisclosure && modelsDisclosurePage && <a href={`#/admin/p/${modelsDisclosurePageId}`} aria-current={activePageId === modelsDisclosurePageId ? "page" : undefined}>{entryName({ id: modelsDisclosurePage.id, name: modelsDisclosurePage.name, messages: modelsDisclosurePage.messages })}</a>}
       {canOpenCopilotAgents && copilotAgentsPage && <a href={`#/admin/p/${copilotAgentsPageId}`} aria-current={activePageId === copilotAgentsPageId ? "page" : undefined}>{entryName({ id: copilotAgentsPage.id, name: copilotAgentsPage.name, messages: copilotAgentsPage.messages })}</a>}
       {canOpenNotificationsSettings && notificationsSettingsPage && <a href={`#/admin/p/${notificationsSettingsPageId}`} aria-current={activePageId === notificationsSettingsPageId ? "page" : undefined}>{entryName({ id: notificationsSettingsPage.id, name: notificationsSettingsPage.name, messages: notificationsSettingsPage.messages })}</a>}
     </div>}
@@ -902,6 +907,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     : activePageId === accessReviewPageId && canOpenAccessReview ? accessReviewPage
     : activePageId === dataSyncPageId && canOpenDataSync ? dataSyncPage
     : activePageId === modelsAiPageId && canOpenModelsAi ? modelsAiPage
+    : activePageId === modelsDisclosurePageId && canOpenModelsDisclosure ? modelsDisclosurePage
     : activePageId === modelsProcessesPageId && canOpenModelsProcesses ? modelsProcessesPage
     : activePageId === copilotAgentsPageId && canOpenCopilotAgents ? copilotAgentsPage
     : activePageId === notificationsSettingsPageId && canOpenNotificationsSettings ? notificationsSettingsPage

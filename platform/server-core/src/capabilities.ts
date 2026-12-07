@@ -11,7 +11,7 @@ import type { ResourceRef, ResourceUse } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
 import { stripAdminPrivilege, withAdminPrivilege, type AdminPrivilegeService } from "./admin-roles.ts";
 import { admittedReach, approval, boundTargets, forcedAsk, inPerson, ownConversation, planOf, queuedOwnConversation, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, receiptRoot, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
-import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
+import { agentCall, auditActorAttribution, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import { appointmentMark, type AgentDelegations, type DelegationAnswer } from "./agent-delegations.ts";
 import type { ResolvedResources } from "./agent-grants.ts";
 import type { ReadMentionTask } from "./task-credentials.ts";
@@ -833,6 +833,11 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (!options.audit || (!always && outcome === "done" && !context.delegation?.task && definition?.kind !== "command" && !definition?.audited)) return;
     const taskId = context.delegation?.task ?? context.taskId;
     const { operation, operationId, grantItems } = recording;
+    const attribution = auditActorAttribution(context);
+    const actedBy = operation.actedBy ?? (context.actor.kind === "system" && attribution.actedBy !== "agent" ? undefined : attribution.actedBy);
+    const agentKind = operation.agentKind ?? attribution.agentKind;
+    const onBehalfOfUserId = operation.onBehalfOfUserId ?? attribution.onBehalfOfUserId;
+    const externalService = operation.externalService;
     const written = options.audit.add({
       id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: id, outcome,
       requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(taskId && { taskId }),
@@ -840,6 +845,10 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       // a retry of it, which arrives as another request, is the same task and not a second one.
       task: context.idempotencyKey && !context.delegation?.task && !context.correlationId ? operationId : activityTaskOf(context), operationId,
       ...(context.delegation ? { delegation: context.delegation } : {}), ...(grantItems?.length && { grantItems }),
+      ...(actedBy ? { actedBy } : {}),
+      ...(agentKind ? { agentKind } : {}),
+      ...(onBehalfOfUserId ? { onBehalfOfUserId } : {}),
+      ...(externalService ? { externalService } : {}),
       ...(Object.keys(operation).length && { operation }),
     });
     // A person's own call is answered whether or not its record could be kept, as before.

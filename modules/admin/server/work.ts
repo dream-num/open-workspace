@@ -45,11 +45,17 @@ const auditSchema: JsonSchema = {
     task: { type: "string", description: "The task the call belongs to: the same id the person's activity groups by (identity.activity.list)." },
     operationId: { type: "string", description: "The one act the call is: a retry of the same act carries the same id, a second act another." },
     grantItems: { type: "array", items: { type: "string" }, description: "The items of the app's grant that allowed the call." },
+    actedBy: { type: "string", enum: ["person", "agent"], description: "Whether a human acted directly (person) or an agent/automation acted on their behalf (agent) (BP66)." },
+    agentKind: { type: "string", enum: ["secretary", "workspace_agent", "delegated_app", "automation", "service_account"], description: "Kind of agent when actedBy is agent (BP66)." },
+    onBehalfOfUserId: { type: "string", description: "Human member ID when an agent acted on behalf of an employee's credentials (BP66)." },
+    externalService: { type: "string", description: "External service or connector reached by this operation (BP66)." },
     actor: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" } } },
     operation: {
       type: "object", description: "Service and resource attribution, when the operation supplies it.",
       properties: {
-        service: { type: "string" }, onBehalfOf: { type: "string" }, parent: auditResource, resource: auditResource,
+        service: { type: "string" }, onBehalfOf: { type: "string" },
+        actedBy: { type: "string", enum: ["person", "agent"] }, agentKind: { type: "string" }, onBehalfOfUserId: { type: "string" }, externalService: { type: "string" },
+        parent: auditResource, resource: auditResource,
         resourceRevision: { type: "integer" }, model: { type: "string" },
         use: { type: "string" }, engine: { type: "string" }, connection: { type: "string" }, seconds: { type: "number" }, ending: { type: "string" },
         residency: {
@@ -119,6 +125,14 @@ const auditSchema: JsonSchema = {
             departmentId: { type: "string" }, includeDescendants: { type: "boolean" },
           },
         },
+        promptInjection: {
+          type: "object", description: "Prompt-injection detection or administrator acknowledgment metadata (BP60, BP66).",
+          properties: {
+            flagId: { type: "string" }, sourceKind: { type: "string" }, sourceId: { type: "string" },
+            outsideOrg: { type: "boolean" }, matchedRules: { type: "array", items: { type: "string" } },
+            action: { type: "string", enum: ["flagged", "cleared"] }, clearReason: { type: "string" },
+          },
+        },
       },
     },
     delegation: { type: "object", description: "The app the actor acted through, when an app did it for them, with the grant.", properties: { client: { type: "string" }, name: { type: "string" }, grant: { type: "string" }, task: { type: "string" } } },
@@ -131,13 +145,14 @@ const eventSchema: JsonSchema = {
 
 /** What picks records of the audit, for the page and for an export (ENT-015, BP37). */
 type AuditQuery = {
-  actor?: string; capability?: string; outcome?: string; kind?: string; resource?: string; from?: number; to?: number;
+  actor?: string; actedBy?: "person" | "agent"; capability?: string; outcome?: string; kind?: string; resource?: string; from?: number; to?: number;
   task?: string; operation?: string; grant?: string; agent?: string; query?: string;
   family?: AuditFamily; sender?: string; recipient?: string; messageId?: string; deliveryStatus?: string;
   ruleId?: string; exportStage?: string; exportScope?: string; searchScope?: string; changeKind?: string; departmentId?: string;
 };
 const auditQuery = {
   actor: { type: "string", description: "The id of the person, app or service that acted." },
+  actedBy: { type: "string", enum: ["person", "agent"], description: "Filter by whether a human acted directly (person) or an agent/automation acted on their behalf (agent) (BP66)." },
   capability: { type: "string", description: "One capability, by its whole id." },
   outcome: { type: "string", description: "done, or the code a call was refused with." },
   kind: { type: "string", description: "A kind of action, as the start of capabilities' ids: drive. for everything about files, drive.file.download for downloads, drive.admin. for what administrators did to files." },
@@ -169,9 +184,20 @@ const SCOPED_AUDIT_SCAN_LIMIT = 20_000;
 const CSV_COLUMNS = ["time", "actor_id", "actor_name", "actor_kind", "app", "channel", "capability", "outcome", "resource_type", "resource_id", "request_id", "correlation_id", "task_id", "task", "operation_id", "grant_id", "details"];
 function auditSummaryOf(record: AuditRecord): string | undefined {
   const op = record.operation;
-  if (!op) return undefined;
   const parts: string[] = [];
-  if (op.mail) {
+  const actedBy = record.actedBy ?? op?.actedBy;
+  const agentKind = record.agentKind ?? op?.agentKind;
+  const onBehalfOfUserId = record.onBehalfOfUserId ?? op?.onBehalfOfUserId;
+  const externalService = record.externalService ?? op?.externalService;
+  if (actedBy === "agent") {
+    parts.push([
+      `acted_by=agent`,
+      agentKind ? `agent_kind=${agentKind}` : "",
+      onBehalfOfUserId ? `on_behalf_of=${onBehalfOfUserId}` : "",
+    ].filter(Boolean).join(" "));
+  }
+  if (externalService) parts.push(`external_service=${externalService}`);
+  if (op?.mail) {
     const m = op.mail;
     parts.push([
       m.sender ? `from=${m.sender}` : "",
@@ -181,23 +207,23 @@ function auditSummaryOf(record: AuditRecord): string | undefined {
       m.ruleId ? `rule=${m.ruleId}` : "",
     ].filter(Boolean).join(" "));
   }
-  if (op.groupChange) {
+  if (op?.groupChange) {
     const g = op.groupChange;
     parts.push([`group=${g.groupId}`, `action=${g.action}`, g.memberId ? `member=${g.memberId}` : "", g.role ? `role=${g.role}` : ""].filter(Boolean).join(" "));
   }
-  if (op.search) {
+  if (op?.search) {
     const s = op.search;
     parts.push([`scope=${s.scope.join(";")}`, `results=${s.resultCount}`, s.queryPreview ? `q=${s.queryPreview}` : `hash=${s.queryHash}`].filter(Boolean).join(" "));
   }
-  if (op.profileChange) {
+  if (op?.profileChange) {
     const p = op.profileChange;
     parts.push([`kind=${p.changeKind}`, p.targetUserId ? `user=${p.targetUserId}` : "", p.departmentId ? `dept=${p.departmentId}` : "", p.source ? `source=${p.source}` : ""].filter(Boolean).join(" "));
   }
-  if (op.ruleExecution) {
+  if (op?.ruleExecution) {
     const r = op.ruleExecution;
     parts.push([`engine=${r.engine}`, `rule=${r.ruleId}`, `trigger=${r.trigger}`, `action=${r.action}`, `outcome=${r.outcome}`].filter(Boolean).join(" "));
   }
-  if (op.takeout) {
+  if (op?.takeout) {
     const t = op.takeout;
     parts.push([`export=${t.exportId}`, `scope=${t.scope}`, `stage=${t.stage}`, `apps=${t.apps.join(";")}`].filter(Boolean).join(" "));
   }

@@ -406,7 +406,7 @@ export const copilot: ServerModule = {
     });
     services.provide(PLACE_MEMORY, placeMemory.port);
     // BP29: workspace-wide CRM and code connectors (GitHub or uploaded local code folders), Gems, research reports, daily spoken briefings, image generation/editing, deck creation and connected apps overview.
-    const workspaceConnectors = createWorkspaceConnectors({ repository, secrets: services.find(SECRETS), events, testing: config.testing });
+    const workspaceConnectors = createWorkspaceConnectors({ repository, secrets: services.find(SECRETS), events, audit: services.find(AUDIT_LOG), testing: config.testing });
     services.provide(WORKSPACE_CONNECTOR_PORT, workspaceConnectors.port);
     const gems = createGems({ repository, models, documents: services.find(DOCUMENTS), connectors: workspaceConnectors.port, events });
     const research = createResearch({ repository, registry, models, documents: services.find(DOCUMENTS), connectors: workspaceConnectors.port, events });

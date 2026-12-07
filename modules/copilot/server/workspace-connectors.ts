@@ -33,6 +33,8 @@ import {
   type WorkspaceConnectorTestResult,
   type WorkspaceConnectorView,
 } from "@open-workspace/core/workspace-connectors";
+import { appendAgentUserAgent, auditActorAttribution, outboundAgentHeaders } from "@open-workspace/server-core/agents";
+import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
@@ -218,6 +220,7 @@ async function guardedFetch(
   headers: Record<string, string>,
   body: string | undefined,
   rules: AddressRules,
+  context?: ExecutionContext,
 ): Promise<HttpResult> {
   const verified = await checkAddress(urlText, rules);
   const url = addressForm(verified, rules);
@@ -238,7 +241,8 @@ async function guardedFetch(
     };
     const reqHeaders: Record<string, string> = {
       accept: "application/json",
-      "user-agent": "OpenWorkspace-Connector/1.0",
+      "user-agent": context ? appendAgentUserAgent("OpenWorkspace-Connector/1.0", context) : "OpenWorkspace-Connector/1.0",
+      ...(context ? outboundAgentHeaders(context) : {}),
       ...headers,
     };
     if (method === "POST") {
@@ -401,6 +405,7 @@ export interface WorkspaceConnectorsOptions {
   repository: CopilotRepository;
   secrets?: SecretStore;
   events?: Events;
+  audit?: AuditRepository;
   testing: boolean;
 }
 
@@ -409,9 +414,50 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
   capabilities: Capability[];
   events: EventDefinition[];
 } {
-  const { repository, events, testing } = options;
+  const { repository, events, audit, testing } = options;
   const fallbackSecrets = new Map<string, string>();
   const addressRules: AddressRules = { privateNetworks: false, loopback: testing };
+
+  function externalServiceLabel(connector: StoredConnector): string {
+    if (connector.kind === "crm") {
+      return `crm:${connector.crm?.vendorLabel ?? connector.name}`;
+    }
+    return connector.code?.sourceType === "github"
+      ? `github:${connector.code.repository ?? connector.name}`
+      : `code:${connector.name}`;
+  }
+
+  async function recordConnectorAudit(
+    context: ExecutionContext,
+    connector: StoredConnector,
+    outcome: "done" | "unavailable" | "invalid_input",
+    ending?: string,
+  ) {
+    const attribution = auditActorAttribution(context);
+    const externalService = externalServiceLabel(connector);
+    await audit?.add({
+      id: randomUUID(),
+      workspace: context.workspace,
+      at: Date.now(),
+      actor: context.actor,
+      channel: context.channel,
+      capability: "copilot.connector.query",
+      outcome,
+      requestId: context.requestId,
+      ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+      ...(context.taskId ? { taskId: context.taskId } : {}),
+      ...attribution,
+      externalService,
+      operation: {
+        connection: connector.id,
+        externalService,
+        onBehalfOf: attribution.onBehalfOfUserId ?? context.actor.id,
+        service: `${connector.kind}:${connector.name}`,
+        resource: { workspace: context.workspace, type: "copilot.context", id: connector.id },
+        ...(ending ? { ending } : {}),
+      },
+    }).catch(() => undefined);
+  }
 
   async function saveSecret(value: string, existingRef?: string): Promise<string> {
     if (options.secrets) return options.secrets.write(value, existingRef);
@@ -451,6 +497,7 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
   async function queryCrmConnector(
     connector: StoredConnector,
     input: { email?: string; domain?: string; query?: string; limit: number },
+    context: ExecutionContext,
   ): Promise<CrmContextResult> {
     if (!connector.crm) throw new WorkspaceError("invalid_input", "Connector has no CRM configuration.");
     const headers = await authHeadersFor(connector);
@@ -464,17 +511,32 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
       if (input.domain) fullUrl.searchParams.set("domain", input.domain);
       if (input.query) fullUrl.searchParams.set("query", input.query);
       fullUrl.searchParams.set("limit", String(input.limit));
-      response = await guardedFetch(fullUrl.toString(), "GET", headers, undefined, addressRules);
+      response = await guardedFetch(fullUrl.toString(), "GET", headers, undefined, addressRules, context);
     } else {
+      const attribution = auditActorAttribution(context);
+      const agentHeaders = outboundAgentHeaders(context);
+      const mcpMeta = attribution.actedBy === "agent"
+        ? {
+            openWorkspaceActedBy: "agent",
+            openWorkspaceAgentKind: attribution.agentKind,
+            ...(agentHeaders["X-Open-Workspace-On-Behalf-Of"]
+              ? { openWorkspaceOnBehalfOf: agentHeaders["X-Open-Workspace-On-Behalf-Of"] }
+              : {}),
+          }
+        : undefined;
       const payload = connector.crm.protocol === "mcp"
         ? JSON.stringify({
           jsonrpc: "2.0",
           id: randomUUID(),
           method: "tools/call",
-          params: { name: "crm_context_lookup", arguments: { email: input.email, domain: input.domain, query: input.query, limit: input.limit } },
+          params: {
+            name: "crm_context_lookup",
+            arguments: { email: input.email, domain: input.domain, query: input.query, limit: input.limit },
+            ...(mcpMeta ? { _meta: mcpMeta } : {}),
+          },
         })
         : JSON.stringify({ email: input.email, domain: input.domain, query: input.query, limit: input.limit });
-      response = await guardedFetch(fullUrl.toString(), "POST", headers, payload, addressRules);
+      response = await guardedFetch(fullUrl.toString(), "POST", headers, payload, addressRules, context);
     }
 
     if (response.status < 200 || response.status >= 300) {
@@ -493,6 +555,7 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
   async function queryGithubConnector(
     connector: StoredConnector,
     input: { query?: string; path?: string; limit: number },
+    context: ExecutionContext,
   ): Promise<CodeContextResult> {
     if (!connector.code || connector.code.sourceType !== "github" || !connector.code.repository) {
       throw new WorkspaceError("invalid_input", "Connector has no GitHub repository configured.");
@@ -513,7 +576,7 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
       if (!safePath) throw new WorkspaceError("invalid_input", "Code path must be a valid relative path.");
       const encoded = safePath.split("/").map(encodeURIComponent).join("/");
       const url = `${apiBase}/repos/${repo}/contents/${encoded}?ref=${encodeURIComponent(branch)}`;
-      const response = await guardedFetch(url, "GET", headers, undefined, addressRules);
+      const response = await guardedFetch(url, "GET", headers, undefined, addressRules, context);
       if (response.status < 200 || response.status >= 300) {
         throw new WorkspaceError("unavailable", `GitHub connector "${connector.name}" answered HTTP ${response.status} for ${safePath}.`);
       }
@@ -533,7 +596,7 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
     } else if (input.query?.trim()) {
       const q = `${input.query.trim()} repo:${repo}`;
       const url = `${apiBase}/search/code?q=${encodeURIComponent(q)}&per_page=${input.limit}`;
-      const response = await guardedFetch(url, "GET", headers, undefined, addressRules);
+      const response = await guardedFetch(url, "GET", headers, undefined, addressRules, context);
       if (response.status < 200 || response.status >= 300) {
         throw new WorkspaceError("unavailable", `GitHub code search answered HTTP ${response.status}.`);
       }
@@ -553,7 +616,7 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
       }
     } else {
       const url = `${apiBase}/repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`;
-      const response = await guardedFetch(url, "GET", headers, undefined, addressRules);
+      const response = await guardedFetch(url, "GET", headers, undefined, addressRules, context);
       if (response.status < 200 || response.status >= 300) {
         throw new WorkspaceError("unavailable", `GitHub repository tree lookup answered HTTP ${response.status}.`);
       }
@@ -581,15 +644,34 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
   async function querySingle(
     connector: StoredConnector,
     input: { email?: string; domain?: string; query?: string; path?: string; limit?: number },
+    context: ExecutionContext,
+    recordDirectly: boolean,
   ): Promise<WorkspaceConnectorQueryResult> {
     const limit = Math.min(Math.max(1, Math.floor(input.limit ?? 10)), 25);
-    if (connector.kind === "crm") {
-      return { kind: "crm", crm: await queryCrmConnector(connector, { ...input, limit }) };
+    noteAudit(context, {
+      connection: connector.id,
+      externalService: externalServiceLabel(connector),
+      service: `${connector.kind}:${connector.name}`,
+      resource: { workspace: context.workspace, type: "copilot.context", id: connector.id },
+    });
+    try {
+      let result: WorkspaceConnectorQueryResult;
+      if (connector.kind === "crm") {
+        result = { kind: "crm", crm: await queryCrmConnector(connector, { ...input, limit }, context) };
+      } else if (connector.code?.sourceType === "upload") {
+        result = { kind: "code", code: searchUploadedCode(connector, { query: input.query, path: input.path, limit }) };
+      } else {
+        result = { kind: "code", code: await queryGithubConnector(connector, { query: input.query, path: input.path, limit }, context) };
+      }
+      if (recordDirectly) await recordConnectorAudit(context, connector, "done", "answered");
+      return result;
+    } catch (error) {
+      if (recordDirectly) {
+        const outcome = error instanceof WorkspaceError && error.code === "invalid_input" ? "invalid_input" : "unavailable";
+        await recordConnectorAudit(context, connector, outcome, outcome);
+      }
+      throw error;
     }
-    if (connector.code?.sourceType === "upload") {
-      return { kind: "code", code: searchUploadedCode(connector, { query: input.query, path: input.path, limit }) };
-    }
-    return { kind: "code", code: await queryGithubConnector(connector, { query: input.query, path: input.path, limit }) };
   }
 
   const port: WorkspaceConnectorService = {
@@ -603,7 +685,14 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
       const limit = Math.min(Math.max(1, Math.floor(input.limit ?? 10)), 25);
       const results: CrmContextResult[] = [];
       for (const connector of candidates) {
-        results.push(await queryCrmConnector(connector, { email: input.email, domain: input.domain, query: input.query, limit }));
+        try {
+          results.push(await queryCrmConnector(connector, { email: input.email, domain: input.domain, query: input.query, limit }, context));
+          await recordConnectorAudit(context, connector, "done", "answered");
+        } catch (error) {
+          const outcome = error instanceof WorkspaceError && error.code === "invalid_input" ? "invalid_input" : "unavailable";
+          await recordConnectorAudit(context, connector, outcome, outcome);
+          throw error;
+        }
       }
       return results;
     },
@@ -616,7 +705,14 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
         if (connector.code?.sourceType === "upload") {
           results.push(searchUploadedCode(connector, { query: input.query, path: input.path, limit }));
         } else {
-          results.push(await queryGithubConnector(connector, { query: input.query, path: input.path, limit }));
+          try {
+            results.push(await queryGithubConnector(connector, { query: input.query, path: input.path, limit }, context));
+            await recordConnectorAudit(context, connector, "done", "answered");
+          } catch (error) {
+            const outcome = error instanceof WorkspaceError && error.code === "invalid_input" ? "invalid_input" : "unavailable";
+            await recordConnectorAudit(context, connector, outcome, outcome);
+            throw error;
+          }
         }
       }
       return results;
@@ -629,7 +725,7 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
       if (!found.enabled) {
         throw new WorkspaceError("not_enabled", `Workspace connector "${found.name}" is disabled.`);
       }
-      return querySingle(found, input);
+      return querySingle(found, input, context, true);
     },
   };
 
@@ -1005,7 +1101,7 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
             accept: "application/vnd.github+json",
             ...(await authHeadersFor(found)),
           };
-          const response = await guardedFetch(`${apiBase}/repos/${found.code.repository}`, "GET", headers, undefined, addressRules);
+          const response = await guardedFetch(`${apiBase}/repos/${found.code.repository}`, "GET", headers, undefined, addressRules, context);
           const ok = response.status >= 200 && response.status < 300;
           let defaultBranch = found.code.branch ?? "main";
           if (ok && response.body.trim()) {
@@ -1031,8 +1127,8 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
         const lookupPath = normalizeLookupPath(found.crm!.lookupPath);
         const target = `${baseUrl}${lookupPath}`;
         const response = found.crm!.protocol === "rest"
-          ? await guardedFetch(`${target}?ping=1&limit=1`, "GET", headers, undefined, addressRules)
-          : await guardedFetch(target, "POST", headers, JSON.stringify({ ping: true, limit: 1 }), addressRules);
+          ? await guardedFetch(`${target}?ping=1&limit=1`, "GET", headers, undefined, addressRules, context)
+          : await guardedFetch(target, "POST", headers, JSON.stringify({ ping: true, limit: 1 }), addressRules, context);
         const ok = response.status >= 200 && response.status < 300;
         return {
           ok,
@@ -1052,6 +1148,7 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
       kind: "query",
       effect: "none",
       idempotent: true,
+      audited: true,
       openWorld: true,
       channels: all,
       requires: { scopes: ["read"] },
@@ -1078,7 +1175,16 @@ export function createWorkspaceConnectors(options: WorkspaceConnectorsOptions): 
           code: { type: "object", description: "Normalized code context result when kind is code." },
         },
       },
-    }, (input, context) => port.query(context, input)),
+    }, async (input, context) => {
+      const found = await repository.connector(context.workspace, input.connectorId);
+      if (!found || !canReadConnector(found, context)) {
+        throw new WorkspaceError("not_found", "There is no such workspace connector you can access.");
+      }
+      if (!found.enabled) {
+        throw new WorkspaceError("not_enabled", `Workspace connector "${found.name}" is disabled.`);
+      }
+      return querySingle(found, input, context, false);
+    }),
   ];
 
   return { port, capabilities, events: workspaceConnectorEvents };

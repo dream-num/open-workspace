@@ -14,6 +14,7 @@ import type { Actor, ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { taskPrincipal } from "./agent-grants.ts";
+import type { AgentAttributionKind } from "./agents.ts";
 import { token } from "./module.ts";
 
 /*
@@ -46,10 +47,23 @@ export interface AuditRecord {
   delegation?: Delegation;
   /** The items of `delegation.grant` that allowed the call (AGP-020). */
   grantItems?: string[];
+  /** Whether a human acted directly (`person`) or an agent/automation acted on their behalf (`agent`) (BP66). */
+  actedBy?: "person" | "agent";
+  /** Kind of agent when `actedBy === "agent"` (BP66). */
+  agentKind?: AgentAttributionKind;
+  /** Human person's user ID when an agent acted using or on behalf of an employee's credentials (BP66). */
+  onBehalfOfUserId?: string;
+  /** External service or connector name reached by this operation (BP66). */
+  externalService?: string;
   /** Service and resource identifiers for this operation. Content and credentials stay out of the audit. */
   operation?: {
     service?: string;
     onBehalfOf?: string;
+    /** Optional duplicate attribution inside operation details when supplied via `noteAudit` (BP66). */
+    actedBy?: "person" | "agent";
+    agentKind?: AgentAttributionKind;
+    onBehalfOfUserId?: string;
+    externalService?: string;
     parent?: ResourceRef;
     resource?: ResourceRef;
     resourceRevision?: number;
@@ -219,6 +233,18 @@ export function auditAgentOf(record: Pick<AuditRecord, "actor" | "delegation">):
   return record.delegation?.client ?? record.actor.agent?.id ?? (record.actor.kind === "service" || record.actor.kind === "agent" ? record.actor.id : undefined);
 }
 
+/**
+ * Classifies an audit record as direct human (`person`), agent/automation acting on a person's or org's
+ * behalf (`agent`), or background `system` work (BP66). Falls back cleanly to `auditAgentOf` for legacy rows.
+ */
+export function auditActedByOf(record: Pick<AuditRecord, "actor" | "delegation" | "actedBy" | "operation">): "person" | "agent" | "system" {
+  const explicit = record.actedBy ?? record.operation?.actedBy;
+  if (explicit === "agent") return "agent";
+  if (explicit === "person") return record.actor.kind === "system" ? "system" : "person";
+  if (auditAgentOf(record) !== undefined) return "agent";
+  return record.actor.kind === "system" ? "system" : "person";
+}
+
 const notes = Symbol("what a capability adds to its own audit record");
 type Noted = { [notes]?: NonNullable<AuditRecord["operation"]> };
 
@@ -263,6 +289,8 @@ export interface AuditFilter {
   grant?: string;
   /** Records made through this agent or app (`auditAgentOf`); `true` for any agent or app, leaving out what people did themselves. */
   agent?: string | true;
+  /** Filter by direct human (`person`) vs agent/automation acting on someone's behalf (`agent`) (BP66). */
+  actedBy?: "person" | "agent";
   /** Case-insensitive free-text substring search across capability, actor, resource, outcome and operation metadata. */
   query?: string;
   /** S15 audit event family filter (BP37): email, groups, search, profile, rules or takeout. */
@@ -305,7 +333,7 @@ export function memoryAudit(): AuditRepository {
     async add(record, options) {
       if (!options?.ifAbsent || !records.some(row => row.id === record.id)) records.push(structuredClone(record));
     },
-    async list({ workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, query, family, sender, recipient, messageId, deliveryStatus, ruleId, exportStage, exportScope, searchScope, changeKind, before, limit }) {
+    async list({ workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, actedBy, query, family, sender, recipient, messageId, deliveryStatus, ruleId, exportStage, exportScope, searchScope, changeKind, before, limit }) {
       const needle = query?.trim().toLowerCase();
       const senderNeedle = sender?.trim().toLowerCase();
       const recipientNeedle = recipient?.trim().toLowerCase();
@@ -323,6 +351,7 @@ export function memoryAudit(): AuditRepository {
         && (!task || (record.task ?? activityTaskOf(record)) === task) && (!operation || record.operationId === operation)
         && (!grant || (record.delegation?.grant ?? record.operation?.appointment) === grant)
         && (agent === undefined || (agent === true ? auditAgentOf(record) !== undefined : auditAgentOf(record) === agent))
+        && (actedBy === undefined || auditActedByOf(record) === actedBy)
         && (!family || matchesAuditFamily(record, family))
         && (!senderNeedle || Boolean(record.operation?.mail?.sender?.toLowerCase().includes(senderNeedle)))
         && (!recipientNeedle || Boolean(
@@ -341,6 +370,7 @@ export function memoryAudit(): AuditRepository {
           || record.operation?.profileChange?.changeKind?.toLowerCase() === changeKindNeedle)
         && (!needle || [
           record.capability, record.actor.id, record.actor.name, record.outcome, record.channel, record.requestId,
+          record.actedBy ?? "", record.agentKind ?? "", record.onBehalfOfUserId ?? "", record.externalService ?? "",
           record.operation?.resource?.id ?? "", record.operation ? JSON.stringify(record.operation) : "",
         ].some((field) => field.toLowerCase().includes(needle))));
       const end = before === undefined ? mine.length : mine.findIndex((record) => record.id === before);

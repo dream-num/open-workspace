@@ -364,6 +364,8 @@ export interface OutgoingMessage {
   references?: string[];
   /** Files to attach: ones the provider holds already, by blob, or new ones with their bytes. */
   attachments?: (MailAttachment | { name: string; type: string; bytes: Uint8Array })[];
+  /** Optional safe outbound attribution headers (e.g. X-Open-Workspace-Acted-By, Auto-Submitted) set when sent by an agent (BP66). */
+  headers?: Record<string, string>;
 }
 
 /** What became of one recipient when a send was submitted. Delivery after that is a delivery record's (E4). */
@@ -543,6 +545,8 @@ export interface OutgoingDraft {
   inReplyTo?: string;
   references?: string[];
   attachments?: (MailAttachment | { name: string; type: string; bytes: Uint8Array })[];
+  /** Optional safe outbound attribution headers written into RFC 5322 headers when present (BP66). */
+  headers?: Record<string, string>;
 }
 
 /** Whether a provider answers now, and if not, why, for a person who can do something about it. */

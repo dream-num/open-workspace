@@ -13,6 +13,10 @@ export const notificationTexts: Record<LocaleTag, Record<string, string>> = {
     "automation.notify.answerKeptBody": "Someone in the conversation may not see this answer, so it is in the task's page.",
     "automation.datasync.schemadrift": "Flow paused due to schema drift",
     "automation.datasync.schemadriftBody": "{flow} was paused because the source schema changed: {reason}",
+    "automation.connector.poisoningDetected": "MCP tool flagged for prompt-injection risk ({connector})",
+    "automation.connector.poisoningDetectedBody": "Tool(s) {tools} on {connector} were held pending review because prompt-injection patterns were detected ({rules}).",
+    "automation.connector.poisoningAcknowledged": "Flagged MCP tool approved with risk acknowledgment ({connector})",
+    "automation.connector.poisoningAcknowledgedBody": "An administrator acknowledged prompt-injection findings ({rules}) and allowed {tools} on {connector}.",
   },
   "zh-CN": {
     "automation.review.announcement": "是否以{service}的名义在{space}（{id}）向当前的 {count, number} 位成员发布以下公告？",
@@ -22,5 +26,9 @@ export const notificationTexts: Record<LocaleTag, Record<string, string>> = {
     "automation.notify.answerKeptBody": "对话中有人可能无法查看此回复，因此它保存在任务页面中。",
     "automation.datasync.schemadrift": "流程因数据源结构漂移已暂停",
     "automation.datasync.schemadriftBody": "流程“{flow}”因数据源列结构变化已暂停：{reason}",
+    "automation.connector.poisoningDetected": "检测到 MCP 工具存在提示词注入风险（{connector}）",
+    "automation.connector.poisoningDetectedBody": "{connector} 上的工具 {tools} 因命中提示词注入规则（{rules}）已被暂扣，等待管理员复核。",
+    "automation.connector.poisoningAcknowledged": "已确认风险并允许受标记的 MCP 工具（{connector}）",
+    "automation.connector.poisoningAcknowledgedBody": "管理员已确认提示词注入风险（{rules}）并允许 {connector} 上的工具 {tools}。",
   },
 };

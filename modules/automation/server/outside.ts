@@ -4,6 +4,7 @@ import { isIP } from "node:net";
 import type { ConnectionOperation } from "@open-workspace/automation-contracts/connections";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { webhookHeaders } from "@open-workspace/core/subscription";
+import { appendAgentUserAgentFromHeaders } from "@open-workspace/server-core/agents";
 import { addressForm, guardedLookup, refusedAddress, retryAfter, sign, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import { RetryLater } from "@open-workspace/server-core/tasks";
 import type { Connection } from "./repository.ts";
@@ -56,10 +57,11 @@ export const send: OutsideTransport = (outgoing) => new Promise((resolve, reject
   const refused = isIP(host) ? refusedAddress(host, outgoing.rules) : undefined;
   if (refused) { reject(new Unreachable(refused)); return; }
   const slow = () => new Unreachable(`The service did not answer within ${Math.round(outgoing.timeoutMs / 1000)} seconds.`);
+  const userAgent = appendAgentUserAgentFromHeaders("OpenWorkspace-Flows/1.0", outgoing.headers);
   const made = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
     // Reusing a pooled socket would skip this request's address check.
     method: outgoing.method, agent: false, lookup: guardedLookup(outgoing.rules), timeout: outgoing.timeoutMs, signal: outgoing.signal,
-    headers: { ...outgoing.headers, ...(outgoing.body !== undefined ? { "content-length": String(Buffer.byteLength(outgoing.body)) } : {}), "user-agent": "OpenWorkspace-Flows/1.0" },
+    headers: { ...outgoing.headers, ...(outgoing.body !== undefined ? { "content-length": String(Buffer.byteLength(outgoing.body)) } : {}), "user-agent": userAgent },
   }, (response: IncomingMessage) => {
     const chunks: Buffer[] = [];
     let read = 0;

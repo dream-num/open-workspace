@@ -40,6 +40,7 @@ import { evaluateOrgRules, evaluateSpam, matchesBlockedSender, scanForMalware } 
 import { isLoopback, type MailSettings } from "./settings.ts";
 import type { AddressBookPort } from "@open-workspace/server-core/address-book";
 import type { AuditMailOperation, AuditRuleExecutionOperation } from "@open-workspace/core/audit-families";
+import { auditActorAttribution, outboundAgentHeaders } from "@open-workspace/server-core/agents";
 import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
@@ -746,11 +747,17 @@ export function createMail(deps: {
         }
       }
     }
+    const agentHeaders = outboundAgentHeaders(context);
+    const attribution = auditActorAttribution(context);
+    const outboundHeaders = attribution.actedBy === "agent"
+      ? { ...(message.headers ?? {}), ...agentHeaders, "Auto-Submitted": "auto-generated" }
+      : message.headers;
     const effectiveMessage: Omit<OutgoingMessage, "send" | "messageId" | "from"> = {
       ...message, to: expandedTo, subject: effectiveSubject, text: effectiveText,
       ...(expandedCc ? { cc: expandedCc } : {}),
       ...(effectiveHtml ? { html: effectiveHtml } : {}),
       ...(expandedBcc ? { bcc: expandedBcc } : {}),
+      ...(outboundHeaders && Object.keys(outboundHeaders).length ? { headers: outboundHeaders } : {}),
     };
     const fingerprint = createHash("sha256").update(JSON.stringify([kind, from, message.to, message.cc ?? [], message.bcc ?? [], message.subject, message.text, message.inReplyTo ?? "",
       (message.attachments ?? []).map((file) => "bytes" in file ? createHash("sha256").update(file.bytes).digest("hex") : file.blobId)])).digest("hex");
@@ -880,8 +887,10 @@ export function createMail(deps: {
       direction: "outbound",
       ...(ruleEval.matched[0] ? { ruleId: ruleEval.matched[0].id } : {}),
     };
+    const externalService = `mail:${target.mailbox.provider}`;
     const noted = noteAudit(context, {
       service: "mail",
+      externalService,
       ...(target.mailbox.kind !== "personal" ? { onBehalfOf: from } : {}),
       resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: from },
       recipients: deliveredRecipients,
@@ -892,7 +901,9 @@ export function createMail(deps: {
       await deps.audit?.add({
         id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability, outcome: "done", requestId: context.requestId,
         ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}), ...(context.delegation ? { delegation: context.delegation } : {}),
-        operation: { service: "mail", onBehalfOf: from, resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: from }, recipients: deliveredRecipients, mail: mailNote },
+        ...attribution,
+        externalService,
+        operation: { service: "mail", externalService, onBehalfOf: from, resource: { workspace: context.workspace, type: MAILBOX_RESOURCE, id: from }, recipients: deliveredRecipients, mail: mailNote },
       }).catch(() => undefined);
     }
     if (outcome.state !== "refused") {

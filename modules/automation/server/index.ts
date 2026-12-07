@@ -334,6 +334,14 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
         p0Criteria: "Never P0; informational batch summary of flow executions.",
         description: "Informational summary of routine flow runs.",
       },
+      {
+        id: "automation.connector.poisoning",
+        defaultLevel: "P1",
+        decision: true,
+        defaultActions: ["automation.admin.connector.update"],
+        p0Criteria: "External MCP server mutated a previously allowed tool to include high-severity prompt-injection instructions.",
+        description: "Security warning raised when an external MCP tool triggers prompt-injection detection or is explicitly acknowledged by an administrator.",
+      },
     ],
   },
   async start(context, services) {
@@ -376,9 +384,11 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       origin: () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin,
       on: (workspace) => context.isOn(workspace),
     }) : undefined;
+    const notifications = services.find(NOTIFICATIONS);
+    notifications?.catalog("automation", notificationTexts);
     // Connectors to outside MCP servers and the connections through them (X8), for flows, Copilot and the agent.
     const connectors: Connectors | undefined = secrets && documents ? startConnectors({
-      repository, secrets, events, transport, now, questions: connections?.questions, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS), region: services.find(REGION_POLICY),
+      repository, secrets, events, transport, now, questions: connections?.questions, audit: services.find(AUDIT_LOG), notifications, memberships: services.find(MEMBERSHIPS), region: services.find(REGION_POLICY),
       settings: {
         peopleAdd: (workspace) => value<boolean>(PEOPLE_ADD_SERVERS, workspace),
         // The models module declares the policy on kinds of data; without it nothing is held back by that policy.
@@ -395,8 +405,6 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     const timeoutMs = (workspace: string) => value<number>("automation.mentionTimeoutMs", workspace);
     const dispatch = startMentionDispatch({ repository, registry, mentionable, now, origin, timeoutMs, transport,
       credentials: () => services.find(TASK_CREDENTIALS), authorization: services.find(AUTHORIZATION), identity: services.find(IDENTITY), checkSending: connectors?.checkSending });
-    const notifications = services.find(NOTIFICATIONS);
-    notifications?.catalog("automation", notificationTexts);
     const mentionTasks = startMentionTasks({ repository, registry, mentionable, tasks, events, dispatch, now, audit: services.find(AUDIT_LOG), notifications,
       memberships: services.find(MEMBERSHIPS), posts: () => services.find(CHAT_POSTS), runs: () => services.find(AGENT_RUNS),
       requests: services.find(REQUESTS),

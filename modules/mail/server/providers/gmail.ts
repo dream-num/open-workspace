@@ -209,7 +209,11 @@ export function gmailProvider(credentials: MailCredentials, options: { fetch?: F
       const raw = writeMessage(message, files, { bcc: true, ...(access.via ? { sender: access.via } : {}) });
       let threadId: string | undefined;
       if (message.inReplyTo) threadId = (await ids(workspace, access, `rfc822msgid:${message.inReplyTo}`, 1).then(async (answer) => answer.found[0] ? (await api<GmailMessage>(workspace, access, `/messages/${answer.found[0]}?format=minimal`)).threadId : undefined).catch(() => undefined));
-      const sent = await api<{ id: string }>(workspace, access, "/messages/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ raw: raw.toString("base64url"), ...(threadId ? { threadId } : {}) }) });
+      const agentHttpHeaders: Record<string, string> = {};
+      for (const [key, value] of Object.entries(message.headers ?? {})) {
+        if (/^X-Open-Workspace-/i.test(key) || /^Auto-Submitted$/i.test(key)) agentHttpHeaders[key] = value;
+      }
+      const sent = await api<{ id: string }>(workspace, access, "/messages/send", { method: "POST", headers: { "content-type": "application/json", ...agentHttpHeaders }, body: JSON.stringify({ raw: raw.toString("base64url"), ...(threadId ? { threadId } : {}) }) });
       // Gmail takes a message for every recipient or refuses it whole; what happens after is not said (deliveryStatus).
       return { send: message.send, messageId: message.messageId, submission: sent.id, state: "submitted", recipients: recipients.map((address) => ({ address, state: "accepted" })) };
     },

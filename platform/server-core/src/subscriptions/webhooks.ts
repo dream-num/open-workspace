@@ -9,6 +9,7 @@ import { lookup, type LookupAddress } from "node:dns";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
+import { appendAgentUserAgentFromHeaders } from "../agents.ts";
 import type { GuardedOutsideTransport, OutsideUpload } from "../outside-transport.ts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CLOUDEVENTS_JSON, SECRET_PREFIX, webhookHeaders } from "@open-workspace/core/subscription";
@@ -274,7 +275,7 @@ function requestOnce(outgoing: Outgoing, method: string, keepBody: boolean, uplo
       method, lookup: guardedLookup(outgoing.rules), timeout: outgoing.timeoutMs,
       // A public-only caller must never borrow a webhook socket opened under another address policy.
       agent: outgoing.rules.privateNetworks || outgoing.rules.loopback ? undefined : false,
-      headers: { ...outgoing.headers, "content-length": String(upload?.size ?? Buffer.byteLength(outgoing.body)), "user-agent": "OpenWorkspace-Webhooks/1.0" },
+      headers: { ...outgoing.headers, "content-length": String(upload?.size ?? Buffer.byteLength(outgoing.body)), "user-agent": appendAgentUserAgentFromHeaders("OpenWorkspace-Webhooks/1.0", outgoing.headers) },
     }, (response: IncomingMessage) => {
       const wait = retryAfter(response.headers["retry-after"]);
       const status = { status: response.statusCode, ...(wait !== undefined ? { retryAfterMs: wait } : {}) };

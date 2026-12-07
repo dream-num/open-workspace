@@ -8,7 +8,9 @@ import {
   DEFAULT_ROW_LIMIT, MAX_ROW_LIMIT,
   type AllowedRunWindow, type DataNodeHttpSpec, type DataNodeQuerySpec, type DataSyncColumnSchema, type SchemaDriftDiff, type SchemaDriftTypeChange,
 } from "@open-workspace/automation-contracts/data-sync";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { outboundAgentHeaders } from "@open-workspace/server-core/agents";
 import { addressForm, refusedAddress, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import { answerBody, send as outsideSend, type OutsideTransport } from "./outside.ts";
 import type { StoredDataConnection } from "./repository.ts";
@@ -1549,8 +1551,9 @@ export async function executeHttpOperation(options: {
   rules: AddressRules;
   transport?: OutsideTransport;
   signal?: AbortSignal;
+  context?: ExecutionContext;
 }): Promise<{ status: number; rows: Record<string, unknown>[]; columnNames: string[]; truncated: boolean; body: unknown }> {
-  const { connection, secret, spec, boundParams, allowedColumns, rowLimit, rules, signal } = options;
+  const { connection, secret, spec, boundParams, allowedColumns, rowLimit, rules, signal, context } = options;
   if (connection.kind !== "http") {
     throw new WorkspaceError("invalid_input", `Connection "${connection.name}" is not an HTTP connection.`);
   }
@@ -1561,6 +1564,11 @@ export async function executeHttpOperation(options: {
   if (spec.headers) {
     for (const [key, rawVal] of Object.entries(spec.headers)) {
       headers[key.toLowerCase()] = String(substituteTemplate(rawVal, boundParams) ?? "");
+    }
+  }
+  if (context) {
+    for (const [key, value] of Object.entries(outboundAgentHeaders(context))) {
+      headers[key] = value;
     }
   }
   const authKind = connection.config.authKind ?? "none";
@@ -1625,8 +1633,9 @@ export async function testDataConnection(options: {
   workspaceDataDir?: string;
   allowedSqliteDirs?: readonly string[];
   transport?: OutsideTransport;
+  context?: ExecutionContext;
 }): Promise<{ ok: boolean; message: string }> {
-  const { connection, secret, rules, workspaceDataDir, allowedSqliteDirs, transport } = options;
+  const { connection, secret, rules, workspaceDataDir, allowedSqliteDirs, transport, context } = options;
   try {
     if (connection.kind === "sqlite") {
       const dbPath = validateSqlitePath(connection.config.sqlitePath ?? "", rules, {
@@ -1677,6 +1686,7 @@ export async function testDataConnection(options: {
       rowLimit: 1,
       rules,
       transport,
+      context,
     });
     return { ok: true, message: "HTTP connection succeeded." };
   } catch (error) {

@@ -38,6 +38,44 @@ export type ConnectorSignIn =
 export const operationStates = ["allowed", "off", "new", "changed", "gone"] as const;
 export type OperationState = (typeof operationStates)[number];
 
+/** One line of a description diff between what was previously approved and what the server reports now (BP66). */
+export interface DescriptionDiffLine {
+  kind: "same" | "added" | "removed";
+  text: string;
+}
+
+/** One parameter/field change between the previously approved input schema and the current schema (BP66). */
+export interface SchemaFieldChange {
+  field: string;
+  change: "added" | "removed" | "modified";
+  before?: string;
+  after?: string;
+}
+
+/** Snapshot of the last approved version of an MCP tool, preserved when the server changes it (BP66). */
+export interface PreviousApprovedOperation {
+  title?: string;
+  description?: string;
+  inputSchema: JsonSchema;
+  readOnly: boolean;
+  fingerprint: string;
+  approvedAt?: number;
+}
+
+/** One prompt-injection / tool-poisoning finding on an MCP tool's metadata or parameter schema (BP66). */
+export interface ToolInjectionFinding {
+  field: string;
+  rule: string;
+  excerpt: string;
+}
+
+/** Prompt-injection scan summary persisted and returned on every MCP connector tool (BP66). */
+export interface ToolInjectionScan {
+  flagged: boolean;
+  severity: "none" | "medium" | "high";
+  findings: ToolInjectionFinding[];
+}
+
 /** One tool of the server, as the connector keeps it: what the server said, and whether it is allowed. */
 export interface ConnectorOperation {
   /** The tool's name on the server. */
@@ -51,7 +89,25 @@ export interface ConnectorOperation {
   reads: boolean;
   state: OperationState;
   /** What was allowed, for a tool that changed since: its description and input then. */
-  allowedAs?: { description?: string; input: JsonSchema; reads: boolean };
+  allowedAs?: { title?: string; description?: string; input: JsonSchema; reads: boolean };
+  /** Full snapshot of the previously approved tool metadata, preserved when a tool changes (BP66). */
+  previousApproved?: PreviousApprovedOperation;
+  /** When this tool was last approved by an administrator. */
+  approvedAt?: number;
+  /** Line-by-line diff between previousApproved.description and description when a tool changed (BP66). */
+  descriptionDiff?: DescriptionDiffLine[];
+  /** Parameter-level changes between previousApproved.inputSchema and input when a tool changed (BP66). */
+  schemaChanges?: SchemaFieldChange[];
+  /** Present when the tool's read-only declaration changed since it was last approved (BP66). */
+  readOnlyChanged?: { before: boolean; after: boolean };
+  /** Automated prompt-injection and tool-poisoning scan result over the tool's metadata and schema (BP66). */
+  injectionScan?: ToolInjectionScan;
+  /** When an administrator explicitly acknowledged prompt-injection findings on this tool (BP66). */
+  injectionAcknowledgedAt?: number;
+  /** Administrator user ID who acknowledged prompt-injection findings on this tool (BP66). */
+  injectionAcknowledgedBy?: string;
+  /** Exact tool fingerprint at which prompt-injection risk was acknowledged; any change invalidates it (BP66). */
+  injectionAcknowledgedFingerprint?: string;
   /** When the server was last read with this tool in its list. */
   seenAt: number;
 }
@@ -226,9 +282,47 @@ const data = shape({
   private: { type: "boolean", description: "It runs on the company's own machines: what is sent through it does not leave the company." },
   region: { type: "string", maxLength: 80, description: "The region the service keeps and processes what it is sent in, which the organization's residency policy is asked about." },
 }, []);
+const descriptionDiffLine = shape({
+  kind: { enum: ["same", "added", "removed"] },
+  text,
+}, ["kind", "text"]);
+const schemaFieldChange = shape({
+  field: text,
+  change: { enum: ["added", "removed", "modified"] },
+  before: text,
+  after: text,
+}, ["field", "change"]);
+const previousApprovedOperation = shape({
+  title: text,
+  description: text,
+  inputSchema: { type: "object" },
+  readOnly: { type: "boolean" },
+  fingerprint: text,
+  approvedAt: time,
+}, ["inputSchema", "readOnly", "fingerprint"]);
+const toolInjectionFinding = shape({
+  field: text,
+  rule: text,
+  excerpt: text,
+}, ["field", "rule", "excerpt"]);
+const toolInjectionScan = shape({
+  flagged: { type: "boolean" },
+  severity: { enum: ["none", "medium", "high"] },
+  findings: list(toolInjectionFinding),
+}, ["flagged", "severity", "findings"]);
 const operation = shape({
   name: text, title: text, description: text, input: { type: "object" }, reads: { type: "boolean" }, state: { enum: [...operationStates] },
-  allowedAs: shape({ description: text, input: { type: "object" }, reads: { type: "boolean" } }, ["input", "reads"]), seenAt: time,
+  allowedAs: shape({ title: text, description: text, input: { type: "object" }, reads: { type: "boolean" } }, ["input", "reads"]),
+  previousApproved: previousApprovedOperation,
+  approvedAt: time,
+  descriptionDiff: list(descriptionDiffLine),
+  schemaChanges: list(schemaFieldChange),
+  readOnlyChanged: shape({ before: { type: "boolean" }, after: { type: "boolean" } }, ["before", "after"]),
+  injectionScan: toolInjectionScan,
+  injectionAcknowledgedAt: time,
+  injectionAcknowledgedBy: text,
+  injectionAcknowledgedFingerprint: text,
+  seenAt: time,
 }, ["name", "input", "reads", "state", "seenAt"]);
 const health = shape({ at: time, ok: { type: "boolean" }, message: text, tools: { type: "integer" } }, ["at", "ok"]);
 const connectorKind = { type: "string", enum: ["mcp", "agent"], description: "An MCP server (the default), or an outside agent registered by its A2A address." };
@@ -278,6 +372,7 @@ const connectorFields = {
 const allowing = {
   allow: { ...list(text), maxItems: 500, description: "The operations, by name, to allow as the server describes them now. Allowing a new or changed one lets the runs that waited for it go on." },
   disallow: { ...list(text), maxItems: 500, description: "The operations, by name, to turn off." },
+  acknowledgeInjectionRisk: { type: "boolean", description: "Required (true) when allowing an MCP tool whose description or schema was flagged for prompt-injection risk." },
 };
 const connectorRef = { type: "string", minLength: 1, description: "The connector's id, from automation.connector.list or automation.admin.connector.list." };
 const callInput = shape({
@@ -297,6 +392,7 @@ const callOutput = shape({
 /** The ids and the wire schemas of the capabilities of connectors and connections. */
 export const connectorOperations = {
   adminList: { id: "automation.admin.connector.list", input: shape({}, []), output: list(connectorView) },
+  adminGet: { id: "automation.admin.connector.get", input: shape({ id }, ["id"]), output: connectorView },
   adminCreate: {
     id: "automation.admin.connector.create",
     input: { ...shape({ ...connectorFields, ...allowing, timeoutMs: agentTimeout }, ["address"]), if: agentKind,

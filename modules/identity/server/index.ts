@@ -1003,7 +1003,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       scim?.serve(app);
       return {
         capabilities: [
-          ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events, extra.catalog), ...trustCapabilities(extra.apps, memberships, () => extra.configuration, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
+          ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events, extra.catalog, extra.audit), ...trustCapabilities(extra.apps, memberships, () => extra.configuration, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
           ...browserSide?.capabilities ?? [],
           ...orgSso?.capabilities ?? [],
           ...scim?.capabilities ?? [],

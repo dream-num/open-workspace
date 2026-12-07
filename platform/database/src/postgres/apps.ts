@@ -1,6 +1,7 @@
-import type { AppPolicy, AppsRepository } from "@open-workspace/identity-server/apps-repository";
+import type { AppsRepository } from "@open-workspace/identity-server/apps-repository";
 import {
   itemColumns, itemValues, itemOf, type ItemRow, attemptsOf, clientOf, codeColumns, countUnusedClientsQuery, pruneUnusedClientsQuery, signingKeyColumns, signingKeyOf, ssoAppColumns, ssoAppOf, ssoAppQuery, type SigningKeyRow, type SsoAppRow, clientsInQuery, grantsInQuery, grantsOfEntry, grantsOfQuery, organizationGrantOf, type OrganizationGrantRow, codeOf, grantOf, holderOf, joinedClient,
+  parsePolicy, parsePolicyRules,
   serviceAccountOf, serviceAccountQuery, serviceCredentialColumns, serviceCredentialOf, taskReferenceQuery, tokenQuery, trustOf, trustQuery, standingTrustsQuery, standingTrustsInQuery, endTrustsInStatement, type TrustRow,
   type AttemptsRow, type ClientsInRow, type GrantsOfRow, type ServiceAccountRow, type ServiceCredentialRow, type TokenRow,
 } from "../sqlite/apps.ts";
@@ -22,16 +23,21 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
       const [row] = (await on.query("SELECT id, name, redirect_uris, uri, created_at, task_only FROM oauth_clients WHERE id = $1", [id])).rows;
       return row && clientOf(row);
     },
-    clientsIn: async (on, workspace) => ((await on.query(clientsInQuery("$1"), [workspace])).rows as ClientsInRow[]).map((row) => ({
-      client: joinedClient(row), ...(row.policy ? { policy: row.policy as AppPolicy } : {}), people: Number(row.people),
-    })),
-    policy: async (on, workspace, clientId) => (await on.query<{ policy: AppPolicy }>(
-      "SELECT policy FROM oauth_client_policies WHERE workspace_id = $1 AND client_id = $2", [workspace, clientId])).rows[0]?.policy,
-    async setPolicy(on, workspace, clientId, value, by, now) {
-      if (value) {
-        await on.query(`INSERT INTO oauth_client_policies (workspace_id, client_id, policy, changed_by, changed_at) VALUES ($1, $2, $3, $4, $5)
-          ON CONFLICT (workspace_id, client_id) DO UPDATE SET policy = excluded.policy, changed_by = excluded.changed_by, changed_at = excluded.changed_at`,
-        [workspace, clientId, value, by, now]);
+    clientsIn: async (on, workspace) => ((await on.query(clientsInQuery("$1"), [workspace])).rows as ClientsInRow[]).map((row) => {
+      const p = parsePolicy(row.policy);
+      const r = parsePolicyRules(row.rules);
+      return { client: joinedClient(row), ...(p ? { policy: p } : {}), ...(r ? { rules: r } : {}), people: Number(row.people) };
+    }),
+    policy: async (on, workspace, clientId) => parsePolicy((await on.query<{ policy: string }>(
+      "SELECT policy FROM oauth_client_policies WHERE workspace_id = $1 AND client_id = $2", [workspace, clientId])).rows[0]?.policy),
+    policyRules: async (on, workspace, clientId) => parsePolicyRules((await on.query<{ rules: string | null }>(
+      "SELECT rules FROM oauth_client_policies WHERE workspace_id = $1 AND client_id = $2", [workspace, clientId])).rows[0]?.rules),
+    async setPolicy(on, workspace, clientId, value, by, now, rules) {
+      const serialized = rules && Object.keys(rules).length > 0 ? JSON.stringify(rules) : null;
+      if (value || serialized) {
+        await on.query(`INSERT INTO oauth_client_policies (workspace_id, client_id, policy, changed_by, changed_at, rules) VALUES ($1, $2, $3, $4, $5, $6)
+          ON CONFLICT (workspace_id, client_id) DO UPDATE SET policy = excluded.policy, changed_by = excluded.changed_by, changed_at = excluded.changed_at, rules = excluded.rules`,
+        [workspace, clientId, value ?? "default", by, now, serialized]);
       } else await on.query("DELETE FROM oauth_client_policies WHERE workspace_id = $1 AND client_id = $2", [workspace, clientId]);
     },
     async grantOf(on, workspace, userId, clientId) {

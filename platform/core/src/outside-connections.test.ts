@@ -2,21 +2,29 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   isCodeConnectorSource,
+  isCopilotScope,
   isCrmConnectorProtocol,
+  isOutboundWorkspaceContentMode,
+  isOutsideConnectionCategory,
   isValidGithubRepository,
-  isWorkspaceConnectorKind,
-  isWorkspaceConnectorScope,
   normalizeCodePath,
-} from "./workspace-connectors.ts";
+} from "./outside-connections.ts";
 
-test("workspace connector guards validate kinds, scopes, protocols and sources", () => {
-  assert.equal(isWorkspaceConnectorKind("crm"), true);
-  assert.equal(isWorkspaceConnectorKind("code"), true);
-  assert.equal(isWorkspaceConnectorKind("salesforce"), false);
+test("outside connection guards validate categories, modes, scopes, protocols and sources", () => {
+  assert.equal(isOutsideConnectionCategory("crm"), true);
+  assert.equal(isOutsideConnectionCategory("code"), true);
+  assert.equal(isOutsideConnectionCategory("search"), true);
+  assert.equal(isOutsideConnectionCategory("general"), true);
+  assert.equal(isOutsideConnectionCategory("salesforce"), false);
 
-  assert.equal(isWorkspaceConnectorScope("personal"), true);
-  assert.equal(isWorkspaceConnectorScope("organization"), true);
-  assert.equal(isWorkspaceConnectorScope("public"), false);
+  assert.equal(isOutboundWorkspaceContentMode("none"), true);
+  assert.equal(isOutboundWorkspaceContentMode("titles"), true);
+  assert.equal(isOutboundWorkspaceContentMode("excerpts"), true);
+  assert.equal(isOutboundWorkspaceContentMode("full"), false);
+
+  assert.equal(isCopilotScope("personal"), true);
+  assert.equal(isCopilotScope("organization"), true);
+  assert.equal(isCopilotScope("public"), false);
 
   assert.equal(isCrmConnectorProtocol("rest"), true);
   assert.equal(isCrmConnectorProtocol("webhook"), true);

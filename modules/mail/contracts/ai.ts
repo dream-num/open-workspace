@@ -1,4 +1,4 @@
-import type { CrmContextResult } from "@open-workspace/core/workspace-connectors";
+import type { CrmContextResult, OutsideConnectionCitation } from "@open-workspace/core/outside-connections";
 
 /*
  * Mail AI contracts (BP24; MAI-001 to MAI-005).
@@ -7,7 +7,7 @@ import type { CrmContextResult } from "@open-workspace/core/workspace-connectors
  * - `MAIL_ASSISTANT_USE` is governed by the `mail.assistant` AI feature (`sends: ["messages", "typed"]`).
  * - `MAIL_WRITING_USE` (`mail.compose`) continues to govern `mail.writing` (`sends: ["typed"]`), now also powering
  *   compose tone/length refinements (`mail.ai.draft`).
- * - CRM context (`mail.ai.crm.context`) queries BP29's `WORKSPACE_CONNECTOR_PORT` without requiring a model.
+ * - CRM context (`mail.ai.crm.context`) queries the unified X6/X8 `OUTSIDE_CONNECTIONS_PORT` without requiring a model.
  */
 
 /** Model use for thread-aware Mail AI assistance (replies, summaries, Q&A, meeting time extraction). */
@@ -89,6 +89,7 @@ export interface MailAiCrmContextResult {
     domains: string[];
   };
   results: CrmContextResult[];
+  citations?: OutsideConnectionCitation[];
 }
 
 export interface MailAiAskResult {

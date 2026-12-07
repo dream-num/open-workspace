@@ -12,6 +12,7 @@ import {
   type DeliveryView, type EventPage, type PauseReason, type SubscriptionView, type SubscriptionWithSecret,
 } from "@open-workspace/core/subscription";
 import type { TaskView } from "@open-workspace/core/task";
+import { opaqueMemberRef, outboundAgentHeaders } from "../agents.ts";
 import type { Authorization } from "../authorization.ts";
 import { holdToConfirmed } from "../capabilities.ts";
 import type { Sealer } from "../config/secrets.ts";
@@ -280,10 +281,40 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
   function secretsOf(record: SubscriptionRecord, at: number) {
     return [sealer.open(record.secret), ...(record.previousSecret && (record.previousUntil ?? 0) > at ? [sealer.open(record.previousSecret)] : [])];
   }
-  async function post(record: SubscriptionRecord, event: EventEnvelope): Promise<{ answer: Answer; at: number; delivered: boolean; error?: string }> {
+  function webhookAgentHeaders(event: EventEnvelope, context?: ExecutionContext): Record<string, string> {
+    if (context) {
+      const fromContext = outboundAgentHeaders(context);
+      if (Object.keys(fromContext).length) return fromContext;
+    }
+    if (event.actorkind === "agent") {
+      return {
+        "X-Open-Workspace-Acted-By": "agent",
+        "X-Open-Workspace-Agent-Kind": "workspace_agent",
+      };
+    }
+    if (event.actorkind === "service") {
+      return {
+        "X-Open-Workspace-Acted-By": "agent",
+        "X-Open-Workspace-Agent-Kind": "service_account",
+      };
+    }
+    if (context?.delegation) {
+      return {
+        "X-Open-Workspace-Acted-By": "agent",
+        "X-Open-Workspace-Agent-Kind": "delegated_app",
+        ...(context.actor.kind === "person" ? { "X-Open-Workspace-On-Behalf-Of": opaqueMemberRef(context.workspace, context.actor.id) } : {}),
+      };
+    }
+    return {};
+  }
+  async function post(record: SubscriptionRecord, event: EventEnvelope, context?: ExecutionContext): Promise<{ answer: Answer; at: number; delivered: boolean; error?: string }> {
     const at = now();
     const body = JSON.stringify(event);
-    const answer = await transport({ address: record.address, headers: signedHeaders(secretsOf(record, at), event.id, Math.floor(at / 1000), body), body, timeoutMs, rules: await rules() });
+    const headers = {
+      ...signedHeaders(secretsOf(record, at), event.id, Math.floor(at / 1000), body),
+      ...webhookAgentHeaders(event, context),
+    };
+    const answer = await transport({ address: record.address, headers, body, timeoutMs, rules: await rules() });
     const delivered = answer.status !== undefined && answer.status >= 200 && answer.status < 300;
     return { answer, at, delivered, ...(delivered ? {} : { error: answer.error ?? `The address answered ${answer.status}.` }) };
   }
@@ -309,7 +340,7 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
     if (record.resource && !await reads(owner, record.resource)) return { skipped: "Its owner may no longer read what it is narrowed to." };
     if (!eventForActor(event, owner.actor.id, owner.actor.kind) || !await reads(owner, aboutOf(event))) return { skipped: "Its owner may not read what the event is about." };
 
-    const { answer, at, delivered, error } = await post(record, event);
+    const { answer, at, delivered, error } = await post(record, event, owner);
     const gone = answer.status === 410;
     const last = gone || task.attempts >= task.maxAttempts;
     const wait = delivered || last ? undefined : pauseAfter(task.attempts, answer.retryAfterMs);
@@ -455,7 +486,7 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
         workspace: found.workspace, module: "workspace", resourcetype: SUBSCRIPTION_RESOURCE, actorid: context.actor.id, actorkind: context.actor.kind,
         requestid: context.requestId, correlationid: context.correlationId ?? context.requestId, causationid: context.causationId ?? context.requestId,
       };
-      const { answer, delivered, error } = await post(found, event);
+      const { answer, delivered, error } = await post(found, event, context);
       await repository.addDelivery({
         id: randomUUID(), subscription: found.id, workspace: found.workspace, event: event.id, type: event.type, attempt: 1, at: now(),
         outcome: delivered ? "delivered" : "failed", ...(answer.status !== undefined ? { status: answer.status } : {}), ...(error ? { error } : {}),

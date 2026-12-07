@@ -405,7 +405,9 @@ export const files: ServerModule = {
     });
     const docsPort = documentStore(repository);
     services.provide(DOCUMENTS, docsPort);
-    services.provide(FILE_LABELS, fileLabelsPort({ repository, access, announce, assertUnlocked: approvals.assertUnlocked }));
+    const labelsPort = fileLabelsPort({ repository, access, announce, assertUnlocked: approvals.assertUnlocked });
+    services.provide(FILE_LABELS, labelsPort);
+    services.find(CAPABILITIES)?.registerFileLabels(labelsPort);
     services.provide(MINUTES_DOCUMENTS, minutesDocuments(repository, documentStore, authorization, checkQuota));
     services.provide(FIRST_DAY_FILES, firstDayFiles(repository, documentStore, memberships, authorization, checkQuota));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
@@ -646,7 +648,15 @@ export const files: ServerModule = {
         async (request, reply) => {
           const caller = me(request);
           const labeled = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
-          const withApprovals = await approvals.enrichViews(caller.workspace, labeled);
+          const blockedLabels = request.principal?.via?.rules?.blockedSensitivityLabels;
+          const blockedSet = blockedLabels?.length
+            ? new Set(blockedLabels.map((entry) => entry.trim().toLowerCase()).filter(Boolean))
+            : undefined;
+          const allowedViews = blockedSet?.size
+            ? labeled.filter((view) => !(view.labels ?? []).some((lbl) =>
+                blockedSet.has(lbl.labelId.toLowerCase()) || blockedSet.has(lbl.labelName.toLowerCase())))
+            : labeled;
+          const withApprovals = await approvals.enrichViews(caller.workspace, allowedViews);
           const views = await enrichViewsWithDisclosure(caller.workspace, withApprovals);
           return reply.header("Cache-Control", PRIVATE).send(views);
         });

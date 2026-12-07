@@ -1,11 +1,11 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
 import type {
-  StoredActivity, StoredConnector, StoredDailyBriefing, StoredFailure, StoredGem,
+  StoredActivity, StoredDailyBriefing, StoredFailure, StoredGem,
   StoredInboxItem, StoredNotice, StoredResearchReport, StoredSkill, StoredWork,
 } from "@open-workspace/copilot-server/repository";
 import {
-  activityValues, agentColumns, agentRow, agentValues, bodyOf, connectorValues, dailyBriefingValues, failureValues, gemValues, inboxValues, noteRow, placeMemoryColumns, placeMemoryRow, placeMemoryValues, researchReportValues, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
+  activityValues, agentColumns, agentRow, agentValues, bodyOf, dailyBriefingValues, failureValues, gemValues, inboxValues, noteRow, placeMemoryColumns, placeMemoryRow, placeMemoryValues, researchReportValues, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
   type AgentRow, type BodyRow, type NoteRow, type PlaceMemoryRow, type RunRow, type SessionRow, type SkillStateRow,
 } from "../schema/copilot.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
@@ -197,16 +197,6 @@ export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
       await on.query(`INSERT INTO copilot_skill_states (workspace_id, person_id, skill_id, state, at) VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT (workspace_id, person_id, skill_id) DO UPDATE SET state = excluded.state, at = excluded.at`, [entry.workspace, entry.person, entry.skill, entry.state, entry.at]);
     },
-    connector: async (on, workspace, id) => one<StoredConnector>((await on.query<BodyRow>(
-      "SELECT body FROM copilot_connectors WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows),
-    connectors: async (on, workspace, filter) => all<StoredConnector>((await on.query<BodyRow>(
-      "SELECT body FROM copilot_connectors WHERE workspace_id = $1 AND ($2::text IS NULL OR kind = $2) ORDER BY updated_at DESC, id",
-      [workspace, filter?.kind ?? null])).rows),
-    async putConnector(on, entry) {
-      await on.query(`INSERT INTO copilot_connectors (workspace_id, id, kind, scope, owner_id, created_at, updated_at, body) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, scope = excluded.scope, owner_id = excluded.owner_id, updated_at = excluded.updated_at, body = excluded.body`, connectorValues(entry));
-    },
-    removeConnector: async (on, workspace, id) => Boolean((await on.query("DELETE FROM copilot_connectors WHERE workspace_id = $1 AND id = $2", [workspace, id])).rowCount),
     gem: async (on, workspace, id) => one<StoredGem>((await on.query<BodyRow>(
       "SELECT body FROM copilot_gems WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows),
     gems: async (on, workspace, scope) => all<StoredGem>((await on.query<BodyRow>(

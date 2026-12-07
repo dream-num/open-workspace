@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
-import type { CopilotGemView, WorkspaceConnectorView } from "@open-workspace/core/workspace-connectors";
+import type { CopilotGemView } from "@open-workspace/core/outside-connections";
 import { capability, useOffered } from "./availability";
+
+interface OfferedConnectorOption {
+  id: string;
+  name: string;
+  kind: string;
+}
 
 interface GemRunAnswer {
   gemId: string;
@@ -10,7 +16,7 @@ interface GemRunAnswer {
   prompt: string;
   answer: string;
   sourcesUsed: string[];
-  citations: { source: string; title: string; excerpt: string }[];
+  citations: { source: string; title: string; excerpt: string; connectionName?: string; operation?: string; sentArguments?: Record<string, unknown> }[];
   notices?: string[];
 }
 
@@ -20,7 +26,7 @@ export function GemsPanel() {
   const t = useT();
   const runOffered = useOffered(capability("copilot.gem.run"));
   const [gems, setGems] = useState<CopilotGemView[]>([]);
-  const [connectors, setConnectors] = useState<WorkspaceConnectorView[]>([]);
+  const [connectors, setConnectors] = useState<OfferedConnectorOption[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
   const [creating, setCreating] = useState(false);
 
@@ -40,7 +46,7 @@ export function GemsPanel() {
     try {
       const [gemRes, connRes] = await Promise.all([
         callCapability<{ gems: CopilotGemView[] }>(capability("copilot.gem.list"), {}),
-        callCapability<{ connectors: WorkspaceConnectorView[] }>(capability("copilot.connector.list"), {}).catch(() => ({ connectors: [] })),
+        callCapability<{ connectors: OfferedConnectorOption[] }>(capability("automation.connector.list"), {}).catch(() => ({ connectors: [] })),
       ]);
       setGems(gemRes.gems);
       setConnectors(connRes.connectors);

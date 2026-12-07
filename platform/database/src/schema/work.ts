@@ -3,6 +3,7 @@ import type { Actor } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { TaskState } from "@open-workspace/core/task";
 import { activityTaskOf } from "@open-workspace/core/agent-activity";
+import type { AgentAttributionKind } from "@open-workspace/server-core/agents";
 import { auditAgentOf, type AuditRecord } from "@open-workspace/server-core/audit";
 import type { IdempotencyEntry } from "@open-workspace/server-core/idempotency";
 import type { RequestKind, RequestState } from "@open-workspace/core/request";
@@ -267,21 +268,60 @@ export interface AuditRow {
 export const auditColumns = "id, workspace_id, at, actor_id, actor, channel, capability, outcome, request_id, correlation_id, task_id, delegation, operation, resource_id, activity_task, operation_id, grant_id, grant_items, agent_id";
 /** How many columns a record is written to. */
 export const auditColumnCount = auditColumns.split(",").length;
+interface PackedAuditAttribution {
+  actedBy?: "person" | "agent";
+  agentKind?: AgentAttributionKind;
+  onBehalfOfUserId?: string;
+  externalService?: string;
+}
+
+type StoredAuditOperation = NonNullable<AuditRecord["operation"]> & { _attribution?: PackedAuditAttribution };
+
+function packAuditOperation(record: AuditRecord): string | null {
+  const attribution: PackedAuditAttribution = {
+    ...(record.actedBy ? { actedBy: record.actedBy } : {}),
+    ...(record.agentKind ? { agentKind: record.agentKind } : {}),
+    ...(record.onBehalfOfUserId ? { onBehalfOfUserId: record.onBehalfOfUserId } : {}),
+    ...(record.externalService ? { externalService: record.externalService } : {}),
+  };
+  const hasAttr = Object.keys(attribution).length > 0;
+  if (!record.operation && !hasAttr) return null;
+  const payload: StoredAuditOperation = {
+    ...(record.operation ?? {}),
+    ...(hasAttr ? { _attribution: attribution } : {}),
+  };
+  return JSON.stringify(payload);
+}
+
 export const auditValues = (record: AuditRecord) => [record.id, record.workspace, record.at, record.actor.id, json(record.actor), record.channel, record.capability,
-  record.outcome, record.requestId, record.correlationId ?? null, record.taskId ?? null, json(record.delegation), json(record.operation), record.operation?.resource?.id ?? null,
+  record.outcome, record.requestId, record.correlationId ?? null, record.taskId ?? null, json(record.delegation), packAuditOperation(record), record.operation?.resource?.id ?? null,
   // A record a module writes itself names no task: it gets the one its request and chain say (AGP-044).
   record.task ?? activityTaskOf(record), record.operationId ?? null,
   // The grant a call was made under: an app's, or the appointment of an agent to a place (AX1).
   record.delegation?.grant ?? record.operation?.appointment ?? null, json(record.grantItems), auditAgentOf(record) ?? null];
-export const auditRow = (row: AuditRow): AuditRecord => ({
-  id: row.id, workspace: row.workspace_id, at: row.at, actor: JSON.parse(row.actor) as Actor, channel: row.channel as AuditRecord["channel"],
-  capability: row.capability, outcome: row.outcome as AuditRecord["outcome"], requestId: row.request_id,
-  ...(row.correlation_id !== null ? { correlationId: row.correlation_id } : {}), ...(row.task_id !== null ? { taskId: row.task_id } : {}),
-  ...(row.activity_task ? { task: row.activity_task } : {}), ...(row.operation_id ? { operationId: row.operation_id } : {}),
-  ...(row.grant_items ? { grantItems: JSON.parse(row.grant_items) as string[] } : {}),
-  ...(row.operation ? { operation: JSON.parse(row.operation) as AuditRecord["operation"] } : {}),
-  ...(row.delegation ? { delegation: JSON.parse(row.delegation) as Delegation } : {}),
-});
+export const auditRow = (row: AuditRow): AuditRecord => {
+  const rawOperation = row.operation ? JSON.parse(row.operation) as StoredAuditOperation : undefined;
+  let attribution: PackedAuditAttribution | undefined;
+  let operation: AuditRecord["operation"];
+  if (rawOperation) {
+    const { _attribution, ...rest } = rawOperation;
+    attribution = _attribution;
+    if (Object.keys(rest).length > 0) operation = rest;
+  }
+  return {
+    id: row.id, workspace: row.workspace_id, at: row.at, actor: JSON.parse(row.actor) as Actor, channel: row.channel as AuditRecord["channel"],
+    capability: row.capability, outcome: row.outcome as AuditRecord["outcome"], requestId: row.request_id,
+    ...(row.correlation_id !== null ? { correlationId: row.correlation_id } : {}), ...(row.task_id !== null ? { taskId: row.task_id } : {}),
+    ...(row.activity_task ? { task: row.activity_task } : {}), ...(row.operation_id ? { operationId: row.operation_id } : {}),
+    ...(row.grant_items ? { grantItems: JSON.parse(row.grant_items) as string[] } : {}),
+    ...(attribution?.actedBy ? { actedBy: attribution.actedBy } : {}),
+    ...(attribution?.agentKind ? { agentKind: attribution.agentKind } : {}),
+    ...(attribution?.onBehalfOfUserId ? { onBehalfOfUserId: attribution.onBehalfOfUserId } : {}),
+    ...(attribution?.externalService ? { externalService: attribution.externalService } : {}),
+    ...(operation ? { operation } : {}),
+    ...(row.delegation ? { delegation: JSON.parse(row.delegation) as Delegation } : {}),
+  };
+};
 
 export interface IdempotencyRow {
   workspace_id: string; actor_id: string; key: string; capability: string; fingerprint: string; state: string; output: string | null; created_at: number; expires_at: number;

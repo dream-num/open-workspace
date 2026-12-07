@@ -371,6 +371,8 @@ export interface OutgoingMessage {
   attachments?: (MailAttachment | { name: string; type: string; bytes: Uint8Array })[];
   /** BP65: marks outbound email as sent or drafted by an AI assistant (adds X-Open-Workspace-AI-Generated header). */
   aiGenerated?: boolean;
+  /** Optional safe outbound attribution headers (e.g. X-Open-Workspace-Acted-By, Auto-Submitted) set when sent by an agent (BP66). */
+  headers?: Record<string, string>;
 }
 
 /** What became of one recipient when a send was submitted. Delivery after that is a delivery record's (E4). */
@@ -552,6 +554,8 @@ export interface OutgoingDraft {
   attachments?: (MailAttachment | { name: string; type: string; bytes: Uint8Array })[];
   /** BP65: marks outbound email draft as sent or drafted by an AI assistant. */
   aiGenerated?: boolean;
+  /** Optional safe outbound attribution headers written into RFC 5322 headers when present (BP66). */
+  headers?: Record<string, string>;
 }
 
 /** Whether a provider answers now, and if not, why, for a person who can do something about it. */

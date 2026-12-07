@@ -24,6 +24,7 @@ import type { AdminScope } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { requestPage } from "@open-workspace/core/request";
+import { auditActorAttribution } from "@open-workspace/server-core/agents";
 import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
@@ -675,8 +676,9 @@ export function startDataSync(options: DataSyncOptions) {
     context: ExecutionContext,
     capabilityId: string,
     outcome: "done" | "forbidden" | "invalid_input" | "rate_limited" | "precondition_failed" | "not_enabled",
-    detail: { resourceType: string; resourceId: string; connection?: string; ending?: string },
+    detail: { resourceType: string; resourceId: string; connection?: string; externalService?: string; ending?: string },
   ) {
+    const attribution = auditActorAttribution(context);
     await audit?.add({
       id: randomUUID(),
       workspace: context.workspace,
@@ -688,9 +690,13 @@ export function startDataSync(options: DataSyncOptions) {
       requestId: context.requestId,
       ...(context.correlationId ? { correlationId: context.correlationId } : {}),
       ...(context.taskId ? { taskId: context.taskId } : {}),
+      ...attribution,
+      ...(detail.externalService ? { externalService: detail.externalService } : {}),
       operation: {
         resource: { workspace: context.workspace, type: detail.resourceType, id: detail.resourceId },
         ...(detail.connection ? { connection: detail.connection } : {}),
+        ...(detail.externalService ? { externalService: detail.externalService } : {}),
+        ...(attribution.onBehalfOfUserId ? { onBehalfOf: attribution.onBehalfOfUserId } : {}),
         ...(detail.ending ? { ending: detail.ending } : {}),
       },
     }).catch(() => undefined);
@@ -945,6 +951,7 @@ export function startDataSync(options: DataSyncOptions) {
           resourceType: "automation.datanode",
           resourceId: node.id,
           connection: connection.id,
+          externalService: `data-sync:${connection.kind}:${connection.name}`,
           ending: `v${version.version}:${result.rows.length}rows`,
         });
         return { node, version, connection, ...result };
@@ -966,12 +973,14 @@ export function startDataSync(options: DataSyncOptions) {
         rules,
         transport: options.transport,
         signal,
+        context,
       });
       await repository.recordDataConnectionUsage(context.workspace, connection.id, now());
       await auditDataEvent(context, input.expectedMode === "write" ? DATA_NODE_WRITE_STEP : DATA_NODE_READ_STEP, "done", {
         resourceType: "automation.datanode",
         resourceId: node.id,
         connection: connection.id,
+        externalService: `data-sync:http:${connection.name}`,
         ending: `v${version.version}:http_${result.status}:${result.rows.length}rows`,
       });
       return { node, version, connection, rows: result.rows, columnNames: result.columnNames, truncated: result.truncated };
@@ -1086,6 +1095,7 @@ export function startDataSync(options: DataSyncOptions) {
           resourceType: "automation.dataconnection",
           resourceId: connection.id,
           connection: connection.id,
+          externalService: `data-sync:${connection.kind}:${connection.name}`,
           ending: `personal:${input.mode}:${result.rows.length}rows`,
         });
         return { connection, ...result };
@@ -1111,12 +1121,14 @@ export function startDataSync(options: DataSyncOptions) {
         rules,
         transport: options.transport,
         signal,
+        context,
       });
       await repository.recordDataConnectionUsage(context.workspace, connection.id, now());
       await auditDataEvent(context, input.mode === "write" ? DATA_NODE_WRITE_STEP : DATA_NODE_READ_STEP, "done", {
         resourceType: "automation.dataconnection",
         resourceId: connection.id,
         connection: connection.id,
+        externalService: `data-sync:http:${connection.name}`,
         ending: `personal:http_${result.status}:${result.rows.length}rows`,
       });
       return { connection, rows: result.rows, columnNames: result.columnNames, truncated: result.truncated };
@@ -2866,6 +2878,7 @@ export function startDataSync(options: DataSyncOptions) {
         workspaceDataDir: options.workspaceDataDir,
         allowedSqliteDirs: options.allowedSqliteDirs,
         transport: options.transport,
+        context,
       });
     }),
 

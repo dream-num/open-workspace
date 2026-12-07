@@ -7,7 +7,7 @@ import { Plus } from "@open-workspace/client-core/ui/icons";
 import { AgentSettings } from "./Agent";
 import { BackgroundWork } from "./BackgroundWork";
 import { BriefingPanel } from "./BriefingPanel";
-import { ConnectorsPanel } from "./ConnectorsPanel";
+import { ConnectionsOverview } from "./ConnectionsOverview";
 import { Conversation } from "./Conversation";
 import { DeckCreator } from "./DeckCreator";
 import { GemsPanel } from "./GemsPanel";
@@ -115,7 +115,7 @@ export default function Page({ app, route }: AppPageProps) {
           {mode === "briefing" && <BriefingPanel/>}
           {mode === "images" && <ImageStudio/>}
           {mode === "decks" && <DeckCreator/>}
-          {mode === "connectors" && <ConnectorsPanel/>}
+          {mode === "connectors" && <ConnectionsOverview/>}
         </>}
       </main>
     </div>

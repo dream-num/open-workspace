@@ -2,7 +2,7 @@ import type { DelegationRepository } from "./delegations-repository.ts";
 import type { AuthorizationDetail, GrantItem } from "@open-workspace/core/grant";
 import type { OrganizationAgentProfile } from "@open-workspace/core/agent-face";
 import type { OrganizationAppGrant } from "@open-workspace/core/developer";
-import type { TaskCredential, User } from "@open-workspace/core/api";
+import type { OAuthClientPolicyRules, TaskCredential, User } from "@open-workspace/core/api";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -225,10 +225,12 @@ export interface AppsRepository {
   putClient(client: AppClient): Promise<void>;
   client(id: string): Promise<AppClient | undefined>;
   /** Every app that has a grant in the organization or a policy there, for its administrators. Service accounts are not apps and are left out. */
-  clientsIn(workspace: string): Promise<{ client: AppClient; policy?: AppPolicy; people: number }[]>;
+  clientsIn(workspace: string): Promise<{ client: AppClient; policy?: AppPolicy; rules?: OAuthClientPolicyRules; people: number }[]>;
   policy(workspace: string, clientId: string): Promise<AppPolicy | undefined>;
-  /** `undefined` takes the organization's word back. */
-  setPolicy(workspace: string, clientId: string, policy: AppPolicy | undefined, by: string, now: number): Promise<void>;
+  /** Organization-enforced rules on an outside client (V.8: audience, allowedToolsets, readOnly, blockedSensitivityLabels). */
+  policyRules(workspace: string, clientId: string): Promise<OAuthClientPolicyRules | undefined>;
+  /** `undefined` takes the organization's word back (when `rules` is also absent, removes the policy row). */
+  setPolicy(workspace: string, clientId: string, policy: AppPolicy | undefined, by: string, now: number, rules?: OAuthClientPolicyRules): Promise<void>;
 
   /** The person's grant to the app in the organization, revoked or not. */
   grantOf(workspace: string, userId: string, clientId: string): Promise<AppGrant | undefined>;

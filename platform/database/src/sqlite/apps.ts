@@ -1,3 +1,4 @@
+import type { OAuthClientPolicyRules } from "@open-workspace/core/api";
 import type { GrantItem } from "@open-workspace/core/grant";
 import type { OrganizationAppGrant } from "@open-workspace/core/developer";
 import type {
@@ -115,7 +116,7 @@ export const pruneUnusedClientsQuery = (placeholder: string) =>
 export const countUnusedClientsQuery = `SELECT COUNT(*) AS count FROM oauth_clients WHERE ${unusedDynamicClientFilter}`;
 
 export const clientsInQuery = (placeholder: string) => `
-  SELECT ${clientColumns}, oauth_client_policies.policy,
+  SELECT ${clientColumns}, oauth_client_policies.policy, oauth_client_policies.rules,
     (SELECT COUNT(*) FROM oauth_grants WHERE oauth_grants.client_id = oauth_clients.id AND oauth_grants.workspace_id = ${placeholder} AND oauth_grants.revoked_at IS NULL) AS people
   FROM oauth_clients LEFT JOIN oauth_client_policies ON oauth_client_policies.client_id = oauth_clients.id AND oauth_client_policies.workspace_id = ${placeholder}
   WHERE (oauth_client_policies.policy IS NOT NULL
@@ -123,7 +124,17 @@ export const clientsInQuery = (placeholder: string) => `
     AND NOT EXISTS (SELECT 1 FROM service_accounts WHERE service_accounts.id = oauth_clients.id)
     AND NOT EXISTS (SELECT 1 FROM sso_apps WHERE sso_apps.id = oauth_clients.id)
   ORDER BY oauth_clients.name, oauth_clients.id`;
-export type ClientsInRow = Joined & { policy: string | null; people: number };
+export type ClientsInRow = Joined & { policy: string | null; rules: string | null; people: number };
+export const parsePolicy = (raw: string | null | undefined): AppPolicy | undefined => raw === "trusted" || raw === "blocked" ? raw : undefined;
+export const parsePolicyRules = (raw: string | null | undefined): OAuthClientPolicyRules | undefined => {
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as OAuthClientPolicyRules;
+    return parsed && typeof parsed === "object" && Object.keys(parsed).length > 0 ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 export type OrganizationGrantRow = { id: string; client_id: string; user_id: string; name: string; scopes: string; created_at: number; used_at: number | null };
 export const organizationGrantOf = (row: OrganizationGrantRow): OrganizationAppGrant => ({
@@ -220,9 +231,9 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
   const ensureTaskClient = database.prepare("INSERT INTO oauth_clients (id, name, redirect_uris, created_at, task_only) VALUES (?, ?, '[]', ?, 1) ON CONFLICT (id) DO NOTHING");
   const client = database.prepare("SELECT id, name, redirect_uris, uri, created_at, task_only FROM oauth_clients WHERE id = ?");
   const clientsIn = database.prepare(clientsInQuery("?1"));
-  const policy = database.prepare("SELECT policy FROM oauth_client_policies WHERE workspace_id = ? AND client_id = ?");
-  const setPolicy = database.prepare(`INSERT INTO oauth_client_policies (workspace_id, client_id, policy, changed_by, changed_at) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT (workspace_id, client_id) DO UPDATE SET policy = excluded.policy, changed_by = excluded.changed_by, changed_at = excluded.changed_at`);
+  const policy = database.prepare("SELECT policy, rules FROM oauth_client_policies WHERE workspace_id = ? AND client_id = ?");
+  const setPolicy = database.prepare(`INSERT INTO oauth_client_policies (workspace_id, client_id, policy, changed_by, changed_at, rules) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, client_id) DO UPDATE SET policy = excluded.policy, changed_by = excluded.changed_by, changed_at = excluded.changed_at, rules = excluded.rules`);
   const dropPolicy = database.prepare("DELETE FROM oauth_client_policies WHERE workspace_id = ? AND client_id = ?");
   const grantOfStatement = database.prepare(`SELECT ${grantColumns} FROM oauth_grants WHERE workspace_id = ? AND user_id = ? AND client_id = ?`);
   const grant = database.prepare(`SELECT ${grantColumns} FROM oauth_grants WHERE id = ?`);
@@ -335,12 +346,16 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     ensureTaskClient: (id, now) => void ensureTaskClient.run(id, id, now),
     putClient: (entry) => void putClient.run(entry.id, entry.name, JSON.stringify(entry.redirectUris), entry.uri ?? null, entry.createdAt),
     client: (id) => { const row = client.get(id) as ClientRow | undefined; return row && clientOf(row); },
-    clientsIn: (workspace) => (clientsIn.all(workspace) as ClientsInRow[]).map((row) => ({
-      client: joinedClient(row), ...(row.policy ? { policy: row.policy as AppPolicy } : {}), people: Number(row.people),
-    })),
-    policy: (workspace, clientId) => (policy.get(workspace, clientId) as { policy: AppPolicy } | undefined)?.policy,
-    setPolicy(workspace, clientId, value, by, now) {
-      if (value) setPolicy.run(workspace, clientId, value, by, now);
+    clientsIn: (workspace) => (clientsIn.all(workspace) as ClientsInRow[]).map((row) => {
+      const p = parsePolicy(row.policy);
+      const r = parsePolicyRules(row.rules);
+      return { client: joinedClient(row), ...(p ? { policy: p } : {}), ...(r ? { rules: r } : {}), people: Number(row.people) };
+    }),
+    policy: (workspace, clientId) => parsePolicy((policy.get(workspace, clientId) as { policy: string } | undefined)?.policy),
+    policyRules: (workspace, clientId) => parsePolicyRules((policy.get(workspace, clientId) as { rules: string | null } | undefined)?.rules),
+    setPolicy(workspace, clientId, value, by, now, rules) {
+      const serialized = rules && Object.keys(rules).length > 0 ? JSON.stringify(rules) : null;
+      if (value || serialized) setPolicy.run(workspace, clientId, value ?? "default", by, now, serialized);
       else dropPolicy.run(workspace, clientId);
     },
     grantOf: (workspace, userId, clientId) => { const row = grantOfStatement.get(workspace, userId, clientId) as GrantRow | undefined; return row && grantOf(row); },

@@ -243,9 +243,18 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
       const files = await Promise.all((message.attachments ?? []).map(async (file) => "bytes" in file ? file : { name: file.name, type: file.type, bytes: await provider.download(workspace, access, file) }));
       const large = files.find((file) => file.bytes.byteLength > ATTACHMENT_LIMIT);
       if (large) throw new WorkspaceError("unsupported", `${large.name} is larger than the 3 MB Microsoft Graph takes in one request; larger files need its upload sessions, which Mail does not use yet. Share it from Drive instead.`);
+      const customMailHeaders = Object.entries(message.headers ?? {})
+        .filter(([name]) => /^x-/i.test(name))
+        .slice(0, 5)
+        .map(([name, value]) => ({ name, value }));
+      const agentHttpHeaders: Record<string, string> = {};
+      for (const [key, value] of Object.entries(message.headers ?? {})) {
+        if (/^X-Open-Workspace-/i.test(key) || /^Auto-Submitted$/i.test(key)) agentHttpHeaders[key] = value;
+      }
       const fields = {
         subject: message.subject, body: { contentType: "Text", content: message.text }, toRecipients: recipients(message.to), ccRecipients: recipients(message.cc), bccRecipients: recipients(message.bcc),
         ...(access.via ? { from: { emailAddress: { address: access.address } } } : {}),
+        ...(customMailHeaders.length ? { internetMessageHeaders: customMailHeaders } : {}),
         singleValueExtendedProperties: [{ id: SEND_PROPERTY, value: message.send }],
       };
       // A reply is made from the message it answers, so that Microsoft 365 keeps the conversation and its headers.
@@ -255,17 +264,17 @@ export function microsoftProvider(credentials: MailCredentials, options: { fetch
         original = (await json<{ value?: GraphMessage[] }>(workspace, access, `${root(access)}/messages?$filter=${filter}&$select=id`, {}, "read").catch(() => ({ value: [] }))).value?.[0]?.id;
       }
       const draft = original
-        ? await json<GraphMessage>(workspace, access, `${root(access)}/messages/${encodeURIComponent(original)}/createReply`, { method: "POST" }, "write in")
-        : await json<GraphMessage>(workspace, access, `${root(access)}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(fields) }, "write in");
+        ? await json<GraphMessage>(workspace, access, `${root(access)}/messages/${encodeURIComponent(original)}/createReply`, { method: "POST", ...(Object.keys(agentHttpHeaders).length ? { headers: agentHttpHeaders } : {}) }, "write in")
+        : await json<GraphMessage>(workspace, access, `${root(access)}/messages`, { method: "POST", headers: { "content-type": "application/json", ...agentHttpHeaders }, body: JSON.stringify(fields) }, "write in");
       try {
-        if (original) await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(draft.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(fields) }, "write in");
+        if (original) await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(draft.id)}`, { method: "PATCH", headers: { "content-type": "application/json", ...agentHttpHeaders }, body: JSON.stringify(fields) }, "write in");
         for (const file of files) {
           await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(draft.id)}/attachments`, {
             method: "POST", headers: { "content-type": "application/json" },
             body: JSON.stringify({ "@odata.type": "#microsoft.graph.fileAttachment", name: file.name, contentType: file.type, contentBytes: Buffer.from(file.bytes).toString("base64") }),
           }, "write in");
         }
-        await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(draft.id)}/send`, { method: "POST" }, "send as");
+        await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(draft.id)}/send`, { method: "POST", ...(Object.keys(agentHttpHeaders).length ? { headers: agentHttpHeaders } : {}) }, "send as");
       } catch (error) {
         // A send refused leaves no draft behind in the mailbox.
         await json(workspace, access, `${root(access)}/messages/${encodeURIComponent(draft.id)}`, { method: "DELETE" }, "change mail in").catch(() => undefined);

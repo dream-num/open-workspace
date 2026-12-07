@@ -178,6 +178,23 @@ export interface Principal {
   via?: Delegation;
 }
 
+/** Per-client rules administrators set on outside OAuth/MCP agents coming into the workspace (V.8; ADR 0080). */
+export interface OAuthClientPolicyRules {
+  /** Who may connect or call through this outside client. Absent or `everyone: true` allows all organization members. */
+  audience?: {
+    everyone?: boolean;
+    users?: string[];
+    groups?: string[];
+    departments?: string[];
+  };
+  /** Toolsets / modules this outside client may list or invoke (e.g. `["drive", "office"]`). Absent or empty allows all. */
+  allowedToolsets?: string[];
+  /** When true, this outside client may only invoke read-only queries (`kind === "query"` & `effect === "none"`); write/admin scopes are stripped. */
+  readOnly?: boolean;
+  /** BP30 sensitivity label IDs or names whose labeled files cannot be read or listed by this outside client. */
+  blockedSensitivityLabels?: string[];
+}
+
 /** An app acting for a person, by the grant they gave it in one organization; or a service account, by its own standing. */
 export interface Delegation {
   /** The app's client id. */
@@ -204,6 +221,10 @@ export interface Delegation {
    * call. The person's choice, cut to the organization's longest from when it started, read afresh at each call.
    */
   trustedUntil?: number;
+  /** Organization-enforced policy rules for this outside client (V.8: audience, allowedToolsets, readOnly, blockedSensitivityLabels). */
+  rules?: OAuthClientPolicyRules;
+  /** Set when the caller is outside the client's configured audience (enforced as 403 forbidden across HTTP and MCP). */
+  audienceRefused?: true;
 }
 
 /**

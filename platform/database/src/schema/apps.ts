@@ -256,4 +256,6 @@ export const appsMigrations: Migration[] = [
   { id: 262, name: "a terminal its person trusts for a while", sqlite: terminalTrusts("INTEGER"), postgres: terminalTrusts("BIGINT") },
   { id: 305, name: "organization agent profiles", sqlite: "ALTER TABLE service_accounts ADD COLUMN agent_profile TEXT;", postgres: "ALTER TABLE service_accounts ADD COLUMN agent_profile TEXT;" },
   { id: 335, name: "agents appointed to one place for a time, and the runs and requests bound to them", sqlite: agentDelegations("INTEGER"), postgres: agentDelegations("BIGINT") },
+  // V.8 (migration 682): per-client outside agent policy rules (audience, allowed toolsets, read-only lock, blocked BP30 sensitivity labels).
+  { id: 682, name: "outside agent client policy rules (V.8)", sqlite: "ALTER TABLE oauth_client_policies ADD COLUMN rules TEXT;", postgres: "ALTER TABLE oauth_client_policies ADD COLUMN rules TEXT;" },
 ];

@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
-import { WORKSPACE_CONNECTOR_PORT, type WorkspaceConnectorService } from "@open-workspace/server-core/workspace-connectors";
+import { OUTSIDE_CONNECTIONS_PORT, type OutsideConnectionsService } from "@open-workspace/server-core/outside-connections";
 import { copilotScenario as onBothDatabases } from "./copilot-testing.ts";
 import { installed } from "./modules.ts";
 import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
@@ -133,7 +133,7 @@ beforeEach(async () => {
 });
 
 async function setupServer(context: TestContext, database: Record<string, string>) {
-  let connectorPort: WorkspaceConnectorService | undefined;
+  let connectorPort: OutsideConnectionsService | undefined;
   const probeModule: ServerModule = {
     manifest: {
       id: "bp29probe",
@@ -141,17 +141,17 @@ async function setupServer(context: TestContext, database: Record<string, string
       platform: PLATFORM_API,
       testing: true,
       requires: [],
-      optional: [{ ...WORKSPACE_CONNECTOR_PORT, lookup: "on-use" }],
+      optional: [{ ...OUTSIDE_CONNECTIONS_PORT, lookup: "on-use" }],
       provides: [],
     },
     start(_runtime, services) {
       return {
         capabilities: [],
-        status: () => ({ ready: Boolean(services.find(WORKSPACE_CONNECTOR_PORT)) }),
+        status: () => ({ ready: Boolean(services.find(OUTSIDE_CONNECTIONS_PORT)) }),
         close: () => {},
         // Capture lazily once all modules have started
         ...(() => {
-          queueMicrotask(() => { connectorPort = services.find(WORKSPACE_CONNECTOR_PORT); });
+          queueMicrotask(() => { connectorPort = services.find(OUTSIDE_CONNECTIONS_PORT); });
           return {};
         })(),
       };
@@ -210,73 +210,77 @@ onBothDatabases("BP29: workspace connectors (CRM + uploaded code + fake GitHub),
   // Turn on Copilot, Speech, Images, and Office generation.
   await turnOnWithDefaults(adaCap, ["copilot.assistant", "copilot.answersAloud", "copilot.images", "office.generation"]);
 
-  // --- COP-BP-AT-01: Generic CRM connector + WORKSPACE_CONNECTOR_PORT + SSRF + zero secret exposure ---
-  const ssrfBlocked = await adaCap("copilot.connector.save", {
-    kind: "crm", name: "Metadata SSRF", protocol: "rest", baseUrl: "https://169.254.169.254/latest",
+  // --- COP-BP-AT-01: Generic CRM connector on X6/X8 + OUTSIDE_CONNECTIONS_PORT + SSRF + zero secret exposure ---
+  // Legacy parallel copilot.connector.* endpoints are removed (V.1 / ADR 0080).
+  assert.equal((await adaCap("copilot.connector.save", {})).status, 404, "Legacy copilot.connector.save must be removed");
+
+  const ssrfBlocked = await adaCap("automation.admin.connector.create", {
+    kind: "http", category: "crm", name: "Metadata SSRF", address: "https://169.254.169.254/latest",
+    crm: { protocol: "rest", baseUrl: "https://169.254.169.254/latest" },
   });
   assert.equal(ssrfBlocked.status, 400, "SSRF link-local metadata address must be refused");
 
-  const nonHttps = await adaCap("copilot.connector.save", {
-    kind: "crm", name: "Plain HTTP", protocol: "rest", baseUrl: "http://crm.example.com/api",
+  const nonHttps = await adaCap("automation.admin.connector.create", {
+    kind: "http", category: "crm", name: "Plain HTTP", address: "http://crm.example.com/api",
+    crm: { protocol: "rest", baseUrl: "http://crm.example.com/api" },
   });
   assert.equal(nonHttps.status, 400, "Non-HTTPS public CRM address must be refused");
 
-  const savedCrm = await adaCap("copilot.connector.save", {
-    kind: "crm",
-    scope: "organization",
+  const savedCrm = await adaCap("automation.admin.connector.create", {
+    kind: "http",
+    category: "crm",
     name: "Acme Generic CRM",
-    vendorLabel: "AcmeCRM",
-    protocol: "rest",
-    baseUrl: fakeCrm.url,
-    lookupPath: "/context/lookup",
-    secret: CRM_TOKEN,
+    address: fakeCrm.url,
+    crm: {
+      protocol: "rest",
+      baseUrl: fakeCrm.url,
+      vendorLabel: "AcmeCRM",
+      lookupPath: "/context/lookup",
+    },
+    audience: { everyone: true },
+    apiKey: CRM_TOKEN,
   });
   assert.equal(savedCrm.status, 200, JSON.stringify(savedCrm.body));
-  const crmId = savedCrm.body.connector.id as string;
-  assert.equal(savedCrm.body.connector.hasSecret, true);
+  const crmId = savedCrm.body.id as string;
   assert.doesNotMatch(JSON.stringify(savedCrm.body), new RegExp(CRM_TOKEN), "Raw secret must never be returned");
 
-  const testedCrm = await adaCap("copilot.connector.test", { id: crmId });
-  assert.equal(testedCrm.status, 200);
-  assert.equal(testedCrm.body.ok, true);
+  const testedCrm = await adaCap("automation.connector.check", { connector: crmId });
+  assert.equal(testedCrm.status, 200, JSON.stringify(testedCrm.body));
+  assert.equal(testedCrm.body.reads, 1);
 
-  const queriedCrmHttp = await adaCap("copilot.connector.query", { connectorId: crmId, email: "dana@acme.example" });
-  assert.equal(queriedCrmHttp.status, 200, JSON.stringify(queriedCrmHttp.body));
-  assert.equal(queriedCrmHttp.body.kind, "crm");
-  assert.equal(queriedCrmHttp.body.crm.contacts[0].name, "Dana Patel");
-  assert.equal(queriedCrmHttp.body.crm.opportunities[0].name, "Acme Q4 Renewal");
-
-  const queriedCrmMcp = await callMcp("copilot_connector_query", { connectorId: crmId, email: "dana@acme.example" }, adaMcp);
-  assert.equal(queriedCrmMcp.isError, false, queriedCrmMcp.text);
-  assert.equal(queriedCrmMcp.body.crm.accounts[0].name, "Acme Corp");
-
-  // Cross-module port verification (`WORKSPACE_CONNECTOR_PORT`) — how Mail (BP24), Chat, Calendar and Docs query CRM.
+  // Cross-module port verification (`OUTSIDE_CONNECTIONS_PORT`) — how Mail (BP24), Copilot, Chat, Calendar and Docs query CRM.
   const connectorPort = getConnectorPort();
-  assert.ok(connectorPort, "WORKSPACE_CONNECTOR_PORT must be registered in the host for other modules");
-  const portLookup = await connectorPort.lookupCrm({
+  assert.ok(connectorPort, "OUTSIDE_CONNECTIONS_PORT must be registered in the host for other modules");
+  const { results: portLookup, citations: portCitations } = await connectorPort.lookupCrm({
     workspace: "default",
     actor: { kind: "person", id: "bob", name: "bob" },
     scopes: ["read"],
     channel: "http",
     requestId: "bp29-port-check",
-  }, { email: "dana@acme.example" });
+  }, { email: "dana@acme.example", userPrompt: "Check dana@acme.example" });
   assert.equal(portLookup.length, 1);
   assert.equal(portLookup[0].contacts[0].email, "dana@acme.example");
+  assert.equal(portLookup[0].contacts[0].name, "Dana Patel");
+  assert.equal(portLookup[0].opportunities[0].name, "Acme Q4 Renewal");
+  assert.equal(portLookup[0].accounts[0].name, "Acme Corp");
+  assert.equal(portCitations[0].connectionName, "Acme Generic CRM");
+  assert.equal(portCitations[0].operation, "lookup");
+  assert.equal(portCitations[0].sentArguments.email, "dana@acme.example");
 
   // --- COP-BP-AT-02: Uploaded local code folder + Fake GitHub connector ---
-  const savedUpload = await adaCap("copilot.connector.save", {
-    kind: "code", scope: "personal", name: "Local Billing Folder", sourceType: "upload",
+  const savedUpload = await adaCap("automation.connector.add", {
+    kind: "code", category: "code", name: "Local Billing Folder", code: { sourceType: "upload" },
   });
   assert.equal(savedUpload.status, 200, JSON.stringify(savedUpload.body));
-  const uploadId = savedUpload.body.connector.id as string;
+  const uploadId = savedUpload.body.id as string;
 
-  const traversalRefused = await adaCap("copilot.connector.upload", {
+  const traversalRefused = await adaCap("automation.connector.code.upload", {
     connectorId: uploadId,
     files: [{ path: "../secrets.env", content: "SECRET=1" }],
   });
   assert.equal(traversalRefused.status, 400, "Path traversal must be rejected");
 
-  const uploaded = await adaCap("copilot.connector.upload", {
+  const uploaded = await adaCap("automation.connector.code.upload", {
     connectorId: uploadId,
     files: [
       { path: "src/pricing.ts", content: "export const SEAT_PRICE = 18;\nexport function annualCost(seats: number) { return seats * SEAT_PRICE * 12; }\n" },
@@ -286,34 +290,55 @@ onBothDatabases("BP29: workspace connectors (CRM + uploaded code + fake GitHub),
   assert.equal(uploaded.status, 200, JSON.stringify(uploaded.body));
   assert.equal(uploaded.body.fileCount, 2);
 
-  const localCodeTest = await adaCap("copilot.connector.test", { id: uploadId });
-  assert.equal(localCodeTest.body.ok, true);
-  const localCodeQuery = await callMcp("copilot_connector_query", { connectorId: uploadId, query: "annualCost" }, adaMcp);
-  assert.equal(localCodeQuery.isError, false, localCodeQuery.text);
-  assert.equal(localCodeQuery.body.code.sourceType, "upload");
-  assert.equal(localCodeQuery.body.code.files[0].path, "src/pricing.ts");
+  const localCodeTest = await adaCap("automation.connector.check", { connector: uploadId });
+  assert.equal(localCodeTest.status, 200, JSON.stringify(localCodeTest.body));
+  assert.equal(localCodeTest.body.reads, 1);
+  const { results: localCodeQuery } = await connectorPort.queryCode({
+    workspace: "default",
+    actor: { kind: "person", id: "ada", name: "ada" },
+    scopes: ["read"],
+    channel: "mcp",
+    requestId: "bp29-code-local",
+  }, { connectionId: uploadId, query: "annualCost", userPrompt: "annualCost" });
+  assert.equal(localCodeQuery.length, 1);
+  assert.equal(localCodeQuery[0].sourceType, "upload");
+  assert.equal(localCodeQuery[0].files[0].path, "src/pricing.ts");
 
   // GitHub connector against fake GitHub server
-  const savedGithub = await adaCap("copilot.connector.save", {
-    kind: "code",
-    scope: "organization",
+  const savedGithub = await adaCap("automation.admin.connector.create", {
+    kind: "http",
+    category: "code",
     name: "Acme Platform Repo",
-    sourceType: "github",
-    baseUrl: fakeGithub.url,
-    repository: "acme/platform",
-    branch: "main",
-    secret: GITHUB_TOKEN,
+    address: fakeGithub.url,
+    code: {
+      sourceType: "github",
+      baseUrl: fakeGithub.url,
+      repository: "acme/platform",
+      branch: "main",
+    },
+    audience: { everyone: true },
+    apiKey: GITHUB_TOKEN,
   });
   assert.equal(savedGithub.status, 200, JSON.stringify(savedGithub.body));
-  const githubId = savedGithub.body.connector.id as string;
+  const githubId = savedGithub.body.id as string;
   assert.doesNotMatch(JSON.stringify(savedGithub.body), new RegExp(GITHUB_TOKEN));
-  assert.equal((await adaCap("copilot.connector.test", { id: githubId })).body.ok, true);
-  const ghSearch = await adaCap("copilot.connector.query", { connectorId: githubId, query: "computeRenewalTotal" });
-  assert.equal(ghSearch.status, 200, JSON.stringify(ghSearch.body));
-  assert.equal(ghSearch.body.code.files[0].path, "src/billing/invoice.ts");
-  const ghFile = await callMcp("copilot_connector_query", { connectorId: githubId, path: "src/billing/invoice.ts" }, adaMcp);
-  assert.equal(ghFile.isError, false, ghFile.text);
-  assert.match(ghFile.body.code.files[0].excerpt, /computeRenewalTotal/);
+  assert.equal((await adaCap("automation.connector.check", { connector: githubId })).body.reads, 1);
+  const { results: ghSearch } = await connectorPort.queryCode({
+    workspace: "default",
+    actor: { kind: "person", id: "ada", name: "ada" },
+    scopes: ["read"],
+    channel: "http",
+    requestId: "bp29-gh-search",
+  }, { connectionId: githubId, query: "computeRenewalTotal", userPrompt: "computeRenewalTotal" });
+  assert.equal(ghSearch[0].files[0].path, "src/billing/invoice.ts");
+  const { results: ghFile } = await connectorPort.queryCode({
+    workspace: "default",
+    actor: { kind: "person", id: "ada", name: "ada" },
+    scopes: ["read"],
+    channel: "mcp",
+    requestId: "bp29-gh-file",
+  }, { connectionId: githubId, path: "src/billing/invoice.ts", userPrompt: "src/billing/invoice.ts" });
+  assert.match(ghFile[0].files[0].excerpt, /computeRenewalTotal/);
 
   // --- COP-BP-AT-03: Reusable specialist assistants (Gems) + strict live file permissions ---
   const privateDoc = await adaCap("office.document.create", {
@@ -483,35 +508,40 @@ onBothDatabases("BP29: workspace connectors (CRM + uploaded code + fake GitHub),
   assert.ok((appsStatus.body.apps as { id: string; connected: boolean }[]).some((a) => a.id === "drive" && a.connected));
 
   // Cross-org isolation: Cara in Org B sees ZERO of Org A's connectors, Gems, reports or briefings.
-  assert.deepEqual((await callHttp("copilot.connector.list", {}, cara)).body.connectors, []);
+  assert.deepEqual((await callHttp("automation.connector.list", {}, cara)).body.connectors, []);
   assert.deepEqual((await callHttp("copilot.gem.list", {}, cara)).body.gems, []);
   assert.deepEqual((await callHttp("copilot.research.list", {}, cara)).body.reports, []);
   assert.deepEqual((await callHttp("copilot.briefing.list", {}, cara)).body.briefings, []);
-  assert.equal((await callHttp("copilot.connector.query", { connectorId: crmId, email: "dana@acme.example" }, cara)).status, 404);
+  assert.equal((await callHttp("automation.connector.check", { connector: crmId }, cara)).status, 404);
   assert.equal((await callHttp("copilot.gem.get", { id: orgGemId }, cara)).status, 404);
 
   // Security & authorization regressions (PR #1173 review):
   // 1. GitHub repository dot/traversal segments are refused.
-  assert.equal((await adaCap("copilot.connector.save", {
-    kind: "code", name: "Traversal Repo", sourceType: "github", baseUrl: fakeGithub.url, repository: "../user",
+  assert.equal((await adaCap("automation.admin.connector.create", {
+    kind: "http", category: "code", name: "Traversal Repo", address: fakeGithub.url,
+    code: { sourceType: "github", baseUrl: fakeGithub.url, repository: "../user" },
   })).status, 400, "GitHub traversal repository must be refused");
-  assert.equal((await adaCap("copilot.connector.save", {
-    kind: "code", name: "Dot Repo", sourceType: "github", baseUrl: fakeGithub.url, repository: "owner/..",
+  assert.equal((await adaCap("automation.admin.connector.create", {
+    kind: "http", category: "code", name: "Dot Repo", address: fakeGithub.url,
+    code: { sourceType: "github", baseUrl: fakeGithub.url, repository: "owner/.." },
   })).status, 400, "GitHub dot-dot repo segment must be refused");
 
   // 2. Reserved/invalid authHeader and control characters in secret are refused.
-  assert.equal((await adaCap("copilot.connector.save", {
-    kind: "crm", name: "Bad Header", protocol: "rest", baseUrl: fakeCrm.url, authHeader: "Host", secret: "tok",
+  assert.equal((await adaCap("automation.admin.connector.create", {
+    kind: "http", category: "crm", name: "Bad Header", address: fakeCrm.url,
+    crm: { protocol: "rest", baseUrl: fakeCrm.url, authHeader: "Host" }, apiKey: "tok",
   })).status, 400, "Reserved HTTP header Host must be refused");
-  assert.equal((await adaCap("copilot.connector.save", {
-    kind: "crm", name: "Bad Header Chars", protocol: "rest", baseUrl: fakeCrm.url, authHeader: "X-Bad: val", secret: "tok",
+  assert.equal((await adaCap("automation.admin.connector.create", {
+    kind: "http", category: "crm", name: "Bad Header Chars", address: fakeCrm.url,
+    crm: { protocol: "rest", baseUrl: fakeCrm.url, authHeader: "X-Bad: val" }, apiKey: "tok",
   })).status, 400, "Invalid characters in authHeader must be refused");
-  assert.equal((await adaCap("copilot.connector.save", {
-    kind: "crm", name: "CRLF Secret", protocol: "rest", baseUrl: fakeCrm.url, secret: "tok\r\nX-Injected: 1",
+  assert.equal((await adaCap("automation.admin.connector.create", {
+    kind: "http", category: "crm", name: "CRLF Secret", address: fakeCrm.url,
+    crm: { protocol: "rest", baseUrl: fakeCrm.url }, apiKey: "tok\r\nX-Injected: 1",
   })).status, 400, "CRLF characters in secret must be refused");
 
   // 3. Binary NUL bytes in uploaded code files are refused.
-  assert.equal((await adaCap("copilot.connector.upload", {
+  assert.equal((await adaCap("automation.connector.code.upload", {
     connectorId: uploadId,
     files: [{ path: "src/bin.ts", content: "const x = '\u0000';" }],
   })).status, 400, "NUL bytes in code upload must be refused");
@@ -522,11 +552,11 @@ onBothDatabases("BP29: workspace connectors (CRM + uploaded code + fake GitHub),
   assert.equal(readOnlyBriefing.status, 403, "Read-only token must be refused on copilot.briefing.daily");
 
   // 5. Regular member Bob cannot create/mutate/delete org connectors/Gems or Ada's personal connectors/Gems.
-  assert.equal((await callHttp("copilot.connector.save", {
-    kind: "code", scope: "organization", name: "Bob Org Conn", sourceType: "upload",
+  assert.equal((await callHttp("automation.admin.connector.create", {
+    kind: "code", category: "code", name: "Bob Org Conn", code: { sourceType: "upload" },
   }, bob)).status, 403, "Regular member cannot create org connector");
-  assert.equal((await callHttp("copilot.connector.delete", { id: crmId }, bob)).status, 404, "Regular member cannot delete org connector");
-  assert.equal((await callHttp("copilot.connector.delete", { id: uploadId }, bob)).status, 404, "Regular member cannot delete Ada's personal connector");
+  assert.equal((await callHttp("automation.connector.delete", { id: crmId }, bob)).status, 404, "Regular member cannot delete org connector");
+  assert.equal((await callHttp("automation.connector.delete", { id: uploadId }, bob)).status, 404, "Regular member cannot delete Ada's personal connector");
   assert.equal((await callHttp("copilot.gem.create", {
     name: "Bob Org Gem", instructions: "Not allowed", scope: "organization",
   }, bob)).status, 403, "Regular member cannot create org Gem");
@@ -535,7 +565,7 @@ onBothDatabases("BP29: workspace connectors (CRM + uploaded code + fake GitHub),
   assert.equal((await callHttp("copilot.gem.update", { id: personalGemId, name: "Hijacked" }, bob)).status, 404, "Regular member cannot update Ada's personal Gem");
   assert.equal((await callHttp("copilot.gem.delete", { id: personalGemId }, bob)).status, 404, "Regular member cannot delete Ada's personal Gem");
 
-  // --- BP29: Ordinary copilot.run.start from Docs, Calendar & Chat can list & query CRM + Code connectors ---
+  // --- BP29 + V.2: Ordinary copilot.run.start from Docs, Calendar & Chat calls unified X8 CRM + Code operations ---
   const scriptModel = async (responses: object[]) => {
     await fetch(`http://127.0.0.1:${stub.port}/stub/script`, {
       method: "POST",
@@ -563,10 +593,9 @@ onBothDatabases("BP29: workspace connectors (CRM + uploaded code + fake GitHub),
     providerId: `${moduleId}.surface`,
   });
 
-  // 1) From Docs (`office`): invokes copilot.connector.list + CRM copilot.connector.query
+  // 1) From Docs (`office`): invokes unified X8 CRM operation (`acme_generic_crm__lookup`)
   await scriptModel([
-    { toolCalls: [{ name: "copilot_connector_list", arguments: {} }] },
-    { toolCalls: [{ name: "copilot_connector_query", arguments: { connectorId: crmId, email: "dana@acme.example" } }] },
+    { toolCalls: [{ name: "acme_generic_crm__lookup", arguments: { email: "dana@acme.example" } }] },
     { text: "Docs run verified Acme Corp renewal ($120,000) via CRM connector." },
   ]);
   const docsRunStart = await adaCap("copilot.run.start", {
@@ -577,12 +606,11 @@ onBothDatabases("BP29: workspace connectors (CRM + uploaded code + fake GitHub),
   const docsRun = await waitRunDone(docsRunStart.body.id as string, ada);
   assert.equal(docsRun.state, "done", JSON.stringify(docsRun));
   const docsCaps = (docsRun.steps as { capability: string; outcome: string }[]).map((s) => `${s.capability}:${s.outcome}`);
-  assert.ok(docsCaps.includes("copilot.connector.list:done"), `Docs run must call copilot.connector.list: ${docsCaps.join(", ")}`);
-  assert.ok(docsCaps.includes("copilot.connector.query:done"), `Docs run must call copilot.connector.query: ${docsCaps.join(", ")}`);
+  assert.ok(docsCaps.includes("automation.connection.read:done"), `Docs run must call automation.connection.read: ${docsCaps.join(", ")}`);
 
-  // 2) From Calendar (`calendar`): invokes CRM connector for attendee preparation
+  // 2) From Calendar (`calendar`): invokes X8 CRM operation for attendee preparation
   await scriptModel([
-    { toolCalls: [{ name: "copilot_connector_query", arguments: { connectorId: crmId, email: "dana@acme.example" } }] },
+    { toolCalls: [{ name: "acme_generic_crm__lookup", arguments: { email: "dana@acme.example" } }] },
     { text: "Calendar prep found Dana Patel (VP Operations) at Acme Corp." },
   ]);
   const calRunStart = await adaCap("copilot.run.start", {
@@ -593,13 +621,13 @@ onBothDatabases("BP29: workspace connectors (CRM + uploaded code + fake GitHub),
   const calRun = await waitRunDone(calRunStart.body.id as string, ada);
   assert.equal(calRun.state, "done", JSON.stringify(calRun));
   assert.ok(
-    (calRun.steps as { capability: string; outcome: string }[]).some((s) => s.capability === "copilot.connector.query" && s.outcome === "done"),
-    `Calendar run must execute CRM connector query: ${JSON.stringify(calRun.steps)}`,
+    (calRun.steps as { capability: string; outcome: string }[]).some((s) => s.capability === "automation.connection.read" && s.outcome === "done"),
+    `Calendar run must execute X8 CRM read: ${JSON.stringify(calRun.steps)}`,
   );
 
-  // 3) From Chat (`chat`): invokes Code connector (`uploadId`) for code context
+  // 3) From Chat (`chat`): invokes X8 Code operation (`local_billing_folder__query`) for code context
   await scriptModel([
-    { toolCalls: [{ name: "copilot_connector_query", arguments: { connectorId: uploadId, query: "annualCost" } }] },
+    { toolCalls: [{ name: "local_billing_folder__query", arguments: { query: "annualCost" } }] },
     { text: "Chat run checked src/pricing.ts: annualCost multiplies seats * 18 * 12." },
   ]);
   const chatRunStart = await adaCap("copilot.run.start", {
@@ -610,25 +638,24 @@ onBothDatabases("BP29: workspace connectors (CRM + uploaded code + fake GitHub),
   const chatRun = await waitRunDone(chatRunStart.body.id as string, ada);
   assert.equal(chatRun.state, "done", JSON.stringify(chatRun));
   assert.ok(
-    (chatRun.steps as { capability: string; outcome: string }[]).some((s) => s.capability === "copilot.connector.query" && s.outcome === "done"),
-    `Chat run must execute Code connector query: ${JSON.stringify(chatRun.steps)}`,
+    (chatRun.steps as { capability: string; outcome: string }[]).some((s) => s.capability === "automation.connection.read" && s.outcome === "done"),
+    `Chat run must execute X8 Code read: ${JSON.stringify(chatRun.steps)}`,
   );
 
-  // Also verify MAX_TOOLS=128 priority headroom: office_sheet_write is STILL offered alongside connector tools on a Sheets run!
+  // Also verify MAX_TOOLS=128 priority headroom: office_sheet_write is STILL offered alongside unified X8 outside tools!
   const stubReqs = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string; tools?: string[] }[];
-  const officeChatReq = stubReqs.find((r) => r.path === "/v1/chat/completions" && r.tools?.includes("copilot_connector_query") && r.tools?.includes("office_sheet_write"));
-  assert.ok(officeChatReq, "Office Copilot run must keep office_sheet_write alongside copilot_connector_query under MAX_TOOLS=128");
+  const officeChatReq = stubReqs.find((r) => r.path === "/v1/chat/completions" && r.tools?.includes("acme_generic_crm__lookup") && r.tools?.includes("office_sheet_write"));
+  assert.ok(officeChatReq, "Office Copilot run must keep office_sheet_write alongside unified X8 connector tools under MAX_TOOLS=128");
 
   // --- COP-BP-AT-09: Update & delete + declared events ---
   assert.equal((await adaCap("copilot.gem.update", { id: personalGemId, description: "Updated specialist" })).status, 200);
   assert.equal((await adaCap("copilot.gem.delete", { id: personalGemId })).body.deleted, true);
-  assert.equal((await adaCap("copilot.connector.delete", { id: uploadId })).body.deleted, true);
+  assert.equal((await adaCap("automation.connector.delete", { id: uploadId })).body.removed, uploadId);
 
   const eventList = (await adaCap("workspace.event.list", { limit: 100 })).body as { events?: { type: string }[] } | { type: string }[];
   const types = new Set((Array.isArray(eventList) ? eventList : eventList.events ?? []).map((e) => e.type));
   for (const expected of [
-    "copilot.connector.saved",
-    "copilot.connector.deleted",
+    "automation.connector.changed",
     "copilot.gem.created",
     "copilot.gem.updated",
     "copilot.gem.deleted",

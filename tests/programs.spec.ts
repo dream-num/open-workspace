@@ -108,7 +108,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_connection_list",
     // A person's connections to outside MCP servers, and the calls through them their Copilot and agent make (X8).
     "automation_connection_operations", "automation_connection_read", "automation_connection_write",
-    "automation_connector_add", "automation_connector_change", "automation_connector_check", "automation_connector_connect", "automation_connector_delete",
+    "automation_connector_add", "automation_connector_change", "automation_connector_check", "automation_connector_code_upload", "automation_connector_connect", "automation_connector_delete",
     "automation_connector_disconnect", "automation_connector_finish", "automation_connector_list",
     // Three-layer data sync connections, published nodes, schema drift & freshness (BP52; admin node/grant/template/oversight tools follow workspace.mcpAdministration).
     "automation_dataconnection_personal_policy", "automation_dataconnection_list", "automation_dataconnection_create",
@@ -271,8 +271,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
     // Place-scoped memory per meeting series and per Chat space (AX3; AGH-015, AGH-016), strictly apart from personal memory.
     "copilot_place_memory_list", "copilot_place_memory_get", "copilot_place_memory_add", "copilot_place_memory_update", "copilot_place_memory_forget", "copilot_place_memory_clear",
-    // Workspace connectors, Gems, research report history, daily briefings, and connected apps overview (BP29; model-gated tools appear once configured).
-    "copilot_connector_list", "copilot_connector_save", "copilot_connector_upload", "copilot_connector_delete", "copilot_connector_test", "copilot_connector_query",
+    // Gems, research report history, daily briefings, and connected apps overview (BP29; outside connectors consolidated onto X6/X8 in BP66/ADR 0080).
     "copilot_gem_list", "copilot_gem_get", "copilot_gem_create", "copilot_gem_update", "copilot_gem_delete",
     "copilot_research_get", "copilot_research_list",
     "copilot_briefing_daily", "copilot_briefing_list",

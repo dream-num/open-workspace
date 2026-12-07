@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
-import type { DailyBriefingView } from "@open-workspace/core/workspace-connectors";
+import type { DailyBriefingView } from "@open-workspace/core/outside-connections";
 import { capability } from "./availability";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);

@@ -79,6 +79,14 @@ select.ad-input { padding-inline-end: 36px; }
 .ad-family-tab:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
 .ad-family-tab.active { border-color: var(--ow-color-primary); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .ad-audit-meta { margin-top: 2px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.ad-actor-cell { display: flex; flex-direction: column; gap: 4px; }
+.ad-actor-badges { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.ad-actor-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: var(--ow-radius-pill); font-size: var(--ow-font-size-11); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); white-space: nowrap; }
+.ad-actor-badge.person { background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
+.ad-actor-badge.agent { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ad-actor-badge.system { background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-muted); }
+.ad-actor-badge.kind { background: var(--ow-color-tertiary-container); color: var(--ow-color-on-tertiary-container); }
+.ad-service-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: var(--ow-radius-pill); border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-regular) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-mono); white-space: nowrap; }
 .ad-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; max-width: 1040px; }
 .ad-filters .ad-input { flex: 1; max-width: 320px; }
 /* The audit's filters (ENT-015): labelled fields that wrap, after Reporting › Audit and investigation's search row. */

@@ -4,19 +4,23 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
 import {
-  isWorkspaceConnectorScope,
+  copilotScopes,
+  isCopilotScope,
   MAX_GEM_DESCRIPTION,
   MAX_GEM_INSTRUCTIONS,
   MAX_GEM_NAME,
   MAX_GEM_SOURCES,
-  workspaceConnectorScopes,
+  type CodeContextResult,
   type CopilotGemView,
-} from "@open-workspace/core/workspace-connectors";
+  type CrmContextResult,
+  type OutsideSearchItem,
+} from "@open-workspace/core/outside-connections";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { FileLabelsPort } from "@open-workspace/server-core/data-sync";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
-import type { WorkspaceConnectorService } from "@open-workspace/server-core/workspace-connectors";
+import type { OutsideConnectionsService } from "@open-workspace/server-core/outside-connections";
 import type { CopilotRepository, StoredGem } from "./repository.ts";
 import { CHAT_USE } from "./runs.ts";
 
@@ -41,7 +45,7 @@ export const gemEvents: EventDefinition[] = [
       required: ["gemId", "scope", "name"],
       properties: {
         gemId: { type: "string", description: "Gem identifier." },
-        scope: { type: "string", enum: [...workspaceConnectorScopes], description: "Visibility scope." },
+        scope: { type: "string", enum: [...copilotScopes], description: "Visibility scope." },
         name: { type: "string", description: "Gem name." },
       },
     },
@@ -55,7 +59,7 @@ export const gemEvents: EventDefinition[] = [
       required: ["gemId", "scope", "name", "version"],
       properties: {
         gemId: { type: "string", description: "Gem identifier." },
-        scope: { type: "string", enum: [...workspaceConnectorScopes], description: "Visibility scope." },
+        scope: { type: "string", enum: [...copilotScopes], description: "Visibility scope." },
         name: { type: "string", description: "Gem name." },
         version: { type: "integer", description: "New Gem version." },
       },
@@ -70,7 +74,7 @@ export const gemEvents: EventDefinition[] = [
       required: ["gemId", "scope"],
       properties: {
         gemId: { type: "string", description: "Deleted Gem identifier." },
-        scope: { type: "string", enum: [...workspaceConnectorScopes], description: "Visibility scope." },
+        scope: { type: "string", enum: [...copilotScopes], description: "Visibility scope." },
       },
     },
   },
@@ -82,7 +86,7 @@ const gemViewSchema: JsonSchema = {
   properties: {
     id: { type: "string" },
     workspace: { type: "string" },
-    scope: { type: "string", enum: [...workspaceConnectorScopes] },
+    scope: { type: "string", enum: [...copilotScopes] },
     ownerId: { type: "string" },
     ownerName: { type: "string" },
     name: { type: "string" },
@@ -126,12 +130,13 @@ export interface GemsOptions {
   repository: CopilotRepository;
   models: ModelService;
   documents?: Documents;
-  connectors: WorkspaceConnectorService;
+  fileLabels?: FileLabelsPort;
+  connectors?: () => OutsideConnectionsService | undefined;
   events?: Events;
 }
 
 export function createGems(options: GemsOptions): { capabilities: Capability[]; events: EventDefinition[] } {
-  const { repository, models, documents, connectors, events } = options;
+  const { repository, models, documents, fileLabels, connectors, events } = options;
 
   async function verifySourceFiles(fileIds: string[], context: ExecutionContext): Promise<{ id: string; name: string; excerpt: string }[]> {
     if (!fileIds.length) return [];
@@ -171,7 +176,7 @@ export function createGems(options: GemsOptions): { capabilities: Capability[]; 
         type: "object",
         additionalProperties: false,
         properties: {
-          scope: { type: "string", enum: [...workspaceConnectorScopes], description: "Optional filter by scope: personal or organization." },
+          scope: { type: "string", enum: [...copilotScopes], description: "Optional filter by scope: personal or organization." },
         },
       },
       output: {
@@ -241,7 +246,7 @@ export function createGems(options: GemsOptions): { capabilities: Capability[]; 
           name: { type: "string", minLength: 1, maxLength: MAX_GEM_NAME, description: "Name of the specialist assistant." },
           description: { type: "string", maxLength: MAX_GEM_DESCRIPTION, description: "Short summary of the assistant's specialty." },
           instructions: { type: "string", minLength: 1, maxLength: MAX_GEM_INSTRUCTIONS, description: "Custom system instructions guiding how the Gem responds." },
-          scope: { type: "string", enum: [...workspaceConnectorScopes], description: "personal (default) or organization (administrators only)." },
+          scope: { type: "string", enum: [...copilotScopes], description: "personal (default) or organization (administrators only)." },
           sourceFiles: { type: "array", maxItems: MAX_GEM_SOURCES, items: { type: "string" }, description: "Drive file IDs attached as knowledge sources." },
           connectorIds: { type: "array", maxItems: MAX_GEM_SOURCES, items: { type: "string" }, description: "Workspace connector IDs bound to this Gem." },
           apps: { type: "array", maxItems: 12, items: { type: "string" }, description: "Connected workspace app IDs for this Gem (e.g. drive, office, calendar, mail, chat)." },
@@ -254,7 +259,7 @@ export function createGems(options: GemsOptions): { capabilities: Capability[]; 
       },
     }, async (input, context) => {
         const scope = input.scope ?? "personal";
-        if (!isWorkspaceConnectorScope(scope)) throw new WorkspaceError("invalid_input", "Gem scope must be personal or organization.");
+        if (!isCopilotScope(scope)) throw new WorkspaceError("invalid_input", "Gem scope must be personal or organization.");
         if (scope === "organization" && !isAdmin(context)) {
           throw new WorkspaceError("forbidden", "Only organization administrators can create organization-shared Gems.");
         }
@@ -427,6 +432,13 @@ export function createGems(options: GemsOptions): { capabilities: Capability[]; 
                 source: { type: "string" },
                 title: { type: "string" },
                 excerpt: { type: "string" },
+                connectionId: { type: "string" },
+                connectionName: { type: "string" },
+                operation: { type: "string" },
+                sentArguments: { type: "object" },
+                outsideOrg: { type: "boolean" },
+                injectionFlagged: { type: "boolean" },
+                requiresDetailReview: { type: "boolean" },
               },
             },
           },
@@ -443,39 +455,85 @@ export function createGems(options: GemsOptions): { capabilities: Capability[]; 
 
         // Strict permission check on EVERY attached Drive file BEFORE calling any model.
         const files = await verifySourceFiles(gem.sourceFiles, context);
-        const citations: { source: string; title: string; excerpt: string }[] = [];
+        const citations: {
+          source: string; title: string; excerpt: string;
+          connectionId?: string; connectionName?: string; operation?: string;
+          sentArguments?: Record<string, unknown>; outsideOrg?: boolean; injectionFlagged?: boolean; requiresDetailReview?: boolean;
+        }[] = [];
         const sourcesUsed: string[] = [];
         const contextBlocks: string[] = [];
+        const labeledContentSnippets: string[] = [];
+        const workspaceTitles: string[] = [];
+        const workspaceExcerpts: string[] = [];
 
         for (const file of files) {
           sourcesUsed.push(`drive:${file.id}`);
           citations.push({ source: "drive", title: file.name, excerpt: file.excerpt.slice(0, 240) || file.name });
           contextBlocks.push(`Drive source "${file.name}" (${file.id}):\n${file.excerpt || "(no text preview)"}`);
+          let hasLabel = false;
+          if (fileLabels?.fileLabels) {
+            try {
+              hasLabel = (await fileLabels.fileLabels(context.workspace, file.id)).length > 0;
+            } catch {
+              // Fail closed: unverifiable label status treats file content as labeled so it cannot leak outside.
+              hasLabel = true;
+            }
+          }
+          if (hasLabel) labeledContentSnippets.push(file.name, file.excerpt);
+          else {
+            workspaceTitles.push(file.name);
+            if (file.excerpt) workspaceExcerpts.push(file.excerpt);
+          }
         }
 
-        for (const connectorId of gem.connectorIds) {
-          try {
-            const result = await connectors.query(context, { connectorId, query: prompt, limit: 5 });
-            if (result.kind === "crm") {
-              sourcesUsed.push(`crm:${connectorId}`);
-              const summary = [
-                ...result.crm.contacts.map((c) => `Contact ${c.name}${c.email ? ` <${c.email}>` : ""}${c.accountName ? ` (${c.accountName})` : ""}`),
-                ...result.crm.accounts.map((a) => `Account ${a.name}${a.stage ? ` [${a.stage}]` : ""}`),
-                ...result.crm.opportunities.map((o) => `Opportunity ${o.name} (${o.stage}${o.amount !== undefined ? `, ${o.amount}` : ""})`),
-              ].join("; ");
-              if (summary) {
-                citations.push({ source: "crm", title: result.crm.connectorName, excerpt: summary.slice(0, 240) });
-                contextBlocks.push(`CRM context (${result.crm.connectorName}):\n${summary}`);
+        const port = connectors?.();
+        if (port) {
+          const dlp = { userPrompt: prompt, labeledContentSnippets, workspaceTitles, workspaceExcerpts };
+          for (const connectorId of gem.connectorIds) {
+            try {
+              const res = await port.read(context, { connectionId: connectorId, arguments: { query: prompt, limit: 5 }, ...dlp });
+              const meta = res.citation;
+              const citeMeta = {
+                connectionId: meta.connectionId,
+                connectionName: meta.connectionName,
+                operation: meta.operation,
+                sentArguments: meta.sentArguments,
+                outsideOrg: true as const,
+                ...(meta.injectionFlagged ? { injectionFlagged: true, requiresDetailReview: true } : {}),
+              };
+              const data = res.data as Partial<CrmContextResult & CodeContextResult> | OutsideSearchItem[];
+              if (Array.isArray(data)) {
+                sourcesUsed.push(`search:${connectorId}`);
+                for (const item of data.slice(0, 4)) {
+                  citations.push({ source: `search:${meta.connectionName}`, title: item.title, excerpt: item.snippet.slice(0, 240), ...citeMeta });
+                  contextBlocks.push(`External search (${meta.connectionName} · ${meta.operation}): ${item.title} — ${item.snippet.slice(0, 600)}`);
+                }
+              } else if (data && Array.isArray(data.contacts)) {
+                sourcesUsed.push(`crm:${connectorId}`);
+                const summary = [
+                  ...(data.contacts ?? []).map((c) => `Contact ${c.name}${c.email ? ` <${c.email}>` : ""}${c.accountName ? ` (${c.accountName})` : ""}`),
+                  ...(data.accounts ?? []).map((a) => `Account ${a.name}${a.stage ? ` [${a.stage}]` : ""}`),
+                  ...(data.opportunities ?? []).map((o) => `Opportunity ${o.name} (${o.stage}${o.amount !== undefined ? `, ${o.amount}` : ""})`),
+                ].join("; ");
+                if (summary) {
+                  citations.push({ source: "crm", title: meta.connectionName, excerpt: summary.slice(0, 240), ...citeMeta });
+                  contextBlocks.push(`CRM context (${meta.connectionName}):\n${summary}`);
+                }
+              } else if (data && Array.isArray(data.files)) {
+                sourcesUsed.push(`code:${connectorId}`);
+                for (const match of data.files.slice(0, 3)) {
+                  citations.push({ source: "code", title: `${meta.connectionName}:${match.path}`, excerpt: match.excerpt.slice(0, 240), ...citeMeta });
+                  contextBlocks.push(`Code file ${match.path} (${meta.connectionName}):\n${match.excerpt.slice(0, 1200)}`);
+                }
+              } else {
+                sourcesUsed.push(`connection:${connectorId}`);
+                const snippet = (typeof res.data === "string" ? res.data : JSON.stringify(res.data ?? "")).slice(0, 240);
+                citations.push({ source: `connection:${meta.connectionName}`, title: `${meta.connectionName} · ${meta.operation}`, excerpt: snippet, ...citeMeta });
+                contextBlocks.push(`External connection (${meta.connectionName} · ${meta.operation}):\n${snippet}`);
               }
-            } else {
-              sourcesUsed.push(`code:${connectorId}`);
-              for (const match of result.code.files.slice(0, 3)) {
-                citations.push({ source: "code", title: `${result.code.connectorName}:${match.path}`, excerpt: match.excerpt.slice(0, 240) });
-                contextBlocks.push(`Code file ${match.path} (${result.code.connectorName}):\n${match.excerpt.slice(0, 1200)}`);
-              }
+            } catch {
+              // Skip unreachable, disabled, or DLP-refused bound connector cleanly.
             }
-          } catch {
-            // Skip unreachable or disabled bound connector cleanly rather than leaking errors from other scopes.
           }
         }
 

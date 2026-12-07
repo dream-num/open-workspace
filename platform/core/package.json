@@ -123,6 +123,6 @@
     "./transport": "./src/transport.ts",
     "./trusted-domains": "./src/trusted-domains.ts",
     "./wake-name": "./src/wake-name.ts",
-    "./workspace-connectors": "./src/workspace-connectors.ts"
+    "./outside-connections": "./src/outside-connections.ts"
   }
 }

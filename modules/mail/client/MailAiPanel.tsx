@@ -9,7 +9,7 @@ import { mailApi } from "./api";
 /*
  * Mail AI Side Panel (BP24; MAI-002, MAI-005):
  * - Thread & mailbox Q&A with grounded citations linked directly to readable emails
- * - Live CRM contact, account, opportunity & activity context via BP29 WORKSPACE_CONNECTOR_PORT
+ * - Live CRM contact, account, opportunity & activity context via unified X6/X8 OUTSIDE_CONNECTIONS_PORT
  * - Clear disabled-with-reason banner when Mail AI assistant is disabled/unconfigured and clear guidance when no CRM connector exists
  */
 

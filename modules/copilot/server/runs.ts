@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { toolName, type Availability, type CatalogEntry, type Channel, type JsonSchema } from "@open-workspace/core/capability";
 import { CALLS, OPERATIONS, outsideSource, outsideTools, requireMentionConnector, type OutsideTool } from "./connections.ts";
 import { DATA_NODE_CALLS, dataNodeTools } from "./data-nodes.ts";
-import type { DataNodesPort } from "@open-workspace/server-core/data-sync";
+import type { DataNodesPort, FileLabelsPort } from "@open-workspace/server-core/data-sync";
 import type { AgentActor, ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
@@ -30,13 +30,13 @@ import { agentCall, type AgentDecision } from "@open-workspace/server-core/agent
 import type { AgentRunRequest, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import { attachOutsideDlp } from "@open-workspace/server-core/outside-connections";
 import { administratorsOwnAgent, askFirst, fingerprintOf, inOwnConversation, isInOwnConversation, withinPlan, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Requests } from "@open-workspace/server-core/requests";
 import { PLAN_ACTS_MAX, requestPage, type RequestRef, type RequestState } from "@open-workspace/core/request";
 import type { Identity } from "@open-workspace/server-core/identity";
 import type { Events } from "@open-workspace/server-core/events";
 import type { LearningCapturePort, LearningGovernancePort } from "@open-workspace/server-core/learning";
-import type { WorkspaceConnectorService } from "@open-workspace/server-core/workspace-connectors";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
@@ -109,11 +109,6 @@ function mentionsCalendar(prompt: string): boolean {
 }
 function mentionsForms(prompt: string): boolean {
   return /\b(?:forms?|surveys?|questionnaires?|quizzes?|quiz)\b|\u8868\u5355|\u95ee\u5377|\u6d4b\u9a8c/iu.test(prompt);
-}
-/** Read-only workspace connector tools offered across every app's Copilot runs (BP29; COP-BP-001, COP-BP-002). */
-const CONNECTOR_TOOLS = new Set(["copilot.connector.list", "copilot.connector.query"]);
-function mentionsConnectors(prompt: string): boolean {
-  return /\b(?:crm|connectors?|accounts?|customers?|contacts?|opportunit(?:y|ies)|deals?|pipeline|renewal|salesforce|hubspot|codebase|code|repos?|repositor(?:y|ies)|github|source\s+files?)\b|\u5ba2\u6237|\u5546\u673a|\u4ee3\u7801|\u4ed3\u5e93|\u8fde\u63a5\u5668/iu.test(prompt);
 }
 /** How much of a tool's answer the model reads, in characters. */
 const TOOL_TEXT = 16_000;
@@ -220,6 +215,13 @@ interface Live {
     Partial<Pick<ReturnType<typeof referencedDocuments>, "captureDocument"> & Pick<ReturnType<typeof selectedSlide>, "omitReadSummary">>;
   /** The business calendar its frame names, for reading what the person says while it works (G8). */
   calendar?: BusinessCalendarRules;
+  /** Drive file IDs read by tools during this live run (V.4 mid-run outbound DLP). */
+  readFileIds?: Set<string>;
+  /** Returned text snippets from BP30-labeled files read mid-run (V.4). */
+  readLabeledSnippets?: string[];
+  /** Unlabeled workspace titles and excerpts read mid-run (V.4 outboundWorkspaceContent). */
+  readTitles?: Set<string>;
+  readExcerpts?: string[];
 }
 
 type MeetingTurn = { run: string; generation: number; callId: string; meetingId: string };
@@ -244,7 +246,6 @@ export interface RunsOptions {
   provider: AgentProvider;
   learningCapture?: LearningCapturePort;
   learningGovernance?: () => LearningGovernancePort | undefined;
-  workspaceConnectors?: Pick<WorkspaceConnectorService, "list">;
   contexts: Contexts;
   profiles: Profiles;
   events?: Events;
@@ -260,6 +261,8 @@ export interface RunsOptions {
   audienceAnswers?: () => Pick<AudienceAnswers, "search"> | undefined;
   /** Optional Drive lookup for naming already audience-approved files in spoken citations (MA6; AGH-151). */
   documents?: Pick<Documents, "entry">;
+  /** Optional BP30 sensitivity labels port for mid-run outbound DLP capture (V.4). */
+  fileLabels?: Pick<FileLabelsPort, "fileLabels">;
   /** Place-scoped memory (AX3): loaded ONLY for shared runs of that specific place, never for personal runs. */
   placeMemory?: PlaceMemoryService;
   /** Published data sync nodes (BP52 section 4.2): discovered and executed under caller permissions. */
@@ -529,7 +532,118 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // The calls through connections are offered one operation at a time, never as the bare capability (X8).
     // Administration is offered only in a conversation with its person there and then, never in a mention's task or
     // a flow's step, whatever the organization allows over MCP (section 13.1 of the agent permissions).
-    return live.mention?.connector !== undefined ? [] : catalog.filter((entry) => entry.channels.includes("mcp") && entry.channels.includes(channel) && entry.availability.state === "ready" && (entry.module !== "copilot" || CONNECTOR_TOOLS.has(entry.id)) && !CALLS.has(entry.id) && entry.id !== OPERATIONS && !(options.dataNodes?.() && DATA_NODE_CALLS.has(entry.id)) && (live.conversation === true || entry.administrative !== true) && keep(entry));
+    return live.mention?.connector !== undefined ? [] : catalog.filter((entry) => entry.channels.includes("mcp") && entry.channels.includes(channel) && entry.availability.state === "ready" && entry.module !== "copilot" && !CALLS.has(entry.id) && entry.id !== OPERATIONS && !(options.dataNodes?.() && DATA_NODE_CALLS.has(entry.id)) && (live.conversation === true || entry.administrative !== true) && keep(entry));
+  }
+
+  const WORKSPACE_FILE_MODULES = new Set(["drive", "office", "knowledge", "sites"]);
+  /**
+   * Captures Drive file IDs, titles, excerpts, and BP30-labeled text snippets returned by any workspace tool
+   * during a live run so subsequent outside connector calls cannot exfiltrate mid-run reads (Requirement V.4).
+   */
+  async function recordMidRunWorkspaceRead(live: Live, entry: CatalogEntry, input: unknown, output: unknown): Promise<void> {
+    const foundFileIds = new Set<string>();
+    const foundTitles: string[] = [];
+    const foundTexts: string[] = [];
+    const inFileModule = WORKSPACE_FILE_MODULES.has(entry.module);
+
+    if (input && typeof input === "object" && !Array.isArray(input)) {
+      const rec = input as Record<string, unknown>;
+      const fields = inFileModule
+        ? ["id", "file", "fileId", "document", "documentId", "sourceId", "sourceFileId"]
+        : ["fileId", "documentId", "sourceFileId"];
+      for (const field of fields) {
+        if (typeof rec[field] === "string" && rec[field].trim()) foundFileIds.add(rec[field].trim());
+      }
+      for (const listField of ["files", "sourceFiles", "fileIds"]) {
+        if (Array.isArray(rec[listField])) {
+          for (const item of rec[listField] as unknown[]) {
+            if (typeof item === "string" && item.trim()) foundFileIds.add(item.trim());
+          }
+        }
+      }
+    }
+
+    const walkOutput = (node: unknown, depth: number) => {
+      if (node == null || depth > 4) return;
+      if (typeof node === "string") {
+        if (inFileModule && node.trim().length >= 8 && foundTexts.length < 20) {
+          foundTexts.push(node.trim().slice(0, 4000));
+        }
+        return;
+      }
+      if (typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const item of node.slice(0, 50)) walkOutput(item, depth + 1);
+        return;
+      }
+      const rec = node as Record<string, unknown>;
+      if (typeof rec.fileId === "string" && rec.fileId.trim()) foundFileIds.add(rec.fileId.trim());
+      if (typeof rec.documentId === "string" && rec.documentId.trim()) foundFileIds.add(rec.documentId.trim());
+      if (typeof rec.sourceId === "string" && rec.sourceType === "drive" && rec.sourceId.trim()) foundFileIds.add(rec.sourceId.trim());
+      const res = rec.resource && typeof rec.resource === "object" && !Array.isArray(rec.resource)
+        ? rec.resource as { type?: unknown; id?: unknown }
+        : undefined;
+      if (res && (res.type === FILE_RESOURCE || res.type === FILE_RESOURCE_TYPE || res.type === "drive.folder") && typeof res.id === "string" && res.id.trim()) {
+        foundFileIds.add(res.id.trim());
+      }
+      if (inFileModule && typeof rec.id === "string" && rec.id.trim()) {
+        foundFileIds.add(rec.id.trim());
+      }
+      if (inFileModule) {
+        for (const titleKey of ["name", "title"]) {
+          if (typeof rec[titleKey] === "string" && rec[titleKey].trim().length >= 4 && foundTitles.length < 30) {
+            foundTitles.push(rec[titleKey].trim().slice(0, 300));
+          }
+        }
+        for (const textKey of ["text", "content", "body", "snippet", "excerpt", "markdown"]) {
+          if (typeof rec[textKey] === "string" && rec[textKey].trim().length >= 8 && foundTexts.length < 20) {
+            foundTexts.push(rec[textKey].trim().slice(0, 4000));
+          }
+        }
+      }
+      for (const childKey of ["files", "items", "results", "passages", "documents", "data"]) {
+        if (rec[childKey] && typeof rec[childKey] === "object") walkOutput(rec[childKey], depth + 1);
+      }
+    };
+    walkOutput(output, 0);
+
+    if (foundFileIds.size) {
+      live.readFileIds ??= new Set<string>();
+      for (const id of foundFileIds) live.readFileIds.add(id);
+    }
+    let anyLabeled = false;
+    if (foundFileIds.size && options.fileLabels?.fileLabels) {
+      for (const fileId of foundFileIds) {
+        try {
+          const attached = await options.fileLabels.fileLabels(live.record.workspace, fileId);
+          if (attached.length > 0) {
+            anyLabeled = true;
+            break;
+          }
+        } catch {
+          // Fail closed: treat unverifiable file as potentially labeled so returned text is captured.
+          anyLabeled = true;
+          break;
+        }
+      }
+    }
+    if (anyLabeled && foundTexts.length) {
+      live.readLabeledSnippets ??= [];
+      for (const text of foundTexts) {
+        if (live.readLabeledSnippets.length < 40) live.readLabeledSnippets.push(text);
+      }
+    } else {
+      if (foundTitles.length) {
+        live.readTitles ??= new Set<string>();
+        for (const title of foundTitles) live.readTitles.add(title);
+      }
+      if (foundTexts.length) {
+        live.readExcerpts ??= [];
+        for (const text of foundTexts) {
+          if (live.readExcerpts.length < 40) live.readExcerpts.push(text);
+        }
+      }
+    }
   }
 
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
@@ -549,10 +663,6 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const mailPriority = mentionsMail(live.record.prompt) ? 1 : mentionsMail(previousPrompt) ? 2 : undefined;
     const calendarPriority = mentionsCalendar(live.record.prompt) ? 1 : mentionsCalendar(previousPrompt) ? 2 : undefined;
     const formsPriority = mentionsForms(live.record.prompt) ? 1 : mentionsForms(previousPrompt) ? 2 : undefined;
-    const connectorPriority = mentionsConnectors(live.record.prompt) ? 1 : mentionsConnectors(previousPrompt) ? 2 : undefined;
-    const hasEnabledConnectors = !live.setup && !live.bounded && !live.flowProposal && !live.shared && !connector && !sources && options.workspaceConnectors
-      ? (await options.workspaceConnectors.list(acting(live)).catch(() => [])).some((item) => item.enabled)
-      : false;
     const searching = /\b(?:find|search|locate|look\s+(?:up|for))\b|[\u627e\u67e5\u641c]|[\u68c0\u6aa2]\u7d22/iu.test(live.record.prompt);
     const searchFiles = searching && /\b(?:drive|files?|documents?)\b|\u6587[\u4ef6\u6863\u6a94]|\u6a94\u6848/iu.test(live.record.prompt);
     const searchChat = searching && /\b(?:chats?|messages?|threads?|conversations?)\b|\u804a\u5929|[\u5bf9\u5c0d][\u8bdd\u8a71]|\u6d88\u606f|\u8a0a\u606f/iu.test(live.record.prompt);
@@ -579,12 +689,6 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const crowded = offered.length > room;
     const first = (entry: CatalogEntry) => {
       if (entry.administrative) return named(entry) ? 4 : 5;
-      if (CONNECTOR_TOOLS.has(entry.id)) {
-        if (!crowded) return 2;
-        if (connectorPriority) return connectorPriority;
-        if (hasEnabledConnectors) return 2;
-        return 4;
-      }
       if (entry.id === "workspace.skills.get" || entry.module === module) return 0;
       if (crowded && documentKinds.length && entry.module === "office" &&
           (entry.id === "office.document.create" || documentKinds.includes(entry.id.split(".")[1]))) return 1;
@@ -617,8 +721,24 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           const key = entry.id === live.flowProposal?.save ? "save-flow-draft" : call;
           // A run started under an appointment keeps its mark on each of its own calls: the mark lives under a symbol
           // that no copy field by field carries, and without it a delegation covers nothing (docs/design/agent-host.md, section 5).
-          const called: ExecutionContext = carryAppointment(live.base, { ...acting(live), idempotencyKey: `copilot.run:${live.record.id}:${key}`,
+          const baseCalled: ExecutionContext = carryAppointment(live.base, { ...acting(live), idempotencyKey: `copilot.run:${live.record.id}:${key}`,
             ...(sources && as?.selected && { privateSource: selectedAccount(sources, as.selected) }) });
+          const rawResources = live.record.context && "resources" in live.record.context && Array.isArray(live.record.context.resources)
+            ? live.record.context.resources
+            : [];
+          const contextFileIds = rawResources
+            .filter((res) => res.type === FILE_RESOURCE || res.type === FILE_RESOURCE_TYPE)
+            .map((res) => res.id);
+          const allSourceFileIds = [...new Set([...contextFileIds, ...(live.readFileIds ?? [])])];
+          const called: ExecutionContext = CALLS.has(entry.id)
+            ? attachOutsideDlp(baseCalled, {
+                userPrompt: live.record.prompt,
+                ...(allSourceFileIds.length ? { sourceFileIds: allSourceFileIds } : {}),
+                ...(live.readLabeledSnippets?.length ? { labeledContentSnippets: live.readLabeledSnippets } : {}),
+                ...(live.readTitles?.size ? { workspaceTitles: [...live.readTitles] } : {}),
+                ...(live.readExcerpts?.length ? { workspaceExcerpts: live.readExcerpts } : {}),
+              })
+            : baseCalled;
           const input = sources && entry.id === sourceSearch ? scopedQuery(sources, supplied)
             : live.flowProposal?.input(entry.id) ?? (live.bounded ? live.bounded.check(entry.id, supplied as Record<string, unknown>) : supplied);
           if (live.setup) checkSetupCall(entry.id, input as Record<string, unknown>, live.setup);
@@ -673,6 +793,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           }
           const made = live.flowProposal?.record(entry.id, output, live.record.workspace) ?? (entry.kind === "command" ? fileIn(output, live.record.workspace) : undefined);
           if (made && !live.record.artifacts.some((ref) => ref.id === made.id)) live.record.artifacts.push(made);
+          // V.4 mid-run DLP tracking: record any Drive file IDs, titles, and text returned by workspace tools
+          // so a Confidential/Restricted file read on turn N cannot be exfiltrated via an outside connector on turn N+1.
+          if (!CALLS.has(entry.id)) {
+            await recordMidRunWorkspaceRead(live, entry, input, output);
+          }
           // What the agent did on its own is noted for its person's activity, with why it acted (WSA-013).
           if (live.background && entry.effect !== "none") {
             await options.work?.record(live.base, { capability: entry.id, effect: entry.effect, outcome: "done", source: live.background.source, run: live.record.id, request, input, output }).catch(() => undefined);

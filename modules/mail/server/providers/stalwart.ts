@@ -791,6 +791,12 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       const borrowed = shared ? (message.attachments ?? []).filter((file): file is MailAttachment => !("bytes" in file)).map((file) => file.blobId) : [];
       if (borrowed.length) await jmap(own, [["Blob/copy", { fromAccountId: where.accountId, accountId: where.own, blobIds: borrowed }, "b"]]);
       await options.authorize?.();
+      const jmapExtraHeaders: Record<string, string> = {};
+      for (const [name, value] of Object.entries(message.headers ?? {})) {
+        if (/^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(name)) {
+          jmapExtraHeaders[`header:${name}:asText`] = value.replace(/[\r\n\u0000]/g, " ").trim();
+        }
+      }
       const responses = await jmap(own, [
         ["Email/set", { accountId: where.own, create: { draft: {
           mailboxIds: { [drafts]: true }, keywords: { $draft: true, $seen: true },
@@ -799,6 +805,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
           subject: message.subject, messageId: [bareId(message.messageId)],
           ...(message.aiGenerated ? { "header:X-Open-Workspace-AI-Generated:asText": "true" } : {}),
           ...(message.inReplyTo ? { inReplyTo: [bareId(message.inReplyTo)] } : {}), ...(message.references?.length ? { references: message.references.map(bareId) } : {}),
+          ...jmapExtraHeaders,
           bodyValues: { body: { value: message.text }, ...(message.html ? { html: { value: message.html } } : {}) },
           textBody: [{ partId: "body", type: "text/plain" }],
           ...(message.html ? { htmlBody: [{ partId: "html", type: "text/html" }] } : {}),

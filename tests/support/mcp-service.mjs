@@ -62,7 +62,7 @@ const idToken = (user) => [Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" 
 export function createMcpService() {
   let state;
   const reset = () => {
-    state = { tools: initialTools(), codes: new Map(), access: new Map(), refresh: new Map(), approval: new Set(), answers: new Map(), calls: [], revoked: [], tasks: [] };
+    state = { tools: initialTools(), codes: new Map(), access: new Map(), refresh: new Map(), approval: new Set(), answers: new Map(), calls: [], requests: [], revoked: [], tasks: [] };
   };
   reset();
   let base = "";
@@ -76,14 +76,14 @@ export function createMcpService() {
     return match ? state.access.get(match[1])?.user : undefined;
   };
 
-  function mcpServer(user) {
+  function mcpServer(user, requestHeaders = {}) {
     const server = new Server({ name: "sales-stand-in", version: "1.0.0" }, { capabilities: { tools: {} } });
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: state.tools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.input, ...(tool.readOnly ? { annotations: { readOnlyHint: true } } : {}) })),
+      tools: state.tools.map((tool) => ({ name: tool.name, ...(tool.title ? { title: tool.title } : {}), description: tool.description, inputSchema: tool.input, ...(tool.readOnly ? { annotations: { readOnlyHint: true } } : {}) })),
     }));
     server.setRequestHandler(CallToolRequestSchema, async (request) => {
-      const { name, arguments: args = {} } = request.params;
-      state.calls.push({ tool: name, user, arguments: args });
+      const { name, arguments: args = {}, _meta: meta } = request.params;
+      state.calls.push({ tool: name, user, arguments: args, headers: { ...requestHeaders }, ...(meta ? { meta } : {}) });
       const tool = state.tools.find((entry) => entry.name === name);
       if (!tool) return { isError: true, content: [{ type: "text", text: `No tool ${name}.` }] };
       const instead = state.answers.get(name);
@@ -124,7 +124,8 @@ export function createMcpService() {
     if (request.headers.authorization && !user) {
       return json(response, 401, { error: "invalid_token" }, { "www-authenticate": `Bearer error="invalid_token", resource_metadata="${base}/.well-known/oauth-protected-resource"` });
     }
-    const server = mcpServer(user);
+    state.requests.push({ path: "/mcp", methods: messages.map((m) => m?.method).filter(Boolean), headers: { ...request.headers } });
+    const server = mcpServer(user, request.headers);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     response.on("close", () => { void transport.close(); void server.close(); });
     await server.connect(transport);
@@ -135,6 +136,7 @@ export function createMcpService() {
     const url = new URL(request.url ?? "/", base);
     const path = url.pathname;
     if (path === "/api/opportunities" && request.method === "GET") {
+      state.requests.push({ path, method: request.method, headers: { ...request.headers } });
       const user = userOf(request);
       if (!user) return json(response, 401, { error: "sign in" });
       const id = url.searchParams.get("id");
@@ -243,6 +245,7 @@ export function createMcpService() {
       return json(response, 200, { tool });
     }
     if (path === "/stub/calls") return json(response, 200, state.calls);
+    if (path === "/stub/requests") return json(response, 200, state.requests);
     if (path === "/stub/tasks") return json(response, 200, state.tasks);
     if (path === "/stub/revoked") return json(response, 200, state.revoked);
     if (path === "/stub/reset" && request.method === "POST") { reset(); return json(response, 200, { reset: true }); }

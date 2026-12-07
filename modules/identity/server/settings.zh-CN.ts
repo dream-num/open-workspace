@@ -30,4 +30,8 @@ export default {
     label: "邮件中的恢复链接的有效时间",
     description: "通过邮件发送的、用于重新进入账号的链接的有效分钟数。链接只能使用一次。",
   },
+  "identity.scim.ownsDepartmentTree": {
+    label: "由 SCIM 管理部门树",
+    description: "在存在有效 SCIM 2.0 同步令牌的情况下启用后，入站 SCIM 同步将接管组织部门树，管理员手动创建、修改、移动或归档部门将被拒绝。",
+  },
 } satisfies Record<string, SettingTranslation>;

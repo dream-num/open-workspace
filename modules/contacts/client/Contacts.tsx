@@ -66,6 +66,7 @@ export default function Contacts({ app, route }: AppPageProps) {
   const [externalPage, setExternalPage] = useState<ExternalPage>({ contacts: [] });
   const [directoryData, setDirectoryData] = useState<DirectoryBrowseResult>({ entries: [], departments: [], groups: [], directoryRestricted: false });
   const [dirDepartmentId, setDirDepartmentId] = useState("");
+  const [dirIncludeDescendants, setDirIncludeDescendants] = useState(true);
   const [dirGroupId, setDirGroupId] = useState("");
   const [duplicatePairs, setDuplicatePairs] = useState<DuplicatePair[]>([]);
 
@@ -139,7 +140,7 @@ export default function Contacts({ app, route }: AppPageProps) {
       } else if (section === "directory") {
         void callCapability<DirectoryBrowseResult>("contacts.directory.list", {
           ...(query ? { query } : {}),
-          ...(dirDepartmentId ? { departmentId: dirDepartmentId } : {}),
+          ...(dirDepartmentId ? { departmentId: dirDepartmentId, includeDescendants: dirIncludeDescendants } : {}),
           ...(dirGroupId ? { groupId: dirGroupId } : {}),
         }).then(result => {
           if (request === nextPage.current) { setDirectoryData(result); setLoading(false); }
@@ -155,7 +156,7 @@ export default function Contacts({ app, route }: AppPageProps) {
       }
     }, 120);
     return () => { window.clearTimeout(timer); nextPage.current++; };
-  }, [section, activeLabelId, query, dirDepartmentId, dirGroupId, refresh]);
+  }, [section, activeLabelId, query, dirDepartmentId, dirIncludeDescendants, dirGroupId, refresh]);
 
   useEffect(() => {
     let current = true;
@@ -471,6 +472,16 @@ export default function Contacts({ app, route }: AppPageProps) {
                   {directoryData.departments.map(dept => <option key={dept.id} value={dept.id}>{dept.displayPath}</option>)}
                 </select>
               </label>
+              {dirDepartmentId && (
+                <label className="ct-inline-check">
+                  <input
+                    type="checkbox"
+                    checked={dirIncludeDescendants}
+                    onChange={e => setDirIncludeDescendants(e.target.checked)}
+                  />
+                  <span>{t("contacts.directory.includeDescendants")}</span>
+                </label>
+              )}
               <label>{t("contacts.directory.group")}
                 <select aria-label={t("contacts.directory.group")} value={dirGroupId} onChange={e => setDirGroupId(e.target.value)}>
                   <option value="">{t("contacts.directory.allGroups")}</option>

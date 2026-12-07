@@ -4,6 +4,7 @@ import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
+import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, ChevronDown, ChevronUp, Copy, Hand, Lock, Mic, MicOff, PhoneOff, Presentation as PresentationIcon, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
@@ -798,14 +799,20 @@ function People({ snapshot, meeting, host, may, agentState, hosting, onFloorChan
       <form className="mp-external-invite" onSubmit={inviteExternal} data-testid="external-invite-form">
         <label className="mp-external-label" htmlFor="mp-external-email"><UserPlus size={18}/>{t("meet.people.inviteExternal")}</label>
         <div className="mp-external-row">
-          <input
-            id="mp-external-email"
-            type="email"
+          <PeoplePicker
+            inputId="mp-external-email"
             value={inviteEmail}
-            onChange={(event) => setInviteEmail(event.target.value)}
+            onValueChange={setInviteEmail}
+            label={t("meet.people.externalEmailPlaceholder")}
             placeholder={t("meet.people.externalEmailPlaceholder")}
-            aria-label={t("meet.people.externalEmailPlaceholder")}
+            kinds={["person"]}
+            includeContacts
+            showSourceBadge
             disabled={inviting}
+            onPick={(entry) => {
+              const target = entry.email ?? entry.emails?.[0] ?? "";
+              if (target) setInviteEmail(target);
+            }}
           />
           <button type="submit" disabled={inviting || !inviteEmail.trim()}>{t("meet.people.inviteSend")}</button>
         </div>

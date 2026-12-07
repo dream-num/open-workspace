@@ -16,7 +16,7 @@ import { pickLocalized, useLocale, useT, type Locale } from "@open-workspace/cli
 import { errorText } from "@open-workspace/client-core/shell";
 import { askSecretary, provideAdminSurface } from "@open-workspace/client-core/surface";
 import { ArrowLeft, House, Lock, Menu, Sparkles } from "@open-workspace/client-core/ui/icons";
-import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf } from "./console";
+import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf, settingsPageOf } from "./console";
 import { IncidentsSummary } from "./incidents";
 import { SetupList } from "./setup-list";
 import OntologyMappings, { type OntologyFocusRequest } from "./ontology-mappings";
@@ -555,7 +555,8 @@ function OrganizationConsole({ app, route }: AppPageProps) {
     ? `${label(setting, locale)} ${description(setting, locale)} ${setting.key}`.toLowerCase().includes(words)
     : settingGroup(setting.module) === settingGroup(module) && !minuteFallbacks.has(setting.key));
   // `#/admin/p/<id>` is a page of the console's own or a module's; `#/admin/<module>` a module's settings.
-  const pageId = module === "p" ? route.split("/")[3] ?? "" : "";
+  const rawPageId = module === "p" ? route.split("/")[3] ?? "" : "";
+  const pageId = rawPageId === legacyChatOverviewPageId ? settingsPageOf("chat") : rawPageId;
   const routeDeptId = pageId === departmentPageId ? departmentFromRoute(route) : undefined;
   const routeGroupId = pageId === groupPageId ? groupFromRoute(route) : undefined;
   useEffect(() => provideAdminSurface({
@@ -657,6 +658,8 @@ const departmentPath = "/admin/p/organization.units";
 const departmentPageId = departmentPath.slice("/admin/p/".length);
 const orgChartPath = "/admin/p/organization.orgchart";
 const orgChartPageId = orgChartPath.slice("/admin/p/".length);
+const legacyChatOverviewPath = "/admin/p/chat.overview";
+const legacyChatOverviewPageId = legacyChatOverviewPath.slice("/admin/p/".length);
 const rolesPageId = "console.roles";
 const auditPageId = "console.audit";
 const alertsPageId = "console.alerts";

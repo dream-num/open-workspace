@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { OWN_ACCOUNTS } from "@open-workspace/core/accounts";
 import { useSession } from "@open-workspace/client-core/account";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
@@ -7,6 +7,7 @@ import { provideAdminSurface } from "@open-workspace/client-core/surface";
 import { forgetCards } from "@open-workspace/client-core/people/directory";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { MailPlus, PenLine, UserMinus } from "@open-workspace/client-core/ui/icons";
+import { departmentCapabilities, type Department } from "@open-workspace/core/departments";
 import { peopleCapabilities } from "@open-workspace/core/people";
 import type { DirectoryAttributeDefinition, DirectoryAttributeValue, SeatOverview } from "@open-workspace/core/directory-admin";
 import { workspaceRoles, type Invitation, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
@@ -24,6 +25,7 @@ export default function Users() {
   const reader = useReader();
   const refusal = useRefusal();
   const members = useAnswer<Member[]>("organization.member.list");
+  const departments = useAnswer<{ departments: Department[] }>("organization.department.list");
   const seats = useAnswer<SeatOverview>("organization.seats.get");
   const customAttrs = useAnswer<DirectoryAttributeDefinition[]>("organization.directory.attribute.list");
   const invitations = useAnswer<Invitation[]>(reader.administers ? "organization.invitation.list" : undefined);
@@ -31,7 +33,29 @@ export default function Users() {
   const [removing, setRemoving] = useState<Member>();
   const [reading, setReading] = useState<Member>();
   const [profiling, setProfiling] = useState<Member>();
+  const [assigningManager, setAssigningManager] = useState<Member>();
+  const [managerFilter, setManagerFilter] = useState<"all" | "no_manager">("all");
   const [failure, setFailure] = useState("");
+  const activeDepartments = useMemo(
+    () => (departments.answer?.departments ?? []).filter((d) => d.state === "active"),
+    [departments.answer],
+  );
+  const departmentPaths = useMemo(
+    () => new Map(activeDepartments.map((d) => [d.id, d.displayPath ?? `/${d.name}`])),
+    [activeDepartments],
+  );
+  const membersById = useMemo(
+    () => new Map((members.answer ?? []).map((m) => [m.userId, m])),
+    [members.answer],
+  );
+  const noManagerMembers = useMemo(
+    () => (members.answer ?? []).filter((m) => m.state === "active" && m.role !== "guest" && !m.managerId),
+    [members.answer],
+  );
+  const visibleMembers = useMemo(
+    () => managerFilter === "no_manager" ? noManagerMembers : (members.answer ?? []),
+    [managerFilter, noManagerMembers, members.answer],
+  );
   const usersHref = "#/admin/p/organization.users";
   useEffect(() => provideAdminSurface({
     app: "admin",
@@ -78,15 +102,27 @@ export default function Users() {
       </div>
     </div>}
     {!members.answer && !members.failure && <p className="ad-message" role="status">{t("organization.loading")}</p>}
-    {members.answer && <table className="ad-table og-table" aria-label={t("organization.users.title")}>
+    {members.answer && <div className="og-inline" role="group" aria-label={t("organization.users.filterByManager")}>
+      <button type="button" className={`ad-button${managerFilter === "all" ? " primary" : ""}`} onClick={() => setManagerFilter("all")}>
+        {t("organization.users.filterAll", { count: members.answer.length })}
+      </button>
+      <button type="button" className={`ad-button${managerFilter === "no_manager" ? " primary" : ""}`} onClick={() => setManagerFilter("no_manager")}>
+        {t("organization.users.filterNoManager", { count: noManagerMembers.length })}
+      </button>
+    </div>}
+    {members.answer && (visibleMembers.length === 0
+      ? <p className="ad-message">{t("organization.users.noneMatching")}</p>
+      : <table className="ad-table og-table" aria-label={t("organization.users.title")}>
       <thead><tr>
         <th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.role")}</th>
+        <th>{t("organization.departments.manager")}</th>
         <th>{t("organization.status")}</th><th>{t("organization.joined")}</th>{reader.administers && <th><span className="og-hidden">{t("organization.actions")}</span></th>}
       </tr></thead>
-      <tbody>{members.answer.map((member) => {
+      <tbody>{visibleMembers.map((member) => {
         const self = member.userId === reader.id;
         // An administrator leaves owners to the owners.
         const locked = !reader.owner && member.role === "owner";
+        const manager = member.managerId ? membersById.get(member.managerId) : undefined;
         return <tr key={member.userId} className={member.state === "suspended" ? "og-suspended" : undefined}>
           <td><span className="og-person"><Avatar user={{ id: member.userId, name: member.name, picture: member.picture }} size={32}/>
             <span><PersonName id={member.userId} entry={member}/>{self && <em>{t("organization.you")}</em>}
@@ -101,9 +137,21 @@ export default function Users() {
               {offered.map((role) => <option key={role} value={role}>{roleName(role)}</option>)}
             </select>
             : roleName(member.role)}</td>
+          <td>
+            {manager
+              ? <PersonName id={manager.userId} entry={{ name: manager.name }}/>
+              : member.role === "guest"
+                ? "—"
+                : <span className="og-dept-badge">{t("organization.departments.noManager")}</span>}
+          </td>
           <td><span className={`ad-status og-${member.state}`}>{t(`organization.state.${member.state}`)}</span></td>
           <td>{date(member.joinedAt)}</td>
           {reader.administers && <td className="og-row-actions">
+            {member.state === "active" && member.role !== "guest" && !locked && (
+              <button type="button" className="ad-button" onClick={() => setAssigningManager(member)}>
+                {t("organization.users.assignManager")}
+              </button>
+            )}
             <button type="button" className="ad-button" onClick={() => setProfiling(member)}>{t("organization.users.directoryProfile")}</button>
             {!locked && !self && <>
             <button type="button" className="ad-button" onClick={() => change(member, { state: member.state === "active" ? "suspended" : "active" })}>
@@ -114,23 +162,25 @@ export default function Users() {
           </>}</td>}
         </tr>;
       })}</tbody>
-    </table>}
+    </table>)}
 
     {reader.administers && <section className="og-section">
       <h2>{t("organization.invitations.title")}</h2>
       <Failure text={invitations.failure}/>
       {pending.length === 0 ? <p className="ad-message">{t("organization.invitations.none")}</p>
         : <table className="ad-table og-table" aria-label={t("organization.invitations.title")}>
-          <thead><tr><th>{t("organization.email")}</th><th>{t("organization.role")}</th><th>{t("organization.invitations.sent")}</th>
+          <thead><tr><th>{t("organization.email")}</th><th>{t("organization.role")}</th>{activeDepartments.length > 0 && <th>{t("organization.departments.primaryDepartment")}</th>}<th>{t("organization.invitations.sent")}</th>
             <th>{t("organization.invitations.ends")}</th><th><span className="og-hidden">{t("organization.actions")}</span></th></tr></thead>
           <tbody>{pending.map((invitation) => <tr key={invitation.id}>
-            <td>{invitation.email}</td><td>{roleName(invitation.role)}</td><td>{date(invitation.createdAt)}</td><td>{date(invitation.expiresAt)}</td>
+            <td>{invitation.email}</td><td>{roleName(invitation.role)}</td>
+            {activeDepartments.length > 0 && <td>{invitation.primaryDepartmentId ? (departmentPaths.get(invitation.primaryDepartmentId) ?? invitation.primaryDepartmentId) : "—"}</td>}
+            <td>{date(invitation.createdAt)}</td><td>{date(invitation.expiresAt)}</td>
             <td className="og-row-actions"><button type="button" className="ad-button" onClick={() => revoke(invitation)}>{t("organization.invitations.revoke")}</button></td>
           </tr>)}</tbody>
         </table>}
     </section>}
 
-    {inviting && <Invite roles={offered} own={own} onClose={() => setInviting(false)} onDone={(link) => {
+    {inviting && <Invite roles={offered} departments={activeDepartments} own={own} onClose={() => setInviting(false)} onDone={(link) => {
       invitations.reload();
       if (link) setShown({ title: t("organization.users.inviteLinkTitle"), lead: t("organization.users.inviteLinkLead"), link });
     }}/>}
@@ -141,27 +191,72 @@ export default function Users() {
       <button type="button" className="text-button" onClick={() => void navigator.clipboard?.writeText(shown.link)}>{t("organization.users.copyLink")}</button>
     </FormDialog>}
     {reading && <Reading member={reading} self={reading.userId === reader.id} onClose={() => setReading(undefined)} onDone={() => { forgetCards(); members.reload(); }}/>}
+    {assigningManager && <AssignManagerDialog member={assigningManager} members={members.answer ?? []} onClose={() => setAssigningManager(undefined)} onDone={() => { forgetCards(); members.reload(); }}/>}
     {profiling && <DirectoryProfileDialog member={profiling} attributes={customAttrs.answer ?? []} onClose={() => setProfiling(undefined)} onDone={() => { forgetCards(); members.reload(); }}/>}
     {removing && <Remove member={removing} members={members.answer ?? []} onClose={() => setRemoving(undefined)} onDone={() => { members.reload(); seats.reload(); }}/>}
   </>;
 }
 
-function Invite({ roles, own, onClose, onDone }: { roles: readonly WorkspaceRole[]; own: boolean; onClose: () => void; onDone: (link?: string) => void }) {
+function AssignManagerDialog({ member, members, onClose, onDone }: { member: Member; members: readonly Member[]; onClose: () => void; onDone: () => void }) {
+  const t = useT();
+  const [managerId, setManagerId] = useState(member.managerId ?? "");
+  const candidates = members.filter((entry) =>
+    entry.userId !== member.userId && ((entry.state === "active" && entry.role !== "guest") || entry.userId === member.managerId),
+  );
+  return <FormDialog
+    title={t("organization.users.assignManagerOf", { name: member.name })}
+    action={t("organization.save")}
+    onClose={onClose}
+    onSubmit={() => capability(departmentCapabilities.updateMemberProfile.id, {
+      userId: member.userId,
+      managerId: managerId || null,
+    }).then(onDone)}>
+    <label className="og-field">
+      {t("organization.departments.manager")}
+      <select value={managerId} onChange={(event) => setManagerId(event.target.value)} autoFocus>
+        <option value="">{t("organization.departments.noManager")}</option>
+        {candidates.map((candidate) => (
+          <option key={candidate.userId} value={candidate.userId}>
+            {candidate.name}{candidate.email ? ` (${candidate.email})` : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+  </FormDialog>;
+}
+
+function Invite({ roles, departments, own, onClose, onDone }: { roles: readonly WorkspaceRole[]; departments: readonly Department[]; own: boolean; onClose: () => void; onDone: (link?: string) => void }) {
   const t = useT();
   const roleName = useRoleName();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<WorkspaceRole>("member");
+  const [primaryDepartmentId, setPrimaryDepartmentId] = useState("");
   // With accounts of the workspace's own the invited person makes their account from a link; without mail, it is shared by hand.
   const [link, setLink] = useState(own);
-  return <FormDialog title={t("organization.users.invite")} action={link ? t("organization.users.createLink") : t("organization.users.send")} disabled={!email.trim()} onClose={onClose}
-    onSubmit={() => capability<{ link?: string }>("organization.invitation.create", { email: email.trim(), role, ...(link ? { link: true } : {}) }).then((answer) => onDone(answer.link))}>
+  const needsDepartment = role !== "guest" && departments.length > 0;
+  return <FormDialog title={t("organization.users.invite")} action={link ? t("organization.users.createLink") : t("organization.users.send")} disabled={!email.trim() || (needsDepartment && !primaryDepartmentId)} onClose={onClose}
+    onSubmit={() => capability<{ link?: string }>("organization.invitation.create", {
+      email: email.trim(),
+      role,
+      ...(needsDepartment && primaryDepartmentId ? { primaryDepartmentId } : {}),
+      ...(link ? { link: true } : {}),
+    }).then((answer) => onDone(answer.link))}>
     <p>{t("organization.users.inviteLead")}</p>
     <label className="og-field">{t("organization.email")}
       <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoFocus required/></label>
     <label className="og-field">{t("organization.role")}
-      <select value={role} onChange={(event) => setRole(event.target.value as WorkspaceRole)}>
+      <select value={role} onChange={(event) => {
+        const nextRole = event.target.value as WorkspaceRole;
+        setRole(nextRole);
+        if (nextRole === "guest") setPrimaryDepartmentId("");
+      }}>
         {roles.map((each) => <option key={each} value={each}>{roleName(each)}</option>)}
       </select></label>
+    {needsDepartment && <label className="og-field">{t("organization.departments.primaryDepartment")}
+      <select value={primaryDepartmentId} onChange={(event) => setPrimaryDepartmentId(event.target.value)} required>
+        <option value="" disabled>{t("organization.users.chooseDepartment")}</option>
+        {departments.map((dept) => <option key={dept.id} value={dept.id}>{dept.displayPath ?? `/${dept.name}`}</option>)}
+      </select></label>}
     {own && <label className="og-check"><input type="checkbox" checked={link} onChange={(event) => setLink(event.target.checked)}/>{t("organization.users.inviteByLink")}</label>}
   </FormDialog>;
 }

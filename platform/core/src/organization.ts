@@ -97,6 +97,8 @@ export interface Invitation {
   invitedBy: string;
   createdAt: number;
   expiresAt: number;
+  /** Primary department assigned automatically when the invited member joins (BP51). */
+  primaryDepartmentId?: string;
 }
 
 /** Where a partner should arrive after joining (FR3, SET-022). The invitation supplies the workspace. */
@@ -157,12 +159,13 @@ export const memberWelcome = {
 } as const;
 export const memberWelcomeSettings = { line: "organization.welcomeLine", skills: "organization.welcomeSkills" } as const;
 
-/** Input for a partner invitation. The ordinary invitation needs only the email address. */
+/** Input for a partner invitation. The ordinary invitation needs only the email address (plus primaryDepartmentId when the organization has active departments). */
 export interface CreateInvitationInput {
   email: string;
   role?: WorkspaceRole;
   link?: boolean;
   destination?: InvitationDestination;
+  primaryDepartmentId?: string;
 }
 
 export const createInvitationInput = {
@@ -171,6 +174,7 @@ export const createInvitationInput = {
     email: { type: "string" }, role: { enum: workspaceRoles },
     link: { type: "boolean", description: "Answer a link to give the person, which works once and ends with the invitation." },
     destination: invitationDestinationSchema,
+    primaryDepartmentId: { type: "string", minLength: 1, maxLength: 128, description: "Primary department id for the invited non-guest member. Required when the organization has active departments." },
   },
 } as const;
 

@@ -101,6 +101,7 @@ export default {
   "contacts.directory.allDepartments": "全部部门",
   "contacts.directory.allGroups": "全部群组",
   "contacts.directory.department": "部门",
+  "contacts.directory.includeDescendants": "含下级部门",
   "contacts.directory.group": "群组",
   "contacts.directory.restricted": "管理员已将组织通讯录的浏览范围限制为您有权限查看的部门。",
   "contacts.directory.empty": "未找到组织成员",

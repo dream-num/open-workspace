@@ -41,6 +41,8 @@ test("BP31: an administrator manages SCIM 2.0 tokens, runs a bulk CSV import wit
     await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "SCIM provisioning", exact: true }).click();
     await expect(hedy.getByRole("heading", { name: "SCIM provisioning", level: 1 })).toBeVisible();
     await expect(hedy.getByLabel("SCIM 2.0 base URL", { exact: true })).toContainText(SCIM_BASE);
+    await expect(hedy.getByRole("heading", { name: "Department tree ownership" })).toBeVisible();
+    await expect(hedy.getByLabel("SCIM manages the department tree")).toBeVisible();
     await assertNoOverflow(hedy);
 
     // Create a SCIM bearer token and capture one-time secret from dialog.

@@ -1,17 +1,18 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  parseScimFilter, SCIM_CONTENT_TYPE, scimAuditActions, scimCapabilities, scimEvents, scimRoutes, scimSchemas,
+  parseScimFilter, SCIM_CONTENT_TYPE, scimAuditActions, scimCapabilities, scimEvents, scimRoutes, scimSchemas, scimSettingKeys,
   type ScimFilterClause, type ScimTokenCreated, type ScimTokenSummary,
 } from "@open-workspace/core/scim";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import type { AccountProvisioning, ScimDirectory, ScimGroupRecord, ScimUserRecord } from "@open-workspace/server-core/scim";
+import { withScimProvisioning, type AccountProvisioning, type ScimDirectory, type ScimGroupRecord, type ScimUserRecord } from "@open-workspace/server-core/scim";
 import type { TransportRequest } from "@open-workspace/server-core/transport";
 import type { AppsRepository } from "./apps-repository.ts";
 import type { AccountsRepository } from "./repository.ts";
@@ -35,6 +36,17 @@ const TOUCH_INTERVAL_MS = 60_000;
 const DEFAULT_COUNT = 100;
 const MAX_COUNT = 200;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export const scimSettings: ConfigDefinition[] = [{
+  key: scimSettingKeys.ownsDepartmentTree,
+  version: 1,
+  type: "boolean",
+  default: false,
+  scopes: ["organization"],
+  effect: "live",
+  label: "SCIM manages the department tree",
+  description: "When enabled with an active SCIM 2.0 provisioning token, inbound SCIM owns the organization's department tree and manual administrator creates, edits, moves, and archives are refused.",
+}];
 
 const hashSecret = (salt: string, secret: string) =>
   createHash("sha256").update(`${salt}:${secret}`).digest("hex");
@@ -455,6 +467,10 @@ export function createAccountProvisioning(options: {
         }
       }
     },
+    async hasActiveScimConnection(workspace, at = Date.now()) {
+      const tokens = await accounts.scim?.listTokens(workspace) ?? [];
+      return tokens.some((token) => token.revokedAt === undefined && (token.expiresAt === undefined || token.expiresAt > at));
+    },
   };
 }
 
@@ -566,14 +582,14 @@ export function scimService(options: ScimServiceOptions) {
     if (token.lastUsedAt === undefined || now - token.lastUsedAt >= TOUCH_INTERVAL_MS) {
       await scim.touchToken(token.id, now).catch(() => undefined);
     }
-    const context: ExecutionContext = {
+    const context: ExecutionContext = withScimProvisioning({
       workspace: token.workspace,
       role: "admin",
       actor: { id: `scim:${token.id}`, name: `SCIM (${token.name})`, kind: "system" },
       scopes: ["read", "write"],
       channel: "http",
       requestId: request.id,
-    };
+    });
     return { token, context };
   }
 

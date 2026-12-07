@@ -1,14 +1,15 @@
 import { lazy } from "react";
+import { chatAdminManagedSettings } from "@open-workspace/chat-contracts/settings";
 import type { AdminPage } from "@open-workspace/client-core/admin";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 
 registerMessages("chat", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
 /*
- * Chat in the Admin console, under Apps as Google Chat is (CHAT-072): whether the message server runs, the
- * conversations and their members without their messages, and the few changes an administrator makes. Chat's settings
- * are drawn by the console from their definitions beside it.
+ * Chat in the Admin console, under Apps (CHAT-072): whether the message server runs, the
+ * conversations and their members without their messages, and the policies and settings an administrator manages.
+ * ChatPolicyPanel and ForwardPolicy already edit the policy and forwarding keys directly.
  */
 export const chatPages: AdminPage[] = [
-  { id: "chat.overview", section: "apps", name: "Google Chat", messages: "chat", order: 40, Page: lazy(() => import("./AdminChat")) },
+  { id: "chat.settings", section: "apps", name: "Chat", messages: "chat", order: 40, managedSettings: chatAdminManagedSettings, Page: lazy(() => import("./AdminChat")) },
 ];

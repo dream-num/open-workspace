@@ -745,7 +745,7 @@ test("CAT-42: Admin shows the message server and the conversations with their me
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Audit ${Date.now()}`, people: [ids.grace] });
   await call(ada, "chat.message.send", { conversation: room.id, text: secret });
   await visit(hedy, "#/admin/p/chat.overview");
-  await expect(hedy.getByRole("heading", { name: "Google Chat" })).toBeVisible();
+  await expect(hedy.getByRole("heading", { name: "Chat", exact: true })).toBeVisible();
   await expect(hedy.getByText("Running")).toBeVisible();
   await expect(hedy.getByRole("table", { name: "Conversations" }).getByRole("row", { name: new RegExp(room.name) })).toBeVisible();
   await expect(hedy.getByText(secret)).toHaveCount(0);

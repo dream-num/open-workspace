@@ -176,6 +176,13 @@ export function postgresLearning(database: PostgresDatabase): LearningRepository
       );
       return res.rowCount ?? 0;
     },
+    deleteSamplesByUser: async (on, workspace, userId) => {
+      const res = await on.query(
+        "DELETE FROM models_learning_release_samples WHERE workspace_id = $1 AND capture_id IN (SELECT id FROM models_learning_captures WHERE workspace_id = $1 AND user_id = $2)",
+        [workspace, userId],
+      );
+      return res.rowCount ?? 0;
+    },
 
     putContributor: async (on, contributor) => {
       await on.query(`INSERT INTO models_learning_release_contributors (workspace_id, release_id, user_id, sample_count)

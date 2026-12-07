@@ -104,7 +104,7 @@ export interface NotifyResolvedFeedbackInput {
 }
 
 export interface NotifyResolvedFeedbackResult {
-  notifiedUsers: string[];
+  notifiedCount: number;
   resolvedFeedbackCount: number;
 }
 
@@ -122,7 +122,7 @@ export interface AiFeedbackPort {
   rolloutFeedbackSummary(workspace: string, input: RolloutFeedbackSummaryInput): Promise<RolloutFeedbackSummary>;
   listAcceptedEvalCases(workspace: string, input?: AcceptedEvalCasesFilter): Promise<AcceptedFeedbackEvalCase[]>;
   notifyResolvedFeedback(context: ExecutionContext, input: NotifyResolvedFeedbackInput): Promise<NotifyResolvedFeedbackResult>;
-  purgeUserFeedback(workspace: string, userId: string): Promise<{ feedbackDeleted: number; promptsDeleted: number }>;
+  purgeUserFeedback(workspace: string, userId: string): Promise<{ feedbackDeleted: number; promptsDeleted: number; outputsDeleted: number }>;
 }
 
 export const AI_FEEDBACK_PORT = token<AiFeedbackPort>(

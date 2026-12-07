@@ -40,6 +40,29 @@ export interface FeedbackRequestListFilter {
   limit?: number;
 }
 
+export interface ClaimPromptCandidate {
+  requestId: string;
+  maxPerPerson: number;
+}
+
+export interface ClaimPromptInput {
+  promptId: string;
+  userId: string;
+  outputId: string;
+  dayStart: number;
+  dayEnd: number;
+  dailyCap: number;
+  candidates: readonly ClaimPromptCandidate[];
+  now: number;
+}
+
+export type ClaimPromptResult =
+  | { outcome: "claimed"; prompt: FeedbackRequestPrompt }
+  | { outcome: "existing_shown"; prompt: FeedbackRequestPrompt }
+  | { outcome: "already_prompted" }
+  | { outcome: "daily_limit" }
+  | { outcome: "no_eligible_candidate" };
+
 export interface AiFeedbackStore {
   insertFeedback(record: FeedbackRecord): Promise<void>;
   getFeedback(workspace: string, id: string): Promise<FeedbackRecord | undefined>;
@@ -52,19 +75,25 @@ export interface AiFeedbackStore {
   putRequest(request: FeedbackRequest): Promise<void>;
   getRequest(workspace: string, id: string): Promise<FeedbackRequest | undefined>;
   listRequests(workspace: string, filter?: FeedbackRequestListFilter): Promise<FeedbackRequest[]>;
+  /** Atomically transitions an active request whose `endsAt <= now` to `"ended"`. Returns true ONLY on the winning transition. */
+  expireRequestIfActive(workspace: string, id: string, now: number): Promise<boolean>;
 
   putPrompt(prompt: FeedbackRequestPrompt): Promise<void>;
   getPrompt(workspace: string, id: string): Promise<FeedbackRequestPrompt | undefined>;
   findPrompt(workspace: string, requestId: string, userId: string, outputId: string): Promise<FeedbackRequestPrompt | undefined>;
   listPromptsForUser(workspace: string, userId: string, filter?: { requestId?: string; from?: number; to?: number }): Promise<FeedbackRequestPrompt[]>;
+  /** Atomically checks existing output prompt, global daily cap, and per-request maxPerPerson before inserting a shown prompt. */
+  claimPromptAtomically(workspace: string, input: ClaimPromptInput): Promise<ClaimPromptResult>;
   deletePromptsByUser(workspace: string, userId: string): Promise<number>;
   clearPromptsForOutput(workspace: string, userId: string, outputId: string): Promise<number>;
 
   getUserPreferences(workspace: string, userId: string): Promise<FeedbackUserPreferences | undefined>;
   putUserPreferences(prefs: FeedbackUserPreferences): Promise<void>;
+  deleteUserPreferences(workspace: string, userId: string): Promise<boolean>;
 
   putOutput(output: RegisteredAiOutput): Promise<void>;
   getOutput(workspace: string, outputId: string): Promise<RegisteredAiOutput | undefined>;
+  deleteOutputsByUser(workspace: string, userId: string): Promise<number>;
 
   putChatPlatformLink(link: ChatPlatformOutputLink): Promise<void>;
   getChatPlatformLink(
@@ -169,6 +198,12 @@ export function memoryAiFeedback(): AiFeedbackRepository {
         .slice(0, limit)
         .map(clone);
     },
+    async expireRequestIfActive(workspace, id, now) {
+      const existing = requests.get(scopedKey(workspace, id));
+      if (!existing || existing.status !== "active" || existing.endsAt > now) return false;
+      requests.set(scopedKey(workspace, id), { ...existing, status: "ended", updatedAt: now });
+      return true;
+    },
 
     async putPrompt(prompt) {
       prompts.set(scopedKey(prompt.workspace, prompt.id), clone(prompt));
@@ -194,6 +229,32 @@ export function memoryAiFeedback(): AiFeedbackRepository {
           && (filter.to === undefined || p.promptedAt <= filter.to))
         .sort((a, b) => b.promptedAt - a.promptedAt || a.id.localeCompare(b.id))
         .map(clone);
+    },
+    async claimPromptAtomically(workspace, input) {
+      const userPrompts = [...prompts.values()].filter((p) => p.workspace === workspace && p.userId === input.userId);
+      const existingForOutput = userPrompts.find((p) => p.outputId === input.outputId);
+      if (existingForOutput) {
+        if (existingForOutput.status === "shown") return { outcome: "existing_shown", prompt: clone(existingForOutput) };
+        return { outcome: "already_prompted" };
+      }
+      const todayCount = userPrompts.filter((p) => p.promptedAt >= input.dayStart && p.promptedAt < input.dayEnd).length;
+      if (todayCount >= input.dailyCap) return { outcome: "daily_limit" };
+      for (const cand of input.candidates) {
+        const reqCount = userPrompts.filter((p) => p.requestId === cand.requestId).length;
+        if (reqCount >= cand.maxPerPerson) continue;
+        const promptRow: FeedbackRequestPrompt = {
+          id: input.promptId,
+          workspace,
+          requestId: cand.requestId,
+          userId: input.userId,
+          outputId: input.outputId,
+          status: "shown",
+          promptedAt: input.now,
+        };
+        prompts.set(scopedKey(workspace, promptRow.id), clone(promptRow));
+        return { outcome: "claimed", prompt: clone(promptRow) };
+      }
+      return { outcome: "no_eligible_candidate" };
     },
     async deletePromptsByUser(workspace, userId) {
       let deleted = 0;
@@ -223,6 +284,9 @@ export function memoryAiFeedback(): AiFeedbackRepository {
     async putUserPreferences(value) {
       prefs.set(scopedKey(value.workspace, value.userId), clone(value));
     },
+    async deleteUserPreferences(workspace, userId) {
+      return prefs.delete(scopedKey(workspace, userId));
+    },
 
     async putOutput(output) {
       outputs.set(scopedKey(output.workspace, output.outputId), clone(output));
@@ -230,6 +294,16 @@ export function memoryAiFeedback(): AiFeedbackRepository {
     async getOutput(workspace, outputId) {
       const found = outputs.get(scopedKey(workspace, outputId));
       return found ? clone(found) : undefined;
+    },
+    async deleteOutputsByUser(workspace, userId) {
+      let deleted = 0;
+      for (const [k, row] of outputs) {
+        if (row.workspace === workspace && row.recipientUserId === userId) {
+          outputs.delete(k);
+          deleted += 1;
+        }
+      }
+      return deleted;
     },
 
     async putChatPlatformLink(link) {

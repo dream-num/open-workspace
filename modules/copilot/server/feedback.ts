@@ -55,13 +55,15 @@ import {
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { administers } from "@open-workspace/core/organization";
 import {
   applyComplementarySuppression,
   smallGroupMessage,
   suppressSmallGroup,
 } from "@open-workspace/core/privacy";
-import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import {
+  isUnrestrictedOrgAdmin,
+  type AdminPrivilegeService,
+} from "@open-workspace/server-core/admin-roles";
 import type {
   AcceptedEvalCasesFilter,
   AcceptedFeedbackEvalCase,
@@ -77,10 +79,13 @@ import type {
 } from "@open-workspace/server-core/ai-feedback";
 import type { CalendarOooPort } from "@open-workspace/server-core/approvals";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
+import type { Authorization } from "@open-workspace/server-core/authorization";
+import type { ArtifactPermissions } from "@open-workspace/server-core/call-permissions";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { BitemporalKnowledgePort } from "@open-workspace/server-core/knowledge";
-import type { LearningCapturePort } from "@open-workspace/server-core/learning";
+import type { LearningCapturePort, LearningGovernancePort } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { Notifications } from "@open-workspace/server-core/notifications";
@@ -108,7 +113,30 @@ const WEEK_MS = 7 * DAY_MS;
 const ALL_CHANNELS = ["http", "mcp", "cli", "automation"] as const;
 const NO_MODEL_REASON = "No AI model is configured for this organization. Configure a model and enable an AI feature before using AI output feedback.";
 
-const FEEDBACK_ADMIN_PRIVILEGES = ["models.learning.manage", "models.budget.manage"] as const;
+const FEEDBACK_ADMIN_PRIVILEGES = ["models.learning.manage", "models.policy.manage"] as const;
+
+const PERSONAL_OUTPUT_KINDS = new Set<FeedbackOutputKind>([
+  "copilot_answer",
+  "proactive_message",
+  "gem",
+  "research_report",
+  "generated_image",
+  "inline_completion",
+  "auto_summary",
+  "caption",
+  "live_translation",
+  "search_result",
+]);
+
+const EXTERNAL_CHAT_CHANNELS = new Set<FeedbackChannel>([
+  "slack",
+  "feishu",
+  "dingtalk",
+  "wecom",
+  "teams",
+  "google_chat",
+  "discord",
+]);
 
 const memberBase = {
   version: 1,
@@ -128,8 +156,12 @@ export interface AiFeedbackServiceOptions {
   copilotRepository?: CopilotRepository;
   models: ModelService;
   learningCapture?: () => LearningCapturePort | undefined;
+  learningGovernance?: () => LearningGovernancePort | undefined;
   bitemporalKnowledge?: () => BitemporalKnowledgePort | undefined;
   calendarOoo?: () => CalendarOooPort | undefined;
+  documents?: Documents;
+  authorization?: Authorization;
+  artifactPermissions?: () => ArtifactPermissions | undefined;
   memberships?: Memberships;
   minimumGroupSize?: () => MinimumGroupSizeService | undefined;
   adminPrivileges?: AdminPrivilegeService;
@@ -231,14 +263,28 @@ function departmentSubtreeIds(
   return result;
 }
 
+function fallbackRedactText(raw: string): string {
+  return raw
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gu, "[EMAIL]")
+    .replace(/\b(?:Bearer\s+[A-Za-z0-9._~+/=-]{8,}|(?:sk|pk|ghp|gho|xoxb|xoxp|AKIA)[A-Za-z0-9_-]{8,})\b/gu, "[SECRET]")
+    .replace(/\b\d{3}-\d{2}-\d{4}\b/gu, "[ID]")
+    .replace(/(?:[$€£¥]|USD|EUR|GBP|CNY|JPY)\s*\d[\d,]*(?:\.\d{1,2})?/giu, "[MONEY]")
+    .replace(/\b(?:INV|PO|ORD|CASE|ACCT|SSN)[-#]?\d[\w-]*\b/giu, "[ID]")
+    .replace(/(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s.-]\d{3,4}[\s.-]\d{4}\b/gu, "[PHONE]");
+}
+
 export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFeedbackService {
   const {
     repository,
     copilotRepository,
     models,
     learningCapture,
+    learningGovernance,
     bitemporalKnowledge,
     calendarOoo,
+    documents,
+    authorization,
+    artifactPermissions,
     memberships,
     minimumGroupSize,
     adminPrivileges,
@@ -274,19 +320,29 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
   }
 
   async function hasFeedbackAdmin(context: ExecutionContext): Promise<boolean> {
-    if (context.actor.kind === "system") return true;
+    if (context.delegation && !context.delegation.administer) return false;
+    if (context.actor.kind === "service" && !context.scopes.includes("admin")) return false;
     if (context.role === "guest") return false;
-    if (adminPrivileges) {
-      const scope = await adminPrivileges.scopeForPrivileges(context, [...FEEDBACK_ADMIN_PRIVILEGES]).catch(() => undefined);
-      if (scope) return true;
-    }
-    return administers(context.role) || context.scopes.includes("admin");
+    if (isUnrestrictedOrgAdmin(context)) return true;
+    if (!adminPrivileges) return false;
+    if (await adminPrivileges.isUnrestrictedAdmin(context).catch(() => false)) return true;
+    const scope = await adminPrivileges.scopeForPrivileges(context, [...FEEDBACK_ADMIN_PRIVILEGES]).catch(() => undefined);
+    return scope?.mode === "organization";
   }
 
   async function requireFeedbackAdmin(context: ExecutionContext, message: string): Promise<void> {
     if (!(await hasFeedbackAdmin(context))) {
       throw new WorkspaceError("forbidden", message);
     }
+  }
+
+  async function redactOutputText(workspace: string, raw: string): Promise<string> {
+    const trimmed = raw.slice(0, 4_000);
+    const capturePort = learningCapture?.();
+    const primary = capturePort?.redactText
+      ? await capturePort.redactText(workspace, trimmed).catch(() => trimmed)
+      : trimmed;
+    return fallbackRedactText(primary).slice(0, 4_000);
   }
 
   async function resolvePrimaryDepartment(workspace: string, userId: string): Promise<string | undefined> {
@@ -325,15 +381,16 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
     const stillActive: FeedbackRequest[] = [];
     for (const req of active) {
       if (req.endsAt <= timestamp) {
-        const ended: FeedbackRequest = { ...req, status: "ended", updatedAt: timestamp };
-        await repository.putRequest(ended);
-        await events?.publish(context, "copilot.feedbackRequest.ended", {
-          requestId: ended.id,
-          targetKind: ended.targetKind,
-          targetId: ended.targetId,
-          reason: "expired",
-          endedAt: timestamp,
-        }, { subject: ended.id }).catch(() => undefined);
+        const transitioned = await repository.expireRequestIfActive(workspace, req.id, timestamp);
+        if (transitioned) {
+          await events?.publish(context, "copilot.feedbackRequest.ended", {
+            requestId: req.id,
+            targetKind: req.targetKind,
+            targetId: req.targetId,
+            reason: "expired",
+            endedAt: timestamp,
+          }, { subject: req.id }).catch(() => undefined);
+        }
       } else {
         stillActive.push(req);
       }
@@ -363,6 +420,13 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
             for (const p of run.context.passages) sources.push(`knowledge.passage:${p.id}`);
           }
         }
+        let redactedAnswer: string | undefined;
+        if (run.answer) {
+          const canCapture = await learningCapture?.()?.canStoreContent?.(workspace, run.user, "copilot").catch(() => false) ?? false;
+          if (canCapture) {
+            redactedAnswer = await redactOutputText(workspace, run.answer);
+          }
+        }
         return {
           workspace,
           outputId: run.id,
@@ -372,12 +436,129 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
           ...(run.skills?.[0]?.id ? { skillId: run.skills[0].id } : {}),
           knowledgeSources: [...new Set(sources)],
           recipientUserId: run.user,
-          ...(run.answer ? { outputTextRedacted: run.answer.slice(0, 4_000) } : {}),
+          ...(redactedAnswer ? { outputTextRedacted: redactedAnswer } : {}),
           createdAt: run.startedAt,
         };
       }
     }
     return undefined;
+  }
+
+  async function assertCanAccessOutput(
+    context: ExecutionContext,
+    outputId: string,
+    registered: RegisteredAiOutput | undefined,
+    channel: FeedbackChannel,
+  ): Promise<void> {
+    if (!registered) return;
+    if (registered.recipientUserId === context.actor.id) return;
+
+    // Single-recipient personal outputs strictly belong to their recipient (zero cross-user IDOR!).
+    if (PERSONAL_OUTPUT_KINDS.has(registered.outputKind)) {
+      if (registered.recipientUserId && registered.recipientUserId !== context.actor.id) {
+        throw new WorkspaceError("forbidden", "You may only give feedback on your own private AI outputs.");
+      }
+      return;
+    }
+
+    // Shared outputs require live read authorization on the backing resource when another user submits feedback.
+    if (registered.outputKind === "generated_doc" || registered.outputKind === "generated_slide") {
+      let allowed = false;
+      if (documents) {
+        allowed = await documents.allowed(callerOf(context), outputId, "read").catch(() => false);
+      } else if (authorization) {
+        allowed = await authorization.check(context, { workspace: context.workspace, type: "drive.file", id: outputId }, "read")
+          .then(() => true)
+          .catch(() => false);
+      }
+      if (!allowed) {
+        throw new WorkspaceError("forbidden", "You do not have read access to this AI-generated document.");
+      }
+      return;
+    }
+
+    if (registered.outputKind === "meeting_minutes") {
+      let allowed = false;
+      const artPerms = artifactPermissions?.();
+      if (artPerms) {
+        allowed = await artPerms.artifact(context, { workspace: context.workspace, type: "minutes.summary", id: outputId }, "minutes.read")
+          .then(() => true)
+          .catch(() => false);
+      } else if (authorization) {
+        allowed = await authorization.check(context, { workspace: context.workspace, type: "minutes.summary", id: outputId }, "read")
+          .then(() => true)
+          .catch(() => false);
+      }
+      if (!allowed) {
+        throw new WorkspaceError("forbidden", "You do not have read access to these meeting minutes.");
+      }
+      return;
+    }
+
+    if (registered.outputKind === "chat_platform_reply") {
+      // Cross-user feedback on a chat-platform reply is allowed only through a verified external chat platform channel.
+      if (!EXTERNAL_CHAT_CHANNELS.has(channel) && registered.recipientUserId && registered.recipientUserId !== context.actor.id) {
+        throw new WorkspaceError("forbidden", "You may not access another person's chat platform AI reply.");
+      }
+      return;
+    }
+
+    if (registered.recipientUserId && registered.recipientUserId !== context.actor.id) {
+      throw new WorkspaceError("forbidden", "You do not have access to this AI output.");
+    }
+  }
+
+  async function resolveSkillCohortSize(
+    workspace: string,
+    skillId: string,
+    scopePool: ReadonlySet<string>,
+    rows: readonly FeedbackRecord[],
+  ): Promise<number> {
+    if (copilotRepository) {
+      const skill = await copilotRepository.skill(workspace, skillId).catch(() => undefined);
+      if (skill) {
+        if (skill.scope === "personal") return scopePool.has(skill.owner.id) ? 1 : 0;
+        if (skill.scope === "organization") return scopePool.size;
+      }
+      const gem = await copilotRepository.gem(workspace, skillId).catch(() => undefined);
+      if (gem) {
+        if (gem.scope !== "organization") return scopePool.has(gem.ownerId) ? 1 : 0;
+        return scopePool.size;
+      }
+    }
+    // Unregistered / ad-hoc skill IDs fail closed to distinct active contributors in scope!
+    const contributors = new Set<string>();
+    for (const r of rows) {
+      if (scopePool.has(r.userId)) contributors.add(r.userId);
+    }
+    return contributors.size;
+  }
+
+  async function canRecipientReadSourceKey(
+    workspace: string,
+    recipientId: string,
+    sourceKey: string,
+  ): Promise<boolean> {
+    const colon = sourceKey.indexOf(":");
+    if (colon <= 0 || colon >= sourceKey.length - 1) return false;
+    const type = sourceKey.slice(0, colon);
+    const id = sourceKey.slice(colon + 1);
+    const recipientCtx: ExecutionContext = {
+      workspace,
+      actor: { id: recipientId, name: recipientId, kind: "person" },
+      scopes: ["read"],
+      channel: "http",
+      requestId: `spike-acl:${recipientId}`,
+    };
+    if (type === "drive.file" && documents) {
+      return await documents.allowed(callerOf(recipientCtx), id, "read").catch(() => false);
+    }
+    if (authorization) {
+      return await authorization.check(recipientCtx, { workspace, type, id }, "read")
+        .then(() => true)
+        .catch(() => false);
+    }
+    return false;
   }
 
   async function checkAndNotifySpike(context: ExecutionContext, record: FeedbackRecord): Promise<void> {
@@ -387,7 +568,14 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
     const recentStart = timestamp - WEEK_MS;
     const baselineStart = timestamp - 2 * WEEK_MS;
 
-    const dimensions: { kind: "skill" | "task" | "source"; key: string; label: string; filter: { skillId?: string; taskId?: string } }[] = [];
+    const [minSize, { hasMemberships, orgPool }] = await Promise.all([
+      getMinimumGroupSize(minimumGroupSize?.(), workspace),
+      loadOrgPools(workspace),
+    ]);
+    // S.1 privacy guard: never emit aggregate spike alerts when org cohort is below minimum group size.
+    if (!hasMemberships || orgPool.size < minSize) return;
+
+    const dimensions: { kind: "skill" | "task" | "source"; key: string; label: string; sourceKey?: string; filter: { skillId?: string; taskId?: string } }[] = [];
     if (record.skillId) {
       dimensions.push({ kind: "skill", key: `skill:${record.skillId}`, label: `skill ${record.skillId}`, filter: { skillId: record.skillId } });
     }
@@ -396,7 +584,7 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
     }
     if (record.knowledgeSources.length > 0) {
       const src = record.knowledgeSources[0]!;
-      dimensions.push({ kind: "source", key: `source:${src}`, label: `knowledge source ${src}`, filter: {} });
+      dimensions.push({ kind: "source", key: `source:${src}`, label: `knowledge source ${src}`, sourceKey: src, filter: {} });
     }
     if (dimensions.length === 0) return;
 
@@ -413,8 +601,27 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
         limit: 2000,
       });
       const scoped = dim.kind === "source"
-        ? rows.filter((r) => r.knowledgeSources.includes(dim.key.slice("source:".length)))
+        ? rows.filter((r) => r.knowledgeSources.includes(dim.sourceKey!))
         : rows;
+
+      // S.1 cohort check on skills: never spike-alert on a personal skill/Gem or narrow < minSize contributor skill.
+      if (dim.kind === "skill" && record.skillId) {
+        const skillCohort = await resolveSkillCohortSize(workspace, record.skillId, orgPool, scoped);
+        if (skillCohort < minSize) continue;
+      }
+
+      // U.4 ACL check on knowledge source spikes: never embed an unreadable source ID into any admin's alert!
+      let authorizedRecipients = recipients;
+      if (dim.kind === "source" && dim.sourceKey) {
+        const readableAdmins: string[] = [];
+        for (const adminId of recipients) {
+          if (await canRecipientReadSourceKey(workspace, adminId, dim.sourceKey)) {
+            readableAdmins.push(adminId);
+          }
+        }
+        if (readableAdmins.length === 0) continue;
+        authorizedRecipients = readableAdmins;
+      }
 
       const baselineRows = scoped.filter((r) => r.createdAt >= baselineStart && r.createdAt < recentStart);
       const recentRows = scoped.filter((r) => r.createdAt >= recentStart && r.createdAt <= timestamp);
@@ -469,8 +676,8 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
         .slice(0, 20);
 
       await notifications.notify(context, {
-        recipients,
-        includeActor: recipients.includes(context.actor.id),
+        recipients: authorizedRecipients,
+        includeActor: authorizedRecipients.includes(context.actor.id),
         app: "copilot",
         category: "alert",
         key: `copilot.feedback.spike:${dedupHash}`,
@@ -513,11 +720,21 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
   }
 
   async function registerOutput(input: RegisterAiOutputInput): Promise<RegisteredAiOutput> {
+    const app = input.app ?? defaultAppForOutputKind(input.outputKind);
+    // SR-D / BP54: NEVER persist raw output text at rest unless content capture is enabled for the recipient & app,
+    // and always de-identify PII/secrets before storing!
+    let outputTextRedacted: string | undefined;
+    if (input.outputText && input.recipientUserId) {
+      const canCapture = await learningCapture?.()?.canStoreContent?.(input.workspace, input.recipientUserId, app).catch(() => false) ?? false;
+      if (canCapture) {
+        outputTextRedacted = await redactOutputText(input.workspace, input.outputText);
+      }
+    }
     const output: RegisteredAiOutput = {
       workspace: input.workspace,
       outputId: input.outputId.trim(),
       outputKind: input.outputKind,
-      app: input.app ?? defaultAppForOutputKind(input.outputKind),
+      app,
       ...(input.useId ? { useId: input.useId } : {}),
       ...(input.taskId ? { taskId: input.taskId } : {}),
       ...(input.modelId ? { modelId: input.modelId } : {}),
@@ -528,7 +745,7 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
       ...(input.processStep ? { processStep: input.processStep } : {}),
       ...(input.correlationId ? { correlationId: input.correlationId } : {}),
       ...(input.recipientUserId ? { recipientUserId: input.recipientUserId } : {}),
-      ...(input.outputText ? { outputTextRedacted: input.outputText.slice(0, 4_000) } : {}),
+      ...(outputTextRedacted ? { outputTextRedacted } : {}),
       createdAt: now(),
     };
     await repository.putOutput(output);
@@ -553,6 +770,13 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
       throw new WorkspaceError("invalid_input", 'Positive ("good") feedback asks nothing more and cannot include negative reasons.');
     }
 
+    if (input.requestId !== undefined) {
+      const req = await repository.getRequest(context.workspace, input.requestId);
+      if (!req) {
+        throw new WorkspaceError("not_found", "Feedback request not found.");
+      }
+    }
+
     const note = cleanText(input.note, FEEDBACK_NOTE_MAX_LENGTH);
     const channel: FeedbackChannel = input.channel && isFeedbackChannel(input.channel)
       ? input.channel
@@ -562,20 +786,34 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
       : (input.requestId ? 3 : 2);
 
     const registered = await resolveOutputMetadata(context.workspace, outputId, input.outputKind);
+    await assertCanAccessOutput(context, outputId, registered, channel);
+
     const outputKind: FeedbackOutputKind = input.outputKind && isFeedbackOutputKind(input.outputKind)
       ? input.outputKind
       : (registered?.outputKind ?? "copilot_answer");
     const app = registered?.app ?? defaultAppForOutputKind(outputKind);
     const departmentId = await resolvePrimaryDepartment(context.workspace, context.actor.id);
 
-    // Enforce SR-D / BP54 content capture gate: outputSnapshot stays NULL unless content capture is ON for user's dept & app!
+    // Enforce SR-D / BP54 content capture gate: outputSnapshot stays NULL unless content capture is ON for
+    // caller's dept & app AND (for shared outputs) the output owner's dept & app without opt-out or erasure!
     let outputSnapshot: FeedbackOutputSnapshot | undefined;
     const capturePort = learningCapture?.();
     if (registered?.outputTextRedacted && capturePort?.canStoreContent) {
-      const canCapture = await capturePort.canStoreContent(context.workspace, context.actor.id, app).catch(() => false);
-      if (canCapture) {
-        outputSnapshot = { text: registered.outputTextRedacted, redacted: true, app };
+      const callerAllowed = await capturePort.canStoreContent(context.workspace, context.actor.id, app).catch(() => false);
+      const ownerAllowed = !registered.recipientUserId || registered.recipientUserId === context.actor.id
+        ? true
+        : await capturePort.canStoreContent(context.workspace, registered.recipientUserId, app).catch(() => false);
+      if (callerAllowed && ownerAllowed) {
+        const safeText = await redactOutputText(context.workspace, registered.outputTextRedacted);
+        outputSnapshot = { text: safeText, redacted: true, app };
       }
+    }
+
+    // Determine true BP54 audience — NEVER fabricate "org_wide" solely because content capture is enabled!
+    let trueAudience: "private" | "org_wide" = "private";
+    if (!PERSONAL_OUTPUT_KINDS.has(outputKind) && (outputKind === "generated_doc" || outputKind === "generated_slide")) {
+      const orgWide = await learningGovernance?.()?.isFileOrgWide?.(context.workspace, outputId).catch(() => false) ?? false;
+      if (orgWide) trueAudience = "org_wide";
     }
 
     // Mirror weighted signal into `models_learning_captures` (same learning store as N.6/BP54!) and store `captureId` for cascade deletion.
@@ -593,11 +831,11 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
           ...(registered?.processId ? [`process:${registered.processId}`] : []),
           ...(registered?.skillId ? [`skill:${registered.skillId}`] : []),
         ],
-        audience: outputSnapshot ? "org_wide" : "private",
+        audience: trueAudience,
         sourceResourceType: outputKind,
         sourceResourceId: outputId,
         ...(outputSnapshot?.text
-          ? { content: { answer: outputSnapshot.text, ...(note ? { edited: note } : {}) } }
+          ? { content: { answer: outputSnapshot.text, ...(note ? { edited: await redactOutputText(context.workspace, note) } : {}) } }
           : {}),
       }).catch(() => undefined);
       if (captureResult?.captured && captureResult.id) {
@@ -694,6 +932,11 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
       ...(record.requestId ? { requestId: record.requestId } : {}),
     }, { subject: record.id }).catch(() => undefined);
 
+    // Never return another user's outputSnapshot text in the submit response.
+    if (registered?.recipientUserId && registered.recipientUserId !== context.actor.id && record.outputSnapshot) {
+      const { outputSnapshot: _omitted, ...safeRecord } = record;
+      return safeRecord;
+    }
     return record;
   }
 
@@ -708,14 +951,16 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
     }
 
     const weight = IMPLICIT_SIGNAL_DEFAULT_WEIGHTS[input.signal];
+    const channel: FeedbackChannel = input.channel && isFeedbackChannel(input.channel)
+      ? input.channel
+      : channelFromContext(context.channel);
     const registered = await resolveOutputMetadata(context.workspace, outputId, input.outputKind);
+    await assertCanAccessOutput(context, outputId, registered, channel);
+
     const outputKind: FeedbackOutputKind = input.outputKind && isFeedbackOutputKind(input.outputKind)
       ? input.outputKind
       : (registered?.outputKind ?? "copilot_answer");
     const app = input.app ?? registered?.app ?? defaultAppForOutputKind(outputKind);
-    const channel: FeedbackChannel = input.channel && isFeedbackChannel(input.channel)
-      ? input.channel
-      : channelFromContext(context.channel);
     const departmentId = await resolvePrimaryDepartment(context.workspace, context.actor.id);
 
     let captureId: string | undefined;
@@ -870,17 +1115,15 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
   }
 
   async function rolloutFeedbackSummary(workspace: string, input: RolloutFeedbackSummaryInput): Promise<RolloutFeedbackSummary> {
-    const [minSize, { hasMemberships, orgPool, allDepts, deptUsers }] = await Promise.all([
+    const [minSize, { hasMemberships, orgPool, deptUsers }] = await Promise.all([
       getMinimumGroupSize(minimumGroupSize?.(), workspace),
       loadOrgPools(workspace),
     ]);
     let headcount = 0;
-    const deptScope = new Set<string>();
+    const cohort = new Set<string>();
     if (hasMemberships) {
       if (input.departmentIds?.length) {
-        const cohort = new Set<string>();
         for (const deptId of input.departmentIds) {
-          for (const sub of departmentSubtreeIds(allDepts, deptId)) deptScope.add(sub);
           const members = deptUsers.get(deptId);
           if (members) {
             for (const uid of members) cohort.add(uid);
@@ -888,6 +1131,7 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
         }
         headcount = cohort.size;
       } else {
+        for (const uid of orgPool) cohort.add(uid);
         headcount = orgPool.size;
       }
     }
@@ -908,9 +1152,8 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
       ...(input.since !== undefined ? { from: input.since } : {}),
       limit: 5000,
     });
-    const scoped = deptScope.size > 0
-      ? rows.filter((r) => r.departmentId !== undefined && deptScope.has(r.departmentId))
-      : rows;
+    // Filter by resolved cohort membership (consistent with secondary-department headcount!).
+    const scoped = rows.filter((r) => cohort.has(r.userId));
     const totalCount = scoped.length;
     const badCount = scoped.filter((r) => r.verdict === "bad" || r.verdict === "problem").length;
     const badRate = totalCount > 0 ? Number((badCount / totalCount).toFixed(4)) : 0;
@@ -961,7 +1204,7 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
     input: NotifyResolvedFeedbackInput,
   ): Promise<NotifyResolvedFeedbackResult> {
     const summary = cleanText(input.summary, 400);
-    if (!summary) return { notifiedUsers: [], resolvedFeedbackCount: 0 };
+    if (!summary) return { notifiedCount: 0, resolvedFeedbackCount: 0 };
 
     const rows = await repository.listFeedback(context.workspace, {
       ...(input.skillId ? { skillId: input.skillId } : {}),
@@ -973,7 +1216,7 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
     const matching = rows.filter((r) => (r.verdict === "bad" || r.verdict === "problem")
       && r.resolutionNotifiedAt === undefined
       && (!reasonSet || r.reasons.some((reason) => reasonSet.has(reason))));
-    if (matching.length === 0) return { notifiedUsers: [], resolvedFeedbackCount: 0 };
+    if (matching.length === 0) return { notifiedCount: 0, resolvedFeedbackCount: 0 };
 
     const byUser = new Map<string, FeedbackRecord[]>();
     for (const row of matching) {
@@ -983,7 +1226,7 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
     }
 
     const timestamp = now();
-    const notifiedUsers: string[] = [];
+    let notifiedCount = 0;
     for (const [userId, userRows] of byUser) {
       let sent = false;
       if (notifications) {
@@ -1010,7 +1253,7 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
       } else {
         sent = true;
       }
-      if (sent) notifiedUsers.push(userId);
+      if (sent) notifiedCount += 1;
       for (const row of userRows) {
         await repository.updateFeedback({
           ...row,
@@ -1020,19 +1263,25 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
       }
     }
 
+    // X.5 / X.6: Return strictly aggregate counts — NEVER return reporter user IDs!
     return {
-      notifiedUsers,
+      notifiedCount,
       resolvedFeedbackCount: matching.length,
     };
   }
 
-  async function purgeUserFeedback(workspace: string, userId: string): Promise<{ feedbackDeleted: number; promptsDeleted: number }> {
-    const [feedbackDeleted, promptsDeleted] = await repository.atomically(async (store) => {
+  async function purgeUserFeedback(
+    workspace: string,
+    userId: string,
+  ): Promise<{ feedbackDeleted: number; promptsDeleted: number; outputsDeleted: number }> {
+    const [feedbackDeleted, promptsDeleted, outputsDeleted] = await repository.atomically(async (store) => {
       const fb = await store.deleteFeedbackByUser(workspace, userId);
       const pr = await store.deletePromptsByUser(workspace, userId);
-      return [fb, pr] as const;
+      const out = await store.deleteOutputsByUser(workspace, userId);
+      await store.deleteUserPreferences(workspace, userId);
+      return [fb, pr, out] as const;
     });
-    return { feedbackDeleted, promptsDeleted };
+    return { feedbackDeleted, promptsDeleted, outputsDeleted };
   }
 
   async function linkChatPlatformMessage(input: LinkChatPlatformMessageInput): Promise<ChatPlatformOutputLink> {
@@ -1070,7 +1319,10 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
     return {
       definition,
       availability,
-      run: (input, context) => run(input as Input, context),
+      run: async (input, context) => {
+        await requireModelConfigured(context);
+        return run(input as Input, context);
+      },
     };
   }
 
@@ -1341,15 +1593,21 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
       if (!Number.isFinite(endsAt) || endsAt <= startsAt) {
         throw new WorkspaceError("invalid_input", "endsAt must be strictly greater than startsAt.");
       }
+      if (endsAt <= timestamp) {
+        throw new WorkspaceError("invalid_input", "endsAt must be in the future.");
+      }
       const maxPerPerson = Math.max(1, Math.min(50, Math.trunc(input.maxPerPerson ?? 3)));
       const targetDepartments = [...new Set((input.targetDepartments ?? []).map((d) => d.trim()).filter(Boolean))];
       const targetGroups = [...new Set((input.targetGroups ?? []).map((g) => g.trim()).filter(Boolean))];
+      if (targetDepartments.length === 0 && targetGroups.length === 0) {
+        throw new WorkspaceError("invalid_input", "Specify at least one target department or group for a targeted feedback request.");
+      }
       const questionText = cleanText(input.questionText, FEEDBACK_QUESTION_MAX_LENGTH);
 
       const req: FeedbackRequest = {
         id: randomUUID(),
         workspace: context.workspace,
-        status: endsAt <= timestamp ? "ended" : "active",
+        status: "active",
         askerLabel,
         createdBy: context.actor.id,
         targetKind: input.targetKind,
@@ -1593,10 +1851,16 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
       }
 
       // 3. Calendar availability check: NEVER ask during meeting, focus_time, quiet_hours, or out_of_office!
+      // Fail closed if the calendar availability service errors.
       let userTimeZone: string | undefined;
       const calPort = calendarOoo?.();
       if (calPort?.availability) {
-        const avail = await calPort.availability(workspace, userId, timestamp).catch(() => undefined);
+        let avail: Awaited<ReturnType<NonNullable<CalendarOooPort["availability"]>>>;
+        try {
+          avail = await calPort.availability(workspace, userId, timestamp);
+        } catch {
+          return { prompt: null, suppressedReason: "availability_unavailable" };
+        }
         if (avail) {
           userTimeZone = avail.timeZone;
           if (!avail.free || avail.inMeeting || avail.inFocusTime || avail.outOfOffice || !avail.withinWorkingHours) {
@@ -1604,21 +1868,25 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
           }
         }
       } else if (calPort?.isOutOfOffice) {
-        const ooo = await calPort.isOutOfOffice(workspace, userId, timestamp).catch(() => undefined);
+        let ooo: Awaited<ReturnType<CalendarOooPort["isOutOfOffice"]>>;
+        try {
+          ooo = await calPort.isOutOfOffice(workspace, userId, timestamp);
+        } catch {
+          return { prompt: null, suppressedReason: "availability_unavailable" };
+        }
         if (ooo?.outOfOffice) {
           return { prompt: null, suppressedReason: "out_of_office" };
         }
       }
 
-      // 4. Resolve output metadata & user's department chain / groups.
-      const [registered, userDeptChain, userGroups, userPromptsAll] = await Promise.all([
+      // 4. Resolve output metadata & user's department set (primary + secondary + ancestor chains) and groups.
+      const [registered, userDeptChain, userGroups, allDepts] = await Promise.all([
         resolveOutputMetadata(workspace, outputId, input.outputKind),
         memberships?.departmentChain ? memberships.departmentChain(workspace, { user: userId }).catch(() => []) : Promise.resolve([]),
         memberships?.groupsOf ? memberships.groupsOf(workspace, userId).catch(() => []) : Promise.resolve([]),
-        repository.listPromptsForUser(workspace, userId),
+        memberships?.listDepartments ? memberships.listDepartments(workspace).catch(() => []) : Promise.resolve([]),
       ]);
 
-      // Also check secondary departments when available via listMembersForReview.
       const userDeptSet = new Set<string>(userDeptChain);
       const userGroupSet = new Set<string>(userGroups);
       if (memberships?.listMembersForReview) {
@@ -1626,35 +1894,6 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
         const self = roster.find((m) => m.userId === userId);
         if (self?.primaryDepartmentId) userDeptSet.add(self.primaryDepartmentId);
         for (const sec of self?.secondaryDepartmentIds ?? []) userDeptSet.add(sec);
-      }
-
-      // Check existing prompt for THIS exact output first (idempotent replay if still "shown"; skip if dismissed/answered).
-      const existingForOutput = userPromptsAll.find((p) => p.outputId === outputId);
-      if (existingForOutput) {
-        if (existingForOutput.status === "shown") {
-          const req = running.find((r) => r.id === existingForOutput.requestId);
-          if (req) {
-            return {
-              prompt: {
-                requestId: req.id,
-                askerLabel: req.askerLabel,
-                targetKind: req.targetKind,
-                targetId: req.targetId,
-                targetLabel: req.targetLabel,
-                endsAt: req.endsAt,
-                question: req.questionText ?? `${req.askerLabel} is asking for feedback on ${req.targetLabel}. How was this output?`,
-              } satisfies FeedbackPromptOffer,
-            };
-          }
-        }
-        return { prompt: null, suppressedReason: "already_prompted_for_output" };
-      }
-
-      // 5. Hard daily limit: <= 1 prompt per person per calendar day across ALL requests!
-      const dayBounds = calendarDayBounds(timestamp, userTimeZone);
-      const promptsToday = userPromptsAll.filter((p) => p.promptedAt >= dayBounds.start && p.promptedAt < dayBounds.end);
-      if (promptsToday.length >= FEEDBACK_REQUEST_MAX_PER_DAY) {
-        return { prompt: null, suppressedReason: "daily_limit" };
       }
 
       const effectiveKind = input.outputKind ?? registered?.outputKind;
@@ -1683,41 +1922,61 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
       };
 
       const matchesCohort = (req: FeedbackRequest): boolean => {
-        if (req.targetDepartments.length === 0 && req.targetGroups.length === 0) return true;
-        if (req.targetDepartments.some((d) => userDeptSet.has(d))) return true;
+        // Fail closed: a targeted Level 3 request without any target department or group never matches anyone.
+        if (req.targetDepartments.length === 0 && req.targetGroups.length === 0) return false;
+        if (req.targetDepartments.length > 0) {
+          for (const targetDeptId of req.targetDepartments) {
+            const subtree = departmentSubtreeIds(allDepts, targetDeptId);
+            for (const uDept of userDeptSet) {
+              if (subtree.has(uDept)) return true;
+            }
+          }
+        }
         if (req.targetGroups.some((g) => userGroupSet.has(g))) return true;
         return false;
       };
 
-      for (const req of running) {
-        if (!matchesTarget(req)) continue;
-        if (!matchesCohort(req)) continue;
-        const promptsForReq = userPromptsAll.filter((p) => p.requestId === req.id);
-        if (promptsForReq.length >= req.maxPerPerson) continue;
-
-        const promptRow: FeedbackRequestPrompt = {
-          id: randomUUID(),
-          workspace,
-          requestId: req.id,
-          userId,
-          outputId,
-          status: "shown",
-          promptedAt: timestamp,
-        };
-        await repository.putPrompt(promptRow);
-        const offer: FeedbackPromptOffer = {
-          requestId: req.id,
-          askerLabel: req.askerLabel,
-          targetKind: req.targetKind,
-          targetId: req.targetId,
-          targetLabel: req.targetLabel,
-          endsAt: req.endsAt,
-          question: req.questionText ?? `${req.askerLabel} is asking for feedback on ${req.targetLabel}. How was this output?`,
-        };
-        return { prompt: offer };
+      const matchingRequests = running.filter((req) => matchesTarget(req) && matchesCohort(req));
+      if (matchingRequests.length === 0) {
+        return { prompt: null, suppressedReason: "no_matching_request" };
       }
 
-      return { prompt: null, suppressedReason: "no_matching_request" };
+      // 5. Atomically check existing prompt for output, hard 1/day global cap, and per-request maxPerPerson cap!
+      const dayBounds = calendarDayBounds(timestamp, userTimeZone);
+      const claim = await repository.atomically((store) => store.claimPromptAtomically(workspace, {
+        promptId: randomUUID(),
+        userId,
+        outputId,
+        dayStart: dayBounds.start,
+        dayEnd: dayBounds.end,
+        dailyCap: FEEDBACK_REQUEST_MAX_PER_DAY,
+        candidates: matchingRequests.map((r) => ({ requestId: r.id, maxPerPerson: r.maxPerPerson })),
+        now: timestamp,
+      }));
+
+      if (claim.outcome === "daily_limit") {
+        return { prompt: null, suppressedReason: "daily_limit" };
+      }
+      if (claim.outcome === "already_prompted") {
+        return { prompt: null, suppressedReason: "already_prompted_for_output" };
+      }
+      if (claim.outcome === "no_eligible_candidate") {
+        return { prompt: null, suppressedReason: "max_per_person" };
+      }
+      const chosenReq = running.find((r) => r.id === claim.prompt.requestId);
+      if (!chosenReq) {
+        return { prompt: null, suppressedReason: "no_matching_request" };
+      }
+      const offer: FeedbackPromptOffer = {
+        requestId: chosenReq.id,
+        askerLabel: chosenReq.askerLabel,
+        targetKind: chosenReq.targetKind,
+        targetId: chosenReq.targetId,
+        targetLabel: chosenReq.targetLabel,
+        endsAt: chosenReq.endsAt,
+        question: chosenReq.questionText ?? `${chosenReq.askerLabel} is asking for feedback on ${chosenReq.targetLabel}. How was this output?`,
+      };
+      return { prompt: offer };
     }),
 
     // 12. copilot.feedbackRequest.dismiss
@@ -1750,6 +2009,8 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
       },
     }, async (input, context) => {
       requireActivePerson(context);
+      const req = await repository.getRequest(context.workspace, input.requestId);
+      if (!req) throw new WorkspaceError("not_found", "Feedback request not found.");
       const timestamp = now();
       const existing = await repository.findPrompt(context.workspace, input.requestId, context.actor.id, input.outputId);
       if (existing) {
@@ -1838,17 +2099,85 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
         repository.listRequests(workspace, { limit: 500 }),
       ]);
 
-      // Resolve effective cohort pool when filtered by departmentId (or entire active organization).
-      let scopePool = orgPool;
+      const resolveRequestCohort = async (req: FeedbackRequest | undefined): Promise<Set<string>> => {
+        const cohort = new Set<string>();
+        if (!hasMemberships || !req) return cohort;
+        for (const deptId of req.targetDepartments) {
+          const members = deptUsers.get(deptId);
+          if (members) {
+            for (const uid of members) if (orgPool.has(uid)) cohort.add(uid);
+          }
+        }
+        if (req.targetGroups.length > 0 && memberships?.groupMemberUsers) {
+          for (const groupId of req.targetGroups) {
+            const members = await memberships.groupMemberUsers(workspace, groupId).catch(() => []);
+            for (const uid of members) if (orgPool.has(uid)) cohort.add(uid);
+          }
+        }
+        return cohort;
+      };
+
+      const requestMap = new Map(requests.map((r) => [r.id, r]));
+
+      // Resolve effective cohort pool when filtered by departmentId and/or requestId (intersected!).
+      let scopePool = new Set<string>(orgPool);
       let scopedRows = rows;
       if (input.departmentId) {
         const subIds = departmentSubtreeIds(allDepts, input.departmentId);
-        scopePool = deptUsers.get(input.departmentId) ?? new Set<string>();
-        scopedRows = rows.filter((r) => r.departmentId !== undefined && subIds.has(r.departmentId));
+        const deptPool = deptUsers.get(input.departmentId) ?? new Set<string>();
+        scopePool = new Set<string>([...scopePool].filter((uid) => deptPool.has(uid)));
+        scopedRows = scopedRows.filter((r) => scopePool.has(r.userId) || (r.departmentId !== undefined && subIds.has(r.departmentId)));
+      }
+      if (input.requestId) {
+        const reqCohort = await resolveRequestCohort(requestMap.get(input.requestId));
+        scopePool = new Set<string>([...scopePool].filter((uid) => reqCohort.has(uid)));
+        scopedRows = scopedRows.filter((r) => scopePool.has(r.userId));
       }
 
-      const effectiveOverallHeadcount = hasMemberships ? scopePool.size : 0;
+      let effectiveOverallHeadcount = hasMemberships ? scopePool.size : 0;
+      if (input.skillId) {
+        const skillCohort = await resolveSkillCohortSize(workspace, input.skillId, scopePool, scopedRows);
+        effectiveOverallHeadcount = Math.min(effectiveOverallHeadcount, skillCohort);
+      }
+      const narrowReleaseHeadcount = (list: readonly FeedbackRecord[]): number => {
+        if (list.length === 0) return effectiveOverallHeadcount;
+        const contributors = new Set<string>();
+        const deptUnion = new Set<string>();
+        let allHaveDept = true;
+        for (const r of list) {
+          if (scopePool.has(r.userId)) contributors.add(r.userId);
+          if (r.departmentId && deptUsers.has(r.departmentId)) {
+            for (const uid of deptUsers.get(r.departmentId)!) {
+              if (scopePool.has(uid)) deptUnion.add(uid);
+            }
+          } else {
+            allHaveDept = false;
+          }
+        }
+        if (contributors.size >= minSize) return effectiveOverallHeadcount;
+        if (allHaveDept && deptUnion.size < minSize) return deptUnion.size;
+        return effectiveOverallHeadcount;
+      };
+      if (input.releaseId) {
+        effectiveOverallHeadcount = Math.min(effectiveOverallHeadcount, narrowReleaseHeadcount(scopedRows));
+      }
+
       const overall = buildStatsBucket("overall", "Overall", effectiveOverallHeadcount, minSize, scopedRows);
+      // S.1 anti-leak: when overall scope is below minimumGroupSize, suppress ALL breakdown arrays completely so bucket keys never leak!
+      if (overall.suppressed) {
+        return {
+          workspace,
+          from,
+          to,
+          minimumGroupSize: minSize,
+          overall,
+          byTask: [],
+          byRelease: [],
+          bySkill: [],
+          byDepartment: [],
+          byFeedbackRequest: [],
+        };
+      }
 
       const groupByKey = (extract: (r: FeedbackRecord) => string | undefined, labelOf?: (key: string) => string): FeedbackStatsBucket[] => {
         const map = new Map<string, FeedbackRecord[]>();
@@ -1864,19 +2193,60 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
           .map(([k, list]) => buildStatsBucket(k, labelOf ? labelOf(k) : k, effectiveOverallHeadcount, minSize, list));
       };
 
-      const requestLabels = new Map(requests.map((r) => [r.id, `${r.askerLabel}: ${r.targetLabel}`]));
       const byTask = groupByKey((r) => r.taskId ?? r.useId);
-      const byRelease = groupByKey((r) => r.releaseId);
-      const bySkill = groupByKey((r) => r.skillId);
-      const byFeedbackRequest = groupByKey((r) => r.requestId, (k) => requestLabels.get(k) ?? k);
+      const releaseGroups = new Map<string, FeedbackRecord[]>();
+      for (const row of scopedRows) {
+        if (!row.releaseId) continue;
+        const list = releaseGroups.get(row.releaseId) ?? [];
+        list.push(row);
+        releaseGroups.set(row.releaseId, list);
+      }
+      const byRelease: FeedbackStatsBucket[] = [...releaseGroups.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([relId, list]) => buildStatsBucket(relId, relId, Math.min(effectiveOverallHeadcount, narrowReleaseHeadcount(list)), minSize, list));
+
+      // `bySkill`: enforce per-skill S.1 cohort size (personal skills/Gems and narrow unregistered skills < minSize are suppressed!).
+      const skillGroups = new Map<string, FeedbackRecord[]>();
+      for (const row of scopedRows) {
+        if (!row.skillId) continue;
+        const list = skillGroups.get(row.skillId) ?? [];
+        list.push(row);
+        skillGroups.set(row.skillId, list);
+      }
+      const bySkill: FeedbackStatsBucket[] = [];
+      for (const [skillId, list] of [...skillGroups.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+        const skillHeadcount = Math.min(
+          effectiveOverallHeadcount,
+          await resolveSkillCohortSize(workspace, skillId, scopePool, list),
+        );
+        bySkill.push(buildStatsBucket(skillId, skillId, skillHeadcount, minSize, list));
+      }
+
+      // `byFeedbackRequest`: compute headcount from each request's actual target cohort intersected with `scopePool`!
+      const reqGroups = new Map<string, FeedbackRecord[]>();
+      for (const row of scopedRows) {
+        if (!row.requestId) continue;
+        const list = reqGroups.get(row.requestId) ?? [];
+        list.push(row);
+        reqGroups.set(row.requestId, list);
+      }
+      const byFeedbackRequest: FeedbackStatsBucket[] = [];
+      for (const [reqId, list] of [...reqGroups.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+        const req = requestMap.get(reqId);
+        const reqCohort = await resolveRequestCohort(req);
+        const intersectedSize = [...reqCohort].filter((uid) => scopePool.has(uid)).length;
+        const label = req ? `${req.askerLabel}: ${req.targetLabel}` : reqId;
+        byFeedbackRequest.push(buildStatsBucket(reqId, label, intersectedSize, minSize, list));
+      }
 
       // Department breakdown: enforce S.1 minimum group size + complementary suppression across department tree!
       const deptEntries = allDepts
         .filter((d) => !input.departmentId || departmentSubtreeIds(allDepts, input.departmentId).has(d.id))
         .map((dept) => {
-          const members = hasMemberships ? (deptUsers.get(dept.id) ?? new Set<string>()) : new Set<string>();
-          const subIds = departmentSubtreeIds(allDepts, dept.id);
-          const deptRows = scopedRows.filter((r) => r.departmentId !== undefined && subIds.has(r.departmentId));
+          const members = hasMemberships
+            ? new Set([...(deptUsers.get(dept.id) ?? [])].filter((uid) => scopePool.has(uid)))
+            : new Set<string>();
+          const deptRows = scopedRows.filter((r) => members.has(r.userId));
           const row = buildStatsBucket(dept.id, dept.displayPath || dept.name, members.size, minSize, deptRows);
           return {
             row,

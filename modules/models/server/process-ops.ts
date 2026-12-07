@@ -3169,6 +3169,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       }
 
       // BP69 X.4: Include accepted user-feedback evaluation cases as mandatory non-regression checks.
+      // Finding #6: ALWAYS de-identify user feedback notes, expected guidance, and snapshots before sending to models!
       const acceptedFeedbackCases = await options.aiFeedback?.()?.listAcceptedEvalCases(context.workspace, {
         ...(input.processSlugs?.length ? { processSlugs: input.processSlugs } : {}),
         limit: 100,
@@ -3177,8 +3178,10 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       for (const fc of acceptedFeedbackCases) {
         const caseId = `feedback:${fc.evalCaseId ?? fc.feedbackId}`;
         feedbackEvalCaseIds.add(caseId);
-        const guidance = (fc.expectedGuidance ?? fc.note ?? "").trim();
-        const routeToken = guidance || "accurate";
+        const safeNote = deidentifyText(fc.note ?? "", deidCtx).value.trim();
+        const safeGuidance = deidentifyText((fc.expectedGuidance ?? fc.note ?? "").trim(), deidCtx).value.trim();
+        const safeSnapshot = fc.outputSnapshot?.text ? deidentifyText(fc.outputSnapshot.text, deidCtx).value.trim() : undefined;
+        const routeToken = safeGuidance || "accurate";
         const procSlug = fc.processId ?? fc.outputKind;
         cases.push({
           id: caseId,
@@ -3189,14 +3192,14 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
             ? fc.useId
             : (declaredUses.has("copilot.chat") ? "copilot.chat" : (fc.useId ?? "copilot.chat")),
           caseTimestamp: fc.createdAt,
-          prompt: fc.outputSnapshot?.text
-            ? `Verify accepted feedback case (${fc.outputKind}): ${fc.outputSnapshot.text}. Reported issue: ${fc.note}`
-            : `Verify accepted feedback case (${fc.outputKind}, ${fc.taskId ?? fc.skillId ?? fc.outputId}): ${fc.note}`,
+          prompt: safeSnapshot
+            ? `Verify accepted feedback case (${fc.outputKind}): ${safeSnapshot}. Reported issue: ${safeNote}`
+            : `Verify accepted feedback case (${fc.outputKind}, ${fc.taskId ?? fc.skillId ?? fc.outputId}): ${safeNote}`,
           expected: {
             route: routeToken,
             decision: "accurate",
-            requiredTokens: guidance ? [guidance] : [],
-            writingRubricKeywords: guidance ? [guidance] : [],
+            requiredTokens: safeGuidance ? [safeGuidance] : [],
+            writingRubricKeywords: safeGuidance ? [safeGuidance] : [],
           },
         });
       }
@@ -3989,9 +3992,10 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
           previousReleaseId: { type: "string" },
           resolvedFeedback: {
             type: "object",
+            required: ["notifiedCount", "resolvedFeedbackCount"],
             properties: {
-              notifiedUsers: { type: "array", items: { type: "string" } },
-              resolvedFeedbackCount: { type: "integer" },
+              notifiedCount: { type: "integer", minimum: 0 },
+              resolvedFeedbackCount: { type: "integer", minimum: 0 },
             },
           },
         },
@@ -4069,7 +4073,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         versionNumber: promoted.versionNumber,
         ...(previousId ? { previousReleaseId: previousId } : {}),
       }, promoted.id);
-      let resolvedFeedbackResult: { notifiedUsers: string[]; resolvedFeedbackCount: number } | undefined;
+      let resolvedFeedbackResult: { notifiedCount: number; resolvedFeedbackCount: number } | undefined;
       if (resolvedInput?.summary && options.aiFeedback?.()) {
         resolvedFeedbackResult = await options.aiFeedback()!.notifyResolvedFeedback(context, {
           releaseId: promoted.id,

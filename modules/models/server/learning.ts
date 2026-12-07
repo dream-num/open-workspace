@@ -41,7 +41,7 @@ import type { BlobStores } from "@open-workspace/server-core/storage";
 import { checkAddress, guardedLookup } from "@open-workspace/server-core/subscriptions/webhooks";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { DeclaredUse } from "./calls.ts";
-import { deidentifySamplePayload, type DeidentificationContext } from "./learning-deidentify.ts";
+import { deidentifySamplePayload, deidentifyText, type DeidentificationContext } from "./learning-deidentify.ts";
 import { buildLearningExportPackage } from "./learning-export-format.ts";
 import type { LearningRepository } from "./learning-repository.ts";
 import { presetOf } from "./presets.ts";
@@ -810,6 +810,25 @@ export function createLearningService(options: LearningServiceOptions): Learning
     },
     hasSignalForSource: async (workspace, userId, sourceResourceId) =>
       await repository.hasCaptureForSource?.(workspace, userId, sourceResourceId) ?? false,
+    redactText: async (workspace, text) => {
+      const ontoPort = ontology?.();
+      const [profiles, onto] = await Promise.all([
+        memberships?.memberProfiles ? memberships.memberProfiles(workspace).catch(() => undefined) : Promise.resolve(undefined),
+        ontoPort ? ontoPort.activeVersion(workspace).catch(() => ({ version: 0, types: [] as string[] })) : Promise.resolve({ version: 0, types: [] as string[] }),
+      ]);
+      const knownPeople: { name?: string; email?: string }[] = [];
+      if (profiles) {
+        for (const p of profiles.values()) {
+          if (p.name || p.email) knownPeople.push({ ...(p.name ? { name: p.name } : {}), ...(p.email ? { email: p.email } : {}) });
+        }
+      }
+      const deidCtx: DeidentificationContext = {
+        rules: DEFAULT_DEIDENTIFICATION_RULES,
+        knownPeople,
+        ontologyTypes: onto.types,
+      };
+      return deidentifyText(text, deidCtx).value;
+    },
   };
 
   async function buildEmployeeNotice(context: ExecutionContext): Promise<LearningEmployeeNotice> {
@@ -1416,11 +1435,8 @@ export function createLearningService(options: LearningServiceOptions): Learning
           }
         }
 
-        // Remove any unexported/derived release samples referencing this contributor's captures before purging raw captures (BP69 X.6).
-        const userCaptures = await store.listCaptures(context.workspace, { userId: targetUser, limit: 5000 });
-        if (userCaptures.length > 0) {
-          await store.deleteSamplesByCaptures?.(context.workspace, userCaptures.map((c) => c.id));
-        }
+        // Remove ALL derived release samples referencing this contributor's captures via SQL subquery (NO 5,000 cap — BP69 X.6).
+        await store.deleteSamplesByUser(context.workspace, targetUser);
         const capturesPurged = await store.deleteCapturesByUser(context.workspace, targetUser);
         await store.putOptOut({
           workspace: context.workspace,

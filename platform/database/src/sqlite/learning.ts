@@ -83,6 +83,9 @@ export function sqliteLearning(database: SqliteDatabase): LearningRepository {
       review_status = excluded.review_status, reviewed_by = excluded.reviewed_by,
       reviewed_at = excluded.reviewed_at, review_note = excluded.review_note`);
   const getSample = sql("SELECT * FROM models_learning_release_samples WHERE workspace_id = ? AND release_id = ? AND id = ?");
+  const deleteSamplesByUser = sql(
+    "DELETE FROM models_learning_release_samples WHERE workspace_id = ? AND capture_id IN (SELECT id FROM models_learning_captures WHERE workspace_id = ? AND user_id = ?)",
+  );
 
   const putContributor = sql(`INSERT INTO models_learning_release_contributors (workspace_id, release_id, user_id, sample_count)
     VALUES (?, ?, ?, ?)
@@ -214,6 +217,7 @@ export function sqliteLearning(database: SqliteDatabase): LearningRepository {
         `DELETE FROM models_learning_release_samples WHERE workspace_id = ? AND capture_id IN (${marks(unique.length)})`,
       ).run(workspace, ...unique).changes);
     },
+    deleteSamplesByUser: (workspace, userId) => Number(deleteSamplesByUser.run(workspace, workspace, userId).changes),
 
     putContributor: (contributor) => { putContributor.run(...learningContributorValues(contributor)); },
     listContributors: (workspace, releaseId) => (listContributors.all(workspace, releaseId) as LearningContributorRow[]).map(learningContributorFromRow),

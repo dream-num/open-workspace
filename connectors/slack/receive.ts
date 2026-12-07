@@ -82,6 +82,9 @@ export function readSlack(delivery: PlatformDelivery, botUserId?: string): Platf
     const user = record(value.user) ? value.user : undefined;
     const channel = record(value.channel) ? value.channel : undefined;
     const msg = record(value.message) ? value.message : undefined;
+    if (value.is_ext_shared_channel === true || channel?.is_ext_shared === true) {
+      return { kind: "ignored", reason: "outside_installation" };
+    }
     const installation = team?.id;
     const userTeam = user?.team_id === undefined ? installation : user.team_id;
     if (!id(installation) || !id(userTeam)) return { kind: "ignored", reason: "incomplete" };

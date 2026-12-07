@@ -143,6 +143,13 @@ export function postgresAiFeedback(database: PostgresDatabase): AiFeedbackReposi
       );
       return res.rows.map(aiFeedbackRequestFromRow);
     },
+    expireRequestIfActive: async (on, workspace, id, now) => {
+      const res = await on.query(
+        "UPDATE ai_feedback_requests SET status = 'ended', updated_at = $1 WHERE workspace_id = $2 AND id = $3 AND status = 'active' AND ends_at <= $4",
+        [now, workspace, id, now],
+      );
+      return (res.rowCount ?? 0) > 0;
+    },
 
     putPrompt: async (on, prompt) => {
       await on.query(
@@ -181,6 +188,50 @@ export function postgresAiFeedback(database: PostgresDatabase): AiFeedbackReposi
       );
       return res.rows.map(aiFeedbackPromptFromRow);
     },
+    claimPromptAtomically: async (on, workspace, input) => {
+      await on.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`ai_feedback_prompt:${workspace}:${input.userId}`]);
+      const existingRow = (await on.query<AiFeedbackRequestPromptRow>(
+        "SELECT * FROM ai_feedback_request_prompts WHERE workspace_id = $1 AND user_id = $2 AND output_id = $3 LIMIT 1",
+        [workspace, input.userId, input.outputId],
+      )).rows[0];
+      if (existingRow) {
+        const existing = aiFeedbackPromptFromRow(existingRow);
+        if (existing.status === "shown") return { outcome: "existing_shown", prompt: existing };
+        return { outcome: "already_prompted" };
+      }
+      const todayRow = (await on.query<{ cnt: string | number }>(
+        "SELECT COUNT(*) AS cnt FROM ai_feedback_request_prompts WHERE workspace_id = $1 AND user_id = $2 AND prompted_at >= $3 AND prompted_at < $4",
+        [workspace, input.userId, input.dayStart, input.dayEnd],
+      )).rows[0];
+      if (Number(todayRow?.cnt ?? 0) >= input.dailyCap) return { outcome: "daily_limit" };
+      for (const cand of input.candidates) {
+        const reqRow = (await on.query<{ cnt: string | number }>(
+          "SELECT COUNT(*) AS cnt FROM ai_feedback_request_prompts WHERE workspace_id = $1 AND user_id = $2 AND request_id = $3",
+          [workspace, input.userId, cand.requestId],
+        )).rows[0];
+        if (Number(reqRow?.cnt ?? 0) >= cand.maxPerPerson) continue;
+        const promptRow = {
+          id: input.promptId,
+          workspace,
+          requestId: cand.requestId,
+          userId: input.userId,
+          outputId: input.outputId,
+          status: "shown" as const,
+          promptedAt: input.now,
+        };
+        await on.query(
+          `INSERT INTO ai_feedback_request_prompts (
+            id, workspace_id, request_id, user_id, output_id, status, prompted_at, resolved_at
+          ) VALUES (${ph(8)})
+          ON CONFLICT (workspace_id, id) DO UPDATE SET
+            status = excluded.status,
+            resolved_at = excluded.resolved_at`,
+          aiFeedbackPromptValues(promptRow),
+        );
+        return { outcome: "claimed", prompt: promptRow };
+      }
+      return { outcome: "no_eligible_candidate" };
+    },
     deletePromptsByUser: async (on, workspace, userId) => {
       const res = await on.query(
         "DELETE FROM ai_feedback_request_prompts WHERE workspace_id = $1 AND user_id = $2",
@@ -214,6 +265,13 @@ export function postgresAiFeedback(database: PostgresDatabase): AiFeedbackReposi
         aiFeedbackUserPrefsValues(prefs),
       );
     },
+    deleteUserPreferences: async (on, workspace, userId) => {
+      const res = await on.query(
+        "DELETE FROM ai_feedback_user_prefs WHERE workspace_id = $1 AND user_id = $2",
+        [workspace, userId],
+      );
+      return (res.rowCount ?? 0) > 0;
+    },
 
     putOutput: async (on, output) => {
       await on.query(
@@ -245,6 +303,13 @@ export function postgresAiFeedback(database: PostgresDatabase): AiFeedbackReposi
         [workspace, outputId],
       )).rows[0];
       return row ? aiOutputRegistryFromRow(row) : undefined;
+    },
+    deleteOutputsByUser: async (on, workspace, userId) => {
+      const res = await on.query(
+        "DELETE FROM ai_output_registry WHERE workspace_id = $1 AND recipient_user_id = $2",
+        [workspace, userId],
+      );
+      return res.rowCount ?? 0;
     },
 
     putChatPlatformLink: async (on, link) => {

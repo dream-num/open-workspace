@@ -18,7 +18,7 @@ import { ATTENDEE_NOTES_DELIVERY, CALL_AGENT_ANSWERS, CALL_ATTENDEE_NOTES, CALL_
 import { MEETING_SERIES_MEMORY_POLICY, PLACE_MEMORY, SPACE_MEMORY_POLICY } from "@open-workspace/server-core/place-memory";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
-import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permissions";
+import { ARTIFACT_PERMISSIONS, MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
@@ -452,8 +452,12 @@ export const copilot: ServerModule = {
       copilotRepository: repository,
       models,
       learningCapture: () => services.find(LEARNING_CAPTURE),
+      learningGovernance: () => services.find(LEARNING_GOVERNANCE),
       bitemporalKnowledge: () => services.find(BITEMPORAL_KNOWLEDGE_PORT),
       calendarOoo: () => services.find(CALENDAR_OOO_PORT),
+      documents: services.find(DOCUMENTS),
+      authorization: services.find(AUTHORIZATION),
+      artifactPermissions: () => services.find(ARTIFACT_PERMISSIONS),
       memberships,
       minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE),
       adminPrivileges: services.find(ADMIN_PRIVILEGES),

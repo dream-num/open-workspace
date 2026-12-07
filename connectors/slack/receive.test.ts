@@ -166,4 +166,22 @@ test("reaction_added (+1/-1) and interactive ow_feedback block_actions parse as 
       rawReaction: "ow_feedback_good",
     },
   });
+
+  // Externally shared channels must be ignored on block_actions (matching reaction_added & app_mention).
+  const sharedChannelPayload = JSON.stringify({
+    ...JSON.parse(blockPayload),
+    channel: { id: "CEXT", is_ext_shared: true },
+  });
+  assert.deepEqual(
+    read({ headers: { "content-type": "application/x-www-form-urlencoded" }, rawBody: `payload=${encodeURIComponent(sharedChannelPayload)}` }),
+    { kind: "ignored", reason: "outside_installation" },
+  );
+  const sharedEnvelopePayload = JSON.stringify({
+    ...JSON.parse(blockPayload),
+    is_ext_shared_channel: true,
+  });
+  assert.deepEqual(
+    read({ headers: { "content-type": "application/x-www-form-urlencoded" }, rawBody: `payload=${encodeURIComponent(sharedEnvelopePayload)}` }),
+    { kind: "ignored", reason: "outside_installation" },
+  );
 });

@@ -63,6 +63,8 @@ export interface LearningCapturePort {
   canStoreContent?(workspace: string, userId: string, app: string): Promise<boolean>;
   /** Returns true when `userId` already recorded a learning capture (e.g. edit/discard/accept) for `sourceResourceId` (BP69 X.1 Level 3 suppression). */
   hasSignalForSource?(workspace: string, userId: string, sourceResourceId: string): Promise<boolean>;
+  /** Redacts PII, directory names, ontology terms, and secrets from text using BP54 de-identification before storing or replaying (BP69 X.6). */
+  redactText?(workspace: string, text: string): Promise<string>;
 }
 
 export const LEARNING_CAPTURE = token<LearningCapturePort>(

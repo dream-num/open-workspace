@@ -27,7 +27,7 @@ import { startTestPostgres, type TestPostgres } from "@open-workspace/database/t
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
-import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
+import { accountsServer, type Headers } from "./testing.ts";
 
 /*
  * BP69 — Supplementary Requirement X: Feedback on Every AI Output (X.1–X.7, ADR 0082).
@@ -83,6 +83,7 @@ const MODULES = [
 ].join(",");
 
 async function startFakeModelServer() {
+  const chatBodies: string[] = [];
   const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
@@ -100,11 +101,14 @@ async function startFakeModelServer() {
         return;
       }
       if (req.url === "/v1/chat/completions" && req.method === "POST") {
+        chatBodies.push(body);
         const payload = JSON.parse(body) as { model?: string; messages?: { role: string; content: string }[] };
         const model = payload.model ?? "baseline-v1";
         const systemMsg = payload.messages?.find((m) => m.role === "system")?.content ?? "";
         const lastMsg = payload.messages?.at(-1)?.content ?? "";
-        let text = `Model[${model}]: ${lastMsg.slice(0, 60)}`;
+        let text = lastMsg.includes("[EMIT_PII]")
+          ? "Contact alice.johnson@northstar.example regarding invoice INV-2026-9999 for $9,876."
+          : `Model[${model}]: ${lastMsg.slice(0, 60)}`;
         if (systemMsg.startsWith("Sandbox replay for ")) {
           const simMatch = SIMULATED_COMPANY.replayCases.find((sc) => sc.snapshot.prompt.en === lastMsg);
           if (simMatch) {
@@ -113,7 +117,7 @@ async function startFakeModelServer() {
             if (/regress_minutes_owner/i.test(systemMsg)) {
               text = "decision=wrong route=nobody unassigned action item";
             } else {
-              text = "decision=accurate route=owner=carol deadline=friday owner=carol deadline=friday verified";
+              text = "decision=accurate route=owner=team-lead deadline=friday owner=team-lead deadline=friday verified";
             }
           } else {
             text = "decision=approve route=manager_approve";
@@ -137,6 +141,7 @@ async function startFakeModelServer() {
   const port = (srv.address() as AddressInfo).port;
   return {
     url: `http://127.0.0.1:${port}`,
+    chatBodies,
     close: () => new Promise<void>((resolve) => srv.close(() => resolve())),
   };
 }
@@ -198,15 +203,13 @@ after(async () => {
 });
 
 const engines = ["sqlite", "postgres"] as const;
-const needsPostgres = (engine: (typeof engines)[number]) =>
-  engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL ? "requires WORKSPACE_TEST_DATABASE_URL" : false;
 
 // ============================================================================
 // Suite A: X.7 Strict No-Model Gating (Decision 0054)
 // ============================================================================
 for (const engine of engines) {
   test(`${engine}: BP69 X.7 no-model gating hides feedback tools from MCP and refuses all feedback capabilities with not_configured`,
-    { skip: needsPostgres(engine), timeout: 60_000 }, async (t) => {
+    { timeout: 60_000 }, async (t) => {
       let dbVars: Record<string, string> = {};
       if (engine === "postgres") {
         pgServer ??= await startTestPostgres();
@@ -264,7 +267,7 @@ for (const engine of engines) {
 // ============================================================================
 for (const engine of engines) {
   test(`${engine}: BP69 X.1–X.6 full feedback acceptance suite (HTTP, MCP, CLI, Slack, M.4/M.5, Part U, S.1, X.5)`,
-    { skip: needsPostgres(engine), timeout: 180_000 }, async (t) => {
+    { timeout: 180_000 }, async (t) => {
       let dbVars: Record<string, string> = {};
       if (engine === "postgres") {
         pgServer ??= await startTestPostgres();
@@ -348,8 +351,11 @@ for (const engine of engines) {
 
       const dave = await ws.person("dave", "member", "default", longSessionMs);
       const e2 = await ws.person("e2", "member", "default", longSessionMs);
+      const e3 = await ws.person("e3", "member", "default", longSessionMs);
+      const e4 = await ws.person("e4", "member", "default", longSessionMs);
+      const e5 = await ws.person("e5", "member", "default", longSessionMs);
+      const e6 = await ws.person("e6", "member", "default", longSessionMs);
       const engExtra = ["e3", "e4", "e5", "e6"];
-      for (const id of engExtra) await ws.person(id, "member", "default", longSessionMs);
 
       const ok = async <T = Record<string, unknown>>(id: string, input: object, who: Headers): Promise<T> => {
         const res = await ws.capability(id, input, who);
@@ -384,7 +390,12 @@ for (const engine of engines) {
         await ok("models.model.update", { connection: conn.id, model: modelId, capabilities: ["chat", "tools", "structured-output"] }, ada);
       }
       await ok("models.role.update", { role: "chat", model: { connection: conn.id, model: "baseline-v1" } }, ada);
-      await turnOnWithDefaults((id, input) => ws.capability(id, input, ada), ["copilot.assistant", "modelsfixture.summaries"]);
+      const featList = await ok<{ features: { id: string; version: number }[] }>("models.feature.list", {}, ada);
+      for (const featId of ["copilot.assistant", "modelsfixture.summaries"]) {
+        const feat = featList.features.find((f) => f.id === featId);
+        assert.ok(feat, `${featId} feature must be registered`);
+        await ok("models.feature.enable", { feature: feat.id, expectedVersion: feat.version }, ada);
+      }
 
       // Enable BP54 content capture ONLY for Sales (`copilot` and `minutes`); Engineering & SmallTeam remain structure_only!
       await ok("models.learning.policy.set", {
@@ -451,7 +462,7 @@ for (const engine of engines) {
         outputId: "minutes-out-1",
         verdict: "bad",
         reasons: ["inaccurate"],
-        note: "Wrong owner: Carol owns the checklist due Friday.",
+        note: "Wrong owner: alice.johnson@northstar.example paid $9,876 on INV-2026-9999; Carol owns the checklist due Friday.",
       }, carol);
 
       assert.equal(minutesFb.useId, "minutes.summary");
@@ -486,12 +497,13 @@ for (const engine of engines) {
       const acceptedCand = await ok<FeedbackEvalCandidate>("copilot.feedback.candidates.decide", {
         feedbackId: minutesFb.id,
         decision: "accept",
-        expectedGuidance: "owner=carol deadline=friday",
+        expectedGuidance: "owner=team-lead deadline=friday",
       }, ada);
       assert.equal(acceptedCand.evalCandidateState, "accepted");
       assert.ok(acceptedCand.evalCaseId, "Accepted candidate must be assigned an evalCaseId");
 
       // Propose a REGRESSED release that fails the accepted feedback eval case in M.4 sandbox replay!
+      const bodiesBeforeReplay = modelServer.chatBodies.length;
       const regressedRel = (await ok<{ release: AiReleaseRecord }>("models.release.propose", {
         name: "Minutes Regressed Candidate",
         description: "Prompt that drops owner and deadline",
@@ -504,6 +516,13 @@ for (const engine of engines) {
       assert.ok((regressedReplay.replay.scores.feedbackEvalRegressions?.length ?? 0) >= 1, "M.4 replay must record feedback eval regression");
       assert.equal(regressedReplay.replay.passed, false, "M.4 replay must fail when an accepted feedback eval case regresses");
       assert.equal(regressedReplay.release.status, "replay_failed");
+
+      // Finding #6: Verify raw PII in accepted user feedback note was de-identified BEFORE hitting the external model server!
+      const replayBodies = modelServer.chatBodies.slice(bodiesBeforeReplay).join("\n");
+      assert.ok(replayBodies.includes("Verify accepted feedback case"), "Feedback eval case must be sent to replay model");
+      assert.ok(!replayBodies.includes("alice.johnson@northstar.example"), "Raw email from feedback note must never reach replay model");
+      assert.ok(!replayBodies.includes("$9,876"), "Raw monetary amount from feedback note must never reach replay model");
+      assert.ok(!replayBodies.includes("INV-2026-9999"), "Raw invoice ID from feedback note must never reach replay model");
 
       // Propose a PASSING release that satisfies the accepted feedback eval case!
       const passingRel = (await ok<{ release: AiReleaseRecord }>("models.release.propose", {
@@ -707,6 +726,16 @@ for (const engine of engines) {
       // 4. Weekly Spike -> strictly ONE P2 `copilot.feedback.spike` (content-capture gated)
       //    AND Knowledge Before Models -> Part U `flagSourceReview` P2 `knowledge.source.review`
       // =========================================================================
+      // Register `skill-pricing` as an organization-scoped skill so S.1 recognizes its org-wide audience!
+      await ws.database.copilot.putSkill({
+        workspace: "default",
+        id: "skill-pricing",
+        scope: "organization",
+        owner: { id: "ada", name: "Ada" },
+        createdAt: currentNow,
+        updatedAt: currentNow,
+        text: { name: "Pricing Assistant", description: "Answers standard pricing questions.", instructions: "Cite the active price list." },
+      });
       const priceDoc = await ok<{ id: string }>("drive.folder.create", { name: "Price List 2025" }, ada);
       const priceSourceKey = `drive.file:${priceDoc.id}`;
       // Record a Part U fact referencing the price list with a past validTo (stale!) so Part U review finds staleness!
@@ -1003,13 +1032,18 @@ for (const engine of engines) {
         verdict: "good",
       }, sup1);
 
-      // Direct department filter on SmallTeam (4 < 5) -> suppressed over HTTP AND MCP!
+      // Direct department filter on SmallTeam (4 < 5) -> suppressed over HTTP AND MCP, with empty breakdown arrays!
       const smallStatsHttp = await ok<FeedbackStats>("copilot.feedback.stats", { departmentId: smallTeam.id }, ada);
       assert.equal(smallStatsHttp.overall.suppressed, true);
       assert.equal(smallStatsHttp.overall.badRate, null);
       assert.equal(smallStatsHttp.overall.totalCount, null);
       assert.equal(smallStatsHttp.overall.goodCount, null);
       assert.equal(smallStatsHttp.overall.badCount, null);
+      assert.deepEqual(smallStatsHttp.byTask, [], "Suppressed overall must never leak byTask keys");
+      assert.deepEqual(smallStatsHttp.byRelease, [], "Suppressed overall must never leak byRelease keys");
+      assert.deepEqual(smallStatsHttp.bySkill, [], "Suppressed overall must never leak bySkill keys");
+      assert.deepEqual(smallStatsHttp.byDepartment, [], "Suppressed overall must never leak byDepartment keys");
+      assert.deepEqual(smallStatsHttp.byFeedbackRequest, [], "Suppressed overall must never leak byFeedbackRequest keys");
 
       const smallStatsMcpRes = await ws.mcp("tools/call", {
         name: "copilot_feedback_stats",
@@ -1155,8 +1189,20 @@ for (const engine of engines) {
       const candAfterDel = await ok<{ candidates: FeedbackEvalCandidate[] }>("copilot.feedback.candidates.list", { state: "offered" }, ada);
       assert.ok(!candAfterDel.candidates.some((c) => c.feedbackId === mcpRecord.id), "Deleted feedback must leave eval candidate list");
 
-      // Learning erasure for Bob purges ALL remaining feedback rows and prompts for Bob!
+      // Learning erasure for Bob purges ALL remaining feedback rows, prompts, output registry rows, and user prefs for Bob!
+      await ws.database.aiFeedback.putOutput({
+        workspace: "default",
+        outputId: "bob-erasure-output-1",
+        outputKind: "copilot_answer",
+        app: "copilot",
+        knowledgeSources: [],
+        recipientUserId: "bob",
+        createdAt: currentNow,
+      });
+      await ok("copilot.feedback.preferences.set", { requestsEnabled: false }, bob);
       assert.ok(await ws.database.aiFeedback.getFeedback("default", bobFb.id), "Bob feedback exists before erasure");
+      assert.ok(await ws.database.aiFeedback.getOutput("default", "bob-erasure-output-1"), "Bob output registry row exists before erasure");
+      assert.ok(await ws.database.aiFeedback.getUserPreferences("default", "bob"), "Bob user prefs exist before erasure");
       await ok("models.learning.erasure.request", { userId: "bob", reason: "BP69 full erasure verification" }, ada);
       assert.equal(
         (await ws.database.aiFeedback.listFeedback("default", { userId: "bob" })).length,
@@ -1168,9 +1214,20 @@ for (const engine of engines) {
         0,
         "Learning erasure must purge every feedback request prompt for the erased user",
       );
+      assert.equal(
+        await ws.database.aiFeedback.getOutput("default", "bob-erasure-output-1"),
+        undefined,
+        "Finding #3: learning erasure must purge ai_output_registry rows owned by the erased user",
+      );
+      assert.equal(
+        await ws.database.aiFeedback.getUserPreferences("default", "bob"),
+        undefined,
+        "Finding #3: learning erasure must purge ai_feedback_user_prefs for the erased user",
+      );
 
       // =========================================================================
       // 9. X.5 One-Time Aggregate Fix Notification on `models.release.promote`
+      //    (Finding #1: strictly aggregate notifiedCount — ZERO reporter IDs leaked!)
       // =========================================================================
       const fixRel1 = (await ok<{ release: AiReleaseRecord }>("models.release.propose", {
         name: "Price List Fix v2",
@@ -1183,7 +1240,7 @@ for (const engine of engines) {
       const fixSummary = "Answers about the price list now use the current list.";
       const promote1 = await ok<{
         release: AiReleaseRecord;
-        resolvedFeedback?: { notifiedUsers: string[]; resolvedFeedbackCount: number };
+        resolvedFeedback?: { notifiedCount: number; resolvedFeedbackCount: number };
       }>("models.release.promote", {
         releaseId: fixRel1.id,
         resolvedFeedback: {
@@ -1193,17 +1250,23 @@ for (const engine of engines) {
         },
       }, ada);
       assert.ok(promote1.resolvedFeedback, "Promote with resolvedFeedback must return resolution summary");
-      assert.ok(promote1.resolvedFeedback.notifiedUsers.includes("carol"), "Carol must receive one-time fix notification");
-      assert.ok(promote1.resolvedFeedback.notifiedUsers.includes("dave"), "Dave must receive one-time fix notification");
-      assert.ok(promote1.resolvedFeedback.notifiedUsers.includes("e2"), "e2 must receive one-time fix notification");
+      assert.equal("notifiedUsers" in (promote1.resolvedFeedback as Record<string, unknown>), false, "Finding #1: notifiedUsers must NEVER be returned");
+      assert.ok(promote1.resolvedFeedback.notifiedCount >= 3, "At least 3 affected reporters (carol, dave, e2) must be notified");
       assert.ok(promote1.resolvedFeedback.resolvedFeedbackCount >= 3);
+      const promote1Json = JSON.stringify(promote1.resolvedFeedback);
+      assert.ok(!promote1Json.includes("carol") && !promote1Json.includes("dave") && !promote1Json.includes("e2"), "Finding #1: promote response must never expose reporter user IDs");
 
-      // Verify Carol's notification text carries aggregate summary and NEVER names Dave or e2!
-      const carolAtt = await ok<{ items: { kind: string; body?: string }[] }>("notifications.attention.list", { limit: 100 }, carol);
-      const carolResolved = carolAtt.items.filter((it) => it.kind === "copilot.feedback.resolved");
-      assert.equal(carolResolved.length, 1, "Carol must receive strictly ONE aggregate resolution notification");
-      assert.ok(carolResolved[0]!.body?.includes(fixSummary), "Resolution notice must carry the aggregate summary");
-      assert.ok(!JSON.stringify(carolResolved[0]).includes("dave"), "Resolution notice must never name other reporters");
+      // Verify Carol, Dave, and e2 each received strictly ONE aggregate resolution notification without naming each other!
+      for (const [label, who] of [["carol", carol], ["dave", dave], ["e2", e2]] as const) {
+        const att = await ok<{ items: { kind: string; title?: string; body?: string }[] }>("notifications.attention.list", { limit: 100 }, who);
+        const resolved = att.items.filter((it) => it.kind === "copilot.feedback.resolved");
+        assert.equal(resolved.length, 1, `${label} must receive strictly ONE aggregate resolution notification`);
+        assert.ok(resolved[0]!.body?.includes(fixSummary), `${label}'s resolution notice must carry the aggregate summary`);
+        const renderedText = `${resolved[0]!.title ?? ""} ${resolved[0]!.body ?? ""}`;
+        for (const other of ["carol", "dave", "e2"].filter((u) => u !== label)) {
+          assert.ok(!renderedText.includes(other), `${label}'s resolution notice must never name ${other}`);
+        }
+      }
 
       // Promoting a second release with the same filter must NEVER fire a duplicate notification!
       const fixRel2 = (await ok<{ release: AiReleaseRecord }>("models.release.propose", {
@@ -1214,7 +1277,7 @@ for (const engine of engines) {
       const fixReplay2 = await ok<{ replay: ReleaseReplayRecord }>("models.release.replay", { releaseId: fixRel2.id }, ada);
       assert.equal(fixReplay2.replay.passed, true);
       const promote2 = await ok<{
-        resolvedFeedback?: { notifiedUsers: string[]; resolvedFeedbackCount: number };
+        resolvedFeedback?: { notifiedCount: number; resolvedFeedbackCount: number };
       }>("models.release.promote", {
         releaseId: fixRel2.id,
         resolvedFeedback: {
@@ -1223,7 +1286,392 @@ for (const engine of engines) {
           summary: fixSummary,
         },
       }, ada);
-      assert.deepEqual(promote2.resolvedFeedback?.notifiedUsers ?? [], [], "Already-notified feedback must never notify a second time");
+      assert.equal(promote2.resolvedFeedback?.notifiedCount ?? 0, 0, "Already-notified feedback must never notify a second time");
       assert.equal(promote2.resolvedFeedback?.resolvedFeedbackCount ?? 0, 0);
+
+      // =========================================================================
+      // 10. Round 1 Adversarial Security, Privacy, ACL & Concurrency Regressions
+      // =========================================================================
+
+      // Finding #2: Cross-user private AI output IDOR blocked on submit & signal!
+      await ws.database.aiFeedback.putOutput({
+        workspace: "default",
+        outputId: "carol-private-copilot-1",
+        outputKind: "copilot_answer",
+        app: "copilot",
+        useId: "copilot.chat",
+        knowledgeSources: [],
+        recipientUserId: "carol",
+        outputTextRedacted: "Carol confidential salary analysis",
+        createdAt: currentNow,
+      });
+      await ws.database.aiFeedback.putOutput({
+        workspace: "default",
+        outputId: "carol-private-gem-1",
+        outputKind: "gem",
+        app: "copilot",
+        useId: "copilot.gem",
+        knowledgeSources: [],
+        recipientUserId: "carol",
+        outputTextRedacted: "Carol private Gem answer",
+        createdAt: currentNow,
+      });
+      assert.equal(
+        (await ws.capability("copilot.feedback.submit", { outputId: "carol-private-copilot-1", verdict: "bad", reasons: ["inaccurate"] }, dave)).status,
+        403,
+        "Finding #2: cross-user feedback submit on private copilot_answer must return 403",
+      );
+      assert.equal(
+        (await ws.capability("copilot.feedback.signal", { outputId: "carol-private-gem-1", signal: "copied" }, dave)).status,
+        403,
+        "Finding #2: cross-user implicit signal on private gem must return 403",
+      );
+      // Shared Drive document: unshared -> 403; shared read -> allowed, NEVER returns owner's outputSnapshot!
+      const carolDoc = await ok<{ id: string }>("drive.folder.create", { name: "Carol Generated Doc" }, carol);
+      await ws.database.aiFeedback.putOutput({
+        workspace: "default",
+        outputId: carolDoc.id,
+        outputKind: "generated_doc",
+        app: "office",
+        useId: "office.generate",
+        knowledgeSources: [],
+        recipientUserId: "carol",
+        outputTextRedacted: "Carol generated doc draft",
+        createdAt: currentNow,
+      });
+      assert.equal(
+        (await ws.capability("copilot.feedback.submit", { outputId: carolDoc.id, verdict: "bad", reasons: ["inaccurate"] }, dave)).status,
+        403,
+        "Finding #2: unshared generated_doc must refuse cross-user feedback with 403",
+      );
+      await ok("drive.access.grant", { id: carolDoc.id, subject: { kind: "user", id: "dave" }, role: "viewer" }, carol);
+      const sharedDocFb = await ok<FeedbackRecord>("copilot.feedback.submit", {
+        outputId: carolDoc.id,
+        verdict: "good",
+      }, dave);
+      assert.equal(sharedDocFb.outputSnapshot, undefined, "Finding #2: submit response must never return another user's outputSnapshot");
+
+      // Finding #3: Real Gem runs enforce BP54 content capture OFF (NULL at rest) vs ON (PII redacted!), AND true audience === "private"!
+      const daveGem = await ok<{ gem: { id: string } }>("copilot.gem.create", {
+        scope: "personal",
+        name: "Dave Eng Gem",
+        instructions: "Answer concisely.",
+      }, dave);
+      const daveGemRun = await ok<{ outputId: string }>("copilot.gem.run", {
+        id: daveGem.gem.id,
+        prompt: "[EMIT_PII] summarize",
+      }, dave);
+      const daveReg = await ws.database.aiFeedback.getOutput("default", daveGemRun.outputId);
+      assert.ok(daveReg, "Gem run must register output in ai_output_registry");
+      assert.equal(
+        daveReg.outputTextRedacted,
+        undefined,
+        "Finding #3: Engineering has content capture OFF so output_text_redacted MUST remain NULL at rest",
+      );
+
+      const carolGem = await ok<{ gem: { id: string } }>("copilot.gem.create", {
+        scope: "personal",
+        name: "Carol Sales Gem",
+        instructions: "Answer concisely.",
+      }, carol);
+      const carolGemRun = await ok<{ outputId: string }>("copilot.gem.run", {
+        id: carolGem.gem.id,
+        prompt: "[EMIT_PII] summarize",
+      }, carol);
+      const carolReg = await ws.database.aiFeedback.getOutput("default", carolGemRun.outputId);
+      assert.ok(carolReg && carolReg.outputTextRedacted, "Sales has content capture ON so redacted output text is retained");
+      assert.ok(!carolReg.outputTextRedacted.includes("alice.johnson@northstar.example"), "Finding #3: email must be redacted before persisting in ai_output_registry");
+      assert.ok(!carolReg.outputTextRedacted.includes("$9,876"), "Finding #3: money must be redacted before persisting in ai_output_registry");
+      assert.ok(!carolReg.outputTextRedacted.includes("INV-2026-9999"), "Finding #3: invoice ID must be redacted before persisting in ai_output_registry");
+
+      const carolGemFb = await ok<FeedbackRecord>("copilot.feedback.submit", {
+        outputId: carolGemRun.outputId,
+        verdict: "bad",
+        reasons: ["tone_or_style"],
+      }, carol);
+      assert.ok(carolGemFb.captureId);
+      const gemCapture = await ws.database.learning.getCapture("default", carolGemFb.captureId);
+      assert.equal(gemCapture?.audience, "private", "Finding #3: personal AI feedback capture must retain true audience='private' (never fabricated 'org_wide')");
+
+      // Finding #4: S.1 small-cohort `requestId` & personal `skillId` suppression + personal skill never triggers spike!
+      const smallReq = await ok<FeedbackRequest>("copilot.feedbackRequest.create", {
+        askerLabel: "IT",
+        targetKind: "feature",
+        targetId: "copilot",
+        targetLabel: "SmallTeam Copilot Check",
+        targetDepartments: [smallTeam.id],
+        startsAt: currentNow,
+        endsAt: currentNow + 2 * DAY_MS,
+        maxPerPerson: 2,
+      }, ada);
+      await ok("copilot.feedback.submit", {
+        outputId: "st2-small-req-out",
+        verdict: "bad",
+        reasons: ["inaccurate"],
+        requestId: smallReq.id,
+      }, await ws.person("st2", "member", "default", longSessionMs));
+      const smallReqStats = await ok<FeedbackStats>("copilot.feedback.stats", { requestId: smallReq.id }, ada);
+      assert.equal(smallReqStats.overall.suppressed, true, "Finding #4: stats filtered by 4-person requestId must be suppressed");
+      assert.equal(smallReqStats.overall.badRate, null);
+      assert.deepEqual(smallReqStats.byFeedbackRequest, [], "Finding #4: suppressed requestId must return empty breakdowns");
+      const orgStatsWithSmallReq = await ok<FeedbackStats>("copilot.feedback.stats", {}, ada);
+      const smallReqBucket = orgStatsWithSmallReq.byFeedbackRequest.find((b) => b.key === smallReq.id);
+      assert.ok(smallReqBucket && smallReqBucket.suppressed === true && smallReqBucket.badRate === null,
+        "Finding #4: byFeedbackRequest entry for 4-person SmallTeam request must be suppressed in org-wide stats");
+      await ok("copilot.feedbackRequest.stop", { id: smallReq.id }, ada);
+
+      // Personal skill owned by Carol (1 person < 5) must be suppressed in stats AND never emit a spike!
+      await ws.database.copilot.putSkill({
+        workspace: "default",
+        id: "carol-personal-skill-1",
+        scope: "personal",
+        owner: { id: "carol", name: "Carol" },
+        createdAt: currentNow - 10 * DAY_MS,
+        updatedAt: currentNow - 10 * DAY_MS,
+        text: { name: "Carol Private Skill", description: "Private", instructions: "Private" },
+      });
+      const spikesBeforePersonal = (await ok<{ items: { kind: string }[] }>("notifications.attention.list", { limit: 100 }, ada))
+        .items.filter((it) => it.kind === "copilot.feedback.spike").length;
+      const savedNow = currentNow;
+      currentNow = savedNow - 8 * DAY_MS;
+      for (let i = 1; i <= 2; i++) {
+        await ws.database.aiFeedback.putOutput({
+          workspace: "default", outputId: `pskill-b-${i}`, outputKind: "copilot_answer", app: "copilot",
+          skillId: "carol-personal-skill-1", knowledgeSources: [], recipientUserId: "carol", createdAt: currentNow,
+        });
+        await ok("copilot.feedback.submit", { outputId: `pskill-b-${i}`, verdict: i === 1 ? "good" : "bad", ...(i === 2 ? { reasons: ["inaccurate"] } : {}) }, carol);
+      }
+      currentNow = savedNow;
+      for (let i = 1; i <= 3; i++) {
+        await ws.database.aiFeedback.putOutput({
+          workspace: "default", outputId: `pskill-r-${i}`, outputKind: "copilot_answer", app: "copilot",
+          skillId: "carol-personal-skill-1", knowledgeSources: [], recipientUserId: "carol", createdAt: currentNow,
+        });
+        await ok("copilot.feedback.submit", { outputId: `pskill-r-${i}`, verdict: "bad", reasons: ["inaccurate"] }, carol);
+      }
+      const pSkillStats = await ok<FeedbackStats>("copilot.feedback.stats", { skillId: "carol-personal-skill-1" }, ada);
+      assert.equal(pSkillStats.overall.suppressed, true, "Finding #4: personal skill stats must be suppressed under S.1");
+      assert.equal(pSkillStats.overall.badRate, null);
+      const spikesAfterPersonal = (await ok<{ items: { kind: string }[] }>("notifications.attention.list", { limit: 100 }, ada))
+        .items.filter((it) => it.kind === "copilot.feedback.spike").length;
+      assert.equal(spikesAfterPersonal, spikesBeforePersonal, "Finding #4: personal skill must never trigger an org spike alert");
+
+      // Finding #5: Empty target cohort rejected, past endsAt rejected, secondary child dept matches parent target,
+      // atomic 1/day concurrency cap, and atomic single expiry event!
+      assert.equal(
+        (await ws.capability("copilot.feedbackRequest.create", {
+          askerLabel: "IT", targetKind: "feature", targetId: "copilot", targetLabel: "Empty Cohort",
+          endsAt: currentNow + DAY_MS,
+        }, ada)).status,
+        400,
+        "Finding #5: creating a feedback request with empty targetDepartments & targetGroups must be refused with 400",
+      );
+      assert.equal(
+        (await ws.capability("copilot.feedbackRequest.create", {
+          askerLabel: "IT", targetKind: "feature", targetId: "copilot", targetLabel: "Past End",
+          targetDepartments: [sales.id], startsAt: currentNow - 2 * DAY_MS, endsAt: currentNow - 1000,
+        }, ada)).status,
+        400,
+        "Finding #5: creating a feedback request with endsAt <= now must be refused with 400",
+      );
+
+      // Secondary child-department match: e5 has primary=Engineering, secondary=Sales/West -> matches parent Sales request!
+      const salesWest = await ok<{ id: string }>("organization.department.create", { name: "West", parentId: sales.id }, ada);
+      await ok("organization.member.departments.set", {
+        userId: "e5",
+        primaryDepartmentId: eng.id,
+        secondaryDepartmentIds: [salesWest.id],
+      }, ada);
+      const secReq = await ok<FeedbackRequest>("copilot.feedbackRequest.create", {
+        askerLabel: "IT",
+        targetKind: "feature",
+        targetId: "copilot",
+        targetLabel: "Sales Tree Rollout",
+        targetDepartments: [sales.id],
+        startsAt: currentNow,
+        endsAt: currentNow + DAY_MS,
+        maxPerPerson: 3,
+      }, ada);
+      const e5Prompt = await ok<{ prompt: FeedbackPromptOffer | null }>("copilot.feedbackRequest.next", {
+        outputId: "sec-dept-out-1",
+        outputKind: "copilot_answer",
+        featureId: "copilot",
+      }, e5);
+      assert.ok(e5Prompt.prompt && e5Prompt.prompt.requestId === secReq.id, "Finding #5: secondary child-department member must match parent department target");
+
+      // Atomic 1/day concurrency race test on sa6 (3 parallel `next` calls on distinct outputs -> strictly 1 succeeds!).
+      const raceResults = await Promise.all([
+        ok<{ prompt: FeedbackPromptOffer | null; suppressedReason?: string }>("copilot.feedbackRequest.next", { outputId: "race-out-1", outputKind: "copilot_answer", featureId: "copilot" }, sa6),
+        ok<{ prompt: FeedbackPromptOffer | null; suppressedReason?: string }>("copilot.feedbackRequest.next", { outputId: "race-out-2", outputKind: "copilot_answer", featureId: "copilot" }, sa6),
+        ok<{ prompt: FeedbackPromptOffer | null; suppressedReason?: string }>("copilot.feedbackRequest.next", { outputId: "race-out-3", outputKind: "copilot_answer", featureId: "copilot" }, sa6),
+      ]);
+      const claimedCount = raceResults.filter((r) => r.prompt !== null).length;
+      assert.equal(claimedCount, 1, `Finding #5: concurrent feedbackRequest.next must enforce atomic 1/day cap (got ${claimedCount} prompts)`);
+
+      // Atomic single expiry event under concurrent expiry triggers!
+      currentNow = secReq.endsAt + 10_000;
+      const endedBefore = observedEvents.filter((ev) => ev.type === "copilot.feedbackRequest.ended" && (ev.data as { requestId?: string }).requestId === secReq.id).length;
+      await Promise.all([
+        ok("copilot.feedbackRequest.get", { id: secReq.id }, ada),
+        ok("copilot.feedbackRequest.list", {}, ada),
+        ok("copilot.feedbackRequest.next", { outputId: "race-exp-out", outputKind: "copilot_answer", featureId: "copilot" }, sa3),
+      ]);
+      await until(
+        async () => observedEvents.some((ev) => ev.type === "copilot.feedbackRequest.ended" && (ev.data as { requestId?: string }).requestId === secReq.id),
+        "single copilot.feedbackRequest.ended on concurrent expiry",
+      );
+      await delay(150);
+      const endedAfter = observedEvents.filter((ev) => ev.type === "copilot.feedbackRequest.ended" && (ev.data as { requestId?: string }).requestId === secReq.id).length;
+      assert.equal(endedAfter - endedBefore, 1, `Finding #5: concurrent expiry must emit strictly ONE ended event, emitted ${endedAfter - endedBefore}`);
+
+      // Finding #7: `models.budget.manage` holder & department-scoped `models.learning.manage` holder refused (403)!
+      const budgetOnlyRole = await ok<{ id: string }>("admin.role.create", {
+        name: "Budget Only Admin",
+        description: "Only holds models.budget.manage",
+        privileges: ["models.budget.manage"],
+      }, ada);
+      await ok("admin.role.assignment.assign", {
+        roleId: budgetOnlyRole.id,
+        principalKind: "user",
+        principalId: "e3",
+        scopeKind: "organization",
+      }, ada);
+      assert.equal((await ws.capability("copilot.feedback.stats", {}, e3)).status, 403, "Finding #7: models.budget.manage must not grant feedback stats");
+      assert.equal((await ws.capability("copilot.feedback.candidates.list", {}, e3)).status, 403, "Finding #7: models.budget.manage must not grant feedback candidates");
+      assert.equal((await ws.capability("copilot.feedbackRequest.create", {
+        askerLabel: "Budget", targetKind: "feature", targetId: "copilot", targetLabel: "Test",
+        targetDepartments: [sales.id], endsAt: currentNow + DAY_MS,
+      }, e3)).status, 403, "Finding #7: models.budget.manage must not create feedback requests");
+
+      // Non-administering OAuth delegation for an owner/admin (missing `administer` scope) MUST be refused with 403!
+      const adaNonAdminOAuth = (await ws.app("Ada NonAdmin OAuth", ada, "read write")).headers;
+      assert.equal(
+        (await ws.capability("copilot.feedback.stats", {}, adaNonAdminOAuth)).status,
+        403,
+        "Finding #7: non-administering OAuth delegation must be refused on feedback stats",
+      );
+      // Confirm department-scoped assignment of org-only models.learning.manage is also rejected (400).
+      const deptLearningRole = await ok<{ id: string }>("admin.role.create", {
+        name: "Dept Learning Admin",
+        description: "Org-only learning role check",
+        privileges: ["models.learning.manage"],
+      }, ada);
+      assert.equal(
+        (await ws.capability("admin.role.assignment.assign", {
+          roleId: deptLearningRole.id,
+          principalKind: "user",
+          principalId: "e4",
+          scopeKind: "department",
+          scopes: [{ departmentId: eng.id, includeDescendants: true }],
+        }, ada)).status,
+        400,
+        "Finding #7: models.learning.manage cannot be scoped to a department",
+      );
+
+      // Finding #8: U.4 ACL in `flagSourceReview` — knowledge admin lacking read access to private source or second conflict side receives ZERO leak!
+      const secretPriceDoc = await ok<{ id: string }>("drive.folder.create", { name: "Ada Secret Pricing" }, ada);
+      const sharedConflictDoc = await ok<{ id: string }>("drive.folder.create", { name: "Shared Pricing Doc" }, ada);
+      await ok("drive.access.grant", { id: sharedConflictDoc.id, subject: { kind: "user", id: "e6" }, role: "viewer" }, ada);
+      const knowledgeRole = await ok<{ id: string }>("admin.role.create", {
+        name: "Knowledge Reviewer",
+        description: "Knowledge admin without access to Ada's private Drive files",
+        privileges: ["knowledge.ontology.manage"],
+      }, ada);
+      await ok("admin.role.assignment.assign", {
+        roleId: knowledgeRole.id,
+        principalKind: "user",
+        principalId: "e6",
+        scopeKind: "organization",
+      }, ada);
+      // Record a 2-fact conflict between sharedConflictDoc (e6 CAN read) and secretPriceDoc (e6 CANNOT read)!
+      await ok("knowledge.fact.record", {
+        factKey: "Policy:conflict:tier",
+        subject: { type: "Topic", id: "policy:conflict", name: "Pricing Conflict" },
+        predicate: "tier",
+        value: "$500",
+        source: { workspace: "default", type: "drive.file", id: sharedConflictDoc.id },
+        text: "Shared doc states tier is $500 effective 1 Jan 2026.",
+        validFrom: Date.UTC(2026, 0, 1),
+        mode: "assert",
+      }, ada);
+      const conflictRec = await ok<{ conflict?: { id: string } }>("knowledge.fact.record", {
+        factKey: "Policy:conflict:tier",
+        subject: { type: "Topic", id: "policy:conflict", name: "Pricing Conflict" },
+        predicate: "tier",
+        value: "$999",
+        source: { workspace: "default", type: "drive.file", id: secretPriceDoc.id },
+        text: "Secret doc states tier is $999 effective 1 Jan 2026.",
+        validFrom: Date.UTC(2026, 0, 1),
+        mode: "assert",
+      }, ada);
+      assert.ok(conflictRec.conflict?.id, "Competing facts on overlapping valid time must raise an open conflict");
+
+      // 8a. Flagging secretPriceDoc directly -> e6 receives ZERO notification!
+      await ws.database.aiFeedback.putOutput({
+        workspace: "default",
+        outputId: "secret-src-out-1",
+        outputKind: "copilot_answer",
+        app: "copilot",
+        useId: "copilot.chat",
+        knowledgeSources: [`drive.file:${secretPriceDoc.id}`],
+        recipientUserId: "ada",
+        createdAt: currentNow,
+      });
+      await ok("copilot.feedback.submit", {
+        outputId: "secret-src-out-1",
+        verdict: "bad",
+        reasons: ["out_of_date"],
+      }, ada);
+      const e6AttAfterSecret = await ok<{ items: { kind: string }[] }>("notifications.attention.list", { limit: 100 }, e6);
+      assert.equal(
+        e6AttAfterSecret.items.filter((it) => it.kind === "knowledge.source.review").length,
+        0,
+        "Finding #8: knowledge admin without current read access to secretPriceDoc must receive ZERO notification",
+      );
+
+      // 8b. Flagging sharedConflictDoc -> e6 may see the shared source review, but MUST NOT leak the unreadable conflict ID or conflict count!
+      await ws.database.aiFeedback.putOutput({
+        workspace: "default",
+        outputId: "shared-src-out-1",
+        outputKind: "copilot_answer",
+        app: "copilot",
+        useId: "copilot.chat",
+        knowledgeSources: [`drive.file:${sharedConflictDoc.id}`],
+        recipientUserId: "ada",
+        createdAt: currentNow,
+      });
+      await ok("copilot.feedback.submit", {
+        outputId: "shared-src-out-1",
+        verdict: "bad",
+        reasons: ["out_of_date"],
+      }, ada);
+      const e6AttAfterShared = await ok<{ items: { kind: string; body?: string; resource?: { id: string } }[] }>(
+        "notifications.attention.list",
+        { limit: 100 },
+        e6,
+      );
+      const e6Review = e6AttAfterShared.items.find((it) => it.kind === "knowledge.source.review");
+      assert.ok(e6Review, "e6 has read access to sharedConflictDoc and receives review alert for it");
+      assert.notEqual(
+        e6Review.resource?.id,
+        conflictRec.conflict.id,
+        "Finding #8: must NOT leak unreadable 2-fact conflict ID to recipient who can only read one side",
+      );
+      assert.ok(
+        !JSON.stringify(e6Review).includes(conflictRec.conflict.id),
+        "Finding #8: unreadable conflict ID must not appear anywhere in e6's review notification",
+      );
+
+      // Finding #9: Nonexistent `requestId` refused with 404 on BOTH submit and dismiss!
+      assert.equal(
+        (await ws.capability("copilot.feedback.submit", { outputId: "req-missing-1", verdict: "good", requestId: "nonexistent-request-id" }, carol)).status,
+        404,
+        "Finding #9: submit with nonexistent requestId must return 404",
+      );
+      assert.equal(
+        (await ws.capability("copilot.feedbackRequest.dismiss", { requestId: "nonexistent-request-id", outputId: "req-missing-1" }, carol)).status,
+        404,
+        "Finding #9: dismiss with nonexistent requestId must return 404",
+      );
     });
 }

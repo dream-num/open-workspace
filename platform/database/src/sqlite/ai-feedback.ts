@@ -71,6 +71,9 @@ export function sqliteAiFeedback(database: SqliteDatabase): AiFeedbackRepository
       stopped_by = excluded.stopped_by,
       updated_at = excluded.updated_at`);
   const getRequest = sql("SELECT * FROM ai_feedback_requests WHERE workspace_id = ? AND id = ?");
+  const expireRequestIfActive = sql(
+    "UPDATE ai_feedback_requests SET status = 'ended', updated_at = ? WHERE workspace_id = ? AND id = ? AND status = 'active' AND ends_at <= ?",
+  );
 
   const putPrompt = sql(`INSERT INTO ai_feedback_request_prompts (
       id, workspace_id, request_id, user_id, output_id, status, prompted_at, resolved_at
@@ -80,6 +83,9 @@ export function sqliteAiFeedback(database: SqliteDatabase): AiFeedbackRepository
       resolved_at = excluded.resolved_at`);
   const getPrompt = sql("SELECT * FROM ai_feedback_request_prompts WHERE workspace_id = ? AND id = ?");
   const findPrompt = sql("SELECT * FROM ai_feedback_request_prompts WHERE workspace_id = ? AND request_id = ? AND user_id = ? AND output_id = ? LIMIT 1");
+  const findPromptForOutput = sql("SELECT * FROM ai_feedback_request_prompts WHERE workspace_id = ? AND user_id = ? AND output_id = ? LIMIT 1");
+  const countPromptsInDay = sql("SELECT COUNT(*) AS cnt FROM ai_feedback_request_prompts WHERE workspace_id = ? AND user_id = ? AND prompted_at >= ? AND prompted_at < ?");
+  const countPromptsForRequest = sql("SELECT COUNT(*) AS cnt FROM ai_feedback_request_prompts WHERE workspace_id = ? AND user_id = ? AND request_id = ?");
   const deletePromptsByUser = sql("DELETE FROM ai_feedback_request_prompts WHERE workspace_id = ? AND user_id = ?");
   const clearPromptsForOutput = sql("DELETE FROM ai_feedback_request_prompts WHERE workspace_id = ? AND user_id = ? AND output_id = ?");
 
@@ -90,6 +96,7 @@ export function sqliteAiFeedback(database: SqliteDatabase): AiFeedbackRepository
     ON CONFLICT (workspace_id, user_id) DO UPDATE SET
       requests_enabled = excluded.requests_enabled,
       updated_at = excluded.updated_at`);
+  const deletePrefs = sql("DELETE FROM ai_feedback_user_prefs WHERE workspace_id = ? AND user_id = ?");
 
   const putOutput = sql(`INSERT INTO ai_output_registry (
       workspace_id, output_id, output_kind, app, use_id, task_id, model_id, skill_id,
@@ -111,6 +118,7 @@ export function sqliteAiFeedback(database: SqliteDatabase): AiFeedbackRepository
       recipient_user_id = COALESCE(excluded.recipient_user_id, ai_output_registry.recipient_user_id),
       output_text_redacted = COALESCE(excluded.output_text_redacted, ai_output_registry.output_text_redacted)`);
   const getOutput = sql("SELECT * FROM ai_output_registry WHERE workspace_id = ? AND output_id = ?");
+  const deleteOutputsByUser = sql("DELETE FROM ai_output_registry WHERE workspace_id = ? AND recipient_user_id = ?");
 
   const putChatLink = sql(`INSERT INTO chat_platform_output_links (
       workspace_id, installation_id, conversation, platform_message_id, output_id, output_kind, run_id, created_at
@@ -184,6 +192,9 @@ export function sqliteAiFeedback(database: SqliteDatabase): AiFeedbackRepository
       ).all(...values) as AiFeedbackRequestRow[];
       return rows.map(aiFeedbackRequestFromRow);
     },
+    expireRequestIfActive(workspace, id, now) {
+      return Number(expireRequestIfActive.run(now, workspace, id, now).changes ?? 0) > 0;
+    },
 
     putPrompt(prompt) {
       putPrompt.run(...aiFeedbackPromptValues(prompt));
@@ -207,6 +218,32 @@ export function sqliteAiFeedback(database: SqliteDatabase): AiFeedbackRepository
       ).all(...values) as AiFeedbackRequestPromptRow[];
       return rows.map(aiFeedbackPromptFromRow);
     },
+    claimPromptAtomically(workspace, input) {
+      const existingRow = findPromptForOutput.get(workspace, input.userId, input.outputId) as AiFeedbackRequestPromptRow | undefined;
+      if (existingRow) {
+        const existing = aiFeedbackPromptFromRow(existingRow);
+        if (existing.status === "shown") return { outcome: "existing_shown", prompt: existing };
+        return { outcome: "already_prompted" };
+      }
+      const today = countPromptsInDay.get(workspace, input.userId, input.dayStart, input.dayEnd) as { cnt: number } | undefined;
+      if (Number(today?.cnt ?? 0) >= input.dailyCap) return { outcome: "daily_limit" };
+      for (const cand of input.candidates) {
+        const reqCnt = countPromptsForRequest.get(workspace, input.userId, cand.requestId) as { cnt: number } | undefined;
+        if (Number(reqCnt?.cnt ?? 0) >= cand.maxPerPerson) continue;
+        const promptRow = {
+          id: input.promptId,
+          workspace,
+          requestId: cand.requestId,
+          userId: input.userId,
+          outputId: input.outputId,
+          status: "shown" as const,
+          promptedAt: input.now,
+        };
+        putPrompt.run(...aiFeedbackPromptValues(promptRow));
+        return { outcome: "claimed", prompt: promptRow };
+      }
+      return { outcome: "no_eligible_candidate" };
+    },
     deletePromptsByUser(workspace, userId) {
       return Number(deletePromptsByUser.run(workspace, userId).changes ?? 0);
     },
@@ -221,6 +258,9 @@ export function sqliteAiFeedback(database: SqliteDatabase): AiFeedbackRepository
     putUserPreferences(prefs) {
       putPrefs.run(...aiFeedbackUserPrefsValues(prefs));
     },
+    deleteUserPreferences(workspace, userId) {
+      return Number(deletePrefs.run(workspace, userId).changes ?? 0) > 0;
+    },
 
     putOutput(output) {
       putOutput.run(...aiOutputRegistryValues(output));
@@ -228,6 +268,9 @@ export function sqliteAiFeedback(database: SqliteDatabase): AiFeedbackRepository
     getOutput(workspace, outputId) {
       const row = getOutput.get(workspace, outputId) as AiOutputRegistryRow | undefined;
       return row ? aiOutputRegistryFromRow(row) : undefined;
+    },
+    deleteOutputsByUser(workspace, userId) {
+      return Number(deleteOutputsByUser.run(workspace, userId).changes ?? 0);
     },
 
     putChatPlatformLink(link) {

@@ -1834,7 +1834,7 @@ export function embedHtmlAiDisclosure(
 
   if (input.explicitBanner && !/data-open-workspace-ai-banner="true"/.test(output)) {
     const label = escapeHtmlAttr(input.explicitLabel?.trim() || defaultExplicitLabel());
-    const banner = `<div data-open-workspace-ai-banner="true" role="note" style="padding:6px 12px;font:500 12px/1.4 system-ui,sans-serif;background:#f1f3f4;color:#202124;border-bottom:1px solid #dadce0;text-align:center;">${label}</div>`;
+    const banner = `<div data-open-workspace-ai-banner="true" data-testid="published-ai-disclosure-banner" role="note" style="padding:6px 12px;font:500 12px/1.4 system-ui,sans-serif;background:#f1f3f4;color:#202124;border-bottom:1px solid #dadce0;text-align:center;">${label}</div>`;
     if (/<body[^>]*>/i.test(output)) {
       output = output.replace(/<body[^>]*>/i, (m) => `${m}\n${banner}`);
     } else {

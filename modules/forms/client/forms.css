@@ -599,3 +599,8 @@
   flex-direction: column;
   gap: 8px;
 }
+.fm-ai-banner {
+  background: var(--ow-color-secondary-container);
+  color: var(--ow-color-on-secondary-container);
+  font-weight: 500;
+}

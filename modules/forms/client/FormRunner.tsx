@@ -313,6 +313,7 @@ export function FormRunner({
             )}
           </div>
           {form.description && <p className="fm-q-desc">{form.description}</p>}
+          {form.aiDisclosure?.containsAiGenerated && <div className="fm-banner fm-ai-banner" data-testid="published-ai-disclosure-banner" role="note">{t("forms.aiDisclosure.banner")}</div>}
           {form.anonymousInternal && <div className="fm-banner">{t("forms.runner.anonymousBanner")}</div>}
           {!form.acceptingResponses && <div className="fm-banner fm-banner-error">{t("forms.runner.closedBanner")}</div>}
         </div>

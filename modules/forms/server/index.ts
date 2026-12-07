@@ -19,6 +19,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { MALWARE_SCANNER } from "@open-workspace/server-core/malware";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
+import { AI_DISCLOSURE_PORT } from "@open-workspace/server-core/ai-disclosure";
 import { PLATFORM_API, token, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { BASE_RECORD_LOCKS, OFFICE_FORMS_PORT } from "@open-workspace/server-core/office-tables";
@@ -167,6 +168,7 @@ export const forms: ServerModule = {
       SERVER_SKILLS,
       REGION_POLICY,
       { ...RETENTION_PORT, lookup: "on-use" },
+      { ...AI_DISCLOSURE_PORT, lookup: "on-use" },
     ],
     configuration: translateSettings(formsSettings, { "zh-CN": settingsZhCN }),
     events: [...allFormEvents],
@@ -389,6 +391,7 @@ export const forms: ServerModule = {
       models,
       malwareScanner: services.find(MALWARE_SCANNER),
       retention: () => services.find(RETENTION_PORT),
+      aiDisclosure: () => services.find(AI_DISCLOSURE_PORT),
       sealer: formsSealer,
       signingKey: formsSigningKey,
       now: context.now,

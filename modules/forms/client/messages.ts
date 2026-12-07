@@ -222,4 +222,5 @@ export default {
   "forms.tabs.questions": "Questions",
   "forms.tabs.responses": "Responses",
   "forms.tabs.settings": "Settings",
+  "forms.aiDisclosure.banner": "AI-generated — Parts of this form were created with AI assistance.",
 } as const;

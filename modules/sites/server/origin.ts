@@ -4,6 +4,8 @@ import { API } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { defaultTheme, directionOfTag, FRAME_WATCH, HOME_PAGE, isPage, originPaths, RESERVED_FOLDER, sitesAddresses, type BindingWatch, type SiteFile, type SiteInfo, type SiteLanguages } from "@open-workspace/sites-contracts";
+import { defaultExplicitLabel, embedHtmlAiDisclosure } from "@open-workspace/core/ai-disclosure";
+import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import { contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ServerContext } from "@open-workspace/server-core/module";
@@ -103,6 +105,8 @@ export interface OriginOptions {
   registry?: CapabilityRegistry;
   /** Whether the workspace enables anonymous public Sites (`sites.publicPublishing`). */
   publicPublishingAllowed?(workspace: string): Promise<boolean>;
+  /** BP65 (W.2/W.4): embeds C2PA/GB45438 HTML metadata and visible disclosure banner on AI-generated Sites. */
+  aiDisclosure?: () => AiDisclosurePort | undefined;
 }
 
 /** What a page's bridge may ask of a binding, and the capability that answers it: the same one a program calls. */
@@ -111,7 +115,7 @@ const dataActions: Record<string, string> = {
   "binding.try": "sites.binding.try",
 };
 
-export function serveOrigin({ context: server, repository, drafts, access, assets: media, tickets, memberships, origin, bindings, registry, publicPublishingAllowed }: OriginOptions) {
+export function serveOrigin({ context: server, repository, drafts, access, assets: media, tickets, memberships, origin, bindings, registry, publicPublishingAllowed, aiDisclosure }: OriginOptions) {
   const { app, allow, config } = server;
   const isTrustedProxy = parseTrustedProxies(config.trustedProxies ?? []);
   const publicFrameRateLimiter = new BoundedRateLimiter({ windowMs: 60_000, maxBuckets: 10_000 });
@@ -132,6 +136,31 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     const head = /<head(\s[^>]*)?>/i.exec(html);
     if (head) return html.slice(0, head.index + head[0].length) + meta + html.slice(head.index + head[0].length);
     return meta + html;
+  };
+  const withSiteAiDisclosure = async (workspace: string, siteId: string, versionFiles: SiteFile[], html: string, locale?: string): Promise<string> => {
+    const disclosure = aiDisclosure?.();
+    if (!disclosure) return html;
+    const driveIds = versionFiles.map((f) => f.driveFile).filter((d): d is string => typeof d === "string");
+    const [siteSummaries, driveSummaries] = await Promise.all([
+      disclosure.summariesFor(workspace, "sites.site", [siteId]).catch(() => new Map()),
+      driveIds.length ? disclosure.summariesFor(workspace, "drive.file", driveIds).catch(() => new Map()) : Promise.resolve(new Map()),
+    ]);
+    const siteSummary = siteSummaries.get(siteId);
+    const driveSummary = [...driveSummaries.values()].find((s) => s.containsAiGenerated);
+    const active = siteSummary?.containsAiGenerated ? siteSummary : driveSummary;
+    if (!active) return html;
+    const policy = await disclosure.effectivePolicy(workspace).catch(() => undefined);
+    const explicitBanner = policy ? (policy.explicitEnabled || policy.jurisdiction.publishedTextAndMediaExplicitMandatory) : true;
+    const explicitLabel = policy?.styles.published.label ?? defaultExplicitLabel(locale);
+    return embedHtmlAiDisclosure(html, {
+      modelUse: active.modelUse ?? "sites.agent.write",
+      generatedAt: active.generatedAt ?? new Date().toISOString(),
+      contentKind: "published",
+      humanEdited: active.humanEdited ?? false,
+      ...(policy?.serviceProviderCode ? { serviceProviderCode: policy.serviceProviderCode } : {}),
+      explicitBanner,
+      explicitLabel,
+    });
   };
   const publicNav = (items: SiteInfo["navigation"]) => items.filter((item) => !("resource" in item.target));
 
@@ -236,8 +265,10 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     if (!found) return refuse(404, "Page not found", "This page is not part of the Site.");
     reply.type(found.file.type);
     if (isPage(found.file.path)) {
-      const html = withBridge(found.bytes.toString("utf8"), ticket.s, ticket.a);
-      return reply.send(ticket.l ? withLanguage(html, ticket.l, directionOfTag(ticket.l)) : html);
+      let html = withBridge(found.bytes.toString("utf8"), ticket.s, ticket.a);
+      if (ticket.l) html = withLanguage(html, ticket.l, directionOfTag(ticket.l));
+      html = await withSiteAiDisclosure(ticket.w, ticket.s, version.files, html, ticket.l);
+      return reply.send(html);
     }
     return reply.send(found.bytes);
   }
@@ -293,6 +324,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       let html = withBridge(found.bytes.toString("utf8"), ticket.s, ticket.a);
       if (ticket.l) html = withLanguage(html, ticket.l, directionOfTag(ticket.l));
       if (!project.searchIndexing) html = withNoIndex(html);
+      html = await withSiteAiDisclosure(ticket.w, ticket.s, version.files, html, ticket.l);
       return reply.send(html);
     }
     return reply.send(found.bytes);

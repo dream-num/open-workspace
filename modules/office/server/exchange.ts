@@ -3,6 +3,8 @@ import { indexPdf } from "./knowledge-pdf.ts";
 import { addPassage, officePassages } from "./knowledge.ts";
 import { officeCanonicalPassages } from "./knowledge-canonical.ts";
 import { mkdir } from "node:fs/promises";
+import { Readable } from "node:stream";
+import { buffer as streamToBuffer } from "node:stream/consumers";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { resolve } from "node:path";
@@ -28,6 +30,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
+import { AI_DISCLOSURE_PORT, inspectAiProvenance } from "@open-workspace/server-core/ai-disclosure";
 import { BUS } from "@open-workspace/server-core/bus";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
@@ -61,6 +64,7 @@ import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-change
 import { APPROVAL_BASE_RECORD_LOCKS, BASE_RECORD_LOCKS } from "@open-workspace/server-core/office-tables";
 import { additionalExports } from "./additional-exports.ts";
 import { DOCUMENT_EXPORT, documentExporter, queuedConversions } from "./conversions.ts";
+import { mediaTypes } from "./tools/export.ts";
 import { COLLABORATION_STORAGE } from "./storage.ts";
 import { collaborationCapabilities, collaborationNodes } from "./cluster.ts";
 import { licenseMeasures, managedOfficeLicense, officeLicense, officeLicenseSetting } from "./managed-license.ts";
@@ -91,7 +95,7 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
     provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
       {
@@ -267,6 +271,7 @@ export const exchange: ServerModule = {
       presentations: () => services.find(CALL_PRESENTATIONS),
       baseRecordLocks: () => services.find(BASE_RECORD_LOCKS),
       approvalRecordLocks: () => services.find(APPROVAL_BASE_RECORD_LOCKS),
+      aiDisclosure: () => services.find(AI_DISCLOSURE_PORT),
       brandedBlank: async (workspace, kind, id, name) => {
         const defaults = await readBrandingDefaults(configuration, workspace);
         return brandedBlankSnapshot(kind, id, name, defaults.effective);
@@ -436,6 +441,55 @@ export const exchange: ServerModule = {
     const conversions = tasks ? queuedConversions(exchangeService, tasks, {
       concurrency: workers || 2,
       additionalExport: documents ? additionalExports(documents, collaborating.collaboration, fileService) : undefined,
+      async postProcessExport(input, result, callerContext) {
+        const disclosure = services.find(AI_DISCLOSURE_PORT);
+        if (!disclosure || !input.unitID || !result?.fileID) return result;
+        const format = String(input.format ?? "").toLowerCase();
+        if (!["pdf", "pptx", "docx", "xlsx"].includes(format)) return result;
+        const as = { userID: callerContext.actor.id, customData: { context: callerContext } };
+        const [summaries, marks] = await Promise.all([
+          disclosure.summariesFor(callerContext.workspace, "drive.file", [input.unitID]).catch(() => new Map()),
+          disclosure.listTextMarks(callerContext.workspace, input.unitID).catch(() => []),
+        ]);
+        const summary = summaries.get(input.unitID);
+        let downloaded: Buffer;
+        try {
+          downloaded = await streamToBuffer((await fileService.openDownload({ fileID: result.fileID }, as)).content);
+        } catch {
+          return result;
+        }
+        const rawBytes = new Uint8Array(downloaded.buffer, downloaded.byteOffset, downloaded.byteLength);
+        const contentType = (mediaTypes as Record<string, string>)[format] ?? (format === "pdf" ? "application/pdf" : "application/octet-stream");
+        const filename = `${input.unitID}.${format}`;
+        const inspected = inspectAiProvenance(rawBytes, contentType, filename);
+        if (!summary?.containsAiGenerated && marks.length === 0 && !inspected.containsAiGenerated) {
+          return result;
+        }
+        const humanEdited = Boolean(summary?.humanEdited || marks.some((m) => m.humanEdited) || inspected.humanEdited);
+        const modelUse = summary?.modelUse ?? marks[0]?.modelUse ?? inspected.modelUse ?? "office.export";
+        const contentKind = summary?.contentKind ?? (marks.length > 0 ? "text" : "media");
+        const stamped = await disclosure.stampMedia({
+          workspace: callerContext.workspace,
+          bytes: rawBytes,
+          mediaType: contentType,
+          filename,
+          contentKind,
+          modelUse,
+          humanEdited,
+          locale: callerContext.localization?.uiLocale,
+          sourceOrigin: "exported",
+        }).catch(() => undefined);
+        if (!stamped || stamped.bytes === rawBytes) return result;
+        const replacement = await fileService.createFile({
+          name: filename,
+          source: FileSource.HttpExport,
+          assign: callerContext.actor.id,
+          contentType,
+          content: Readable.from([Buffer.from(stamped.bytes)]),
+        }, as);
+        await fileService.deleteFile(result.fileID, as).catch(() => undefined);
+        return { fileID: replacement.fileID };
+      },
     }) : exchangeService;
     services.provide(DOCUMENT_EXPORT, { convert: tasks ? documentExporter(conversions, fileService, tasks) : undefined });
     transport.register(new UniverExchangeEndpoint(conversions));

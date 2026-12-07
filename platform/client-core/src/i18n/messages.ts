@@ -896,4 +896,10 @@ export default {
   "workspace.emergencyStop.active": "Emergency Stop is active",
   "workspace.emergencyStop.detail": "All proactive agent wakes and automatic AIOps actions are paused until an administrator lifts it.",
   "workspace.emergencyStop.manage": "Manage in Admin",
+  "workspace.aiDisclosure.activeText": "AI-generated text",
+  "workspace.aiDisclosure.activeTextMeans": "Contains AI-written text. This mark clears once you edit, while provenance stays in history.",
+  "workspace.aiDisclosure.editedHistory": "AI-assisted (edited)",
+  "workspace.aiDisclosure.editedHistoryMeans": "This document originally included AI-generated text that has since been edited by a person. Provenance remains in history and exports.",
+  "workspace.aiDisclosure.containsAi": "Contains AI-generated content",
+  "workspace.aiDisclosure.containsAiMeans": "This document contains embedded AI-generated media with C2PA / GB 45438 provenance metadata.",
 } satisfies Record<string, string>;

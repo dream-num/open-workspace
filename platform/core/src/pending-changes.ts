@@ -9,6 +9,7 @@ import type { EventDefinition } from "./event.ts";
  */
 
 export const DRIVE_FILE_TARGET_KIND = "drive.file";
+export const PENDING_CHANGE_RESOURCE = "copilot.pending_change";
 
 export const PENDING_CHANGES_OWN_REQUESTS_SETTING = "copilot.pendingChanges.ownRequests";
 export const PENDING_CHANGES_AUTONOMOUS_SETTING = "copilot.pendingChanges.autonomous";

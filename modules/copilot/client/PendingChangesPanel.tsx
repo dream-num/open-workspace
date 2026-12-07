@@ -5,6 +5,7 @@ import { UserText } from "@open-workspace/client-core/text";
 import { Check, ExternalLink, X } from "@open-workspace/client-core/ui/icons";
 import {
   DRIVE_FILE_TARGET_KIND,
+  PENDING_CHANGE_RESOURCE,
   pendingChangeCapabilities as pcIds,
   type DirectSecretaryEditView,
   type PendingChangeView,
@@ -104,12 +105,12 @@ export function PendingChangesPanel() {
   const snoozeItem = (item: PendingChangeView) => runAction(item.id, async () => {
     const attList = await callCapability<{ items?: Array<{ id: string; resource?: { type: string; id: string } }> }>("notifications.attention.list", {
       status: "todo",
-      kind: "copilot.pending_change",
+      kind: PENDING_CHANGE_RESOURCE,
       limit: 100,
     }).catch(() => undefined);
-    const matching = attList?.items?.find((entry) => entry.resource?.type === "copilot.pending_change" && entry.resource.id === item.id);
+    const matching = attList?.items?.find((entry) => entry.resource?.type === PENDING_CHANGE_RESOURCE && entry.resource.id === item.id);
     if (matching) {
-      await callCapability("notifications.attention.snooze", { id: matching.id, minutes: 30 }).catch(() => undefined);
+      await callCapability("notifications.attention.snooze", { id: matching.id, until: Date.now() + 30 * 60_000 }).catch(() => undefined);
     }
     setSnoozedIds((prev) => prev.includes(item.id) ? prev : [...prev, item.id]);
   }, t("copilot.pending.snoozedNotice"));

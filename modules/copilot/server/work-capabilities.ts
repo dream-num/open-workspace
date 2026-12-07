@@ -263,5 +263,55 @@ export function workCapabilities(work: Work, agents: Agents): Capability[] {
       },
     }, (input, call) => work.previewWake(call, input)),
 
+    define({
+      ...query, id: "copilot.wake.get",
+      acts: [{ act: "read", resource: "copilot.policy" }],
+      description: "Reads the caller's effective proactive agent wake interval, source layer, personal override version, and the minimum wake interval floor allowed by higher scopes (Part K.7).",
+      input: { type: "object", additionalProperties: false, properties: {} },
+      output: {
+        type: "object",
+        required: ["effectiveSchedule", "effectiveMinutes", "source", "ownVersion", "minMinutes", "minSource"],
+        properties: {
+          effectiveSchedule: { type: "string" },
+          effectiveMinutes: { type: "integer" },
+          source: { type: "string" },
+          ownMinutes: { type: "integer" },
+          ownVersion: { type: "integer" },
+          minMinutes: { type: "integer" },
+          minSource: { type: "string" },
+          locked: { type: "object", required: ["by", "reason"], properties: { by: { type: "string" }, reason: { type: "string" } } },
+        },
+      },
+    }, (_input, call) => work.wakeSettings(call)),
+
+    define<{ wakeMinutes: number | null; expectedVersion: number }>({
+      ...command, id: "copilot.wake.set", idempotent: true, channels: ["http", "mcp", "cli"], leftOut: { automation: personOnly },
+      acts: [{ act: "set_policy", resource: "copilot.policy" }],
+      description: "Sets or clears the caller's personal proactive agent wake interval in minutes (1 to 1440, or null to inherit from group/department/organization), enforcing the K.7 minimum wake interval floor and replanning immediately.",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["wakeMinutes", "expectedVersion"],
+        properties: {
+          wakeMinutes: { type: ["integer", "null"], minimum: 1, maximum: 1440, description: "Desired wake interval in minutes (1 to 1440), or null to inherit." },
+          expectedVersion: { type: "integer", minimum: 0, description: "Current personal override version returned by copilot.wake.get." },
+        },
+      },
+      output: {
+        type: "object",
+        required: ["effectiveSchedule", "effectiveMinutes", "source", "ownVersion", "minMinutes", "minSource"],
+        properties: {
+          effectiveSchedule: { type: "string" },
+          effectiveMinutes: { type: "integer" },
+          source: { type: "string" },
+          ownMinutes: { type: "integer" },
+          ownVersion: { type: "integer" },
+          minMinutes: { type: "integer" },
+          minSource: { type: "string" },
+          locked: { type: "object", required: ["by", "reason"], properties: { by: { type: "string" }, reason: { type: "string" } } },
+        },
+      },
+    }, (input, call) => work.setPersonalWake(call, input)),
+
   ];
 }

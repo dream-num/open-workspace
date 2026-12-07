@@ -487,6 +487,45 @@ test("Part K.7: 1-minute wakes, narrowing enforcement, spend preview, and zero m
   assert.deepEqual(w.calls, []);
 });
 
+test("Part K.7 cross-layer precedence: user/dept agentWakeMinutes beats org agentWakeSchedule and personal wakeSettings/setPersonalWake works", async () => {
+  const w = await world();
+  const place = { organization: "acme" };
+  w.configuration.onChange("copilot", async (scope, at, changes, reader) => {
+    await validateWakeChange(scope, at, changes, reader);
+  });
+  // Org sets legacy agentWakeSchedule = 15 minutes.
+  await w.configuration.change("copilot.agentWakeSchedule", "organization", place, { actor: "admin", expectedVersion: 0, value: "FREQ=MINUTELY;INTERVAL=15" });
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=15");
+
+  // User sets agentWakeMinutes = 45 via setPersonalWake -> MUST beat org-level agentWakeSchedule!
+  const before = await w.work.wakeSettings(ada);
+  assert.equal(before.effectiveMinutes, 15);
+  assert.equal(before.source, "organization");
+  const updated = await w.work.setPersonalWake(ada, { wakeMinutes: 45, expectedVersion: before.ownVersion });
+  assert.equal(updated.effectiveMinutes, 45);
+  assert.equal(updated.effectiveSchedule, "FREQ=MINUTELY;INTERVAL=45");
+  assert.equal(updated.source, "user");
+  assert.equal(updated.ownMinutes, 45);
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=45");
+
+  // Person cannot pick faster than org parent (15 min) while floor is default.
+  await assert.rejects(
+    w.work.setPersonalWake(ada, { wakeMinutes: 5, expectedVersion: updated.ownVersion }),
+    /less frequent/,
+  );
+
+  // Clearing personal override reverts cleanly to org's 15-minute schedule.
+  const reset = await w.work.setPersonalWake(ada, { wakeMinutes: null, expectedVersion: updated.ownVersion });
+  assert.equal(reset.effectiveMinutes, 15);
+  assert.equal(reset.ownMinutes, undefined);
+  assert.equal(reset.source, "organization");
+
+  // Same-scope newer agentWakeMinutes beats earlier org agentWakeSchedule.
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await w.configuration.change("copilot.agentWakeMinutes", "organization", place, { actor: "admin", expectedVersion: 0, value: 25 });
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=25");
+});
+
 test("monthly checks keep the 31st across a short month and stay in local working hours across DST", async () => {
   const w = await world({ start: Date.parse("2026-01-31T18:00:00Z"), calendar: { timeZone: "America/New_York", workingDays: [1, 2, 3, 4, 5], hours: [{ start: "09:00", end: "17:00" }] } });
   await w.configuration.change("copilot.agentWakeSchedule", "organization", { organization: "acme" }, { actor: "admin", expectedVersion: 0, value: "FREQ=MONTHLY" });

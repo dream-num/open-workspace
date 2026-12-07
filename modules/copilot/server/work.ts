@@ -1347,6 +1347,73 @@ export function createWork(options: WorkOptions) {
       }
     },
 
+    /** Reads the caller's personal wake cadence, effective schedule, floor, and lock state (Part K.7). */
+    async wakeSettings(context: ExecutionContext) {
+      personOnly(context);
+      const target = at(context);
+      const [effectiveSched, effectiveMin, ownMin] = await Promise.all([
+        configuration.resolve(WAKE_SCHEDULE_SETTING, target),
+        configuration.resolve(WAKE_MIN_MINUTES_SETTING, target),
+        configuration.stored(WAKE_MINUTES_SETTING, "user", target),
+      ]);
+      const scheduleValue = typeof effectiveSched.value === "string" ? effectiveSched.value : `FREQ=MINUTELY;INTERVAL=${workDefaults.wakeMinutes}`;
+      const effectiveMinutes = repeatIntervalMinutes(scheduleValue);
+      const minMinutes = typeof effectiveMin.value === "number" ? effectiveMin.value : workDefaults.wakeMinutes;
+      const locked = effectiveSched.locked && effectiveSched.locked.by !== "user"
+        ? { by: effectiveSched.locked.by, reason: effectiveSched.locked.reason }
+        : undefined;
+      return {
+        effectiveSchedule: scheduleValue,
+        effectiveMinutes,
+        source: effectiveSched.source,
+        ...(typeof ownMin.value === "number" ? { ownMinutes: ownMin.value } : {}),
+        ownVersion: ownMin.version,
+        minMinutes,
+        minSource: effectiveMin.source,
+        ...(locked ? { locked } : {}),
+      };
+    },
+
+    /** Updates or clears the caller's personal `copilot.agentWakeMinutes` setting (Part K.7). */
+    async setPersonalWake(context: ExecutionContext, input: { wakeMinutes: number | null; expectedVersion: number }) {
+      personOnly(context);
+      if (input.wakeMinutes !== null && (!Number.isInteger(input.wakeMinutes) || input.wakeMinutes < 1 || input.wakeMinutes > 1440)) {
+        throw new WorkspaceError("invalid_input", "wakeMinutes must be an integer between 1 and 1440, or null to inherit.");
+      }
+      await configuration.change(
+        WAKE_MINUTES_SETTING,
+        "user",
+        at(context),
+        {
+          ...(input.wakeMinutes !== null ? { value: input.wakeMinutes } : {}),
+          expectedVersion: input.expectedVersion,
+          actor: context.actor.id,
+        },
+        context,
+      );
+      await plan(context, now(), false).catch(() => undefined);
+      const target = at(context);
+      const [effectiveSched, effectiveMin, ownMin] = await Promise.all([
+        configuration.resolve(WAKE_SCHEDULE_SETTING, target),
+        configuration.resolve(WAKE_MIN_MINUTES_SETTING, target),
+        configuration.stored(WAKE_MINUTES_SETTING, "user", target),
+      ]);
+      const scheduleValue = typeof effectiveSched.value === "string" ? effectiveSched.value : `FREQ=MINUTELY;INTERVAL=${workDefaults.wakeMinutes}`;
+      const locked = effectiveSched.locked && effectiveSched.locked.by !== "user"
+        ? { by: effectiveSched.locked.by, reason: effectiveSched.locked.reason }
+        : undefined;
+      return {
+        effectiveSchedule: scheduleValue,
+        effectiveMinutes: repeatIntervalMinutes(scheduleValue),
+        source: effectiveSched.source,
+        ...(typeof ownMin.value === "number" ? { ownMinutes: ownMin.value } : {}),
+        ownVersion: ownMin.version,
+        minMinutes: typeof effectiveMin.value === "number" ? effectiveMin.value : workDefaults.wakeMinutes,
+        minSource: effectiveMin.source,
+        ...(locked ? { locked } : {}),
+      };
+    },
+
     /** Estimates monthly model spend and queue load before saving a wake interval or concurrency change (K.7). */
     async previewWake(
       context: ExecutionContext,

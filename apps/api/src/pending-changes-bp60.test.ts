@@ -1128,13 +1128,14 @@ dualDb("F1 regressions: Owner Decision A1 outside-agent pending lock, Attention 
     name: "A1 Outside Agent Sheet",
     rows: [["Item", "Qty"], ["Widgets", 5]],
   }, ada)).id;
-  await mcpTool("office.range.write", { id: a1Sheet, range: "B2:B2", values: [[99]] }, assistant.headers);
+  const a1Write = await mcpTool("office.sheet.write", { id: a1Sheet, cell: "B2", rows: [[99]] }, assistant.headers);
+  assert.equal(a1Write.refused, false, JSON.stringify(a1Write.output));
   const a1Pending = (await ok<{ items: PendingChangeView[] }>(pcIds.list, { targetId: a1Sheet }, ada)).items;
   assert.equal(a1Pending.length, 1, "Owner Decision A1: outside MCP agent write MUST route to pending worktree even with autonomous=direct");
   assert.ok(a1Pending[0].worktreeId, "Pending change must back a real worktree");
   // Main document remains untouched at Qty = 5.
-  const mainValues = await ok<{ values: unknown[][] }>("office.range.read", { id: a1Sheet, range: "B2:B2" }, ada);
-  assert.equal(mainValues.values[0][0], 5, "Main sheet must stay unchanged while outside agent edit is held pending");
+  const mainValues = await ok<{ values: unknown[][] }>("office.sheet.read", { id: a1Sheet }, ada);
+  assert.doesNotMatch(JSON.stringify(mainValues.values), /99/, "Main sheet must stay unchanged while outside agent edit is held pending");
 
   // 2. Pending change creation published a structured copilot.pending_change attention notification with actions & facts.
   const attList = await ok<{ items: Array<{ id: string; kind: string; resource?: { type: string; id: string }; actions: Array<{ id: string; capability: string }>; facts?: { summaryLines: string[] }; secondLevelLinks: Array<{ kind: string; href: string }> }> }>(

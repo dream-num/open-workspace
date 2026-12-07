@@ -703,4 +703,9 @@ export default {
   "models.disclosure.ownViewToggle": "Hide AI badges in my own view",
   "models.disclosure.ownViewBoundary": "Affects your own screen only. Content shared with or sent to others always keeps organization disclosure labels and C2PA / GB 45438 metadata.",
   "models.disclosure.ownViewSaved": "Your own-view AI badge preference was saved.",
+  "models.disclosure.noModelNotice": "No AI model is configured. Nothing is generated or marked by this workspace; the provenance inspector below still reads C2PA and GB 45438 marks on incoming files.",
+  "models.noModelTab.body": "Configure an AI model connection first to use Roles, Learning, and Releases.",
+  "models.noModelTab.action": "Open Connections",
+  "models.mine.noModelTitle": "No AI model configured",
+  "models.mine.noModelBody": "This workspace has no configured AI model, so learning data collection, proposals, and feedback controls are inactive.",
 } satisfies Record<string, string>;

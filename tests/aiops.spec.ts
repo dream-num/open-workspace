@@ -162,6 +162,16 @@ test("Admin settings explain their effective layer & lock and open the secretary
   });
   expect(lockRes.status).toBe(200);
 
+  const stubConnRes = await callCap("models.connection.create", {
+    preset: "self-hosted",
+    name: "AIOps Secretary Stub",
+    address: "http://127.0.0.1:1/v1",
+    models: ["stub-chat"],
+    private: true,
+  });
+  expect(stubConnRes.status).toBe(200);
+  const stubConnId = (stubConnRes.body as { id: string }).id;
+
   try {
     await page.goto("/#/admin/files");
     const settingSection = page.locator('.ad-setting[data-setting-key="files.maxUploadMegabytes"]');
@@ -187,6 +197,7 @@ test("Admin settings explain their effective layer & lock and open the secretary
     const composer = copilotPanel.locator("textarea");
     await expect(composer).toHaveValue(/Why does setting files\.maxUploadMegabytes not apply/);
   } finally {
+    await callCap("models.connection.remove", { id: stubConnId }).catch(() => undefined);
     // Restore setting to inherited default so later tests stay clean.
     const latest = await callCap("admin.setting.list", { scope: "organization" });
     const row = (latest.body as { key: string; own?: { version?: number } }[]).find((s) => s.key === "files.maxUploadMegabytes");

@@ -51,6 +51,7 @@ import type { BitemporalKnowledgePort } from "@open-workspace/server-core/knowle
 import type { LearningCapturePort, LearningGovernancePort, OntologyInfoPort } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import {
+  NO_MODEL_CONFIGURED_REASON,
   modelKinds,
   type GenerateInput,
   type GenerateResult,
@@ -71,7 +72,7 @@ import {
 } from "@open-workspace/server-core/privacy";
 import type { RetentionPort } from "@open-workspace/server-core/retention";
 import type { OrganizationSkillSnapshot, Skills as SkillsPort } from "@open-workspace/server-core/skills";
-import type { DeclaredUse } from "./calls.ts";
+import { hasConfiguredModel, type DeclaredUse } from "./calls.ts";
 import { serves } from "./catalog.ts";
 import { deidentifyText, type DeidentificationContext } from "./learning-deidentify.ts";
 import { departmentAncestorChain, departmentSubtreeIds, resolveLayeredCapturePolicy } from "./learning-policy.ts";
@@ -603,10 +604,23 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
   const softwareVersion = options.softwareVersion ?? "0.1.0";
   const lastPurgeByWorkspace = new Map<string, number>();
 
+  const modelConfigured = (workspace: string) => hasConfiguredModel(modelsRepository, workspace);
+
   const cap = <Input,>(
     definition: CapabilityDefinition,
     run: (input: Input, context: ExecutionContext) => unknown,
-  ): Capability => ({ definition, run: run as Capability["run"] });
+  ): Capability => ({
+    definition,
+    availability: async (context) => (await modelConfigured(context.workspace))
+      ? { state: "ready" }
+      : { state: "not_configured", reason: NO_MODEL_CONFIGURED_REASON },
+    run: (async (input: Input, context: ExecutionContext) => {
+      if (!(await modelConfigured(context.workspace))) {
+        throw new WorkspaceError("not_configured", NO_MODEL_CONFIGURED_REASON);
+      }
+      return run(input, context);
+    }) as Capability["run"],
+  });
 
   const hasPrivilege = async (context: ExecutionContext, privilegeIds: string[]): Promise<boolean> => {
     if (context.delegation && !context.delegation.administer) return false;

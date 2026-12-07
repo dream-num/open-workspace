@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import type { OAuthClientPolicyRules } from "@open-workspace/core/api";
 import { agentProfileChanged, type AgentItemView, type AgentList, type AgentRuleView, type AgentView } from "@open-workspace/core/agent-activity";
+import {
+  DRIVE_FILE_TARGET_KIND,
+  pendingChangeCapabilities as pcIds,
+  type PendingChangeView,
+} from "@open-workspace/core/pending-changes";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { appById, type AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
@@ -9,7 +14,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { embedded, UserText } from "@open-workspace/client-core/text";
-import { CirclePause, History, KeyRound, Lock, Play, ShieldCheck } from "@open-workspace/client-core/ui/icons";
+import { Check, CirclePause, ExternalLink, History, KeyRound, Lock, Play, ShieldCheck, X } from "@open-workspace/client-core/ui/icons";
 import { ActivityList, type ReadTasks } from "./AgentActivity";
 import { Appointments } from "./Appointments";
 import "./connect.css";
@@ -241,6 +246,162 @@ function Rules({ rules, organization }: { rules: AgentRuleView[]; organization: 
   </section>;
 }
 
+/**
+ * Model-free Pending Changes review list inside My agents (BP70 / Part P.3 + Part N).
+ * Keeps outside-agent staged sheet/doc edits inspectable, confirmable, discardable, and undoable
+ * even when no AI model or inside Workspace Agent is configured.
+ */
+function PendingChangesTab() {
+  const t = useT();
+  const [items, setItems] = useState<PendingChangeView[]>([]);
+  const [expandedId, setExpandedId] = useState<string>();
+  const [busyId, setBusyId] = useState<string>();
+  const [statusMsg, setStatusMsg] = useState("");
+  const [failure, setFailure] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const res = await callCapability<{ items: PendingChangeView[] }>(pcIds.list, {
+        statuses: ["pending", "changes_requested", "confirmed"],
+        includeDirectEdits: false,
+        limit: 50,
+      });
+      setItems(res.items ?? []);
+      setFailure("");
+    } catch (error) {
+      setFailure(errorText(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function runAction(id: string, work: () => Promise<void>, successMessage?: string) {
+    if (busyId) return;
+    setBusyId(id);
+    setFailure("");
+    setStatusMsg("");
+    try {
+      await work();
+      if (successMessage) setStatusMsg(successMessage);
+      await load();
+    } catch (error) {
+      setFailure(errorText(error));
+    } finally {
+      setBusyId(undefined);
+    }
+  }
+
+  const openDetails = (item: PendingChangeView) => runAction(item.id, async () => {
+    if (!item.detailOpenedAt && (item.status === "pending" || item.status === "changes_requested")) {
+      await callCapability(pcIds.markOpened, { id: item.id });
+    }
+    setExpandedId((prev) => prev === item.id ? undefined : item.id);
+  });
+
+  const confirmItem = (item: PendingChangeView, fromCard: boolean) => runAction(item.id, async () => {
+    const res = await callCapability<{ status: "confirmed" | "conflict"; conflictMessage?: string }>(pcIds.confirm, {
+      id: item.id,
+      fromCard,
+    });
+    if (res.status === "conflict") {
+      setExpandedId(item.id);
+      throw new Error(res.conflictMessage || t("identity.agents.pending.conflict"));
+    }
+  }, t("identity.agents.pending.confirmedNotice"));
+
+  const discardItem = (item: PendingChangeView) => runAction(item.id, async () => {
+    await callCapability(pcIds.discard, { id: item.id });
+  }, t("identity.agents.pending.discardedNotice"));
+
+  const undoItem = (item: PendingChangeView) => runAction(item.id, async () => {
+    await callCapability(pcIds.undo, { id: item.id, kind: "pending_change" });
+  }, t("identity.agents.pending.undoneNotice"));
+
+  const activeItems = items.filter((item) => item.status === "pending" || item.status === "changes_requested");
+  const undoableConfirmed = items.filter((item) => item.status === "confirmed" && item.canUndo && !item.undoneAt).slice(0, 5);
+
+  return <section className="ca-card" aria-labelledby="ma-pending" data-testid="agents-pending-changes">
+    <header>
+      <ShieldCheck size={24}/>
+      <div>
+        <h2 id="ma-pending">{t("identity.agents.tab.pending")}</h2>
+        <p>{t("identity.agents.pending.lead")}</p>
+      </div>
+    </header>
+    {failure && <p className="ca-error" role="alert">{failure}</p>}
+    {statusMsg && <p className="ca-row" role="status">{statusMsg}</p>}
+    {activeItems.length === 0 && undoableConfirmed.length === 0 && (
+      <p className="ca-row">{t("identity.agents.pending.empty")}</p>
+    )}
+    {activeItems.length > 0 && <ul className="ma-items" aria-label={t("identity.agents.tab.pending")}>
+      {activeItems.map((item) => {
+        const isExpanded = expandedId === item.id;
+        const canConfirmCard = !item.requiresDetailReview || item.detailOpenedAt !== undefined;
+        const isBusy = busyId === item.id;
+        return <li key={item.id} className="ma-item" data-pending-id={item.id} data-priority={item.priority}>
+          <div>
+            <strong><UserText>{item.summary}</UserText></strong>
+            {item.targetLabel && <span><UserText>{item.targetLabel}</UserText></span>}
+            {item.computedFacts.summaryLines.length > 0 && <span>{item.computedFacts.summaryLines.join(" · ")}</span>}
+            {typeof item.computedFacts.cellsRemoved === "number" && item.computedFacts.cellsRemoved > 0 && (
+              <span>{t("identity.agents.pending.cellsRemoved", { count: item.computedFacts.cellsRemoved })}</span>
+            )}
+            {item.computedFacts.reachesExternal && <span>{t("identity.agents.pending.reachesExternal")}</span>}
+            {!item.canUndo && <span>{t("identity.agents.pending.cannotUndo")}</span>}
+            {item.requiresDetailReview && !item.detailOpenedAt && (
+              <span>{t("identity.agents.pending.openToConfirm")}</span>
+            )}
+            {isExpanded && <div className="ma-pending-detail" data-testid={`agents-pending-detail-${item.id}`}>
+              {item.requireDetailReasons.length > 0 && <p>{item.requireDetailReasons.join(" · ")}</p>}
+              {item.targetKind === DRIVE_FILE_TARGET_KIND && item.targetId && (
+                <p>
+                  <a className="ma-link" href={`#/file/${encodeURIComponent(item.targetId)}`}>
+                    <ExternalLink size={14}/>{t("identity.agents.pending.openFile")}
+                  </a>
+                </p>
+              )}
+              {item.conflictMessage && (
+                <p className="ca-error" role="alert">{item.conflictMessage}</p>
+              )}
+            </div>}
+          </div>
+          <div className="ma-item-actions">
+            <button type="button" className="text-button" disabled={isBusy} data-testid={`agents-pending-details-${item.id}`} onClick={() => void openDetails(item)}>
+              {isExpanded ? t("identity.agents.pending.hideDetails") : t("identity.agents.pending.viewDetails")}
+            </button>
+            {(isExpanded || canConfirmCard) && (
+              <button type="button" className="primary" disabled={isBusy} data-testid={`agents-pending-confirm-${item.id}`} onClick={() => void confirmItem(item, !isExpanded && !item.detailOpenedAt)}>
+                <Check size={16}/>{t("identity.agents.pending.confirm")}
+              </button>
+            )}
+            <button type="button" className="text-button" disabled={isBusy} data-testid={`agents-pending-discard-${item.id}`} onClick={() => void discardItem(item)}>
+              <X size={16}/>{t("identity.agents.pending.discard")}
+            </button>
+          </div>
+        </li>;
+      })}
+    </ul>}
+    {undoableConfirmed.length > 0 && <>
+      <h3 className="ca-row">{t("identity.agents.pending.recentConfirmed")}</h3>
+      <ul className="ma-items">
+        {undoableConfirmed.map((item) => <li key={item.id} className="ma-item" data-confirmed-pending-id={item.id}>
+          <div>
+            <strong><UserText>{item.summary}</UserText></strong>
+            {item.targetLabel && <span><UserText>{item.targetLabel}</UserText></span>}
+          </div>
+          <div className="ma-item-actions">
+            <button type="button" className="text-button" disabled={busyId === item.id} data-testid={`agents-pending-undo-${item.id}`} onClick={() => void undoItem(item)}>
+              {t("identity.agents.pending.undo")}
+            </button>
+          </div>
+        </li>)}
+      </ul>
+    </>}
+  </section>;
+}
+
 export default function AgentsPage({ app, route }: AppPageProps) {
   const t = useT();
   const who = useSession();
@@ -248,7 +409,7 @@ export default function AgentsPage({ app, route }: AppPageProps) {
   const withAccounts = Boolean(who?.methods.some((method) => method.start));
   const current = who?.principal?.workspace;
   const [, , place = "", chosen = ""] = route.split("/");
-  const tab = place === "activity" ? "activity" : "permissions";
+  const tab = place === "activity" ? "activity" : place === "pending" ? "pending" : "permissions";
   const agent = chosen ? decodeURIComponent(chosen) : "";
   const [answer, setAnswer] = useState<{ scope: string; list: AgentList; appDetails: Map<string, ConnectedAppDetail> }>();
   const list = answer?.scope === scope ? answer?.list : undefined;
@@ -291,6 +452,7 @@ export default function AgentsPage({ app, route }: AppPageProps) {
         <div className="ma-tabs" role="tablist" aria-label={t("identity.agents.tabs")}>
           <a role="tab" aria-selected={tab === "permissions"} className="ma-tab" href="#/agents">{t("identity.agents.tab.permissions")}</a>
           <a role="tab" aria-selected={tab === "activity"} className="ma-tab" href="#/agents/activity">{t("identity.agents.tab.activity")}</a>
+          <a role="tab" aria-selected={tab === "pending"} className="ma-tab" href="#/agents/pending">{t("identity.agents.tab.pending")}</a>
         </div>
         {failure && <p className="ca-error" role="alert">{t(failure)}</p>}
         {tab === "permissions" && <>
@@ -311,6 +473,7 @@ export default function AgentsPage({ app, route }: AppPageProps) {
           </header>
           <ActivityList read={read} undo empty={t("identity.agents.activity.none")} label={t("identity.agents.tab.activity")}/>
         </section>}
+        {tab === "pending" && <PendingChangesTab/>}
       </>
     </main>
   </div>;

@@ -305,6 +305,33 @@ export interface Calls {
   resting(model: ModelEntry): number | undefined;
 }
 
+/**
+ * Whether the workspace has at least one enabled model connection with an enabled model (or an enabled
+ * deployment-default model that resolves). Makes zero provider calls and never throws when empty (BP70 / Part P.3).
+ */
+export async function hasConfiguredModel(
+  repository: Pick<ModelsRepository, "connections" | "models" | "defaults">,
+  _workspace?: string,
+): Promise<boolean> {
+  const [connections, models] = await Promise.all([
+    repository.connections(),
+    repository.models(),
+  ]);
+  const enabledConnections = new Set(connections.filter((entry) => entry.enabled).map((entry) => entry.id));
+  if (enabledConnections.size === 0) return false;
+  if (models.some((entry) => entry.enabled && enabledConnections.has(entry.connection))) return true;
+  const defaults = await repository.defaults();
+  for (const entry of defaults) {
+    if (
+      enabledConnections.has(entry.model.connection)
+      && models.some((m) => m.connection === entry.model.connection && m.model === entry.model.model && m.enabled)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function createCalls(options: CallsOptions): Calls {
   const { repository, secrets, tasks, uses } = options;
   const now = options.now ?? Date.now;
@@ -1409,6 +1436,7 @@ export function createCalls(options: CallsOptions): Calls {
         return { state: "unsupported", reason: error instanceof Error ? error.message : String(error) };
       }
     },
+    configured: (workspace) => hasConfiguredModel(repository, workspace),
   };
 
   return {

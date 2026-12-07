@@ -707,4 +707,9 @@ export default {
   "models.disclosure.ownViewToggle": "仅在我的视图中隐藏 AI 标识徽章",
   "models.disclosure.ownViewBoundary": "仅影响您自己的屏幕显示。分享或发送给他人的内容始终保留组织标识及 C2PA / GB 45438 元数据。",
   "models.disclosure.ownViewSaved": "已保存您的个人视角 AI 标识显示偏好。",
+  "models.disclosure.noModelNotice": "当前未配置 AI 模型。本工作区不会生成或标注任何 AI 内容；下方的溯源检测器仍可读取外部传入文件的 C2PA 与 GB 45438 标识。",
+  "models.noModelTab.body": "请先配置 AI 模型连接，再使用模型角色、学习数据与发布管理功能。",
+  "models.noModelTab.action": "前往连接设置",
+  "models.mine.noModelTitle": "未配置 AI 模型",
+  "models.mine.noModelBody": "当前工作区未配置 AI 模型，学习数据采集、建议提案与反馈控制均未启用。",
 } satisfies Record<string, string>;

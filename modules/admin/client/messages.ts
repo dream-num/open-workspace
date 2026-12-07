@@ -1490,4 +1490,7 @@ export default {
   "admin.aiops.explainSource": "Effective layer: {source}",
   "admin.aiops.explainLocked": "Locked at {layer}: {reason}",
   "admin.aiops.noReason": "no reason given",
+  "admin.aiops.noModelNotice": "No AI model is configured. Alerts still group into incidents and deterministic runbook checks still run; secretary diagnosis is absent until a model connection is added in AI models.",
+  "admin.noModelPage.body": "This page requires a configured AI model connection. Add one in AI models to enable it.",
+  "admin.noModelPage.action": "Open AI models",
 } satisfies Record<string, string>;

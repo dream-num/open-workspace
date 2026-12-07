@@ -74,6 +74,9 @@ export function sessionEnded() {
   return fresh;
 }
 
+/** Refreshes the cached session (e.g. after model connections change) and notifies all `useSession()` subscribers. */
+export const refreshSession = sessionEnded;
+
 /** The session, kept current: `undefined` while asking, `null` without a server. */
 export function useSession() {
   const [who, setWho] = useState<Session | null>();
@@ -85,6 +88,11 @@ export function useSession() {
     return () => { live = false; listeners.delete(ask); };
   }, []);
   return who;
+}
+
+/** Whether the active organization has at least one configured AI model (false while loading or absent). */
+export function useModelsConfigured(): boolean {
+  return Boolean(useSession()?.modelsConfigured);
 }
 
 /** The token of a link the page was opened at (K7): `#/join/<token>` for an account or an invitation, `#/recover/<token>` to get back in. */

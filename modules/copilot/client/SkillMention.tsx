@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
 import { sourceKey, sourceName, type SourceOption } from "./turn-sources";
 import type { RunView } from "@open-workspace/copilot-contracts";
@@ -28,12 +29,13 @@ export function useSkillMention(draft: string, field: RefObject<HTMLTextAreaElem
 }) {
   const t = useT();
   const id = useId();
+  const modelsConfigured = useModelsConfigured();
   const { skills } = useSkills();
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
   const [closed, setClosed] = useState<string>();
   const pendingCaret = useRef<{ text: string; place: number } | null>(null);
-  useEffect(() => { void loadSkills(true); }, []);
+  useEffect(() => { if (modelsConfigured) void loadSkills(true); }, [modelsConfigured]);
   useLayoutEffect(() => {
     const pending = pendingCaret.current;
     if (pending && draft === pending.text && field.current && field.current.value === pending.text) {

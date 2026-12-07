@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -39,6 +40,7 @@ function investigationHref(alert: SecurityAlert): string {
 export default function AlertCenter() {
   const t = useT();
   const locale = useLocale();
+  const modelsConfigured = useModelsConfigured();
   const [alerts, setAlerts] = useState<SecurityAlert[]>();
   const [statusFilter, setStatusFilter] = useState<"" | SecurityAlertStatus>("");
   const [severityFilter, setSeverityFilter] = useState<"" | SecurityAlertSeverity>("");
@@ -200,7 +202,7 @@ export default function AlertCenter() {
                   <div className="al-row-actions">
                     <button type="button" className="ad-button" onClick={() => openTriage(alert)}>{t("admin.alerts.triage")}</button>
                     <a className="ad-button" href={investigationHref(alert)}>{t("admin.alerts.investigate")}</a>
-                    <button
+                    {modelsConfigured && <button
                       type="button"
                       className="ad-button"
                       onClick={() => askSecretary({
@@ -210,7 +212,7 @@ export default function AlertCenter() {
                       })}
                     >
                       <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
-                    </button>
+                    </button>}
                   </div>
                 </td>
               </tr>
@@ -248,7 +250,7 @@ export default function AlertCenter() {
             <textarea className="ad-input" aria-label={t("admin.alerts.resolutionNote")} placeholder={t("admin.alerts.resolutionNoteHint")} value={resolutionNote} onChange={(event) => setResolutionNote(event.target.value)} />
           </label>
           <div className="al-dialog-actions">
-            <button
+            {modelsConfigured && <button
               type="button"
               className="ad-button"
               onClick={() => askSecretary({
@@ -258,7 +260,7 @@ export default function AlertCenter() {
               })}
             >
               <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
-            </button>
+            </button>}
             <a className="ad-button" href={investigationHref(selected)} onClick={() => setSelected(undefined)}>{t("admin.alerts.openAudit")}</a>
             <button type="button" className="ad-button" onClick={() => setSelected(undefined)}>{t("admin.cancel")}</button>
             <button type="submit" className="ad-button primary" disabled={busy}>{t("admin.save")}</button>

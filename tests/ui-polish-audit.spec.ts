@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { PAGE as ACCOUNTS_PAGE, closeAccounts, prepareAccounts } from "./support/accounts";
 import { resetOrganizationLanguage, resetPreferences, setLanguage } from "./support/localization";
-import { startEmpty } from "./support/workspace";
+import { SERVER, startEmpty } from "./support/workspace";
 
 /*
  * Comprehensive real-browser UI polish, layout, dark-mode, localization & interactive health suite (BP67 Track B).
@@ -120,6 +120,11 @@ test.describe("UI polish, layout & interactive health audit", () => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1440, height: 900 });
     const errors = trackErrors(page);
+    const stubConnRes = await page.request.post(`${SERVER}/workspace-api/capabilities/models.connection.create`, {
+      data: { preset: "self-hosted", name: "Audit E2E Stub", address: "http://127.0.0.1:1/v1", models: ["stub-chat"], private: true },
+    });
+    expect(stubConnRes.ok(), await stubConnRes.text()).toBe(true);
+    const stubConnId = ((await stubConnRes.json()) as { id: string }).id;
 
     try {
       // 1. Drive shell chrome: App Launcher, Notification Bell filter chips, New menu, Tasks side panel
@@ -261,6 +266,9 @@ test.describe("UI polish, layout & interactive health audit", () => {
 
       errors.assertClean("end-user apps");
     } finally {
+      if (stubConnId) {
+        await page.request.post(`${SERVER}/workspace-api/capabilities/models.connection.remove`, { data: { id: stubConnId } }).catch(() => undefined);
+      }
       errors.detach();
     }
   });
@@ -271,6 +279,12 @@ test.describe("UI polish, layout & interactive health audit", () => {
     const [hedy] = accounts;
     await hedy.setViewportSize({ width: 1440, height: 900 });
     const errors = trackErrors(hedy);
+    const stubConnRes = await hedy.request.post(`${ACCOUNTS_PAGE}/workspace-api/capabilities/models.connection.create`, {
+      data: { preset: "self-hosted", name: "Audit Admin Stub", address: "http://127.0.0.1:1/v1", models: ["stub-chat"], private: true },
+    });
+    expect(stubConnRes.ok(), await stubConnRes.text()).toBe(true);
+    const stubConnId = ((await stubConnRes.json()) as { id: string }).id;
+    await hedy.reload();
 
     try {
       // 1. Groups App & Chat App
@@ -414,6 +428,9 @@ test.describe("UI polish, layout & interactive health audit", () => {
 
       errors.assertClean("Admin Console");
     } finally {
+      if (stubConnId) {
+        await hedy.request.post(`${ACCOUNTS_PAGE}/workspace-api/capabilities/models.connection.remove`, { data: { id: stubConnId } }).catch(() => undefined);
+      }
       errors.detach();
       await closeAccounts(accounts);
     }

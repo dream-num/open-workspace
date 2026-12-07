@@ -25,8 +25,10 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { LearningCapturePort } from "@open-workspace/server-core/learning";
 import type { LocalizationService } from "@open-workspace/server-core/localization";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { NO_MODEL_CONFIGURED_REASON } from "@open-workspace/server-core/models";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { getMinimumGroupSize, smallGroupMessage, type MinimumGroupSizeService } from "@open-workspace/server-core/privacy";
+import { hasConfiguredModel } from "./calls.ts";
 import { resolveEffectiveMemberCaptureSwitches } from "./learning-policy.ts";
 import type { LearningRepository } from "./learning-repository.ts";
 import type { ProcessOpsRepository } from "./process-ops-repository.ts";
@@ -174,11 +176,27 @@ export function createLearningLoopService(options: LearningLoopOptions): Learnin
   } = options;
   const now = options.now ?? Date.now;
 
+  const modelConfigured = (workspace: string) => hasConfiguredModel(modelsRepository, workspace);
+
   const cap = <Input,>(
     definition: CapabilityDefinition,
     run: (input: Input, context: ExecutionContext) => unknown,
     availability?: Capability["availability"],
-  ): Capability => ({ definition, run: run as Capability["run"], ...(availability ? { availability } : {}) });
+  ): Capability => ({
+    definition,
+    availability: async (context) => {
+      if (!(await modelConfigured(context.workspace))) {
+        return { state: "not_configured", reason: NO_MODEL_CONFIGURED_REASON };
+      }
+      return availability ? availability(context) : { state: "ready" };
+    },
+    run: (async (input: Input, context: ExecutionContext) => {
+      if (!(await modelConfigured(context.workspace))) {
+        throw new WorkspaceError("not_configured", NO_MODEL_CONFIGURED_REASON);
+      }
+      return run(input, context);
+    }) as Capability["run"],
+  });
 
   const hasPrivilege = async (context: ExecutionContext, privilegeIds: string[]): Promise<boolean> => {
     if (context.delegation && !context.delegation.administer) return false;

@@ -23,6 +23,6 @@ export const modelsPages: AdminPage[] = [
     id: "models.disclosure", section: "apps", name: "AI disclosure", messages: "models", order: 31, Page: lazy(() => import("./AiDisclosurePage")),
   },
   {
-    id: "models.processes", section: "reporting", name: "Processes", messages: "models", order: 25, Page: lazy(() => import("./ProcessesPage")),
+    id: "models.processes", section: "reporting", name: "Processes", messages: "models", order: 25, requiresModel: true, Page: lazy(() => import("./ProcessesPage")),
   },
 ];

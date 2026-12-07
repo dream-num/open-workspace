@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useModelsConfigured } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
@@ -25,6 +26,7 @@ const zones = () => ["UTC", ...Intl.supportedValuesOf("timeZone")];
 
 export default function LanguageAndRegion({ app }: AppPageProps) {
   const t = useT();
+  const modelsConfigured = useModelsConfigured();
   const initial = useLocalizationPreferences();
   const [view, setView] = useState(initial);
   const [edits, setEdits] = useState<Draft>({});
@@ -38,12 +40,13 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
   const [learningMessage, setLearningMessage] = useState("");
   const [erasureResult, setErasureResult] = useState<LearningErasureRecord>();
   useEffect(() => {
+    if (!modelsConfigured) { setLearningNotice(undefined); return; }
     let active = true;
     void callCapability<LearningEmployeeNotice>("models.learning.notice.get", {})
       .then((res) => { if (active) setLearningNotice(res); })
       .catch(() => undefined);
     return () => { active = false; };
-  }, []);
+  }, [modelsConfigured]);
   async function updateLearningOptOut(patch: { structureOptOut?: boolean; contentOptOut?: boolean }) {
     const previous = learningNotice;
     if (learningNotice) {

@@ -60,7 +60,7 @@ export default function AccountPanel() {
         </div>
       </div>)}
       {failure && <p className="account-note" role="alert">{failure}</p>}
-      {current && apps().filter((app) => app.account?.(current) && !turnedOff(app, who?.servicesOff)).map((app) =>
+      {current && apps().filter((app) => app.account?.(current) && !turnedOff(app, who?.servicesOff) && (!app.requiresModel || Boolean(who?.modelsConfigured))).map((app) =>
         <a className="account-row" key={app.id} href={appPath(app)}><app.icon size={24}/>{appName(app)}</a>)}
       {withAccounts
         ? <button type="button" className="account-row" onClick={() => void signOut()}><LogOut size={24}/>{t("workspace.signOut")}</button>

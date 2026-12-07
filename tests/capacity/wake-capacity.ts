@@ -12,6 +12,7 @@
  *   pnpm test:capacity
  *   pnpm test:capacity --engine both --people 200,1000 --ticks 60
  *   pnpm test:capacity --engine sqlite --people 50 --ticks 5 --json -
+ *   pnpm test:capacity --no-model --engine both --people 50 --ticks 5 --json -
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -61,6 +62,7 @@ interface CliOptions {
   pool: number;
   jsonOut?: string;
   quiet: boolean;
+  noModel: boolean;
 }
 
 interface LatencyStats {
@@ -73,6 +75,7 @@ interface LatencyStats {
 
 interface ScenarioResult {
   engine: DatabaseKind;
+  noModel: boolean;
   people: number;
   ticks: number;
   simulatedWindowMinutes: number;
@@ -95,6 +98,7 @@ interface ScenarioResult {
     idleWakes: number;
     idleWakesWithZeroCalls: number;
     activeWakes: number;
+    skippedNoModel?: number;
   };
   modelCalls: {
     idleModelCalls: number;
@@ -160,6 +164,7 @@ function parseArgs(argv: string[]): CliOptions {
   let pool = 20;
   let jsonOut: string | undefined;
   let quiet = false;
+  let noModel = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -182,6 +187,7 @@ function parseArgs(argv: string[]): CliOptions {
     else if (arg === "--pool") pool = Number(next());
     else if (arg === "--json") jsonOut = next();
     else if (arg === "--quiet") quiet = true;
+    else if (arg === "--no-model") noModel = true;
     else throw new Error(`Unknown option: ${arg}`);
   }
 
@@ -191,7 +197,7 @@ function parseArgs(argv: string[]): CliOptions {
   const peopleList = peopleArg.split(",").map((part) => Number(part.trim())).filter((n) => Number.isInteger(n) && n > 0);
   if (!peopleList.length) throw new Error("At least one positive integer is required for --people.");
   if (!Number.isInteger(ticks) || ticks < 1) throw new Error("--ticks must be a positive integer.");
-  return { engines, peopleList, ticks, activeRate, triageActRate, modelMs, connection, interactive, interactiveBoundMs, concurrency, orgShare, pool, jsonOut, quiet };
+  return { engines, peopleList, ticks, activeRate, triageActRate, modelMs, connection, interactive, interactiveBoundMs, concurrency, orgShare, pool, jsonOut, quiet, noModel };
 }
 
 function round(value: number, decimals = 2): number {
@@ -304,7 +310,17 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
       }
     };
 
-    const models = {
+    const models = (options.noModel ? {
+      async generate() {
+        throw new Error("Model generate() must never be called when --no-model is active.");
+      },
+      async configured() {
+        return false;
+      },
+      async available() {
+        return { state: "not_configured" as const, reason: "No model configured." };
+      },
+    } : {
       async generate(input: GenerateInput, context?: ExecutionContext) {
         const priority = input.priority ?? (input.use === "copilot.chat" ? "interactive" : "batch");
         const waitMs = await acquireSlot(priority);
@@ -340,10 +356,13 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
           pumpSlots();
         }
       },
+      async configured() {
+        return true;
+      },
       async available() {
         return { state: "ready" as const };
       },
-    } as unknown as ModelService;
+    }) as unknown as ModelService;
 
     const baseConfiguration = createConfiguration({
       definitions: [...policySettings, ...workSettings],
@@ -400,6 +419,7 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
     let idleWakes = 0;
     let idleWakesWithZeroCalls = 0;
     let activeWakes = 0;
+    let skippedNoModelWakes = 0;
     const queueWaitSamples: number[] = [];
     const idleWakeExecSamples: number[] = [];
     const activeWakeExecSamples: number[] = [];
@@ -418,9 +438,12 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
         if (task.state === "done") {
           completedWakes++;
           const out = task.output as { calls?: number; skipped?: string } | undefined;
+          if (options.noModel && out?.skipped === "No model configured.") {
+            skippedNoModelWakes++;
+          }
           if (!wasActive) {
             idleWakes++;
-            if ((out?.calls ?? 0) === 0 && !out?.skipped) idleWakesWithZeroCalls++;
+            if ((out?.calls ?? 0) === 0 && (options.noModel || !out?.skipped)) idleWakesWithZeroCalls++;
           } else {
             activeWakes++;
           }
@@ -556,18 +579,22 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
       return performance.now() - started;
     }
 
-    // Measure interactive latency baseline with zero background wake load.
+    // Measure interactive latency baseline with zero background wake load (skipped in --no-model mode).
     const interactiveBaseline: number[] = [];
-    for (let i = 0; i < options.interactive; i++) {
-      interactiveBaseline.push(await converse(i));
+    if (!options.noModel) {
+      for (let i = 0; i < options.interactive; i++) {
+        interactiveBaseline.push(await converse(i));
+      }
     }
     interactiveSlotWaits.length = 0;
 
     // Distribute interactive calls across simulated ticks so they execute concurrently with wake draining.
     const interactivePerTick = new Map<number, number>();
-    for (let i = 0; i < options.interactive; i++) {
-      const targetTick = Math.floor((i * options.ticks) / options.interactive);
-      interactivePerTick.set(targetTick, (interactivePerTick.get(targetTick) ?? 0) + 1);
+    if (!options.noModel) {
+      for (let i = 0; i < options.interactive; i++) {
+        const targetTick = Math.floor((i * options.ticks) / options.interactive);
+        interactivePerTick.set(targetTick, (interactivePerTick.get(targetTick) ?? 0) + 1);
+      }
     }
 
     const rng = mulberry32(20261207 ^ people);
@@ -580,6 +607,9 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
 
     const benchStarted = performance.now();
     tasks.start(5);
+
+    const contextById = new Map(contexts.map((ctx) => [ctx.actor.id, ctx]));
+    let expectedTotalWakes = 0;
 
     for (let tick = 0; tick < options.ticks; tick++) {
       // Pick distinct active people deterministically for this simulated minute.
@@ -604,6 +634,16 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
           source: { kind: "event", name: template.name, id: `src-${tick}-${personId}` },
           text: JSON.stringify({ type: template.name, summary: template.summary }),
         });
+        // In --no-model mode, scheduled wakes stop self-rescheduling after tick 0; enqueue event wakes on later ticks
+        // to prove incoming event traffic also completes with zero model calls and zero failures.
+        if (options.noModel && tick > 0) {
+          const personCtx = contextById.get(personId)!;
+          await tasks.enqueue(WAKE, { person: personId, reason: "event" }, personCtx, {
+            runAfter: simNow + 5_000,
+            priority: "batch",
+            idempotencyKey: `nomodel-evt:${personId}:${tick}`,
+          });
+        }
       }
 
       // Sample queue depth BEFORE advancing simNow so the live worker timer cannot
@@ -614,7 +654,8 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
       dueDepthSamples.push(queuedBefore);
 
       tickCompleted = 0;
-      expectedCompletedThisTick = people;
+      expectedCompletedThisTick = options.noModel ? (tick === 0 ? people : activeSet.size) : people;
+      expectedTotalWakes += expectedCompletedThisTick;
       let tickTimer: NodeJS.Timeout | undefined;
       const allDone = new Promise<void>((resolve, reject) => {
         tickResolve = () => {
@@ -669,6 +710,7 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
 
     const result: ScenarioResult = {
       engine,
+      noModel: options.noModel,
       people,
       ticks: options.ticks,
       simulatedWindowMinutes: options.ticks,
@@ -685,12 +727,13 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
         triageActRate: options.triageActRate,
       },
       wakes: {
-        expected: people * options.ticks,
+        expected: expectedTotalWakes,
         completed: completedWakes,
         failed: failedWakes,
         idleWakes,
         idleWakesWithZeroCalls,
         activeWakes,
+        ...(options.noModel ? { skippedNoModel: skippedNoModelWakes } : {}),
       },
       modelCalls,
       queueDepth: {
@@ -723,18 +766,28 @@ async function runScenario(engine: DatabaseKind, people: number, options: CliOpt
       },
     };
 
-    // Hard S.2 assertions.
+    // Hard S.2 / P.3 assertions.
     assert.equal(result.configuredScheduleInDb, true, `${engine}/${people}: K.7 1-minute wake schedule must be stored directly in database config`);
     assert.equal(result.modelCalls.idleModelCalls, 0, `${engine}/${people}: idle wakes must make strictly zero model calls`);
-    assert.equal(result.modelCalls.interactiveModelCalls, options.interactive * 2, `${engine}/${people}: interactive model calls must equal baseline + under-load interactive conversations (no stray chat calls)`);
     assert.equal(result.wakes.failed, 0, `${engine}/${people}: wake tasks must not fail`);
-    assert.equal(result.wakes.completed, people * options.ticks, `${engine}/${people}: every scheduled wake must complete`);
-    assert.equal(result.wakes.idleWakesWithZeroCalls, result.wakes.idleWakes, `${engine}/${people}: every idle wake must return calls === 0`);
+    assert.equal(result.wakes.completed, expectedTotalWakes, `${engine}/${people}: every scheduled/event wake must complete`);
     assert.ok(result.tickWallMs.p95Ms < MINUTE_MS, `${engine}/${people}: p95 per-minute tick (${result.tickWallMs.p95Ms} ms) exceeded the 60,000 ms minute budget`);
-    assert.ok(
-      result.interactive.underLoad.p95Ms <= result.interactive.baseline.p95Ms + options.modelMs * 2 + options.interactiveBoundMs,
-      `${engine}/${people}: interactive p95 (${result.interactive.underLoad.p95Ms} ms) degraded past baseline (${result.interactive.baseline.p95Ms} ms) + bound`,
-    );
+    if (options.noModel) {
+      assert.equal(result.modelCalls.activeTriageCalls, 0, `${engine}/${people}: --no-model must make strictly zero triage model calls`);
+      assert.equal(result.modelCalls.activeAutonomousCalls, 0, `${engine}/${people}: --no-model must make strictly zero autonomous model calls`);
+      assert.equal(result.modelCalls.interactiveModelCalls, 0, `${engine}/${people}: --no-model must make strictly zero interactive model calls`);
+      assert.equal(result.wakes.skippedNoModel, result.wakes.completed, `${engine}/${people}: every wake in --no-model mode must skip cleanly without a model`);
+      const residual = await database.work.tasks.list({ workspace: WORKSPACE, limit: 500 });
+      const activeResidual = residual.filter((task) => ["queued", "waiting", "retrying", "failed"].includes(task.state));
+      assert.deepEqual(activeResidual, [], `${engine}/${people}: --no-model must leave zero queued/failed tasks`);
+    } else {
+      assert.equal(result.modelCalls.interactiveModelCalls, options.interactive * 2, `${engine}/${people}: interactive model calls must equal baseline + under-load interactive conversations (no stray chat calls)`);
+      assert.equal(result.wakes.idleWakesWithZeroCalls, result.wakes.idleWakes, `${engine}/${people}: every idle wake must return calls === 0`);
+      assert.ok(
+        result.interactive.underLoad.p95Ms <= result.interactive.baseline.p95Ms + options.modelMs * 2 + options.interactiveBoundMs,
+        `${engine}/${people}: interactive p95 (${result.interactive.underLoad.p95Ms} ms) degraded past baseline (${result.interactive.baseline.p95Ms} ms) + bound`,
+      );
+    }
 
     return result;
   } finally {

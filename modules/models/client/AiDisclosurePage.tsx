@@ -56,7 +56,9 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 export default function AiDisclosurePage(_props: AdminPageProps) {
   const t = useT();
   const locale = useLocale();
-  const principal = useSession()?.principal;
+  const who = useSession();
+  const principal = who?.principal;
+  const modelsConfigured = Boolean(who?.modelsConfigured);
   const deployment = Boolean(principal?.scopes.includes("admin"));
   const [adminMe, setAdminMe] = useState<AdminMeResult | null | undefined>(undefined);
 
@@ -224,6 +226,12 @@ export default function AiDisclosurePage(_props: AdminPageProps) {
         <h1>{t("models.disclosure.title")}</h1>
         <p className="ad-lead">{t("models.disclosure.lead")}</p>
       </header>
+
+      {!modelsConfigured && (
+        <p className="md-notice" role="status" data-testid="ai-disclosure-no-model-notice">
+          {t("models.disclosure.noModelNotice")}
+        </p>
+      )}
 
       {failure && <p className="ad-error" role="alert" data-testid="ai-disclosure-error">{failure}</p>}
       {notice && <p className="ad-notice" role="status" data-testid="ai-disclosure-notice">{notice}</p>}

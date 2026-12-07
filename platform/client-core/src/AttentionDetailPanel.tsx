@@ -347,7 +347,7 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
                 {t("workspace.attention.dismiss")}
               </button>
             </>}
-            <button
+            {Boolean(who?.modelsConfigured) && <button
               type="button"
               className="at-btn"
               data-testid="attention-detail-ask-secretary"
@@ -376,7 +376,7 @@ export default function AttentionDetailPanel({ id }: { id: string }) {
               }}
             >
               <Sparkles size={14}/> {t("workspace.attention.askSecretary")}
-            </button>
+            </button>}
           </div>
 
           {showSnoozeChoices && <div className="at-actions">

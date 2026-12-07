@@ -4,7 +4,7 @@ import { routes } from "@open-workspace/core/api";
 import type { ConfigLayer, ConfigValue, EffectiveSetting, GroupExceptionOrder, ServiceDisplay, SettingTranslation, StoredSettingState } from "@open-workspace/core/configuration";
 import { departmentCapabilities, type Department } from "@open-workspace/core/departments";
 import { administers, type Group } from "@open-workspace/core/organization";
-import { sessionScope, useSession } from "@open-workspace/client-core/account";
+import { refreshSession, sessionScope, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import { adminPages, adminSections, useDelegatedAdminScopes } from "@open-workspace/client-core/admin";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-roles";
 import { aiopsCapabilities, type SettingExplanation } from "@open-workspace/core/aiops";
@@ -127,6 +127,7 @@ function RepeatIntervalField({ value, disabled, onChange }: { value: string; dis
 function Field({ setting, value, disabled, onChange }: { setting: Setting; value: string; disabled?: boolean; onChange: (value: string) => void }) {
   const t = useT();
   const locale = useLocale();
+  const modelsConfigured = useModelsConfigured();
   const name = label(setting, locale);
   if (setting.repeatInterval) return <RepeatIntervalField value={value} disabled={disabled} onChange={onChange}/>;
   if (setting.type === "boolean") {
@@ -264,6 +265,7 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
 }) {
   const t = useT();
   const locale = useLocale();
+  const modelsConfigured = useModelsConfigured();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(() => asText(setting));
   const [lock, setLock] = useState(setting.own?.lock ?? "");
@@ -388,7 +390,7 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
           <button type="button" className="ad-button" disabled={busy} aria-expanded={Boolean(explanation)} data-explain-setting={setting.key} onClick={() => void explainWhy()}>
             {t("admin.aiops.explainWhy")}
           </button>
-          <button
+          {modelsConfigured && <button
             type="button"
             className="ad-button"
             data-ask-setting={setting.key}
@@ -410,7 +412,7 @@ function SettingRow({ setting, onSaved, workspace, departmentId, groupId, depart
             }}
           >
             <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
-          </button>
+          </button>}
         </div>
         {explanation && <div className="aiops-explain-box" role="region" aria-label={t("admin.aiops.explainHeading")} data-testid={`explain-setting-${setting.key}`}>
           <strong>{t("admin.aiops.explainSource", { source: explanation.effectiveSource })}</strong>
@@ -548,10 +550,15 @@ function OrganizationConsole({ app, route }: AppPageProps) {
     const ids = [...new Set((settings ?? []).map((setting) => settingGroup(setting.module)))];
     return ids.sort((left, right) => moduleName(left).localeCompare(moduleName(right), locale));
   }, [settings, locale, moduleName, settingGroup]);
-  // A page for the deployment's administrators is not offered to an organization's.
-  const principal = useSession()?.principal;
+  // A page for the deployment's administrators is not offered to an organization's; pages requiring a model are hidden when none is configured.
+  const who = useSession();
+  const principal = who?.principal;
   const deployment = Boolean(principal?.scopes.includes("admin"));
-  const contributedPages = useMemo(() => adminPages().filter((entry) => deployment || !entry.deployment), [deployment]);
+  const modelsConfigured = Boolean(who?.modelsConfigured);
+  const contributedPages = useMemo(
+    () => adminPages().filter((entry) => (deployment || !entry.deployment) && (!entry.requiresModel || modelsConfigured)),
+    [deployment, modelsConfigured],
+  );
   const pages = useMemo(() => entries(contributedPages, modules.map((id) => ({ module: id, name: displayByModule.get(id)?.name ?? (id ? id[0].toUpperCase() + id.slice(1) : "") }))), [modules, contributedPages, displayByModule]);
   const words = query.trim().toLowerCase();
   const minuteFallbacks = new Set(settings?.flatMap(setting => setting.repeatInterval ? [setting.repeatInterval.fallbackMinutes] : []));
@@ -579,6 +586,9 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   }, `#${route}`, "section"), [pageId, module, route, focusedSetting, routeDeptId, routeGroupId]);
   const page = pageId ? pages.find((entry) => entry.id === pageId) : undefined;
   const contributed = pageId ? contributedPages.find((entry) => entry.id === pageId) : undefined;
+  const hiddenByNoModel = pageId && !contributed
+    ? adminPages().find((entry) => entry.id === pageId && entry.requiresModel && !modelsConfigured && (deployment || !entry.deployment))
+    : undefined;
   const here = (entry: { id: string; href: string }) => !words && (entry.href === `#${routePath.replace(/\/$/, "")}` || (Boolean(pageId) && entry.id === pageId));
   const name = (entry: (typeof pages)[number]) => entry.href.startsWith("#/admin/p/") ? entryName(entry) : moduleName(entry.href.split("/")[2]);
 
@@ -629,6 +639,11 @@ function OrganizationConsole({ app, route }: AppPageProps) {
       </div>
     </>}
     {pageId && (contributed ? <contributed.Page route={pageRoute}/>
+      : hiddenByNoModel ? <section className="ad-section" data-testid="admin-no-model-page">
+          <h1>{entryName({ id: hiddenByNoModel.id, name: hiddenByNoModel.name, messages: hiddenByNoModel.messages })}</h1>
+          <p className="ad-message" role="status">{t("admin.noModelPage.body")}</p>
+          <p><a className="ad-button primary" href="#/admin/p/models.ai/connections">{t("admin.noModelPage.action")}</a></p>
+        </section>
       : pageId === overview.id ? <Overview/>
       : page ? <Planned entry={page}/>
       : <p className="ad-message">{t("admin.noPage")}</p>)}
@@ -694,6 +709,7 @@ const departmentFromRoute = (route: string) => segmentAfter(route, departmentPat
 function DepartmentPolicy({ departmentId, workspace }: { departmentId: string; workspace?: string }) {
   const t = useT();
   const locale = useLocale();
+  const modelsConfigured = useModelsConfigured();
   const [settings, setSettings] = useState<Setting[]>();
   const [departments, setDepartments] = useState<Department[]>([]);
   const [filter, setFilter] = useState("");
@@ -771,6 +787,7 @@ function GroupPolicy({ groupId, workspace }: { groupId: string; workspace?: stri
 
 function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { identity?: string; workspace?: string }) {
   const t = useT();
+  const modelsConfigured = useModelsConfigured();
   const grants = useDelegatedAdminScopes(identity, route);
   const scopes = grants?.scopes ?? [];
   const roleAssignments = grants?.roleAssignments ?? [];
@@ -845,15 +862,17 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     || orgWidePrivileges.has(adminPrivilegeIds.modelsTraceRead)
   ) && Boolean(modelsAiPage);
   const canOpenModelsDisclosure = orgWidePrivileges.has(adminPrivilegeIds.modelsDisclosureManage) && Boolean(modelsDisclosurePage);
-  const canOpenModelsProcesses = (
+  const hasModelsProcessesPrivilege = (
     orgWidePrivileges.has(adminPrivilegeIds.modelsProcessManage)
     || orgWidePrivileges.has(adminPrivilegeIds.modelsReleasePromote)
     || orgWidePrivileges.has(adminPrivilegeIds.modelsTraceRead)
   ) && Boolean(modelsProcessesPage);
-  const canOpenCopilotAgents = (
+  const canOpenModelsProcesses = hasModelsProcessesPrivilege && (!modelsProcessesPage?.requiresModel || modelsConfigured);
+  const hasCopilotAgentsPrivilege = (
     privileges.has(adminPrivilegeIds.copilotAgentsManage)
     || orgWidePrivileges.has(adminPrivilegeIds.adminSettingsManage)
   ) && Boolean(copilotAgentsPage);
+  const canOpenCopilotAgents = hasCopilotAgentsPrivilege && (!copilotAgentsPage?.requiresModel || modelsConfigured);
   const canOpenNotificationsSettings = orgWidePrivileges.has(adminPrivilegeIds.notificationsAttentionAdmin) && Boolean(notificationsSettingsPage);
   const canEditPolicies = privileges.has("settings.department") || privileges.has(adminPrivilegeIds.chatPolicyManage) || privileges.has(adminPrivilegeIds.adminSettingsManage);
   const hasAnyGrant = scopes.length > 0 || roleAssignments.length > 0;
@@ -930,11 +949,22 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     : activePageId === auditPageId && canOpenAudit ? auditPage
     : undefined;
 
+  const hiddenByNoModel = !allowedPage && !modelsConfigured && (
+    (activePageId === modelsProcessesPageId && hasModelsProcessesPrivilege && modelsProcessesPage)
+    || (activePageId === copilotAgentsPageId && hasCopilotAgentsPrivilege && copilotAgentsPage)
+    || undefined
+  );
+
   return <ConsoleShell app={app} navigation={navigation}>
     {isKnowledgeConflictsRoute && workspace ? <>
       <h1>{t("admin.conflicts.title")}</h1>
       <KnowledgeConflicts workspace={workspace}/>
     </> : identity && !grants ? <p role="status">{t("admin.loading")}</p>
+      : hiddenByNoModel ? <section className="ad-section" data-testid="admin-no-model-page">
+          <h1>{entryName({ id: hiddenByNoModel.id, name: hiddenByNoModel.name, messages: hiddenByNoModel.messages })}</h1>
+          <p className="ad-message" role="status">{t("admin.noModelPage.body")}</p>
+          {canOpenModelsAi && <p><a className="ad-button primary" href="#/admin/p/models.ai/connections">{t("admin.noModelPage.action")}</a></p>}
+        </section>
       : !hasAnyGrant || !allowedPage ? <p role="alert">{t("admin.noGroupAccess")}</p>
       : <>
           <allowedPage.Page route={pageRoute} delegatedScopes={scopes} roleAssignments={roleAssignments}/>
@@ -947,6 +977,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
 export default function Admin(props: AppPageProps) {
   const who = useSession();
   const t = useT();
+  useEffect(() => { void refreshSession(); }, []);
   if (who === undefined) return <div className="ph ad-shell"><ProductBar app={props.app}/><p role="status">{t("admin.loading")}</p></div>;
   const principal = who?.principal;
   if (!who || principal?.scopes.includes("admin") || administers(principal?.workspace?.role))

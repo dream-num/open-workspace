@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useSession } from "@open-workspace/client-core/account";
+import { useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -58,6 +58,7 @@ function OrganizationLimit({ setting, workspace, refresh }: { setting: Setting; 
 
 export function SetupPreferences({ agentId }: { agentId: string }) {
   const t = useT();
+  const modelsConfigured = useModelsConfigured();
   const workspace = useSession()?.principal?.workspace;
   const admin = administers(workspace?.role);
   const [rule, setRule] = useState<AgentRule>();
@@ -69,12 +70,14 @@ export function SetupPreferences({ agentId }: { agentId: string }) {
   const [busy, setBusy] = useState(false);
   const read = useCallback(async () => {
     const [rules, templates, mine, limits] = await Promise.all([
-      callCapability<AgentRule[]>("copilot.policy.get"), callCapability<SkillTemplate[]>(skills.templates), callCapability<SkillView[]>(skills.list),
+      callCapability<AgentRule[]>("copilot.policy.get"),
+      modelsConfigured ? callCapability<SkillTemplate[]>(skills.templates) : Promise.resolve<SkillTemplate[]>([]),
+      modelsConfigured ? callCapability<SkillView[]>(skills.list) : Promise.resolve<SkillView[]>([]),
       admin ? callCapability<Setting[]>("admin.setting.list", { scope: "organization" }) : Promise.resolve([]),
     ]);
     setRule(rules.find(entry => entry.key === PROACTIVE_RULE)); setCatalog(templates.filter(entry => entry.source === "workspace"));
     setExisting(mine); setSettings(limits);
-  }, [admin]);
+  }, [admin, modelsConfigured]);
   useEffect(() => { if (workspace) void read().catch(failure => setError(errorText(failure))); }, [read, workspace?.id]);
   async function change(action: () => Promise<void>) {
     setError(""); setBusy(true);
@@ -101,20 +104,22 @@ export function SetupPreferences({ agentId }: { agentId: string }) {
         finally { setPersonal(undefined); }
       })}>{t("copilot.setup.preferences.savePersonal")}</button>}
     </div>}
-    <h3>{t("copilot.setup.preferences.skills")}</h3>
-    {!personalSkills && <p className="setup-note">{t("copilot.setup.preferences.skillsOff")}</p>}
-    <ul className="cp-skill-cards">{catalog.map(template => {
-      const owned = existing.find(skill => skill.mine && skill.scope === "personal" && skill.template === template.id);
-      const on = owned?.state === "on";
-      const name = owned?.name ?? t(`copilot.skillTemplate.${template.id}.name`);
-      return <li key={template.id} className="cp-skill-card"><strong>{name}</strong><span>{owned?.description ?? t(`copilot.skillTemplate.${template.id}.description`)}</span>
-        <button type="button" className="secondary" disabled={busy || (!on && !personalSkills)} onClick={() => void change(async () => {
-          // A lost create response, another tab or a later failed turn-on must reuse the same template copy.
-          const skill = owned ?? await callCapability<SkillView>(skills.create, { template: template.id }, { idempotencyKey: `setup-skill:${agentId}:${template.id}` });
-          await callCapability(on ? skills.turnOff : skills.turnOn, { id: skill.id });
-        })}>{t(on ? "copilot.setup.preferences.turnOff" : "copilot.skills.turnOnNamed", { name })}</button>
-      </li>;
-    })}</ul>
+    {modelsConfigured && <>
+      <h3>{t("copilot.setup.preferences.skills")}</h3>
+      {!personalSkills && <p className="setup-note">{t("copilot.setup.preferences.skillsOff")}</p>}
+      <ul className="cp-skill-cards">{catalog.map(template => {
+        const owned = existing.find(skill => skill.mine && skill.scope === "personal" && skill.template === template.id);
+        const on = owned?.state === "on";
+        const name = owned?.name ?? t(`copilot.skillTemplate.${template.id}.name`);
+        return <li key={template.id} className="cp-skill-card"><strong>{name}</strong><span>{owned?.description ?? t(`copilot.skillTemplate.${template.id}.description`)}</span>
+          <button type="button" className="secondary" disabled={busy || (!on && !personalSkills)} onClick={() => void change(async () => {
+            // A lost create response, another tab or a later failed turn-on must reuse the same template copy.
+            const skill = owned ?? await callCapability<SkillView>(skills.create, { template: template.id }, { idempotencyKey: `setup-skill:${agentId}:${template.id}` });
+            await callCapability(on ? skills.turnOff : skills.turnOn, { id: skill.id });
+          })}>{t(on ? "copilot.setup.preferences.turnOff" : "copilot.skills.turnOnNamed", { name })}</button>
+        </li>;
+      })}</ul>
+    </>}
     {admin && workspace && <section className="cp-rules" aria-label={t("copilot.setup.preferences.organization")}><h3>{t("copilot.setup.preferences.organization")}</h3>
       {settings.filter(setting => policyKeys.includes(setting.key)).map(setting => <OrganizationLimit key={`${workspace.id}:${setting.key}`} workspace={workspace.id} setting={setting} refresh={read}/>)}
     </section>}

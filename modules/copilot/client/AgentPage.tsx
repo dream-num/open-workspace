@@ -1,4 +1,5 @@
 import { lazy, useCallback, useEffect, useState } from "react";
+import { useModelsConfigured } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { DailyReport } from "./DailyReport";
@@ -219,6 +220,7 @@ export default function AgentPage(props: AppPageProps) {
 function WorkPage({ app }: AppPageProps) {
   const t = useT();
   const locale = useLocale();
+  const modelsConfigured = useModelsConfigured();
   const { agent } = useAgent();
   const { status, error, load } = useWorkStatus();
   const { asked, load: loadAsked } = useAsked(status ? status.agent.id : undefined);
@@ -238,7 +240,10 @@ function WorkPage({ app }: AppPageProps) {
     <ProductBar app={app}/>
     <main className="ag-main" aria-label={t("copilot.work.title")}>
       {status === undefined && <p role="status">{t("copilot.loading")}</p>}
-      {status === null && <p className="cp-error" role="alert">{error || t("copilot.work.noAgent")}</p>}
+      {status === null && <>
+        <p className={modelsConfigured ? "cp-error" : "ag-empty"} role={modelsConfigured ? "alert" : "status"}>{error || t("copilot.work.noAgent")}</p>
+        <PendingChangesPanel/>
+      </>}
       {status && <>
         <header className="ag-head">
           {agent && <AgentFaceView face={agent.face} seed={agent.id} size={56} state={faceOf[status.state] ?? "idle"} label={agent.label} still={status.state === "stopped" || status.state === "suspended"}/>}

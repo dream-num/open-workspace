@@ -26,6 +26,16 @@ test("Admin manages Learning Loop dashboard, AI Releases sandbox replay, trained
     return res.json();
   };
 
+  // Seed a stub configured model connection so model-dependent Learning & Releases tabs are visible (BP70 / Part P.3).
+  const stubConn = await api("models.connection.create", {
+    preset: "self-hosted",
+    name: "ProcessOps E2E Stub",
+    address: "http://127.0.0.1:1/v1",
+    models: ["stub-chat"],
+    private: true,
+  }) as { id: string };
+
+  try {
   // Reset personal opt-out and org learning policy so assertions start cleanly.
   await api("models.learning.optout.set", { structureOptOut: false, contentOptOut: false });
   await api("models.learning.policy.set", {
@@ -143,6 +153,9 @@ test("Admin manages Learning Loop dashboard, AI Releases sandbox replay, trained
     structureCapture: true,
     contentCapture: false,
   });
+  } finally {
+    await request.post(`${SERVER}/workspace-api/capabilities/models.connection.remove`, { data: { id: stubConn.id } }).catch(() => undefined);
+  }
 });
 
 test("Admin inspects Process Map bottlenecks, AI task participation, 6 measures, and S.1 department suppression", async ({ browser }) => {
@@ -150,7 +163,16 @@ test("Admin inspects Process Map bottlenecks, AI task participation, 6 measures,
   const [hedy] = pages;
   const importedUserIds: string[] = [];
   let smallDeptId: string | undefined;
+  let stubConnId: string | undefined;
   try {
+    const stubConn = await accountsCall<{ id: string }>(hedy, "models.connection.create", {
+      preset: "self-hosted",
+      name: "ProcessOps Accounts Stub",
+      address: "http://127.0.0.1:1/v1",
+      models: ["stub-chat"],
+      private: true,
+    });
+    stubConnId = stubConn.id;
     const stamp = Date.now().toString(36);
     const existing = await accountsCall<{ userId: string; state: string; role: string }[]>(hedy, "organization.member.list", {});
     const activeNonGuest = existing.filter((m) => m.state === "active" && m.role !== "guest").length;
@@ -278,6 +300,9 @@ test("Admin inspects Process Map bottlenecks, AI task participation, 6 measures,
     }
     if (smallDeptId) {
       await accountsCall(hedy, "organization.department.archive", { id: smallDeptId }).catch(() => undefined);
+    }
+    if (stubConnId) {
+      await accountsCall(hedy, "models.connection.remove", { id: stubConnId }).catch(() => undefined);
     }
     await closeAccounts(pages);
   }

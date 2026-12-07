@@ -4,7 +4,7 @@ import { createUniver } from "@univerjs/presets";
 import { localTemplate, templateStyles } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { editorLocale, markContentLanguage } from "./locale";
-import { editorTheme } from "./theme";
+import { editorTheme, syncEditorTheme } from "./theme";
 import type { EditorSession, MountEditor } from "./session";
 import { capability, providerId } from "@open-workspace/client-core/surface";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
@@ -32,16 +32,19 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
   const type = univerLocale(locale);
   const packs = await sheetLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.sheet"));
+  const resolvedLocale = await placed;
   const { univer, univerAPI } = createUniver({
     ...editorTheme(),
     locale: type,
-    ...await placed,
+    ...resolvedLocale,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
     presets: phone ? presetsForPhone(phone, sheetPresets(container, Boolean(together))) : sheetPresets(container, Boolean(together)),
     // The collaboration client's plugins are swapped too: version history has a mobile part in Sheets and none in Docs.
     plugins: phone ? pluginsForPhone(phone, [...sheetPlugins, ...joined?.plugins ?? []]) : [...sheetPlugins, ...joined?.plugins ?? []],
     ...(together ? { collaboration: true as const } : {}),
   });
+
+  const stopTheme = syncEditorTheme(univerAPI);
 
   try {
     if (together) await together.prepare(univer, "sheet", options, file, container);
@@ -112,7 +115,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
           return false;
         }
       },
-      save: () => workbook.save(), dispose: () => { aiFormula.dispose(); univer.dispose(); },
+      save: () => workbook.save(), dispose: () => { stopTheme(); aiFormula.dispose(); univer.dispose(); },
       exchange: {
         imports: ["xlsx", "xls", "csv", "tsv"],
         importFile: (source) => univerAPI.importSheetToSnapshotAsync(source),
@@ -160,6 +163,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
       },
     };
   } catch (error) {
+    stopTheme();
     univer.dispose();
     throw error;
   }

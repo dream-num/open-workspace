@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { Approval, AutomationRepository, CallbackWait, Connection, Connector, ConnectorLink, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, StoredDataConnection, StoredDataNode, StoredDataNodeGrant, StoredDataNodeVersion, StoredDataSyncSchema, StoredFileSyncFreshness, StoredIncomingWebhook, StoredMentionTask, TableWatch, AgentWatch } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, ConnectionUsageRow, Connector, ConnectorLink, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, StoredDataConnection, StoredDataNode, StoredDataNodeGrant, StoredDataNodeVersion, StoredDataSyncSchema, StoredFileSyncFreshness, StoredIncomingWebhook, StoredMentionTask, TableWatch, AgentWatch } from "./repository.ts";
 
 /* Flows and runs in memory: the repository's second implementation, for tests. */
 export function memoryAutomation(): AutomationRepository {
@@ -11,6 +11,7 @@ export function memoryAutomation(): AutomationRepository {
     connections: new Map<string, Connection>(), approvals: new Map<string, Approval>(), callbacks: new Map<string, CallbackWait>(), waits: new Map<string, RunWait>(),
     watches: new Map<string, TableWatch>(), agentWatches: new Map<string, AgentWatch>(),
     connectors: new Map<string, Connector>(), links: new Map<string, ConnectorLink>(),
+    connectionUsage: new Map<string, ConnectionUsageRow>(),
     mentionTasks: new Map<string, StoredMentionTask>(),
     dataConnections: new Map<string, StoredDataConnection>(),
     dataNodes: new Map<string, StoredDataNode>(),
@@ -240,6 +241,44 @@ export function memoryAutomation(): AutomationRepository {
       return true;
     },
     async removeConnectorLink(workspace, id) { state.links.delete(`${workspace}:${id}`); },
+    async recordConnectionUsage(workspace, connectionId, departmentId, month, at) {
+      const key = `${workspace}:${connectionId}:${departmentId}:${month}`;
+      const existing = state.connectionUsage.get(key);
+      const next: ConnectionUsageRow = existing
+        ? { ...existing, callCount: existing.callCount + 1, updatedAt: at }
+        : { workspace, connectionId, departmentId, month, callCount: 1, updatedAt: at };
+      state.connectionUsage.set(key, next);
+      return await store.connectionMonthlyCalls(workspace, connectionId, month);
+    },
+    async claimConnectionUsage(workspace, connectionId, departmentId, month, limit, at) {
+      let used = 0;
+      for (const row of state.connectionUsage.values()) {
+        if (row.workspace === workspace && row.connectionId === connectionId && row.month === month) used += row.callCount;
+      }
+      if (limit !== undefined && limit > 0 && used >= limit) {
+        return { allowed: false, used };
+      }
+      const key = `${workspace}:${connectionId}:${departmentId}:${month}`;
+      const existing = state.connectionUsage.get(key);
+      const next: ConnectionUsageRow = existing
+        ? { ...existing, callCount: existing.callCount + 1, updatedAt: at }
+        : { workspace, connectionId, departmentId, month, callCount: 1, updatedAt: at };
+      state.connectionUsage.set(key, next);
+      return { allowed: true, used: used + 1 };
+    },
+    async connectionMonthlyCalls(workspace, connectionId, month) {
+      let total = 0;
+      for (const row of state.connectionUsage.values()) {
+        if (row.workspace === workspace && row.connectionId === connectionId && row.month === month) total += row.callCount;
+      }
+      return total;
+    },
+    async connectionUsage(workspace, filter) {
+      return [...state.connectionUsage.values()]
+        .filter((row) => row.workspace === workspace && row.month === filter.month && (!filter.connectionId || row.connectionId === filter.connectionId))
+        .sort((left, right) => binary(left.connectionId, right.connectionId) || binary(left.departmentId, right.departmentId))
+        .map(copy);
+    },
 
     async dataConnections(workspace, filter = {}) {
       return [...state.dataConnections.values()]

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
-import type { WorkspaceAppsStatusView } from "@open-workspace/core/workspace-connectors";
+import type { WorkspaceAppsStatusView } from "@open-workspace/core/outside-connections";
 import { capability } from "./availability";
 
 export function WorkspaceAppsCard() {

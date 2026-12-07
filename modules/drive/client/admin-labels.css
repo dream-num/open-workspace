@@ -1,11 +1,13 @@
-.dl-section { margin-top: 20px; }
-.dl-form { display: grid; gap: 12px; max-width: 680px; padding: 16px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); margin-bottom: 20px; }
-.dl-row { display: grid; gap: 6px; }
-.dl-row label { font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.dl-section { margin-block-start: 20px; }
+.dl-form { display: grid; gap: 16px; max-width: 720px; padding: 20px 24px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); margin-block-end: 24px; }
+.dl-form h2 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); }
+.dl-row { display: grid; gap: 8px; }
+.dl-row > label { font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
 .dl-fields { display: grid; gap: 10px; }
-.dl-field-card { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); }
-.dl-field-grid { display: grid; grid-template-columns: 1fr 140px auto auto; gap: 8px; align-items: center; }
-.dl-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dl-field-card { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); }
+.dl-field-grid { display: grid; grid-template-columns: 1fr 140px auto auto; gap: 10px; align-items: center; }
+.dl-actions { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; }
+.dl-form > .dl-actions:last-child { padding-block-start: 12px; border-block-start: 1px solid var(--ow-color-outline-variant); }
 .dl-toolbar { margin-bottom: 12px; }
 .dl-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--ow-radius-pill); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
 .dl-badge-gray { background: var(--ow-color-surface-container-highest); color: var(--ow-color-on-surface-variant); }

@@ -114,11 +114,11 @@ test("a monthly AI budget has its own employee-facing notice in English and Chin
     await expect.poll(async () => (await api("copilot.agent.status", {})).failures.some((failure: { budgetPeriod?: string }) => failure.budgetPeriod === "month")).toBe(true);
     await api("localization.preferences.update", { changes: { uiLocale: { value: "en-US", expectedVersion: locale.version } } });
     await page.goto("/#/agent");
-    await expect(page.getByText(`A monthly AI budget paused ${agent.name}'s work`, { exact: true })).toBeVisible();
+    await expect(page.getByRole("main").getByText(`A monthly AI budget paused ${agent.name}'s work`, { exact: true })).toBeVisible();
     await expect.poll(notices).toContainEqual(expect.stringContaining("A monthly AI budget paused a task."));
     await api("localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: (await language()).version } } });
     await page.reload();
-    const monthly = page.getByText("的自主工作受到本月 AI 预算限制", { exact: false });
+    const monthly = page.getByRole("main").getByText("的自主工作受到本月 AI 预算限制", { exact: false });
     await expect(monthly).toBeVisible();
     await expect(monthly).toContainText(agent.name);
     await expect.poll(notices).toContainEqual(expect.stringContaining("本月 AI 预算限制"));

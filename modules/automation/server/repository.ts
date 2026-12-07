@@ -6,6 +6,9 @@ import type { FlowStepWait } from "@open-workspace/automation-contracts";
 import type {
   AgentCard, CardReview, ConnectionUses, ConnectorAudience, ConnectorConnectionState, ConnectorData, ConnectorHealth, ConnectorKind, ConnectorOperation, ConnectorSignIn, OrganizationUsers,
 } from "@open-workspace/automation-contracts/connectors";
+import type {
+  CodeConnectorConfig, CrmConnectorConfig, OutboundWorkspaceContentMode, OutsideConnectionCategory,
+} from "@open-workspace/core/outside-connections";
 import {
   DEFAULT_RUN_DETAILS_RETENTION_DAYS, RUN_DETAILS_RETENTION_DAYS,
   type AllowedRunWindow, type CallerBindingTarget, type DataConnectionAccessMode, type DataConnectionConfig, type DataConnectionKind, type DataConnectionLayer,
@@ -262,6 +265,13 @@ export interface Connection {
 /** An MCP server the organization's people, flows and agents may reach. */
 export interface Connector {
   kind: ConnectorKind;
+  category?: OutsideConnectionCategory;
+  presetId?: string;
+  outboundWorkspaceContent?: OutboundWorkspaceContentMode;
+  monthlyCallLimit?: number;
+  crm?: CrmConnectorConfig;
+  code?: CodeConnectorConfig;
+  codeFiles?: { path: string; content: string; size: number }[];
   timeoutMs?: number;
   card?: AgentCard;
   review?: CardReview;
@@ -286,6 +296,16 @@ export interface Connector {
   createdAt: number;
   changedAt: number;
   changedBy: string;
+}
+
+/** Aggregated monthly call count per (connection, department, month) — zero per-user tracking (V.6, S.1). */
+export interface ConnectionUsageRow {
+  workspace: string;
+  connectionId: string;
+  departmentId: string;
+  month: string;
+  callCount: number;
+  updatedAt: number;
 }
 
 /** A sign-in started and not yet finished: found by its state's hash, valid until `until`. */
@@ -319,6 +339,8 @@ export interface ConnectorLink {
   account?: string;
   /** The reference of what signs in, sealed: the tokens as JSON, or the key. */
   secretRef?: string;
+  /** True for links migrated from BP29 `copilot_connectors` whose sealed secret is a raw key string rather than JSON `{ key }`. */
+  rawSecret?: boolean;
   pending?: PendingSignIn;
   connectedAt?: number;
   usedAt?: number;
@@ -523,6 +545,24 @@ export interface AutomationRepository {
    */
   putConnectorLink(link: ConnectorLink, expectedVersion?: number): Promise<boolean>;
   removeConnectorLink(workspace: string, id: string): Promise<void>;
+  /** Records one call against an outside connection for (department, YYYY-MM) and returns the new monthly total across departments (V.6). */
+  recordConnectionUsage(workspace: string, connectionId: string, departmentId: string, month: string, at: number): Promise<number>;
+  /**
+   * Atomically checks whether the connection's monthly call total is strictly below `limit` (when positive) and,
+   * if allowed, increments `(workspace, connectionId, departmentId, month)` in one transaction (V.6).
+   */
+  claimConnectionUsage(
+    workspace: string,
+    connectionId: string,
+    departmentId: string,
+    month: string,
+    limit: number | undefined,
+    at: number,
+  ): Promise<{ allowed: boolean; used: number }>;
+  /** Total calls recorded for one outside connection in a given YYYY-MM month across all departments (V.6). */
+  connectionMonthlyCalls(workspace: string, connectionId: string, month: string): Promise<number>;
+  /** Aggregated usage rows for one month, optionally filtered to one connection (V.6, S.1). */
+  connectionUsage(workspace: string, filter: { month: string; connectionId?: string }): Promise<ConnectionUsageRow[]>;
   /** An organization's approvals, newest first. */
   approvals(workspace: string, filter?: { state?: ApprovalState; connection?: string; flow?: string }): Promise<Approval[]>;
   approval(workspace: string, id: string): Promise<Approval | undefined>;

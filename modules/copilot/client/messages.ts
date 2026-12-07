@@ -987,6 +987,8 @@ export default {
   "copilot.bp29.research.running": "Producing report…",
   "copilot.bp29.research.openDoc": "Open exported Doc",
   "copilot.bp29.research.citations": "Citations",
+  "copilot.bp29.research.sentArgs": "sent: {args}",
+  "copilot.bp29.research.flaggedExternal": "External content flagged",
   "copilot.bp29.research.history": "Previous reports",
   "copilot.bp29.briefing.title": "Daily spoken summary",
   "copilot.bp29.briefing.subtitle": "Compile today's highlights from Calendar, Tasks, Mail and Drive with spoken audio.",
@@ -1072,6 +1074,8 @@ export default {
   "copilot.bp29.connectors.queryPlaceholder": "Search accounts, deals or code…",
   "copilot.bp29.connectors.runQuery": "Run query",
   "copilot.bp29.connectors.results": "Connector query results",
+  "copilot.bp29.connectors.manageInSettings": "Settings › Connections",
+  "copilot.bp29.connectors.manageInAdmin": "Admin › Connections",
   "copilot.bp29.connectors.noResults": "No matching records or files found.",
   // Unified search and research notebooks (BP35).
   "copilot.search.title": "Search",

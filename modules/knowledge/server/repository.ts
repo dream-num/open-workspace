@@ -12,9 +12,103 @@ export interface ObservationEvidence {
   confidence: number;
 }
 type Provenance = { origin: "module"; evidence?: Pick<ObservationEvidence, "passage"> } | { origin: "model"; evidence: ObservationEvidence };
-export type GraphFact = { id: string; type: string; from: GraphEntity; to: GraphEntity; module: string } & Provenance;
-export type GraphSource = { resource: ResourceRef; module: string } & Provenance;
+export interface FactTemporalMeta {
+  factKey?: string;
+  validFrom?: number;
+  validTo?: number | null;
+  recordedAt?: number;
+  supersededAt?: number | null;
+  sourceTime?: number;
+  extracted?: boolean;
+  confidence?: number;
+  conflictGroupId?: string;
+  inConflict?: boolean;
+}
+export type GraphFact = { id: string; type: string; from: GraphEntity; to: GraphEntity; module: string } & Provenance & FactTemporalMeta;
+export type GraphSource = { resource: ResourceRef; module: string } & Provenance & FactTemporalMeta;
 export interface GraphRelation { id: string; type: string; from: string; to: string; sources: GraphSource[] }
+
+export interface StoredBitemporalFact {
+  id: string;
+  workspace: string;
+  factKey: string;
+  subjectId: string;
+  subjectType: string;
+  predicate: string;
+  objectId?: string;
+  objectType?: string;
+  valueText?: string;
+  valueJson?: unknown;
+  relationId?: string;
+  sourceResource: ResourceRef;
+  sourceModule: string;
+  origin: "module" | "model";
+  evidence?: { passage?: Pick<KnowledgePassage, "id" | "anchor" | "revision">; quote?: string; confidence?: number };
+  sourceTime?: number;
+  validFrom: number;
+  validTo: number | null;
+  recordedAt: number;
+  supersededAt: number | null;
+  extracted: boolean;
+  confidence?: number;
+  conflictGroupId?: string;
+  inConflict: boolean;
+  principalId?: string;
+  createdBy?: string;
+}
+
+export interface StoredKnowledgeConflict {
+  id: string;
+  workspace: string;
+  factKey: string;
+  entityId: string;
+  entityType: string;
+  predicate: string;
+  status: "open" | "resolved";
+  factIds: string[];
+  overlapStart: number;
+  overlapEnd: number | null;
+  assignedToOwnerId?: string;
+  resolvedWinningFactId?: string;
+  resolvedBy?: string;
+  resolvedAt?: number;
+  resolutionNote?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StoredPassageVersion {
+  id: string;
+  passageId: string;
+  workspace: string;
+  resource: ResourceRef;
+  module: string;
+  resourceType: string;
+  documentVersion: string;
+  versionValidFrom: number;
+  versionValidTo: number | null;
+  recordedAt: number;
+  retained: boolean;
+  purgedAt?: number;
+  passage: KnowledgePassage;
+  words: string;
+  field: string;
+}
+
+export interface StoredFactQuery {
+  factKey?: string;
+  subjectId?: string;
+  subjectType?: string;
+  predicate?: string;
+  sourceResource?: ResourceRef;
+  query?: string;
+  validAt?: number;
+  knownAt?: number;
+  activeOnly?: boolean;
+  inConflictOnly?: boolean;
+  includeHistory?: boolean;
+  limit?: number;
+}
 
 export interface ResourceIndex {
   module: string;
@@ -22,7 +116,9 @@ export interface ResourceIndex {
   places: ResourceRef[];
   passages: IndexedPassage[];
   revision?: string;
+  documentVersion?: string;
   updatedAt?: number;
+  recordedAt?: number;
   checkpoint?: string;
   /** Replace these exact passage IDs under the previous source checkpoint. Everything else carries forward. */
   delta?: { previous: string; ids: string[] };
@@ -156,9 +252,29 @@ export interface KnowledgeRepository {
   entitiesOf(workspace: string, resources: readonly ResourceRef[]): Promise<GraphEntity[]>;
   /**
    * The relations any of these entities is an end of, by id ascending, each with all its sources. `types` keeps only
-   * relations of those types. No count is returned.
+   * relations of those types. Optional `validAt`/`knownAt` filter provenance intervals bitemporally. No count is returned.
    */
-  relationsOf(workspace: string, entities: readonly string[], options: { types?: readonly string[]; after?: string; limit: number }): Promise<GraphRelation[]>;
+  relationsOf(workspace: string, entities: readonly string[], options: { types?: readonly string[]; after?: string; limit: number; validAt?: number; knownAt?: number }): Promise<GraphRelation[]>;
+  /** Bitemporal facts, historical passage versions, conflict queue, and physical person erasure (BP68 U.1–U.7). */
+  insertFact?(fact: StoredBitemporalFact): Promise<void>;
+  getFact?(workspace: string, id: string): Promise<StoredBitemporalFact | undefined>;
+  listFacts?(workspace: string, filter?: StoredFactQuery): Promise<StoredBitemporalFact[]>;
+  supersedeFacts?(workspace: string, ids: readonly string[], supersededAt: number): Promise<void>;
+  updateFactConflict?(workspace: string, ids: readonly string[], conflictGroupId: string | null, inConflict: boolean): Promise<void>;
+  getConflict?(workspace: string, id: string): Promise<StoredKnowledgeConflict | undefined>;
+  findOpenConflict?(workspace: string, factKey: string): Promise<StoredKnowledgeConflict | undefined>;
+  saveConflict?(conflict: StoredKnowledgeConflict): Promise<void>;
+  listConflicts?(workspace: string, filter?: { status?: "open" | "resolved" | "all"; entityType?: string; assignedToOwnerId?: string; factKey?: string; limit?: number }): Promise<StoredKnowledgeConflict[]>;
+  searchPassageVersions?(query: IndexQuery & { validAt: number; knownAt: number }): Promise<{ passages: KnowledgePassage[]; purgedResources: ResourceRef[] }>;
+  purgePassageVersion?(workspace: string, resource: ResourceRef, documentVersion: string, purgedAt: number): Promise<number>;
+  listPassageVersions?(workspace: string, resource: ResourceRef): Promise<StoredPassageVersion[]>;
+  erasePersonFacts?(workspace: string, userId: string, personEntityId: string, extraPersonKeys?: readonly string[]): Promise<{
+    factsDeleted: number;
+    relationsDeleted: number;
+    conflictsCleaned: number;
+    exclusionsDeleted: number;
+  }>;
+  bitemporalAtomically?<T>(work: (tx: KnowledgeRepository) => Promise<T>): Promise<T>;
   /** The passages that are these resources as a whole: a file's name, a message's text. */
   titles(workspace: string, resources: readonly ResourceRef[]): Promise<KnowledgePassage[]>;
   /** Indexed passages located in a workspace place (e.g., a Chat space or Drive folder); caller must verify live access. */

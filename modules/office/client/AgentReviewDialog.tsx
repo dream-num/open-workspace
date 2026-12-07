@@ -126,7 +126,7 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
       {worktrees && <section aria-labelledby={`${id}-worktrees`}>
         <h3 id={`${id}-worktrees`}>{t("office.review.worktrees")}</h3>
         {!worktrees.length && <p className="office-settings-help">{t("office.review.noWorktrees")}</p>}
-        {worktrees.length > 0 && <table className="office-review-list">
+        {worktrees.length > 0 && <div className="office-review-table-wrap"><table className="office-review-list">
           <thead><tr>
             <th scope="col">{t("office.review.state")}</th><th scope="col">{t("office.review.wrote")}</th><th scope="col">{t("office.review.reviewed")}</th>
             <th scope="col">{t("office.review.merged")}</th><th scope="col">{t("office.review.actions")}</th>
@@ -136,7 +136,7 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
             const canOneClickConfirm = Boolean(pending && worktree.canMerge && (!pending.requiresDetailReview || pending.detailOpenedAt !== undefined));
             return <tr key={worktree.id}>
               <td>
-                <div>{t(states[worktree.state])}</div>
+                <div><span className={`office-review-state office-review-state-${worktree.state}`}>{t(states[worktree.state])}</span></div>
                 {worktree.storageBytes !== undefined && worktree.storageBytes > 0 && <div className="office-review-meta">{formatStorageBytes(worktree.storageBytes)}</div>}
                 {worktree.siblingConflict && <div className="office-review-badge office-review-badge-warn">{t("office.review.siblingConflict")}</div>}
                 {pending?.provenance.suggestedByContent && <div className="office-review-badge office-review-badge-warn">{t("office.review.suggestedByContent")}</div>}
@@ -145,30 +145,30 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
               <td>{step(worktree.written)}</td>
               <td>{worktree.reviewed ? `${step(worktree.reviewed)} · ${t(worktree.reviewed.decision === "approved" ? "office.review.approved" : "office.review.changesRequested")}` : t("office.review.none")}</td>
               <td>{step(worktree.merged)}</td>
-              <td>
-                {worktree.state === "written" && worktree.canRead && <button type="button" disabled={busy}
+              <td><div className="office-review-actions">
+                {worktree.state === "written" && worktree.canRead && <button type="button" className="secondary" disabled={busy}
                   onClick={() => { location.hash = `#/file/${file.id}/worktree/${encodeURIComponent(worktree.id)}`; location.reload(); }}>{t("office.review.join")}</button>}
                 {worktree.state === "written" && !worktree.canRead && <>
-                  <button type="button" disabled title={t("office.review.openHidden")} aria-describedby={`${id}-closed-${worktree.id}`}>{t("office.review.join")}</button>
+                  <button type="button" className="secondary" disabled title={t("office.review.openHidden")} aria-describedby={`${id}-closed-${worktree.id}`}>{t("office.review.join")}</button>
                   <span className="office-settings-limit" id={`${id}-closed-${worktree.id}`}>{t("office.review.openHidden")}</span>
                 </>}
-                {worktree.canSubmit && <button type="button" disabled={busy} onClick={() => { void act(ids.submit, worktree.id); }}>{t("office.review.submit")}</button>}
+                {worktree.canSubmit && <button type="button" className="secondary" disabled={busy} onClick={() => { void act(ids.submit, worktree.id); }}>{t("office.review.submit")}</button>}
                 {canOneClickConfirm && pending && <button type="button" className="primary" disabled={busy} onClick={() => { void confirmPending(pending); }}>{t("office.review.confirm")}</button>}
-                {worktree.state === "submitted" && worktree.canPreview && <button type="button" className={worktree.canMerge && !canOneClickConfirm ? "primary" : undefined} disabled={busy}
+                {worktree.state === "submitted" && worktree.canPreview && <button type="button" className={worktree.canMerge && !canOneClickConfirm ? "primary" : "secondary"} disabled={busy}
                   onClick={() => setReviewing(worktree)}>{t("office.review.review")}</button>}
                 {worktree.state === "submitted" && !worktree.canPreview && <>
-                  <button type="button" disabled title={t("office.review.reviewHidden")} aria-describedby={`${id}-hidden-${worktree.id}`}>{t("office.review.review")}</button>
+                  <button type="button" className="secondary" disabled title={t("office.review.reviewHidden")} aria-describedby={`${id}-hidden-${worktree.id}`}>{t("office.review.review")}</button>
                   <span className="office-settings-limit" id={`${id}-hidden-${worktree.id}`}>{t("office.review.reviewHidden")}</span>
                 </>}
                 {pending?.requiresDetailReview && !pending.detailOpenedAt && worktree.canMerge && <span className="office-settings-limit">{t("office.review.detailsRequired")}</span>}
-                {worktree.canDiscard && <button type="button" disabled={busy} onClick={() => { void discardWorktree(worktree, pending); }}>{t("office.review.discard")}</button>}
-              </td>
+                {worktree.canDiscard && <button type="button" className="text-button" disabled={busy} onClick={() => { void discardWorktree(worktree, pending); }}>{t("office.review.discard")}</button>}
+              </div></td>
             </tr>;
           })}</tbody>
-        </table>}
+        </table></div>}
       </section>}
     </>}
-    {error && <p role="alert">{error}</p>}
-    <div className="dialog-actions"><button type="button" onClick={onClose}>{t("workspace.close")}</button></div>
+    {error && <p className="error" role="alert">{error}</p>}
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("workspace.close")}</button></div>
   </Dialog>;
 }

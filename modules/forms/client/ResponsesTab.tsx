@@ -301,7 +301,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
               {qs.recentText && qs.recentText.length > 0 && (
                 <div className="fm-col" style={{ gap: 6 }}>
                   {qs.recentText.map((txt, idx) => (
-                    <div key={idx} style={{ padding: "8px 10px", background: "#f8f9fa", borderRadius: 6, fontSize: 13 }}>
+                    <div key={idx} style={{ padding: "8px 10px", background: "var(--ow-color-surface-tonal)", borderRadius: 6, fontSize: 13 }}>
                       {txt}
                     </div>
                   ))}
@@ -377,7 +377,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
                   <strong>{q.title}</strong>
                   <div style={{ fontSize: 14, whiteSpace: "pre-wrap" }}>{display}</div>
                   {gradable && draft && (
-                    <div className="fm-row" style={{ borderTop: "1px solid #f1f3f4", paddingTop: 10 }}>
+                    <div className="fm-row" style={{ borderBlockStart: "1px solid var(--ow-color-divider-soft)", paddingBlockStart: 10 }}>
                       <div className="fm-field" style={{ maxWidth: 140 }}>
                         <label htmlFor={`fm-grade-pts-${q.id}`}>{t("forms.quiz.pointsAwarded")}</label>
                         <input

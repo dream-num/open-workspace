@@ -1,9 +1,9 @@
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
-import type { WorkspaceAppConnectionStatus, WorkspaceAppsStatusView } from "@open-workspace/core/workspace-connectors";
+import type { WorkspaceAppConnectionStatus, WorkspaceAppsStatusView } from "@open-workspace/core/outside-connections";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ModelService } from "@open-workspace/server-core/models";
-import type { WorkspaceConnectorService } from "@open-workspace/server-core/workspace-connectors";
+import type { OutsideConnectionsService } from "@open-workspace/server-core/outside-connections";
 import { CHAT_USE } from "./runs.ts";
 
 /*
@@ -32,7 +32,7 @@ export function createAppsStatus(options: {
   registry: CapabilityRegistry;
   models: ModelService;
   configuration: ConfigurationService;
-  connectors: WorkspaceConnectorService;
+  connectors?: () => OutsideConnectionsService | undefined;
 }): Capability[] {
   const { registry, models, configuration, connectors } = options;
 
@@ -78,6 +78,8 @@ export function createAppsStatus(options: {
             properties: {
               crm: { type: "integer" },
               code: { type: "integer" },
+              search: { type: "integer" },
+              total: { type: "integer" },
             },
           },
           privateAi: {
@@ -107,9 +109,12 @@ export function createAppsStatus(options: {
           return { id: app.id, name: app.name, connected: capabilitiesCount > 0, capabilitiesCount };
         });
 
-        const visibleConnectors = await connectors.list(context);
-        const crm = visibleConnectors.filter((c) => c.kind === "crm").length;
-        const code = visibleConnectors.filter((c) => c.kind === "code").length;
+        const port = connectors?.();
+        const visibleConnectors = port ? await port.list(context).catch(() => []) : [];
+        const crm = visibleConnectors.filter((c) => c.category === "crm").length;
+        const code = visibleConnectors.filter((c) => c.category === "code").length;
+        const search = visibleConnectors.filter((c) => c.category === "search").length;
+        const total = visibleConnectors.length;
 
         const chatAvail = await models.available(CHAT_USE, context);
         const at = placesOf(context.workspace, context.actor.id);
@@ -127,7 +132,7 @@ export function createAppsStatus(options: {
         return {
           workspace: context.workspace,
           apps,
-          connectors: { crm, code },
+          connectors: { crm, code, search, total },
           privateAi: {
             chatState: chatAvail.state,
             ...(chatAvail.reason ? { chatReason: chatAvail.reason } : {}),

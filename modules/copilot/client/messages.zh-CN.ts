@@ -994,6 +994,8 @@ export default {
   "copilot.bp29.research.running": "正在生成报告…",
   "copilot.bp29.research.openDoc": "打开导出的文档",
   "copilot.bp29.research.citations": "引用来源",
+  "copilot.bp29.research.sentArgs": "已发送参数：{args}",
+  "copilot.bp29.research.flaggedExternal": "外部内容已标记",
   "copilot.bp29.research.history": "历史报告",
   "copilot.bp29.briefing.title": "每日语音摘要",
   "copilot.bp29.briefing.subtitle": "汇总今日日历、待办、邮件与云端硬盘重点，并生成语音播报。",
@@ -1079,6 +1081,8 @@ export default {
   "copilot.bp29.connectors.queryPlaceholder": "搜索客户、商机或代码…",
   "copilot.bp29.connectors.runQuery": "执行查询",
   "copilot.bp29.connectors.results": "连接器查询结果",
+  "copilot.bp29.connectors.manageInSettings": "设置 › 连接",
+  "copilot.bp29.connectors.manageInAdmin": "管理后台 › 连接",
   "copilot.bp29.connectors.noResults": "未找到匹配的记录或文件。",
   // Unified search and research notebooks (BP35).
   "copilot.search.title": "搜索",

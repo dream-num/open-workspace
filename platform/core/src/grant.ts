@@ -131,6 +131,7 @@ const resourceKindFlags = {
   "knowledge.summary": true, // A Knowledge answer or summary derived from authorized passages.
   "knowledge.entity": true, // A Knowledge graph entity and its visible relations.
   "knowledge.ontology": true, // The types of entity and relation declared to Knowledge.
+  "knowledge.conflict": true, // A detected conflict between two sources asserting different values for a knowledge fact over overlapping valid time.
   "mail.mailbox": true, // A personal or shared mailbox, its folders, membership and sending identity.
   "mail.account": true, // A connection between the workspace and a mail account.
   "mail.import": true, // One migration chosen by ID in the organization.
@@ -192,6 +193,7 @@ const resourceKindFlags = {
   "models.task": true, // Task card under a model use, with schema, metric, specialist binding and training readiness (BP59 Part M.7 / L.4).
   "models.process": true, // Discovered or declared business process, outcome measures, SLOs and process map (BP59 Part M.2).
   "models.asset": true, // Organization-owned trained specialist model or adapter asset with license and sensitivity governance (BP59 Part L.7).
+  "models.disclosure": true, // AI-generated content disclosure policy, C2PA/GB 45438-2025 provenance inspection, and disclosure audit records (BP65 Requirement W).
   "copilot.agent": true, // A person's or organization's Workspace Agent and its operating state.
   "copilot.profile": true, // The assistant profile and instructions for a person or organization.
   "copilot.policy": true, // Rules governing an agent's actions and automatic approvals.

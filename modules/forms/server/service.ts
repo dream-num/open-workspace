@@ -53,6 +53,9 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { OfficeFormsPort } from "@open-workspace/server-core/office-tables";
 import type { OrganizationRolesPort } from "@open-workspace/server-core/org-roles";
 import type { RetentionPort } from "@open-workspace/server-core/retention";
+import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
+import type { FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
+import { agentCall } from "@open-workspace/server-core/agents";
 import { draftFormWithModel, suggestQuestionsWithModel, summarizeResponsesWithModel } from "./ai.ts";
 import { FormsPublicRateLimiter, generateLocalChallenge, hashClientIp, verifyChallengeToken } from "./challenge.ts";
 import type { FormsRepository, StoredForm, StoredFormResponse } from "./repository.ts";
@@ -78,6 +81,7 @@ export interface FormsServiceOptions {
   models?: ModelService;
   malwareScanner?: MalwareScanner;
   retention?: () => RetentionPort | undefined;
+  aiDisclosure?: () => AiDisclosurePort | undefined;
   sealer: Sealer;
   signingKey: () => Buffer;
   now?: () => number;
@@ -177,7 +181,7 @@ function sanitizeUploadMediaType(raw: string | undefined): string {
 
 function sanitizeFormForRespondent(
   form: StoredForm,
-  extras?: { challengeRequired?: boolean; challenge?: PublicChallengePayload },
+  extras?: { challengeRequired?: boolean; challenge?: PublicChallengePayload; aiDisclosure?: FileAiDisclosureSummary },
 ): RespondentFormView {
   const signIn = evaluateSignInRequirement(form);
   return {
@@ -214,6 +218,7 @@ function sanitizeFormForRespondent(
     postSubmit: form.postSubmit,
     ...(extras?.challengeRequired !== undefined ? { challengeRequired: extras.challengeRequired } : {}),
     ...(extras?.challenge ? { challenge: extras.challenge } : {}),
+    ...(extras?.aiDisclosure?.containsAiGenerated ? { aiDisclosure: extras.aiDisclosure } : {}),
   };
 }
 
@@ -776,6 +781,19 @@ export function createFormsService(options: FormsServiceOptions) {
         }, { subject: stored.id });
       });
 
+      if (agentCall(context) || context.actor.kind === "service") {
+        await options.aiDisclosure?.()?.recordDisclosure({
+          workspace: context.workspace,
+          resourceType: "forms.form",
+          resourceId: stored.id,
+          contentKind: "published",
+          modelUse: "forms.agent.create",
+          standards: ["c2pa", "gb45438"],
+          humanEdited: false,
+          sourceOrigin: "generated",
+        }).catch(() => undefined);
+      }
+
       return stored;
     },
 
@@ -805,13 +823,14 @@ export function createFormsService(options: FormsServiceOptions) {
         return { mode: "reader", canEdit: false, canReadResponses: true, requiresSignIn: signIn.required, signInReasons: signIn.reasons, form: sanitizeFormForReader(stored) };
       }
       if (await isInPublishedAudience(context, stored)) {
+        const aiDisclosure = (await options.aiDisclosure?.()?.summariesFor(stored.workspaceId, "forms.form", [stored.id]).catch(() => new Map()))?.get(stored.id);
         return {
           mode: "respondent",
           canEdit: false,
           canReadResponses: false,
           requiresSignIn: signIn.required,
           signInReasons: signIn.reasons,
-          respondentForm: sanitizeFormForRespondent(stored),
+          respondentForm: sanitizeFormForRespondent(stored, { ...(aiDisclosure?.containsAiGenerated ? { aiDisclosure } : {}) }),
         };
       }
       throw new WorkspaceError("not_found", "Form not found or you do not have access to it.");
@@ -1310,7 +1329,8 @@ export function createFormsService(options: FormsServiceOptions) {
         }
       }
 
-      return sanitizeFormForRespondent(form, { challengeRequired, challenge });
+      const aiDisclosure = (await options.aiDisclosure?.()?.summariesFor(form.workspaceId, "forms.form", [form.id]).catch(() => new Map()))?.get(form.id);
+      return sanitizeFormForRespondent(form, { challengeRequired, challenge, ...(aiDisclosure?.containsAiGenerated ? { aiDisclosure } : {}) });
     },
 
     async issuePublicChallenge(publicToken: string, clientIp: string): Promise<PublicChallengePayload> {
@@ -2186,6 +2206,16 @@ export function createFormsService(options: FormsServiceOptions) {
           questions: drafted.questions,
           ...(drafted.isQuiz ? { quizConfig: { enabled: true, releaseMode: "after_review" } } : {}),
         });
+        await options.aiDisclosure?.()?.recordDisclosure({
+          workspace: context.workspace,
+          resourceType: "forms.form",
+          resourceId: created.id,
+          contentKind: "published",
+          modelUse: "forms.draft",
+          standards: ["c2pa", "gb45438"],
+          humanEdited: false,
+          sourceOrigin: "generated",
+        }).catch(() => undefined);
         return { draft: drafted, form: created };
       }
       return { draft: drafted };

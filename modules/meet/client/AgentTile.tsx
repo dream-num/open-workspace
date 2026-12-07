@@ -75,10 +75,10 @@ const faceStates: Record<AgentState, FaceState> = {
   idle: "idle", listening: "working", thinking: "thinking", speaking: "working", presenting: "working", waiting: "waiting", held: "idle", blocked: "blocked",
 };
 
-/** The "AI" mark: beside an agent's name wherever it is shown (AGH-100, WSA-031). */
+/** The "AI" mark: beside an agent's name wherever it is shown (AGH-100, WSA-031, BP65 W.1). */
 export function AgentMark() {
   const t = useT();
-  return <span className="mh-mark" title={t("meet.hosting.markTitle")} aria-label={t("meet.hosting.markTitle")}>{t("meet.hosting.mark")}</span>;
+  return <span className="mh-mark" data-testid="ai-disclosure-badge" title={t("meet.hosting.markTitle")} aria-label={t("meet.hosting.markTitle")}>{t("meet.hosting.mark")}</span>;
 }
 
 /** The agent's face from an explicit face/id/name, for notices before joining or in the stage bar. */
@@ -139,7 +139,7 @@ export function AgentPerson({ person, state, call, host, summary, hasFloor, onFl
       setBusy(false);
     }
   };
-  return <li className="mp-person mp-agent" data-kind="agent" data-agent-role={agentRole}>
+  return <li className="mp-person mp-agent" data-kind="agent" data-ai-participant="true" data-agent-role={agentRole}>
     <AgentFaceOf person={person} size={32} state={state} still/>
     <span><span className="mp-agent-name">{person.user.name}<AgentMark/></span>
       {agentRole === "attending" && person.agent?.forName && (

@@ -37,6 +37,17 @@
       "shadow-deep": {"$value": {"colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000", "alpha": 0.4}},
       "shadow-tinted": {"$value": {"colorSpace": "srgb", "components": [0.254902, 0.2705882, 0.2862745], "hex": "#414549", "alpha": 0.3}},
       "shadow-tinted-soft": {"$value": {"colorSpace": "srgb", "components": [0.254902, 0.2705882, 0.2862745], "hex": "#414549", "alpha": 0.15}}
+    },
+    "avatar": {
+      "$type": "color",
+      "0": {"$value": {"colorSpace": "srgb", "components": [0.1019608, 0.4509804, 0.9098039], "hex": "#1a73e8"}},
+      "1": {"$value": {"colorSpace": "srgb", "components": [0.8509804, 0.1882353, 0.145098], "hex": "#d93025"}},
+      "2": {"$value": {"colorSpace": "srgb", "components": [0.0941176, 0.5019608, 0.2196078], "hex": "#188038"}},
+      "3": {"$value": {"colorSpace": "srgb", "components": [0.8901961, 0.454902, 0], "hex": "#e37400"}},
+      "4": {"$value": {"colorSpace": "srgb", "components": [0.5764706, 0.2039216, 0.9019608], "hex": "#9334e6"}},
+      "5": {"$value": {"colorSpace": "srgb", "components": [0.0705882, 0.6196078, 0.6862745], "hex": "#129eaf"}},
+      "6": {"$value": {"colorSpace": "srgb", "components": [0.7607843, 0.0941176, 0.3568627], "hex": "#c2185b"}},
+      "7": {"$value": {"colorSpace": "srgb", "components": [0.372549, 0.3882353, 0.4078431], "hex": "#5f6368"}}
     }
   },
   "font": {
@@ -113,7 +124,13 @@
     "28": {"$value": {"value": 28, "unit": "px"}},
     "$type": "dimension",
     "pill": {"$value": {"value": 9999, "unit": "px"}},
-    "circle": {"$type": "number", "$value": 50}
+    "circle": {"$type": "number", "$value": 50},
+    "xs": {"$value": "{radius.4}"},
+    "sm": {"$value": "{radius.8}"},
+    "md": {"$value": "{radius.12}"},
+    "lg": {"$value": "{radius.16}"},
+    "xl": {"$value": "{radius.28}"},
+    "full": {"$value": "{radius.pill}"}
   },
   "control-height": {
     "16": {"$value": {"value": 16, "unit": "px"}},
@@ -169,7 +186,8 @@
     "preview-document-divider": {"$value": "{palette.neutral.200}"},
     "preview-document-panel": {"$value": "{palette.neutral.100}"},
     "preview-document-link": {"$value": "{palette.primary.600}"},
-    "scrim": {"$value": {"colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000", "alpha": 0.32}}
+    "scrim": {"$value": {"colorSpace": "srgb", "components": [0, 0, 0], "hex": "#000000", "alpha": 0.32}},
+    "focus-ring": {"$value": "{color.primary}"}
   },
   "elevation": {
     "$type": "shadow",
@@ -186,11 +204,16 @@
     "duration": {
       "$type": "duration",
       "short": {"$value": {"value": 150, "unit": "ms"}},
-      "medium": {"$value": {"value": 250, "unit": "ms"}}
+      "medium": {"$value": {"value": 250, "unit": "ms"}},
+      "long": {"$value": {"value": 350, "unit": "ms"}}
     },
     "easing": {
       "$type": "cubicBezier",
       "$value": [0.2, 0, 0, 1]
+    },
+    "easing-decelerate": {
+      "$type": "cubicBezier",
+      "$value": [0, 0, 0, 1]
     }
   }
 }

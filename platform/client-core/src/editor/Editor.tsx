@@ -137,7 +137,26 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
   }, [loaded]);
 
   const [saveState, setSaveState] = useState<SaveState>("saved");
-  const workspace = useSession()?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+  const currentSession = useSession();
+  const workspace = currentSession?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+  const [aiMark, setAiMark] = useState<{ activeText: boolean; editedHistory: boolean; containsAi: boolean }>({ activeText: false, editedHistory: false, containsAi: false });
+  useEffect(() => {
+    if (!currentSession?.principal) return;
+    let alive = true;
+    void callCapability<{ containsAiGenerated?: boolean; textMarks?: { humanEdited: boolean }[] }>(
+      "models.disclosure.inspect",
+      { fileId: file.id },
+    ).then((res) => {
+      if (!alive || !res) return;
+      const marks = res.textMarks ?? [];
+      setAiMark({
+        activeText: marks.some((m) => !m.humanEdited),
+        editedHistory: marks.length > 0 && marks.every((m) => m.humanEdited),
+        containsAi: Boolean(res.containsAiGenerated),
+      });
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [currentSession?.principal, file.id, saveState]);
   // What is selected in the open file, for a reader such as Copilot: the editor says it when it can (surface.ts).
   useEffect(() => {
     const describe = loaded?.session.surface;
@@ -630,6 +649,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     rename: () => { nameInput.current?.focus(); nameInput.current?.select(); },
     move: () => run(async () => setPanel({ type: "move", files: await listFiles() })),
     details: () => run(async () => setPanel({ type: "details", files: await listFiles() })),
+    ...(sharingHere() ? { share: () => run(async () => setPanel({ type: "share", files: await listFiles() })) } : {}),
     copyLink: async () => { await navigator.clipboard.writeText(window.location.href); setNote("workspace.linkCopied"); },
     trash: () => leave(async () => { await updateFile(file.id, { trashedAt: Date.now() }); return back; }),
     download: exportFile,
@@ -756,6 +776,21 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
         onClick={() => run(() => updateFile(file.id, { starred: !file.starred }))}>{file.starred ? <StarFilled size={18}/> : <Star size={18}/>}</button>
       <button className="editor-tool" type="button" title={t(can(file, "canMove") ? "workspace.move" : "workspace.askForAccess")} aria-label={t("workspace.move")}
         disabled={!can(file, "canMove")} onClick={() => app.move()}><FolderInput size={18}/></button>
+      {aiMark.activeText && (
+        <span className="editor-view-only" data-testid="office-ai-text-mark" title={t("workspace.aiDisclosure.activeTextMeans")}>
+          {t("workspace.aiDisclosure.activeText")}
+        </span>
+      )}
+      {!aiMark.activeText && aiMark.editedHistory && (
+        <span className="editor-view-only" data-testid="office-ai-text-history" title={t("workspace.aiDisclosure.editedHistoryMeans")}>
+          {t("workspace.aiDisclosure.editedHistory")}
+        </span>
+      )}
+      {!aiMark.activeText && !aiMark.editedHistory && aiMark.containsAi && (
+        <span className="editor-view-only" data-testid="office-ai-media-mark" title={t("workspace.aiDisclosure.containsAiMeans")}>
+          {t("workspace.aiDisclosure.containsAi")}
+        </span>
+      )}
     </>}
     access={!editable && (can(file, "canComment")
       ? <span className="editor-view-only" title={t("workspace.commentOnlyMeans")}><MessageSquareText size={18}/>{t("workspace.commentOnly")}</span>

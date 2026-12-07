@@ -56,7 +56,7 @@ async function startLocalFakes() {
 
 test("BP29: Workspace connectors (generic CRM, uploaded code folder, GitHub) and connected apps private AI overview", async ({ page }) => {
   test.setTimeout(120_000);
-  const site = await freshServer(WITH_AI, "embedded", { WORKSPACE_TESTING: "1" });
+  const site = await freshServer(`${WITH_AI},automation`, "embedded", { WORKSPACE_TESTING: "1" });
   const model = await startModelStub();
   const fakes = await startLocalFakes();
   try {
@@ -75,57 +75,58 @@ test("BP29: Workspace connectors (generic CRM, uploaded code folder, GitHub) and
     await call("models.default.set", { kind: "chat", model: { connection: conn.id, model: "gpt-4.1" } });
     await turnOnWithDefaults(call, ["copilot.assistant"]);
 
+    // 1. Create generic CRM, local uploaded code folder, and GitHub connectors on the unified X6/X8 catalog (ADR 0080).
+    const crm = await call("automation.admin.connector.create", {
+      kind: "http",
+      category: "crm",
+      name: "Acme CRM",
+      address: fakes.crmUrl,
+      crm: { protocol: "rest", baseUrl: fakes.crmUrl, vendorLabel: "AcmeCRM" },
+      audience: { everyone: true },
+    });
+    expect((await call("automation.connector.check", { connector: crm.id })).reads).toBe(1);
+
+    const folder = await call("automation.connector.add", {
+      kind: "code",
+      category: "code",
+      name: "Billing Folder",
+      code: { sourceType: "upload" },
+    });
+    const uploaded = await call("automation.connector.code.upload", {
+      connectorId: folder.id,
+      files: [{ path: "src/quotes.ts", content: "export function quoteTotal(n: number) { return n * 18; }" }],
+    });
+    expect(uploaded.fileCount).toBe(1);
+    expect((await call("automation.connector.check", { connector: folder.id })).reads).toBe(1);
+
+    const gh = await call("automation.admin.connector.create", {
+      kind: "http",
+      category: "code",
+      name: "Platform GitHub",
+      address: fakes.ghUrl,
+      code: { sourceType: "github", baseUrl: fakes.ghUrl, repository: "acme/platform", branch: "main" },
+      audience: { everyone: true },
+    });
+    expect((await call("automation.connector.check", { connector: gh.id })).reads).toBe(1);
+
     await page.goto(site.origin + "/#/copilot");
     const appsCard = page.getByRole("region", { name: "Connected workspace apps and privacy" });
     await expect(appsCard).toBeVisible();
     await expect(appsCard).toContainText("Drive");
     await expect(appsCard).toContainText("Organization-isolated assistant");
 
-    // Open Connectors tab
+    // Open Connectors tab: unified ConnectionsOverview lists all 3 X6/X8 connectors and links to Settings & Admin.
     await page.getByRole("tab", { name: "Connectors" }).click();
     const panel = page.getByRole("region", { name: "Workspace connectors" });
     await expect(panel).toBeVisible();
-
-    // 1. Add generic CRM connector, test & query
-    await panel.getByRole("button", { name: "Add connector" }).click();
-    await panel.getByLabel("Connector name").fill("Acme CRM");
-    await panel.getByLabel("CRM vendor label (optional)").fill("AcmeCRM");
-    await panel.getByLabel("Endpoint URL").fill(fakes.crmUrl);
-    await panel.getByRole("button", { name: "Save connector" }).click();
-    await expect(panel.getByRole("heading", { name: "Acme CRM" })).toBeVisible();
-    await panel.getByRole("button", { name: "Test connection" }).click();
-    await expect(panel.getByRole("status")).toContainText("Connected to CRM connector");
-    await panel.getByLabel("Contact email (optional)").fill("dana@acme.example");
-    await panel.getByRole("button", { name: "Run query" }).click();
-    await expect(panel.getByRole("region", { name: "Connector query results" }).or(panel.locator("[aria-label='Connector query results']"))).toContainText("Dana Patel");
-    await expect(panel.locator("[aria-label='Connector query results']")).toContainText("Acme Q4 Renewal");
-
-    // 2. Add local uploaded code folder connector, upload file & search locally
-    await panel.getByRole("button", { name: "Add connector" }).click();
-    await panel.getByLabel("Connector type").selectOption("code");
-    await panel.getByLabel("Connector name").fill("Billing Folder");
-    await panel.getByLabel("Code source").selectOption("upload");
-    await panel.getByRole("button", { name: "Save connector" }).click();
-    await expect(panel.getByRole("heading", { name: "Billing Folder" })).toBeVisible();
-    await panel.getByLabel("Relative file path").fill("src/quotes.ts");
-    await panel.getByLabel("File contents").fill("export function quoteTotal(n: number) { return n * 18; }");
-    await panel.getByRole("button", { name: "Add file to folder" }).click();
-    await expect(panel).toContainText("1 uploaded file(s)");
-    await panel.getByLabel("Search query").fill("quoteTotal");
-    await panel.getByRole("button", { name: "Run query" }).click();
-    await expect(panel.locator("[aria-label='Connector query results']")).toContainText("src/quotes.ts");
-
-    // 3. Add GitHub connector against local fake server, test & search
-    await panel.getByRole("button", { name: "Add connector" }).click();
-    await panel.getByLabel("Connector type").selectOption("code");
-    await panel.getByLabel("Connector name").fill("Platform GitHub");
-    await panel.getByLabel("Code source").selectOption("github");
-    await panel.getByLabel("Repository (owner/repo)").fill("acme/platform");
-    await panel.getByLabel("GitHub API URL (optional)").fill(fakes.ghUrl);
-    await panel.getByRole("button", { name: "Save connector" }).click();
-    await expect(panel.getByRole("heading", { name: "Platform GitHub" })).toBeVisible();
-    await panel.getByRole("button", { name: "Test connection" }).click();
-    await expect(panel.getByRole("status")).toContainText("acme/platform");
+    await expect(panel).toContainText("Acme CRM");
+    await expect(panel).toContainText("Billing Folder");
+    await expect(panel).toContainText("Platform GitHub");
+    await expect(panel.getByRole("link", { name: "Settings › Connections" })).toBeVisible();
+    await panel.getByRole("link", { name: "Admin › Connections" }).click();
+    await expect(page.getByRole("heading", { name: "Outside services and agents", level: 1 })).toBeVisible();
+    await expect(page.getByRole("main")).toContainText("Acme CRM");
+    await expect(page.getByRole("main")).toContainText("Platform GitHub");
   } finally {
     await fakes.close();
     try { await model.close(); } finally { await site.stop(); }

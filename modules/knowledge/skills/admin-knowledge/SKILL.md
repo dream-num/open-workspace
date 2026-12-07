@@ -76,5 +76,11 @@ Enable `setting:knowledge.suggestOntologyTypes` together with shared Chat topic 
 
 Read the draft and its revision with `capability:knowledge.ontology.settings`, or inspect the grouped graph view of core, module, `org.`, draft, and recurring-topic suggestion nodes across sources and versions with `capability:knowledge.ontology.graph`. Draft edits use `capability:knowledge.ontology.change` with the expected workspace and revision. Compare the terms and an optional accessible example with `capability:knowledge.ontology.preview`. Publish the saved draft when its rule owner accepts it. A flow pins a numeric published version in `capability:knowledge.ontology.apply`. To roll back, preview that version and then restore it through the same change capability. Earlier published versions remain available to their existing flows.
 
+### Bitemporal facts, conflicts and person erasure
+
+Knowledge facts carry both valid time (`validFrom`/`validTo`) and record time (`recordedAt`/`supersededAt`). Use `capability:knowledge.fact.history` to inspect all bitemporal versions of a fact the caller can currently read, `capability:knowledge.conflict.list` to inspect open or resolved conflicts routed to entity type owners or knowledge administrators, and `capability:knowledge.conflict.resolve` to select the winning fact or record a reconciled value without overwriting history.
+
+When an individual requests compliance erasure of their knowledge data, run `capability:knowledge.person.erase` (after confirming the person's identity and request): it physically deletes every bitemporal version of facts, relations, exclusions, and orphaned conflicts about or attributed to that person and writes a content-free audit entry.
+
 - Indexing turned off is turned on again with the same capability; what was removed is indexed anew as it changes, not at once.
 - `setting:knowledge.privateEmbeddings` changed with no `value` takes the default again. What was already sent to a connection cannot be called back: ask before turning it off.

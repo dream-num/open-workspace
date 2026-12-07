@@ -490,4 +490,6 @@ export default {
   "drive.approvals.cancel": "Cancel",
   "drive.approvals.cancelRequest": "Cancel request",
   "drive.approvals.versionHistory": "Version history",
+  "drive.aiDisclosure.containsAi": "Contains AI-generated content",
+  "drive.aiDisclosure.means": "This file carries C2PA or GB 45438 AI-generated content provenance metadata.",
 } satisfies Record<string, string>;

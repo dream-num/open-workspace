@@ -39,11 +39,11 @@ export class SignInNeeded extends Error {
   constructor(message: string, status: number) { super(message); this.status = status; }
 }
 
-/** What identifies a tool as an administrator allowed it: its description, its input and whether it reads. */
-export function fingerprint(tool: Pick<ListedTool, "description" | "input" | "reads">): string {
+/** What identifies a tool as an administrator allowed it: its title, description, input and whether it reads. */
+export function fingerprint(tool: Pick<ListedTool, "title" | "description" | "input" | "reads">): string {
   const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical)
     : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical((value as Record<string, unknown>)[key])])) : value;
-  return createHash("sha256").update(JSON.stringify(canonical({ description: tool.description ?? "", input: tool.input, reads: tool.reads }))).digest("hex");
+  return createHash("sha256").update(JSON.stringify(canonical({ title: tool.title ?? "", description: tool.description ?? "", input: tool.input, reads: tool.reads }))).digest("hex");
 }
 
 /**
@@ -113,12 +113,20 @@ export function createMcpClient(options: McpClientOptions) {
   const timeoutMs = options.timeoutMs ?? 30_000;
 
   /** Connects, does one thing and closes. A 401, or a 403 that asks for a sign-in, is `SignInNeeded`. */
-  async function session<T>(address: string, presented: Presented, work: (client: InstanceType<Awaited<ReturnType<typeof sdk>>[0]["Client"]>) => Promise<T>, authorize?: () => Promise<void>): Promise<T> {
+  async function session<T>(
+    address: string,
+    presented: Presented,
+    work: (client: InstanceType<Awaited<ReturnType<typeof sdk>>[0]["Client"]>) => Promise<T>,
+    authorize?: () => Promise<void>,
+    extraHeaders?: Record<string, string>,
+  ): Promise<T> {
     const [{ Client }, { StreamableHTTPClientTransport }] = await sdk();
     let refused = 0;
     const network: Parameters<typeof guardedFetch>[0] = { rules: options.rules, ...(options.transport ? { transport: options.transport } : {}), timeoutMs, seen: (status) => { if (status === 401 || status === 403) refused = status; } };
+    const mergedHeaders: Record<string, string> = { ...(extraHeaders ?? {}), ...(presented ? { [presented.header]: presented.value } : {}) };
+    const hasHeaders = Object.keys(mergedHeaders).length > 0;
     const transport = new StreamableHTTPClientTransport(new URL(address), {
-      fetch: guardedFetch(network), redirect: "error", ...(presented ? { requestInit: { headers: { [presented.header]: presented.value } } } : {}),
+      fetch: guardedFetch(network), redirect: "error", ...(hasHeaders ? { requestInit: { headers: mergedHeaders } } : {}),
     } as ConstructorParameters<typeof StreamableHTTPClientTransport>[1]);
     const client = new Client({ name: "open-workspace", version: "1.0.0" }, { capabilities: {} });
     try {
@@ -139,7 +147,7 @@ export function createMcpClient(options: McpClientOptions) {
 
   return {
     /** The server's tools, every page of them, at most a thousand. */
-    tools: (address: string, presented: Presented): Promise<ListedTool[]> => session(address, presented, async (client) => {
+    tools: (address: string, presented: Presented, callOptions?: { headers?: Record<string, string> }): Promise<ListedTool[]> => session(address, presented, async (client) => {
       const capabilities = client.getServerCapabilities();
       const listed = capabilities?.resources ? [...resourceTools] : [];
       if (!capabilities?.tools) return listed;
@@ -156,10 +164,17 @@ export function createMcpClient(options: McpClientOptions) {
         cursor = page.nextCursor;
       } while (cursor && listed.length < 1000);
       return listed;
-    }),
+    }, undefined, callOptions?.headers),
 
     /** Calls one tool and answers what it said, as data. */
-    call: (address: string, presented: Presented, name: string, args: Record<string, unknown>, authorize?: () => Promise<void>): Promise<ToolAnswer> => session(address, presented, async (client) => {
+    call: (
+      address: string,
+      presented: Presented,
+      name: string,
+      args: Record<string, unknown>,
+      authorize?: () => Promise<void>,
+      callOptions?: { headers?: Record<string, string>; meta?: Record<string, unknown> },
+    ): Promise<ToolAnswer> => session(address, presented, async (client) => {
       if (name === listResources) {
         const page = await client.listResources(typeof args.cursor === "string" ? { cursor: args.cursor } : undefined);
         const records = outsideRecords(undefined, page.resources.map(resource => ({ ...resource, type: "resource_link" })));
@@ -173,7 +188,8 @@ export function createMcpClient(options: McpClientOptions) {
         const records = outsideRecords(undefined, contents.map(resource => ({ type: "resource", resource })));
         return { data: { contents }, records, isError: false };
       }
-      const result = await client.callTool({ name, arguments: args }) as { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean };
+      const meta = callOptions?.meta && Object.keys(callOptions.meta).length ? callOptions.meta : undefined;
+      const result = await client.callTool({ name, arguments: args, ...(meta ? { _meta: meta } : {}) }) as { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean };
       const text = (result.content ?? []).filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
       let data: unknown = result.structuredContent;
       if (data === undefined) {
@@ -181,7 +197,7 @@ export function createMcpClient(options: McpClientOptions) {
       }
       const records = result.isError ? [] : outsideRecords(data, result.content);
       return { data, isError: result.isError === true, ...(records.length ? { records } : {}) };
-    }, authorize),
+    }, authorize, callOptions?.headers),
 
     /** A fetch for the OAuth requests, over the same guarded transport. */
     fetch: (): FetchLike => guardedFetch({ rules: options.rules, ...(options.transport ? { transport: options.transport } : {}), timeoutMs }),

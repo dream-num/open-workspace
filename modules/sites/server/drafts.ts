@@ -8,6 +8,8 @@ import {
   type DataBinding, type SiteAnnouncementBanner, type SiteLanguages, type SiteFile, type SiteFileInput, type SiteNavigationItem, type SitePerson, type SiteRelease, type SiteTheme, type SiteVersion,
 } from "@open-workspace/sites-contracts";
 import type { Events } from "@open-workspace/server-core/events";
+import { agentCall } from "@open-workspace/server-core/agents";
+import { inspectAiProvenance, type AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import { canonicalize } from "@open-workspace/intl/negotiate";
 import type { SiteSettings, SitesRepository, StoredProject, StoredRelease, StoredVersion } from "./repository.ts";
 
@@ -150,11 +152,12 @@ export interface DraftsOptions {
   repository: SitesRepository;
   events?: Events;
   assets?: SiteAssets;
+  aiDisclosure?: () => AiDisclosurePort | undefined;
   beforeWrite?(context: ExecutionContext, site: string, action: "edit" | "publish", sources: string[]): Promise<void>;
   now?(): number;
 }
 
-export function drafts({ repository, events, assets, beforeWrite, now = Date.now }: DraftsOptions) {
+export function drafts({ repository, events, assets, aiDisclosure, beforeWrite, now = Date.now }: DraftsOptions) {
   const announce = async (context: ExecutionContext, type: string, data: Record<string, unknown>, site: string) => {
     if (events) await events.publish(context, type, data, { subject: site });
   };
@@ -263,6 +266,36 @@ export function drafts({ repository, events, assets, beforeWrite, now = Date.now
       }
       const fields = [...incoming.length || wanted.remove?.length || wanted.files ? ["files"] : [], ...Object.keys(wanted.settings ?? {}).filter((key) => key !== "bindings"), ...(wanted.bindings ? ["bindings"] : [])];
       await announce(context, "sites.project.updated", { site: id, version: next.version, fields }, id);
+      return next;
+    }).then(async (next) => {
+      // BP65 (W.2/W.4): record AI disclosure on Sites authored by an agent or referencing AI-marked files.
+      const disclosure = aiDisclosure?.();
+      if (disclosure) {
+        const driveIds = next.files.map((f) => f.driveFile).filter((d): d is string => typeof d === "string");
+        const driveSummaries = driveIds.length
+          ? await disclosure.summariesFor(context.workspace, "drive.file", driveIds).catch(() => new Map())
+          : new Map();
+        const hasAiDriveAsset = [...driveSummaries.values()].some((s) => s.containsAiGenerated);
+        const inlineInspected = incoming
+          .filter((item) => item.bytes && item.bytes.byteLength <= 10 * 1024 * 1024)
+          .map((item) => inspectAiProvenance(item.bytes!, item.file.type, item.file.path))
+          .find((res) => res.containsAiGenerated);
+        if (next.via || agentCall(context) || context.actor.kind === "service" || hasAiDriveAsset || inlineInspected) {
+          const standards = new Set<"c2pa" | "gb45438" | "iptc_xmp">(["c2pa", "gb45438"]);
+          for (const s of inlineInspected?.standards ?? []) standards.add(s);
+          for (const sum of driveSummaries.values()) for (const s of sum.standards) standards.add(s);
+          await disclosure.recordDisclosure({
+            workspace: context.workspace,
+            resourceType: "sites.site",
+            resourceId: id,
+            contentKind: "published",
+            modelUse: inlineInspected?.modelUse ?? [...driveSummaries.values()][0]?.modelUse ?? "sites.agent.write",
+            standards: [...standards],
+            humanEdited: false,
+            sourceOrigin: hasAiDriveAsset || inlineInspected ? "uploaded" : "generated",
+          }).catch(() => undefined);
+        }
+      }
       return next;
     });
   }

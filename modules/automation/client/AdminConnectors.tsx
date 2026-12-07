@@ -5,17 +5,139 @@
  */
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
-import type { ConnectorConnectionView, ConnectorView } from "@open-workspace/automation-contracts/connectors";
+import type { ConnectorConnectionView, ConnectorOperation, ConnectorView } from "@open-workspace/automation-contracts/connectors";
+import type { ConnectionUsageSummary, OutboundWorkspaceContentMode, SearchPresetView } from "@open-workspace/core/outside-connections";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { ConnectorPage } from "./ConnectorPage";
 import { ConnectorCatalog, connectorHref } from "./ConnectorCatalog";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { Check, Plus } from "@open-workspace/client-core/ui/icons";
+import { Check, Plus, TriangleAlert } from "@open-workspace/client-core/ui/icons";
 import { useLoaded } from "./api";
 import "./flows.css";
 import "./connectors.css";
+
+const PRESET_MESSAGES: Record<string, { name: string; description: string; regionNote: string }> = {
+  tavily: { name: "flows.connectors.preset.tavily.name", description: "flows.connectors.preset.tavily.description", regionNote: "flows.connectors.preset.tavily.regionNote" },
+  exa: { name: "flows.connectors.preset.exa.name", description: "flows.connectors.preset.exa.description", regionNote: "flows.connectors.preset.exa.regionNote" },
+  brave: { name: "flows.connectors.preset.brave.name", description: "flows.connectors.preset.brave.description", regionNote: "flows.connectors.preset.brave.regionNote" },
+  parallel: { name: "flows.connectors.preset.parallel.name", description: "flows.connectors.preset.parallel.description", regionNote: "flows.connectors.preset.parallel.regionNote" },
+  bocha: { name: "flows.connectors.preset.bocha.name", description: "flows.connectors.preset.bocha.description", regionNote: "flows.connectors.preset.bocha.regionNote" },
+  "alibaba-iqs": { name: "flows.connectors.preset.alibabaIqs.name", description: "flows.connectors.preset.alibabaIqs.description", regionNote: "flows.connectors.preset.alibabaIqs.regionNote" },
+};
+
+const REGION_MESSAGES: Record<string, string> = {
+  us: "flows.connectors.region.us",
+  eu: "flows.connectors.region.eu",
+  cn: "flows.connectors.region.cn",
+  "local-primary": "flows.connectors.region.localPrimary",
+};
+
+function formatRegionLabel(region: string, t: ReturnType<typeof useT>): string {
+  const key = REGION_MESSAGES[region.toLowerCase()];
+  return key ? t(key) : region;
+}
+
+/** Renders old-vs-new description & schema diffs, read-only escalation warnings, and prompt-injection findings (BP66). */
+export function ToolReviewDetails({
+  operation,
+  acknowledged,
+  onAcknowledgeChange,
+  showAckCheckbox = true,
+}: {
+  operation: ConnectorOperation;
+  acknowledged?: boolean;
+  onAcknowledgeChange?: (checked: boolean) => void;
+  showAckCheckbox?: boolean;
+}) {
+  const t = useT();
+  const diffLines = operation.descriptionDiff ?? [];
+  const hasDiff = diffLines.some((line) => line.kind !== "same");
+  const schemaChanges = operation.schemaChanges ?? [];
+  const readOnlyChanged = operation.readOnlyChanged;
+  const scan = operation.injectionScan;
+
+  return (
+    <div className="cn-held">
+      {hasDiff ? (
+        <div className="cn-diff" aria-label={t("flows.connectors.diffLabel")}>
+          {diffLines.map((line, idx) => (
+            <div key={idx} className={`cn-diff-line cn-diff-${line.kind}`}>
+              <span className="cn-diff-sign" aria-hidden="true">{line.kind === "added" ? "+" : line.kind === "removed" ? "−" : " "}</span>
+              <span className="cn-diff-text">{line.text}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <>
+          {operation.allowedAs?.description !== undefined && operation.allowedAs.description !== operation.description && (
+            <del>{operation.allowedAs.description}</del>
+          )}
+          {operation.description && <span>{operation.description}</span>}
+        </>
+      )}
+
+      {readOnlyChanged && (
+        <div className={`cn-readonly-warn${readOnlyChanged.before && !readOnlyChanged.after ? " escalated" : ""}`}>
+          <TriangleAlert size={16}/>
+          <span>
+            {readOnlyChanged.before && !readOnlyChanged.after
+              ? t("flows.connectors.readOnlyDowngrade")
+              : t("flows.connectors.readOnlyUpgrade")}
+          </span>
+        </div>
+      )}
+
+      {schemaChanges.length > 0 && (
+        <div className="cn-schema-diff">
+          <div className="cn-schema-title">{t("flows.connectors.schemaChangesTitle")}</div>
+          <ul className="cn-schema-list">
+            {schemaChanges.map((entry, idx) => (
+              <li key={`${entry.field}:${idx}`}>
+                <span className={`cn-schema-chip cn-schema-${entry.change}`}>{t(`flows.connectors.schemaChange.${entry.change}`)}</span>
+                <code className="ad-code">{entry.field}</code>
+                {entry.before && <span className="cn-schema-before">{entry.before}</span>}
+                {entry.before && entry.after && <span aria-hidden="true">→</span>}
+                {entry.after && <span className="cn-schema-after">{entry.after}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {scan?.flagged && (
+        <div className={`cn-injection-alert severity-${scan.severity}`} role="alert">
+          <div className="cn-injection-head">
+            <TriangleAlert size={18}/>
+            <strong>{t("flows.connectors.injectionAlertTitle")}</strong>
+            <span className="cn-injection-severity">{t(`flows.connectors.injectionSeverity.${scan.severity}`)}</span>
+          </div>
+          <p className="cn-injection-desc">{t("flows.connectors.injectionAlertBody")}</p>
+          <ul className="cn-injection-findings">
+            {scan.findings.map((finding, idx) => (
+              <li key={`${finding.field}:${finding.rule}:${idx}`}>
+                <code className="ad-code">{finding.field}</code>
+                <span className="cn-injection-rule">{finding.rule}</span>
+                <span className="cn-injection-excerpt">{finding.excerpt}</span>
+              </li>
+            ))}
+          </ul>
+          {showAckCheckbox && onAcknowledgeChange && (
+            <label className="cn-injection-ack">
+              <input
+                type="checkbox"
+                checked={Boolean(acknowledged)}
+                onChange={(event) => onAcknowledgeChange(event.target.checked)}
+              />
+              <span>{t("flows.connectors.injectionAckLabel")}</span>
+            </label>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface Member { userId: string; name: string }
 interface Group { id: string; name: string }
@@ -56,19 +178,27 @@ export default function AdminConnectors({ route }: AdminPageProps) {
 function ConnectorList() {
   const t = useT();
   const connectors = useLoaded(() => callCapability<ConnectorView[]>("automation.admin.connector.list", {}), []);
+  const presets = useLoaded(() => callCapability<SearchPresetView[]>("automation.admin.connector.presets", {}), []);
+  const usage = useLoaded(() => callCapability<{ month: string; minimumGroupSize: number; connections: ConnectionUsageSummary[] }>("automation.admin.connector.usage", {}), []);
   const setting = useLoaded(async () => (await callCapability<Setting[]>("admin.setting.list", { scope: "organization" })).find((entry) => entry.key === PEOPLE_ADD), []);
-  const [editing, setEditing] = useState<ConnectorView | "new">();
+  const [editing, setEditing] = useState<ConnectorView | "new" | { preset: SearchPresetView }>();
   const [people, setPeople] = useState<ConnectorView>();
   const [removing, setRemoving] = useState<ConnectorView>();
   const [reading, setReading] = useState<string>();
   const [problem, setProblem] = useState("");
-  const reload = () => { void connectors.reload(); void setting.reload(); };
+  const [acknowledged, setAcknowledged] = useState<Record<string, boolean>>({});
+  const reload = () => { void connectors.reload(); void presets.reload(); void usage.reload(); void setting.reload(); };
   const act = async (work: () => Promise<unknown>) => {
     setProblem("");
     try { await work(); } catch (error) { setProblem(errorText(error)); }
     reload();
   };
-  const allow = (connector: ConnectorView, names: string[]) => act(() => callCapability("automation.admin.connector.update", { id: connector.id, expectedVersion: connector.version, allow: names }));
+  const allow = (connector: ConnectorView, names: string[], acknowledgeInjectionRisk = false) => act(() =>
+    callCapability("automation.admin.connector.update", {
+      id: connector.id, expectedVersion: connector.version, allow: names,
+      ...(acknowledgeInjectionRisk ? { acknowledgeInjectionRisk: true } : {}),
+    }),
+  );
   const refresh = async (connector: ConnectorView) => { setReading(connector.id); await act(() => callCapability("automation.admin.connector.refresh", { id: connector.id })); setReading(undefined); };
   const turn = (connector: ConnectorView, enabled: boolean) => act(() => callCapability("automation.admin.connector.update", { id: connector.id, expectedVersion: connector.version, enabled }));
   const mayAdd = setting.value?.effective.value === true;
@@ -104,14 +234,25 @@ function ConnectorList() {
     {!waiting.length ? <p className="ad-message">{t("flows.connectors.noneWaiting")}</p>
       : <table className="ad-table fl-conn-table" aria-labelledby="cn-waiting">
         <thead><tr><th>{t("flows.connectors.connector")}</th><th>{t("flows.connectors.tool")}</th><th>{t("flows.connectors.why")}</th><th>{t("flows.connectors.saysNow")}</th><th><span className="ad-hidden">{t("flows.admin.actions")}</span></th></tr></thead>
-        <tbody>{waiting.map(({ connector, operation }) => <tr key={`${connector.id}:${operation.name}`}>
-          <td>{connector.name}</td>
-          <td><code className="ad-code">{operation.name}</code><span className="fl-conn-sub">{t(operation.reads ? "flows.connectors.reads" : "flows.connectors.writes")}</span></td>
-          <td>{t(operation.state === "new" ? "flows.connectors.added" : "flows.connectors.changed")}</td>
-          <td className="cn-held">{operation.allowedAs?.description !== undefined && operation.allowedAs.description !== operation.description && <del>{operation.allowedAs.description}</del>}<span>{operation.description}</span></td>
-          <td className="fl-conn-actions"><button type="button" className="ad-button primary fl-conn-icon-button" aria-label={t("flows.connectors.allowNamed", { tool: operation.name, name: connector.name })}
-            onClick={() => void allow(connector, [operation.name])}><Check size={16}/>{t("flows.connectors.allow")}</button></td>
-        </tr>)}</tbody>
+        <tbody>{waiting.map(({ connector, operation }) => {
+          const ackKey = `${connector.id}:${operation.name}:${operation.seenAt}`;
+          const flagged = Boolean(operation.injectionScan?.flagged);
+          const isAcked = Boolean(acknowledged[ackKey]);
+          return <tr key={`${connector.id}:${operation.name}`}>
+            <td>{connector.name}</td>
+            <td><code className="ad-code">{operation.name}</code><span className="fl-conn-sub">{t(operation.reads ? "flows.connectors.reads" : "flows.connectors.writes")}</span></td>
+            <td>{t(operation.state === "new" ? "flows.connectors.added" : "flows.connectors.changed")}</td>
+            <td>
+              <ToolReviewDetails
+                operation={operation}
+                acknowledged={isAcked}
+                onAcknowledgeChange={(checked) => setAcknowledged((prev) => ({ ...prev, [ackKey]: checked }))}
+              />
+            </td>
+            <td className="fl-conn-actions"><button type="button" className="ad-button primary fl-conn-icon-button" disabled={flagged && !isAcked} aria-label={t("flows.connectors.allowNamed", { tool: operation.name, name: connector.name })}
+              onClick={() => void allow(connector, [operation.name], flagged && isAcked)}><Check size={16}/>{t("flows.connectors.allow")}</button></td>
+          </tr>;
+        })}</tbody>
       </table>}
 
     <h2 id="cn-added">{t("flows.connectors.addedTitle")}</h2>
@@ -128,8 +269,99 @@ function ConnectorList() {
         </tr>)}</tbody>
       </table>}
 
+    <h2 id="cn-presets">{t("flows.connectors.presetsTitle")}</h2>
+    <p className="ad-lead">{t("flows.connectors.presetsLead")}</p>
+    {presets.value && presets.value.length > 0 && (
+      <div className="cn-presets-grid" aria-labelledby="cn-presets">
+        {presets.value.map((preset) => {
+          const presetMsg = PRESET_MESSAGES[preset.id];
+          const presetName = presetMsg ? t(presetMsg.name) : preset.name;
+          const presetDescription = presetMsg ? t(presetMsg.description) : preset.description;
+          const presetNote = presetMsg ? t(presetMsg.regionNote) : preset.regionNote;
+          const regionList = preset.dataRegions.map((entry) => formatRegionLabel(entry, t)).join(" / ");
+          const residencyWarning = preset.residency.warning
+            ? preset.residency.blockedByPolicy
+              ? t("flows.connectors.preset.warningBlocked", {
+                orgRegion: preset.residency.organizationRegion ? formatRegionLabel(preset.residency.organizationRegion, t) : t("flows.connectors.preset.restricted"),
+              })
+              : preset.residency.organizationRegion
+                ? t("flows.connectors.preset.warningCrossRegion", {
+                  regions: regionList,
+                  orgRegion: formatRegionLabel(preset.residency.organizationRegion, t),
+                  note: presetNote,
+                })
+                : preset.residency.warning
+            : undefined;
+          return (
+            <div key={preset.id} className="cn-preset-card">
+              <div className="cn-preset-head">
+                <strong>{presetName}</strong>
+                <span className="cn-status" data-state={preset.residency.allowed ? "allowed" : "off"}>
+                  {regionList}
+                </span>
+              </div>
+              <p className="fl-conn-sub">{presetDescription}</p>
+              {residencyWarning && (
+                <p className="cn-readonly-warn" role="status">{residencyWarning}</p>
+              )}
+              <button
+                type="button"
+                className="ad-button"
+                disabled={preset.residency.blockedByPolicy}
+                onClick={() => setEditing({ preset })}
+              >
+                {t("flows.connectors.usePreset", { name: presetName })}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    )}
+
+    <h2 id="cn-usage">{t("flows.connectors.usageTitle")}</h2>
+    {usage.value && (
+      <>
+        <p className="ad-lead">{t("flows.connectors.usageLead", { month: usage.value.month, min: String(usage.value.minimumGroupSize) })}</p>
+        {!usage.value.connections.length
+          ? <p className="ad-message">{t("flows.connectors.usageNone")}</p>
+          : <table className="ad-table fl-conn-table" aria-labelledby="cn-usage">
+            <thead>
+              <tr>
+                <th>{t("flows.connectors.connector")}</th>
+                <th>{t("flows.connectors.usageTotal")}</th>
+                <th>{t("flows.connectors.usageCap")}</th>
+                <th>{t("flows.connectors.usageByDept")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {usage.value.connections.map((entry) => (
+                <tr key={entry.connectionId}>
+                  <td><strong>{entry.connectionName}</strong></td>
+                  <td>{entry.totalSuppressed || entry.totalCalls === undefined ? t("flows.connectors.suppressed") : entry.totalCalls}</td>
+                  <td>{entry.monthlyCallLimit ?? t("flows.connectors.noCap")}</td>
+                  <td>
+                    {!entry.departments.length
+                      ? t("flows.connectors.usageZero")
+                      : entry.departments.map((dept) => (
+                        <span key={dept.departmentId || "unassigned"} className="fl-conn-operation">
+                          {dept.departmentName}: {dept.suppressed ? t("flows.connectors.suppressed") : String(dept.callCount ?? 0)}
+                        </span>
+                      ))}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>}
+      </>
+    )}
+
     </div>
-    {editing && <ConnectorForm connector={editing === "new" ? undefined : editing} onClose={() => setEditing(undefined)} onDone={reload}/>}
+    {editing && <ConnectorForm
+      connector={editing === "new" || "preset" in editing ? undefined : editing}
+      preset={editing !== "new" && "preset" in editing ? editing.preset : undefined}
+      onClose={() => setEditing(undefined)}
+      onDone={reload}
+    />}
     {people && <ConnectionsDialog connector={people} onClose={() => { setPeople(undefined); reload(); }}/>}
     {removing && <Dialog title={t("flows.connections.removeTitle", { name: removing.name })} action={t("flows.connections.remove")} onClose={() => setRemoving(undefined)}
       onSubmit={() => callCapability("automation.admin.connector.remove", { id: removing.id }).then(reload)}>
@@ -139,21 +371,32 @@ function ConnectorList() {
 }
 
 /** Adding a connector, or changing one: where it is, how people sign in, who it is offered to, and which tools are allowed. */
-function ConnectorForm({ connector, onClose, onDone }: { connector?: ConnectorView; onClose: () => void; onDone: () => void }) {
+function ConnectorForm({ connector, preset, onClose, onDone }: { connector?: ConnectorView; preset?: SearchPresetView; onClose: () => void; onDone: () => void }) {
   const t = useT();
-  const [protocol, setProtocol] = useState<ConnectorView["kind"]>(connector?.kind ?? "mcp");
-  const [name, setName] = useState(connector?.name ?? "");
-  const [address, setAddress] = useState(connector?.address ?? "");
-  const [kind, setKind] = useState(connector?.signIn.kind ?? "oauth");
+  const [protocol, setProtocol] = useState<ConnectorView["kind"]>(connector?.kind ?? preset?.protocol ?? "mcp");
+  const [name, setName] = useState(connector?.name ?? preset?.name ?? "");
+  const [address, setAddress] = useState(connector?.address ?? preset?.address ?? "");
+  const [kind, setKind] = useState(connector?.signIn.kind ?? (preset ? preset.authKind : "oauth"));
+  const [keyHeader, setKeyHeader] = useState(
+    connector?.signIn.kind === "key"
+      ? connector.signIn.header ?? ""
+      : preset?.authHeader ?? "",
+  );
   const [clientId, setClientId] = useState(connector?.signIn.kind === "oauth" ? connector.signIn.clientId : "");
   const [scope, setScope] = useState(connector?.signIn.kind === "oauth" ? connector.signIn.scope ?? "" : "");
   const [clientSecret, setClientSecret] = useState("");
-  const [everyone, setEveryone] = useState(connector?.audience.everyone ?? false);
+  const [apiKey, setApiKey] = useState("");
+  const [everyone, setEveryone] = useState(connector?.audience.everyone ?? Boolean(preset));
   const [chosenPeople, setChosenPeople] = useState<string[]>(connector?.audience.people ?? []);
   const [chosenGroups, setChosenGroups] = useState<string[]>(connector?.audience.groups ?? []);
-  const [region, setRegion] = useState(connector?.data.region ?? "");
+  const [region, setRegion] = useState(connector?.data.region ?? preset?.dataRegions[0] ?? "");
   const [own, setOwn] = useState(connector?.data.private ?? false);
+  const [outboundWorkspaceContent, setOutboundWorkspaceContent] = useState<OutboundWorkspaceContentMode>(
+    connector?.outboundWorkspaceContent ?? preset?.defaultOutboundWorkspaceContent ?? "titles",
+  );
+  const [monthlyCallLimitText, setMonthlyCallLimitText] = useState(connector?.monthlyCallLimit !== undefined ? String(connector.monthlyCallLimit) : "");
   const [allowed, setAllowed] = useState<string[]>(connector?.operations.filter((operation) => operation.state === "allowed").map((operation) => operation.name) ?? []);
+  const [ackRisk, setAckRisk] = useState(false);
   const [enabled, setEnabled] = useState(connector?.enabled ?? true);
   const [members, setMembers] = useState<Member[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
@@ -163,6 +406,9 @@ function ConnectorForm({ connector, onClose, onDone }: { connector?: ConnectorVi
   }, []);
   const toggle = (list: string[], id: string) => list.includes(id) ? list.filter((each) => each !== id) : [...list, id];
   const tools = connector?.operations.filter((operation) => operation.state !== "gone") ?? [];
+  const beforeAllowed = connector?.operations.filter((operation) => operation.state === "allowed").map((operation) => operation.name) ?? [];
+  const newlyAllowed = allowed.filter((each) => !beforeAllowed.includes(each));
+  const newlyAllowedFlagged = tools.filter((operation) => newlyAllowed.includes(operation.name) && operation.injectionScan?.flagged);
   const submit = async () => {
     if (protocol === "agent") {
       const added = await callCapability<ConnectorView>("automation.admin.connector.create", { kind: "agent", address: address.trim() });
@@ -170,23 +416,44 @@ function ConnectorForm({ connector, onClose, onDone }: { connector?: ConnectorVi
       location.hash = connectorHref(added.id);
       return;
     }
-    const signIn = kind === "oauth" ? { kind, clientId: clientId.trim(), ...(scope.trim() ? { scope: scope.trim() } : {}) } : { kind };
-    const fields = { name: name.trim(), address: address.trim(), signIn, audience: { everyone, people: chosenPeople, groups: chosenGroups }, data: { private: own, region: region.trim() }, enabled, ...(clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}) };
+    const parsedCap = monthlyCallLimitText.trim() ? Number(monthlyCallLimitText.trim()) : undefined;
+    const trimmedHeader = keyHeader.trim();
+    const signIn = kind === "oauth"
+      ? { kind, clientId: clientId.trim(), ...(scope.trim() ? { scope: scope.trim() } : {}) }
+      : kind === "key" && trimmedHeader
+        ? { kind, header: trimmedHeader }
+        : { kind };
+    const fields = {
+      kind: protocol,
+      ...(connector?.presetId ? { presetId: connector.presetId } : preset ? { presetId: preset.id } : {}),
+      name: name.trim(),
+      address: address.trim(),
+      signIn,
+      audience: { everyone, people: chosenPeople, groups: chosenGroups },
+      data: { private: own, region: region.trim() },
+      outboundWorkspaceContent,
+      ...(parsedCap !== undefined && Number.isInteger(parsedCap) && parsedCap > 0 ? { monthlyCallLimit: parsedCap } : connector ? { monthlyCallLimit: null } : {}),
+      enabled,
+      ...(clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
+      ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+    };
     if (!connector) await callCapability("automation.admin.connector.create", fields);
     else {
-      const before = connector.operations.filter((operation) => operation.state === "allowed").map((operation) => operation.name);
       await callCapability("automation.admin.connector.update", {
         id: connector.id, expectedVersion: connector.version, ...fields,
-        allow: allowed.filter((each) => !before.includes(each)), disallow: before.filter((each) => !allowed.includes(each)),
+        allow: newlyAllowed, disallow: beforeAllowed.filter((each) => !allowed.includes(each)),
+        ...(newlyAllowedFlagged.length && ackRisk ? { acknowledgeInjectionRisk: true } : {}),
       });
     }
     onDone();
   };
   return <Dialog title={connector ? t("flows.connections.editTitle", { name: connector.name }) : t("flows.connectors.addConnector")} action={connector ? t("flows.connections.save") : t("flows.connectors.add")}
-    disabled={!address.trim() || (protocol === "mcp" && (!name.trim() || (kind === "oauth" && !clientId.trim())))} onClose={onClose} onSubmit={submit}>
+    disabled={!address.trim() || ((protocol === "mcp" || protocol === "http") && (!name.trim() || (kind === "oauth" && !clientId.trim()))) || (newlyAllowedFlagged.length > 0 && !ackRisk)} onClose={onClose} onSubmit={submit}>
     {!connector && <>
       <label className="fl-conn-field">{t("flows.connectors.kind")}<select value={protocol} onChange={(event) => setProtocol(event.target.value as typeof protocol)}>
-        <option value="mcp">{t("flows.connectors.mcp")}</option><option value="agent">{t("flows.connectors.agent")}</option>
+        <option value="mcp">{t("flows.connectors.mcp")}</option>
+        <option value="http">{t("flows.connectors.http")}</option>
+        <option value="agent">{t("flows.connectors.agent")}</option>
       </select></label>
       <p>{t(protocol === "agent" ? "flows.connectors.agentAddLead" : "flows.connectors.addConnectorLead")}</p>
     </>}
@@ -197,6 +464,10 @@ function ConnectorForm({ connector, onClose, onDone }: { connector?: ConnectorVi
       <select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
         {(["oauth", "key", "none"] as const).map((each) => <option key={each} value={each}>{t(`flows.connectors.signInKind.${each}`)}</option>)}
       </select></label>
+    {kind === "key" && <div className="fl-conn-fields">
+      <label className="fl-conn-field">{t("flows.connectors.keyHeader")}<input value={keyHeader} placeholder={t("flows.connectors.keyHeaderPlaceholder")} onChange={(event) => setKeyHeader(event.target.value)}/></label>
+      <label className="fl-conn-field">{t("flows.connectors.orgApiKey")}<input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)}/></label>
+    </div>}
     {kind === "oauth" && <div className="fl-conn-fields">
       <label className="fl-conn-field">{t("flows.connections.clientId")}<input value={clientId} onChange={(event) => setClientId(event.target.value)}/></label>
       <label className="fl-conn-field">{t("flows.connections.scope")}<input value={scope} onChange={(event) => setScope(event.target.value)}/></label>
@@ -212,17 +483,40 @@ function ConnectorForm({ connector, onClose, onDone }: { connector?: ConnectorVi
     </fieldset>
     {connector && <fieldset className="fl-conn-group">
       <legend>{t("flows.connections.operations")}</legend>
-      {!tools.length ? <p className="fl-conn-hint">{t("flows.connectors.noToolsYet")}</p> : <div className="cn-choices">
-        {tools.map((operation) => <label key={operation.name} className="fl-conn-check" title={operation.description}>
-          <input type="checkbox" checked={allowed.includes(operation.name)} onChange={() => setAllowed(toggle(allowed, operation.name))}/>
-          {operation.name} · {t(operation.reads ? "flows.connectors.reads" : "flows.connectors.writes")}
-        </label>)}
-      </div>}
+      {!tools.length ? <p className="fl-conn-hint">{t("flows.connectors.noToolsYet")}</p> : <>
+        <div className="cn-choices">
+          {tools.map((operation) => <label key={operation.name} className="fl-conn-check" title={operation.description}>
+            <input type="checkbox" checked={allowed.includes(operation.name)} onChange={() => setAllowed(toggle(allowed, operation.name))}/>
+            {operation.name} · {t(operation.reads ? "flows.connectors.reads" : "flows.connectors.writes")}
+          </label>)}
+        </div>
+        {newlyAllowedFlagged.length > 0 && (
+          <div className="cn-form-injection-review">
+            {newlyAllowedFlagged.map((operation) => (
+              <ToolReviewDetails key={operation.name} operation={operation} showAckCheckbox={false}/>
+            ))}
+            <label className="cn-injection-ack">
+              <input type="checkbox" checked={ackRisk} onChange={(event) => setAckRisk(event.target.checked)}/>
+              <span>{t("flows.connectors.injectionAckLabel")}</span>
+            </label>
+          </div>
+        )}
+      </>}
     </fieldset>}
     <fieldset className="fl-conn-group">
       <legend>{t("flows.connections.data")}</legend>
       <label className="fl-conn-check"><input type="checkbox" checked={own} onChange={(event) => setOwn(event.target.checked)}/>{t("flows.connections.private")}</label>
       <label className="fl-conn-field">{t("flows.connections.region")}<input value={region} maxLength={80} onChange={(event) => setRegion(event.target.value)}/></label>
+      <label className="fl-conn-field">{t("flows.connectors.outboundWorkspaceContent")}
+        <select value={outboundWorkspaceContent} onChange={(event) => setOutboundWorkspaceContent(event.target.value as OutboundWorkspaceContentMode)}>
+          <option value="none">{t("flows.connectors.outboundWorkspaceContent.none")}</option>
+          <option value="titles">{t("flows.connectors.outboundWorkspaceContent.titles")}</option>
+          <option value="excerpts">{t("flows.connectors.outboundWorkspaceContent.excerpts")}</option>
+        </select>
+      </label>
+      <label className="fl-conn-field">{t("flows.connectors.monthlyCallLimit")}
+        <input type="number" min={1} max={10000000} placeholder={t("flows.connectors.noCap")} value={monthlyCallLimitText} onChange={(event) => setMonthlyCallLimitText(event.target.value)}/>
+      </label>
     </fieldset>
     <label className="fl-conn-check"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)}/>{t("flows.connections.enabled")}</label>
     </>}

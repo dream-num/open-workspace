@@ -7,6 +7,7 @@ import type {
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IndexedSource } from "@open-workspace/server-core/knowledge";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { resolveBitemporalWindow, type BitemporalWindow } from "./bitemporal.ts";
 import { entityOf, type Ontology } from "./ontology.ts";
 import type { GraphEntity, GraphRelation, GraphSource, KnowledgeRepository } from "./repository.ts";
 import { indexWords } from "./service.ts";
@@ -52,11 +53,12 @@ export interface GraphOptions {
   off(workspace: string): Promise<ReadonlySet<string>>;
   expertise?(workspace: string): Promise<boolean>;
   extractionTypes(workspace: string): Promise<ReadonlySet<string>>;
+  now?: () => number;
 }
 
-export function knowledgeGraph({ store, sources, ontology, visiblePassages, people, off, extractionTypes, expertise }: GraphOptions) {
+export function knowledgeGraph({ store, sources, ontology, visiblePassages, people, off, extractionTypes, expertise, now = Date.now }: GraphOptions) {
   /** One call's view: what the caller may read is asked once per resource and never kept beyond the call. */
-  async function viewOf(context: ExecutionContext, entityStore: Pick<KnowledgeRepository, "entities"> = store) {
+  async function viewOf(context: ExecutionContext, entityStore: Pick<KnowledgeRepository, "entities"> = store, window?: BitemporalWindow) {
     const workspace = context.workspace;
     const [turnedOff, modelFacts, showSpeakers] = await Promise.all([off(workspace), extractionTypes(workspace), expertise?.(workspace)]);
     const readable = new Map<string, string | undefined>();
@@ -120,8 +122,9 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
       await ask(owned(entity));
       if (!own(entity)) return [];
       const found = new Map<string, GraphSource>();
+      const temporal = window?.historical ? { validAt: window.validAt, knownAt: window.knownAt } : {};
       for (let after: string | undefined; ;) {
-        const page = await store.relationsOf(workspace, [entity.id], { after, limit: PAGE });
+        const page = await store.relationsOf(workspace, [entity.id], { after, limit: PAGE, ...temporal });
         const stated = page.flatMap(counted);
         await ask(stated.map(source => source.resource));
         for (const source of stated) if (readsSource(source) && found.size < SOURCES_SHOWN) found.set(keyOf(source.resource), source);
@@ -215,14 +218,16 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
   }
 
   async function get(reference: EntityReference, context: ExecutionContext): Promise<KnowledgeEntity> {
-    const view = await viewOf(context);
+    const window = resolveBitemporalWindow(reference, now());
+    const view = await viewOf(context, store, window);
     return (await view.shown([await view.find(reference)], [], true)).entities[0];
   }
 
   async function search(input: EntitySearchInput, context: ExecutionContext, topic?: string): Promise<EntitySearchResult> {
     const words = indexWords(input.query, context.localization?.uiLocale ?? "und");
     if (!words.length) return { entities: [] };
-    const view = await viewOf(context);
+    const window = resolveBitemporalWindow(input, now());
+    const view = await viewOf(context, store, window);
     const limit = input.limit ?? 20;
     const found: { entity: GraphEntity; sources: GraphSource[] }[] = [];
     const tried = new Set<string>();
@@ -262,9 +267,11 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
   }
 
   async function related(input: EntityRelatedInput, context: ExecutionContext): Promise<EntityNeighbourhood> {
-    const view = await viewOf(context);
+    const window = resolveBitemporalWindow(input, now());
+    const view = await viewOf(context, store, window);
     const start = await view.find(input);
     const depth = input.depth ?? 1, limit = input.limit ?? 50, skip = skipOf(input.cursor);
+    const temporal = window.historical ? { validAt: window.validAt, knownAt: window.knownAt } : {};
     const kept: { relation: GraphRelation; sources: GraphSource[] }[] = [];
     const listed = new Set<string>();
     const reached = new Set([start.entity.id]);
@@ -276,7 +283,7 @@ export function knowledgeGraph({ store, sources, ontology, visiblePassages, peop
       for (let offset = 0; offset < frontier.length; offset += PAGE) {
         const ends = frontier.slice(offset, offset + PAGE);
         for (let after: string | undefined; ;) {
-          const page = await store.relationsOf(view.workspace, ends, { ...(input.relations ? { types: input.relations } : {}), after, limit: PAGE });
+          const page = await store.relationsOf(view.workspace, ends, { ...(input.relations ? { types: input.relations } : {}), after, limit: PAGE, ...temporal });
           const visible = await view.seen(page);
           for (const relation of page) {
             const stated = visible.get(relation.id);

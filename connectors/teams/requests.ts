@@ -1,3 +1,4 @@
+import { defaultAiBadgeLabel } from "@open-workspace/core/ai-disclosure";
 import type { PlatformAnswer, PlatformBearer, PlatformCredentialRequest, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformMention, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformSpeaker, PlatformState } from "@open-workspace/core/chat-platform";
 import { conversationAt } from "./conversation.ts";
 import { botFrameworkScope, entraLogin, graphOrigin, teamsServiceUrl } from "./hosts.ts";
@@ -14,22 +15,31 @@ const guid = /^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$/;
  * is a run of its own whose label is its text and whose action opens the address, so neither is parsed. Teams takes
  * cards up to version 1.6; 1.5 is what Teams' own examples of bot cards use.
  */
-export function teamsCard(text: string, links: PlatformAnswer["links"] = [], agent?: PlatformReplyTarget["personalAgent"]) {
+export function teamsCard(
+  text: string,
+  links: PlatformAnswer["links"] = [],
+  agent?: PlatformReplyTarget["personalAgent"],
+  aiDisclosure?: PlatformReplyTarget["aiDisclosure"],
+) {
   const run = (value: string, url?: string) => ({ type: "RichTextBlock", inlines: [{ type: "TextRun", text: value,
     ...(url === undefined ? {} : { selectAction: { type: "Action.OpenUrl", url } }) }] });
+  const aiBadge = aiDisclosure ? (aiDisclosure.label?.trim() || defaultAiBadgeLabel(aiDisclosure.locale)) : undefined;
+  const headerName = agent
+    ? (aiBadge ? `${agent.name} · [${aiBadge}]` : agent.name)
+    : (aiBadge ? (aiDisclosure?.agentName ? `${aiDisclosure.agentName} · [${aiBadge}]` : `[${aiBadge}]`) : undefined);
   return {
     contentType: "application/vnd.microsoft.card.adaptive",
     content: {
       type: "AdaptiveCard", $schema: "http://adaptivecards.io/schemas/adaptive-card.json", version: "1.5",
       // A link's label is one line.
-      body: [...(agent?.image ? [{ type: "Image", url: agent.image, altText: agent.name, size: "Small" }] : []), ...(agent ? [run(agent.name)] : []),
+      body: [...(agent?.image ? [{ type: "Image", url: agent.image, altText: agent.name, size: "Small" }] : []), ...(headerName ? [run(headerName)] : []),
         run(text), ...links.map(link => run(link.text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " "), link.url))],
     },
   };
 }
 
 const activity = (target: PlatformReplyTarget, text: string, links?: PlatformAnswer["links"], replyTo?: string) =>
-  ({ type: "message", ...(replyTo === undefined ? {} : { replyToId: replyTo }), attachments: [teamsCard(text, links, target.personalAgent)] });
+  ({ type: "message", ...(replyTo === undefined ? {} : { replyToId: replyTo }), attachments: [teamsCard(text, links, target.personalAgent, target.aiDisclosure)] });
 
 export function teamsRequests(botUserId?: string) {
   const request = (method: string, url: string, body: object): Sendable => ({

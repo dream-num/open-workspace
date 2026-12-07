@@ -1,3 +1,4 @@
+import { defaultAiBadgeLabel, isChineseLocale } from "@open-workspace/core/ai-disclosure";
 import type { PlatformAnswer, PlatformBearer, PlatformCredentialRequest, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformSpeaker, PlatformState } from "@open-workspace/core/chat-platform";
 import { entered, parsed } from "./encryption.ts";
 import { feishuHosts, type FeishuPlatform } from "./hosts.ts";
@@ -21,10 +22,25 @@ export function cardLabel(text: string): string {
  * text element, which Feishu shows as written. Each link is a rich text element of its own whose address is a field
  * and not Markdown. `update_multi` makes the card one that changes for everyone who sees it, which updating requires.
  */
-function card(text: string, links: PlatformAnswer["links"] = [], agent?: PlatformReplyTarget["personalAgent"]): string {
+function card(
+  text: string,
+  links: PlatformAnswer["links"] = [],
+  agent?: PlatformReplyTarget["personalAgent"],
+  aiDisclosure?: PlatformReplyTarget["aiDisclosure"],
+): string {
+  const zh = isChineseLocale(aiDisclosure?.locale);
+  const badgeText = aiDisclosure ? (aiDisclosure.label?.trim() || defaultAiBadgeLabel(aiDisclosure.locale)) : undefined;
+  const headerTitle = agent?.name
+    ?? (aiDisclosure ? (aiDisclosure.agentName?.trim() || (zh ? "AI 秘书" : "AI Assistant")) : undefined);
+  const header = headerTitle
+    ? {
+        title: { tag: "plain_text", content: headerTitle },
+        ...(badgeText ? { text_tag_list: [{ tag: "text_tag", text: { tag: "plain_text", content: badgeText }, color: "blue" }] } : {}),
+      }
+    : undefined;
   return JSON.stringify({
     config: { update_multi: true },
-    ...(agent && { header: { title: { tag: "plain_text", content: agent.name } } }),
+    ...(header && { header }),
     elements: [
       { tag: "div", text: { tag: "plain_text", content: text } },
       ...links.map(link => ({ tag: "markdown", content: `[${cardLabel(link.text)}]($urlVal)`, href: { urlVal: { url: link.url } } })),
@@ -58,16 +74,16 @@ export function feishuRequests(platform: FeishuPlatform) {
     /** A message of the bot's own to the speaker alone, in their conversation with the bot. */
     private(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest {
       if (speaker.platform !== platform || !speaker.user.trim()) return { kind: "unsupported", feature: "privateReplies" };
-      return request("POST", `${messages}?receive_id_type=open_id`, { receive_id: speaker.user, msg_type: "interactive", content: card(text, [], target.personalAgent) });
+      return request("POST", `${messages}?receive_id_type=open_id`, { receive_id: speaker.user, msg_type: "interactive", content: card(text, [], target.personalAgent, target.aiDisclosure) });
     },
 
     answer(reply: PlatformAnswer, messageId?: string): PlatformRequest {
       if (reply.files?.length) return { kind: "unsupported", feature: "files" };
       if (reply.links?.some(link => URL.parse(link.url)?.protocol !== "https:")) return { kind: "unsupported", feature: "links" };
-      return message(reply, card(reply.text, reply.links, reply.personalAgent), messageId);
+      return message(reply, card(reply.text, reply.links, reply.personalAgent, reply.aiDisclosure), messageId);
     },
 
-    state: (target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest => message(target, card(shown.text, [], target.personalAgent), messageId),
+    state: (target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest => message(target, card(shown.text, [], target.personalAgent, target.aiDisclosure), messageId),
   };
 }
 

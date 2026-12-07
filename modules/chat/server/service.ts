@@ -26,6 +26,7 @@ import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { firstFace, type AgentFace } from "@open-workspace/core/agent-face";
 import type { ModelService } from "@open-workspace/server-core/models";
+import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { meetingViewOf } from "./meetings.ts";
@@ -66,6 +67,7 @@ export interface ChatDeps {
   callsAvailable?(context: ExecutionContext): Promise<Availability>;
   /** The models, where they are installed: what makes a voice message's transcript (VOI-033). Without them there is none. */
   models?: ModelService;
+  aiDisclosure?: AiDisclosurePort;
   storageQuota?: StorageQuotaPort;
   /** Told when work that goes on after an answer fails, a transcript among it. */
   log?(error: unknown): void;
@@ -413,7 +415,11 @@ export function createChat(deps: ChatDeps) {
   /** Drive's answer for one reader (CHAT-040, AUTH-13): a file they may open, one they may not, one in Trash or gone. */
   async function cardsFor(context: ExecutionContext, files: string[]): Promise<Map<string, FileCard>> {
     const cards = new Map<string, FileCard>();
-    for (const id of new Set(files)) {
+    const uniqueIds = [...new Set(files)];
+    const disclosures = deps.aiDisclosure && uniqueIds.length
+      ? await deps.aiDisclosure.summariesFor(context.workspace, "drive.file", uniqueIds).catch(() => new Map())
+      : new Map();
+    for (const id of uniqueIds) {
       if (!documents) { cards.set(id, { id, state: "restricted" }); continue; }
       const caller = callerOf(context);
       const can = await documents.capabilities(caller, id).catch(() => undefined);
@@ -421,9 +427,11 @@ export function createChat(deps: ChatDeps) {
       if (!entry) { cards.set(id, { id, state: "deleted" }); continue; }
       if (!can?.canRead) { cards.set(id, { id, state: "restricted" }); continue; }
       const trashed = !(await documents.find(caller, id));
+      const aiDisclosure = disclosures.get(id);
       cards.set(id, {
         id, state: trashed ? "trashed" : "ok", name: entry.name, kind: entry.kind, ...(entry.mediaType ? { mediaType: entry.mediaType } : {}),
         ...(entry.size !== undefined ? { size: entry.size } : {}), canShare: Boolean(can.canShare),
+        ...(aiDisclosure?.containsAiGenerated ? { aiDisclosure } : {}),
       });
     }
     return cards;
@@ -555,6 +563,7 @@ export function createChat(deps: ChatDeps) {
         ...(!removed && pollCards.has(message.id) ? { poll: pollCards.get(message.id) } : {}),
         ...(!removed && surveyCards.has(message.id) ? { survey: surveyCards.get(message.id) } : {}),
         ...(!removed && approvalCards.has(message.id) ? { approvalCard: approvalCards.get(message.id) } : {}),
+        ...(!removed && Boolean(message.app?.personalFace || message.app?.organizationAgent || message.app?.task) ? { aiGenerated: true } : {}),
       };
     });
   }

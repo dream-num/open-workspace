@@ -348,7 +348,7 @@ export default function Storage() {
             <span>{t("admin.storage.enforceHardLimit")}</span>
           </label>
           <div className="stg-actions" style={{ marginBlockStart: "14px" }}>
-            <button type="submit" className="ad-primary" disabled={busy}>{t("admin.storage.saveSettings")}</button>
+            <button type="submit" className="ad-button primary" disabled={busy}>{t("admin.storage.saveSettings")}</button>
             <button type="button" className="ad-button" disabled={busy} onClick={() => void load()}>{t("admin.storage.refresh")}</button>
           </div>
         </form>

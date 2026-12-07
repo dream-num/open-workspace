@@ -152,7 +152,7 @@ export function FileCard({ card }: { card: MailCard }) {
   const color = kind ? describe(kind).color : undefined;
   return <a ref={link} className="ml-card" href={card.link} target="_blank" rel="noopener noreferrer" aria-label={t("mail.card.openLabel", { name })} title={t("mail.card.opensInNewTab")} data-kind={kind}>
     <span className="ml-card-cover" aria-hidden="true">{file ? <Cover file={file}><Icon size={40} style={{ color }}/></Cover> : <Icon size={40} style={{ color }}/>}</span>
-    <span className="ml-card-name"><Icon size={16} aria-hidden="true" style={{ color }}/><span>{name}</span></span>
+    <span className="ml-card-name"><Icon size={16} aria-hidden="true" style={{ color }}/><span>{name}</span>{(card.aiDisclosure?.containsAiGenerated || file?.aiDisclosure?.containsAiGenerated) && <span className="ml-ai-badge" data-testid="mail-card-ai-badge">{t("mail.aiDisclosure.containsAi")}</span>}</span>
   </a>;
 }
 

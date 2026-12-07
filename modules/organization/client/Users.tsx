@@ -112,7 +112,7 @@ export default function Users() {
     </div>}
     {members.answer && (visibleMembers.length === 0
       ? <p className="ad-message">{t("organization.users.noneMatching")}</p>
-      : <table className="ad-table og-table" aria-label={t("organization.users.title")}>
+      : <div className="og-table-wrap"><table className="ad-table og-table og-users-table" aria-label={t("organization.users.title")}>
       <thead><tr>
         <th>{t("organization.name")}</th><th>{t("organization.email")}</th><th>{t("organization.role")}</th>
         <th>{t("organization.departments.manager")}</th>
@@ -145,8 +145,8 @@ export default function Users() {
                 : <span className="og-dept-badge">{t("organization.departments.noManager")}</span>}
           </td>
           <td><span className={`ad-status og-${member.state}`}>{t(`organization.state.${member.state}`)}</span></td>
-          <td>{date(member.joinedAt)}</td>
-          {reader.administers && <td className="og-row-actions">
+          <td className="og-joined">{date(member.joinedAt)}</td>
+          {reader.administers && <td className="og-row-actions"><div className="og-users-actions">
             {member.state === "active" && member.role !== "guest" && !locked && (
               <button type="button" className="ad-button" onClick={() => setAssigningManager(member)}>
                 {t("organization.users.assignManager")}
@@ -159,10 +159,10 @@ export default function Users() {
             {own && <button type="button" className="ad-button" onClick={() => recover(member)}>{t("organization.users.recoveryLink")}</button>}
             <button type="button" className="ad-button og-icon" aria-label={t("organization.users.removeName", { name: member.name })}
               title={t("organization.users.remove")} onClick={() => setRemoving(member)}><UserMinus size={18}/></button>
-          </>}</td>}
+          </>}</div></td>}
         </tr>;
       })}</tbody>
-    </table>)}
+    </table></div>)}
 
     {reader.administers && <section className="og-section">
       <h2>{t("organization.invitations.title")}</h2>

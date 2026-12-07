@@ -243,4 +243,5 @@ export default {
   "approvals.delegation.limitLabel": "Cap: {currency} {amount}",
   "approvals.delegation.agentSaved": "Agent template delegation granted.",
   "approvals.delegation.agentRevoked": "Agent template delegation revoked.",
+  "approvals.aiDisclosure.badge": "AI-generated",
 } satisfies Record<string, string>;

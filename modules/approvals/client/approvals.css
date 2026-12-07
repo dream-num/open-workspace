@@ -11,7 +11,7 @@
   display: flex; align-items: center; gap: 12px; height: var(--ow-control-height-44);
   color: var(--ow-color-on-surface-variant); text-align: start; font-weight: var(--ow-font-weight-medium);
 }
-.ap-nav button:hover, .ap-panel button:not(.ap-primary):not(.ap-danger):hover, .ap-modal button:not(.ap-primary):not(.ap-danger):hover {
+.ap-nav button:not(.ap-create):not(.ap-active):hover, .ap-panel button:not(.ap-primary):not(.ap-danger):hover, .ap-modal button:not(.ap-primary):not(.ap-danger):hover {
   background: var(--ow-color-state-hover);
 }
 .ap-nav .ap-create {
@@ -19,7 +19,7 @@
   align-self: flex-start; border-radius: var(--ow-radius-16); margin: 8px 0 16px;
   height: var(--ow-control-height-56); padding-inline: 20px; font-weight: var(--ow-font-weight-medium);
 }
-.ap-nav .ap-create:hover { box-shadow: var(--ow-elevation-control); }
+.ap-nav .ap-create:hover { background: var(--ow-color-secondary-container); box-shadow: var(--ow-elevation-control); }
 .ap-nav .ap-active { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .ap-nav-divider { height: 1px; background: var(--ow-color-outline-variant); margin: 8px 12px; }
 .ap-badge-count {
@@ -48,12 +48,14 @@
 .ap-panel button:disabled, .ap-modal button:disabled { opacity: 0.4; cursor: default; }
 
 .ap-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 18px; padding: 12px 14px; border-radius: var(--ow-radius-16); background: var(--ow-color-surface-tonal); }
-.ap-filters label { display: grid; gap: 4px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.ap-filters label, .ap-filters .ap-filter-person { display: grid; gap: 4px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.ap-filters .ap-filter-person { min-width: 220px; }
 .ap-filters select, .ap-filters input, .ap-field select, .ap-field input:not([type="checkbox"]):not([type="radio"]), .ap-field textarea {
   height: var(--ow-control-height-36); padding: 0 10px; border: 1px solid var(--ow-color-outline);
   border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface);
   font: inherit; box-sizing: border-box;
 }
+.ap-field select, .ap-field input:not([type="checkbox"]):not([type="radio"]), .ap-field textarea { width: 100%; min-width: 0; }
 .ap-field textarea { height: auto; padding: 8px 10px; min-height: 76px; resize: vertical; }
 
 .ap-list { display: grid; gap: 10px; }
@@ -74,13 +76,13 @@
   border-radius: var(--ow-radius-pill); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium);
   background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container);
 }
-.ap-pill-status-pending { background: #e8f0fe; color: #1967d2; }
-.ap-pill-status-approved, .ap-pill-status-auto_passed, .ap-pill-status-published { background: #e6f4ea; color: #137333; }
-.ap-pill-status-declined, .ap-pill-status-expired { background: #fce8e6; color: #c5221f; }
-.ap-pill-status-returned { background: #fef7e0; color: #b06000; }
+.ap-pill-status-pending { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ap-pill-status-approved, .ap-pill-status-auto_passed, .ap-pill-status-published { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
+.ap-pill-status-declined, .ap-pill-status-expired { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.ap-pill-status-returned { background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
 .ap-pill-status-withdrawn, .ap-pill-status-skipped, .ap-pill-status-waiting, .ap-pill-status-draft, .ap-pill-status-archived { background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); }
-.ap-pill-status-active { background: #e8f0fe; color: #1967d2; }
-.ap-pill-delegate { background: #f3e8fd; color: #7627bb; }
+.ap-pill-status-active { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ap-pill-delegate { background: var(--ow-color-tertiary-container); color: var(--ow-color-on-tertiary-container); }
 
 .ap-empty { text-align: center; padding: 48px 16px; color: var(--ow-color-on-surface-variant); }
 .ap-detail-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(260px, 1fr); gap: 20px; align-items: start; }
@@ -130,9 +132,12 @@
 .ap-row > * { min-width: 0; }
 .ap-check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface); }
 .ap-modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--ow-color-outline-variant); }
+.ap-modal .ap-panel-head h2 { margin: 0; }
+.ap-modal .ap-icon-btn { display: inline-grid; place-items: center; width: 36px; height: var(--ow-control-height-36); padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
 
-.ap-starters { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-bottom: 20px; }
-.ap-starter { padding: 14px; border-radius: var(--ow-radius-16); border: 1px solid var(--ow-color-outline-variant); display: grid; gap: 8px; align-content: space-between; }
+.ap-starters { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px; margin-bottom: 20px; }
+.ap-starter { padding: 16px; border-radius: var(--ow-radius-16); border: 1px solid var(--ow-color-outline-variant); display: grid; gap: 12px; align-content: space-between; }
+.ap-starter button { padding: 7px 14px; font-size: var(--ow-font-size-13); }
 .ap-designer-section { display: grid; gap: 10px; padding: 14px; border-radius: var(--ow-radius-16); border: 1px solid var(--ow-color-outline-variant); }
 .ap-line-row { display: grid; gap: 8px; align-items: center; padding: 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-tonal); }
 .ap-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
-import type { ResearchReportView } from "@open-workspace/core/workspace-connectors";
+import type { ResearchReportView } from "@open-workspace/core/outside-connections";
 import { capability, useOffered } from "./availability";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -94,6 +94,8 @@ export function ResearchPanel() {
         <ul className="cp-bp-citations">
           {active.citations.map((cite) => <li key={cite.id}>
             <strong>[{cite.id}] {cite.title}</strong> ({cite.source}): {cite.excerpt}
+            {cite.connectionName && <small> — {cite.connectionName} · {cite.operation ?? "read"}{cite.sentArguments ? ` (${t("copilot.bp29.research.sentArgs", { args: JSON.stringify(cite.sentArguments) })})` : ""}</small>}
+            {cite.injectionFlagged && <span className="cp-bp-badge">{t("copilot.bp29.research.flaggedExternal")}</span>}
           </li>)}
         </ul>
       </div>}

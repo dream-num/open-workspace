@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -38,6 +39,101 @@ export const defaultAgentPolicy: AgentPolicy = {
 
 export function agentCall(context: ExecutionContext) {
   return Boolean(context.delegation || context.actor.agent || context.actor.kind === "agent" || context.actor.kind === "service");
+}
+
+/*
+ * Outbound agent identity attribution and audit separation (BP66; Part V.2).
+ *
+ * When an agent, secretary, delegated app, service account, or automated flow acts on a person's
+ * behalf against an external service, outbound HTTP/MCP/webhook/mail requests identify themselves
+ * explicitly so external services and organization audit logs never confuse autonomous or
+ * delegated agent actions with direct human activity. Never exposes secrets or raw PII.
+ */
+
+export const agentAttributionKinds = ["secretary", "workspace_agent", "delegated_app", "automation", "service_account"] as const;
+export type AgentAttributionKind = (typeof agentAttributionKinds)[number];
+
+export interface AuditActorAttribution {
+  actedBy: "person" | "agent";
+  agentKind?: AgentAttributionKind;
+  onBehalfOfUserId?: string;
+}
+
+/** Deterministic non-secret opaque reference for a workspace member sent to outside services. */
+export function opaqueMemberRef(workspace: string, userId: string): string {
+  const digest = createHash("sha256").update(`${workspace}\0${userId}`).digest("hex").slice(0, 16);
+  return `member:${digest}`;
+}
+
+/** Classifies whether a call is performed directly by a human or by an agent/automation acting on their behalf. */
+export function auditActorAttribution(context: ExecutionContext): AuditActorAttribution {
+  if (context.delegation) {
+    return {
+      actedBy: "agent",
+      agentKind: "delegated_app",
+      ...(context.actor.kind === "person" ? { onBehalfOfUserId: context.actor.id } : {}),
+    };
+  }
+  if (context.actor.kind === "service") {
+    return { actedBy: "agent", agentKind: "service_account" };
+  }
+  if (context.flowStep) {
+    return {
+      actedBy: "agent",
+      agentKind: "automation",
+      ...(context.actor.kind === "person" ? { onBehalfOfUserId: context.actor.id } : {}),
+    };
+  }
+  if (context.actor.agent) {
+    return {
+      actedBy: "agent",
+      agentKind: context.actor.agent.onItsOwn ? "workspace_agent" : "secretary",
+      ...(context.actor.kind === "person" ? { onBehalfOfUserId: context.actor.id } : {}),
+    };
+  }
+  if (context.actor.kind === "agent") {
+    return { actedBy: "agent", agentKind: "workspace_agent" };
+  }
+  return { actedBy: "person" };
+}
+
+/**
+ * Outbound HTTP headers identifying agent-delegated requests to outside services.
+ * Returns `{}` when a human acts directly so human requests remain completely unadorned.
+ */
+export function outboundAgentHeaders(context: ExecutionContext): Record<string, string> {
+  const attribution = auditActorAttribution(context);
+  if (attribution.actedBy !== "agent" || !attribution.agentKind) return {};
+  return {
+    "X-Open-Workspace-Acted-By": "agent",
+    "X-Open-Workspace-Agent-Kind": attribution.agentKind,
+    ...(attribution.onBehalfOfUserId
+      ? { "X-Open-Workspace-On-Behalf-Of": opaqueMemberRef(context.workspace, attribution.onBehalfOfUserId) }
+      : {}),
+  };
+}
+
+/** Appends `(OpenWorkspace-Agent/<agentKind>)` to a User-Agent string when the context is an agent call. */
+export function appendAgentUserAgent(baseUserAgent: string, context: ExecutionContext): string {
+  const attribution = auditActorAttribution(context);
+  if (attribution.actedBy !== "agent" || !attribution.agentKind) return baseUserAgent;
+  const tag = `(OpenWorkspace-Agent/${attribution.agentKind})`;
+  return baseUserAgent.includes(tag) ? baseUserAgent : `${baseUserAgent} ${tag}`;
+}
+
+/** Appends `(OpenWorkspace-Agent/<agentKind>)` when `X-Open-Workspace-Agent-Kind` is present in outbound headers. */
+export function appendAgentUserAgentFromHeaders(baseUserAgent: string, headers: Record<string, string> | undefined): string {
+  if (!headers) return baseUserAgent;
+  let kind: string | undefined;
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() === "x-open-workspace-agent-kind" && value) {
+      kind = value.trim();
+      break;
+    }
+  }
+  if (!kind || !/^[a-z0-9_-]{1,40}$/i.test(kind)) return baseUserAgent;
+  const tag = `(OpenWorkspace-Agent/${kind})`;
+  return baseUserAgent.includes(tag) ? baseUserAgent : `${baseUserAgent} ${tag}`;
 }
 
 /** An agent's account. `active` is false while its person is not an active member of the organization. */

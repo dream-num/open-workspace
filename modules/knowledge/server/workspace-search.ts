@@ -89,8 +89,8 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
     if (input.from !== undefined && input.to !== undefined && input.from >= input.to)
       throw new WorkspaceError("invalid_input", "The end of a search period must follow its start.");
     if (input.place && input.place.workspace !== context.workspace) throw new WorkspaceError("invalid_input", "The search place must belong to this organization.");
-    // The shared service's allowlist and graph entities contain indexed resources only. No personal provider receives their query.
-    if (shared || input.entity || !queries.size) return index.search(input, context, shared);
+    // The shared service's allowlist, graph entities, and bitemporal historical queries (`asOf`/`knownAt`) run against indexed resources only.
+    if (shared || input.entity || input.asOf !== undefined || input.knownAt !== undefined || !queries.size) return index.search(input, context, shared);
     if (!input.query.trim()) return { passages: [] };
     const { workspace } = context;
     const off = await disabled(workspace);
@@ -114,6 +114,8 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
     else pending = [...(!input.type || !providers.has(input.type) ? [indexed] : []), ...Array.from(providers.keys()).sort()].map(type => [type]);
     const passages: KnowledgePassage[] = [];
     const unavailable = new Set<string>();
+    let conflicts: KnowledgeSearchPage["conflicts"];
+    let facts: KnowledgeSearchPage["facts"];
     async function read([type, after]: Position, count: number): Promise<KnowledgeSearchPage> {
       const request = { ...filters, limit: count, cursor: after };
       if (type === indexed) return index.search(request, context);
@@ -147,7 +149,13 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
       const pages = await Promise.all(group.map(position => read(position, share)));
       for (let row = 0; row < share; row++)
         for (const page of pages) if (page.passages[row]) passages.push(page.passages[row]);
-      pages.forEach((page, i) => { if (page.nextCursor) pending.push([group[i][0], page.nextCursor]); });
+      pages.forEach((page, i) => {
+        if (group[i][0] === indexed && page.conflicts?.length) {
+          conflicts = page.conflicts;
+          facts = page.facts;
+        }
+        if (page.nextCursor) pending.push([group[i][0], page.nextCursor]);
+      });
     }
     // Another product can still be listing its matches when an earlier result is edited or its share ends.
     const localIds = passages.filter(hit => !hit.id.startsWith("source.")).map(hit => hit.id);
@@ -174,7 +182,12 @@ export function workspaceSearch(index: Index, queries: ReadonlyMap<string, Nativ
       }));
       for (const hit of batch) if (hit) reopened.push(hit);
     }
-    return { passages: reopened, ...(unavailable.size ? { unavailableModules: [...unavailable].sort() } : {}), ...(pending.length ? { nextCursor: "sources." + signed(label, pending) } : {}) };
+    return {
+      passages: reopened,
+      ...(unavailable.size ? { unavailableModules: [...unavailable].sort() } : {}),
+      ...(pending.length ? { nextCursor: "sources." + signed(label, pending) } : {}),
+      ...(conflicts ? { conflicts, ...(facts ? { facts } : {}) } : {}),
+    };
   }
   return { search, get, evidence };
 }

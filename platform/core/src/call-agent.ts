@@ -1047,6 +1047,8 @@ export const callAgentCapabilities = {
         utterance: { ...id, description: "The utterance's id, as the agent's state names it." },
         answerId: id,
         playedMs: { type: "integer", minimum: 0, description: "Milliseconds of synthesized audio played into the call." },
+        announced: { type: "boolean", description: "True when the agent prepended its first-speech AI assistant self-announcement in this call (BP65 W.1)." },
+        spokenText: { type: "string", description: "The actual text synthesized and spoken into the call, including any first-speech AI disclosure announcement." },
         interrupted: { enum: ["voice", "held", "stopped", "replaced"], description: "Present when speech was cut short by barge-in, hold, stop or replacement." },
       },
     },

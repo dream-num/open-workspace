@@ -498,4 +498,6 @@ export default {
   "drive.approvals.cancel": "取消",
   "drive.approvals.cancelRequest": "取消审批",
   "drive.approvals.versionHistory": "版本历史",
+  "drive.aiDisclosure.containsAi": "包含 AI 生成内容",
+  "drive.aiDisclosure.means": "该文件带有 C2PA 或 GB 45438 AI 生成合成内容标识元数据。",
 } satisfies Record<string, string>;

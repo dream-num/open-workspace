@@ -1,5 +1,6 @@
 import { ImageSourceType } from "@univerjs/core";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import { inspectAiProvenance, type AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import type { EmbeddedImageStore } from "../embedded-files.ts";
 import { allowedImageTypes, decodeImageInput, MAX_IMAGE_ALT, safeImageFilename, sanitizeAlt, type AllowedImageType } from "../generate/illustration.ts";
 import { capability, command, id, kinds, query } from "./define.ts";
@@ -68,7 +69,7 @@ const slide = { type: ["integer", "string"], description: "Use a slide ID from o
 const paragraphs = { type: "array", items: { type: "array", items: { type: "string" } }, description: "The paragraphs and their formatted text spans, in their existing order." };
 const secondVersion = { type: "object", required: ["element", "paragraphs"], properties: { element: { type: "string", description: "The id of the text box added below the original." }, paragraphs } };
 
-export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore): Capability[] {
+export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore, aiDisclosure?: () => AiDisclosurePort | undefined): Capability[] {
   return [
     capability<{ id: string; slideId?: string; titleRevision?: number; element?: string; expectedRevision?: number }>({
       ...query, id: "office.slide.read",
@@ -209,6 +210,24 @@ export function slideTools(kit: ToolKit, embedded?: EmbeddedImageStore): Capabil
         }, expectedRevision);
         for (const stale of storedFileIds) {
           if (stale !== committedFileId) await embedded?.remove?.(stale, context.actor.id);
+        }
+        // BP65 (W.3): if the placed image carries C2PA / GB 45438 AI provenance, record disclosure on the presentation so PDF/PPTX exports preserve it.
+        const disclosure = aiDisclosure?.();
+        if (disclosure) {
+          const inspected = inspectAiProvenance(valid.bytes, valid.mediaType);
+          if (inspected.containsAiGenerated) {
+            await disclosure.recordDisclosure({
+              workspace: context.workspace,
+              resourceType: "drive.file",
+              resourceId: file.id,
+              contentKind: "media",
+              modelUse: inspected.modelUse ?? "office.slide.illustrate",
+              standards: inspected.standards,
+              humanEdited: inspected.humanEdited ?? false,
+              sourceOrigin: "generated",
+              explicitLabel: "AI-generated",
+            }).catch(() => undefined);
+          }
         }
         return outcome;
       } catch (error) {

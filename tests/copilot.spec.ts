@@ -102,7 +102,7 @@ test("desktop Docs uses the measured Gemini panel and a narrow window keeps the 
   const side = await openPanel(page);
   await expect(side).toHaveCSS("width", "412px");
   await expect(side).toHaveCSS("border-radius", "16px");
-  await expect(side).toHaveCSS("border-top-color", "rgb(225, 227, 225)");
+  await expect(side).toHaveCSS("border-top-color", "rgb(224, 227, 231)");
   await expect(side).toHaveCSS("right", "8px");
   await expect(page.locator("#root")).toHaveCSS("margin-right", "420px");
   await expect(side.getByRole("button", { name: "New conversation" })).toHaveCSS("width", "32px");

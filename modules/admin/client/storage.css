@@ -148,22 +148,39 @@
 .stg-form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-  gap: 14px;
+  gap: 16px;
+}
+
+.stg-form-grid .ad-field {
+  min-width: 0;
+  max-width: none;
+}
+
+.stg-form-grid .ad-field > .ad-input {
+  width: 100%;
+  max-width: 100%;
 }
 
 .stg-amount {
   display: flex;
   gap: 8px;
   align-items: center;
-}
-
-.stg-amount input {
-  flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
 }
 
-.stg-amount select {
+.stg-amount input.ad-input {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  max-width: none;
+}
+
+.stg-amount select.ad-input {
   flex: 0 0 80px;
+  width: 80px;
+  min-width: 80px;
+  max-width: 80px;
 }
 
 .stg-check-row {

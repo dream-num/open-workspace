@@ -10,6 +10,7 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import { imageShapes, type ImageShape, type ModelFeatureDeclaration, type ModelService, type ModelUseDeclaration } from "@open-workspace/server-core/models";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
+import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import type { OfficeRepository } from "../locale/repository.ts";
 import { capability, command, id, present, query } from "../tools/define.ts";
 import { officeEvents } from "../tools/events.ts";
@@ -109,6 +110,7 @@ export interface GenerationOptions {
   repository?: OfficeRepository;
   events?: Events;
   blobs?: BlobStorage;
+  aiDisclosure?: () => AiDisclosurePort | undefined;
 }
 
 const outlineView = {
@@ -247,13 +249,28 @@ export function generationTools(options: GenerationOptions): Capability[] {
       await kit.change(context, "office.presentation.generate", target, presentations, (api, deck) => addSlides(api, deck, slides, input.at), input.expectedRevision)
         .catch((error: unknown) => { throw asPresentation(error); });
       const { revision } = await options.snapshots.read(owner, target.id);
+      const disclosure = options.aiDisclosure?.();
+      if (disclosure) {
+        const excerpt = slides.map((s) => s.title).join("; ").slice(0, 200);
+        await disclosure.recordTextMark(context.workspace, {
+          fileId: target.id, blockKey: `slides:rev:${revision}`, excerpt, modelUse: DRAFT_USE, generatedAt: new Date().toISOString(), revision,
+        }).catch(() => undefined);
+      }
       return { file: await documents.find(owner, target.id) ?? target, revision, slides, ...told };
     }
     const file = { id: randomUUID(), kind: "slide" as const, name: present(input.name)?.trim() || approved.title, parentId: input.folder ?? null };
     const content = await initialContent(license, file, { slides });
     const made = await documents.create(owner, file, content, (entry) => savedResult(entry.id, { file: entry, slides, ...told }));
     // The revision a later request names is the one the editors work at, which the collaboration service counts.
-    return { file: made, revision: (await options.snapshots.read(owner, made.id)).revision, slides, ...told };
+    const revision = (await options.snapshots.read(owner, made.id)).revision;
+    const disclosure = options.aiDisclosure?.();
+    if (disclosure) {
+      const excerpt = slides.map((s) => s.title).join("; ").slice(0, 200);
+      await disclosure.recordTextMark(context.workspace, {
+        fileId: made.id, blockKey: `slides:rev:${revision}`, excerpt, modelUse: DRAFT_USE, generatedAt: new Date().toISOString(), revision,
+      }).catch(() => undefined);
+    }
+    return { file: made, revision, slides, ...told };
   });
 
   const draft = capability<{ id: string; instructions: string; slideId?: string; expectedRevision?: number; sources?: string[] }>({

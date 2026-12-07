@@ -378,8 +378,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(agentInterp.machineInterpretation, true);
     assert.equal(agentInterp.language, "zh-CN");
-    assert.equal(agentInterp.text, `zh-CN: ${AGENT_SAID}`);
-    assert.equal(agentInterp.originalText, AGENT_SAID);
+    const disclosedAgentSaid = `Hello, I am Mochi \u00b7 ada's agent, an AI assistant in this meeting. ${AGENT_SAID}`;
+    assert.equal(agentInterp.text, `zh-CN: ${disclosedAgentSaid}`);
+    assert.equal(agentInterp.originalText, disclosedAgentSaid);
     assert.deepEqual(ada.interpretations(), [], "Ada still receives zero interpretation messages");
     assert.deepEqual(cho.interpretations(), [], "Cho still receives zero interpretation messages");
 

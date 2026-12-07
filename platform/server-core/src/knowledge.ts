@@ -178,6 +178,21 @@ export interface BitemporalKnowledgePort {
     facts: BitemporalFact[];
     conflicts: KnowledgeConflict[];
   }>;
+  /**
+   * "Knowledge before models" check triggered by user feedback citing `out_of_date` or `missing_sources` (BP69 X.4).
+   * Inspects Part U valid-time staleness and open conflicts for the cited sources and raises one deduplicated P2
+   * review attention item for the KG3 entity type owner / knowledge administrators strictly honoring U.4 / ADR 0081 ACLs.
+   */
+  flagSourceReview?(
+    workspace: string,
+    input: {
+      sourceKeys: string[];
+      reason: "out_of_date" | "missing_sources";
+      skillId?: string;
+      taskId?: string;
+      feedbackId: string;
+    },
+  ): Promise<{ checked: number; conflictsFound: number; notified: number }>;
 }
 
 export const BITEMPORAL_KNOWLEDGE_PORT = token<BitemporalKnowledgePort>(

@@ -511,7 +511,7 @@ export interface ModelService {
   available(use: string, context: ExecutionContext, execution?: "durable-task"): Promise<Availability>;
   /**
    * Whether the workspace has at least one enabled model connection with an enabled model configured
-   * (BP70 / Part P.3). Makes no provider calls and never throws when nothing is configured.
+   * (Decision 0054; BP70 / Part P.3 and BP69 X.7). Makes no provider calls and never throws when nothing is configured.
    */
   configured?(workspace: string): Promise<boolean>;
 }

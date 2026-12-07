@@ -12,7 +12,7 @@ function post(method: string, body: object): PlatformRequest {
 
 export const slackIdentify = () => post("auth.test", {});
 
-function content(target: PlatformReplyTarget, text: string, links: PlatformAnswer["links"] = [], marker?: string) {
+function content(target: PlatformReplyTarget, text: string, links: PlatformAnswer["links"] = [], marker?: string, includeFeedbackActions = false) {
   const elements: { type: string; text: string; url?: string }[] = [{ type: "text", text }];
   const aiBadge = target.aiDisclosure ? (target.aiDisclosure.label?.trim() || defaultAiBadgeLabel(target.aiDisclosure.locale)) : undefined;
   const fallback = [aiBadge ? `[${aiBadge}] ${text}` : text];
@@ -23,13 +23,27 @@ function content(target: PlatformReplyTarget, text: string, links: PlatformAnswe
   const contextLabel = target.personalAgent
     ? (aiBadge ? `${target.personalAgent.name} · ${aiBadge}` : target.personalAgent.name)
     : (aiBadge ? (target.aiDisclosure?.agentName ? `${target.aiDisclosure.agentName} · ${aiBadge}` : aiBadge) : undefined);
+  const feedbackBlock = includeFeedbackActions && target.aiDisclosure
+    ? [{
+      type: "actions",
+      block_id: "ow_feedback",
+      elements: [
+        { type: "button", action_id: "ow_feedback_good", text: { type: "plain_text", text: "Good" }, value: "good" },
+        { type: "button", action_id: "ow_feedback_bad", text: { type: "plain_text", text: "Bad" }, value: "bad" },
+      ],
+    }]
+    : [];
   return {
     channel: target.conversation,
     text: slackText(fallback.join("\n")),
-    blocks: [...(contextLabel ? [{ type: "context", elements: [
-      ...(target.personalAgent?.image ? [{ type: "image", image_url: target.personalAgent.image, alt_text: target.personalAgent.name }] : []),
-      { type: "plain_text", text: contextLabel },
-    ] }] : []), { type: "rich_text", ...(marker && { block_id: marker }), elements: [{ type: "rich_text_section", elements }] }],
+    blocks: [
+      ...(contextLabel ? [{ type: "context", elements: [
+        ...(target.personalAgent?.image ? [{ type: "image", image_url: target.personalAgent.image, alt_text: target.personalAgent.name }] : []),
+        { type: "plain_text", text: contextLabel },
+      ] }] : []),
+      { type: "rich_text", ...(marker && { block_id: marker }), elements: [{ type: "rich_text_section", elements }] },
+      ...feedbackBlock,
+    ],
     parse: "none", link_names: false,
   };
 }
@@ -40,9 +54,9 @@ export function slackPrivate(target: PlatformReplyTarget, speaker: PlatformSpeak
   return post("chat.postEphemeral", { ...content(target, text), user: speaker.user, thread_ts: target.thread });
 }
 
-function message(target: PlatformReplyTarget, text: string, messageId?: string, links?: PlatformAnswer["links"]): PlatformRequest {
+function message(target: PlatformReplyTarget, text: string, messageId?: string, links?: PlatformAnswer["links"], includeFeedbackActions = false): PlatformRequest {
   if (target.directMessage) return { kind: "unsupported", feature: "directMessages" };
-  const body = content(target, text, links);
+  const body = content(target, text, links, undefined, includeFeedbackActions);
   return messageId === undefined
     ? post("chat.postMessage", { ...body, thread_ts: target.thread, unfurl_links: false, unfurl_media: false })
     : post("chat.update", { ...body, ts: messageId });
@@ -60,7 +74,7 @@ export function slackPairedRevision(channel: string, ts: string, text?: string):
 export function slackAnswer(reply: PlatformAnswer, messageId?: string): PlatformRequest {
   if (reply.files?.length) return { kind: "unsupported", feature: "files" };
   if (reply.links?.some(link => URL.parse(link.url)?.protocol !== "https:")) return { kind: "unsupported", feature: "links" };
-  return message(reply, reply.text, messageId, reply.links);
+  return message(reply, reply.text, messageId, reply.links, true);
 }
 
 export function slackState(target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest {

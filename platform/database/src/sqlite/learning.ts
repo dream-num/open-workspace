@@ -41,7 +41,10 @@ export function sqliteLearning(database: SqliteDatabase): LearningRepository {
     ) VALUES (${marks(21)})`);
   const getCapture = sql("SELECT * FROM models_learning_captures WHERE workspace_id = ? AND id = ?");
   const markSourceDeleted = sql("UPDATE models_learning_captures SET deleted_since_capture = 1 WHERE workspace_id = ? AND source_resource_type = ? AND source_resource_id = ? AND deleted_since_capture = 0");
+  const deleteCapture = sql("DELETE FROM models_learning_captures WHERE workspace_id = ? AND id = ?");
   const deleteCapturesByUser = sql("DELETE FROM models_learning_captures WHERE workspace_id = ? AND user_id = ?");
+  const hasCaptureForSource = sql("SELECT 1 FROM models_learning_captures WHERE workspace_id = ? AND user_id = ? AND source_resource_id = ? LIMIT 1");
+  const deleteSamplesByCapture = sql("DELETE FROM models_learning_release_samples WHERE workspace_id = ? AND capture_id = ?");
 
   const listDatasets = sql("SELECT * FROM models_learning_datasets WHERE workspace_id = ? ORDER BY updated_at DESC, id ASC");
   const getDataset = sql("SELECT * FROM models_learning_datasets WHERE workspace_id = ? AND id = ?");
@@ -80,6 +83,9 @@ export function sqliteLearning(database: SqliteDatabase): LearningRepository {
       review_status = excluded.review_status, reviewed_by = excluded.reviewed_by,
       reviewed_at = excluded.reviewed_at, review_note = excluded.review_note`);
   const getSample = sql("SELECT * FROM models_learning_release_samples WHERE workspace_id = ? AND release_id = ? AND id = ?");
+  const deleteSamplesByUser = sql(
+    "DELETE FROM models_learning_release_samples WHERE workspace_id = ? AND capture_id IN (SELECT id FROM models_learning_captures WHERE workspace_id = ? AND user_id = ?)",
+  );
 
   const putContributor = sql(`INSERT INTO models_learning_release_contributors (workspace_id, release_id, user_id, sample_count)
     VALUES (?, ?, ?, ?)
@@ -170,7 +176,9 @@ export function sqliteLearning(database: SqliteDatabase): LearningRepository {
       return (database.prepare(`SELECT * FROM models_learning_captures WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id ASC LIMIT ?`).all(...values, limit) as LearningCaptureRow[]).map(learningCaptureFromRow);
     },
     markSourceDeleted: (workspace, resourceType, resourceId) => Number(markSourceDeleted.run(workspace, resourceType, resourceId).changes),
+    deleteCapture: (workspace, id) => Number(deleteCapture.run(workspace, id).changes) > 0,
     deleteCapturesByUser: (workspace, userId) => Number(deleteCapturesByUser.run(workspace, userId).changes),
+    hasCaptureForSource: (workspace, userId, sourceResourceId) => Boolean(hasCaptureForSource.get(workspace, userId, sourceResourceId)),
 
     listDatasets: (workspace) => (listDatasets.all(workspace) as LearningDatasetRow[]).map(learningDatasetFromRow),
     getDataset: (workspace, id) => {
@@ -201,6 +209,15 @@ export function sqliteLearning(database: SqliteDatabase): LearningRepository {
       const limit = filter.limit ?? 500;
       return (database.prepare(`SELECT * FROM models_learning_release_samples WHERE ${where.join(" AND ")} ORDER BY created_at ASC, id ASC LIMIT ?`).all(...values, limit) as LearningSampleRow[]).map(learningSampleFromRow);
     },
+    deleteSamplesByCapture: (workspace, captureId) => Number(deleteSamplesByCapture.run(workspace, captureId).changes),
+    deleteSamplesByCaptures: (workspace, captureIds) => {
+      if (!captureIds.length) return 0;
+      const unique = [...new Set(captureIds)];
+      return Number(database.prepare(
+        `DELETE FROM models_learning_release_samples WHERE workspace_id = ? AND capture_id IN (${marks(unique.length)})`,
+      ).run(workspace, ...unique).changes);
+    },
+    deleteSamplesByUser: (workspace, userId) => Number(deleteSamplesByUser.run(workspace, workspace, userId).changes),
 
     putContributor: (contributor) => { putContributor.run(...learningContributorValues(contributor)); },
     listContributors: (workspace, releaseId) => (listContributors.all(workspace, releaseId) as LearningContributorRow[]).map(learningContributorFromRow),

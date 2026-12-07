@@ -42,6 +42,8 @@ import {
 } from "@open-workspace/core/process-ops";
 import { SIMULATED_COMPANY, type SimulatedReplayCase } from "@open-workspace/core/simulated-company";
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import { feedbackReasons, type FeedbackReason } from "@open-workspace/core/ai-feedback";
+import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
 import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -300,6 +302,7 @@ export interface ProcessOpsOptions {
   retention?: RetentionPort;
   ontology?: () => OntologyInfoPort | undefined;
   bitemporalKnowledge?: () => BitemporalKnowledgePort | undefined;
+  aiFeedback?: () => AiFeedbackPort | undefined;
   governance?: LearningGovernancePort;
   capturePort?: LearningCapturePort;
   attentionMetrics?: () => AttentionMetricsPort | undefined;
@@ -1412,6 +1415,27 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       }
       if (g.minDetailOpenRate !== undefined && effectiveAttention?.detailOpenRate !== undefined && effectiveAttention.detailOpenRate < g.minDetailOpenRate) {
         breaches.push(`detail open rate ${(effectiveAttention.detailOpenRate * 100).toFixed(1)}% fell below guardrail ${(g.minDetailOpenRate * 100).toFixed(1)}%`);
+      }
+
+      // BP69 X.4 / M.5 user feedback guardrail (strictly honoring S.1 minimum group size via AI_FEEDBACK_PORT).
+      if (g.maxBadFeedbackRate !== undefined && options.aiFeedback?.()) {
+        const fbSummary = await options.aiFeedback()!.rolloutFeedbackSummary(workspace, {
+          releaseId: rollout.releaseId,
+          ...(rolloutScope.size > 0 ? { departmentIds: [...rolloutScope] } : {}),
+          since: rollout.startedAt,
+        }).catch(() => undefined);
+        if (
+          fbSummary
+          && !fbSummary.suppressed
+          && fbSummary.totalCount !== null
+          && fbSummary.totalCount > 0
+          && fbSummary.badRate !== null
+          && fbSummary.badRate > g.maxBadFeedbackRate
+        ) {
+          breaches.push(
+            `bad feedback rate ${(fbSummary.badRate * 100).toFixed(1)}% exceeded guardrail ${(g.maxBadFeedbackRate * 100).toFixed(1)}% (${fbSummary.badCount}/${fbSummary.totalCount})`,
+          );
+        }
       }
 
       if (breaches.length === 0) continue;
@@ -2955,6 +2979,8 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
           caseCount: { type: "integer" },
           capturedCasesCount: { type: "integer" },
           simulatedCasesCount: { type: "integer" },
+          feedbackEvalCasesCount: { type: "integer" },
+          feedbackEvalRegressions: { type: "array", items: { type: "object" } },
           tolerance: { type: "object" },
           replay: { type: "object" },
           release: { type: "object" },
@@ -3156,6 +3182,43 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         }
       }
 
+      // BP69 X.4: Include accepted user-feedback evaluation cases as mandatory non-regression checks.
+      // Finding #6: ALWAYS de-identify user feedback notes, expected guidance, and snapshots before sending to models!
+      const acceptedFeedbackCases = await options.aiFeedback?.()?.listAcceptedEvalCases(context.workspace, {
+        ...(input.processSlugs?.length ? { processSlugs: input.processSlugs } : {}),
+        limit: 100,
+      }).catch(() => []) ?? [];
+      const feedbackEvalCaseIds = new Set<string>();
+      for (const fc of acceptedFeedbackCases) {
+        const caseId = `feedback:${fc.evalCaseId ?? fc.feedbackId}`;
+        feedbackEvalCaseIds.add(caseId);
+        const safeNote = deidentifyText(fc.note ?? "", deidCtx).value.trim();
+        const safeGuidance = deidentifyText((fc.expectedGuidance ?? fc.note ?? "").trim(), deidCtx).value.trim();
+        const safeSnapshot = fc.outputSnapshot?.text ? deidentifyText(fc.outputSnapshot.text, deidCtx).value.trim() : undefined;
+        const routeToken = safeGuidance || "accurate";
+        const procSlug = fc.processId ?? fc.outputKind;
+        cases.push({
+          id: caseId,
+          source: "captured",
+          processSlug: procSlug,
+          taskKey: fc.taskId ?? fc.useId ?? fc.outputKind,
+          useId: (fc.useId && declaredUses.has(fc.useId))
+            ? fc.useId
+            : (declaredUses.has("copilot.chat") ? "copilot.chat" : (fc.useId ?? "copilot.chat")),
+          caseTimestamp: fc.createdAt,
+          prompt: safeSnapshot
+            ? `Verify accepted feedback case (${fc.outputKind}): ${safeSnapshot}. Reported issue: ${safeNote}`
+            : `Verify accepted feedback case (${fc.outputKind}, ${fc.taskId ?? fc.skillId ?? fc.outputId}): ${safeNote}`,
+          expected: {
+            route: routeToken,
+            decision: "accurate",
+            requiredTokens: safeGuidance ? [safeGuidance] : [],
+            writingRubricKeywords: safeGuidance ? [safeGuidance] : [],
+          },
+        });
+      }
+      const feedbackEvalCasesCount = acceptedFeedbackCases.length;
+
       // Compute dedicated `"replay"` budget status & estimate before starting replay (M.4: shown before a replay starts and enforced).
       const estCostPerCaseUsd = 0.002;
       const budgetEstimateUsd = Math.round(cases.length * 2 * estCostPerCaseUsd * 1_000_000) / 1_000_000;
@@ -3181,6 +3244,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
           caseCount: cases.length,
           capturedCasesCount,
           simulatedCasesCount,
+          feedbackEvalCasesCount,
           tolerance,
         };
       }
@@ -3235,6 +3299,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         candFailures: number;
       }>();
       const failingCases: ReplayFailingCase[] = [];
+      const feedbackEvalRegressions: ReplayFailingCase[] = [];
       let totalActualCostUsd = 0;
       // Short-circuit repeated calls to an already-failed model endpoint during one replay while STILL failing closed!
       const failedModelRefs = new Map<string, string>();
@@ -3294,7 +3359,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
           };
         }
         const ref = resolveCaseModelRef(cfg, item);
-        const promptInstr = cfg.prompts[item.taskKey] ?? cfg.prompts[item.processSlug] ?? cfg.prompts[`${item.processSlug}.pre_review`];
+        const promptInstr = cfg.prompts[item.taskKey] ?? cfg.prompts[item.useId] ?? cfg.prompts[item.processSlug] ?? cfg.prompts[`${item.processSlug}.pre_review`];
         // When a live model ref is configured on this release AND evaluateModel is available, invoke it directly
         // under the `"replay"` budget meter, restrict network to release connections, and dispatch any tool calls via sandboxDispatcher.
         if (evaluateModel && ref && declaredUses.has(item.useId)) {
@@ -3408,11 +3473,17 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         else acc.ties += 1;
         byProcessAccum.set(item.processSlug, acc);
 
-        if (candRes.failed || candScore.exactScore < baseScore.exactScore || (!candScore.outcomePassed && baseScore.outcomePassed)) {
+        const isFeedbackCase = feedbackEvalCaseIds.has(item.id);
+        const feedbackRegressed = isFeedbackCase && (
+          candRes.failed
+          || !candScore.outcomePassed
+          || candScore.exactScore < baseScore.exactScore
+        );
+        if (feedbackRegressed || candRes.failed || candScore.exactScore < baseScore.exactScore || (!candScore.outcomePassed && baseScore.outcomePassed)) {
           // De-identify raw model outputs & diff before storing failingCases (Finding #2).
           const safeBase = deidentifyText(baseRes.text.slice(0, 300), deidCtx).value;
           const safeCand = deidentifyText((candRes.failed ? `[ERROR: ${candRes.error ?? "model failed"}]` : candRes.text).slice(0, 300), deidCtx).value;
-          failingCases.push({
+          const failEntry: ReplayFailingCase = {
             caseId: item.id,
             source: item.source,
             processSlug: item.processSlug,
@@ -3421,7 +3492,9 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
             expectedSummary: `route=${item.expected.route}, decision=${item.expected.decision}`,
             reason: candScore.reasons.join("; ") || "candidate regressed relative to baseline",
             diff: `- baseline: ${safeBase.slice(0, 140)}\n+ candidate: ${safeCand.slice(0, 140)}`,
-          });
+          };
+          failingCases.push(failEntry);
+          if (feedbackRegressed) feedbackEvalRegressions.push(failEntry);
         }
       }
 
@@ -3486,6 +3559,10 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         totalTies += acc.ties;
       }
 
+      if (feedbackEvalRegressions.length > 0) {
+        allPassed = false;
+      }
+
       const totalCases = Math.max(1, cases.length);
       const scores: ReleaseReplayScores = {
         overallBaselineAccuracy: Math.round((sumBaseAcc / totalCases) * 10000) / 10000,
@@ -3501,6 +3578,8 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         realSideEffectsExecuted: 0,
         capturedCasesCount,
         simulatedCasesCount,
+        feedbackEvalCasesCount,
+        feedbackEvalRegressions,
         byProcess,
       };
 
@@ -3544,6 +3623,8 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         caseCount: cases.length,
         capturedCasesCount,
         simulatedCasesCount,
+        feedbackEvalCasesCount,
+        feedbackEvalRegressions,
         tolerance,
         replay,
         release: updatedRelease,
@@ -3562,6 +3643,12 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         power?: number;
         candidatePercent?: number;
         armAssignments?: Record<string, "baseline" | "candidate">;
+      };
+      startFeedbackRequest?: {
+        askerLabel?: string;
+        endsAt?: number;
+        maxPerPerson?: number;
+        questionText?: string;
       };
     }>({
       ...write,
@@ -3593,6 +3680,17 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
               minCardConfirmRate: { type: "number", minimum: 0, maximum: 1 },
               maxEscalationRate: { type: "number", minimum: 0, maximum: 1 },
               minDetailOpenRate: { type: "number", minimum: 0, maximum: 1 },
+              maxBadFeedbackRate: { type: "number", minimum: 0, maximum: 1 },
+            },
+          },
+          startFeedbackRequest: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              askerLabel: { type: "string", minLength: 1, maxLength: 120 },
+              endsAt: { type: "number" },
+              maxPerPerson: { type: "integer", minimum: 1, maximum: 50 },
+              questionText: { type: "string", maxLength: 400 },
             },
           },
           ab: {
@@ -3612,7 +3710,20 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       output: {
         type: "object",
         required: ["rollout", "release"],
-        properties: { rollout: { type: "object" }, release: { type: "object" } },
+        properties: {
+          rollout: { type: "object" },
+          release: { type: "object" },
+          feedbackRequestOffer: {
+            type: "object",
+            properties: {
+              eligible: { type: "boolean" },
+              targetKind: { type: "string" },
+              targetId: { type: "string" },
+              targetDepartments: { type: "array", items: { type: "string" } },
+            },
+          },
+          feedbackRequest: { type: "object" },
+        },
       },
     }, async (input, context) => {
       await requireAdminPrivilege(context, ["models.release.promote"], "Requires models.release.promote privilege to start or widen a release rollout.");
@@ -3708,7 +3819,33 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         mode: rollout.mode,
         departmentIds: rollout.departmentIds,
       }, updatedRelease.id);
-      return { rollout, release: updatedRelease };
+      const feedbackRequestOffer = {
+        eligible: true,
+        targetKind: "release_rollout" as const,
+        targetId: rollout.id,
+        targetDepartments: rollout.departmentIds,
+      };
+      let feedbackRequest: Record<string, unknown> | undefined;
+      if (input.startFeedbackRequest && capabilitiesRegistry?.()) {
+        const defaultEndsAt = now() + 7 * 86_400_000;
+        const createdReq = await capabilitiesRegistry()!.execute("copilot.feedbackRequest.create", {
+          askerLabel: input.startFeedbackRequest.askerLabel?.trim() || "AI Release Team",
+          targetKind: "release_rollout",
+          targetId: updatedRelease.id,
+          targetLabel: updatedRelease.name,
+          targetDepartments: rollout.departmentIds,
+          endsAt: input.startFeedbackRequest.endsAt ?? defaultEndsAt,
+          ...(input.startFeedbackRequest.maxPerPerson !== undefined ? { maxPerPerson: input.startFeedbackRequest.maxPerPerson } : {}),
+          ...(input.startFeedbackRequest.questionText ? { questionText: input.startFeedbackRequest.questionText } : {}),
+        }, context).catch(() => undefined) as Record<string, unknown> | undefined;
+        if (createdReq) feedbackRequest = createdReq;
+      }
+      return {
+        rollout,
+        release: updatedRelease,
+        feedbackRequestOffer,
+        ...(feedbackRequest ? { feedbackRequest } : {}),
+      };
     }),
 
     cap<{
@@ -3829,23 +3966,55 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       return { rolloutId: rollout.id, ...evaluateAbExperiment(nextAb) };
     }),
 
-    cap<{ releaseId: string }>({
+    cap<{
+      releaseId: string;
+      resolvedFeedback?: {
+        skillId?: string;
+        taskId?: string;
+        reasons?: FeedbackReason[];
+        summary: string;
+      };
+    }>({
       ...writeIdemp,
       id: "models.release.promote",
       acts: [{ act: "publish", resource: "models.release" }],
-      description: "Promotes a replay-passed or rolling-out AI configuration release to active for the whole organization. Requires the models.release.promote privilege and supersedes the prior active release.",
+      description: "Promotes a replay-passed or rolling-out AI configuration release to active for the whole organization. Requires the models.release.promote privilege, supersedes the prior active release, and optionally sends one-time aggregate resolution updates to reporters of fixed feedback.",
       input: {
         type: "object",
         additionalProperties: false,
         required: ["releaseId"],
-        properties: { releaseId: { type: "string", minLength: 1 } },
+        properties: {
+          releaseId: { type: "string", minLength: 1 },
+          resolvedFeedback: {
+            type: "object",
+            additionalProperties: false,
+            required: ["summary"],
+            properties: {
+              skillId: { type: "string", minLength: 1 },
+              taskId: { type: "string", minLength: 1 },
+              reasons: { type: "array", items: { type: "string", enum: [...feedbackReasons] } },
+              summary: { type: "string", minLength: 1, maxLength: 400 },
+            },
+          },
+        },
       },
       output: {
         type: "object",
         required: ["release"],
-        properties: { release: { type: "object" }, previousReleaseId: { type: "string" } },
+        properties: {
+          release: { type: "object" },
+          previousReleaseId: { type: "string" },
+          resolvedFeedback: {
+            type: "object",
+            required: ["notifiedCount", "resolvedFeedbackCount"],
+            properties: {
+              notifiedCount: { type: "integer", minimum: 0 },
+              resolvedFeedbackCount: { type: "integer", minimum: 0 },
+            },
+          },
+        },
       },
-    }, async ({ releaseId }, context) => {
+    }, async ({ releaseId, resolvedFeedback: resolvedInput }, context) => {
       await requireAdminPrivilege(context, ["models.release.promote"], "Promoting an AI configuration release requires the models.release.promote privilege.");
       if (await emergencyStop?.()?.isActive(context.workspace)) {
         throw conflict("Emergency stop is active: AI configuration releases cannot be promoted until the stop is lifted.");
@@ -3918,7 +4087,21 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         versionNumber: promoted.versionNumber,
         ...(previousId ? { previousReleaseId: previousId } : {}),
       }, promoted.id);
-      return { release: promoted, ...(previousId ? { previousReleaseId: previousId } : {}) };
+      let resolvedFeedbackResult: { notifiedCount: number; resolvedFeedbackCount: number } | undefined;
+      if (resolvedInput?.summary && options.aiFeedback?.()) {
+        resolvedFeedbackResult = await options.aiFeedback()!.notifyResolvedFeedback(context, {
+          releaseId: promoted.id,
+          ...(resolvedInput.skillId ? { skillId: resolvedInput.skillId } : {}),
+          ...(resolvedInput.taskId ? { taskId: resolvedInput.taskId } : {}),
+          ...(resolvedInput.reasons ? { reasons: resolvedInput.reasons } : {}),
+          summary: resolvedInput.summary,
+        }).catch(() => undefined);
+      }
+      return {
+        release: promoted,
+        ...(previousId ? { previousReleaseId: previousId } : {}),
+        ...(resolvedFeedbackResult ? { resolvedFeedback: resolvedFeedbackResult } : {}),
+      };
     }),
 
     cap<{ releaseId: string; rolloutId?: string; reason?: string }>({

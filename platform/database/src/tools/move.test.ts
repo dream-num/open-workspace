@@ -33,6 +33,7 @@ import { postgresLanguagePacks } from "../postgres/language-packs.ts";
 import { sqliteLanguagePacks } from "../sqlite/language-packs.ts";
 import { postgresConfig } from "../postgres/config.ts";
 import { postgresCopilot } from "../postgres/copilot.ts";
+import { postgresAiFeedback } from "../postgres/ai-feedback.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
 import type { ModelBudgetReservation } from "@open-workspace/models-server/repository";
@@ -63,6 +64,7 @@ import { postgresChatTargets } from "../postgres/chat-targets.ts";
 import { sqliteCollaboration } from "../sqlite/collaboration.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
 import { sqliteCopilot } from "../sqlite/copilot.ts";
+import { sqliteAiFeedback } from "../sqlite/ai-feedback.ts";
 import { openDatabase } from "../sqlite/database.ts";
 import { sqliteFiles } from "../sqlite/files.ts";
 import { postgresKnowledge } from "../postgres/knowledge.ts";
@@ -597,6 +599,45 @@ async function seeded() {
     id: "mark-move-1", fileId: "sheet", blockKey: "p-1", excerpt: "Generated summary",
     modelUse: "office.draft", generatedAt: new Date(now).toISOString(), humanEdited: false, revision: 1,
   }, { createdAt: now, updatedAt: now });
+  // BP69 AI output feedback tables (migrations 690-693): feedback, requests, prompts, prefs, output registry, chat links.
+  const aiFeedback = sqliteAiFeedback(database);
+  await aiFeedback.putOutput({
+    workspace: "default", outputId: "out-move-1", outputKind: "meeting_minutes", app: "minutes",
+    useId: "minutes.summary", taskId: "minutes.summarize", modelId: "gpt-move", skillId: "skill-move-1",
+    knowledgeSources: ["drive.file:sheet"], releaseId: "rel-move-1", processId: "proc-move-1",
+    processStep: "summarize", correlationId: "corr-move-1", recipientUserId: "u-ada",
+    outputTextRedacted: "Summary for [PERSON_1]", createdAt: now,
+  });
+  await aiFeedback.putChatPlatformLink({
+    workspace: "default", installationId: "inst-move-1", conversation: "C-MOVE-1",
+    platformMessageId: "1800000001.000100", outputId: "out-move-1", outputKind: "chat_platform_reply",
+    runId: "run-move-1", createdAt: now,
+  });
+  await aiFeedback.putUserPreferences({
+    workspace: "default", userId: "u-ada", requestsEnabled: true, updatedAt: now,
+  });
+  await aiFeedback.putRequest({
+    id: "freq-move-1", workspace: "default", status: "active", askerLabel: "IT", createdBy: "u-ada",
+    targetKind: "feature", targetId: "minutes", targetLabel: "Meeting minutes",
+    targetDepartments: ["dept-eng"], targetGroups: ["sales"],
+    startsAt: now, endsAt: now + 86_400_000, maxPerPerson: 2, questionText: "How helpful were these minutes?",
+    createdAt: now, updatedAt: now,
+  });
+  await aiFeedback.putPrompt({
+    id: "fprompt-move-1", workspace: "default", requestId: "freq-move-1", userId: "u-ada",
+    outputId: "out-move-1", status: "answered", promptedAt: now + 10, resolvedAt: now + 20,
+  });
+  await aiFeedback.insertFeedback({
+    id: "fb-move-1", workspace: "default", userId: "u-ada", departmentId: "dept-core",
+    outputId: "out-move-1", outputKind: "meeting_minutes", level: 3, channel: "page",
+    verdict: "bad", reasons: ["inaccurate"], note: "Missed the budget decision",
+    outputSnapshot: { text: "Summary for [PERSON_1]", redacted: true, app: "minutes" },
+    useId: "minutes.summary", taskId: "minutes.summarize", modelId: "gpt-move", skillId: "skill-move-1",
+    knowledgeSources: ["drive.file:sheet"], releaseId: "rel-move-1", processId: "proc-move-1",
+    processStep: "summarize", correlationId: "corr-move-1", requestId: "freq-move-1",
+    evalCandidateState: "accepted", evalCaseId: "eval-move-1", expectedGuidance: "Include final budget figure",
+    createdAt: now + 20,
+  });
   // BP55 Step 2 approvals tables (migrations 635-639): templates, versions, requests, steps, comments, chat cards, away delegates, agent delegations.
   const approvals = sqliteApprovals(database);
   await approvals.putTemplate({
@@ -1087,6 +1128,8 @@ function expectedTables() {
     { table: "copilot_agent_work", rows: 0 }, { table: "copilot_agent_inbox", rows: 0 }, { table: "copilot_activity", rows: 0 }, { table: "copilot_failures", rows: 0 }, { table: "copilot_thread_notices", rows: 0 },
     { table: "copilot_skills", rows: 0 }, { table: "copilot_skill_states", rows: 0 },
     { table: "copilot_gems", rows: 1 }, { table: "copilot_research_reports", rows: 1 }, { table: "copilot_daily_briefings", rows: 1 },
+    { table: "ai_feedback", rows: 1 }, { table: "ai_feedback_requests", rows: 1 }, { table: "ai_feedback_request_prompts", rows: 1 },
+    { table: "ai_feedback_user_prefs", rows: 1 }, { table: "ai_output_registry", rows: 1 }, { table: "chat_platform_output_links", rows: 1 },
     { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
     { table: "notification_notices", rows: 0 }, { table: "notification_mail_state", rows: 0 },
     { table: "notifications_attention_items", rows: 1 }, { table: "notifications_attention_history", rows: 1 },
@@ -1371,6 +1414,16 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await discMoved.getUserPreferences("default", "u-ada"), await discBefore.getUserPreferences("default", "u-ada"));
   assert.deepEqual(await discMoved.listRecords("default"), await discBefore.listRecords("default"));
   assert.deepEqual(await discMoved.listTextMarks("default", "sheet"), await discBefore.listTextMarks("default", "sheet"));
+  const [fbBefore, fbMoved] = [sqliteAiFeedback(source), postgresAiFeedback(target)];
+  assert.deepEqual(await fbMoved.getOutput("default", "out-move-1"), await fbBefore.getOutput("default", "out-move-1"));
+  assert.deepEqual(
+    await fbMoved.getChatPlatformLink("default", "inst-move-1", "C-MOVE-1", "1800000001.000100"),
+    await fbBefore.getChatPlatformLink("default", "inst-move-1", "C-MOVE-1", "1800000001.000100"),
+  );
+  assert.deepEqual(await fbMoved.getUserPreferences("default", "u-ada"), await fbBefore.getUserPreferences("default", "u-ada"));
+  assert.deepEqual(await fbMoved.listRequests("default"), await fbBefore.listRequests("default"));
+  assert.deepEqual(await fbMoved.listPromptsForUser("default", "u-ada"), await fbBefore.listPromptsForUser("default", "u-ada"));
+  assert.deepEqual(await fbMoved.listFeedback("default"), await fbBefore.listFeedback("default"));
   const [approvalsBefore, approvalsMoved] = [sqliteApprovals(source), postgresApprovals(target)];
   assert.deepEqual(await approvalsMoved.listTemplates("default"), await approvalsBefore.listTemplates("default"));
   assert.deepEqual(await approvalsMoved.listTemplateVersions("default", "tmpl-move-1"), await approvalsBefore.listTemplateVersions("default", "tmpl-move-1"));

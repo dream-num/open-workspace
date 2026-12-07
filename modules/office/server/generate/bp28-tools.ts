@@ -9,6 +9,7 @@ import { callerOf, type Documents } from "@open-workspace/server-core/documents"
 import type { Events } from "@open-workspace/server-core/events";
 import { imageShapes, type ImageShape, type ModelService } from "@open-workspace/server-core/models";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
+import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { OfficeRepository } from "../locale/repository.ts";
 import { capability, command, id, kinds, present, query } from "../tools/define.ts";
 import {
@@ -66,6 +67,7 @@ export interface Bp28Options {
   repository?: OfficeRepository;
   events?: Events;
   blobs?: BlobStorage;
+  aiFeedback?: () => Pick<AiFeedbackPort, "registerOutput"> | undefined;
 }
 
 const workbooks: UnitKind<Workbook> = {
@@ -500,6 +502,17 @@ export function bp28Tools(options: Bp28Options): Capability[] {
     const file = { id: randomUUID(), kind: "sheet" as const, name: present(input.name)?.trim() || plan.title, parentId: input.folder ?? null };
     const content = await initialContent(license, file, { rows: allRows });
     const made = await documents.create(owner, file, content, (entry) => savedResult(entry.id, { applied: true, plan, file: entry, ...told }));
+    await options.aiFeedback?.()?.registerOutput({
+      workspace: context.workspace,
+      outputId: made.id,
+      outputKind: "generated_doc",
+      app: "office",
+      useId: SHEET_AI_USE,
+      knowledgeSources: (input.sources ?? []).map((id) => `drive.file:${id}`),
+      ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+      recipientUserId: context.actor.id,
+      outputText: plan.title,
+    }).catch(() => undefined);
     const { revision } = await options.snapshots.read(owner, made.id);
     const view = await kit.read(context, made, workbooks, (_api, workbook) => readSheet(workbook));
     return {
@@ -796,6 +809,17 @@ export function bp28Tools(options: Bp28Options): Capability[] {
     const file = { id: randomUUID(), kind: "sheet" as const, name: present(input.name)?.trim() || canvas.title, parentId: input.folder ?? null };
     const content = await initialContent(license, file, { rows: layout.rows });
     const made = await documents.create(owner, file, content, (entry) => savedResult(entry.id, { applied: true, canvas, file: entry, ...told }));
+    await options.aiFeedback?.()?.registerOutput({
+      workspace: context.workspace,
+      outputId: made.id,
+      outputKind: "generated_doc",
+      app: "office",
+      useId: SHEET_AI_USE,
+      knowledgeSources: (input.sources ?? []).map((id) => `drive.file:${id}`),
+      ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+      recipientUserId: context.actor.id,
+      outputText: canvas.title,
+    }).catch(() => undefined);
     const view = await kit.change(context, "office.sheet.canvas", made, workbooks, async (_api, workbook) => {
       const first = workbook.getSheets()[0];
       if (first) {

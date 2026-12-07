@@ -38,6 +38,7 @@ import { MAIL_REPOSITORY } from "@open-workspace/mail-server/repository";
 import { REGION_REPOSITORY } from "@open-workspace/region-server/repository";
 import { CHAT_REPOSITORY } from "@open-workspace/chat-server/repository";
 import { COPILOT_REPOSITORY } from "@open-workspace/copilot-server/repository";
+import { AI_FEEDBACK_REPOSITORY } from "@open-workspace/copilot-server/feedback-repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
 import { SETUP_PROBES, SETUP_REPOSITORY, setupProbes } from "@open-workspace/server-core/setup";
@@ -798,6 +799,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(MEETING_SUMMARIES, database.minutes)
     .bind(OFFICE_REPOSITORY, database.office)
     .bind(COPILOT_REPOSITORY, database.copilot)
+    .bind(AI_FEEDBACK_REPOSITORY, database.aiFeedback)
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(SECRETS, secrets)
     .bind(CONFIGURATION, configuration)

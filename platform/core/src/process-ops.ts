@@ -156,6 +156,10 @@ export interface ReleaseReplayScores {
   realSideEffectsExecuted: 0;
   capturedCasesCount: number;
   simulatedCasesCount: number;
+  /** Number of accepted user feedback evaluation cases checked for non-regression (BP69 X.4). */
+  feedbackEvalCasesCount?: number;
+  /** Any accepted user feedback evaluation cases where the candidate release regressed (BP69 X.4). */
+  feedbackEvalRegressions?: ReplayFailingCase[];
   byProcess: ReplayProcessScores[];
 }
 
@@ -192,6 +196,8 @@ export interface RolloutGuardrails {
   minCardConfirmRate?: number;
   maxEscalationRate?: number;
   minDetailOpenRate?: number;
+  // BP69 Requirement X.4/M.5 user feedback guardrail
+  maxBadFeedbackRate?: number;
 }
 
 export interface ReleaseAbConfig {

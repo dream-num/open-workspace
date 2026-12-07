@@ -87,6 +87,13 @@ export const knowledge: ServerModule = {
         p0Criteria: "Never P0; conflicting knowledge facts over overlapping valid time route to the entity type owner or knowledge administrators as P2 review items.",
         description: "Two sources asserted differing values for the same logical knowledge fact over overlapping valid time and await human resolution.",
       },
+      {
+        id: "knowledge.source.review",
+        defaultLevel: "P2",
+        decision: false,
+        p0Criteria: "Never P0; user feedback flagging out-of-date or missing knowledge sources routes to entity type owners or knowledge administrators before model tuning.",
+        description: "User feedback reported that cited knowledge sources may be out of date or incomplete, triggering a Part U validity and conflict check.",
+      },
     ],
     events: [{ type: "knowledge.expertise.changed", version: 1, resource: knowledgeProfile, audience: "actor", flowSubjectRead: true, description: "An employee changed their own expertise suggestions. No names or source text travel in the event.",
       data: { type: "object", required: ["hidden"], properties: { hidden: { type: "boolean" } } } }, { type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
@@ -217,10 +224,14 @@ export const knowledge: ServerModule = {
       "en-US": {
         "knowledge.notify.conflict.title": "Conflicting knowledge facts for {entityType} ({predicate})",
         "knowledge.notify.conflict.body": "{count} sources disagree on {factKey} over overlapping valid time. Review and choose the authoritative value in Admin › Apps › Knowledge.",
+        "knowledge.notify.sourceReview.title": "Knowledge source review requested ({reason})",
+        "knowledge.notify.sourceReview.body": "User feedback flagged {count, plural, one {# knowledge source} other {# knowledge sources}} as {reason} ({conflicts, plural, one {# staleness or conflict finding} other {# staleness or conflict findings}}). Check source validity in Admin › Apps › Knowledge before tuning models.",
       },
       "zh-CN": {
         "knowledge.notify.conflict.title": "{entityType}（{predicate}）存在冲突的知识事实",
         "knowledge.notify.conflict.body": "有 {count} 个来源在重叠的有效时间内对 {factKey} 给出了不同值。请在“管理 › 应用 › 知识”中审核并确认权威值。",
+        "knowledge.notify.sourceReview.title": "知识来源待核查（{reason}）",
+        "knowledge.notify.sourceReview.body": "用户反馈指出 {count} 个知识来源可能存在问题（{reason}，检测到 {conflicts} 处过期或冲突）。请先在“管理 › 应用 › 知识”核查来源有效性，再考虑调整模型。",
       },
     });
     const bitemporal = createBitemporalKnowledge({
@@ -254,6 +265,7 @@ export const knowledge: ServerModule = {
           conflicts: factData.conflicts,
         };
       },
+      flagSourceReview: (workspace, input) => bitemporal.flagSourceReview(workspace, input),
     });
     async function ownProfile(context: ExecutionContext) {
       if (context.actor.kind !== "person" || !memberships) return false;

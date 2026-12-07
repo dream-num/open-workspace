@@ -11,6 +11,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import { imageShapes, type ImageShape, type ModelFeatureDeclaration, type ModelService, type ModelUseDeclaration } from "@open-workspace/server-core/models";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
+import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { OfficeRepository } from "../locale/repository.ts";
 import { capability, command, id, present, query } from "../tools/define.ts";
 import { officeEvents } from "../tools/events.ts";
@@ -111,6 +112,7 @@ export interface GenerationOptions {
   events?: Events;
   blobs?: BlobStorage;
   aiDisclosure?: () => AiDisclosurePort | undefined;
+  aiFeedback?: () => Pick<AiFeedbackPort, "registerOutput"> | undefined;
 }
 
 const outlineView = {
@@ -256,6 +258,17 @@ export function generationTools(options: GenerationOptions): Capability[] {
           fileId: target.id, blockKey: `slides:rev:${revision}`, excerpt, modelUse: DRAFT_USE, generatedAt: new Date().toISOString(), revision,
         }).catch(() => undefined);
       }
+      await options.aiFeedback?.()?.registerOutput({
+        workspace: context.workspace,
+        outputId: target.id,
+        outputKind: "generated_slide",
+        app: "office",
+        useId: DRAFT_USE,
+        knowledgeSources: sources.list.map((s) => `drive.file:${s.id}`),
+        ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+        recipientUserId: context.actor.id,
+        outputText: slides.map((s) => s.title).join("; "),
+      }).catch(() => undefined);
       return { file: await documents.find(owner, target.id) ?? target, revision, slides, ...told };
     }
     const file = { id: randomUUID(), kind: "slide" as const, name: present(input.name)?.trim() || approved.title, parentId: input.folder ?? null };
@@ -270,6 +283,17 @@ export function generationTools(options: GenerationOptions): Capability[] {
         fileId: made.id, blockKey: `slides:rev:${revision}`, excerpt, modelUse: DRAFT_USE, generatedAt: new Date().toISOString(), revision,
       }).catch(() => undefined);
     }
+    await options.aiFeedback?.()?.registerOutput({
+      workspace: context.workspace,
+      outputId: made.id,
+      outputKind: "generated_slide",
+      app: "office",
+      useId: DRAFT_USE,
+      knowledgeSources: sources.list.map((s) => `drive.file:${s.id}`),
+      ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+      recipientUserId: context.actor.id,
+      outputText: slides.map((s) => s.title).join("; "),
+    }).catch(() => undefined);
     return { file: made, revision, slides, ...told };
   });
 
@@ -428,8 +452,20 @@ export function generationTools(options: GenerationOptions): Capability[] {
     }, context);
     const drafted = draftedDocument(answer.output, sampleDoc?.headings);
     if (!drafted) throw new WorkspaceError("unavailable", "The model answered with an empty document. Ask again in other words.");
+    const draftText = docBlocksText(drafted.blocks);
+    await options.aiFeedback?.()?.registerOutput({
+      workspace: context.workspace,
+      outputId: input.id ?? `doc-draft:${context.requestId}`,
+      outputKind: "generated_doc",
+      app: "office",
+      useId: DRAFT_USE,
+      knowledgeSources: sources.list.map((s) => `drive.file:${s.id}`),
+      ...(context.correlationId ? { correlationId: context.correlationId } : {}),
+      recipientUserId: context.actor.id,
+      outputText: draftText,
+    }).catch(() => undefined);
     return {
-      draft: { blocks: drafted.blocks, text: docBlocksText(drafted.blocks) },
+      draft: { blocks: drafted.blocks, text: draftText },
       sources: sources.list.map(({ id: source, name, kind }) => ({ id: source, name, kind })),
       ...(sampleDoc ? { sample: { id: sampleDoc.id, name: sampleDoc.name, kind: sampleDoc.kind, headings: sampleDoc.headings } } : {}),
       ...together(extraNotices, sources.notices, answer.notices),
@@ -1005,6 +1041,7 @@ export function generationTools(options: GenerationOptions): Capability[] {
   const bp28 = bp28Tools({
     models, kit, documents, snapshots: options.snapshots, license,
     configuration: options.configuration, repository: options.repository, events: options.events, blobs: options.blobs,
+    aiFeedback: options.aiFeedback,
   });
   return [outline, generate, draft, docDraft, docSpeak, docSpokenGet, slideNarrate, slideIllustrate, docIllustrate, ...bp28];
 }

@@ -109,3 +109,79 @@ test("signed private revisions identify the original and preserve Slack's micros
     change: "remove", sequence: 101123460, sentAt: 101123, text: "" });
   for (const patch of [{ channel_type: "channel" }, { event_ts: original.ts }, { deleted_ts: "oops" }]) assert.equal(read({ ...deleted, ...patch }), undefined);
 });
+
+test("reaction_added (+1/-1) and interactive ow_feedback block_actions parse as verified feedback events (BP69 X.3)", () => {
+  const { read, deliveryId } = slackConnector("UBOT");
+  const reactionBody = JSON.stringify({
+    type: "event_callback",
+    event_id: "EvReact1",
+    team_id: "T1",
+    event: {
+      type: "reaction_added",
+      user: "UADA",
+      reaction: "-1",
+      item: { type: "message", channel: "C1", ts: "1800000001.000100" },
+    },
+  });
+  const reactionDelivery = { headers: {}, rawBody: reactionBody };
+  assert.equal(slackInstallation(reactionDelivery), "T1");
+  assert.equal(deliveryId(reactionDelivery), "EvReact1");
+  assert.deepEqual(read(reactionDelivery), {
+    kind: "feedback",
+    feedback: {
+      installation: "T1",
+      deliveryId: "EvReact1",
+      conversation: "C1",
+      platformMessageId: "1800000001.000100",
+      speaker: { platform: "slack", workspace: "T1", user: "UADA" },
+      verdict: "bad",
+      rawReaction: "-1",
+    },
+  });
+
+  const blockPayload = JSON.stringify({
+    type: "block_actions",
+    trigger_id: "trig-fb-1",
+    team: { id: "T1" },
+    user: { id: "UADA", team_id: "T1" },
+    channel: { id: "C1" },
+    message: { ts: "1800000001.000100" },
+    actions: [{ block_id: "ow_feedback", action_id: "ow_feedback_good", value: "good", action_ts: "1800000002.000001" }],
+  });
+  const interactiveDelivery = {
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    rawBody: `payload=${encodeURIComponent(blockPayload)}`,
+  };
+  assert.equal(slackInstallation(interactiveDelivery), "T1");
+  assert.equal(deliveryId(interactiveDelivery), "block_actions:trig-fb-1");
+  assert.deepEqual(read(interactiveDelivery), {
+    kind: "feedback",
+    feedback: {
+      installation: "T1",
+      deliveryId: "block_actions:trig-fb-1",
+      conversation: "C1",
+      platformMessageId: "1800000001.000100",
+      speaker: { platform: "slack", workspace: "T1", user: "UADA" },
+      verdict: "good",
+      rawReaction: "ow_feedback_good",
+    },
+  });
+
+  // Externally shared channels must be ignored on block_actions (matching reaction_added & app_mention).
+  const sharedChannelPayload = JSON.stringify({
+    ...JSON.parse(blockPayload),
+    channel: { id: "CEXT", is_ext_shared: true },
+  });
+  assert.deepEqual(
+    read({ headers: { "content-type": "application/x-www-form-urlencoded" }, rawBody: `payload=${encodeURIComponent(sharedChannelPayload)}` }),
+    { kind: "ignored", reason: "outside_installation" },
+  );
+  const sharedEnvelopePayload = JSON.stringify({
+    ...JSON.parse(blockPayload),
+    is_ext_shared_channel: true,
+  });
+  assert.deepEqual(
+    read({ headers: { "content-type": "application/x-www-form-urlencoded" }, rawBody: `payload=${encodeURIComponent(sharedEnvelopePayload)}` }),
+    { kind: "ignored", reason: "outside_installation" },
+  );
+});

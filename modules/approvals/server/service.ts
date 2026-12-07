@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import {
   APPROVAL_REQUEST_RESOURCE,
   APPROVAL_TEMPLATE_RESOURCE,
+  approvalFormFieldsOf,
   approvalsEvents,
   approvalStarterTemplates,
   defaultSpecialCases,
   defaultTimeoutConfig,
   normalizeSpecialCases,
   validateAndComputeFormValues,
+  validateApprovalFormStructure,
   type ApprovalAgentDelegationView,
   type ApprovalAttachment,
   type ApprovalChainSpec,
@@ -478,8 +480,17 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     await assertCanManageTemplate(context, scopeDeptId);
     const name = input.name.trim();
     if (!name) throw new WorkspaceError("invalid_input", "Template name is required.");
-    if (!input.formSchema?.fields?.length) {
-      throw new WorkspaceError("invalid_input", "Template formSchema must define at least one field.");
+    const effectiveFields = input.formSchema ? approvalFormFieldsOf(input.formSchema) : [];
+    if (!effectiveFields.length) {
+      throw new WorkspaceError("invalid_input", "Template formSchema must define at least one field or question.");
+    }
+    const normalizedFormSchema: ApprovalFormSchema = {
+      ...input.formSchema,
+      fields: effectiveFields,
+    };
+    const formStructureIssues = validateApprovalFormStructure(normalizedFormSchema);
+    if (formStructureIssues.length) {
+      throw new WorkspaceError("invalid_input", formStructureIssues.map((i) => i.message).join(" "));
     }
     if (!input.chainSpec?.nodes?.length) {
       throw new WorkspaceError("invalid_input", "Template chainSpec must define at least one approval node.");
@@ -515,7 +526,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       scopeDepartmentId: scopeDeptId,
       departmentOverrides: input.departmentOverrides ?? [],
       submitterAudience: input.submitterAudience ?? { kind: "everyone" },
-      formSchema: input.formSchema,
+      formSchema: normalizedFormSchema,
       chainSpec: input.chainSpec,
       specialCases,
       timeoutConfig: specialCases.timeouts,
@@ -625,6 +636,19 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     const shouldPublish = input.publish === true || (input.publish === undefined && existing.status === "published");
     const nextVersion = shouldPublish ? maxVersion + 1 : existing.activeVersion;
 
+    let nextFormSchema = existing.formSchema;
+    if (input.formSchema) {
+      const effectiveFields = approvalFormFieldsOf(input.formSchema);
+      if (!effectiveFields.length) {
+        throw new WorkspaceError("invalid_input", "Template formSchema must define at least one field or question.");
+      }
+      nextFormSchema = { ...input.formSchema, fields: effectiveFields };
+      const structureIssues = validateApprovalFormStructure(nextFormSchema);
+      if (structureIssues.length) {
+        throw new WorkspaceError("invalid_input", structureIssues.map((i) => i.message).join(" "));
+      }
+    }
+
     const updated: StoredApprovalTemplate = {
       ...existing,
       name: input.name?.trim() || existing.name,
@@ -634,7 +658,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       activeVersion: nextVersion,
       departmentOverrides: input.departmentOverrides ?? existing.departmentOverrides,
       submitterAudience: input.submitterAudience ?? existing.submitterAudience,
-      formSchema: input.formSchema ?? existing.formSchema,
+      formSchema: nextFormSchema,
       chainSpec: input.chainSpec ?? existing.chainSpec,
       specialCases: mergedSpecial,
       timeoutConfig: mergedSpecial.timeouts,

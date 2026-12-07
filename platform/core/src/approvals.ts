@@ -1,4 +1,38 @@
 import type { EventDefinition } from "./event.ts";
+import {
+  evaluateFormPath,
+  formQuestionTypes,
+  isEmptyAnswer,
+  validateFormStructure,
+  validateQuestionAnswer,
+  type CurrencyAnswer,
+  type FormAnswers,
+  type FormAnswerValue,
+  type FormChoiceOption,
+  type FormLineItemColumn,
+  type FormQuestion,
+  type FormQuestionType,
+  type FormQuestionValidation,
+  type FormSection,
+  type FormTheme,
+  type LineItemsAnswer,
+  type ValidationIssue,
+} from "./forms.ts";
+
+export {
+  evaluateFormPath,
+  formQuestionTypes,
+  validateFormStructure,
+  type FormBranchTarget,
+  type FormChoiceOption,
+  type FormLineItemColumn,
+  type FormQuestion,
+  type FormQuestionType,
+  type FormQuestionValidation,
+  type FormSection,
+  type FormTheme,
+  type ValidationIssue,
+} from "./forms.ts";
 
 /*
  * Open Workspace Approvals Hub, Templates, Chains & DoA Rules (BP55 Step 2; Part B.2–B.4, C.4–C.5).
@@ -44,33 +78,21 @@ export type ApprovalStepStatus = (typeof approvalStepStatuses)[number];
 export const approvalHubViews = ["awaiting_me", "sent", "decided_by_me", "copied_to_me", "all"] as const;
 export type ApprovalHubView = (typeof approvalHubViews)[number];
 
+/**
+ * All 19 shared BP56 form question types plus backward-compatible BP55 legacy aliases
+ * (`short_text`, `single_select`, `multi_select`, `checkbox`, `file`).
+ */
 export const approvalFieldTypes = [
+  ...formQuestionTypes,
   "short_text",
-  "paragraph",
-  "number",
-  "currency",
-  "date",
-  "time",
   "single_select",
   "multi_select",
   "checkbox",
-  "person",
-  "department",
-  "email",
-  "phone",
   "file",
-  "line_items",
 ] as const;
 export type ApprovalFieldType = (typeof approvalFieldTypes)[number];
 
-export interface ApprovalLineItemColumn {
-  id: string;
-  label: string;
-  type: "text" | "number" | "currency" | "date";
-  required?: boolean;
-  min?: number;
-  max?: number;
-}
+export type ApprovalLineItemColumn = FormLineItemColumn;
 
 export interface ApprovalFormField {
   id: string;
@@ -79,13 +101,42 @@ export interface ApprovalFormField {
   required?: boolean;
   description?: string;
   placeholder?: string;
-  options?: string[];
+  /** Supports both legacy `string[]` options and shared BP56 `FormChoiceOption[]` (with conditional branching). */
+  options?: (string | FormChoiceOption)[];
+  allowOther?: boolean;
+  shuffleOptions?: boolean;
   min?: number;
   max?: number;
   currency?: string;
+  currencyCode?: string;
   readOnly?: boolean;
-  /** For `line_items` fields: columns of each line item row. */
+  /** Optional section assignment when using multi-section branched approval forms. */
+  sectionId?: string;
+  order?: number;
+  /** Linear scale settings (BP56 shared form engine). */
+  scaleMin?: number;
+  scaleMax?: number;
+  scaleMinLabel?: string;
+  scaleMaxLabel?: string;
+  /** Rating settings (BP56 shared form engine). */
+  ratingMax?: number;
+  ratingIcon?: "star" | "heart" | "thumb";
+  /** Grid settings (`multiple_choice_grid`, `checkbox_grid`). */
+  gridRows?: { id: string; label: string }[];
+  gridColumns?: { id: string; label: string }[];
+  /** Date/time settings. */
+  includeTime?: boolean;
+  includeYear?: boolean;
+  /** Shared BP56 validation rules (regex, min/max, length, email/url format, grid/file/selection caps). */
+  validation?: FormQuestionValidation;
+  /** For `line_items` fields: columns of each line item row (legacy alias for `lineItemColumns`). */
   columns?: ApprovalLineItemColumn[];
+  /** For `line_items` fields: BP56 column definitions. */
+  lineItemColumns?: FormLineItemColumn[];
+  lineItemQuantityColumn?: string;
+  lineItemUnitPriceColumn?: string;
+  lineItemAmountColumn?: string;
+  lineItemCurrency?: string;
   /** For `line_items` fields: column id whose values sum into `totalFieldId` (server-computed). */
   sumColumnId?: string;
   /** For `line_items` fields: target numeric/currency field id where the server stores the computed total. */
@@ -94,6 +145,12 @@ export interface ApprovalFormField {
 
 export interface ApprovalFormSchema {
   fields: ApprovalFormField[];
+  /** Optional multi-page sections with conditional branching (shared BP56 form engine, Part C.3). */
+  sections?: FormSection[];
+  /** Optional canonical BP56 questions list (accepted interchangeably with `fields`). */
+  questions?: FormQuestion[];
+  /** Optional form presentation theme. */
+  theme?: FormTheme;
   /** Optional field id representing the monetary amount evaluated by DoA limits and amount conditions. */
   amountFieldId?: string;
   /** Optional field id representing the currency code (ISO 4217, e.g. USD, CNY). */
@@ -366,6 +423,9 @@ export interface ApprovalRequestDetail {
   canResubmit: boolean;
   canAddApprover: boolean;
   canComment: boolean;
+  /** Backing Flows engine workflow & live run identifiers (Part B.3). */
+  flowId?: string | null;
+  flowRunId?: string | null;
   createdAt: number;
   updatedAt: number;
   completedAt: number | null;
@@ -478,129 +538,287 @@ export function normalizeSpecialCases(input?: Partial<ApprovalSpecialCasesConfig
   };
 }
 
+/** Maps any approval field type (including legacy aliases) to its canonical BP56 `FormQuestionType`. */
+export function toCanonicalFormQuestionType(type: ApprovalFieldType): FormQuestionType {
+  switch (type) {
+    case "short_text":
+      return "short_answer";
+    case "single_select":
+      return "dropdown";
+    case "multi_select":
+      return "checkboxes";
+    case "file":
+      return "file_upload";
+    case "checkbox":
+      return "short_answer";
+    default:
+      return type;
+  }
+}
+
+/** Normalizes legacy `string[]` or BP56 `FormChoiceOption[]` into canonical `FormChoiceOption[]`. */
+export function normalizeFieldOptions(options?: (string | FormChoiceOption)[]): FormChoiceOption[] | undefined {
+  if (!options?.length) return undefined;
+  return options.map((opt, idx) =>
+    typeof opt === "string"
+      ? { id: `opt_${idx + 1}`, label: opt }
+      : opt,
+  );
+}
+
+/** Returns the effective list of `ApprovalFormField` entries whether the schema used `fields` or BP56 `questions`. */
+export function approvalFormFieldsOf(schema: ApprovalFormSchema): ApprovalFormField[] {
+  if (schema.fields?.length) return schema.fields;
+  if (!schema.questions?.length) return [];
+  return schema.questions.map((q) => ({
+    id: q.id,
+    label: q.title,
+    type: q.type,
+    required: q.required,
+    ...(q.description ? { description: q.description } : {}),
+    ...(q.placeholder ? { placeholder: q.placeholder } : {}),
+    ...(q.readOnly ? { readOnly: q.readOnly } : {}),
+    sectionId: q.sectionId,
+    order: q.order,
+    ...(q.options ? { options: q.options } : {}),
+    ...(q.allowOther ? { allowOther: q.allowOther } : {}),
+    ...(q.shuffleOptions ? { shuffleOptions: q.shuffleOptions } : {}),
+    ...(q.scaleMin !== undefined ? { scaleMin: q.scaleMin } : {}),
+    ...(q.scaleMax !== undefined ? { scaleMax: q.scaleMax } : {}),
+    ...(q.scaleMinLabel ? { scaleMinLabel: q.scaleMinLabel } : {}),
+    ...(q.scaleMaxLabel ? { scaleMaxLabel: q.scaleMaxLabel } : {}),
+    ...(q.ratingMax !== undefined ? { ratingMax: q.ratingMax } : {}),
+    ...(q.ratingIcon ? { ratingIcon: q.ratingIcon } : {}),
+    ...(q.gridRows ? { gridRows: q.gridRows } : {}),
+    ...(q.gridColumns ? { gridColumns: q.gridColumns } : {}),
+    ...(q.includeTime !== undefined ? { includeTime: q.includeTime } : {}),
+    ...(q.includeYear !== undefined ? { includeYear: q.includeYear } : {}),
+    ...(q.currencyCode ? { currency: q.currencyCode, currencyCode: q.currencyCode } : {}),
+    ...(q.lineItemColumns ? { columns: q.lineItemColumns, lineItemColumns: q.lineItemColumns } : {}),
+    ...(q.lineItemQuantityColumn ? { lineItemQuantityColumn: q.lineItemQuantityColumn } : {}),
+    ...(q.lineItemUnitPriceColumn ? { lineItemUnitPriceColumn: q.lineItemUnitPriceColumn } : {}),
+    ...(q.lineItemAmountColumn ? { lineItemAmountColumn: q.lineItemAmountColumn, sumColumnId: q.lineItemAmountColumn } : {}),
+    ...(q.lineItemCurrency ? { lineItemCurrency: q.lineItemCurrency } : {}),
+    ...(q.validation ? { validation: q.validation, ...(q.validation.min !== undefined ? { min: q.validation.min } : {}), ...(q.validation.max !== undefined ? { max: q.validation.max } : {}) } : {}),
+  }));
+}
+
+/** Converts an `ApprovalFormSchema` into the canonical shared BP56 `{ sections, questions, theme }` representation. */
+export function toSharedFormDefinition(
+  schema: ApprovalFormSchema,
+): { sections: FormSection[]; questions: FormQuestion[]; theme?: FormTheme } {
+  const sections: FormSection[] = schema.sections?.length
+    ? schema.sections
+    : [{ id: "sec-default", title: "", order: 0, nextAction: { kind: "submit" } }];
+  const defaultSectionId = sections[0].id;
+
+  if (schema.questions?.length && !schema.fields?.length) {
+    return {
+      sections,
+      questions: schema.questions,
+      ...(schema.theme ? { theme: schema.theme } : {}),
+    };
+  }
+
+  const fields = approvalFormFieldsOf(schema);
+  const questions: FormQuestion[] = fields.map((field, idx) => {
+    const mergedValidation: FormQuestionValidation | undefined =
+      field.validation || field.min !== undefined || field.max !== undefined
+        ? {
+            ...field.validation,
+            ...(field.min !== undefined && field.validation?.min === undefined ? { min: field.min } : {}),
+            ...(field.max !== undefined && field.validation?.max === undefined ? { max: field.max } : {}),
+          }
+        : undefined;
+    const lineItemColumns = field.lineItemColumns ?? field.columns;
+    const amountCol = field.lineItemAmountColumn ?? field.sumColumnId;
+    return {
+      id: field.id,
+      sectionId: field.sectionId ?? defaultSectionId,
+      order: field.order ?? idx,
+      type: toCanonicalFormQuestionType(field.type),
+      title: field.label,
+      ...(field.description ? { description: field.description } : {}),
+      ...(field.placeholder ? { placeholder: field.placeholder } : {}),
+      ...(field.readOnly ? { readOnly: field.readOnly } : {}),
+      required: Boolean(field.required),
+      ...(field.options?.length ? { options: normalizeFieldOptions(field.options) } : {}),
+      ...(field.allowOther ? { allowOther: field.allowOther } : {}),
+      ...(field.shuffleOptions ? { shuffleOptions: field.shuffleOptions } : {}),
+      ...(field.scaleMin !== undefined ? { scaleMin: field.scaleMin } : {}),
+      ...(field.scaleMax !== undefined ? { scaleMax: field.scaleMax } : {}),
+      ...(field.scaleMinLabel ? { scaleMinLabel: field.scaleMinLabel } : {}),
+      ...(field.scaleMaxLabel ? { scaleMaxLabel: field.scaleMaxLabel } : {}),
+      ...(field.ratingMax !== undefined ? { ratingMax: field.ratingMax } : {}),
+      ...(field.ratingIcon ? { ratingIcon: field.ratingIcon } : {}),
+      ...(field.gridRows ? { gridRows: field.gridRows } : {}),
+      ...(field.gridColumns ? { gridColumns: field.gridColumns } : {}),
+      ...(field.includeTime !== undefined ? { includeTime: field.includeTime } : {}),
+      ...(field.includeYear !== undefined ? { includeYear: field.includeYear } : {}),
+      ...(field.currencyCode || field.currency ? { currencyCode: field.currencyCode ?? field.currency } : {}),
+      ...(lineItemColumns ? { lineItemColumns } : {}),
+      ...(field.lineItemQuantityColumn ? { lineItemQuantityColumn: field.lineItemQuantityColumn } : {}),
+      ...(field.lineItemUnitPriceColumn ? { lineItemUnitPriceColumn: field.lineItemUnitPriceColumn } : {}),
+      ...(amountCol ? { lineItemAmountColumn: amountCol } : {}),
+      ...(field.lineItemCurrency ? { lineItemCurrency: field.lineItemCurrency } : {}),
+      ...(mergedValidation ? { validation: mergedValidation } : {}),
+    };
+  });
+
+  return {
+    sections,
+    questions,
+    ...(schema.theme ? { theme: schema.theme } : {}),
+  };
+}
+
+/** Validates an approval form schema's structure (sections, branch targets, safe regex patterns, duplicate IDs, URLs). */
+export function validateApprovalFormStructure(schema: ApprovalFormSchema): ValidationIssue[] {
+  const shared = toSharedFormDefinition(schema);
+  return validateFormStructure(shared);
+}
+
 /**
- * Server-side form validation and computed total enforcement.
- * For any `line_items` field declaring `sumColumnId` and `totalFieldId`, the server ALWAYS recomputes the total
- * from the line item rows so clients cannot forge totals to bypass DoA or amount routing rules.
+ * Server-side form validation and computed total enforcement powered by the shared 19-question-type
+ * form engine (`@open-workspace/core/forms`, Part C.3).
+ * - Evaluates multi-section conditional branching (`evaluateFormPath`) when sections are declared.
+ * - Validates all 19 question types + legacy approval aliases through the shared `validateQuestionAnswer`.
+ * - Always recomputes `line_items` totals on the server so clients cannot forge totals to bypass DoA rules.
  */
 export function validateAndComputeFormValues(
   schema: ApprovalFormSchema,
   rawValues: Record<string, unknown>,
-): { values: Record<string, unknown>; errors: string[]; amount?: number; currency?: string } {
+): { values: Record<string, unknown>; errors: string[]; amount?: number; currency?: string; visitedSectionIds?: string[] } {
   const values: Record<string, unknown> = { ...(rawValues ?? {}) };
   const errors: string[] = [];
+  const fields = approvalFormFieldsOf(schema);
+  const shared = toSharedFormDefinition(schema);
+  const questionById = new Map(shared.questions.map((q) => [q.id, q]));
+  const hasMultiSections = Boolean(schema.sections && schema.sections.length > 1);
 
-  for (const field of schema.fields) {
-    if (field.type === "line_items") {
-      const rawRows = values[field.id];
-      const rows = Array.isArray(rawRows) ? rawRows : [];
-      if (field.required && rows.length === 0) {
-        errors.push(`Field "${field.label}" requires at least one line item.`);
-      }
-      const normalizedRows: Record<string, unknown>[] = [];
-      let sum = 0;
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
-        if (!row || typeof row !== "object" || Array.isArray(row)) {
-          errors.push(`Field "${field.label}" row ${i + 1} must be an object.`);
-          continue;
-        }
-        const obj = row as Record<string, unknown>;
-        const clean: Record<string, unknown> = {};
-        for (const col of field.columns ?? []) {
-          const cell = obj[col.id];
-          if (col.required && (cell === undefined || cell === null || String(cell).trim() === "")) {
-            errors.push(`Field "${field.label}" row ${i + 1} requires "${col.label}".`);
-          }
-          if (cell !== undefined && cell !== null && cell !== "") {
-            if (col.type === "number" || col.type === "currency") {
-              const num = typeof cell === "number" ? cell : Number(cell);
-              if (!Number.isFinite(num)) {
-                errors.push(`Field "${field.label}" row ${i + 1} "${col.label}" must be a valid number.`);
-              } else {
-                if (col.type === "currency" && num < 0 && (col.min === undefined || col.min >= 0)) {
-                  errors.push(`Field "${field.label}" row ${i + 1} "${col.label}" must not be negative.`);
-                }
-                if (col.min !== undefined && num < col.min) {
-                  errors.push(`Field "${field.label}" row ${i + 1} "${col.label}" must be at least ${col.min}.`);
-                }
-                if (col.max !== undefined && num > col.max) {
-                  errors.push(`Field "${field.label}" row ${i + 1} "${col.label}" must be at most ${col.max}.`);
-                }
-                clean[col.id] = num;
-                if (field.sumColumnId === col.id) sum += num;
-              }
-            } else {
-              clean[col.id] = String(cell);
-            }
-          }
-        }
-        normalizedRows.push(clean);
-      }
-      values[field.id] = normalizedRows;
-      if (field.totalFieldId && field.sumColumnId) {
-        // Server always overwrites the computed total field from validated line items (rounded to 2 decimal places).
-        values[field.totalFieldId] = Math.round(sum * 100) / 100;
+  // 1. Evaluate multi-section conditional branching via the shared BP56 path simulator.
+  const path = evaluateFormPath(shared, values as FormAnswers);
+  if (path.cycleDetected) {
+    errors.push("Form section branching contains a cycle.");
+  }
+  const reachable = new Set(path.reachableQuestionIds);
+
+  // If a line_items field is reachable, its computed totalFieldId is also reachable.
+  const totalTargetIds = new Set<string>();
+  for (const field of fields) {
+    if (field.type === "line_items" && field.totalFieldId) {
+      totalTargetIds.add(field.totalFieldId);
+      if (reachable.has(field.id)) reachable.add(field.totalFieldId);
+    }
+  }
+
+  // Refuse non-empty answers on skipped/unreachable sections in branched approval forms.
+  if (hasMultiSections) {
+    for (const field of fields) {
+      if (reachable.has(field.id) || totalTargetIds.has(field.id)) continue;
+      if (!isEmptyAnswer(values[field.id] as FormAnswerValue | undefined)) {
+        errors.push(`Field "${field.label}" belongs to a skipped section and cannot be submitted on this branch path.`);
       }
     }
   }
 
-  for (const field of schema.fields) {
-    if (field.type === "line_items") continue;
-    const val = values[field.id];
-    const empty = val === undefined || val === null || val === "" || (Array.isArray(val) && val.length === 0);
-    if (field.required && empty) {
-      errors.push(`Field "${field.label}" is required.`);
+  // 2. Validate `line_items` fields first through the shared validator and overwrite server-computed totals.
+  for (const field of fields) {
+    if (field.type !== "line_items" || !reachable.has(field.id)) continue;
+    const question = questionById.get(field.id);
+    if (!question) continue;
+    const rawVal = values[field.id];
+    const wasArrayInput = Array.isArray(rawVal);
+    const { value, issues } = validateQuestionAnswer(question, rawVal as FormAnswerValue | undefined);
+    for (const issue of issues) errors.push(issue.message);
+    if (value && typeof value === "object" && "rows" in value) {
+      const li = value as LineItemsAnswer;
+      // Preserve legacy array shape when caller passed an array for a legacy `columns` field; keep `{ rows, total }` otherwise.
+      values[field.id] = wasArrayInput && field.columns && !field.lineItemColumns ? li.rows : li;
+      if (field.totalFieldId && (field.sumColumnId || field.lineItemAmountColumn || (field.lineItemQuantityColumn && field.lineItemUnitPriceColumn))) {
+        values[field.totalFieldId] = li.total;
+      }
+    } else if (wasArrayInput) {
+      values[field.id] = [];
+      if (field.totalFieldId && (field.sumColumnId || field.lineItemAmountColumn)) {
+        values[field.totalFieldId] = 0;
+      }
+    }
+  }
+
+  // 3. Validate every remaining reachable field via the shared 19-question-type validator.
+  for (const field of fields) {
+    if (field.type === "line_items" || !reachable.has(field.id)) continue;
+    const rawVal = values[field.id];
+
+    // Legacy single boolean checkbox field (distinct from BP56 multi-select `checkboxes`).
+    if (field.type === "checkbox") {
+      if (rawVal === undefined || rawVal === null || rawVal === "") {
+        if (field.required) errors.push(`Field "${field.label}" is required.`);
+      } else {
+        values[field.id] = Boolean(rawVal);
+      }
       continue;
     }
-    if (empty) continue;
-    if (field.type === "number" || field.type === "currency") {
-      const num = typeof val === "number" ? val : Number(val);
-      if (!Number.isFinite(num)) {
-        errors.push(`Field "${field.label}" must be a valid number.`);
+
+    // Legacy `file` field accepts either a plain file ID string OR BP56 `FileUploadAnswerItem[]`.
+    if (field.type === "file" && typeof rawVal === "string") {
+      const trimmed = rawVal.trim();
+      if (!trimmed) {
+        if (field.required) errors.push(`Field "${field.label}" is required.`);
       } else {
-        if (field.type === "currency" && num < 0 && (field.min === undefined || field.min >= 0)) {
-          errors.push(`Field "${field.label}" must not be negative.`);
-        }
-        if (field.min !== undefined && num < field.min) errors.push(`Field "${field.label}" must be at least ${field.min}.`);
-        if (field.max !== undefined && num > field.max) errors.push(`Field "${field.label}" must be at most ${field.max}.`);
-        values[field.id] = num;
+        values[field.id] = trimmed;
       }
-    } else if (field.type === "single_select" && field.options?.length) {
-      if (!field.options.includes(String(val))) {
-        errors.push(`Field "${field.label}" must be one of: ${field.options.join(", ")}.`);
-      }
-    } else if (field.type === "multi_select" && field.options?.length) {
-      const list = Array.isArray(val) ? val.map(String) : [String(val)];
-      for (const item of list) {
-        if (!field.options.includes(item)) {
-          errors.push(`Field "${field.label}" option "${item}" is not allowed.`);
-        }
-      }
-      values[field.id] = list;
-    } else if (field.type === "checkbox") {
-      values[field.id] = Boolean(val);
-    } else if (field.type === "email") {
-      const text = String(val).trim();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) {
-        errors.push(`Field "${field.label}" must be a valid email address.`);
-      }
-      values[field.id] = text;
+      continue;
+    }
+
+    const question = questionById.get(field.id);
+    if (!question) continue;
+
+    // Enforce non-negative currency default when min is omitted or >= 0 (matches BP55 DoA safety invariant).
+    const effectiveQuestion: FormQuestion =
+      question.type === "currency" && (question.validation?.min === undefined)
+        ? { ...question, validation: { ...question.validation, min: 0 } }
+        : question;
+
+    const { value, issues } = validateQuestionAnswer(effectiveQuestion, rawVal as FormAnswerValue | undefined);
+    for (const issue of issues) errors.push(issue.message);
+    if (value === null) continue;
+
+    if (field.type === "currency" && (typeof rawVal === "number" || typeof rawVal === "string")) {
+      // Preserve primitive numeric value for legacy approval templates & numeric conditions.
+      values[field.id] = (value as CurrencyAnswer).amount;
+    } else {
+      values[field.id] = value;
     }
   }
 
   let amount: number | undefined;
+  let amountCurrency: string | undefined;
   if (schema.amountFieldId) {
     const rawAmount = values[schema.amountFieldId];
     if (typeof rawAmount === "number" && Number.isFinite(rawAmount)) {
       amount = rawAmount;
+    } else if (rawAmount && typeof rawAmount === "object" && "amount" in rawAmount) {
+      const parsed = Number((rawAmount as CurrencyAnswer).amount);
+      if (Number.isFinite(parsed)) amount = parsed;
+      if (typeof (rawAmount as CurrencyAnswer).currency === "string") {
+        amountCurrency = (rawAmount as CurrencyAnswer).currency.trim();
+      }
+    } else if (rawAmount && typeof rawAmount === "object" && "total" in rawAmount) {
+      const parsed = Number((rawAmount as LineItemsAnswer).total);
+      if (Number.isFinite(parsed)) amount = parsed;
+      if (typeof (rawAmount as LineItemsAnswer).currency === "string") {
+        amountCurrency = (rawAmount as LineItemsAnswer).currency?.trim();
+      }
     } else if (rawAmount !== undefined && rawAmount !== null && rawAmount !== "") {
       const parsed = Number(rawAmount);
       if (Number.isFinite(parsed)) amount = parsed;
     }
     if (amount !== undefined && amount < 0) {
-      const amountField = schema.fields.find((f) => f.id === schema.amountFieldId);
-      if (!amountField || amountField.min === undefined || amountField.min >= 0) {
+      const amountField = fields.find((f) => f.id === schema.amountFieldId);
+      const minBound = amountField?.validation?.min ?? amountField?.min;
+      if (!amountField || minBound === undefined || minBound >= 0) {
         const msg = `Field "${amountField?.label ?? schema.amountFieldId}" must not be negative.`;
         if (!errors.includes(msg)) errors.push(msg);
       }
@@ -608,10 +826,17 @@ export function validateAndComputeFormValues(
   }
   const currency =
     (schema.currencyFieldId && typeof values[schema.currencyFieldId] === "string" && String(values[schema.currencyFieldId]).trim()) ||
+    amountCurrency ||
     schema.defaultCurrency ||
     "USD";
 
-  return { values, errors, ...(amount !== undefined ? { amount } : {}), currency };
+  return {
+    values,
+    errors,
+    ...(amount !== undefined ? { amount } : {}),
+    currency,
+    ...(hasMultiSections ? { visitedSectionIds: path.visitedSectionIds } : {}),
+  };
 }
 
 /** Maximum nesting depth allowed when evaluating approval condition trees and branch chains. */
@@ -619,6 +844,10 @@ export const MAX_APPROVAL_CHAIN_DEPTH = 16;
 
 function toStrictFiniteNumber(value: unknown): number | undefined {
   if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if (value && typeof value === "object") {
+    if ("amount" in value) return toStrictFiniteNumber((value as CurrencyAnswer).amount);
+    if ("total" in value) return toStrictFiniteNumber((value as LineItemsAnswer).total);
+  }
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (trimmed === "") return undefined;

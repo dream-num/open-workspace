@@ -68,6 +68,7 @@ import {
   type MinimumGroupSizeService,
 } from "@open-workspace/server-core/privacy";
 import type { RetentionPort } from "@open-workspace/server-core/retention";
+import type { OrganizationSkillSnapshot, Skills as SkillsPort } from "@open-workspace/server-core/skills";
 import type { DeclaredUse } from "./calls.ts";
 import { serves } from "./catalog.ts";
 import { deidentifyText, type DeidentificationContext } from "./learning-deidentify.ts";
@@ -211,6 +212,7 @@ export interface ProcessOpsOptions {
   capturePort?: LearningCapturePort;
   attentionMetrics?: () => AttentionMetricsPort | undefined;
   emergencyStop?: () => EmergencyStopPort | undefined;
+  skills?: () => SkillsPort | undefined;
   declaredUses: ReadonlyMap<string, DeclaredUse>;
   evaluateModel?: (ref: ModelRefContract, input: GenerateInput, context: ExecutionContext) => Promise<GenerateResult>;
   softwareVersion?: string;
@@ -498,6 +500,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     capturePort,
     attentionMetrics,
     emergencyStop,
+    skills: skillsPortGetter,
     declaredUses,
     evaluateModel,
   } = options;
@@ -670,12 +673,74 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     await events?.publish(context, type, data, subject ? { subject } : undefined);
   };
 
-  /** Captures a whole-organization AI configuration snapshot for M.3 releases. */
+  const ATTENTION_POLICY_KEYS = {
+    p0DailyCap: "notifications.attention.p0DailyCap",
+    p0EscalationMinutes: "notifications.attention.p0EscalationMinutes",
+    cardCollapseSeconds: "notifications.attention.cardCollapseSeconds",
+  } as const;
+
+  const PENDING_CHANGE_POLICY_KEYS = {
+    ownRequests: "copilot.pendingChanges.ownRequests",
+    autonomous: "copilot.pendingChanges.autonomous",
+    detailDeleteCells: "copilot.pendingChanges.detailDeleteCells",
+    detailDeleteParagraphs: "copilot.pendingChanges.detailDeleteParagraphs",
+  } as const;
+
+  const SECRETARY_RULE_KEYS = {
+    agentWakeMinutes: "copilot.agentWakeMinutes",
+    agentWakeMinMinutes: "copilot.agentWakeMinMinutes",
+    agentWakeConcurrency: "copilot.agentWakeConcurrency",
+    agentWakeSchedule: "copilot.agentWakeSchedule",
+    agentDailyBudget: "copilot.agentDailyBudget",
+    agentAutonomy: "copilot.agentAutonomy",
+    agentProactive: "copilot.agentProactive",
+    agentMemory: "copilot.agentMemory",
+    agentExternalActions: "copilot.agentExternalActions",
+    profileName: "copilot.profile.name",
+    profileLanguage: "copilot.profile.language",
+    profileStyle: "copilot.profile.style",
+  } as const;
+
+  const PROMPT_SETTING_KEYS = {
+    "copilot.policy": "copilot.policy",
+    "copilot.profile": "copilot.profile",
+  } as const;
+
+  function parseOrgSkillSnapshot(raw: string): OrganizationSkillSnapshot | undefined {
+    if (!raw.startsWith("{")) return undefined;
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (
+        typeof parsed.id === "string" && parsed.id.length > 0 &&
+        typeof parsed.name === "string" &&
+        typeof parsed.description === "string" &&
+        typeof parsed.instructions === "string"
+      ) {
+        return {
+          id: parsed.id,
+          name: parsed.name,
+          description: parsed.description,
+          instructions: parsed.instructions,
+          ...(parsed.role === "host" || parsed.role === "spaceAgent" ? { role: parsed.role } : {}),
+          ...(parsed.roleDefault === true ? { roleDefault: true } : {}),
+          ...(typeof parsed.publishedFrom === "string" ? { publishedFrom: parsed.publishedFrom } : {}),
+          updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : now(),
+        };
+      }
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+
+  /** Captures a whole-organization AI configuration snapshot for M.3 releases (real policies, secretary rules, prompts & published org skills). */
   async function captureCurrentConfig(workspace: string): Promise<AiReleaseConfigSnapshot> {
-    const [roleList, useRows, taskRows] = await Promise.all([
+    const [roleList, useRows, taskRows, agentWorkFeature, orgSkills] = await Promise.all([
       rolesPort.listRoles(workspace),
       modelsRepository.uses(workspace),
       repository.listTasks(workspace),
+      modelsRepository.feature(workspace, "copilot.agentWork").catch(() => undefined),
+      skillsPortGetter?.()?.listOrganizationSkills?.(workspace).catch(() => [] as OrganizationSkillSnapshot[]) ?? Promise.resolve([] as OrganizationSkillSnapshot[]),
     ]);
     const roles: Record<string, { model: ModelRefContract; fallback?: ModelRefContract }> = {};
     for (const r of roleList) {
@@ -711,23 +776,46 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       }
     }
     const places = placesOf(workspace);
-    const [ownReq, autoReq, wakeMin] = await Promise.all([
-      configuration.value<string>("copilot.pendingChanges.ownRequests", places).catch(() => undefined),
-      configuration.value<string>("copilot.pendingChanges.autonomous", places).catch(() => undefined),
-      configuration.value<number>("copilot.agentWakeMinutes", places).catch(() => undefined),
+    const readSettingMap = async (map: Record<string, string>): Promise<Record<string, unknown>> => {
+      const entries = await Promise.all(
+        Object.entries(map).map(async ([field, key]) => {
+          if (!configuration.definition(key)) return [field, undefined] as const;
+          const val: unknown = await configuration.value(key, places).catch(() => undefined);
+          return [field, val] as const;
+        }),
+      );
+      const out: Record<string, unknown> = {};
+      for (const [field, val] of entries) {
+        if (val !== undefined) out[field] = val;
+      }
+      return out;
+    };
+    const [attentionPolicy, pendingChangePolicy, secretaryRules, promptValues] = await Promise.all([
+      readSettingMap(ATTENTION_POLICY_KEYS),
+      readSettingMap(PENDING_CHANGE_POLICY_KEYS),
+      readSettingMap(SECRETARY_RULE_KEYS),
+      readSettingMap(PROMPT_SETTING_KEYS),
     ]);
+    if (agentWorkFeature) {
+      secretaryRules.agentWorkEnabled = agentWorkFeature.enabled;
+    }
+    const prompts: Record<string, string> = {};
+    for (const [k, v] of Object.entries(promptValues)) {
+      if (typeof v === "string" && v.length > 0) prompts[k] = v;
+    }
+    const skills: Record<string, string> = {};
+    for (const skill of orgSkills) {
+      skills[skill.id] = JSON.stringify(skill);
+    }
     return {
       roles,
       useOverrides,
       taskOverrides,
-      skills: {},
-      prompts: {},
-      secretaryRules: { ...(wakeMin !== undefined ? { agentWakeMinutes: wakeMin } : {}) },
-      pendingChangePolicy: {
-        ...(ownReq !== undefined ? { ownRequests: ownReq } : {}),
-        ...(autoReq !== undefined ? { autonomous: autoReq } : {}),
-      },
-      attentionPolicy: {},
+      skills,
+      prompts,
+      secretaryRules,
+      pendingChangePolicy,
+      attentionPolicy,
       softwareVersion,
     };
   }
@@ -808,10 +896,16 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
   };
 
   /**
-   * Reconciles Part R role bindings, use overrides, and task overrides from a release snapshot
-   * upon promotion or rollback (including clearing removed roles/overrides — Finding #7).
+   * Reconciles ALL captured AI configuration parts (roles, use overrides, task overrides, attentionPolicy,
+   * pendingChangePolicy, secretaryRules, prompts, and organization-published skills) upon promotion or
+   * 1-step rollback (Part M.3).
    */
-  async function syncRoleBindingsFromRelease(workspace: string, release: AiReleaseRecord, actorId: string) {
+  async function syncRoleBindingsFromRelease(
+    workspace: string,
+    release: AiReleaseRecord,
+    actorId: string,
+    context?: ExecutionContext,
+  ) {
     const [existingRoles, existingUses, existingTasks] = await Promise.all([
       modelsRepository.roles(workspace),
       modelsRepository.uses(workspace),
@@ -905,6 +999,97 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
           ...rest
         } = task;
         await repository.putTask({ ...rest, updatedAt: at });
+      }
+    }
+
+    // 4. Reconcile attentionPolicy, pendingChangePolicy, secretaryRules, and setting-backed prompts atomically.
+    const configAt = { organization: workspace };
+    const settingChanges: Array<{ key: string; value?: unknown; expectedVersion: number; actor: string }> = [];
+    const queueSetting = async (key: string, nextValue: unknown, resetIfMissing: boolean) => {
+      const def = configuration.definition(key);
+      if (!def || !def.scopes.includes("organization")) return;
+      const current = await configuration.stored(key, "organization", configAt);
+      if (nextValue === undefined) {
+        if (resetIfMissing && current.value !== undefined) {
+          settingChanges.push({ key, expectedVersion: current.version, actor: actorId });
+        }
+        return;
+      }
+      const matchesDefault = def.default !== undefined && JSON.stringify(nextValue) === JSON.stringify(def.default);
+      if (matchesDefault) {
+        if (current.value !== undefined && JSON.stringify(current.value) !== JSON.stringify(nextValue)) {
+          settingChanges.push({ key, expectedVersion: current.version, actor: actorId });
+        }
+        return;
+      }
+      const curEffective = current.value === undefined ? def.default : current.value;
+      if (JSON.stringify(curEffective) === JSON.stringify(nextValue)) return;
+      settingChanges.push({ key, value: nextValue, expectedVersion: current.version, actor: actorId });
+    };
+
+    const attnSection = release.config.attentionPolicy ?? {};
+    for (const [field, key] of Object.entries(ATTENTION_POLICY_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(attnSection, field)) {
+        await queueSetting(key, attnSection[field], false);
+      }
+    }
+    const pendingSection = release.config.pendingChangePolicy ?? {};
+    for (const [field, key] of Object.entries(PENDING_CHANGE_POLICY_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(pendingSection, field)) {
+        await queueSetting(key, pendingSection[field], false);
+      }
+    }
+    const secSection = release.config.secretaryRules ?? {};
+    for (const [field, key] of Object.entries(SECRETARY_RULE_KEYS)) {
+      if (Object.prototype.hasOwnProperty.call(secSection, field)) {
+        await queueSetting(key, secSection[field], false);
+      }
+    }
+    const promptSection = release.config.prompts ?? {};
+    for (const [field, key] of Object.entries(PROMPT_SETTING_KEYS)) {
+      const val = promptSection[field];
+      await queueSetting(key, typeof val === "string" && val.length > 0 ? val : undefined, true);
+    }
+
+    if (settingChanges.length > 0) {
+      await configuration.changeMany(
+        "organization",
+        configAt,
+        settingChanges as Parameters<ConfigurationService["changeMany"]>[2],
+        context,
+      );
+    }
+
+    // 5. Reconcile `copilot.agentWork` feature flag when captured in secretaryRules.
+    if (typeof secSection.agentWorkEnabled === "boolean") {
+      const agentWorkFeat = await modelsRepository.feature(workspace, "copilot.agentWork").catch(() => undefined);
+      if (agentWorkFeat && agentWorkFeat.enabled !== secSection.agentWorkEnabled) {
+        await modelsRepository.putFeature({
+          ...agentWorkFeat,
+          enabled: secSection.agentWorkEnabled,
+          version: agentWorkFeat.version + 1,
+          changedAt: at,
+          changedBy: actorId,
+        });
+      }
+    }
+
+    // 6. Reconcile organization-published skills when the SKILLS port is wired and entries are snapshot objects.
+    const skillsPort = skillsPortGetter?.();
+    if (skillsPort?.restoreOrganizationSkills) {
+      const skillEntries = Object.values(release.config.skills ?? {});
+      const parsedSkills: OrganizationSkillSnapshot[] = [];
+      let allSnapshots = true;
+      for (const raw of skillEntries) {
+        const parsed = parseOrgSkillSnapshot(raw);
+        if (!parsed) {
+          allSnapshots = false;
+          break;
+        }
+        parsedSkills.push(parsed);
+      }
+      if (allSnapshots) {
+        await skillsPort.restoreOrganizationSkills(workspace, parsedSkills, actorId);
       }
     }
   }
@@ -3281,7 +3466,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
           await store.putReleaseRollout({ ...r, status: "promoted", endedAt: ts });
         }
       });
-      await syncRoleBindingsFromRelease(context.workspace, promoted, context.actor.id);
+      await syncRoleBindingsFromRelease(context.workspace, promoted, context.actor.id, context);
       await writeAudit(context, "models.release.promote", { resource: { workspace: context.workspace, type: "models.release", id: promoted.id } });
       await publishEvent(context, "models.release.promoted", {
         releaseId: promoted.id,
@@ -3359,7 +3544,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         }
       });
       if (restoredRelease) {
-        await syncRoleBindingsFromRelease(context.workspace, restoredRelease, context.actor.id);
+        await syncRoleBindingsFromRelease(context.workspace, restoredRelease, context.actor.id, context);
       }
       await writeAudit(context, "models.release.rollback", { resource: { workspace: context.workspace, type: "models.release", id: updatedRelease.id } });
       await publishEvent(context, "models.release.rolledback", {

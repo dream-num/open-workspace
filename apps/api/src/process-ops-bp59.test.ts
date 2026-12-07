@@ -1794,4 +1794,75 @@ for (const engine of engines) {
         }
       }
     });
+
+  test(`${engine}: Part M.3 full AI configuration release snapshot & one-step atomic rollback`,
+    { skip: needsPostgres(engine), timeout: 90_000 }, async (context) => {
+      const ws = await setupWorkspace(context, engine);
+      const { ada, ok, privateConn } = ws;
+
+      // Publish an organization skill before creating baseline v1 so captureCurrentConfig snapshots real skills too!
+      const personalSkill = await ok<{ id: string }>("copilot.skill.create", {
+        name: "Expense Audit Checklist",
+        description: "Checks receipts and totals before routing",
+        instructions: "Always verify receipt date, vendor, and tax breakdown.",
+      }, ada);
+      const publishedSkill = await ok<{ id: string }>("copilot.skill.publish", { id: personalSkill.id }, ada);
+
+      // Propose and promote baseline v1 capturing real attentionPolicy, pendingChangePolicy, secretaryRules, prompts, skills & roles!
+      const v1 = (await ok<{ release: AiReleaseRecord }>("models.release.propose", { name: "Baseline v1" }, ada)).release;
+      assert.equal(v1.config.attentionPolicy.p0DailyCap, 5, "v1 must capture real notifications.attention.p0DailyCap");
+      assert.equal(v1.config.attentionPolicy.p0EscalationMinutes, 30);
+      assert.equal(v1.config.pendingChangePolicy.ownRequests, "direct", "v1 must capture real copilot.pendingChanges.ownRequests");
+      assert.equal(v1.config.pendingChangePolicy.detailDeleteCells, 50);
+      assert.ok(typeof v1.config.secretaryRules.agentWakeMinutes === "number", "v1 must capture real secretaryRules.agentWakeMinutes");
+      assert.ok(v1.config.skills[publishedSkill.id], "v1 must capture real organization-published skill snapshot");
+      await ok("models.release.replay", { releaseId: v1.id }, ada);
+      await ok("models.release.promote", { releaseId: v1.id }, ada);
+
+      // Propose v2 changing attentionPolicy + pendingChangePolicy + prompts + roles + org skill instructions!
+      const v1SkillSnap = JSON.parse(v1.config.skills[publishedSkill.id]!) as Record<string, unknown>;
+      const v2 = (await ok<{ release: AiReleaseRecord }>("models.release.propose", {
+        name: "Release v2 (policies + role + skill)",
+        changes: {
+          roles: { chat: { model: { connection: privateConn.id, model: "candidate-v2" } } },
+          attentionPolicy: { p0DailyCap: 2, p0EscalationMinutes: 15 },
+          pendingChangePolicy: { ownRequests: "pending", detailDeleteCells: 12 },
+          prompts: { "copilot.policy": "v2 strict verification prompt" },
+          skills: { [publishedSkill.id]: JSON.stringify({ ...v1SkillSnap, instructions: "V2 updated instructions." }) },
+        },
+      }, ada)).release;
+      await ok("models.release.replay", { releaseId: v2.id }, ada);
+      await ok("models.release.promote", { releaseId: v2.id }, ada);
+
+      // Confirm live settings, role, and org skill reflect v2!
+      const getSetting = async (key: string) => {
+        const res = await ok<Array<{ key: string; effective: { value: unknown } }>>("admin.setting.list", { scope: "organization" }, ada);
+        return res.find((s) => s.key === key)?.effective?.value;
+      };
+      assert.equal(await getSetting("notifications.attention.p0DailyCap"), 2);
+      assert.equal(await getSetting("notifications.attention.p0EscalationMinutes"), 15);
+      assert.equal(await getSetting("copilot.pendingChanges.ownRequests"), "pending");
+      assert.equal(await getSetting("copilot.pendingChanges.detailDeleteCells"), 12);
+      assert.equal(await getSetting("copilot.policy"), "v2 strict verification prompt");
+      const rolesV2 = await ok<{ roles: { role: string; model?: { model: string } }[] }>("models.role.list", {}, ada);
+      assert.equal(rolesV2.roles.find((r) => r.role === "chat")?.model?.model, "candidate-v2");
+      const skillV2 = await ok<{ instructions: string }>("copilot.skill.get", { id: publishedSkill.id }, ada);
+      assert.equal(skillV2.instructions, "V2 updated instructions.");
+
+      // One-step rollback of v2 -> restores v1 across attentionPolicy, pendingChangePolicy, prompts, roles AND org skills!
+      const rb = await ok<{ restoredRelease?: AiReleaseRecord }>("models.release.rollback", {
+        releaseId: v2.id,
+        reason: "Restore v1 policies and model role in one step",
+      }, ada);
+      assert.equal(rb.restoredRelease?.id, v1.id);
+      assert.equal(await getSetting("notifications.attention.p0DailyCap"), 5, "Rollback must restore attentionPolicy.p0DailyCap");
+      assert.equal(await getSetting("notifications.attention.p0EscalationMinutes"), 30, "Rollback must restore attentionPolicy.p0EscalationMinutes");
+      assert.equal(await getSetting("copilot.pendingChanges.ownRequests"), "direct", "Rollback must restore pendingChangePolicy.ownRequests");
+      assert.equal(await getSetting("copilot.pendingChanges.detailDeleteCells"), 50, "Rollback must restore pendingChangePolicy.detailDeleteCells");
+      assert.equal(await getSetting("copilot.policy"), undefined, "Rollback must reset prompts copilot.policy back to v1");
+      const rolesAfterRb = await ok<{ roles: { role: string; model?: { model: string } }[] }>("models.role.list", {}, ada);
+      assert.equal(rolesAfterRb.roles.find((r) => r.role === "chat")?.model?.model, "baseline-v1", "Rollback must restore chat role");
+      const skillAfterRb = await ok<{ instructions: string }>("copilot.skill.get", { id: publishedSkill.id }, ada);
+      assert.equal(skillAfterRb.instructions, "Always verify receipt date, vendor, and tax breakdown.", "Rollback must restore org skill instructions");
+    });
 }

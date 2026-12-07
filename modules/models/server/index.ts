@@ -19,6 +19,7 @@ import { ATTENTION_METRICS_PORT, NOTIFICATIONS } from "@open-workspace/server-co
 import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
+import { SKILLS } from "@open-workspace/server-core/skills";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { TASKS } from "@open-workspace/server-core/tasks";
@@ -55,7 +56,7 @@ export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG],
-    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
+    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
     provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT],
     events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents, ...processOpsEvents],
     configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings, ...processOpsSettings], { "zh-CN": settingsZhCN }),
@@ -277,6 +278,7 @@ export const models: ServerModule = {
       capturePort: learning.capturePort,
       attentionMetrics: () => services.find(ATTENTION_METRICS_PORT),
       emergencyStop: () => services.find(EMERGENCY_STOP_PORT),
+      skills: () => services.find(SKILLS),
       declaredUses: uses,
       evaluateModel: (ref, input, caller) => evaluateModelRef!(ref, input, caller),
       ...(now ? { now } : {}),

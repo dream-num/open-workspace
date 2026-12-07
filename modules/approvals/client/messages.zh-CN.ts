@@ -172,7 +172,7 @@ export default {
   "approvals.designer.validationMin": "最小值",
   "approvals.designer.validationMax": "最大值",
   "approvals.designer.validationPattern": "正则校验规则",
-  "approvals.designer.validationPatternPlaceholder": "例如 ^[A-Z]{2}-[0-9]+$",
+  "approvals.designer.validationPatternPlaceholder": "例如 ^[A-Z]+-[0-9]+$",
   "approvals.designer.addField": "添加字段",
   "approvals.designer.amountField": "金额字段（用于 DoA 额度与条件分支）",
   "approvals.designer.none": "无",

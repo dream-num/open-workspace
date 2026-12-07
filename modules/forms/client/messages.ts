@@ -181,7 +181,7 @@ export default {
   "forms.builder.valFormatNone": "None",
   "forms.builder.valFormatUrl": "URL",
   "forms.builder.valPattern": "Regex pattern",
-  "forms.builder.valPatternPlaceholder": "^[A-Z]{2}-[0-9]+$",
+  "forms.builder.valPatternPlaceholder": "^[A-Z]+-[0-9]+$",
   "forms.builder.valPatternMessage": "Custom error message",
   "forms.builder.valMin": "Min value",
   "forms.builder.valMax": "Max value",

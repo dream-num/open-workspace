@@ -185,7 +185,7 @@ export default {
   "forms.builder.valFormatNone": "无",
   "forms.builder.valFormatUrl": "网址",
   "forms.builder.valPattern": "正则表达式",
-  "forms.builder.valPatternPlaceholder": "^[A-Z]{2}-[0-9]+$",
+  "forms.builder.valPatternPlaceholder": "^[A-Z]+-[0-9]+$",
   "forms.builder.valPatternMessage": "自定义错误提示",
   "forms.builder.valMin": "最小值",
   "forms.builder.valMax": "最大值",

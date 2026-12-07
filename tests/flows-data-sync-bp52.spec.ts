@@ -117,7 +117,7 @@ test.describe("BP52 Data Sync in Flows", () => {
       await nodeDialog.getByLabel(/Allowed columns/).fill("id, region, metric, amount");
       await nodeDialog.getByLabel(/BP30 sensitivity label/).selectOption(confLabel!.id);
       await nodeDialog.getByRole("button", { name: "Publish node" }).click();
-      await expect(page.getByText("Quarterly Regional Deals")).toBeVisible();
+      await expect(page.getByText("Quarterly Regional Deals", { exact: true })).toBeVisible();
 
       const adminNodes = await capability<{ nodes: { id: string; name: string }[] }>(request, "automation.datanode.admin.list", {});
       const publishedNode = adminNodes.nodes.find((n) => n.name === "Quarterly Regional Deals");

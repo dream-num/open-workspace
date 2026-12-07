@@ -170,7 +170,7 @@ export default {
   "approvals.designer.validationMin": "Min value",
   "approvals.designer.validationMax": "Max value",
   "approvals.designer.validationPattern": "Regex validation pattern",
-  "approvals.designer.validationPatternPlaceholder": "e.g. ^[A-Z]{2}-[0-9]+$",
+  "approvals.designer.validationPatternPlaceholder": "e.g. ^[A-Z]+-[0-9]+$",
   "approvals.designer.addField": "Add field",
   "approvals.designer.amountField": "Monetary amount field (for DoA & conditions)",
   "approvals.designer.none": "None",

@@ -149,6 +149,7 @@ test("Admin inspects Process Map bottlenecks, AI task participation, 6 measures,
   const pages = await prepareAccounts(browser, "Grace Hopper");
   const [hedy] = pages;
   const importedUserIds: string[] = [];
+  let smallDeptId: string | undefined;
   try {
     const stamp = Date.now().toString(36);
     const existing = await accountsCall<{ userId: string; state: string; role: string }[]>(hedy, "organization.member.list", {});
@@ -170,6 +171,7 @@ test("Admin inspects Process Map bottlenecks, AI task participation, 6 measures,
 
     // Create a small department (1 member -> < 10) to verify Part S.1 suppression on department filter!
     const smallDept = await accountsCall<{ id: string }>(hedy, "organization.department.create", { name: `Boutique Legal ${stamp}` });
+    smallDeptId = smallDept.id;
     if (importedUserIds[0]) {
       await accountsCall(hedy, "organization.member.departments.set", {
         userId: importedUserIds[0],
@@ -273,6 +275,9 @@ test("Admin inspects Process Map bottlenecks, AI task participation, 6 measures,
   } finally {
     for (const userId of importedUserIds) {
       await accountsCall(hedy, "organization.member.remove", { userId }).catch(() => undefined);
+    }
+    if (smallDeptId) {
+      await accountsCall(hedy, "organization.department.archive", { id: smallDeptId }).catch(() => undefined);
     }
     await closeAccounts(pages);
   }

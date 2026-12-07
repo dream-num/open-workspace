@@ -851,7 +851,9 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         itemId: item.id, state: item.state, level: item.level,
       });
 
-      return { item, suppressPush: popupSuppressed || level === "P3", ...(delegatedTo ? { delegatedTo } : {}) };
+      // Diagnostic push tests (`notifications.test`) remain P3 so they never pop up as attention cards,
+      // while still reaching phone push providers so administrators and people can verify receipts (RAT-31).
+      return { item, suppressPush: popupSuppressed || (level === "P3" && kind !== "notifications.test"), ...(delegatedTo ? { delegatedTo } : {}) };
     },
 
     async afterNotify(context, notification, request, created) {

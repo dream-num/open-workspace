@@ -1005,6 +1005,7 @@ export default {
   "flows.webhook.placeholder.replayIdHeader": "X-Delivery-Id",
   "flows.templates.approvals": "审批流程模板",
   "flows.templates.useApprovalStarter": "在审批中配置",
+  "flows.templates.useApprovalStarterNamed": "在审批中配置：{name}",
   "flows.approvalStarter.expense-claim.name": "费用报销",
   "flows.approvalStarter.expense-claim.description": "提交明细费用并自动汇总总额，按金额自动路由至直属主管、财务与 CFO 审批。",
   "flows.approvalStarter.leave-request.name": "请假申请",

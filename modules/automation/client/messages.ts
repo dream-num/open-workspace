@@ -925,6 +925,7 @@ export default {
   "flows.webhook.placeholder.replayIdHeader": "X-Delivery-Id",
   "flows.templates.approvals": "Approval workflows",
   "flows.templates.useApprovalStarter": "Customize in Approvals",
+  "flows.templates.useApprovalStarterNamed": "Customize in Approvals: {name}",
   "flows.approvalStarter.expense-claim.name": "Expense Claim",
   "flows.approvalStarter.expense-claim.description": "Submit itemized expenses with automatic total computation and tiered manager/finance/CFO routing.",
   "flows.approvalStarter.leave-request.name": "Leave Request",

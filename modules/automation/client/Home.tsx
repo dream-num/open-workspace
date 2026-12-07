@@ -130,7 +130,7 @@ export function Discover({ compact }: { compact?: boolean }) {
         return <li key={starter.slug} className="fl-template">
           <h3>{name}</h3>
           <p>{description}</p>
-          <a className="fl-button" href={`#/approvals/templates?starter=${encodeURIComponent(starter.slug)}`} aria-label={t("flows.templates.useNamed", { name })}>
+          <a className="fl-button" href={`#/approvals/templates?starter=${encodeURIComponent(starter.slug)}`} aria-label={t("flows.templates.useApprovalStarterNamed", { name })}>
             {t("flows.templates.useApprovalStarter")}
           </a>
         </li>;

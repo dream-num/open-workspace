@@ -213,7 +213,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Administrators' notices are refused to anyone else; how the organization's own mail leaves is administration (K3).
     "notifications_notice_send", "notifications_notice_list",
     // BP62 Part K: Unified Attention inbox, pacing card, detail panel, snooze/dismiss/mute, and digest (admin sweep/metrics/capalerts follow workspace.mcpAdministration).
-    "notifications_attention_list", "notifications_attention_get", "notifications_attention_nextcard",
+    "notifications_attention_kinds", "notifications_attention_list", "notifications_attention_get", "notifications_attention_nextcard",
     "notifications_attention_present", "notifications_attention_open", "notifications_attention_collapse",
     "notifications_attention_act", "notifications_attention_snooze", "notifications_attention_dismiss",
     "notifications_attention_mutekind", "notifications_attention_preferences_get", "notifications_attention_preferences_update",
@@ -279,8 +279,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_apps_status",
     // The agent at work on its own: its state, its wakes and stop (WA2). Its proposals are requests its person decides (AP3).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",
-    // BP62 Part K.7: spend and queue-load preview for proactive wake cadence changes.
-    "copilot_wake_preview",
+    // BP62 Part K.7: proactive wake cadence settings and spend/queue-load preview.
+    "copilot_wake_get", "copilot_wake_set", "copilot_wake_preview",
     "copilot_agent_voice_get", "copilot_agent_voice_send",
     // My agents (AP4): the person's agents, what each did by task, and undoing an act by its capability's own undo.
     // Appointments (identity.delegation.*) are kept only with accounts, not in a local workspace.

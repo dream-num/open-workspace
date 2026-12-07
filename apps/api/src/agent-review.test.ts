@@ -445,10 +445,14 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(heldByDefault.refused, false, JSON.stringify(heldByDefault.output));
     assert.equal((await ok("office.worktree.list", { id: sheet }, ada) as DocumentWorktree[]).length, 1);
     assert.deepEqual((await ok("office.sheet.read", { id: sheet }, ada)).values, []);
-    // When the organization switches autonomous changes to direct and the document's strict setting is off, the app writes directly to main.
+    // Owner Decision A1: outside apps stay permanently held in worktrees even when `copilot.pendingChanges.autonomous` is set to "direct",
+    // while the person acting directly writes straight to main when the document's strict setting is off.
     await ok("admin.setting.change", { key: "copilot.pendingChanges.autonomous", value: "direct", expectedVersion: 0 }, ada);
-    const written = await tool("office.sheet.write", { id: sheet, rows: [["Desk", 100]] }, assistant.headers);
-    assert.equal(written.refused, false, JSON.stringify(written.output));
+    const stillHeld = await tool("office.sheet.write", { id: sheet, rows: [["HeldAgain", 75]] }, assistant.headers);
+    assert.equal(stillHeld.refused, false, JSON.stringify(stillHeld.output));
+    assert.deepEqual((await ok("office.sheet.read", { id: sheet }, ada)).values, [], "outside app remains held in its worktree under Owner Decision A1");
+    assert.deepEqual((await tool("office.sheet.read", { id: sheet }, assistant.headers)).output.values, [["HeldAgain", 75]]);
+    await ok("office.sheet.write", { id: sheet, rows: [["Desk", 100]] }, ada);
     assert.deepEqual((await ok("office.sheet.read", { id: sheet }, ada)).values, [["Desk", 100]]);
   });
 
@@ -481,7 +485,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal((await capability("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, assistant.headers)).status, 403, "nor does an agent acting for the owner");
     assert.equal((await tool("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, assistant.headers)).refused, true);
     assert.equal((await capability("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, pricing.headers)).status, 403);
-    assert.equal((await capability("office.worktree.open", { id: quote }, assistant.headers)).status, 400, "nothing is held while it is off");
+    assert.equal((await capability("office.worktree.open", { id: quote }, ada)).status, 400, "a person's direct edits are never held while it is off");
     const on = await ok("office.review.update", { id: quote, expectedVersion: 0, enabled: true, reviewers: ["grace"] }, ada) as DocumentReviewSetting;
     assert.deepEqual([on.enabled, on.reviewers, on.version, on.updatedBy], [true, ["grace"], 1, "ada"]);
 
@@ -605,12 +609,16 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const back = await ok("office.worktree.review", { id: quote, worktree: theirs.id, decision: "changes_requested", note: "Rugs are not sold." }, grace) as DocumentWorktree;
     assert.deepEqual([back.state, back.reviewed?.decision, back.reviewed?.note], ["written", "changes_requested", "Rugs are not sold."]);
 
-    // Turning the setting off keeps the worktrees and merges none (AGP-052); an agent's next change is the main document's.
+    // Turning the setting off keeps the worktrees and merges none (AGP-052); under Owner Decision A1 a service account's
+    // change still lands in its worktree while worktrees are offered, whereas a person writes directly to the main document.
     const turnedOff = await ok("office.review.update", { id: quote, expectedVersion: 1, enabled: false }, ada) as DocumentReviewSetting;
     assert.deepEqual([turnedOff.enabled, turnedOff.version], [false, 2]);
     assert.deepEqual((await listed(ada)).map((entry) => entry.state).sort(), ["merged", "written", "written", "written", "written"]);
     assert.doesNotMatch(await content(ada), /Rug|Late|Mat/);
-    await ok(...write("Direct 5", "A8"), pricing.headers);
+    await ok(...write("HeldService 5", "A8"), pricing.headers);
+    assert.doesNotMatch(await content(ada), /HeldService 5/);
+    assert.match(await content(pricing.headers), /HeldService 5/);
+    await ok(...write("Direct 5", "A8"), ada);
     assert.match(await content(ada), /Direct 5/);
     const gone = await ok("office.worktree.discard", { id: quote, worktree: theirs.id }, grace) as DocumentWorktree;
     assert.deepEqual([gone.state, gone.discarded?.by.id], ["discarded", "grace"]);

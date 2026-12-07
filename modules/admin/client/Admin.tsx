@@ -576,8 +576,10 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const here = (entry: { id: string; href: string }) => !words && (entry.href === `#${routePath.replace(/\/$/, "")}` || (Boolean(pageId) && entry.id === pageId));
   const name = (entry: (typeof pages)[number]) => entry.href.startsWith("#/admin/p/") ? entryName(entry) : moduleName(entry.href.split("/")[2]);
 
-  const pageRoute = routePath.split("/").slice(4).join("/");
-  const full = contributed?.fullPage?.(pageRoute);
+  const routeQuery = route.includes("?") ? route.slice(route.indexOf("?")) : "";
+  const pageSubpath = routePath.split("/").slice(4).join("/");
+  const pageRoute = pageSubpath + routeQuery;
+  const full = contributed?.fullPage?.(pageSubpath);
   if (contributed && full) {
     const back = `#/admin/p/${contributed.id}${full.backRoute ? "/" + full.backRoute : ""}`;
     return <div className="ph ad-shell ad-full-page">
@@ -795,8 +797,9 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const notificationsSettingsPageId = "/admin/p/notifications.settings".slice("/admin/p/".length);
   const notificationsSettingsPage = adminPages().find((page) => page.id === notificationsSettingsPageId);
   const normalized = route.split("?")[0].replace(/\/$/, "");
+  const routeQuery = route.includes("?") ? route.slice(route.indexOf("?")) : "";
   const pageId = normalized.startsWith("/admin/p/") ? normalized.split("/")[3] ?? "" : "";
-  const pageRoute = normalized.startsWith("/admin/p/") ? normalized.split("/").slice(4).join("/") : "";
+  const pageRoute = (normalized.startsWith("/admin/p/") ? normalized.split("/").slice(4).join("/") : "") + routeQuery;
 
   const canOpenRoles = (privileges.has("adminscopes.manage") || privileges.has(adminPrivilegeIds.adminRolesManage)) && Boolean(rolesPage);
   const canOpenOrgRoles = privileges.has(adminPrivilegeIds.organizationRolesManage) && Boolean(orgRolesPage);

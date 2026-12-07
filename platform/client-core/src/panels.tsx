@@ -124,8 +124,8 @@ export function PanelHost() {
   }, [app]);
   useEffect(() => {
     if (!app) return;
-    // Escape pressed while an input method composes discards its candidate, and closes nothing.
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !composing(event)) closePanel(); };
+    // Escape already handled by an inner widget (such as voice input or a popover) or while an IME composes closes nothing.
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented && !composing(event)) closePanel(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [app]);
